@@ -26,7 +26,8 @@ import {
   semanticStatusStale
 } from '@agentmux/core/agent-status'
 import type { WebContents } from 'electron'
-import type { AppConfig, SessionControl, SshHostConfig } from '../src/shared/contracts.js'
+import type { AppConfig, RuntimeEvent, SessionControl, SshHostConfig } from '../src/shared/contracts.js'
+import { createRendererSessionEvents } from '../src/renderer/src/lib/session-events.js'
 import { MOTE_COORDINATION_ROLE, PMO_TEAMS_TOPIC_ID, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { ScratchTopics } from '../src/main/scratch-topics.js'
 import { composeAgentLaunchPrompt } from '@agentmux/core/agent-outbound-message'
@@ -2889,6 +2890,7 @@ describe('RuntimeController configuration transaction', () => {
     const detach = controller.attach(renderer)
     const client = runtimeFixture.FakeClient.instances[0]!
     const run = { runId: 'run-1' }
+    controller.setTerminalEventDemand(renderer, 'local', run.runId, true)
     const chunk = {
       type: 'terminal-output', run, data: '终端',
       dataBytes: new TextEncoder().encode('终端'),
@@ -2912,6 +2914,7 @@ describe('RuntimeController configuration transaction', () => {
     const renderer = webContentsFixture()
     const detach = controller.attach(renderer)
     const client = runtimeFixture.FakeClient.instances[0]!
+    controller.setTerminalEventDemand(renderer, 'local', 'run-1', true)
     const data = '普通终端输出\r\n'
     const dataBytes = Buffer.from(data)
     const count = 512
@@ -2941,6 +2944,98 @@ describe('RuntimeController configuration transaction', () => {
     } finally {
       vi.unstubAllGlobals()
       detach()
+    }
+  })
+
+  it('routes original terminal observations only to current Run readers across windows', async () => {
+    const controller = await configuredController()
+    const source = runtimeFixture.FakeClient.instances[0]!
+    const run = { runId: 'run-1' }
+    const control: SessionControl = { kind: 'terminal', hostId: 'local', runId: run.runId, run }
+    const chunk = (startByte: number) => ({
+      type: 'terminal-output', run, data: '原', dataBytes: new TextEncoder().encode('原'),
+      evidence: { source: 'terminal-output', observedAt: 1, outputByteRange: { startByte, endByte: startByte + 3 } }
+    } satisfies AgentMuxClientEvent)
+
+    const window = (id: number) => {
+      const contents = webContentsFixture(id)
+      const disconnect = controller.attach(contents)
+      let receive: (event: RuntimeEvent) => void = () => {}
+      const send = vi.mocked(contents.send).mockImplementation((_channel, event: RuntimeEvent) => receive(event))
+      const onEvent = createRendererSessionEvents(listener => {
+        receive = listener
+        return () => { receive = () => {} }
+      }, (host, runId, active) => controller.setTerminalEventDemand(contents, host, runId, active))
+      return { contents, disconnect, send, onEvent }
+    }
+    const first = window(17)
+    const second = window(19)
+    const other = window(23)
+    const applyFirst = vi.fn()
+    const applySameWindow = vi.fn()
+    const applySecond = vi.fn()
+    const applyOther = vi.fn()
+    const sessionEvents = vi.fn()
+    const releaseFirst = first.onEvent(applyFirst, control)
+    const releaseSameWindow = first.onEvent(applySameWindow, control)
+    const releaseOther = other.onEvent(applyOther, { ...control, hostId: 'another-host' })
+    const releaseSemantic = other.onEvent(sessionEvents)
+    try {
+      const initial = await source.attachTerminal.getMockImplementation()!(run.runId)
+      const pending = deferred<typeof initial>()
+      source.attachTerminal.mockReturnValueOnce(pending.promise)
+      source.runtimeSubject.mockResolvedValueOnce({
+        subjectId: 'terminal:local:run-1', kind: 'terminal', hostId: 'local',
+        workspacePath: initial.run.workspacePath, run: initial.run
+      })
+      const attaching = controller.attachSession(first.contents.id, control, 0, localConfig)
+      await vi.waitFor(() => expect(source.attachTerminal).toHaveBeenCalledOnce())
+      source.eventListener?.(chunk(0))
+      pending.resolve(initial)
+      const attachment = await attaching
+      await controller.detachSession(first.contents.id, attachment.attachmentId)
+      expect(first.send).toHaveBeenCalledTimes(1)
+      expect(applyFirst).toHaveBeenCalledOnce()
+      expect(applySameWindow).toHaveBeenCalledOnce()
+      expect(second.send).not.toHaveBeenCalled()
+      expect(other.send).not.toHaveBeenCalled()
+
+      const releaseSecond = second.onEvent(applySecond, control)
+      // The renderer subscribes before requesting the Runtime replay cut.
+      source.eventListener?.(chunk(3))
+      expect(applySecond).toHaveBeenCalledWith(expect.objectContaining({ event: expect.objectContaining({
+        dataBytes: chunk(3).dataBytes, evidence: chunk(3).evidence
+      }) }))
+      releaseFirst()
+      source.eventListener?.(chunk(6))
+      expect(first.send).toHaveBeenCalledTimes(3)
+      expect(applyFirst).toHaveBeenCalledTimes(2)
+      expect(applySameWindow).toHaveBeenCalledTimes(3)
+
+      first.contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
+      source.eventListener?.(chunk(9))
+      expect(first.send).toHaveBeenCalledTimes(4)
+      first.contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+      source.eventListener?.(chunk(12))
+      expect(first.send).toHaveBeenCalledTimes(4)
+      expect(second.send).toHaveBeenCalledTimes(4)
+      expect(other.send).not.toHaveBeenCalled()
+      expect(applyOther).not.toHaveBeenCalled()
+
+      releaseSecond()
+      source.eventListener?.(chunk(15))
+      expect(second.send).toHaveBeenCalledTimes(4)
+      source.eventListener?.({ type: 'connection-state', state: 'restored',
+        evidence: { source: 'agentmux', observedAt: 1 } } satisfies AgentMuxClientEvent)
+      expect(sessionEvents).toHaveBeenCalledOnce()
+    } finally {
+      releaseFirst()
+      releaseSameWindow()
+      releaseOther()
+      releaseSemantic()
+      first.disconnect()
+      second.disconnect()
+      other.disconnect()
     }
   })
 
@@ -3626,6 +3721,7 @@ it('forwards owner geometry to the attached Renderer without requesting another 
   const client = runtimeFixture.FakeClient.instances.at(-1)!
   const renderer = webContentsFixture()
   const release = controller.attach(renderer)
+  controller.setTerminalEventDemand(renderer, 'local', 'run-1', true)
   const geometry = { type: 'terminal-resized', run: { runId: 'run-1' }, cols: 132, rows: 45 }
   client.eventListener?.(geometry)
   expect(renderer.send).toHaveBeenCalledWith('agentmux:session-event', {

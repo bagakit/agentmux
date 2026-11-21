@@ -8,12 +8,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { AgentMuxError } from '@agentmux/core'
 import { unwrapSessionInputWriteResult } from '../src/shared/session-input-result'
-import type { AppConfig } from '../src/shared/contracts'
+import { SESSION_EVENT_CHANNEL, type AppConfig, type SessionControl } from '../src/shared/contracts'
 import type { ScratchTopics } from '../src/main/scratch-topics'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { injectedContextCore } from './helpers/injected-context-core'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { createRendererSessionEvents } from '../src/renderer/src/lib/session-events'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { MOTE_COORDINATION_ROLE, PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -30,6 +31,40 @@ const initialRendererState = useAppStore.getState()
 const workbenchDelta = (draft: string) => JSON.stringify({ state: { agentComposerDrafts: { original: draft } },
   version: 1, inputQueueDelta: { changes: [] } })
 const savedWorkbenchDraft = async () => JSON.parse((await bridge.api!.ui.readWorkbenchState())!).state.agentComposerDrafts.original
+
+it('registers terminal observation through the original preload and trusted Main document', async () => {
+  const f = await owningBridge()
+  const native = bridge.api!.sessions
+  const run = { runId: 'terminal-routing-run' }
+  const target: SessionControl = { kind: 'terminal', hostId: 'local', runId: run.runId, run }
+  const original = '原'
+  const dataBytes = new TextEncoder().encode(original)
+  const emit = vi.mocked(f.client.onEvent).mock.calls[0]![0]
+  const deliver = () => emit({ type: 'terminal-output', run, data: original, dataBytes,
+    evidence: { source: 'terminal-output', observedAt: 1, outputByteRange: { startByte: 0, endByte: dataBytes.length } } })
+  const operations: Promise<void>[] = []
+  const onEvent = createRendererSessionEvents(native.onEvent, (...args) => operations.push(native.setTerminalEventDemand(...args)))
+  const application = vi.fn()
+  const release = onEvent(application, target)
+  try {
+    await Promise.all(operations)
+    deliver()
+    expect(application).toHaveBeenCalledExactlyOnceWith({ type: 'core', hostId: 'local', event: {
+      type: 'terminal-output', run, dataBytes,
+      evidence: { source: 'terminal-output', observedAt: 1, outputByteRange: { startByte: 0, endByte: dataBytes.length } }
+    } })
+    release()
+    await Promise.all(operations)
+    deliver()
+    expect(vi.mocked(f.sender.send).mock.calls.filter(([channel, value]) =>
+      channel === SESSION_EVENT_CHANNEL && (value as import('../src/shared/contracts').RuntimeEvent).event.type === 'terminal-output'
+    )).toHaveLength(1)
+    expect(operations).toHaveLength(2)
+  } finally {
+    release()
+    await f.dispose()
+  }
+})
 
 it('the registered Main source export is consumed by a second real Host adapter process and releases only its copies', async () => {
   const f = await owningBridge(), directory = await mkdtemp('/tmp/amux-real-host-source-'), socket = join(directory, 'desktop.sock')
