@@ -182,13 +182,12 @@ const groupRow = rail('协作体验研究').slice(3)
  await until(panel + '.querySelector("[data-group-message-id=public-reply] li")?.innerText.includes("群聊和私聊")', 'The shared renderer formats a structured reply')
  const progressDetails = panel + '.querySelector("[data-group-message-id=initial] .mote-group__progress")'
  await until(progressDetails + '?.getAttribute("aria-expanded")==="false"', 'Delivery detail stays collapsed by default')
- await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员已读")', 'The pie has a text equivalent for the confirmed read')
  const pie = progressDetails + '.querySelector(".mote-group__receipt-pie")'
- assert.equal(await read(pie + '?.style.getPropertyValue("--receipt-read")'), '50%')
  assert.ok(await read('getComputedStyle(' + pie + ').backgroundImage.startsWith("conic-gradient")'), 'The native renderer paints the receipt pie')
  assert.deepEqual(await read(`(() => {const trigger=${progressDetails}, pie=${pie}, size=pie.getBoundingClientRect()
-   return { side: trigger.previousElementSibling.classList.contains('mote-group__bubble'), width: size.width, height: size.height, text: trigger.textContent }
- })()`), { side: true, width: 13, height: 13, text: '' })
+   return { leftOfOwnBubble: size.right < trigger.parentElement.querySelector('.mote-group__bubble').getBoundingClientRect().left,
+     width: size.width, height: size.height, text: trigger.textContent }
+ })()`), { leftOfOwnBubble: true, width: 13, height: 13, text: '' })
  await until(progressDetails + '?.getAttribute("aria-label").includes("研究搭档 → 设计搭档 已通知")', 'The trigger describes the latest discussion')
  await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员已回报")', 'The trigger describes the reported Mote')
  await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员等待接收")', 'The trigger describes the pending Mote')
@@ -253,6 +252,17 @@ const groupRow = rail('协作体验研究').slice(3)
  await openReceipt(recovery)
  await until(receipt + '.querySelector("[data-status=continuation] button")?.textContent === "继续投递"', 'Original waiting delivery stays actionable')
  await until(receipt + '.querySelector("[data-status=accepted]")?.innerText.includes("读取待确认")', 'A delivered member remains unconfirmed for reading')
+ const coloredReceipt = String.raw`(() => {
+   const trigger=${recovery},overlay=${receipt}
+   const pie=trigger.querySelector('.mote-group__receipt-pie')
+   const swatches=[...overlay.querySelectorAll('.mote-group__receipt-column h4 i')].map(node=>getComputedStyle(node).backgroundColor)
+   const props=getComputedStyle(pie), sectors=props.backgroundImage
+   return { distinct: new Set(swatches).size, allMatch: swatches.every(swatch=>sectors.includes(swatch)),
+     slices: [...pie.style.getPropertyValue('--receipt-fill').matchAll(/(\d+)% (\d+)%/g)].map(([,start,end])=>[Number(start),Number(end)]),
+     leftOfBubble: pie.getBoundingClientRect().right < trigger.parentElement.querySelector('.mote-group__bubble').getBoundingClientRect().left }
+ })()`
+ const receiptGeometry = { distinct: 3, allMatch: true, slices: [[0,50],[50,75],[75,100]], leftOfBubble: true }
+ assert.deepEqual(await read(coloredReceipt), receiptGeometry, 'Named columns match three proportional, distinct sectors')
  assert.ok(await read(`(() => {const overlay=${receipt}, delivered=overlay.querySelector('[data-status=accepted] .mote-group__progress-line'),
    waiting=overlay.querySelector('[data-status=continuation] .mote-group__progress-line'), middle=node=>{const r=node.getBoundingClientRect(); return r.top+r.height/2}
    return parseFloat(getComputedStyle(overlay).paddingTop) === 8 &&
@@ -264,6 +274,7 @@ const groupRow = rail('协作体验研究').slice(3)
  win.setContentSize(720, 700)
  await theme(true)
  await openReceipt(recovery)
+ assert.deepEqual(await read(coloredReceipt), receiptGeometry, 'Reading alignment and colors carry over to the narrow light surface')
  await capture('group-saved-wait-narrow-light')
  win.setContentSize(1180, 850)
  await theme(false)

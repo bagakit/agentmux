@@ -18,6 +18,7 @@ const mutations = {
   'miss-exact-mention': ['MoteGroupMessageInput.tsx', 'if (completing.current) confirmed.add(completing.current)', 'if (false) confirmed.add("unconfirmed")'],
   'conflate-reports': ['MoteAssignment.tsx', 'reply.replyToMessageId === target.messageId ? [reply.author.moteId]', 'true ? [reply.author.moteId]'],
   'mix-group-progress': ['MoteGroupConversation.tsx', 'replies={byReply.get(message.id)}', 'replies={new Map([...byReply.values()].flatMap(replies => [...replies]))}'],
+  'equal-group-receipt-sectors': ['MoteGroupProgress.tsx', 'covered += list.length', 'covered += deliveries.length / columns.length'],
   'hide-pending-receipt-action': ['MoteGroupProgress.tsx', "pending: '核对投递', unknown:", 'unknown:'],
   'inline-group-receipt': ['MoteGroupProgress.tsx', 'boundary={receiptViewport} dismissWhenAnchorHidden',
     'boundary={receiptViewport} container={trigger.current && receiptViewport(trigger.current)} dismissWhenAnchorHidden'],

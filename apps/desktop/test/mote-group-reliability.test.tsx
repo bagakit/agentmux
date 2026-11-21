@@ -174,29 +174,37 @@ it('uses the precise original reply and shows each member’s delivery milestone
   const { root, container, button } = mount()
   const member = group.members[0]!
   const other = { ...member, moteId: 'other', name: 'Other member' }
+  const alsoWaiting = { ...member, moteId: 'also-waiting', name: 'Another waiting member' }
+  const failed = { ...member, moteId: 'failed', name: 'Failed member' }
   const sent: MoteGroupMessage = { id: 'original', groupId: group.id, sequence: 1, createdAt: 1, body: 'Check this',
     author: { kind: 'human', id: 'viewer' }, deliveries: [
       { moteId: member.moteId, operationId: 'first-delivery', status: 'accepted' },
       { moteId: other.moteId, operationId: 'other-delivery', status: 'pending' },
+      { moteId: alsoWaiting.moteId, operationId: 'also-waiting-delivery', status: 'pending' },
+      { moteId: failed.moteId, operationId: 'failed-delivery', status: 'failed' },
     ] }
   const reply: MoteGroupMessage = { ...sent, id: 'known-reply', sequence: 2, body: 'Original result\n\n- Read the `evidence`', deliveries: [], replyToMessageId: sent.id,
     author: { kind: 'mote', moteId: member.moteId, name: member.name } }
   const unrelated: MoteGroupMessage = { ...reply, id: 'unrelated', sequence: 3, replyToMessageId: 'another-original', body: 'Unrelated result',
     author: { kind: 'mote', moteId: other.moteId, name: other.name } }
-  const rpc = vi.fn(async () => ({ group: { ...group, members: [member, other] }, messages: [sent, reply, unrelated], nextBeforeSequence: null, viewerId: 'viewer' }))
+  const rpc = vi.fn(async () => ({ group: { ...group, members: [member, other, alsoWaiting, failed] }, messages: [sent, reply, unrelated], nextBeforeSequence: null, viewerId: 'viewer' }))
   await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   const disclosure = container.querySelector<HTMLButtonElement>('[data-group-message-id="original"] .mote-group__progress')!
   const timeline = container.querySelector<HTMLElement>('.mote-group__timeline')!
   const before = [timeline.scrollTop, timeline.scrollHeight, timeline.childElementCount]
   expect(disclosure.getAttribute('aria-expanded')).toBe('false')
   expect(disclosure.getAttribute('aria-label')).toContain('1 位成员已回报')
-  expect(disclosure.getAttribute('aria-label')).toContain('1 位成员等待接收')
+  expect(disclosure.getAttribute('aria-label')).toContain('2 位成员等待接收')
+  expect(disclosure.getAttribute('aria-label')).toContain('1 位成员投递失败')
+  expect(disclosure.querySelector<HTMLElement>('.mote-group__receipt-pie')?.style.getPropertyValue('--receipt-fill')).toBe(
+    'conic-gradient(color-mix(in srgb, var(--green) 55%, var(--blue)) 0% 25%, var(--text-3) 25% 75%, var(--red) 75% 100%)'
+  )
   expect(disclosure.textContent).toBe('')
   expect(disclosure.parentElement?.querySelector('.mote-group__bubble')).toBeTruthy()
   expect(container.querySelector('.mote-group__receipt-popover')).toBeNull()
   await act(async () => disclosure.click())
   const progress = container.querySelector('.mote-group__receipt-popover [aria-label="投递进展"]')!
-  expect([...progress.querySelectorAll('h4')].map(title => title.textContent)).toEqual(['1 已回报', '1 等待接收'])
+  expect([...progress.querySelectorAll('h4')].map(title => title.textContent)).toEqual(['1 已回报', '2 等待接收', '1 投递失败'])
   expect(timeline.contains(progress)).toBe(false)
   expect([timeline.scrollTop, timeline.scrollHeight, timeline.childElementCount]).toEqual(before)
   expect(container.querySelector('[data-group-message-id="known-reply"]')?.getAttribute('data-long-form')).toBe('true')

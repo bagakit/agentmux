@@ -50,7 +50,9 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
   const members = [
     { moteId: target.spaceId, name: '研究搭档', target, role: 'member' as const, state: 'active' as const, thread: { hostId: 'local', agentSessionId: 'mote-neighbor' } },
     { moteId: 'design-mote', name: '设计搭档', target: { ...target, spaceId: 'design-mote' }, role: 'member' as const, state: 'active' as const,
-      thread: { hostId: 'local', agentSessionId: 'visual-design-thread' } }
+      thread: { hostId: 'local', agentSessionId: 'visual-design-thread' } },
+    { moteId: 'former-copy', name: '内容搭档', target: { ...target, spaceId: 'former-copy' }, role: 'member' as const, state: 'left' as const, thread: null },
+    { moteId: 'former-test', name: '测试搭档', target: { ...target, spaceId: 'former-test' }, role: 'member' as const, state: 'left' as const, thread: null }
   ]
   const human = { kind: 'human', id: viewerId } as const
   const researcher = { kind: 'mote', moteId: target.spaceId, name: '研究搭档' } as const
@@ -63,7 +65,9 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
     { id: 'saved-group-wait', sequence: 4, groupId, createdAt: createdAt + 95_000, author: human, body: '再核对一下原会话里的接续情况。', deliveries: [
       { moteId: target.spaceId, operationId: 'original-saved-wait', status: 'pending', continuation: 'rejoin-wait',
         issue: '运行中的 Agent 与历史路径指向不同文件。请保留原会话，核对历史后继续投递。' },
-      { moteId: 'design-mote', operationId: 'other-saved-wait', status: 'accepted' }
+      { moteId: 'design-mote', operationId: 'other-saved-wait', status: 'accepted' },
+      { moteId: 'former-copy', operationId: 'copy-saved-wait', status: 'accepted' },
+      { moteId: 'former-test', operationId: 'test-saved-wait', status: 'failed', issue: '原投递未应用。' }
     ] }
   ]
   const discussions: MoteGroupDiscussion[] = [
