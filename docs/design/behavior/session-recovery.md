@@ -515,7 +515,7 @@ Focus 原 Agent 卡汇总当前已经观察到的接手目标：以原创建事�
 
 - **屏幕语义证据不得按会话全史从零重建作为热路径**。每次提交或 readiness 观察若都从 byte 0 全量重放进临时 headless 终端，延迟随历史线性增长，并放大 gap 截断概率。活跃 Session 的屏幕证据应增量维护，或从最近完整 TUI 帧/检查点起点观察；失效（resize、重连、gap）时重建。字节史与 replay/checkpoint 权威仍在 ctxmux——Core 不另存第二份 Run 字节。Desktop cold-park 的重建成本与同一条有界证据合同对齐（冷停机制见[Terminal 运行时《隐藏工作面与冷停》](../../architecture/terminal-runtime.md#4-隐藏工作面与冷停cold-park)）。屏幕证据计入内存预算：不得变成常驻无界缓存，Terminal 停放后唤醒也不能把「从 byte 0 重放全史」作为唯一重建路径。
 - 输入上屏确认只读取能连接到当前光标的输入内容。终端软换行延续同一行，跨硬换行的范围由本次原正文决定。更早的输出无需读取，保留的终端历史仍由原 Run 提供。
-- 当前终端尺寸只认 ctxmux 的 owner-confirmed 事实，启动时请求的尺寸不能冒充当前尺寸；完整规则见[《恢复与多 View 的终端尺寸》](terminal-reading.md#恢复与多-view-的终端尺寸)。成功 resize 使长连接的屏幕证据失效并按新尺寸重建。
+- 当前终端尺寸与尺寸回执的屏幕证据归属见[《恢复与多 View 的终端尺寸》](terminal-reading.md#恢复与多-view-的终端尺寸)。
 - 本节原则与[《对象地址、分享与方向》](public-control.md#对象地址分享与方向)里"失败结果要自带下一步命令"同源：失败不是终点，是一个要说清楚"现在怎么办"的时刻。
 
 #### 完成与 error 判定可信度

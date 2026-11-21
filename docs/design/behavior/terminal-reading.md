@@ -119,7 +119,7 @@ Desktop 刷新或重新 Attach 时优先投影这份 Agent 语义；新的 Run `
 - Resume / Attach / 重连后的终端网格必须取 ctxmux 当前尺寸事实，历史启动尺寸不能冒充当前尺寸。长时间打开的 View 也必须收到其他 Client 改尺寸的事实，按权威网格解析后续字节。
 - 被动收到尺寸变化只同步展示，不能反向发 resize 与其他 View 来回争夺。只有真实布局/可见性变化触发的尺寸请求才表达本地控制 View 的需求；请求与回执仍由现有 Runtime 归属。手机观看与本地阅读比例沿[手机版终端合同](public-control.md#手机版-relay-连接)，手机旋转、视口或本机字号变化不能被当作主动调整原 Run 网格的授权。
 - resume 或重新 attach 时，Desktop 把 attach 时 Runtime 确认的尺寸交给终端，并在 retained replay 与启动期间缓冲的 pending 输出全部写完之前保持解析几何稳定，不让 RAF／ResizeObserver 中途改变行列数。两段输出交接完成后再按当前可见 Region 同步尺寸；交接失败或 Run 不可控制时也解除本地几何锁；需要重画时走既有 redraw。当前尺寸不保证历史上每段字节的原始几何，回放缺口与历史局限仍如实表达。首次视口同步失败不撤销持续同步意图或首次重绘义务，下一次正常视口观察仍能重试，不添加轮询；失败以服务窗持续可见，Runtime 确认后撤下相应告示。
-- 当前终端尺寸只认 ctxmux 的 owner-confirmed 事实。启动时请求的尺寸（代码名 `RunSpec.size`）此后不变，不能当作当前几列几行；当前尺寸（代码名 `RunInfo.current_size`）为空时是明确的未知，不回退成启动尺寸。Viewport 可以向 PTY 提交测得的网格，但只把回执中已应用的尺寸记为生效；成功 resize 使长连接的屏幕证据失效并按新尺寸重建。当前尺寸不能单独重建历史 TUI，跨尺寸历史仍按 gap／resync 处理。
+- 当前终端尺寸只认 ctxmux 的 owner-confirmed 事实。启动时请求的尺寸（代码名 `RunSpec.size`）此后不变，不能当作当前几列几行；当前尺寸（代码名 `RunInfo.current_size`）为空时是明确的未知，不回退成启动尺寸。Viewport 可以向 PTY 提交测得的网格，但只把回执中已应用的尺寸记为生效。成功 resize 只使仍为当前的原 Run 的屏幕证据失效，并按新尺寸重建。Session 已切换 Run 时，仍返回原尺寸回执，新 Run 的屏幕证据由它自己的恢复路径维护。当前尺寸不能单独重建历史 TUI，跨尺寸历史仍按 gap／resync 处理。
 - 尺寸未知或观察失败不阻断健康 Agent，也不把旧缓存或初始尺寸冒充确认结果；如实提示并尝试可见视口同步，保留工作面并从系统通知说明当前可确认范围。
 
 ## Connecting 与 Redraw 必须收敛
