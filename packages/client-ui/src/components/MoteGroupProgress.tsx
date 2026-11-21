@@ -43,10 +43,13 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
     <summary><span className="mote-group__progress-summary">{phases.flatMap(phase => counts.has(phase)
       ? [<span key={phase} data-status={phase}>{counts.get(phase)} {milestones[phase][0]}</span>] : [])}
       {latest ? <span className="mote-group__exchange-summary" data-status={latest.state === 'queued' ? 'pending' : undefined}>
-        <MoteGroupMemberAvatar member={peer(latest.senderMoteId)} render={renderAvatar} size="small" />
-        <span>{peer(latest.senderMoteId).name} → {peer(latest.recipientMoteId).name}</span>
-        {latest.state === 'unconfirmed' ? <small>待核对</small> : null}
-        {exchanges.length > 1 ? <small>+{exchanges.length - 1}</small> : null}
+        <span className="mote-group__exchange-preview">
+          <MoteGroupMemberAvatar member={peer(latest.senderMoteId)} render={renderAvatar} size="small" />
+          <span>{peer(latest.senderMoteId).name} → {peer(latest.recipientMoteId).name}</span>
+          {latest.state === 'unconfirmed' ? <small>待核对</small> : null}
+          {exchanges.length > 1 ? <small>+{exchanges.length - 1}</small> : null}
+        </span>
+        <span className="mote-group__exchange-label">群内讨论</span>
       </span> : null}
     </span></summary>
     {states.length ? <ul className="mote-group__receipts" aria-label="投递进展">{states.map(({ delivery, phase }) => {
