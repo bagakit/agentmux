@@ -35,11 +35,14 @@ its exact diagnosis and available material rather than asserting empty history.
 
 `agent open describe` reports `contracts.takeover:1` only at a Source implementing
 this typed variant. Missing qualification leaves this action unconfirmed, preserving
-existing work and original requests. Core derives promotion, handson, transfer or
+existing work and original requests. Core derives promotion, transfer or
 ordinary takeover from original organization identities. Unknown organization remains
 unknown, and a category display selector does not hide its Zone's Mote membership.
 Promotion still follows the original Host policy. None of these relations grants a
 Main role, Goal authority or another Agent's credentials.
+
+Use `space mote dialogue handson open --help` to start a Handson Thread from a Mote
+in a Project its original Runtime can launch. The Thread and Project share an AgentSession.
 
 For the original initial Main of a newly prepared local Mote, combine
 `--takeover-source` and `--mote-main` with its exact home and unbound MOTE baseline.
