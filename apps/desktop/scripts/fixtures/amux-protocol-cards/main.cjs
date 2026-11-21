@@ -36,6 +36,19 @@ app.whenReady().then(async () => {
     if (keyCode === 'Enter') window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' })
     window.webContents.sendInputEvent({ type: 'keyUp', keyCode })
   }
+  const touchAt = async (devtools, x, y) => {
+    await devtools.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await devtools.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  const touchMessage = async (devtools, selector) => {
+    await shown(selector)
+    const point = await read(selector => {
+      const rect = document.querySelector(selector).getBoundingClientRect()
+      return { x: rect.left + 4, y: rect.top + 4 }
+    }, selector)
+    await touchAt(devtools, point.x, point.y)
+    await until(selector => document.querySelector(selector)?.hasAttribute('data-actions-revealed'), selector)
+  }
   const appearance = async (theme, width) => {
     window.setContentSize(width, 1000)
     await read(theme => window.protocolCapture.appearance(theme), theme)
@@ -159,14 +172,14 @@ app.whenReady().then(async () => {
     await mode('mobile', 'collaboration'); await appearance('light', 390)
     await devtools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
     await until(() => matchMedia('(pointer: coarse)').matches)
+    await touchMessage(devtools, message)
     await shown(info)
     const touch = await read(selector => {
       const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
       return { x: Math.round(x + width / 2), y: Math.round(y + height / 2), width, height }
     }, info)
     assert.ok(touch.width >= 44 && touch.height >= 44, JSON.stringify(touch))
-    await devtools.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touch.x, y: touch.y }] })
-    await devtools.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await touchAt(devtools, touch.x, touch.y)
     await until(selector => {
       const detail = document.querySelector(selector)
       return detail && getComputedStyle(detail).opacity === '1'
@@ -300,6 +313,14 @@ app.whenReady().then(async () => {
     await mode('mobile', 'markers'); await appearance('dark', 390)
     await shown('[data-protocol-kind="generic"]')
     await frame('mobile-narrow-dark-markers.png')
+    const shortMarkers = await read(() => ['continue', 'reaction'].map(kind => {
+      const message = document.querySelector(`[data-protocol-kind="${kind}"]`).closest('.log-turn')
+      const bodyElement = message.querySelector('.log-turn__body')
+      const body = bodyElement.getBoundingClientRect()
+      return { kind, bodyHeight: body.height, emptyTail: message.getBoundingClientRect().bottom - body.bottom }
+    }))
+    result.operations.push({ scene: 'mobile-short-marker-density', shortMarkers })
+    for (const marker of shortMarkers) assert.ok(marker.emptyTail <= 20, `A short mobile marker has no empty action row: ${JSON.stringify(marker)}`)
     await mode('mobile', 'collaboration'); await appearance('light', 760)
     await shown('.log-turn__declared-context')
     await frame('mobile-wide-light-collaboration.png')
@@ -310,14 +331,40 @@ app.whenReady().then(async () => {
     mobileTools.attach('1.3')
     await mobileTools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
     await until(() => matchMedia('(pointer: coarse)').matches)
+    const browserMessage = '.mobile-conversation .log-turn:has(.conversation-browser-context)'
+    await touchMessage(mobileTools, browserMessage)
+    const messageActions = await read(selector => {
+      const message = document.querySelector(selector), request = message.querySelector('.log-turn__body .md').getBoundingClientRect()
+      return [...message.querySelectorAll('.log-turn__head :is(.log-turn__action, .conversation-input-details__toggle)')].map(button => {
+        const { x, y, width, height, top, bottom, left } = button.getBoundingClientRect()
+        return { name: button.getAttribute('aria-label'), width, height, top, hit: button.contains(document.elementFromPoint(x + width / 2, y + height / 2)),
+          onBodyRow: top < request.bottom && bottom > request.top && left >= request.right - 1 }
+      })
+    }, browserMessage)
+    result.operations.push({ scene: 'mobile-visible-actions', messageActions })
+    assert.ok(messageActions.length >= 2 && messageActions.every(action => action.width >= 44 && action.height >= 44 && action.hit && action.onBodyRow &&
+      Math.abs(action.top - messageActions[0].top) < 1),
+      `Original actions share the body row and keep separate touch targets: ${JSON.stringify(messageActions)}`)
     const touch = await read(selector => {
       const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
       return { x: Math.round(x + width / 2), y: Math.round(y + height / 2), height }
     }, browserSummary)
     assert.ok(touch.height >= 44, `Expected 44px touch target, got ${touch.height}`)
-    await mobileTools.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touch.x, y: touch.y }] })
-    await mobileTools.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await touchAt(mobileTools, touch.x, touch.y)
     await settledDisclosure('.conversation-browser-context', '.conversation-browser-context__data > summary')
+    const readingWidth = await read(selector => {
+      const message = document.querySelector(selector)
+      const bodyElement = message.querySelector('.log-turn__body')
+      const body = bodyElement.getBoundingClientRect()
+      const context = message.querySelector('.conversation-browser-context').getBoundingClientRect()
+      const title = message.querySelector('.conversation-browser-context__title')
+      return { fullWidth: Math.abs(context.width - body.width) < 1, titleVisible: title.scrollWidth <= title.clientWidth + 1,
+        bodyWidth: body.width, contextWidth: context.width, titleWidth: title.clientWidth, naturalTitleWidth: title.scrollWidth,
+        cardWidth: message.getBoundingClientRect().width, grid: getComputedStyle(bodyElement).gridTemplateColumns,
+        bodyParts: [...bodyElement.children].map(part => [part.className, [...part.children].map(child => child.className)]) }
+    }, browserMessage)
+    result.operations.push({ scene: 'mobile-browser-context-width', ...readingWidth })
+    assert.ok(readingWidth.fullWidth && readingWidth.titleVisible, `The original Browser disclosure uses the reading width: ${JSON.stringify(readingWidth)}`)
     await frame('mobile-narrow-light-browser.png')
     await mobileTools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
     mobileTools.detach()

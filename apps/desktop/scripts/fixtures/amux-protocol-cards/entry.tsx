@@ -11,6 +11,8 @@ import { MobileConversationSurface } from '../../../../mobile/src/conversation/M
 import { createBrowserPlatform } from '../../../../mobile/src/platform/browser'
 import '../../../src/renderer/src/styles/index.css'
 import '../../../../mobile/src/conversation/conversation.css'
+import mobileShellStyles from '../../../../mobile/src/mobile.css?inline'
+import mobileChromeStyles from '../../../../mobile/src/conversation/chrome.css?inline'
 import '../conversation-message-wrapper/preview.css'
 import './preview.css'
 
@@ -49,8 +51,11 @@ function Scene() {
     <header><strong>amux protocols</strong><span>Current source · read-only examples</span></header>
     <div className="message-wrapper-preview__reading">
       {mode === 'reference' ? <DesktopClientUiProvider><AmuxProtocolReference active /></DesktopClientUiProvider>
-        : mode === 'mobile' ? <MobileConversationSurface key={group} client={client} agentSessionId="reader"
-          connection={{ state: 'connected', message: 'Private source reading sample' }} platform={platform} />
+        : mode === 'mobile' ? <>
+          <style>{mobileShellStyles}{mobileChromeStyles}</style>
+          <div className="mobile-app protocol-capture__mobile"><MobileConversationSurface key={group} client={client} agentSessionId="reader"
+            connection={{ state: 'connected', message: 'Private source reading sample' }} platform={platform} /></div>
+        </>
           : <DesktopClientUiProvider><ActivityView key={group} sessionId="reader" executionHostId="local" items={[]} capability="complete-events"
             conversationReading={{ reference: { hostId: 'local', agentSessionId: 'reader' }, identity: `capture:${group}`, enabled: true, opened: true }} /></DesktopClientUiProvider>}
     </div>

@@ -10,6 +10,8 @@ import { runProbeProcess, stopProbeProcesses } from './probe-process.mjs'
 const root = resolve(import.meta.dirname, '../../..')
 const conversationOnly = process.argv.includes('--conversation')
 const a2aInspector = process.argv.includes('--a2a-inspector')
+const restoreMobileActionFooter = process.argv.includes('--restore-mobile-action-footer')
+const mobileChrome = 'apps/mobile/src/conversation/chrome.css'
 const fixture = join(root, 'apps/desktop/scripts/fixtures/amux-protocol-cards')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { createServer, loadConfigFromFile } = require('vite')
@@ -54,16 +56,25 @@ try {
     ...{ define: web.config.define, esbuild: { jsx: 'automatic' }, worker: { format: 'es' } },
     resolve: { ...web.config.resolve, ...definition.config.resolve, conditions: ['browser', 'module', 'development', 'import', 'default'] },
     css: { postcss: { plugins: [{ postcssPlugin: 'bind-actual-protocol-css', OnceExit(styles) {
-      const files = new Set(); styles.walk(node => { if (node.source?.input?.file) files.add(node.source.input.file) })
+      const files = new Set(); styles.walk(node => { if (node.source?.input?.file) files.add(node.source.input.file.split('?')[0]) })
       for (const file of files) if (file.startsWith(root + '/') && !file.includes('/node_modules/')) bind(file)
     } }] } },
-    server: { host: '127.0.0.1', port: 0, strictPort: true, hmr: false, fs: { allow: [root] } },
+    server: { host: '127.0.0.1', hmr: false, fs: { allow: [root] } },
     plugins: [...web.config.plugins, ...definition.config.plugins, { name: 'source-only-protocol-capture', enforce: 'pre',
       configureServer(current) { current.middlewares.use((request, response, next) => {
         if (request.url?.split('?')[0] !== '/reading.json') return next()
         response.setHeader('Content-Type', 'application/json'); response.end(data)
       }) },
-      transform(_code, id) { const file = id.split('?')[0]; if (file.startsWith(root + '/') && !file.includes('/node_modules/') && /\.(?:[cm]?[jt]sx?|css)$/u.test(file)) bind(file) }
+      transform(code, id) {
+        const file = id.split('?')[0]
+        if (file.startsWith(root + '/') && !file.includes('/node_modules/') && /\.(?:[cm]?[jt]sx?|css)$/u.test(file)) bind(file)
+        if (!restoreMobileActionFooter || id !== join(root, mobileChrome) + '?inline') return
+        const inline = "> .log-turn__head { display: contents; }"
+        assert.equal(code.split(inline).length, 2, 'Load and mutate the original Mobile action row once')
+        const mutated = code.replace(inline, '> .log-turn__head { display: grid; }')
+        receipt.mutation = { file: mobileChrome, sourceSHA256: hash(code), compilerInputSHA256: hash(mutated) }
+        return { code: mutated, map: null }
+      }
     }] })
   await server.listen()
   const address = server.httpServer.address()
@@ -74,6 +85,7 @@ try {
     { cwd: root, temporaryRoot: temporary, env, timeoutMs: 150000, onLine: line => log.push(line) })
   await writeFile(join(evidence, 'electron.log'), log.join('\n'))
   const actual = JSON.parse(await readFile(join(evidence, 'actual.json'), 'utf8'))
+  if (restoreMobileActionFooter) assert.ok(receipt.mutation, 'The Mobile footer mutation was loaded')
   assert.equal(receipt.process.exitCode, 0, actual.failure?.message)
   assert.equal(actual.passed, true, actual.failure?.message)
   const rendererInputs = (await readFile(join(evidence, 'renderer.loaded.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
