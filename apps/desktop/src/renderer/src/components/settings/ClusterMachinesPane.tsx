@@ -39,65 +39,103 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, reachabl
   const machines = useMemo(() => clusterMachines(hosts, relayEdges), [hosts, relayEdges])
   const fingerprint = JSON.stringify(machines.map(machine => [machine.id, clusterMachineKey(machine)]))
   useEffect(() => { const changed = () => setVisible(document.visibilityState !== 'hidden'); document.addEventListener('visibilitychange', changed); return () => document.removeEventListener('visibilitychange', changed) }, [])
+  const currentMachines = useRef(machines)
+  currentMachines.current = machines
+  const syncMachines = useRef<() => void>(() => {})
   useEffect(() => {
     if (!active || !visible) return
-    const controller = new AbortController(), original = machines, queue: ClusterMachine[] = []
-    const pending = new Set<string>()
-    let running = 0
+    type Job = { machine: ClusterMachine; key: string; controller: AbortController }
+    let catalog = new Map(currentMachines.current.map(machine => [machine.id, machine]))
+    const pending = new Map<string, Job>()
+    let queue: Job[] = [], running = 0, observing = false, closed = false
     const pump = () => {
-      if (controller.signal.aborted) return
-      while (running < 3 && queue.length) {
-        const machine = queue.shift()!, key = clusterMachineKey(machine), before = latest.current[machine.id]
+      while (!closed && running < 3 && queue.length) {
+        const job = queue.shift()!, { machine, key } = job, id = machine.id
+        const { signal } = job.controller
+        if (signal.aborted) continue
+        const before = latest.current[id]
         const held = before?.key === key ? before : undefined
         running++
-        setRows(current => ({ ...current, [machine.id]: { ...(held ?? { key, frames: [] }), phase: 'reading', issue: undefined } }))
-        void observeClusterResources(machine, api.nodePublishing, controller.signal, read => {
-          if (controller.signal.aborted) return
+        setRows(current => ({ ...current, [id]: { ...(held ?? { key, frames: [] }), phase: 'reading', issue: undefined } }))
+        void observeClusterResources(machine, api.nodePublishing, signal, read => {
+          if (signal.aborted) return
           setRows(current => {
-            const previous = current[machine.id]?.key === key ? current[machine.id] : undefined
+            const previous = current[id]?.key === key ? current[id] : undefined
             const same = previous?.read?.access === read.access && previous.read.relayEdgeId === read.relayEdgeId
               && previous.read.reply.node.runtimeId === read.reply.node.runtimeId && previous.read.reply.node.ownerInstanceId === read.reply.node.ownerInstanceId
             const lastSample = read.reply.status === 'available' ? read.reply.sample : read.reply.status === 'unavailable' && same ? previous?.lastSample : undefined
             const frames = read.reply.status === 'available' ? appendNodeSample(same ? previous!.frames : [], read.reply.sample) : read.reply.status === 'unavailable' && same ? previous!.frames : []
-            return { ...current, [machine.id]: { key, phase: 'reading', read, lastSample, frames, completedAt: Date.now() } }
+            return { ...current, [id]: { key, phase: 'reading', read, lastSample, frames, completedAt: Date.now() } }
           })
         }, held?.read?.reply.node.runtimeId).then(() => {
-          if (!controller.signal.aborted) setRows(current => ({ ...current, [machine.id]: { ...current[machine.id]!, phase: 'observed' } }))
+          if (!signal.aborted) setRows(current => ({ ...current, [id]: { ...current[id]!, phase: 'observed' } }))
         }, cause => {
-          if (!controller.signal.aborted) setRows(current => ({ ...current, [machine.id]: {
-            ...(current[machine.id]?.key === key ? current[machine.id]! : { key, frames: [] }),
+          if (!signal.aborted) setRows(current => ({ ...current, [id]: {
+            ...(current[id]?.key === key ? current[id]! : { key, frames: [] }),
             phase: 'unavailable', issue: cause instanceof Error ? cause.message : String(cause)
           } }))
         }).finally(() => {
-          running--; pending.delete(machine.id)
-          if (!controller.signal.aborted) { pump(); setReading(pending.size > 0) }
+          running--
+          if (pending.get(id) === job) pending.delete(id)
+          if (!closed) { pump(); setReading(pending.size > 0) }
         })
       }
     }
-    const schedule = (machineId?: string) => {
-      if (controller.signal.aborted) return
-      for (const machine of original) if ((!machineId || machine.id === machineId) && !pending.has(machine.id)) {
-        pending.add(machine.id); queue.push(machine)
-        const key = clusterMachineKey(machine)
-        setRows(current => ({ ...current, [machine.id]: { ...(current[machine.id]?.key === key ? current[machine.id]! : { key, frames: [] }), phase: 'queued' } }))
+    const schedule = (items: Iterable<ClusterMachine>) => {
+      if (closed) return
+      for (const machine of items) if (!pending.has(machine.id)) {
+        const id = machine.id, key = clusterMachineKey(machine)
+        const job = { machine, key, controller: new AbortController() }
+        pending.set(id, job); queue.push(job)
+        setRows(current => ({ ...current, [id]: { ...(current[id]?.key === key ? current[id]! : { key, frames: [] }), phase: 'queued' } }))
       }
       setReading(pending.size > 0); pump()
     }
-    request.current = schedule
+    request.current = id => {
+      if (!observing) return
+      const selected = id ? catalog.get(id) : undefined
+      if (!id || selected) schedule(selected ? [selected] : catalog.values())
+    }
+    syncMachines.current = () => {
+      const next = new Map(currentMachines.current.map(machine => [machine.id, machine]))
+      const changed = [...next.values()].filter(machine => {
+        const old = catalog.get(machine.id)
+        return !old || clusterMachineKey(old) !== clusterMachineKey(machine)
+      })
+      for (const [id, job] of pending) {
+        const machine = next.get(id)
+        if (machine && clusterMachineKey(machine) === job.key) continue
+        job.controller.abort(); pending.delete(id)
+      }
+      queue = queue.filter(job => !job.controller.signal.aborted)
+      catalog = next
+      setRows(rows => Object.fromEntries(Object.entries(rows).filter(([id, row]) => {
+        const machine = next.get(id)
+        return machine && clusterMachineKey(machine) === row.key
+      })))
+      if (observing) schedule(changed)
+    }
+    const observe = () => {
+      observing = true
+      schedule(catalog.values())
+    }
     let observer: IntersectionObserver | undefined
     if (section.current && typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver(entries => {
-        if (entries.some(entry => entry.isIntersecting)) { observer?.disconnect(); schedule() }
+        if (entries.some(entry => entry.isIntersecting)) { observer?.disconnect(); observe() }
       })
       observer.observe(section.current)
     }
-    else schedule()
+    else observe()
     return () => {
+      closed = true
       observer?.disconnect()
-      controller.abort(); request.current = () => {}; setReading(false)
+      for (const job of pending.values()) job.controller.abort()
+      request.current = () => {}; syncMachines.current = () => {}; setReading(false)
       setRows(current => Object.fromEntries(Object.entries(current).map(([id, row]) => [id, pending.has(id) ? { ...row, phase: 'idle' as const } : row])))
     }
-  }, [active, visible, fingerprint])
+  }, [active, visible])
+  useEffect(() => { syncMachines.current() }, [fingerprint])
   const originals = machines.map(machine => ({ machine, row: rows[machine.id]?.key === clusterMachineKey(machine) ? rows[machine.id] : undefined }))
   const observed = originals.filter(({ row }) => row?.phase === 'observed' && row.read?.reply.status === 'available').length
   const attention = ({ row }: { row?: Row | undefined }) => row?.phase === 'unavailable' || row?.read?.reply.status === 'withheld' || row?.read?.reply.status === 'unavailable' || row?.read?.reply.status === 'available' && partialSample(row.read.reply.sample)
@@ -150,6 +188,7 @@ function MachineCard({ machine, row, onRefresh, onConnections }: { machine: Clus
       <Measurement label="Storage volume" value={volume && volume.totalBytes > 0 ? `${Math.round(100 * (1 - volume.availableBytes / volume.totalBytes))}%` : '—'} ratio={volume && volume.totalBytes > 0 ? 100 * (1 - volume.availableBytes / volume.totalBytes) : undefined} note={volume ? `${bytes(volume.availableBytes)} available / ${bytes(volume.totalBytes)}` : sample?.filesystem.state === 'unavailable' ? 'Volume source unavailable' : undefined} />
       <div className="cluster-machine-sample"><strong className="cluster-machine-state" data-state={row?.phase ?? 'unknown'}>{state}</strong>
         {sample ? <small>{stale ? 'Last confirmed ' : ''}{when(sample.observedAt)}{sample.system.state === 'available' ? ` · Up ${uptime(sample.system.value.uptimeSeconds)}` : ''}</small> : null}
+        {connected && reply?.status === 'withheld' && row?.completedAt ? <small>Checked {when(row.completedAt)}</small> : null}
       </div>
       {host && onConnections ? <Button type="button" className="cluster-machine-manage" aria-label={`Manage ${label}`} onClick={() => onConnections(host.id)}>Manage</Button> : <span />}
     </div>

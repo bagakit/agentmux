@@ -169,8 +169,8 @@ export class HostRouteGateway {
     if (!binding) denied('This exact saved Relay edge is unavailable.', 'HOST_ROUTE_EDGE_UNAVAILABLE')
     if (binding.target.runtimeId !== input.expectedRuntimeId)
       denied('The saved Relay edge pins another original Runtime.', 'HOST_ROUTE_TARGET_MISMATCH')
-    const reader = this.activeContext(context, () => {
-      if (!isDeepStrictEqual(this.policy.relayEdges.get(input.relayEdgeId), binding))
+    const reader = this.activeContext(context, (policy = this.policy) => {
+      if (!isDeepStrictEqual(policy.relayEdges.get(input.relayEdgeId), binding))
         denied('The saved Relay edge changed during the resource read.', 'HOST_ROUTE_EDGE_UNAVAILABLE')
     })
     try {
