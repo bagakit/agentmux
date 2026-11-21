@@ -9158,6 +9158,13 @@ export class AgentMuxClient {
     stage('connection')
     this.requireConnected()
     stage('validation')
+    const restoredFrom = input.expectedRestoredFromRunId
+    if (restoredFrom !== undefined && (typeof restoredFrom !== 'string' || !restoredFrom.trim() || restoredFrom.length > 512 ||
+        /[\0\r\n]/u.test(restoredFrom) || restoredFrom === input.expectedRun.runId || input.admissionIntent !== undefined ||
+        input.expectedCompletionId !== undefined || input.expectedFutureIntent !== undefined || input.expectedInputByte === undefined ||
+        input.execution === 'immediate' || input.allowUncertainTurn || input.authorHuman || authorAgentSessionId !== undefined || platformNotification)) {
+      throw new AgentMuxError('Restored-idle input requires the earlier Run, exact current input fence and automatic execution.', 'INVALID_AGENT_PROMPT')
+    }
     if (input.execution !== undefined && input.execution !== 'default' && input.execution !== 'immediate') {
       throw new AgentMuxError('Prompt execution intent is invalid.', 'INVALID_AGENT_PROMPT')
     }
@@ -9180,7 +9187,7 @@ export class AgentMuxClient {
         !input.expectedFutureIntent.intentId || !Number.isSafeInteger(input.expectedFutureIntent.occurrenceAt) || input.expectedFutureIntent.occurrenceAt < 0 || input.expectedInputByte === undefined)) {
       throw new AgentMuxError('A saved future message requires its exact occurrence and input fence.', 'INVALID_AGENT_PROMPT')
     }
-    if (input.expectedInputByte !== undefined && ((input.expectedCompletionId === undefined && input.expectedFutureIntent === undefined &&
+    if (input.expectedInputByte !== undefined && ((input.expectedCompletionId === undefined && input.expectedFutureIntent === undefined && restoredFrom === undefined &&
         !(platformNotification?.mode === 'idle' && platformNotification.idle?.nativeEvidence)) ||
         !Number.isSafeInteger(input.expectedInputByte) || input.expectedInputByte < 0)) {
       throw new AgentMuxError('Automatic prompt admission requires its completion and finite input fence together.', 'INVALID_AGENT_PROMPT')
@@ -9249,12 +9256,12 @@ export class AgentMuxClient {
       assertAgentInputEpoch(current, input)
       assertSession?.(current)
       const nativeIdle = platformNotification?.mode === 'idle' && platformNotification.idle?.nativeEvidence !== undefined
-      if (input.expectedCompletionId === undefined && input.expectedFutureIntent === undefined && !nativeIdle) return
+      if (input.expectedCompletionId === undefined && input.expectedFutureIntent === undefined && !nativeIdle && restoredFrom === undefined) return
       const position = this.nativeCurrentActivities.get(current.agentSessionId)
       if (position?.runId !== current.run.runId) return
       const activity = this.projectCurrentActivity(current)
       const initialFutureIdle = input.expectedFutureIntent !== undefined && current.semanticStatus?.state !== 'done' && agentTurnEndEvidence(current) === undefined
-      if (nativeIdle || initialFutureIdle ? activity?.state === 'active' : !activity || activity.state !== 'idle' || activity.nativeTurnId !== current.semanticStatus?.nativeTurnId) {
+      if (nativeIdle || initialFutureIdle || restoredFrom !== undefined ? activity?.state === 'active' : !activity || activity.state !== 'idle' || activity.nativeTurnId !== current.semanticStatus?.nativeTurnId) {
         throw new AgentMuxError('Current native activity does not confirm the original automatic input boundary. The saved message and manual input remain available.',
           input.expectedCompletionId === undefined ? 'AGENT_TURN_END_UNCONFIRMED' : 'AGENT_COMPLETION_CHANGED')
       }
@@ -9317,7 +9324,7 @@ export class AgentMuxClient {
             return await this.promptSubmission.submitInputPlan(current, run, operationId, outbound, ordinaryPlan, condition,
               input.expectedCompletionId, input.signal, input.allowUncertainTurn, renderObservation.signal, input.expectedInputByte, admittedMessage, input.execution, input.expectedFutureIntent, assertCurrentSubmission, transportQualification,
               inputKey,
-              { ...(authority ? { authority } : {}), ...inputControl,
+              { ...(authority ? { authority } : {}), ...inputControl, ...(restoredFrom === undefined ? {} : { restoredFrom }),
                 // Historical asynchronous answers are new native input, not a live
                 // callback or steer. The original thread owns idle queue dispatch.
                 ...(questionReply ? { requiredNativeSource: questionReply.source, nativeIdleOnly: true as const } : {}),
@@ -9359,7 +9366,7 @@ export class AgentMuxClient {
       }
       if (delivered === undefined) throw new AgentMuxError('Original message source facts are unconfirmed; the Agent and original Input are kept.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
       stage('receipt')
-      const automatic = input.expectedCompletionId !== undefined || input.expectedFutureIntent !== undefined
+      const automatic = input.expectedCompletionId !== undefined || input.expectedFutureIntent !== undefined || restoredFrom !== undefined
       const declaredTrigger = automatic && delivered.systemContext ? readAmuxTriggerNote(delivered.systemContext)?.kind : undefined
       await this.recordPromptMessageAfterSideEffect(session, operationId, 'Prompt', delivered, 'complete', inputControl?.sourceKey ?? inputKey, undefined, declaredTrigger)
     } finally { releasePreparationObservation?.() }

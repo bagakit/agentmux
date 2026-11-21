@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
-import { AgentMuxError, decideContinuousProgress, decideFutureProgress, validateAgentPromptCondition, type AgentMuxRpcCallContext, type ContinuousProgressLoop } from '@agentmux/core'
+import { AgentMuxError, agentPromptNotApplied, validateAgentPromptCondition, type AgentMuxRpcCallContext, type ContinuousProgressLoop } from '@agentmux/core'
+import { decideAutomationProgress } from './goal-loop-execution.js'
 import type { GoalRuntimePort } from './goal-runtime.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { awaitUntilCancelled } from './await-until-cancelled.js'
@@ -20,24 +21,28 @@ export async function deliverContinuousProgress(
     const admission = record?.admission, key = admission?.inputKey, intent = admission?.intent
     if (!isCurrent() || record?.agentSessionId !== loop.agentSessionId || record.run.runId !== condition.expectedRun.runId ||
         key?.kind !== 'prompt' || key.submissionId !== operationId || key.attemptId !== undefined || key.agentSessionId !== loop.agentSessionId || key.expectedRun.runId !== condition.expectedRun.runId ||
-        admission?.submissionId !== operationId || admission.completionId !== pending.id || intent?.message?.userContent !== pending.prompt ||
+        admission?.submissionId !== operationId || admission.restoredFrom !== pending.restoredFrom ||
+        admission.completionId !== (pending.restoredFrom === undefined ? pending.id : undefined) || intent?.message?.userContent !== pending.prompt ||
         intent.message.systemContext !== pending.agentMuxNote || intent.message.sourceChannel !== 'message-tool' ||
         intent.message.authorHuman || intent.message.authorAgentSessionId || intent.message.authorExternal ||
         intent.admissionIntent?.kind !== 'exact-condition' || !isDeepStrictEqual(intent.admissionIntent.condition, condition)) return 'unknown'
-    return admission.acknowledged || record.terminalPromptSubmission?.submissionId === operationId && record.terminalPromptSubmission.submit.acknowledged ? 'sent' : 'unknown'
+    if (admission.acknowledged || record.terminalPromptSubmission?.submissionId === operationId && record.terminalPromptSubmission.submit.acknowledged) return 'sent'
+    return agentPromptNotApplied({ run: record.run, promptCompletionAdmission: admission,
+      ...(record.terminalPromptSubmission ? { terminalPromptSubmission: record.terminalPromptSubmission } : {}) }) ? 'not-applied' : 'unknown'
   }
   // Observation precedes any input: a read cancelled here proves this tick sent nothing.
   let observation: Awaited<ReturnType<typeof runtime.observeContinuousProgress>>
   try { observation = await awaitUntilCancelled(() => runtime.observeContinuousProgress(loop, operationId, Date.now(), signal), signal) }
   catch (error) { throw loop.lastOutcome === 'unknown' ? error : new AutomaticInputNotDispatchedError(error) }
-  const decision = loop.pendingCompletion?.futureIntent ? decideFutureProgress(observation, loop.pendingCompletion.futureIntent) : decideContinuousProgress(observation)
+  const decision = decideAutomationProgress(loop, observation, loop.pendingCompletion?.futureIntent)
   if (!isCurrent() || !loop.pendingCompletion) {
     if (loop.lastOutcome === 'unknown') throw new AgentMuxError('The original input remains unconfirmed after cancellation. Inspect that same operation.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
     return 'skipped'
   }
-  if (loop.lastOutcome !== 'unknown' && (decision.kind !== 'send' || observation.inputByte !== loop.pendingCompletion.inputByte ||
-      !loop.pendingCompletion.futureIntent && decision.completionId !== loop.pendingCompletion.id)) return 'skipped'
   const pending = loop.pendingCompletion
+  if (loop.lastOutcome !== 'unknown' && (decision.kind !== 'send' || observation.inputByte !== pending.inputByte ||
+      !pending.futureIntent && (pending.restoredFrom === undefined ? decision.completionId !== pending.id :
+        !('restoredFrom' in decision) || decision.restoredFrom !== pending.restoredFrom || pending.condition?.expectedRun.runId !== observation.session.run.runId))) return 'skipped'
   if (typeof pending.prompt !== 'string' || !pending.prompt.trim() ||
       typeof pending.agentMuxNote !== 'string' || !pending.agentMuxNote.trim()) {
     throw new AgentMuxError('The original automatic message content is unconfirmed. Its operation and Agent are kept; manual input remains available.',
@@ -49,7 +54,7 @@ export async function deliverContinuousProgress(
   try {
     await runtime.submitPrompt({ kind: 'agent', agentSessionId: observation.session.agentSessionId,
       hostId: loop.hostId, run: condition.expectedRun }, pending.prompt, operationId, condition,
-    { ...(pending.futureIntent ? { futureIntent: pending.futureIntent } : { completionId: pending.id }),
+    { ...(pending.futureIntent ? { futureIntent: pending.futureIntent } : pending.restoredFrom === undefined ? { completionId: pending.id } : { restoredFrom: pending.restoredFrom }),
       ...(pending.inputByte !== undefined ? { inputByte: pending.inputByte } : {}), isCurrent, signal,
       ...(onDispatch ? { onDispatch } : {}) },
     undefined, undefined, pending.agentMuxNote, undefined, undefined, authority)

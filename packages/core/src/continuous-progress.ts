@@ -1,4 +1,5 @@
 import { agentInteractionActiveRequest } from './agent-interaction-state.js'
+import type { SemanticResumeIdentity } from './agent-session-resume-sources.js'
 import { agentTurnCompletionIdentity } from './agent-session-identity.js'
 import { agentPromptNotApplied } from './agent-prompt-condition.js'
 import type { AgentObservation } from './agent-status-freshness.js'
@@ -7,7 +8,7 @@ import type { AgentFuturePromptOccurrence } from './types.js'
 
 /** The scheduler's deliberately small, provider-neutral observation contract. */
 export type ContinuousProgressObservation = {
-  session: Pick<AgentMuxAgentSession, 'agentSessionId' | 'hostId' | 'providerId' | 'workspacePath' | 'run' | 'semanticStatus' | 'pendingInteraction' | 'promptCompletionAdmission' | 'terminalPromptSubmission' | 'futurePromptIntents' | 'inputEpoch'>
+  session: SemanticResumeIdentity & Pick<AgentMuxAgentSession, 'agentSessionId' | 'hostId' | 'providerId' | 'workspacePath' | 'run' | 'semanticStatus' | 'pendingInteraction' | 'promptCompletionAdmission' | 'terminalPromptSubmission' | 'futurePromptIntents' | 'inputEpoch'>
   observation: AgentObservation
   tickId: string
   now: number

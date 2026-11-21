@@ -453,6 +453,9 @@ export function terminalPromptSubmission(
 
 export function normalizePromptCompletionAdmission(value: unknown): NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']> {
   const admission = record(value, 'promptCompletionAdmission')
+  if (admission.restoredFrom !== undefined && (admission.completionId !== undefined || admission.futureIntent !== undefined || admission.transport === 'launch')) {
+    throw new AgentMuxError('A restored idle input must retain its own admission boundary.', 'INVALID_AGENT_SESSION_STORE')
+  }
   const transport = (() => {
     if (admission.transport === 'launch') {
       if (['startByte', 'endByte', 'chunks', 'native', 'frameRefresh', 'uncertainTurn', 'outputCursorBytes', 'completionId', 'futureIntent'].some(key => admission[key] !== undefined)) throw new AgentMuxError(
@@ -526,6 +529,7 @@ export function normalizePromptCompletionAdmission(value: unknown): NonNullable<
     })() }),
     ...(admission.submissionId === undefined ? {} : { submissionId: string(admission.submissionId, 'promptCompletionAdmission.submissionId') }),
     ...(admission.completionId === undefined ? {} : { completionId: string(admission.completionId, 'promptCompletionAdmission.completionId') }),
+    ...(admission.restoredFrom === undefined ? {} : { restoredFrom: string(admission.restoredFrom, 'promptCompletionAdmission.restoredFrom') }),
     ...(admission.outputCursorBytes === undefined ? {} : { outputCursorBytes: timestamp(admission.outputCursorBytes, 'prompt admission output boundary') }),
     ...(admission.futureIntent === undefined ? {} : { futureIntent: (() => {
       const future = record(admission.futureIntent, 'future prompt occurrence')

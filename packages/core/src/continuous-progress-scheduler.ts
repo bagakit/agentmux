@@ -1,3 +1,4 @@
+import { AutomationClock } from '@agentmux/automation'
 import type { MotePreferencesTarget } from './mote/preferences.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
@@ -99,6 +100,7 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
     prompt?: string
     agentMuxNote?: string
     futureIntent?: { intentId: string; occurrenceAt: number }
+    restoredFrom?: string
   }
   lastCompletionId?: string
   /** Last claimed tick; durability may be unconfirmed. Read-only checks create no claim. */
@@ -131,6 +133,7 @@ export type ContinuousProgressSchedulerOptions = {
 export class ContinuousProgressScheduler {
   private readonly now: () => number
   private readonly id: () => string
+  private readonly clock: AutomationClock
   private moteLoops = new Map<string, Map<string, number>>()
   private loops = new Map<string, ContinuousProgressLoop>()
   private readonly directoryLoops = new Map<string, Map<string, number>>()
@@ -141,6 +144,7 @@ export class ContinuousProgressScheduler {
   constructor(options: ContinuousProgressSchedulerOptions = {}) {
     this.now = options.now ?? Date.now
     this.id = options.id ?? mintObjectId
+    this.clock = new AutomationClock(this.id)
   }
 
   restore(records: readonly ContinuousProgressLoop[]): void {
@@ -302,12 +306,10 @@ export class ContinuousProgressScheduler {
 
   due(now = this.now(), onlyLoopId?: string, eligible?: (loopId: string) => boolean,
       inspectPaused?: (loop: Readonly<ContinuousProgressLoop>) => boolean): ContinuousProgressLoop[] {
-    const selected = onlyLoopId === undefined ? this.loops.values() : [this.loops.get(onlyLoopId)]
-    return [...selected]
-      .filter((loop): loop is ContinuousProgressLoop => !!loop && loop.nextCheckAt <= now &&
-        (loop.status === 'active' || loop.status === 'paused' && inspectPaused?.(loop) === true) &&
-        (eligible?.(loop.loopId) ?? true))
-      .map((loop) => structuredClone(loop))
+    const exact = onlyLoopId === undefined ? undefined : this.loops.get(onlyLoopId)
+    const selected = onlyLoopId === undefined ? this.loops.values() : exact ? [exact] : []
+    return this.clock.due(selected, now, loop => eligible?.(loop.loopId) ?? true, inspectPaused)
+      .map(loop => structuredClone(loop))
   }
 
   /** On restart, recover at most one current due tick per loop; missed periods are never replayed. */
@@ -320,12 +322,11 @@ export class ContinuousProgressScheduler {
 
   claimTick(loopId: string, now = this.now()): { loop: ContinuousProgressLoop; tickId: string } | null {
     const loop = this.require(loopId)
-    if (loop.status !== 'active' || loop.nextCheckAt > now) return null
-    const tickId = this.id()
-    const nextCheckAt = isAgentSchedule(loop) ? loop.nextCheckAt : now + loop.intervalMs
-    const updated = { ...loop, lastTickId: tickId, lastTickAt: now, nextCheckAt }
+    const claim = this.clock.claim(loop, now, isAgentSchedule(loop) ? loop.nextCheckAt : now + loop.intervalMs)
+    if (!claim) return null
+    const updated = { ...loop, ...claim }
     this.setLoop(updated)
-    return { loop: { ...updated }, tickId }
+    return { loop: { ...updated }, tickId: claim.lastTickId }
   }
 
   private require(loopId: string): ContinuousProgressLoop {
@@ -356,7 +357,10 @@ export function parseGoalContinuationLoop(value: unknown): ContinuousProgressLoo
       !(loop.initialDelivery.condition.afterSubmissionId === null || validId(loop.initialDelivery.condition.afterSubmissionId))) throw new Error('Goal continuation identity or original initial receipt is unconfirmed.')
   if (loop.pendingCompletion && (!validId(loop.pendingCompletion.id) || !validId(loop.pendingCompletion.operationId) ||
       typeof loop.pendingCompletion.prompt !== 'string' || !validId(loop.pendingCompletion.condition?.expectedRun?.runId) ||
-      !Object.hasOwn(loop.pendingCompletion.condition, 'afterSubmissionId') || !(loop.pendingCompletion.condition.afterSubmissionId === null || validId(loop.pendingCompletion.condition.afterSubmissionId)))) throw new Error('Original continuation transaction is unconfirmed.')
+      !Object.hasOwn(loop.pendingCompletion.condition, 'afterSubmissionId') || !(loop.pendingCompletion.condition.afterSubmissionId === null || validId(loop.pendingCompletion.condition.afterSubmissionId)) ||
+      loop.pendingCompletion.restoredFrom !== undefined && (!validId(loop.pendingCompletion.restoredFrom) ||
+        loop.pendingCompletion.restoredFrom !== loop.initialDelivery.condition.expectedRun.runId ||
+        loop.pendingCompletion.restoredFrom === loop.pendingCompletion.condition.expectedRun.runId))) throw new Error('Original continuation transaction is unconfirmed.')
   if (loop.goalInstruction !== undefined && typeof loop.goalInstruction !== 'string') throw new Error('Original Goal Loop instruction is invalid.')
   if (loop.lastMutation && (!validId(loop.lastMutation.operationId) || !['pause', 'resume', 'stop', 'check', 'update'].includes(loop.lastMutation.action) || !Number.isSafeInteger(loop.lastMutation.expectedRevision))) throw new Error('Original continuation mutation is unconfirmed.')
   optionalInputEpoch(loop.inputEpoch)

@@ -1,0 +1,17 @@
+{
+  "name": "@agentmux/automation",
+  "version": "0.1.0",
+  "description": "Host-independent automation timing, occurrence claims, and execution isolation",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "pnpm build"
+  },
+  "devDependencies": { "typescript": "^5.9.0" }
+}

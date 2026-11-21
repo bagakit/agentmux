@@ -1,6 +1,6 @@
 import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
-import { readGoalInputEpoch, openGoalFiniteInput, openGoalFiniteInspection } from './goal-finite-runtime.js'
+import { readGoalInputEpoch } from './goal-finite-runtime.js'
 import { demandAgentReferenceKey, type DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import { createHash } from 'node:crypto'
 import { mkdir, realpath } from 'node:fs/promises'
@@ -12,7 +12,7 @@ import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, resolveGoalsPreferences, type Go
 import { readGoalWorkflowPlan, readGoalWorkflowPreferences } from './goal-workflow-settings.js'
 import { goalPmoOperation } from './goal-pmo-origin.js'
 import { dirname, join } from 'node:path'
-import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
+import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, type AgentMuxRpcCallContext,
   type AgentMuxSpatialStateStore, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type ContinuousProgressLoop } from '@agentmux/core'
 import type { AgentMuxControlDemandStartRequest, AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { AgentMuxNameContext } from '@agentmux/core/spatial-graph'
@@ -26,21 +26,17 @@ import { GoalResponsibilityOwner } from './goal-responsibility-owner.js'
 import { GoalPatrolOwner } from './goal-patrol-owner.js'
 import { GoalDispatchInputOwner } from './goal-dispatch-input.js'
 import { goalRoleInputNote } from './goal-role-input.js'
+import { resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { isGoalSupervisor } from './goal-supervisor-identity.js'
 import type { DemandAlignmentConfirmer } from '@agentmux/demand/goals'
-import { createGoalRuntime, type GoalExecutionClient } from './goal-runtime.js'
-import { ContinuousProgressLoopManager, waitingGoalInitial } from './continuous-progress-loop-manager.js'
-import { readSchedulePlugins } from './schedule-plugins.js'
-import { ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
-import { deliverContinuousProgress } from './continuous-progress-delivery.js'
-import { checkInHumanObservation } from './agent-schedule-check-in.js'
+import { createHostAutomation, type HostAutomationOptions } from './automation-owner.js'
+import { waitingGoalInitial } from './continuous-progress-loop-manager.js'
 import { createGoalParticipationOwner } from './goal-participation-owner.js'
 import { createGoalApprovalOwner } from './goal-approval-owner.js'
 import { admittedDemandParticipation } from './demand-participation.js'
 import { hostNameHistory } from './name-history.js'
 import { ScratchTopics } from './mote-resources.js'
 import { hostGoalAddress, projectHostGoal } from './goal-projection.js'
-import { createGoalAutomationPause } from './goal-automation-pause.js'
 import { createGoalWorkerCloseout } from './goal-worker-closeout.js'
 import { readOriginalMoteConfiguration } from './mote-resources.js'
 import type { FileReadParams, FileReadResult } from '@agentmux/core/files'
@@ -55,21 +51,14 @@ const preparedStart = (receipt: DemandReceipt, operationId: string) => {
 }
 
 /** One original Demand store and automatic input owner, independent of every presentation client. */
-export function createHostGoals(options: {
-  configurationPath: string
-  runtime(): AgentMuxHeadlessRuntime
-  clients?(): readonly { hostId: string; client: GoalExecutionClient }[]
-  subscribeClients?(listener: () => void): () => void
+export function createHostGoals(options: HostAutomationOptions & {
   spatial?: AgentMuxSpatialStateStore
   files?(input: FileReadParams): Promise<FileReadResult>
   coreCall<M extends AgentMuxRpcMethod>(hostId: string, method: M, params: AgentMuxRpcParams<M>, context: AgentMuxRpcCallContext): Promise<AgentMuxRpcResult<M>>
   projects(): Promise<readonly { projectId: string; name: string }[]>
   changed?(ids: string[]): void
-  /** Injection only qualifies an explicit client veto, never a Host-owned draft projection. */
-  inputOccupied?: Parameters<typeof createGoalRuntime>[0]['inputOccupied']
-  subscribeInputOccupation?: Parameters<typeof createGoalRuntime>[0]['subscribeInputOccupation']
   desktopCloseoutOccupation?: Parameters<typeof createGoalWorkerCloseout>[0]['desktopOccupation']
-}) {
+}, automation?: ReturnType<typeof createHostAutomation>) {
   const root = dirname(options.configurationPath)
   const demands = openDemandStore({ root: join(root, 'demands'),
     goalTicketSigner: async () => options.runtime().client.prepareGoalTicketSigner(await planOwner()) })
@@ -101,38 +90,8 @@ export function createHostGoals(options: {
     client: () => options.runtime().client, changed: id => changed([id]) })
   const readGoal = async (goal: Demand) => ({ ...await projectGoal(goal), ...await approvals.read(goal) })
 
-  const inputCancellations = new Set<(control: import('./goal-runtime.js').GoalAgentControl) => void>()
-  const clients = () => [{ hostId: 'local', client: options.runtime().client }, ...(options.clients?.() ?? [])]
-  const exact = (hostId: string) => {
-    const values = clients().filter(value => value.hostId === hostId)
-    if (values.length !== 1) throw new AgentMuxError('The original Goal Host is unavailable or ambiguous. Its identities and input are retained.', 'CONTROL_UNAVAILABLE')
-    return values[0]!.client
-  }
-  const runtime = createGoalRuntime({ clients,
-    openFinite: (input, context) => openGoalFiniteInput({ runtime: options.runtime, clients }, input, context),
-    openFiniteInspection: (input, context) => openGoalFiniteInspection({ runtime: options.runtime, clients }, input, context),
-    ...(options.subscribeClients ? { subscribeClients: options.subscribeClients } : {}),
-    ...(options.inputOccupied ? { inputOccupied: options.inputOccupied } : {}),
-    subscribeInputOccupation: listener => {
-      inputCancellations.add(listener)
-      const external = options.subscribeInputOccupation?.(listener)
-      return () => { inputCancellations.delete(listener); external?.() }
-    },
-    checkIn: async (target, now, signal) => {
-      const client = exact(target.hostId), before = await client.statusAgent(target.agentSessionId)
-      signal.throwIfAborted()
-      const timeline = await client.sessionTimeline(target.agentSessionId)
-      const page = await client.sessionHistoryPage(target.agentSessionId, { limit: 100, refreshNativeSource: true, requireCurrentSource: true, signal })
-      const after = await client.statusAgent(target.agentSessionId), handle = after.session.nativeHandle
-      signal.throwIfAborted()
-      if (before.session.run.runId !== after.session.run.runId || JSON.stringify(before.session.nativeHandle) !== JSON.stringify(handle) ||
-          handle?.kind !== 'provider' || handle.providerId !== page.source.providerId || handle.sessionId !== page.source.nativeSessionId)
-        return { known: false, reason: 'The original Run or current conversation source changed. No human silence or response was inferred.' }
-      return checkInHumanObservation(target.agentSessionId, timeline, page, now)
-    } })
-  const progress = new ContinuousProgressLoopManager(ContinuousProgressLoopStore.forUserData(root),
-    (...args) => deliverContinuousProgress(runtime, ...args), undefined,
-    (loop, tickId, now, signal) => runtime.observeContinuousProgress(loop, tickId, now, signal), runtime,
+  const { clients, exact, runtime, progress, automaticInput } = automation ?? createHostAutomation(options)
+  const releaseAutomationGoal = progress.setGoalOwner(
     { read: id => demands.get(id), subscribe: listener => demands.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)),
       workflowGuidance: async loopId => {
         const { maxConcurrent, maxAttempts } = await readGoalWorkflowPreferences(options.configurationPath)
@@ -152,11 +111,8 @@ export function createHostGoals(options: {
         await current(context)
         await startGoal(await get(source.goalId), original.agentSessionId, initial.operationId, context,
           { intervalMs: loop.intervalMs, alignmentRevision: source.alignmentRevision }, undefined, loop.inputEpoch, loop)
-      } }, () => readSchedulePlugins(root))
+      } })
   const dispatch = new GoalDispatchInputOwner(demands, runtime)
-  const automaticInput = createGoalAutomationPause({ ownerInstanceId: () => options.runtime().ownerIdentity().ownerInstanceId,
-    get client() { return options.runtime().client }, progress,
-    cancel: control => { for (const listener of inputCancellations) listener(control) } })
   let attention: GoalDelegationAttentionOwner, starts: GoalStartResponsibilityOwner,
     responsibility: GoalResponsibilityOwner, patrol: GoalPatrolOwner
   const changeReaders = new Set<(change: import('@agentmux/core').GoalChanges) => void | Promise<void>>()
@@ -194,9 +150,12 @@ export function createHostGoals(options: {
   delegations.workflowBudget = async (goalId, intent) => {
     const loop = (await progress.listGoals(goalId)).find(item => item.loopId === intent.workflowLoopId)
     if (loop?.status !== 'active' || loop.hostId !== intent.hostId || loop.agentSessionId !== intent.ownerAgentSessionId ||
-        loop.initialDelivery?.condition.expectedRun.runId !== intent.ownerRunId ||
         loop.taskSource?.kind !== 'goal' || loop.taskSource.alignmentRevision !== intent.alignmentRevision)
       throw new AgentMuxError('This workflow attempt does not name the active original Goal continuation. Inspect that Goal and its original input; manual work remains available.', 'CONTROL_REQUEST_CONFLICT')
+    const observed = await runtime.observeGoalAgent(intent.hostId, intent.ownerAgentSessionId)
+    const destination = resolveGoalLoopExecution(loop, observed.session)
+    if (destination.state !== 'ready' || destination.destination.runId !== intent.ownerRunId)
+      throw new AgentMuxError('This workflow attempt does not name the current Run of the original Goal Supervisor.', 'CONTROL_REQUEST_CONFLICT')
     return readGoalWorkflowPreferences(options.configurationPath).catch(() => {
       throw new AgentMuxError('The saved Workflow budget is unconfirmed. Inspect Goals → Workflows before a new automatic dispatch; original work remains available.', 'CONTROL_UNAVAILABLE')
     })
@@ -225,7 +184,7 @@ export function createHostGoals(options: {
   })
   let starting: Promise<void> | undefined
   const start = () => starting ??= (async () => {
-    const outcomes = await Promise.allSettled([progress.start(), attention.start(), starts.start(), responsibility.start(), patrol.start(), workflowReview.start()])
+    const outcomes = await Promise.allSettled([...(!automation ? [progress.start()] : []), attention.start(), starts.start(), responsibility.start(), patrol.start(), workflowReview.start()])
     const failures = outcomes.filter(result => result.status === 'rejected').map(result => result.reason)
     if (failures.length) throw new AggregateError(failures, 'Some original Goal observers could not start; healthy domains and Agents remain available.')
   })()
@@ -618,5 +577,5 @@ export function createHostGoals(options: {
       return hostNameHistory(options.spatial, demands, query)
     }, demands, runtime, start,
     list: async () => projectGoals(await demands.list()),
-    async dispose() { releaseStoreChanges(); releaseLoopChanges(); loopSummaries.clear(); changeReaders.clear(); attention.dispose(); starts.dispose(); responsibility.dispose(); patrol.dispose(); workflowReview.dispose(); await progress.stop() } }
+    async dispose() { releaseStoreChanges(); releaseLoopChanges(); loopSummaries.clear(); changeReaders.clear(); attention.dispose(); starts.dispose(); responsibility.dispose(); patrol.dispose(); workflowReview.dispose(); releaseAutomationGoal(); if (!automation) await progress.stop() } }
 }

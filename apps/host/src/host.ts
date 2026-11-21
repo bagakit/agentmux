@@ -1,4 +1,5 @@
 import { homeZoneId } from './mote-model.js'
+import { createHostAutomation } from './automation-owner.js'
 import { createMoteScheduleThreads } from './mote-schedule-threads.js'
 import { moteExecutorPriority } from '@agentmux/core/mote-preferences'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
@@ -104,6 +105,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   let relay: RelayTransportController | undefined
   let outbound: ReturnType<typeof createOutboundRelayAccess> | undefined
   let local: Awaited<ReturnType<typeof startLocalRelay>> | undefined
+  let automation: ReturnType<typeof createHostAutomation> | undefined
   let goals: ReturnType<typeof createHostGoals> | undefined
   let motePresence: ReturnType<typeof createHostMotePresence> | undefined
   let mobileIncidents: ReturnType<typeof createHostMobileIncidents> | undefined
@@ -113,7 +115,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     mobileState = { state: 'unavailable', message: '原 Host 可选连接已停止；Agent 会话保留。' }
     const errors: unknown[] = []
     for (const close of [() => outbound?.close(), () => tailcat?.close(), () => relay?.stop(), () => local?.stop(), () => deviceAccess.flush(),
-      () => mobileIncidents?.flush(), () => moteDirect?.dispose(), () => moteGroups?.dispose(), () => motePresence?.dispose(), () => goals?.dispose(), () => connectionOwner?.close(), () => runtime?.stop()]) {
+      () => mobileIncidents?.flush(), () => moteDirect?.dispose(), () => moteGroups?.dispose(), () => motePresence?.dispose(), () => goals?.dispose(), () => automation?.progress.stop(), () => connectionOwner?.close(), () => runtime?.stop()]) {
       try { await close() } catch (error) { errors.push(error) }
     }
     if (errors.length === 1) throw errors[0]
@@ -175,7 +177,11 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     if (!runtime) throw new AgentMuxError('The original Host is not yet available. Original operations and healthy Agents are retained.', 'CONTROL_UNAVAILABLE')
     return runtime
   }
-  if (configurationPath) goals = createHostGoals({ configurationPath, spatial: spatialState, runtime: originalRuntime,
+  if (configurationPath) {
+    automation = createHostAutomation({ configurationPath, runtime: originalRuntime,
+      ...(options.connections?.clients ? { clients: options.connections.clients } : {}),
+      ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}) })
+    goals = createHostGoals({ configurationPath, spatial: spatialState, runtime: originalRuntime,
     desktopCloseoutOccupation: async (agentSessionId, closeoutRunId, context, closeout) => {
       const desktop = await desktopClient(closeout ? { transport: 'unix' } : context)
       try {
@@ -195,7 +201,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       const client = matches.length === 1 ? matches[0]!.client : undefined
       if (!client || !('forwardRpc' in client) || !client.forwardRpc) throw new AgentMuxError('The exact original Goal message Host is unavailable or ambiguous. Original messages and Agents are retained.', 'CONTROL_UNAVAILABLE')
       return await client.forwardRpc(method, params, context)
-    } })
+    } }, automation)
+  }
   moteMain = configurationPath && content?.files ? createHostMoteMainReader({ configurationPath, spatial: spatialState, files: content.files }) : undefined
   const moteDialogue = moteMain && options.store instanceof AgentMuxFileAgentSessionStore ? createHostMoteDialogue({
     main: moteMain, spatial: spatialState, store: new MoteDialogueStore(join(dirname(options.store.path), 'mote-dialogue.sqlite')),
@@ -210,7 +217,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       return matches[0]!.client
     }
   }) : undefined
-  if (configurationPath && content?.files && moteMain && goals) motePresence = createHostMotePresence({ configurationPath, spatial: spatialState, files: content.files, main: moteMain, schedules: goals.schedules, ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}),
+  if (configurationPath && content?.files && moteMain && automation) motePresence = createHostMotePresence({ configurationPath, spatial: spatialState, files: content.files, main: moteMain, schedules: automation.progress, ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}),
     clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(options.connections?.clients?.() ?? [])] })
   const moteQuickPreferences = content?.files && moteMain ? new HostMoteQuickPreferences({ files: content.files, main: moteMain,
     ...(moteDialogue ? { recordMainSource: moteDialogue.recordMainSource, prepareMainSource:moteDialogue.prepareMainSource } : {}),
@@ -251,10 +258,10 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       client: { readAgentSession: id => originalRuntime().client.readAgentSession(id),
         readMessage: input => originalRuntime().client.readMessage(input),
         enqueuePublishedMoteReport: (input, assertCurrent) => originalRuntime().client.enqueuePublishedMoteReport(input, assertCurrent) } }) : undefined
-  if (content && goals) goals.schedules.setMoteScheduleScope(target => content.moteTargets.readTarget(target))
+  if (content && automation) automation.progress.setMoteScheduleScope(target => content.moteTargets.readTarget(target))
   if (moteDirect && moteGroups && moteMain && moteGroupStore && moteDirectStore) {
     const main = moteMain
-    goals?.schedules.setMoteWorkOwner({
+    automation?.progress.setMoteWorkOwner({
       dispatch: (work, body, operationId, assertCurrent) => work.kind === 'group'
         ? moteGroups.dispatchWork(work, body, operationId, assertCurrent) : moteDirect.dispatchWork(work, body, operationId, assertCurrent),
       readHistory: (work, query, latest) => (work.kind === 'group' ? moteGroupStore : moteDirectStore).scheduledHistory(query, latest),
@@ -263,7 +270,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   }
   const spatialAgentControl = configurationPath ? createHostSpatialAgentControl({ configurationPath, spatial: spatialState, runtime: originalRuntime,
     agentMuxContext: async request => await goals?.contextForSpatialOpen(request) }) : undefined
-  if (goals && moteMain && content?.files && spatialAgentControl && options.store instanceof AgentMuxFileAgentSessionStore) {
+  if (automation && moteMain && content?.files && spatialAgentControl && options.store instanceof AgentMuxFileAgentSessionStore) {
     const files = content.files
     const threads = createMoteScheduleThreads({
       path: join(dirname(options.store.path), 'mote-schedule-threads.sqlite'),
@@ -291,7 +298,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
         return result.agent.agentSessionId
       }
     })
-    goals.schedules.setMoteScheduleThreads(threads)
+    automation.progress.setMoteScheduleThreads(threads)
   }
   const service = {
     spatialState,
@@ -310,7 +317,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     ...(mobileIncidents ? { clientIncidents: mobileIncidents.clientIncidents, mobileWebReports: mobileIncidents.mobileWebReports } : {}),
     ...(configurationPath ? { settingsResources: createHostSettingsResourceRead(configurationPath), appearance: createHostAppearanceObservation(configurationPath) } : {}),
     ...content,
-    ...(goals ? { goalControl: goals.execute, goalInputEpoch: goals.inputEpoch, goalParticipation: goals.participation, goalApproval: goals.approval, nameHistory: goals.nameHistory, goalChanges: goals.goalChanges, progress: goals.progress, schedules: goals.schedules, goalDelegations: goals.goalDelegations, automaticInput: goals.automaticInput } : {}),
+    ...(automation ? { progress: { call: automation.progress.callProgress.bind(automation.progress) }, schedules: automation.progress, automaticInput: automation.automaticInput } : {}),
+    ...(goals ? { goalControl: goals.execute, goalInputEpoch: goals.inputEpoch, goalParticipation: goals.participation, goalApproval: goals.approval, nameHistory: goals.nameHistory, goalChanges: goals.goalChanges, goalDelegations: goals.goalDelegations } : {}),
     snapshot: createHostSnapshotObservation(configurationPath, () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(options.connections?.clients?.() ?? [])],workspaceResources),
     spatialPresentation: createHostSpatialPresentation({ ...(configurationPath ? { configurationPath } : {}), clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(options.connections?.clients?.() ?? [])] }),
     mobileAssets,
@@ -483,6 +491,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     void tailcat.start()
     await connectionOwner?.start(runtime)
     await motePresence?.start()
+    if (automation) void automation.progress.start().catch(error => process.emitWarning(`Starting original Automation is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Saved arrangements and manual Agent input remain available.`, { code: 'AUTOMATION_UNCONFIRMED' }))
     if (goals) void goals.start().catch(error => process.emitWarning(`Starting original Goal automation is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Goal records and manual Agent input remain available.`, { code: 'GOAL_AUTOMATION_UNCONFIRMED' }))
     await initializeMobile()
 

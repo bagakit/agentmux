@@ -1,4 +1,5 @@
 import { DateTime } from 'luxon'
+import { nextIntervalOccurrence } from '@agentmux/automation'
 import { isAgentSchedule, type ContinuousProgressLoop } from './continuous-progress-scheduler.js'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from './agent-schedule.js'
 
@@ -46,17 +47,7 @@ export function latestCalendarOccurrence(input: AgentScheduleCalendar, due: numb
   return due
 }
 
-/** The original due timestamp anchors the cadence; missed occurrences collapse to the latest. */
-export function latestIntervalOccurrence(due: number, now: number, everyMs: number): number {
-  if (due > now) return due
-  return due + Math.floor((now - due) / everyMs) * everyMs
-}
-
-/** Null keeps the schedule recoverable when its next absolute time is not representable. */
-export function nextIntervalOccurrence(due: number, now: number, everyMs: number): number | null {
-  const next = latestIntervalOccurrence(due, now, everyMs) + everyMs
-  return Number.isSafeInteger(next) && Number.isFinite(new Date(next).getTime()) ? next : null
-}
+export { latestIntervalOccurrence, nextIntervalOccurrence } from '@agentmux/automation'
 
 export type ScheduleOccurrenceWindow = Readonly<{ from: number; to: number }>
 /** A display reference to the original record, never an input claim or mutation receipt. */

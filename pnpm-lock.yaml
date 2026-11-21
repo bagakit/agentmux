@@ -305,6 +305,9 @@ importers:
 
   apps/host:
     dependencies:
+      '@agentmux/automation':
+        specifier: workspace:*
+        version: link:../../packages/automation
       '@agentmux/capsule':
         specifier: workspace:*
         version: link:../../packages/capsule
@@ -704,8 +707,17 @@ importers:
         specifier: ^5.9.0
         version: 5.9.3
 
+  packages/automation:
+    devDependencies:
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+
   packages/core:
     dependencies:
+      '@agentmux/automation':
+        specifier: workspace:*
+        version: link:../automation
       '@agentmux/capsule':
         specifier: workspace:*
         version: link:../capsule

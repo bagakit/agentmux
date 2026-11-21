@@ -1230,6 +1230,7 @@ export type AgentMuxAgentSession = {
     /** Logical identity when captured at admission; operationId always binds the Run and bytes. */
     submissionId?: string
     completionId?: string
+    restoredFrom?: string
     futureIntent?: AgentFuturePromptOccurrence
     operationId: string
     /** Original native output boundary retained for passive future-message idle confirmation. */

@@ -99,6 +99,8 @@ type AgentMuxAgentPromptContent = {
   preparationRetry?: import('./prompt-preparation.js').AgentPromptPreparationRetryFence
   /** Conditional automation: abandon if this Run/turn completion no longer applies. */
   expectedCompletionId?: string
+  /** First input on a verified native continuation of this earlier Run. */
+  expectedRestoredFromRunId?: string
   /** Exact saved future-message intent; never authorizes interruption or uncertain turns. */
   expectedFutureIntent?: import('./types.js').AgentFuturePromptOccurrence
   /** New automatic admission only: final Native cursor must equal this observed input fence. */
@@ -122,12 +124,12 @@ export type AgentMuxAgentPromptInput = AgentMuxAgentPromptContent & (
   (AgentPromptCondition & { admissionIntent?: never }) |
   { expectedRun: AgentMuxRunRef; inputEpoch?: string; afterSubmissionId?: never;
     admissionIntent: import('./agent-prompt-condition.js').AgentDirectedPromptTarget; execution: 'immediate'; expectedCompletionId?: never;
-    expectedFutureIntent?: never; expectedInputByte?: never; preparationRetry?: never }
+    expectedFutureIntent?: never; expectedRestoredFromRunId?: never; expectedInputByte?: never; preparationRetry?: never }
 )
 
 /** Explicit manual answer to an exact Provider-owned asynchronous question record. */
 export type AgentMuxSessionQuestionReplyInput = AgentPromptCondition & Omit<AgentMuxAgentPromptContent,
-  'prompt' | 'agentMuxNote' | 'inputContext' | 'inputContextCapture' | 'execution' | 'expectedCompletionId' | 'expectedInputByte' | 'expectedFutureIntent'> & {
+  'prompt' | 'agentMuxNote' | 'inputContext' | 'inputContextCapture' | 'execution' | 'expectedCompletionId' | 'expectedRestoredFromRunId' | 'expectedInputByte' | 'expectedFutureIntent'> & {
   source: AgentSessionHistorySource
   turnId: string
   recordId: string

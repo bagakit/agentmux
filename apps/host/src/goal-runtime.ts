@@ -39,7 +39,7 @@ export type GoalFiniteAccessInput = { reference: DemandSpaceMemberReference; acc
 export type GoalAgentControl = { kind: 'agent'; hostId: string; agentSessionId: string; run: AgentMuxRunRef; expectedRuntimeId?: string }
 export type GoalDispatchReference = { goalId: string; operationId: string; inputEpoch?: string }
 export type GoalExecutionClient = AgentMuxClient | AgentMuxHostedClient
-type Automation = { completionId?: string; futureIntent?: { intentId: string; occurrenceAt: number };
+type Automation = { completionId?: string; restoredFrom?: string; futureIntent?: { intentId: string; occurrenceAt: number };
   inputByte?: number; isCurrent(): boolean; onDispatch?(): void; signal: AbortSignal }
 type Attention = { inputEpoch?: string; hostId: string; supervisorAgentSessionId: string; supervisorRunId: string; operationId: string; producer?: 'message'; expectedRuntimeId?: string }
 
@@ -57,7 +57,7 @@ export interface GoalRuntimePort {
   observeOriginalRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
   observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void): () => void
   observeInputOccupation(listener: (control: GoalAgentControl) => void): () => void
-  observeContinuousProgress(target: ContinuousProgressTarget & { futureIntentId?: string }, tickId: string, now: number, signal?: AbortSignal): Promise<ContinuousProgressObservation>
+  observeContinuousProgress(target: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'futureIntentId' | 'taskSource' | 'initialDelivery' | 'inputEpoch'>, tickId: string, now: number, signal?: AbortSignal): Promise<ContinuousProgressObservation>
   submitPrompt(control: GoalAgentControl, prompt: string, operationId: string, condition: AgentPromptInputBinding,
     automation?: Automation, choice?: { allowUncertainTurn?: true; execution?: AgentPromptExecution; preparationRetry?: AgentPromptPreparationRetryFence },
     authorHuman?: boolean, agentMuxNote?: string, sourceChannel?: AgentMessageChannel,
@@ -196,8 +196,9 @@ export function createGoalRuntime(options: {
       const base: ContinuousProgressObservation = { session: value.session, observation: value.observation,
         inputByte: value.run.acceptedInputBytes, ...(inputOccupied === undefined ? {} : { inputOccupied }), tickId, now }
       const decision = decideContinuousProgress(base)
-      const needsInitialObservation = target.futureIntentId && decision.kind === 'skip' && decision.reason === 'unknown-status' &&
-        base.inputByte !== null && base.observation.process === 'running' &&
+      const restoredGoal = target.taskSource?.kind === 'goal' && target.initialDelivery?.state === 'confirmed' && target.initialDelivery.condition.expectedRun.runId !== value.session.run.runId
+      const needsInitialObservation = (target.futureIntentId || restoredGoal) && decision.kind === 'skip' && decision.reason === 'unknown-status' &&
+        base.inputByte !== null && base.observation.process === 'running' && base.observation.readiness !== 'unknown' &&
         (base.session.promptCompletionAdmission === undefined || agentPromptNotApplied(base.session))
       const futureInputActivity = needsInitialObservation ? await exact(target.hostId).readAgentInputActivity({ kind: 'prompt',
         agentSessionId: target.agentSessionId, expectedRun: value.session.run, submissionId: tickId }) : undefined
@@ -235,7 +236,7 @@ export function createGoalRuntime(options: {
           return await submit({ ...content, ...binding, execution: 'immediate' })
         }
         return await submit({ ...content, ...binding,
-          ...(automation ? { signal: automation.signal, ...(automation.futureIntent ? { expectedFutureIntent: automation.futureIntent } : automation.completionId === undefined ? {} : { expectedCompletionId: automation.completionId }), ...(automation.inputByte === undefined ? {} : { expectedInputByte: automation.inputByte }) } : {}),
+          ...(automation ? { signal: automation.signal, ...(automation.futureIntent ? { expectedFutureIntent: automation.futureIntent } : automation.completionId === undefined ? {} : { expectedCompletionId: automation.completionId }), ...(automation.restoredFrom === undefined ? {} : { expectedRestoredFromRunId: automation.restoredFrom }), ...(automation.inputByte === undefined ? {} : { expectedInputByte: automation.inputByte }) } : {}),
           ...(!automation && choice?.execution ? { execution: choice.execution } : {}), ...(!automation && choice?.preparationRetry ? { preparationRetry: choice.preparationRetry } : {}),
           ...(!automation && choice?.allowUncertainTurn ? { allowUncertainTurn: true } : {}),
         })

@@ -9,6 +9,7 @@ import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentProviderRegistry, type AgentProviderPromptExecutionContext, type AgentProviderPromptImage, type AgentProviderPreparedPromptTransport } from './agent-provider.js'
 import { agentTurnCompletionIdentity, agentTurnEndBoundary, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
+import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
 import { hasSelectedNativeTarget } from './agent-native-source.js'
 import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-state.js'
 import { invalidateAgentIdleEvidence } from './agent-semantic-state.js'
@@ -258,6 +259,7 @@ export type AgentPromptInputControl = {
   onlyIfUnclaimed?: boolean
   requiredNativeSource?: { providerId: string; nativeSessionId: string }
   idleOnly?: AgentMuxMessageIdleBoundary
+  restoredFrom?: string
   /** An automatic producer may narrow native dispatch without granting admission. */
   nativeIdleOnly?: true
 }
@@ -359,7 +361,7 @@ export class AgentPromptSubmissionCoordinator {
     const admissionIntent: AgentPromptAdmissionIntent = condition
       ? { kind: 'exact-condition', condition: structuredClone(condition) }
       : structuredClone(binding as Exclude<AgentPromptAdmissionIntent, { kind: 'exact-condition' }>)
-    if (manual && (expectedCompletionId !== undefined || expectedFutureIntent !== undefined)) throw new AgentMuxError(
+    if (manual && (expectedCompletionId !== undefined || expectedFutureIntent !== undefined || control?.restoredFrom !== undefined)) throw new AgentMuxError(
       'Automatic input must keep its exact admission condition.', 'INVALID_AGENT_PROMPT')
     // The explicit producer supplies message identity; this public coordinator's
     // omitted key means its original prompt API, never a guess from input text.
@@ -657,11 +659,14 @@ export class AgentPromptSubmissionCoordinator {
     }
     let nativeFutureAdmissionReady = false
     let futureInitialIdle: { sourceId: string; id: string; predecessor: NonNullable<AgentMuxAgentSession['nativePromptPredecessor']>; handle: AgentMuxAgentSession['nativeHandle']; operationId: string; inputByte: number } | undefined
+    const restoredFrom = control?.restoredFrom
     const restoredIdleBoundary = (current: AgentMuxStoredAgentSession) => {
       const predecessor = current.nativePromptPredecessor
       if (!predecessor || !sameRun(predecessor.run, current.run) || current.retiredRuns.at(-1)?.runId !== predecessor.previousRun.runId ||
           current.semanticStatus?.state === 'working' ||
           subagentScopeMatches(current.nativeSubagents, current) && (current.nativeSubagents.unconfirmed || agentHasActiveSubagents(current.nativeSubagents))) return
+      if (restoredFrom !== undefined && (agentTurnCompletionIdentity(current) !== undefined || agentTurnEndBoundary(current) !== undefined ||
+          !sessionSemanticResumeSourceRuns(current).includes(restoredFrom))) return
       const operations = Object.values(current.continuityOperations ?? {}).filter(operation => operation.agentSessionId === current.agentSessionId &&
         operation.kind === 'resumed' && operation.newRun?.runId === current.run.runId && operation.previousRun?.runId === predecessor.previousRun.runId)
       if (operations.length !== 1) return
@@ -676,10 +681,10 @@ export class AgentPromptSubmissionCoordinator {
           current.terminalPromptSubmission && current.terminalPromptSubmission.submissionId !== submissionId && !agentPromptNotApplied(current)) return
       return { predecessor, handle: current.nativeHandle, operationId: operation.operationId, inputByte: byte }
     }
-    const assertFutureInitialIdle = async (): Promise<void> => {
-      if (!expectedFutureIntent) return
+    const assertRestoredInitialIdle = async (): Promise<void> => {
+      if (!expectedFutureIntent && restoredFrom === undefined) return
       const current = await refreshSession(session.agentSessionId, session.run)
-      if (!futureInitialIdle && (agentTurnCompletionIdentity(current) !== undefined || agentTurnEndBoundary(current) !== undefined)) return
+      if (expectedFutureIntent && !futureInitialIdle && (agentTurnCompletionIdentity(current) !== undefined || agentTurnEndBoundary(current) !== undefined)) return
       assertInteraction(current)
       const boundary = restoredIdleBoundary(current)
       if (!boundary || !futureInitialIdle && (current.promptCompletionAdmission || current.terminalPromptSubmission) && !agentPromptNotApplied(current)) throw new AgentMuxError(
@@ -693,14 +698,16 @@ export class AgentPromptSubmissionCoordinator {
           'The original restored native idle source changed. Its future occurrence remains due.', 'AGENT_TURN_END_UNCONFIRMED')
       futureInitialIdle ??= { ...boundary, sourceId: evidence.sourceId, id: evidence.id }
     }
-    const assertFutureClaimCurrent = (current: AgentMuxStoredAgentSession): void => {
-      if (!futureInitialIdle || !expectedFutureIntent) return
-      const saved = current.futurePromptIntents?.[expectedFutureIntent.intentId]
-      if (!isDeepStrictEqual(restoredIdleBoundary(current), { predecessor: futureInitialIdle.predecessor, handle: futureInitialIdle.handle,
-          operationId: futureInitialIdle.operationId, inputByte: futureInitialIdle.inputByte }) ||
-          !saved?.active || saved.prompt !== prompt || promptMessageIdentity(saved.message) !== promptMessageIdentity(message) ||
-          saved.lastOccurrenceAt !== expectedFutureIntent.occurrenceAt || saved.lastOperationId !== submissionId) throw new AgentMuxError(
-        'The original claimed future input or restored idle boundary changed before dispatch.', 'AGENT_COMPLETION_CHANGED')
+    const restoredBoundaryCurrent = (current: AgentMuxStoredAgentSession): boolean => futureInitialIdle !== undefined &&
+      isDeepStrictEqual(restoredIdleBoundary(current), { predecessor: futureInitialIdle.predecessor, handle: futureInitialIdle.handle,
+        operationId: futureInitialIdle.operationId, inputByte: futureInitialIdle.inputByte })
+    const assertRestoredClaimCurrent = (current: AgentMuxStoredAgentSession): void => {
+      if (!futureInitialIdle) return
+      const saved = expectedFutureIntent && current.futurePromptIntents?.[expectedFutureIntent.intentId]
+      if (!restoredBoundaryCurrent(current) || restoredFrom !== undefined && current.promptCompletionAdmission?.restoredFrom !== restoredFrom ||
+          expectedFutureIntent && (!saved?.active || saved.prompt !== prompt || promptMessageIdentity(saved.message) !== promptMessageIdentity(message) ||
+            saved.lastOccurrenceAt !== expectedFutureIntent.occurrenceAt || saved.lastOperationId !== submissionId)) throw new AgentMuxError(
+        'The original claimed input or restored idle boundary changed before dispatch.', 'AGENT_COMPLETION_CHANGED')
     }
     const explicitConversationInput = execution === 'immediate' && inputKey.kind === 'prompt' && message?.authorHuman === true &&
       (admissionIntent?.kind === 'native-conversation' || admissionIntent?.kind === 'session-conversation') &&
@@ -725,13 +732,13 @@ export class AgentPromptSubmissionCoordinator {
     }
     const beforeInput = control && (async (): Promise<void> => {
       try {
-        if (!inputAttempted) await assertFutureInitialIdle()
+        if (!inputAttempted) await assertRestoredInitialIdle()
         await control.authority?.assertCurrent()
         // Keep the author binding and exact recipient under the existing CAS.
         // No later metadata/read await separates this decision from Runtime input.
         await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
           assertInteraction(stored)
-          if (!inputAttempted) assertFutureClaimCurrent(stored)
+          if (!inputAttempted) assertRestoredClaimCurrent(stored)
           const admission = stored.promptCompletionAdmission
           if (admission?.transport === 'native' || admission?.transport === 'launch' || admission?.submissionId !== submissionId ||
               !isDeepStrictEqual(admission.inputKey, inputKey)) throw new AgentMuxError(
@@ -779,7 +786,7 @@ export class AgentPromptSubmissionCoordinator {
         }
       }
       assertInteraction(current)
-      if (expectedCompletionId === undefined && expectedFutureIntent === undefined && !control?.idleOnly) return
+      if (expectedCompletionId === undefined && expectedFutureIntent === undefined && restoredFrom === undefined && !control?.idleOnly) return
       if (expectedInputByte === undefined) throw new AgentMuxError('Automatic prompt admission is missing its input fence.', 'INVALID_AGENT_PROMPT')
       if (run.acceptedInputBytes === null) throw new AgentMuxError('Automatic input fence is unconfirmed; the terminal remains available.', 'CTXMUX_INPUT_CURSOR_MISSING')
       if (run.acceptedInputBytes !== expectedInputByte) throw new AgentMuxError('Human input changed before automatic delivery.', 'AGENT_COMPLETION_CHANGED')
@@ -795,26 +802,28 @@ export class AgentPromptSubmissionCoordinator {
         }
         // A future message may use a consumed, still-idle native boundary; it cannot invent one.
         if (agentTurnCompletionIdentity(current) === undefined && agentTurnEndBoundary(current) === undefined &&
-            (!futureInitialIdle || !isDeepStrictEqual(restoredIdleBoundary(current as AgentMuxStoredAgentSession), {
-              predecessor: futureInitialIdle.predecessor, handle: futureInitialIdle.handle, operationId: futureInitialIdle.operationId, inputByte: futureInitialIdle.inputByte })) || current.semanticStatus?.state === 'working') {
+            !restoredBoundaryCurrent(current as AgentMuxStoredAgentSession) || current.semanticStatus?.state === 'working') {
           throw new AgentMuxError('The Agent idle boundary is unconfirmed. The future message remains due.', 'AGENT_TURN_END_UNCONFIRMED')
         }
         if (!futureInitialIdle && current.promptCompletionAdmission?.completionId === agentTurnCompletionIdentity(current) && !nativeFutureAdmissionReady) {
           throw new AgentMuxError('The previous admission consumed this idle boundary; an atomic native idle admission is unconfirmed. The future message remains due and manual input remains available.', 'AGENT_TURN_END_UNCONFIRMED')
         }
+      } else if (restoredFrom !== undefined) {
+        if (!restoredBoundaryCurrent(current as AgentMuxStoredAgentSession)) throw new AgentMuxError(
+          'The original restored idle boundary changed before automatic delivery.', 'AGENT_COMPLETION_CHANGED')
       } else if (!control?.idleOnly?.nativeEvidence && (agentTurnCompletionIdentity(current) !== expectedCompletionId || current.promptCompletionAdmission?.completionId === expectedCompletionId && !independentIdleNotification)) {
         throw new AgentMuxError('The completed turn changed before automatic delivery.', 'AGENT_COMPLETION_CHANGED')
       }
     }
     // Default semantic messages address the original durable Core conversation.
     // A manual terminal intent and any previously frozen byte plan stay terminal.
-    const defaultMessageInput = control?.requiredNativeSource || control?.idleOnly || inputKey.kind === 'message' || expectedFutureIntent !== undefined
+    const defaultMessageInput = control?.requiredNativeSource || control?.idleOnly || inputKey.kind === 'message' || expectedFutureIntent !== undefined || restoredFrom !== undefined
     const sessionConversation = admissionIntent?.kind === 'session-conversation'
     const managedPlan = plan.kind === 'native-rpc' && (plan.operation === 'submit' || plan.operation === 'steer' &&
       provider.managedStructured?.protocolId === plan.protocolId && provider.managedStructured.supportsSteering) ? plan : undefined
     const managed = managedPlan && provider.managedStructured?.protocolId === managedPlan.protocolId ? provider.managedStructured : undefined
     const defaultSemanticInput = (managedPlan || sessionConversation || execution === 'default' && admissionIntent?.kind === 'exact-condition') && !rejoiningFrozenPlan
-    const nativeIdleOnly = Boolean(control?.idleOnly || control?.nativeIdleOnly || expectedCompletionId !== undefined || expectedFutureIntent !== undefined)
+    const nativeIdleOnly = Boolean(control?.idleOnly || control?.nativeIdleOnly || expectedCompletionId !== undefined || expectedFutureIntent !== undefined || restoredFrom !== undefined)
     const nativeInputAvailable = managedPlan ? !nativeIdleOnly && managed?.prepareInput !== undefined
       : provider.prepareNativeInput !== undefined && (!nativeIdleOnly || provider.catalog.capabilities.nativeConversationInput?.idleQueue !== false)
     // An original Core initialization input already names its Provider-confirmed
@@ -835,7 +844,7 @@ export class AgentPromptSubmissionCoordinator {
       if (control?.requiredNativeSource && !isDeepStrictEqual(source, control.requiredNativeSource)) return undefined
       return source
     }
-    try { await assertFutureInitialIdle() }
+    try { await assertRestoredInitialIdle() }
     catch (error) {
       if (!carrier && !rejoiningFrozenPlan && !newClaim) throw promptPreparationFailure(error)
       throw error
@@ -948,6 +957,7 @@ export class AgentPromptSubmissionCoordinator {
           const next: AgentMuxStoredAgentSession = { ...invalidateAgentIdleEvidence(stored), updatedAt: Math.max(stored.updatedAt, Date.now()),
             promptCompletionAdmission: { submissionId, operationId: submissionId, inputKey: structuredClone(inputKey),
               ...(expectedCompletionId === undefined ? {} : { completionId: expectedCompletionId }),
+              ...(restoredFrom === undefined ? {} : { restoredFrom }),
               ...(expectedFutureIntent === undefined ? {} : { futureIntent: { ...expectedFutureIntent } }),
               ...(inputDispatch ? { inputDispatch: structuredClone(inputDispatch) } : {}),
               intent,
@@ -972,7 +982,7 @@ export class AgentPromptSubmissionCoordinator {
               source && !isDeepStrictEqual(defaultNativeSource(current), source)) throw new AgentMuxError('The original native input claim changed.', 'STALE_AGENT_SESSION')
           await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
           await observeInput(diagnostic, 'provider-verify', () => assertNativeIdle())
-          await assertFutureInitialIdle()
+          await assertRestoredInitialIdle()
           const currentRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId))
           this.deps.assertAgentRun(claimed, currentRun)
           if (currentRun.state.type !== 'running' || currentRun.pid !== run.pid) throw new AgentMuxError('The original native Run changed before input.', 'STALE_AGENT_SESSION')
@@ -982,7 +992,7 @@ export class AgentPromptSubmissionCoordinator {
           // Provider/Runtime reads can yield to an accepted recovery cancellation.
           await observeInput(diagnostic, 'input-authority', async () => { await control?.authority?.assertCurrent() })
           if (futureInitialIdle) await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
-            assertInteraction(stored); assertFutureClaimCurrent(stored)
+            assertInteraction(stored); assertRestoredClaimCurrent(stored)
             if (!isDeepStrictEqual(stored.promptCompletionAdmission, record.admission)) throw new AgentMuxError('The original native input claim changed.', 'STALE_AGENT_SESSION')
             return stored
           }, expectedFutureIntent?.intentId, control?.authority?.binding)
@@ -1081,7 +1091,8 @@ export class AgentPromptSubmissionCoordinator {
       const observedAt = Date.now()
       const next: AgentMuxStoredAgentSession = { ...invalidateAgentIdleEvidence(current), updatedAt: Math.max(current.updatedAt, observedAt), promptCompletionAdmission: {
         submissionId, inputKey: structuredClone(inputKey), ...(inputDispatch ? { inputDispatch: structuredClone(inputDispatch) } : {}),
-        ...(completionId ? { completionId } : {}), ...(expectedFutureIntent ? { futureIntent: { ...expectedFutureIntent } } : {}), operationId, startByte, endByte, outputCursorBytes: run.latestOutputBytes,
+        ...(completionId ? { completionId } : {}), ...(restoredFrom === undefined ? {} : { restoredFrom }),
+        ...(expectedFutureIntent ? { futureIntent: { ...expectedFutureIntent } } : {}), operationId, startByte, endByte, outputCursorBytes: run.latestOutputBytes,
         intent,
         acknowledged: false,
         ...(current.promptCompletionAdmission?.submissionId === submissionId && current.promptCompletionAdmission.frameRefresh

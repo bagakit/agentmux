@@ -5,7 +5,10 @@ import type { AgentInputSavedEnvironment } from './agent-input-wait.js'
 import { readContinuityExecutor } from './agent-session-recovery/executor.js'
 
 /** Original Runs connected to this exact writer by unambiguous semantic resume receipts. */
-export function sessionSemanticResumeSourceRuns(session: AgentMuxAgentSession): readonly string[] {
+export type SemanticResumeIdentity = Pick<AgentMuxAgentSession, 'agentSessionId' | 'run' | 'providerId' |
+  'nativeBinding' | 'nativeHandle' | 'continuity' | 'continuityOperations'>
+
+export function sessionSemanticResumeSourceRuns(session: SemanticResumeIdentity): readonly string[] {
   const runs = [session.run.runId]
   const seen = new Set(runs)
   if (!session.nativeBinding || session.nativeBinding.run.runId !== session.run.runId ||

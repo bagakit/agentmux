@@ -600,6 +600,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "dependencies": {
+    "@agentmux/automation": "workspace:*",
     "@agentmux/capsule": "workspace:*",
     "@agentmux/conversation": "workspace:*",
     "@agentmux/demand": "workspace:*",
