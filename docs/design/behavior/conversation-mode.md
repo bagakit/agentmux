@@ -98,7 +98,7 @@ Desktop 当前、History、退休会话阅读、Mobile 和 Focus 采用同一 Co
 
 ### 命名会话阅读点
 
-人可以对当前真实原记录显式建立、改名、移除阅读点，并在同一会话的阅读入口列出和返回；名字由人填写，不根据模型摘要、正文相似、时间或运行阶段推断章节。阅读点仅持有自己的稳定身份、用户名称和原 `ConversationItemRef`，由 Core 持久元数据 owner 保存；不复制会话正文，不建立第二个 Reader、Run、会话生命周期或 Note 文件。重开阅读面与重启后保留原引用，移动 Tab／Region 不改变目标。
+人可以对当前真实原记录显式建立、改名、移除阅读点，并在同一会话的阅读入口列出和返回；一次点击收藏使用准确原记录，并以该记录的首行正文或通用标题命名；人可以明确命名或改名。名字用于阅读，记录身份沿原引用确认。收藏的默认去向和回执归[Recall 的 Daily 与知识卡](knowledge-workflows.md#daily-与可复用知识卡)。阅读点仅持有自己的稳定身份、用户名称和原 `ConversationItemRef`，由 Core 持久元数据 owner 保存；不复制会话正文，不建立第二个 Reader、Run、会话生命周期或 Note 文件。重开阅读面与重启后保留原引用，移动 Tab／Region 不改变目标。
 
 创建只使用当前确知的 Host／AgentSession／source／record identity；缺少权威身份时保持原文可读，说明该次保存为何无法确认。查询、命名与删除沿同一业务 owner 的公共 RPC／CLI，显式 operation identity 与 revision 保护重试和并发；请求失败或回执未知时保留原名称草稿和原操作，不把未确认显示为已保存，也不盲目创建另一阅读点。
 
