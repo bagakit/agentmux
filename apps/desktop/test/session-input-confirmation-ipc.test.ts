@@ -18,3 +18,16 @@ it('lets the normal successful write resolve through the same Main/preload bound
   expect(awaitedResult).toEqual({ ok: true })
   expect(write).toHaveBeenCalledOnce()
 })
+
+it('retains the original storage transaction and zero-byte disposition across the write bridge', async () => {
+  const storageFailure = { stage: 'append', sqlitePrimaryCode: 13, sqliteExtendedCode: 13,
+    systemErrno: 28, transactionOutcome: 'not_committed' } as const
+  const controlFailure = { disposition: 'not_applied', confirmedInputBytes: 0 } as const
+  const original = new AgentMuxError('The first input save needs writable storage.',
+    'AGENT_INPUT_INTAKE_RETRYABLE', undefined, controlFailure, undefined, undefined, storageFailure)
+
+  const result = structuredClone(await sessionInputWriteResult(async () => { throw original }))
+  expect(() => unwrapSessionInputWriteResult(result)).toThrow(expect.objectContaining({
+    code: original.code, storageFailure, storageCapacity: 'disk-full', controlFailure
+  }))
+})

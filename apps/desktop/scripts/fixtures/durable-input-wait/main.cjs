@@ -2,13 +2,14 @@ const { fixtureEpoch: _reshape_fixtureEpoch } = require("../../../../../test/fix
 const { app, BrowserWindow, clipboard } = require('electron')
 const assert = require('node:assert/strict'), fs = require('node:fs/promises'), path = require('node:path')
 const { pathToFileURL } = require('node:url'), { spawn } = require('node:child_process')
-const [html, owner, preload, cli, privateRoot, evidence] = process.argv.slice(2)
+const [html, owner, preload, cli, privateRoot, evidence, scenario] = process.argv.slice(2)
+const storageIntake = scenario === '--storage-intake'
 app.setPath('userData', path.join(privateRoot, 'user-data')); app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 app.on('window-all-closed', () => {})
 const proof = { passed: false, cases: [], unhandled: [], userRunTouched: false,
  scope: 'Actual registered Electron Main/RuntimeController/preload/Renderer user composer/public RPC/compiled CLI; original Core/Session/journal owners. Runtime event and Provider Native protocol ports controlled. No vendor Runtime claim.' }
 process.on('unhandledRejection', error => proof.unhandled.push({ name: error.name, message: error.message, stack: error.stack }))
-let win, release, runtime, client, rpc
+let win, release, runtime, applicationAccess, client, rpc
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const eventual = async (read, check) => {
  for (let i = 0; i < 150; i++) { const value = await read(); if (check(value)) return value; await pause(20) }
@@ -88,27 +89,96 @@ app.whenReady().then(async () => {
   }
   proof.rendererConsole = []
   win.webContents.on('console-message', (event, ...args) => proof.rendererConsole.push({ level: event.level, message: event.message, sourceId: event.sourceId, args }))
+  const windows = new product.WorkbenchWindows(win, new product.WorkbenchWindowStore(path.join(privateRoot, 'windows.json')),
+   () => [{x:0,y:0,width:1200,height:900}])
+  applicationAccess = product.createDesktopApplicationAccessOwner(runtime,path.join(privateRoot,'application-access.sqlite'))
+  process.stdout.write('Opening private Main IPC and workbench owners\n')
   release = await product.registerIpc({ window: win, runtime, initialConfig: config,
-   configStore: new product.ConfigStore(path.join(privateRoot, 'config.json')), scratchTopics: new product.ScratchTopics(),
-   progressLoops: { pauseTarget: async () => {}, subscribe: () => () => {} } })
+   appDocumentSources: () => ({ current: { mode: 'prod', filePath: html }, loading: null }),
+   workbenchWindows: windows, applicationAccess,
+   workbenchUserState: new product.WorkbenchUserStateStore(path.join(privateRoot,'workbench-user-state.sqlite')),
+   configStore: new product.ConfigStore(path.join(privateRoot, 'config.json')), scratchTopics: new product.ScratchTopics() })
+  process.stdout.write('Opening private Renderer document\n')
   await win.loadFile(html)
+  process.stdout.write('Preparing original isolated Composer\n')
   await win.webContents.executeJavaScript(`waitProof.setup(${JSON.stringify(config)},${JSON.stringify(await runtime.refresh(control, config))})`)
+  process.stdout.write('Private Composer ready\n')
   const endpoint = { transport: 'unix', path: product.desktopBusinessSocketPath() }
   rpc = await product.connectAgentMuxRpc({ endpoint })
   connected = false; client.connected = false
   const originalBody = 'Original composer body 原文\n{"ready":true,"cancelled":true} stays opaque.'
+  // Hold intake across multiple independent IPC requests. Core's exact transaction
+  // failure is controlled here; the worker-owned Core verification injects SQLite itself.
+  const submitOriginal = runtime.submitPrompt
+  let storageWritable = false
+  const storageRequests = []
+  if (storageIntake) runtime.submitPrompt = async function (target, body, operationId, binding, ...args) {
+   if (body === originalBody) {
+    storageRequests.push({ target, operationId, binding, body })
+    if (!storageWritable) throw new product.AgentMuxError('Storage blocked the first save of this original input. Its dispatch was not attempted.',
+     'AGENT_INPUT_INTAKE_RETRYABLE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 },
+     undefined, undefined, { stage: 'append', sqlitePrimaryCode: 13, sqliteExtendedCode: 13, systemErrno: 28, transactionOutcome: 'not_committed' })
+   }
+   return await submitOriginal.call(this,target,body,operationId,binding,...args)
+  }
   await win.webContents.executeJavaScript(`waitProof.draft(${JSON.stringify(sid)},${JSON.stringify(originalBody)})`)
   proof.composerInitialDOM = await win.webContents.executeJavaScript('document.body.innerHTML')
-  await eventual(() => win.webContents.executeJavaScript(`Boolean(document.querySelector('textarea, [contenteditable="true"]'))`), Boolean)
-  await win.webContents.executeJavaScript(`document.querySelector('textarea, [contenteditable="true"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))`)
+  if (storageIntake) await eventual(() => win.webContents.executeJavaScript(`waitProof.draftSnapshot(${JSON.stringify(sid)})`),
+   value => value.draft === originalBody && value.editor?.includes('stays opaque.'))
+
+  if (storageIntake) {
+   win.show(); win.focus(); win.webContents.focus(); await pause(80)
+   await win.webContents.executeJavaScript(`document.querySelector('#composer .composer__editor [contenteditable]').focus()`)
+   for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Enter', modifiers: ['meta'] })
+  } else {
+   await eventual(() => win.webContents.executeJavaScript(`Boolean(document.querySelector('textarea, [contenteditable="true"]'))`), Boolean)
+   await win.webContents.executeJavaScript(`document.querySelector('textarea, [contenteditable="true"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))`)
+  }
   const entries = () => win.webContents.executeJavaScript(`waitProof.entries(${JSON.stringify(sid)})`)
+  let firstSave
+  if (storageIntake) {
+   const blocked = (await eventual(entries, rows => rows.length === 1 && rows[0].errorCode === 'AGENT_INPUT_INTAKE_RETRYABLE'))[0]
+   assert.equal(blocked.awaitingExplicitSend, undefined)
+   assert.equal(blocked.inputReceipt, undefined); assert.equal(dispatches.length, 0)
+   const reasonSelector = '.composer-pending__card[data-operation-id="' + blocked.operationId + '"] .composer-pending__state'
+   const readReason = () => win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(reasonSelector)})?.getAttribute('aria-label')`)
+   const reason = await eventual(readReason, value => value === '存储恢复后继续发送')
+   const draft = await eventual(() => win.webContents.executeJavaScript(`waitProof.draftSnapshot(${JSON.stringify(sid)})`),
+    value => value.draft === '' && value.editor === '' && value.inFlight === null)
+   await capture('composer-intake-storage-wait')
+   await eventual(async () => storageRequests.length, count => count >= 2)
+   storageWritable = true
+   firstSave = { operationId: blocked.operationId, logId: blocked.logId, reason, draft }
+  }
   const queued = await eventual(entries, rows => rows.length === 1 && rows[0].inputReceipt?.status === 'waiting')
+  if (storageIntake) {
+   runtime.submitPrompt = submitOriginal
+   assert.equal(storageRequests.length, 3)
+   assert.deepEqual(storageRequests, Array(3).fill(storageRequests[0]))
+   assert.equal(queued[0].operationId, firstSave.operationId)
+   proof.cases.push({ name: 'actual-Desktop-keeps-original-intake-after-RPC-storage-failure', firstSave, storageRequests,
+    receipt: queued[0].inputReceipt, scope: 'real Renderer drain, IPC Error DTO, Core intake and journal; controlled original Main storage failure' })
+  }
   const original = queued[0], key = original.inputReceipt.key
   assert.equal(original.text, originalBody); assert.equal(original.inputReceipt.persistence, 'confirmed'); assert.equal(original.archived, undefined)
   assert.equal(original.promptCondition, null); assert.deepEqual(original.directInputBinding, { expectedRun: { runId }, admissionIntent: { kind: 'manual-actor' } })
   assert.deepEqual(original.directInputControl, control); assert.equal(prepareCount, 0); assert.equal(dispatches.length, 0)
-  assert.equal((await client.inspectAgentInput({ key })).status, 'waiting')
+  if (!storageIntake) assert.equal((await client.inspectAgentInput({ key })).status, 'waiting')
   proof.cases.push({ name: 'actual-user-composer-firstsave', operationId: original.operationId, receipt: original.inputReceipt })
+  if (storageIntake) {
+   connected = true; client.connected = true
+   client.publisher.publish({ type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: Date.now() } })
+   const adopted = await eventual(() => client.inspectAgentInput({ key }), value => value?.status === 'terminal-confirmed')
+   assert.deepEqual(adopted.key, key)
+   assert.equal(adopted.admission.terminalPromptSubmission.submissionId, original.operationId)
+   assert.equal(adopted.admission.admission.intent.message.userContent, originalBody)
+   assert.deepEqual(dispatches, [])
+   assert.deepEqual(raw, [`\x1b[200~${originalBody}\x1b[201~`, '\r'])
+   proof.cases.push({ name: 'actual-Core-dispatches-the-same-recovered-intake-exactly-once', receipt: adopted, runtimeWrites: raw })
+   assert.deepEqual(proof.unhandled, []); proof.passed = true
+   return
+  }
+
   await capture('composer-waiting')
   await eventual(() => win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).some(button => button.textContent === '停止等待')`), Boolean)
   await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === '停止等待').click()`)

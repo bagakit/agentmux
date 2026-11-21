@@ -51,6 +51,9 @@ async function runOriginalElectron(command, args, options) {
 const root = resolve(import.meta.dirname, '../../..'), desktop = join(root, 'apps/desktop')
 const fixtureName = process.argv[2] ?? 'message-control-receipt'
 assert.ok(['message-control-receipt', 'durable-input-wait'].includes(fixtureName), 'An explicit original fixture scope is required')
+const scenario = process.argv[3] ?? 'full'
+assert.ok(scenario === 'full' || fixtureName === 'durable-input-wait' && scenario === '--storage-intake',
+  'Storage intake runs through the existing durable input fixture')
 const fixture = join(desktop, 'scripts/fixtures', fixtureName), require = createRequire(import.meta.url)
 const { build: esbuild } = require(require.resolve('esbuild', { paths: [join(root, 'packages/core')] }))
 const privateRoot = await mkdtemp(join(tmpdir(), 'amx-message-receipt-'))
@@ -59,21 +62,49 @@ await mkdir(compiled, { recursive: true }); await mkdir(join(privateRoot, 'user-
 const privateIdentity = await lstat(privateRoot, { bigint: true })
 const pins = {}, sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const bind = async file => { const bytes = await readFile(file); pins[relative(root, file)] = sha(bytes); return bytes }
-const aliases = new Map()
-for (const name of ['core', 'demand', 'layout', 'identity', 'relay', 'client-ui', 'git', 'diagnostic-evidence']) {
-  const directory = join(root, 'packages', name), pkg = JSON.parse(await bind(join(directory, 'package.json')))
-  for (const [key, value] of Object.entries(pkg.exports ?? { '.': pkg.main })) {
-    const target = typeof value === 'string' ? value.browser ?? value : value.browser ?? value.import
-    aliases.set('@agentmux/' + name + (key === '.' ? '' : key.slice(1)), join(directory, target.replace('./dist/src/', './src/').replace('./dist/', './src/').replace(/\.js$/u, '.ts')))
+const nodeAliases = [], browserAliases = []
+for (const directory of [...(await readdir(join(root, 'packages'))).map(name => join(root, 'packages', name)), join(root, 'apps/host')]) {
+  const pkg = JSON.parse(await bind(join(directory, 'package.json')))
+  for (const [key, value] of Object.entries(pkg.exports ?? {})) {
+    const name = pkg.name + (key === '.' ? '' : key.slice(1))
+    const find = new RegExp('^' + name.split('*').map(piece => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+)') + '$')
+    for (const [aliases, target] of [[nodeAliases, typeof value === 'string' ? value : value.import],
+      [browserAliases, typeof value === 'string' ? value : value.browser ?? value.import]]) {
+      if (typeof target !== 'string') continue
+      const file = join(directory, target), source = file.replace(/\/dist\/(?:src\/)?/u, '/src/').replace(/\.js$/u, '.ts')
+      const candidate = name.includes('*') ? source : await firstFile(source, source.replace(/\.ts$/u, '.tsx'), file)
+      if (candidate) aliases.push({ name, find, replacement: candidate.replace('*', '$1') })
+    }
   }
 }
-const entries = [...aliases].sort(([a], [b]) => b.length - a.length)
-const resolveAlias = name => {
-  if (aliases.has(name)) return aliases.get(name)
-  for (const [pattern, target] of entries) if (pattern.includes('*')) {
-    const [prefix, suffix] = pattern.split('*')
-    if (name.startsWith(prefix) && name.endsWith(suffix)) return target.replace('*', name.slice(prefix.length, suffix ? -suffix.length : undefined))
+for (const aliases of [nodeAliases, browserAliases]) {
+  aliases.sort((a, b) => Number(a.name.includes('*')) - Number(b.name.includes('*')) || b.name.length - a.name.length)
+}
+async function firstFile(...candidates) {
+  for (const candidate of candidates) if (await lstat(candidate).then(value => value.isFile() || value.isSymbolicLink(), () => false)) return candidate
+}
+function resolveAlias(name, aliases) {
+  const alias = aliases.find(candidate => candidate.find.test(name))
+  return alias && name.replace(alias.find, alias.replacement)
+}
+async function resolveExternal(specifier, importer, format) {
+  const localRequire = createRequire(importer || join(desktop, 'package.json'))
+  if (format !== 'cjs') {
+    const parts = specifier.split('/'), name = specifier.startsWith('@') ? parts.splice(0, 2).join('/') : parts.shift()
+    for (const directory of localRequire.resolve.paths(name) ?? []) {
+      const manifestFile = join(directory, name, 'package.json')
+      let manifest
+      try { manifest = JSON.parse(await readFile(manifestFile, 'utf8')) } catch { continue }
+      const entry = manifest.exports?.[parts.length ? './' + parts.join('/') : '.'] ?? (!parts.length ? manifest.exports : undefined)
+      const target = typeof entry === 'string' ? entry : typeof entry?.import === 'string' ? entry.import : entry?.import?.default
+      if (typeof target === 'string') {
+        const file = resolve(dirname(manifestFile), target)
+        await bind(manifestFile); await bind(file)
+        return file
+      }
+    }
   }
+  return require.resolve(specifier, { paths: [dirname(importer), desktop, join(root, 'packages/core')] })
 }
 await symlink(join(desktop, 'node_modules'), join(compiled, 'node_modules'), 'dir')
 await symlink(join(root, 'packages/core/node_modules'), join(evidence, 'node_modules'), 'dir')
@@ -85,15 +116,16 @@ try {
     [join(desktop, 'src/preload/index.ts'), join(compiled, 'preload.cjs'), 'cjs'],
     [join(root, 'packages/core/src/agentmux.ts'), join(compiled, 'agentmux.mjs'), 'esm']
   ]) {
+    const aliases = format === 'cjs' ? browserAliases : nodeAliases
     await esbuild({ entryPoints: [input], outfile: output, bundle: true, platform: 'node', format, target: 'node24', logLevel: 'error',
       plugins: [{ name: 'actual-node-Source', setup(builder) {
-        builder.onResolve({ filter: /^@agentmux\// }, args => { const target = resolveAlias(args.path); return target ? { path: target } : undefined })
-        builder.onResolve({ filter: /^[^./]/ }, args => {
+        builder.onResolve({ filter: /^@agentmux\// }, args => { const target = resolveAlias(args.path, aliases); return target ? { path: target } : undefined })
+        builder.onResolve({ filter: /^[^./]/ }, async args => {
           if (isBuiltin(args.path) || args.path === 'electron') return { path: args.path, external: true }
-          if (resolveAlias(args.path)) return
+          if (resolveAlias(args.path, aliases)) return
           if (args.path === '@ctxmux/sdk') return { path: join(root, 'packages/core/node_modules/@ctxmux/sdk/dist/index.js'), external: true }
           if (args.path === 'ws') return { path: join(dirname(require.resolve('ws', { paths: [desktop] })), 'wrapper.mjs'), external: format !== 'cjs' }
-          return { path: require.resolve(args.path, { paths: [dirname(args.importer), desktop, join(root, 'packages/core')] }), external: format !== 'cjs' }
+          return { path: await resolveExternal(args.path, args.importer, format), external: format !== 'cjs' }
         })
         builder.onLoad({ filter: /\.[cm]?tsx?$/ }, async args => {
           if (!args.path.startsWith(root + '/apps/') && !args.path.startsWith(root + '/packages/')) return
@@ -104,7 +136,7 @@ try {
   }
   const out = join(compiled, 'renderer')
   await vite({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' }, define: { __AGENTMUX_WEB_PREVIEW__: 'false' }, esbuild: { jsx: 'automatic' },
-    resolve: { alias: entries.map(([name, replacement]) => ({ find: new RegExp('^' + name.split('*').map(piece => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+)') + '$'), replacement: replacement.replace('*', '$1') })) },
+    resolve: { alias: browserAliases },
     plugins: [{ name: 'actual-Renderer-Source', async transform(source, file) {
       if ((file.startsWith(root + '/apps/') || file.startsWith(root + '/packages/')) && !file.includes('?')) {
         await bind(file)
@@ -126,7 +158,7 @@ try {
     AGENTMUX_AGENT_SESSION_STORE: join(privateRoot, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(privateRoot, 'messages.sqlite'), AGENTMUX_RECEIPT_NODE: process.execPath })
   const lines = []
   receipt.outcome = await runOriginalElectron(require('electron'), [join(fixture, 'main.cjs'), join(out, 'index.html'), join(compiled, 'owner.mjs'),
-    join(compiled, 'preload.cjs'), join(compiled, 'agentmux.mjs'), privateRoot, evidence], { temporaryRoot: privateRoot, cwd: root, env,
+    join(compiled, 'preload.cjs'), join(compiled, 'agentmux.mjs'), privateRoot, evidence, scenario], { temporaryRoot: privateRoot, cwd: root, env,
     timeoutMs: 60000, onLine: line => lines.push(line) })
   await writeFile(join(evidence, 'process.log'), lines.join('\n'))
   receipt.product = JSON.parse(await readFile(join(evidence, 'product.json')))

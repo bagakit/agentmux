@@ -364,3 +364,16 @@ it('keeps unowned recovery waiting explicit when the original author must rejoin
   expect(result.state).toContain('当前等待尚未接回')
   expect(result.action).toContain('继续确认原环境')
 })
+
+it('reports storage capacity and the confirmed zero-byte result without inferring transaction settlement', () => {
+  const error = Object.assign(new Error('Storage blocked the first save.'), {
+    code: 'AGENT_INPUT_INTAKE_RETRYABLE', storageCapacity: 'disk-full',
+    controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  })
+  expect(presentMessageDeliveryFailure({ error })).toMatchObject({
+    kind: 'not-applied', title: '存储受阻', state: '目标 Host 存储空间不足。本次尝试未写入输入。'
+  })
+  expect(presentMessageDeliveryFailure({ error, inputUnconfirmed: true })).toMatchObject({
+    kind: 'unknown', title: '发送结果待核实'
+  })
+})

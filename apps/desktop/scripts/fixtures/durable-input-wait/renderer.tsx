@@ -23,6 +23,11 @@ Object.assign(window, { waitProof: {
     noticeRoot.render(<GlobalSystemNotices />)
   },
   draft(sid: string, body: string) { useAppStore.getState().setAgentComposerDraft(sid, body) },
+  draftSnapshot(sid: string) {
+    const field = document.querySelector<HTMLElement>('#composer .composer__editor [contenteditable]')
+    return { draft: useAppStore.getState().agentComposerDrafts[sid] ?? '', editor: field?.textContent?.trim() ?? null,
+      inFlight: useAppStore.getState().agentSteerInFlight[sid] ?? null }
+  },
   entries(sid: string) { return structuredClone(useAppStore.getState().agentSteerQueues[sid] ?? []) },
   ownership(sid: string) { return { inFlight: useAppStore.getState().agentSteerInFlight[sid], phase: useAppStore.getState().agentSteerInFlightPhase[sid] } },
   fresh(sid: string, body: string) { return useAppStore.getState().send(sid, body, undefined, 'manual') },
