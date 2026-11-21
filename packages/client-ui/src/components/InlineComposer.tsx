@@ -9,7 +9,7 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { ConversationImage, type ReadPastedImage } from './ConversationImage.js'
 import { splitPastedImageReferences } from '../lib/pasted-image-reference.js'
 import { composerKeywordMatches } from '../lib/composer-keywords.js'
-import { encodeSemanticReference, parseComposerDraft, selectedImageReference, type ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
+import { encodeSemanticReference, expandSemanticReferences, parseComposerDraft, selectedImageReference, type ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
 import { createSemanticIconElement } from '../theme/icon-sprite.js'
 import { useClientUiPlatform } from '../platform.js'
 import { ConversationImageCollection } from './ConversationImageCollection.js'
@@ -43,7 +43,7 @@ function ComposerImage({ node, editor, getPos, readImage }: Pick<NodeViewProps, 
   const sourceReader = useContext(ComposerImageReader)
   const { editable, remove } = useDraftNodeRemoval({ node, editor, getPos })
   return <>
-    <span className="composer-image__preview"><ConversationImage path={node.attrs.path} text={node.attrs.text} readImage={sourceReader ?? readImage} /></span>
+    <span className="composer-image__preview"><ConversationImage pasted path={node.attrs.path} text={expandSemanticReferences(node.attrs.text)} readImage={sourceReader ?? readImage} /></span>
     {editable ? <button type="button" className="composer-image__remove" aria-label="Remove image from draft" title="Remove image from draft" onClick={remove}>
       <SemanticIcon name="action.close" size={12} aria-hidden="true" />
     </button> : null}
@@ -292,7 +292,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   const imageReferences = useMemo(() => {
     const references: ConversationImageReference[] = []
     const visit = (node: JSONContent) => {
-      if (node.type === 'pastedImage') references.push({ path: node.attrs!.path, text: node.attrs!.text })
+      if (node.type === 'pastedImage') references.push({ path: node.attrs!.path, text: expandSemanticReferences(node.attrs!.text) })
       else node.content?.forEach(visit)
     }
     visit(draftContent)

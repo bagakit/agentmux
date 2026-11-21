@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import * as Dialog from './Modal.js'
 import type { PastedImage } from '../lib/pasted-images.js'
@@ -13,6 +13,17 @@ export type ReadPastedImage = (path: string) => Promise<PastedImage | null>
 
 type LoadedImage = { attempt: number; path: string; reader: ReadPastedImage; image: PastedImage }
 
+function PastedImageReference({ text, name }: { text: string; name: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const id = useId()
+  return <span className="md-conversation-image__source">
+    <button type="button" aria-expanded={expanded} aria-controls={id} title="Show original image reference" onClick={() => setExpanded(value => !value)}>
+      <SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true" />{name}
+    </button>
+    <span id={id} className="md-conversation-image__reference" hidden={!expanded}>{text}</span>
+  </span>
+}
+
 /** One thumbnail, decode guard and Radix lightbox for conversation images. The injected reader owns
  * authorization; bytes, failures and open state stay bound to that exact reference and reader. */
 export function ConversationImage({
@@ -21,6 +32,7 @@ export function ConversationImage({
   text,
   path,
   label,
+  pasted = false,
   readImage
 }: {
   active?: boolean
@@ -28,6 +40,7 @@ export function ConversationImage({
   text: string
   path: string
   label?: string
+  pasted?: boolean
   readImage: ReadPastedImage
 }) {
   const dormantClose = useRef(false)
@@ -76,7 +89,9 @@ export function ConversationImage({
   currentImage.current = image ? loaded : null
   const failure = readFailure?.path === path && readFailure.reader === readImage ? readFailure.message
     : failed?.path === path && failed.reader === readImage ? 'Recorded image could not be decoded.' : null
-  const fallback = <><span className="md-conversation-image__reference">{text}</span>{failure ? <small className="md-conversation-image__failure" role="status">{failure}{interactive ? <button type="button" className="md-conversation-image__retry" aria-label="Retry image" title="Retry image" onClick={() => setAttempt(value => value + 1)}><SemanticIcon name="action.retry" size={12} aria-hidden="true" /></button> : null}</small> : null}</>
+  const reference = pasted ? <PastedImageReference key={path} text={text} name={label ?? path.slice(path.lastIndexOf('/') + 1)} />
+    : <span className="md-conversation-image__reference">{text}</span>
+  const fallback = <>{reference}{failure ? <small className="md-conversation-image__failure" role="status">{failure}{interactive ? <button type="button" className="md-conversation-image__retry" aria-label="Retry image" title="Retry image" onClick={() => setAttempt(value => value + 1)}><SemanticIcon name="action.retry" size={12} aria-hidden="true" /></button> : null}</small> : null}</>
   const decodeFailed = () => { if (currentImage.current === loaded) setFailed(loaded) }
   if (!interactive) return <span ref={viewport.ref} style={{ display: 'inline-block', maxWidth: '100%' }}>
     {image ? <img className="md-conversation-image__thumb" src={image.dataUrl} alt={label ?? path} title={label ?? path} onError={decodeFailed} /> : fallback}

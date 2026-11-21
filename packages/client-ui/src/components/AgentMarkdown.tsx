@@ -91,7 +91,7 @@ function TextWithFileReferences({ text, context }: { text: string; context: Inli
   const { openWorkspaceFile, readPastedImage, workspaceRoot, homeDir } = context
   const images = readPastedImage ? splitPastedImageReferences(text) : [{ kind: 'text' as const, text }]
   return <>{images.map((image, imageIndex) => {
-    if (image.kind === 'image' && readPastedImage) return <span key={imageIndex} data-reading-find-boundary><ConversationImage active={context.visible} interactive={!context.readOnly} text={image.text} path={image.path} readImage={readPastedImage} /></span>
+    if (image.kind === 'image' && readPastedImage) return <span key={imageIndex} data-reading-find-boundary><ConversationImage pasted active={context.visible} interactive={!context.readOnly} text={image.text} path={image.path} readImage={readPastedImage} /></span>
     if (!openWorkspaceFile) return <Fragment key={imageIndex}>{plain(image.text)}</Fragment>
     return <Fragment key={imageIndex}>{splitMarkdownFileReferences(image.text, workspaceRoot, homeDir).map((segment, index) => segment.kind === 'text'
       ? <Fragment key={index}>{plain(segment.text)}</Fragment>
@@ -136,8 +136,8 @@ function ImageContent({ node, href, context }: { node: ImageNode; href: string; 
       const image = context.renderImage?.(href, node.alt, context.inLink)
       if (image !== undefined) return <span data-reading-find-boundary>{image}</span>
       const pasted = context.readPastedImage ? pastedMarkdownImageReference(href, node.alt) : undefined
-      if (pasted && context.readPastedImage) return <span data-reading-find-boundary><ConversationImage active={context.visible} interactive={false}
-        text={href} path={pasted.path} label={node.alt || href} readImage={context.readPastedImage} /></span>
+      if (pasted && context.readPastedImage) return <span data-reading-find-boundary><ConversationImage pasted={!context.inLink} active={context.visible} interactive={false}
+        text={href} path={pasted.path} label={node.alt || undefined} readImage={context.readPastedImage} /></span>
     }
     return <span data-reading-find-boundary className="md-image-attachment md-image-attachment--unavailable" title="Image reference"><ImageReferenceIcon size={14} /> {node.alt || href}</span>
   }

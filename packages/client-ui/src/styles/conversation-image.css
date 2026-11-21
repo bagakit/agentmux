@@ -59,6 +59,12 @@
 @media (pointer: coarse) { .md-conversation-image__control { width: 44px; height: 44px; } }
 
 .md-conversation-image__reference { overflow-wrap: anywhere; }
+.md-conversation-image__source { display: inline-block; max-width: 100%; vertical-align: top; }
+.md-conversation-image__source > button { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; padding: 0; border: 0; color: var(--text-2); background: transparent; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.md-conversation-image__source > button:hover { color: var(--text); }
+.md-conversation-image__source > button:focus-visible { outline: 1px solid var(--focus-line); }
+.md-conversation-image__source > button[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.md-conversation-image__source > .md-conversation-image__reference:not([hidden]) { display: block; color: var(--text-3); }
 .md-conversation-image__failure { display: block; margin-top: 4px; color: var(--text-3); font-size: 11px; }
 .md-conversation-image__retry { display: inline-flex; align-items: center; vertical-align: middle; padding: 3px; margin-left: 4px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
 .md-conversation-image__retry:hover { color: var(--text); background: var(--surface-3); }
