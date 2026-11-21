@@ -85,6 +85,7 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
     if (result.source === 'unconfirmed') throw new Error('The old Main source association is unconfirmed. Inspect its original operation before binding the available new Agent.')
     if (original.moteMainFollowUps?.bindStarted) throw new Error('The original Main write may have been dispatched. Check its receipt before making another change.')
     if (cancelled) throw new Error('The original Takeover was cancelled before the Main binding was confirmed. The created Agent remains available.')
+    if (!advance && !record.takeover) throw new Error('The original Main binding is unconfirmed. Inspect this same operation without saving again or replacing a later Main.')
     if (read.status !== 'ready' || !baseline) throw new Error('The original binding source cannot currently be read. The created Agent and request are retained.')
     if (!sameMoteMainBaseline(intent.baseline,moteMainBaseline(baseline))) {
       if (!advance) {
@@ -129,7 +130,7 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
     } catch (cause) { result.issue = [result.issue,'The original binding receipt retention is unconfirmed: ' + String(cause)].filter(Boolean).join('\n') }
   } catch (cause) { result.issue = cause instanceof Error ? cause.message : String(cause) }
   finally {
-    if (result.record && result.binding !== 'confirmed' && !result.bindingNext) {
+    if (result.record?.takeover && result.binding !== 'confirmed' && !result.bindingNext) {
       const next = moteMainBindingNext(result.record, cancelled)
       if (next) result.bindingNext = next
     }

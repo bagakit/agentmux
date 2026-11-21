@@ -70,6 +70,7 @@ export type MoteMainSetupResult = {
   reference: import('./preferences.js').MoteDefaultConversation | null
   creation: 'confirmed' | 'unconfirmed'; source: 'confirmed' | 'not-needed' | 'unconfirmed'
   binding: 'confirmed' | 'refused' | 'unconfirmed'; issue: string | null
+  /** Next action for an unfinished initial Takeover binding. */
   bindingNext?: 'advance' | 'inspect' | 'settings'
   /** Original File receipt references; an observed writer role is deliberately separate. */
   bindingReceipt: MoteMainBindingReceipt | null; bindingObserved: MoteMainBindingObservation | null
@@ -216,7 +217,7 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
     if (p.operationId !== query.creation.operationId || p.ownerHostId !== query.creation.hostId || !['confirmed','unconfirmed'].includes(String(p.creation)) ||
       !['confirmed','not-needed','unconfirmed'].includes(String(p.source)) || !['confirmed','refused','unconfirmed'].includes(String(p.binding)) || p.issue !== null && typeof p.issue !== 'string') return fail(code)
     if (p.initialTakeover !== undefined && (p.initialTakeover !== true || p.record === null)) return fail(code)
-    if (p.bindingNext !== undefined && (p.record === null || p.binding === 'confirmed' ||
+    if (p.bindingNext !== undefined && (p.initialTakeover !== true || p.binding === 'confirmed' ||
         !['advance','inspect','settings'].includes(String(p.bindingNext)))) return fail(code)
     if (p.reference !== null) parseMoteDefaultConversation(p.reference,code)
     if (p.record !== null) {
