@@ -172,7 +172,7 @@ it('keeps both Working and Recovery cards bounded across width changes without r
   expect([...groups().children].map(node => (node as HTMLElement).dataset.bucket)).toEqual(['working','idle'])
   expect(section('working').style.getPropertyValue('--focus-group-width')).toBe('320px')
   const original=card(), recovered=container.querySelector('[data-session-id="offline"]'), before=useAppStore.getState()
-  expect(recovered?.querySelector('.focus-context__state-short')?.textContent).toBe('Interrupted')
+  expect(recovered?.parentElement?.querySelector('.focus-context__recovery-route')?.textContent).toBe('Interrupted')
   expect(recovered?.getAttribute('aria-label')).toContain('Run interrupted')
   width=320; await act(async()=>notify(listObservers()[0]!))
   for(const bucket of ['working','idle']) { expect(Number(section(bucket).style.getPropertyValue('--focus-card-columns'))).toBe(1);expect(parseFloat(section(bucket).style.getPropertyValue('--focus-group-width'))).toBeLessThanOrEqual(320) }

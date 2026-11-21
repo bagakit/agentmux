@@ -5,15 +5,15 @@ import { defineConfig } from 'vitest/config'
 import source from './vitest.focus-zone-organization.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
-  'top-placement': ['renderer/src/components/FocusContextCards.tsx', [
-    ['      {full ? <FocusContextCardBody', '      <FocusZoneFooter zone={topic} />\n      {full ? <FocusContextCardBody'],
-    ['      <FocusZoneFooter zone={topic} />\n    </FocusCardSlot>', '    </FocusCardSlot>']]],
-  'topic-body': ['renderer/src/components/FocusContextCards.tsx', [['topic={list ? topic : undefined}', 'topic={topic?.content ? undefined : topic}']]],
+  'top-placement': ['renderer/src/components/FocusContextRow.tsx', [
+    ['className="focus-context-card">{main}{!list ?', 'className="focus-context-card">{!list ?'],
+    ['/> : null}{activity ?', '/> : null}{main}{activity ?']]],
+  'topic-body': ['renderer/src/components/FocusContextCards.tsx', [['pinGroup={pinGroup} topic={topic}', 'pinGroup={pinGroup} topic={undefined}']]],
   'multiple-zones': ['renderer/src/lib/focus-collection-lanes.ts', [['if (!held.some(item => item.id === heading.id)) held.push(heading)', 'held.splice(0, held.length, heading)']]],
   'drop-notice': ['renderer/src/lib/focus-collection-lanes.ts', [['notice: held.map(item => item.notice)', 'notice: undefined']]],
   'example-top': ['renderer/src/components/settings/FocusSettingsPreview.tsx', [
     ['>{card(context)}{topic?.notice ?', '><FocusZoneFooter zone={topic} />{card(context)}{topic?.notice ?'],
-    ['<FocusZoneFooter zone={topic} /></div></Fragment>', '</div></Fragment>']]]
+    ['<FocusZoneFooter zone={topic} card /></FocusPlacementCard>', '</FocusPlacementCard>']]]
 } as const
 const selected = process.env.AGENTMUX_FOCUS_FOOTER_MUTANT as keyof typeof mutations | undefined
 if (selected && !mutations[selected]) throw Error('Unknown Zone footer mutation')

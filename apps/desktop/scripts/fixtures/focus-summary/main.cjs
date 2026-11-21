@@ -28,7 +28,7 @@ app.whenReady().then(async () => { try {
     const after = await boxes()
     const other = Object.keys(before).filter(id => id !== 'offline' && before[id].top === before.offline.top)
     const unobserved = await read(`(()=>{const card=document.querySelector(${JSON.stringify(row('unobserved'))});return {excerpt:card.querySelector('.focus-context__recap')?.textContent,
-      diagnostic:card.querySelector('.focus-context__activity')?.textContent,label:card.querySelector('.focus-context__state-short')?.textContent,accessibleReason:card.getAttribute('aria-label')}})()`)
+      diagnostic:card.querySelector('.focus-context__activity')?.textContent,label:card.parentElement.querySelector('.focus-context__footer-status')?.textContent,accessibleReason:card.getAttribute('aria-label')}})()`)
     result.density = { before, after, other, unobserved }
     await key('Tab')
     await read(`document.querySelector(${JSON.stringify(stop)}).focus()`)
@@ -68,8 +68,8 @@ app.whenReady().then(async () => { try {
   result.before = await read('window.cardInteractionScene.summaryFacts()')
   for (const width of [1200, 620]) for (const appearance of ['dark', 'light']) {
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await read('document.activeElement?.blur()'); await key('Escape'); await key('Escape'); await until('reader closed before next presentation', () => read('!document.querySelector(".focus-context-hover")')); win.setContentSize(width, 820); await read(`window.cardInteractionScene.theme(${JSON.stringify(appearance)})`); await pause(250); await stable(); assert.equal(await read('document.querySelectorAll(".focus-context-hover").length'), 0, 'Card overview has no unintended preview')
-    const interrupted = await read(`(()=>{const c=document.querySelector(${JSON.stringify(row('offline'))});return{excerpt:c.querySelector('.focus-context__recap')?.textContent,cause:c.querySelector('.focus-context__activity')?.textContent,state:c.querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon'),nested:document.querySelectorAll('button button').length,time:c.querySelector('time')?.dateTime,route:c.querySelector('.focus-context__recovery-route')?.textContent}})()`)
-    assert.ok(interrupted.excerpt.includes('历史摘录')); assert.equal(interrupted.cause, undefined); assert.equal(interrupted.state, 'interrupted'); assert.equal(interrupted.nested, 0); assert.ok(interrupted.time); assert.equal(interrupted.route.trim(), 'Open session')
+    const interrupted = await read(`(()=>{const c=document.querySelector(${JSON.stringify(row('offline'))});return{excerpt:c.querySelector('.focus-context__recap')?.textContent,cause:c.querySelector('.focus-context__activity')?.textContent,state:c.querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon'),nested:document.querySelectorAll('button button').length,time:c.querySelector('.focus-context__identity time')?.dateTime,route:c.parentElement.querySelector('[data-focus-card-footer] .focus-context__recovery-route')?.getAttribute('aria-label')}})()`)
+    assert.ok(interrupted.excerpt.includes('历史摘录')); assert.equal(interrupted.cause, undefined); assert.equal(interrupted.state, 'interrupted'); assert.equal(interrupted.nested, 0); assert.ok(interrupted.time); assert.match(interrupted.route, /^Open session to view recovery options/)
     await shot(`focus-summary-${appearance}-${width}.png`, 'Actual Focus excerpts, activity clocks and compact status in ' + appearance)
     if (appearance === 'dark') {
       const target = width === 1200 ? 'offline' : 'recap-b'

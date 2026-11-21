@@ -427,7 +427,10 @@ function containerOrder() {
     return row.dataset.focusSource === 'collection' ? row.querySelector('.focus-project-lanes__collection strong')!.textContent : row.dataset.projectId
   })
 }
-async function arrange() { await focusScanAction(host, 'Task priority') }
+async function arrange() {
+  await focusScanAction(host, 'Task priority')
+  await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('[aria-label="Focus actions"]')))
+}
 
 function OriginalFocusRoute({ lanes, visible }: { lanes: readonly FocusScanLane[]; visible: boolean }) {
   const rows = useRef<HTMLOListElement>(null), ordered = useFocusProjectOrder(lanes, visible, rows)

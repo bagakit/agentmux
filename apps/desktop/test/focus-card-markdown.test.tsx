@@ -92,10 +92,10 @@ it.each(['waiting', 'error', 'disconnected', 'disconnected-without-detail', 'int
   } else {
     expect(card.querySelector('.focus-context__recap')?.textContent).toContain('根因已确认')
     expect(card.querySelector('.focus-context__activity')).toBeNull()
-    expect(card.querySelector('.focus-context__state-short')?.textContent).toBe(c.stateLabel)
+    expect(card.parentElement?.querySelector(kind === 'interrupted' ? '.focus-context__recovery-route' : '.focus-context__footer-status')?.textContent).toBe(c.stateLabel)
     expect(card.querySelector('.focus-context__state')?.getAttribute('title')).toContain(c.detail)
   }
-  if (kind === 'interrupted') expect(card.querySelector('.focus-context__recovery-route')?.textContent).toContain('Open session')
+  if (kind === 'interrupted') expect(card.parentElement?.querySelector('.focus-context__recovery-route')?.getAttribute('aria-label')).toContain('Open session')
   expect(card.querySelector('.focus-state-mark svg')).not.toBeNull()
   expect(card.getAttribute('aria-label')).toContain(c.detail)
 })
@@ -104,7 +104,7 @@ it('keeps Mote identity service visible even when that same Agent activity is un
   const h = context('mote-card'), sourceIssueLabel = 'Mote identity is not confirmed'
   const card = { ...h.card, sourceIssueLabel, detailKind: 'service' as const, detail: `${sourceIssueLabel} · Original source is kept` }
   await dom.render(<FocusContextRow context={card} selected={false} onSelect={select} />)
-  expect(dom.container.querySelector('.focus-context__state-short')?.textContent).toBe(sourceIssueLabel)
+  expect(dom.container.querySelector('.focus-context__footer-status')?.textContent).toBe(sourceIssueLabel)
   expect(dom.container.querySelector('.focus-context__state')?.getAttribute('title')).toBe(card.detail)
   expect(dom.container.querySelector('.focus-context__activity')).toBeNull()
   expect(dom.container.querySelector('.markdown-excerpt')?.textContent).toContain('根因已确认')

@@ -28,7 +28,8 @@ const slot = (body: Element) => body.closest<HTMLElement>('[data-focus-card-key]
 function afterBody(body: Element) {
   const wrapper = slot(body), footer = wrapper.querySelector<HTMLElement>('[data-focus-zone-footer]')!
   expect(footer).not.toBeNull()
-  expect(wrapper.lastElementChild).toBe(footer)
+  expect(body.parentElement).toBe(footer.parentElement)
+  expect(footer.hasAttribute('data-focus-card-footer')).toBe(true)
   expect(body.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(body.querySelector('[data-focus-topic-id]')).toBeNull()
   expect(footer.querySelector('[data-focus-zone-tags]')).not.toBeNull()
