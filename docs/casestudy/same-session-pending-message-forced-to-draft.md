@@ -112,3 +112,7 @@ done
 
 - **PARTIAL，用户现场。** 修复在本地 main 的准确候选上通过 Core 与客户端消费验收。用户截图对应的设备版本和原投递没有取得同一操作的安装、运行及回执证据，现场以原 Session 和原操作的回执为准。
 - **PARTIAL，Provider 范围。** 通用边界由受控终端与一种受管原生对话验证。各 Provider 及机器上的语义恢复和派发能力仍沿其原协议证据确认，未逐一实机复验。[输入环境判定与复用边界](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)
+
+## 后续复发
+
+Desktop 曾把受管通道可用解释为用户指定了 `native-conversation`。本机原待发项与 Core 恢复回执确认，同一 Codex 会话已恢复到新 Run，普通发送仍按旧 Run 定向，保存前拒绝且确认本次写入为零。此前恢复机制覆盖了会话意图，但这个生产入口表达了定向意图。修复把受管 Composer 的普通发送交回现有 `session-conversation` 入口，由 Core 选择载体。隔离测试用实际 Desktop 队列、Main 与 Core 在原操作上验证原生接纳，接回旧意图时，同一测试会在保存前再次拒绝。长期行为以[跨重启的 Prompt 投递凭据](../design/behavior/agent-capabilities-and-messaging.md#跨重启的-prompt-投递凭据)中的普通消息约定为准。
