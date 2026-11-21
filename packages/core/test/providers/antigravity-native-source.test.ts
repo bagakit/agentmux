@@ -198,8 +198,8 @@ it.each(['full', 'compact'] as const)('the public watch and real CLI preserve th
   cleanups.push(() => bound.dispose())
   await current.dispose()
   if (binding === 'compact') {
-    await appendFile(sibling, jsonl([assistant(2, 'Appended answer')]))
-    await appendFile(retained, jsonl([{ ...assistant(2, 'Appended'), truncated_fields: ['content'] }]))
+    await appendFile(sibling, jsonl([{ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Appended answer' }]))
+    await appendFile(retained, jsonl([{ ...assistant(2, 'Appended'), created_at: fixtureIso(0).replace('.000Z', 'Z'), truncated_fields: ['content'] }]))
   } else await appendFile(retained, jsonl([assistant(2, 'Appended answer')]))
   await vi.waitFor(() => expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
     type: 'snapshot', data: expect.objectContaining({ kind: 'invalidated', source: { kind: 'native', ...SOURCE } })
@@ -213,6 +213,40 @@ it.each(['full', 'compact'] as const)('the public watch and real CLI preserve th
   expect(projectConversationWindow(updated.snapshot).records.map(record => [record.rawId, record.content])).toEqual([
     [NATIVE + ':0', 'Original question'], [NATIVE + ':1', 'Complete answer'], [NATIVE + ':2', 'Appended answer']
   ])
+  if (binding === 'compact') {
+    await rename(sibling, sibling + '.old')
+    await vi.waitFor(() => expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'snapshot', data: expect.objectContaining({ kind: 'unavailable', code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE' })
+    })))
+    onEvent.mockClear()
+    await appendFile(retained, jsonl([user(3, 'Compact source stays live')]))
+    await vi.waitFor(() => expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'snapshot', data: expect.objectContaining({ kind: 'invalidated', source: { kind: 'native', ...SOURCE } })
+    })))
+    const continued = await cli(['conversation', 'changes', '--input', '-'], JSON.stringify({
+      ...ref, checkpoint: changes.window.checkpoint, view: changes.window.view
+    }))
+    const live = consumeConversationWindowPage(continued)
+    if (live.kind !== 'complete') throw Error('Expected the same live window after companion loss')
+    expect(continued.window.id).toBe(page.window.id)
+    expect(projectConversationWindow(live.snapshot).records.at(-1)?.content).toBe('Compact source stays live')
+    await appendFile(retained, jsonl([assistant(4, 'Outside the bounded replay')]))
+    const replay = await cli(['conversation', 'changes', '--input', '-'], JSON.stringify({
+      ...ref, checkpoint: changes.window.checkpoint, through: continued.window.checkpoint
+    }))
+    expect(replay.coverage).toContainEqual(expect.objectContaining({ source: { kind: 'native', ...SOURCE }, gaps: [] }))
+    const fixed = consumeConversationWindowPage(replay)
+    if (fixed.kind !== 'complete') throw Error('Expected the replay of the exact accepted range')
+    expect(projectConversationWindow(fixed.snapshot).records.map(record => [record.rawId, record.content]))
+      .toEqual([[NATIVE + ':3', 'Compact source stays live']])
+    await cli(['conversation', 'release', ...target, '--view', replay.window.view])
+    const paired = await cli(['conversation', 'changes', '--input', '-'], JSON.stringify({
+      ...ref, checkpoint: page.window.checkpoint, through: changes.window.checkpoint
+    }))
+    expect(paired.coverage).toContainEqual(expect.objectContaining({ source: { kind: 'native', ...SOURCE },
+      gaps: [expect.objectContaining({ code: 'AGENT_CONVERSATION_CHANGES_UNSUPPORTED' })] }))
+    await cli(['conversation', 'release', ...target, '--view', paired.window.view])
+  }
   await cli(['conversation', 'release', ...target, '--view', changes.window.view])
   expect(await f.store.readMetadata(SID)).toMatchObject({ nativeHandle: f.session.nativeHandle, run: f.session.run })
 }, 25_000)
@@ -266,12 +300,14 @@ it('full append through an already-open writer refreshes recovered fields and di
   await new Promise(resolve => setTimeout(resolve, 30)); expect(events).toHaveLength(afterDispose)
 })
 
-it('physical full replacement reports unavailable while the last public page remains available to its consumer', async () => {
+it('physical companion replacement discloses a supplemental failure and retains the bound source', async () => {
   const f = await fixture([{ ...assistant(0, 'cut'), truncated_fields: ['content'] }]), events: AgentSessionHistoryObservation[] = []
   await writeFile(f.full, jsonl([assistant(0, 'Preserved answer')]))
   const preserved = await f.client.sessionHistoryPage(SID), observed = await f.client.observeSessionHistory(SID, event => events.push(event))
   await rename(f.full, f.full + '.old'); await writeFile(f.full, jsonl([assistant(0, 'Replacement answer')]))
-  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'unavailable', code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })))
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'unavailable', code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE' })))
+  await appendFile(f.path, jsonl([user(1, 'New primary record')]))
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'invalidated', source: SOURCE })))
   expect(preserved.items[0]!.contentParts).toEqual([{ kind: 'text', text: 'Preserved answer', contentEligibility: 'public' }]); expect(await readFile(f.storePath)).toEqual(f.before)
   observed.dispose()
 })
@@ -287,12 +323,13 @@ it.each(['transcript.jsonl', 'transcript_full.jsonl'])('aborted observation and 
   await expect(f.client.observeSessionHistory(SID, () => {})).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
 })
 
-it('same-inode full truncation reports unavailable without rewriting retained source identity', async () => {
-  const f = await fixture(), events: AgentSessionHistoryObservation[] = []
+it.each(['compact', 'full'] as const)('same-inode full truncation preserves the retained %s source identity', async binding => {
+  const f = await fixture(undefined, binding), events: AgentSessionHistoryObservation[] = []
   await writeFile(f.full, jsonl([assistant(0, 'Original full row')]))
   const observed = await f.client.observeSessionHistory(SID, event => events.push(event))
   const writer = await open(f.full, 'r+'); await writer.truncate(0); await writer.close()
-  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'unavailable', code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })))
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'unavailable',
+    code: binding === 'full' ? 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' : 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE' })))
   expect((await loadAgentSessions(f.store))[0]!.nativeHandle).toEqual(f.session.nativeHandle)
   expect(await readFile(f.storePath)).toEqual(f.before); observed.dispose()
 })
