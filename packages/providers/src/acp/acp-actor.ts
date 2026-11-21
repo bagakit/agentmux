@@ -219,8 +219,10 @@ export function createAcpActor(services: AcpWireServices & {
       }
       return await item.dispatch
     }
-    const cancelInteraction = (item: PendingInteraction) => answer(item,
-      item.question ? item.question.encode({ outcome: 'cancelled' }) : { outcome: 'cancelled' })
+    const answerPermission = (item: PendingInteraction, outcome: PermissionOutcome) => answer(item, { outcome })
+    const cancelInteraction = (item: PendingInteraction) => item.question
+      ? answer(item, item.question.encode({ outcome: 'cancelled' }))
+      : answerPermission(item, { outcome: 'cancelled' })
     const publishInteraction = (item: PendingInteraction) => {
       pending.set(item.record.event.requestId, item)
       nativeRequests.add(item.nativeId)
@@ -355,7 +357,7 @@ export function createAcpActor(services: AcpWireServices & {
         const decision = acpRecord(command.decision)
         if (!(decision?.outcome === 'cancelled' || decision?.outcome === 'selected' && typeof decision.optionId === 'string' &&
               event.options.some(option => option.id === decision.optionId))) return { state: 'not-applied' }
-        await answer(item, decision.outcome === 'selected' ? { outcome: 'selected', optionId: decision.optionId } : { outcome: 'cancelled' })
+        await answerPermission(item, decision.outcome === 'selected' ? { outcome: 'selected', optionId: decision.optionId } : { outcome: 'cancelled' })
         return { state: 'permission-settled', requestId }
       }
       if (!/^acp-prompt-[a-f0-9]{64}$/u.test(requestId)) return { state: 'not-applied' }
