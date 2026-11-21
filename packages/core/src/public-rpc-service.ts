@@ -4995,8 +4995,10 @@ export class AgentMuxRpcService {
       const { requestId, digest, agentSessionId, executorId, address, moteMain, moteMainFollowUps } = record
       const { hostId, workspacePath, workspaceId, runtimeId, executorRevision } = record.execution
       return { ...result, initialTakeover: true, record: {
-        requestId, digest, agentSessionId, executorId, address, execution: { hostId, workspacePath, workspaceId, runtimeId, executorRevision },
-        moteMain, moteMainFollowUps
+        requestId, digest, agentSessionId, executorId, address,
+        execution: { hostId, workspacePath, workspaceId, ...(runtimeId === undefined ? {} : { runtimeId }),
+          ...(executorRevision === undefined ? {} : { executorRevision }) },
+        ...(moteMain ? { moteMain } : {}), ...(moteMainFollowUps ? { moteMainFollowUps } : {})
       } }
     }
     if(!record||!intent||!intent.deferredInput&&!intent.handover) return result
