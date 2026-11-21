@@ -28,15 +28,22 @@ function excerpt(text: string | undefined): Pick<LauncherRecap, 'text' | 'displa
 
 /** A recap is a labelled excerpt of observed conversation, never an invented summary. */
 export function launcherTimelineRecap(records: readonly Pick<AgentConversationRecord, 'role' | 'author' | 'content'>[]): LauncherRecap | null {
-  const latestFirst = [...records].reverse()
-  const replies = latestFirst.filter(record => record.role === 'observation' || record.role === 'message' && record.author?.kind === 'agent')
-  for (const record of replies.length ? replies : latestFirst) {
+  let sawReply = false
+  let prompt: string | undefined
+  for (let index = records.length - 1; index >= 0; index--) {
+    const record = records[index]!
     if (record.role !== 'message' && record.role !== 'observation') continue
-    const text = excerpt(record.content)
-    if (text) return { ...text, source: record.role === 'observation' ? 'Last reply observation'
-      : record.author?.kind === 'agent' ? 'Last assistant message' : 'Last prompt', origin: 'timeline' }
+    if (record.role === 'observation' || record.author?.kind === 'agent') {
+      sawReply = true
+      const text = excerpt(record.content)
+      if (text) return { ...text, source: record.role === 'observation' ? 'Last reply observation' : 'Last assistant message', origin: 'timeline' }
+    } else if (!sawReply && prompt === undefined && /\S/u.test(record.content ?? '')) {
+      prompt = record.content
+    }
   }
-  return null
+  // An observed but blank reply still takes precedence over a prompt.
+  const text = sawReply ? null : excerpt(prompt)
+  return text ? { ...text, source: 'Last prompt', origin: 'timeline' } : null
 }
 
 export function launcherNativeRecap(page: AgentSessionHistoryPage): LauncherRecap | null {
