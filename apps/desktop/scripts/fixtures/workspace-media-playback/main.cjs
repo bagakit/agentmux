@@ -859,20 +859,43 @@ async function captureFineControls() {
   await paint()
   await evaluate(`window.fineMedia = document.querySelector(${JSON.stringify(video)}); mediaPlaybackProbe.showControls(${q}); mediaPlaybackProbe.watch(${q})`)
   report.checks.finePreview = []
-  for (const [width, height, windowHeight] of [[301, 169, 820], [270, 152, 267]]) {
+  const previewScenes = [
+    { width: 301, height: 169, windowHeight: 820, theme: 'graphite', appearance: 'dark', fraction: 0.85, expectedRadius: '9px' },
+    { width: 270, height: 152, windowHeight: 267, theme: 'graphite', appearance: 'dark', fraction: 0.85, expectedRadius: '9px' },
+    { width: 301, height: 169, windowHeight: 820, theme: 'graphite', appearance: 'light', fraction: 0.15, expectedRadius: '9px' },
+    { width: 270, height: 152, windowHeight: 267, theme: 'fallout4', appearance: 'dark', fraction: 0.85, expectedRadius: '2px' },
+    { width: 301, height: 169, windowHeight: 820, theme: 'fallout4', appearance: 'light', fraction: 0.15, expectedRadius: '2px' }
+  ]
+  for (const { width, height, windowHeight, theme, appearance, fraction, expectedRadius } of previewScenes) {
     win.setContentSize(1180, windowHeight)
+    await evaluate(`mediaPlaybackProbe.theme('${appearance}', '${theme}')`)
     await paint()
-    const wide = await timelineOf(file)
+    const wide = await timelineOf(file), before = await mainOf(file)
     assert.ok(Math.abs(wide.stage.width - width) <= 2 && Math.abs(wide.stage.height - height) <= 2, 'Original wider stage: ' + JSON.stringify(wide.stage))
-    const previewX = pixelAt(wide, 0.85), previewTime = timeAt(wide, previewX)
+    const previewX = pixelAt(wide, fraction), previewTime = timeAt(wide, previewX)
     pointer.move(previewX, wide.y)
     const preview = await until(() => previewOf(file), view => view.frame && arrived(view.decoder, previewTime, 0.0005), 8000)
-    assert.ok(preview.ms !== null && preview.value.box.right <= wide.stage.right, 'The wider fine-pointer stage keeps its pointed frame')
-    const radius = await evaluate("getComputedStyle(document.querySelector('.media-player__preview-frame')).borderTopLeftRadius")
-    report.checks.finePreview.push({ stage: wide.stage, box: preview.value.box, time: previewTime, radius })
-    await frame('fine-' + width + '-preview-dark')
+    assert.ok(preview.ms !== null && preview.value.box.left >= wide.stage.left && preview.value.box.right <= wide.stage.right, 'The wider fine-pointer stage keeps its pointed frame')
+    const shape = await evaluate(`mediaPlaybackProbe.previewAppearance(${q})`)
+    assert.ok(shape, 'Measure the actual decoded and visible thumbnail')
+    const { box, frameBox, decoder } = preview.value
+    report.checks.finePreview.push({ stage: wide.stage, box, frameBox, time: previewTime, radius: shape.corners[0], ...shape })
+    await frame('fine-' + width + '-preview-' + (theme === 'graphite' ? '' : theme + '-') + appearance)
+    assert.equal(shape.theme, theme)
+    assert.equal(shape.appearance, appearance)
+    assert.equal(shape.token, expectedRadius, 'The active theme has its own thumbnail radius')
+    assert.deepEqual(shape.corners, Array(4).fill(shape.token), 'The decoded thumbnail uses the active theme radius on all four corners')
+    assert.deepEqual(shape.overflow, ['hidden', 'hidden'], 'The thumbnail clips the picture on both axes')
+    assert.equal(shape.pictureFit, 'cover')
+    assert.deepEqual(shape.picture, { width: 640, height: 360 }, 'The original native decoder resolves the same picture')
+    assert.ok(Math.abs(frameBox.width / frameBox.height - shape.picture.width / shape.picture.height) < 0.01, 'Thumbnail layout preserves the video ratio')
+    const after = await mainOf(file)
+    assert.equal(after.currentTime, before.currentTime, 'Pointing never seeks the main picture')
+    assert.equal(after.paused, before.paused, 'Pointing preserves main playback state')
+    assert.equal(decoder.src, (await player(file)).src, 'The preview decoder reads the same media lease')
     await releasePreview(file, wide)
   }
+  await evaluate('mediaPlaybackProbe.theme("dark")')
 
   win.setContentSize(1180, 252)
   await paint()

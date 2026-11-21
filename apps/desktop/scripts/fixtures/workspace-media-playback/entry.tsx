@@ -97,7 +97,7 @@ new MutationObserver(sync).observe(document.body, { subtree: true, childList: tr
 const probe = {
   workspaceId, beforeFixture,
   async open(path: string) { await useAppStore.getState().openFile(path, undefined, undefined, workspaceId) },
-  theme(theme: 'dark' | 'light') { updateThemeSelection({ appAppearance: theme }) },
+  theme(theme: 'dark' | 'light', themeId?: 'graphite' | 'fallout4') { updateThemeSelection({ appAppearance: theme, themeId }) },
   /** Put a second File beside this one so the player sits in a narrow Region. */
   split(path: string, neighbor: string, ratio: number) {
     const state = useAppStore.getState(), tabId = fileTabId(workspaceId, path), tab = state.tabs[tabId]!
@@ -202,6 +202,16 @@ const probe = {
         pictureInPicture: decoder.disablePictureInPicture, remotePlayback: decoder.disableRemotePlayback,
         currentTime: decoder.currentTime, seeking: decoder.seeking, readyState: decoder.readyState, networkState: decoder.networkState } : null,
       controls: region?.querySelector<HTMLElement>('.media-player')?.dataset.controls ?? null }
+  },
+  previewAppearance(path: string) {
+    const frame = regionOf(path)?.querySelector<HTMLElement>('.media-player__preview[data-frame] > .media-player__preview-frame')
+    const picture = frame?.querySelector('video')
+    if (!frame || !picture) return null
+    const style = getComputedStyle(frame), { theme, appearance } = frame.ownerDocument.documentElement.dataset
+    return { theme, appearance, token: style.getPropertyValue('--radius').trim(),
+      corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius],
+      overflow: [style.overflowX, style.overflowY], pictureFit: getComputedStyle(picture).objectFit,
+      picture: { width: picture.videoWidth, height: picture.videoHeight } }
   },
   /** The main element's official position and play state, and what the player draws over it. */
   main(path: string) {

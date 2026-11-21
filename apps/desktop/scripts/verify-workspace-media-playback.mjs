@@ -32,6 +32,7 @@ const sourceFiles = ['apps/desktop/src/main/workspace-media-streams.ts', 'apps/d
   'apps/desktop/src/renderer/src/lib/use-workspace-media-stream.ts', 'packages/editor-extensions/src/styles/media-player.css', 'packages/editor-extensions/src/styles/preview-common.css', 'packages/editor-extensions/src/format-file-bytes.ts',
   'apps/desktop/src/renderer/src/styles/tokens.css', 'apps/desktop/src/shared/workspace-file-preview.ts', 'packages/editor-extensions/src/catalog.ts',
   'packages/client-ui/src/theme/icon-authored.ts', 'packages/client-ui/src/theme/icon-catalog.ts', 'packages/client-ui/src/theme/icon-glyphs.ts',
+  'packages/client-ui/src/theme/runtime.ts', 'packages/client-ui/src/theme/css-variables.ts', 'packages/client-ui/src/theme/catalog.ts', 'packages/client-ui/src/theme/builtin-fallout.ts',
   'apps/desktop/scripts/verify-workspace-media-playback.mjs', 'apps/desktop/scripts/package-smoke-context.mjs',
   'apps/desktop/scripts/fixtures/workspace-media-playback/main.cjs', 'apps/desktop/scripts/fixtures/workspace-media-playback/entry.tsx',
   'apps/desktop/scripts/fixtures/workspace-media-playback/preload.ts', 'apps/desktop/scripts/fixtures/workspace-media-playback/native-owner.ts']
