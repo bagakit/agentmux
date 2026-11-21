@@ -21,6 +21,12 @@ let unbound = new URLSearchParams(location.search).has('initialUnbound'), unavai
 const releaseNative: (() => void)[] = []
 const originalReader = api.conversation.readAgentConversation
 const query = new URLSearchParams(location.search)
+if (query.has('nativeGroups')) {
+  const originalRead = api.files.read
+  api.files.read = async (workspaceId, path) => workspaceId === workspace.id && path.endsWith('/SOUL.md')
+    ? { status: 'read', document: { path, content: '# 原自我设定\n\n保持原对话与工作的上下文。\n', revision: 'sha256:' + 'b'.repeat(64) } }
+    : originalRead(workspaceId, path)
+}
 if (query.has('directThreads')) {
   const direct = moteDirectCapture(target, captureAt)
   const original = api.moteGroup.call

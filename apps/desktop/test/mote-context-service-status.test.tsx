@@ -176,7 +176,7 @@ it('another card Space failure remains visible and its resolved original referen
   const row = app.panel().querySelector<HTMLElement>(`[data-mote-topic-id="${customMoteId}"]`)!
   await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 10, clientY: 50 })))
   await settleMoteApp()
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element => element.textContent?.includes('Open in Space'))
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(element => element.textContent === '在空间中打开')
   expect(item).toBeDefined(); await moteClick(item!)
   const opening = record('open-space', customMoteId)!
   expect(opening.state).toBe('unconfirmed'); expect(opening.target.reference).not.toBeNull()

@@ -44,7 +44,14 @@ app.whenReady().then(async () => {
    await require('./inbox-organization.cjs')({ win, panel, read, until, click, type, capture, restoring,
      theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
    result.final = await facts()
-   assert.deepEqual(result.final.identities, before.identities)
+   const identities = { ...result.final.identities }
+   if (restoring) {
+    const added = Object.keys(identities).filter(id => !Object.hasOwn(before.identities, id))
+    assert.equal(added.length, 1, 'Only the declared File tab is added')
+    assert.deepEqual(Object.values(identities[added[0]]), [{ kind: 'file' }])
+    delete identities[added[0]]
+   }
+   assert.deepEqual(identities, before.identities)
    assert.deepEqual(result.final.drafts, before.drafts)
    result.passed = true
    return

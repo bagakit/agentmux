@@ -143,15 +143,16 @@ try {
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.renderer.passed, true)
-  assert.equal(receipt.renderer.images.length, linkedMote ? 7 : inboxOrganization ? 3 : chatRefinement ? 7 : direct ? 10 : navigation ? 17 : advanced ? 16 : groupThreads ? 9 : groups ? 14 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
+  assert.equal(receipt.renderer.images.length, linkedMote ? 7 : inboxOrganization ? 4 : chatRefinement ? 7 : direct ? 10 : navigation ? 17 : advanced ? 16 : groupThreads ? 9 : groups ? 14 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
   if (navigation || inboxOrganization) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
+    await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
     receipt.restart = JSON.parse(await fs.readFile(path.join(directory, 'renderer-restart-result.json'), 'utf8'))
     assert.equal(receipt.restartProcess.exitCode, 0); assert.equal(receipt.restart.passed, true)
     assert.notEqual(receipt.restartProcess.originalPid, receipt.process.originalPid)
     assert.deepEqual(receipt.restart.initial.identities, receipt.renderer.initial.identities)
     if (inboxOrganization) {
-      assert.equal(receipt.restart.images.length, 1)
+      assert.equal(receipt.restart.images.length, 2)
       assert.deepEqual(receipt.restart.initial.drafts, receipt.renderer.initial.drafts)
     }
     receipt.renderer.images.push(...receipt.restart.images)
