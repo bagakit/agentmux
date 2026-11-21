@@ -9,10 +9,10 @@
 .cluster-machines .cluster-add-device { color: var(--text); border-color: var(--line-strong); }
 .cluster-machines-toolbar { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
 .cluster-machines-toolbar button[aria-pressed=true] { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong, var(--text-3)); }
-.cluster-machines-column-headings, .cluster-machine-row { display: grid; grid-template-columns: minmax(150px, 1.7fr) minmax(55px, .7fr) minmax(84px, 1fr) minmax(84px, 1fr) minmax(114px, 1.05fr) 100px; align-items: center; gap: 12px; padding: 0 10px; }
+.cluster-machines-column-headings, .cluster-machine-row { display: grid; grid-template-columns: minmax(150px, 1.7fr) minmax(55px, .7fr) minmax(84px, 1fr) minmax(84px, 1fr) minmax(114px, 1.05fr) max-content; align-items: center; gap: 12px; padding: 0 10px; }
 .cluster-machines-column-headings { min-height: 24px; color: var(--text-3); font-size: var(--fs-meta); border-bottom: 1px solid var(--line-strong); }
 .cluster-machine { min-width: 0; position: relative; border-bottom: 1px solid var(--line-soft); }
-.cluster-machine-row { padding-block: 8px; align-items: start; }
+.cluster-machine-row { padding-inline-end: 50px; padding-block: 8px; align-items: start; }
 .cluster-machine-identity { display: flex; align-items: start; min-width: 0; gap: 9px; }
 .cluster-machine-identity svg { flex: none; color: var(--text-3); }
 .cluster-machine-identity h4 { font-size: var(--fs-body); margin: 0 0 2px; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
@@ -27,6 +27,9 @@
 .cluster-machine-sample small { color: var(--text-3); font-size: var(--fs-meta); }
 .cluster-machine-state { font-size: var(--fs-meta); color: var(--text-2); font-weight: 550; }
 .cluster-machine-state[data-state=unavailable] { color: var(--warning, var(--text)); }
+.cluster-machine-paths { display: grid; gap: 6px; margin-block: 6px; }
+.cluster-machine-path { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.cluster-machine-error { margin: 0 10px 8px 36px; line-height: 1.5; }
 .cluster-machine-manage { justify-self: start; white-space: nowrap; }
 .cluster-machine-details { margin: 0 10px 0 36px; color: var(--text-3); font-size: var(--fs-meta); }
 .cluster-machine-details summary { cursor: pointer; list-style: none; position: absolute; inset-inline-end: 10px; top: 8px; display: grid; place-items: center; width: 27px; height: 28px; border-radius: 5px; }

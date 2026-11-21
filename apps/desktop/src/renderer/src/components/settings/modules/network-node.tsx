@@ -17,7 +17,8 @@ export const networkNodeSettingsModule = {
     { id: 'mesh-device-approval', title: 'Approve a device key', kind: 'field' },
     { id: 'incoming', title: 'Tailcat incoming connections and client keys', kind: 'field' },
     { id: 'mesh-devices', title: 'Manage saved SSH and Tailcat connections', kind: 'field' },
-    { id: 'add-ssh', title: 'Add an SSH connection', kind: 'action' }
+    { id: 'add-ssh', title: 'Add an SSH connection', kind: 'action' },
+    { id: 'add-tailcat', title: 'Add a Tailcat connection', kind: 'action' }
   ],
   Pane: ClusterNodeSettingsPane
 } as const satisfies SettingsModule

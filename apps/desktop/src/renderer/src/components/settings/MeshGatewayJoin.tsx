@@ -163,7 +163,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
     <header className="mesh-join-landing" data-mesh-phase={phase}>
       <div className="mesh-join-lead">
         <p>Connect through a Relay Gateway to reach approved devices and their work.</p>
-        {identityIssue && !preparingIdentity ? <span className="mesh-join-identity-flag"><i aria-hidden="true" />Device identity needs attention</span> : null}
+        {identityIssue && !preparingIdentity ? <span className="mesh-join-identity-flag"><i aria-hidden="true" />Mesh identity could not be confirmed</span> : null}
         {preparingIdentity ? <span className="mesh-join-identity-progress" role="status">Verifying the separate identity…</span> : null}
         {separate && settings && !identityIssue ? <span className="mesh-join-identity-progress" role="status"><SemanticIcon name="object.node" size={14} />Using separate Mesh identity</span> : null}
       </div>
@@ -173,9 +173,9 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
     </header>
     {identityIssue ? <section className="mesh-identity-recovery mesh-join-resolution" aria-label="Device identity" aria-busy={preparingIdentity || identityRecovery.restoring}>
       <div className="mesh-join-result" role="status">
-        <strong>{preparingIdentity ? 'Preparing a separate identity' : separate ? 'Check the separate Mesh identity' : recovery ? 'Confirm this Mac’s identity to continue' : 'This Mac’s Mesh identity couldn’t be verified'}</strong>
+        <strong>{preparingIdentity ? 'Preparing a separate identity' : separate ? 'Check the separate Mesh identity' : recovery ? 'The original Core identity could not be confirmed' : 'This Mac’s Mesh identity couldn’t be verified'}</strong>
         <p>{preparingIdentity ? 'AgentMux is verifying its background service. You can continue here once the identity is ready.'
-          : recovery?.notice.notice.restore ?? (separate ? 'Check its background service, or switch back to the original identity.' : 'Check the original Mesh identity again, or prepare a separate one here.')}</p>
+          : (recovery ? 'Check this Mac again to read the original Core. If Mesh shows a separate identity, use that connection for existing devices. An original backup can restore the Core identity.' : undefined) ?? (separate ? 'Check its background service, or switch back to the original identity.' : 'Check the original Mesh identity again, or prepare a separate one here.')}</p>
         <div className="mesh-recovery-actions">
           {identityRecovery.canImport && recovery ? <Button type="button" variant="primary" disabled={identityRecovery.restoring || preparingIdentity}
             onClick={() => setConfirmIdentity('import')}>Import original backup…</Button> : null}

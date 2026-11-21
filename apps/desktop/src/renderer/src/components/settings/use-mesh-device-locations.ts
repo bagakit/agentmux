@@ -3,7 +3,7 @@ import type { HostConfig } from '../../../../shared/contracts'
 import type { MeshDeviceLocation } from '../../../../shared/mesh-map-locations'
 import type { NodePublishingResults } from '@agentmux/core/node-publishing'
 import { meshDeviceMapId, readMeshDeviceLink } from '../../../../shared/mesh-device-link'
-import { useAppStore } from '../../store'
+import { setAuthoredWorkbench, useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import { clusterHostKey } from './cluster-resource-observation'
 import { SAVED_CLIENT_ID, savedHostId } from './MeshSavedConnections'
@@ -77,7 +77,16 @@ export function useMeshDeviceLocations(hosts: readonly HostConfig[], active: boo
           if (replies.has(id)) continue
           const reply = await api.nodePublishing.deviceLocation(link, cancel.signal)
           if (cancel.signal.aborted) return
-          if (reply) replies.set(id, reply)
+          if (reply) {
+            replies.set(id, reply)
+            setAuthoredWorkbench(state => {
+              const original = state.meshDeviceLinks
+              const previous = original.bindings?.[id]
+              const { runtimeId, alias } = reply.node
+              if (!original.saved.includes(link) || previous && (previous.runtimeId !== runtimeId || previous.alias === alias)) return state
+              return { meshDeviceLinks: { ...original, bindings: { ...original.bindings, [id]: { runtimeId, alias } } } }
+            })
+          }
         } catch { if (cancel.signal.aborted) return }
         update()
       }

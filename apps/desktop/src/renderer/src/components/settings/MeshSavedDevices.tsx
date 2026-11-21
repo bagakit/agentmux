@@ -5,16 +5,16 @@ import { meshDeviceMapId, readMeshDeviceLink } from '../../../../shared/mesh-dev
 import { api } from '../../lib/api'
 import { MeshPorts } from './MeshSavedConnections'
 
-export type SavedDevice = { id: string; serverId: string; routes: { url: string; gateway: string }[] }
+export type SavedDevice = { id: string; serverId: string; runtimeId?: string; alias?: string; routes: { url: string; gateway: string }[] }
 export type DeviceNode = Node<{ locationHint?: string; device: SavedDevice; selected: boolean; dimmed: boolean; choose(id: string): void }, 'device'>
 
-export function savedMeshDevices(urls: readonly string[]) {
+export function savedMeshDevices(urls: readonly string[], bindings?: Record<string, { runtimeId: string; alias: string }>) {
   const devices = new Map<string, SavedDevice>()
   for (const source of urls) {
     let link: ReturnType<typeof readMeshDeviceLink>
     try { link = readMeshDeviceLink(source) } catch { continue }
     const id = meshDeviceMapId(link.offer)
-    const device: SavedDevice = devices.get(id) ?? { id, serverId: link.offer.serverId, routes: [] }
+    const device: SavedDevice = devices.get(id) ?? { id, serverId: link.offer.serverId, ...bindings?.[id], routes: [] }
     device.routes.push({ url: link.url, gateway: link.offer.relay.endpoint })
     devices.set(id, device)
   }

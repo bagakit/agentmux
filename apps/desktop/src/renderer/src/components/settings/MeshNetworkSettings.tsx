@@ -40,7 +40,9 @@ type EditorProps = { active: boolean; onConnections?: () => void; showTopology?:
 export function MeshNetworkSettings(props: EditorProps) {
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId) ?? undefined
   if (props.join) return <MeshNetworkEditor key={separateRuntimeId ?? "original"} {...props} target={undefined} separateRuntimeId={separateRuntimeId} deviceLabel="This device" />
-  const separateRequested = props.operatorRequest?.field === 'mesh-separate-gateway' && !props.operatorRequest.hostId
+  const field = props.operatorRequest?.field
+  const separateRequested = !props.operatorRequest?.hostId && (field === 'mesh-separate-gateway' ||
+    Boolean(separateRuntimeId && (field === 'mesh-link' || field === 'mesh-device-approval')))
   if (separateRequested && !separateRuntimeId) return <div className="mesh-availability" role="status">
     <h3>The separate Mesh identity is unavailable.</h3>
     <p>Open the connection guide to check its identity and saved gateway.</p>
@@ -55,7 +57,7 @@ export function MeshNetworkSettings(props: EditorProps) {
 function MeshNetworkEditor({ active, onConnections, showTopology = true, join, onAccess, onManage, onDone, onJoin, onShare, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
   const [settings, setSettings] = useState<MeshNetworkSettings>(), [networkSnapshot, setSnapshot] = useState<MeshNetworkInspection>()
   const [issue, setIssue] = useState(''), [networkIssue, setNetworkIssue] = useState(''), [notice, setNotice] = useState('')
-  const linkSection = useRef<HTMLDetailsElement>(null)
+  const linkSection = useRef<HTMLDivElement>(null)
   const approvalSection = useRef<HTMLDetailsElement>(null)
   const [saving, setSaving] = useState(false), [reading, setReading] = useState(false), [newer, setNewer] = useState<MeshNetworkSettings>()
   const [copyFeedback, setCopyFeedback] = useState('')
@@ -235,7 +237,8 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
     const section = operatorRequest.field === 'mesh-link' ? linkSection.current
       : operatorRequest.field === 'mesh-device-approval' ? approvalSection.current : null
     if (section) {
-      section.open = true
+      if (section instanceof HTMLDetailsElement) section.open = true
+      else { const details = section.querySelector('details'); if (details) details.open = true }
       section.scrollIntoView?.({ block: 'start' })
       section.querySelector('summary')?.focus({ preventScroll: true })
     }
@@ -309,9 +312,9 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
       {!pending?.peerApproval ? pendingAction : null}
       {notice ? <p role="status" className="mesh-network-notice">{notice}</p> : null}
     </> : null}
-    {settings && form && saved ? <details ref={linkSection} className="mesh-settings-share mesh-advanced"><summary>Create a device access link</summary><MeshAccessLinks active={active} target={target} separateRuntimeId={separateRuntimeId} deviceLabel={deviceLabel} snapshot={snapshot} offerText={originalOffer} copy={copy}
+    {settings && form && saved ? <div ref={linkSection} className="mesh-settings-share"><MeshAccessLinks active={active} target={target} separateRuntimeId={separateRuntimeId} deviceLabel={deviceLabel} snapshot={snapshot} offerText={originalOffer} copy={copy}
       onInput={text => { void updateMeshSettingsDraft(saved.owner.runtimeId, value => retained({ ...value, baseline: value?.baseline ?? saved,
-        form: value?.form ?? form, linkInput: text })).catch(cause => setIssue(message(cause))) }} /></details> : null}
+        form: value?.form ?? form, linkInput: text })).catch(cause => setIssue(message(cause))) }} /></div> : null}
     {copyFeedback ? <p role="status" className="mesh-copy-feedback">{copyFeedback}</p> : null}
   </div>
 }

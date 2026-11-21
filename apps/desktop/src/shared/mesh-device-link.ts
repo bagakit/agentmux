@@ -1,5 +1,7 @@
 import { parseConnectionOfferUrl } from '@agentmux/relay/offer'
 
+export type RemoteViewTarget = string | { hostId: string; expectedRuntimeId?: string } | { relayEdgeId: string; expectedRuntimeId: string }
+
 /** A gateway issues a complete endpoint offer at its own advertised origin. */
 export function readMeshDeviceLink(input: string) {
   const url = new URL(input.trim())

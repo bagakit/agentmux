@@ -1,3 +1,4 @@
+import { remoteHostView } from './remote-host-view.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
 import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
@@ -2857,6 +2858,14 @@ export class RuntimeController {
     const host = this.hosts.get(hostId)
     if (!host) throw new Error(`Runtime host is not configured: ${hostId}`)
     return host.client
+  }
+
+  openRemoteHostView(hostId: string, expectedRuntimeId?: string) {
+    if (hostId === 'local' || this.hosts.get(hostId)?.config.kind !== 'ssh') {
+      throw new AgentMuxError('Choose a saved remote device in Mesh.', 'UNKNOWN_HOST')
+    }
+    const client = this.configuredClient(hostId)
+    return remoteHostView(client, () => this.hosts.get(hostId)?.client === client && !this.hostReconfigurationReservations.has(hostId), expectedRuntimeId)
   }
 
   async callOriginalCore<M extends AgentMuxRpcMethod>(hostId: string, method: M, params: AgentMuxRpcParams<M>,

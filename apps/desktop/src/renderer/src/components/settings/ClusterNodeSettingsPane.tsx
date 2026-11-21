@@ -14,7 +14,7 @@ const tabs = [
   { id: 'publishing', title: 'Identity & access' },
   { id: 'mesh-configuration', title: 'Gateway' },
   { id: 'incoming', title: 'Tailcat' },
-  { id: 'mesh-devices', title: 'SSH' },
+  { id: 'mesh-devices', title: 'Connections' },
 ] as const
 
 type NodeTab = typeof tabs[number]['id']
@@ -56,10 +56,10 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
       if (request) setTab(nodeTab(request.field))
       setAddHost(undefined)
     }
-    if (request?.field === 'add-ssh' && processedAdd.current !== request) {
+    if ((request?.field === 'add-ssh' || request?.field === 'add-tailcat') && processedAdd.current !== request) {
       processedAdd.current = request
       addCount.current += 1
-      setAddHost({ intentId: `${id}/${addCount.current}` })
+      setAddHost({ intentId: `${id}/${addCount.current}`, transport: request.field === 'add-tailcat' ? 'tailcat' : 'ssh' })
     }
   }, [active, request, id])
 

@@ -49,7 +49,7 @@ const ThemeObjectHostIcon = semanticIconComponent('object.host')
 const NO_SESSIONS: SessionSnapshot[] = []
 const NO_HOST_CHECKS: Record<string, HostCheckState> = {}
 
-export type HostAddRequest = { readonly intentId: string }
+export type HostAddRequest = { readonly intentId: string; readonly transport?: 'ssh' | 'tailcat' }
 
 export function HostSettingsPane({ config, onSave, active, onClose, navigationRequest, onRemoteWork, onIncoming, addHostRequest }: {
   config: AppConfig
@@ -218,14 +218,15 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
     }))
   }
 
-  function addHost(): void {
+  function addHost(transport: 'ssh' | 'tailcat' = 'ssh'): void {
     const id = mintObjectId()
     setMaintenanceHosts(current => [...current, id])
     setHosts((current) => [...current, {
       id,
       kind: 'ssh',
       label: 'Remote host',
-      hostname: ''
+      hostname: '',
+      ...(transport === 'tailcat' ? { transport, tailcat: { address: '', keyFile: '' } } : {})
     }])
     setSelectedId(id)
     setPanel('connection')
@@ -237,7 +238,7 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
   useEffect(() => {
     if (!active || saving || !addHostRequest || appliedAddRequest.current === addHostRequest.intentId) return
     appliedAddRequest.current = addHostRequest.intentId
-    addHost()
+    addHost(addHostRequest.transport)
   }, [active, saving, addHostRequest])
 
   async function save(nextHosts = hosts, nextWorkspaces = config.workspaces): Promise<boolean> {
@@ -282,7 +283,7 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
           <button type="button" aria-label="Topology" aria-pressed={showTopology} onClick={() => setMode('topology')}><ThemeObjectTopologyIcon size={14} /><span>Topology</span></button>
           <button type="button" aria-label="List" aria-pressed={!showTopology} onClick={() => setMode('list')}><ThemeLayoutListIcon size={14} /><span>List</span></button>
         </div> : null}
-        <button className="small-button" data-add-host disabled={saving} onClick={addHost}><ThemeActionCreateHostIcon size={13} /> Add host</button>
+        <button className="small-button" data-add-host disabled={saving} onClick={() => addHost()}><ThemeActionCreateHostIcon size={13} /> Add host</button>
       </div>
       {filter.query.trim() ? <p className="remote-management__filter" role="status">{hosts.filter(host => matches(host.id)).length} of {hosts.length} configured hosts match “{filter.query}”{selectedId && !matches(selectedId) ? ' · Selected host remains open' : ''}</p> : null}
       <div className="settings-resource-split remote-management__body">

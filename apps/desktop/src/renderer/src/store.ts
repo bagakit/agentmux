@@ -1429,7 +1429,7 @@ export type AppState = GitReadingActions & {
   meshSettingsDrafts: unknown
   meshGatewayCode: string
   meshGatewayRuntimeId: string | null
-  meshDeviceLinks: { draft: string; saved: string[] }
+  meshDeviceLinks: { draft: string; saved: string[]; bindings?: Record<string, { runtimeId: string; alias: string }> }
   hostRouteDrafts: unknown
   tailcatConnectionDrafts: unknown
   capsuleQuestionEditors: Record<string, CapsuleQuestionEditor>

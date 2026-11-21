@@ -204,3 +204,7 @@
   .cluster-panel:not([hidden]) .cluster-task-grid > button { animation: none; }
   .cluster-node-tabs button, .cluster-task-grid > button, .cluster-task-grid span { transition: none; translate: none; }
 }
+
+.cluster-add-device-options { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.cluster-mesh-gateway-actions { margin-block: 8px; }
+.cluster-add-device-options button[aria-pressed="true"] { border-color: var(--text-3); box-shadow: inset 0 0 0 1px var(--text-3); color: var(--text); }

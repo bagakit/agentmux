@@ -2,9 +2,10 @@ import type { NodeResources } from '@agentmux/core/node-publishing'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { DesktopNodePublishingPort } from '../../../../shared/node-publishing'
+import type { SavedDevice } from './MeshSavedDevices'
 
 type RelaySource = Pick<HostRouteEdge, 'edgeId' | 'label'> & { runtimeId: string }
-export type ClusterMachine = { id: string; label: string } & ({ host: HostConfig; relay?: RelaySource } | { host?: never; relay: RelaySource })
+export type ClusterMachine = { id: string; label: string; host?: HostConfig; relay?: RelaySource; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }
 export type ClusterResourceRead = { reply: NodeResources; access: 'private' | 'published'; relayEdgeId?: string; privateIssue?: string; hostIssue?: string }
 export function clusterHostKey({ label: _label, ...host }: HostConfig): string { return JSON.stringify(host) }
 export function clusterMachineKey({ host, relay }: ClusterMachine): string {
@@ -12,24 +13,31 @@ export function clusterMachineKey({ host, relay }: ClusterMachine): string {
 }
 
 /** Associate only unique, already pinned routes. An unbound Host keeps its own row. */
-export function clusterMachines(hosts: readonly HostConfig[], edges: readonly HostRouteEdge[]): ClusterMachine[] {
-  const routes = edges.flatMap(edge => edge.kind === 'relay' && edge.runtimeId !== undefined
-    ? [{ edgeId: edge.edgeId, label: edge.label, runtimeId: edge.runtimeId }] : [])
-  const byRuntime = new Map<string, RelaySource | null>()
-  for (const route of routes) byRuntime.set(route.runtimeId, byRuntime.has(route.runtimeId) ? null : route)
-  const hostCounts = new Map<string, number>()
-  for (const host of hosts) if (host.kind === 'ssh' && host.runtimeId) {
-    hostCounts.set(host.runtimeId, (hostCounts.get(host.runtimeId) ?? 0) + 1)
+export function clusterMachines(hosts: readonly HostConfig[], edges: readonly HostRouteEdge[], devices: readonly SavedDevice[] = []): ClusterMachine[] {
+  const rows = new Map<string, ClusterMachine>()
+  function row(runtimeId: string | undefined, kind: string, key: string, label: string) {
+    const id = JSON.stringify(runtimeId ? ['runtime', runtimeId] : [kind, key])
+    let item = rows.get(id)
+    if (!item) {
+      item = { id, label, hosts: [], relays: [], devices: [] }
+      rows.set(id, item)
+    }
+    return item
   }
-  const attached = new Set<string>()
-  const machines: ClusterMachine[] = hosts.map(host => {
-    const relay = host.kind === 'ssh' && host.runtimeId && hostCounts.get(host.runtimeId) === 1 ? byRuntime.get(host.runtimeId) : undefined
-    if (relay) attached.add(relay.edgeId)
-    return { id: JSON.stringify(['host', host.id]), label: host.label, host, ...(relay ? { relay } : {}) }
-  })
-  // JSON tuple keys distinguish literal Host ids from the separate route namespace.
-  return [...machines, ...routes.filter(route => !attached.has(route.edgeId))
-    .map(relay => ({ id: JSON.stringify(['relay', relay.edgeId]), label: relay.label, relay }))]
+  for (const host of hosts) {
+    const item = row(host.kind === 'ssh' ? host.runtimeId : undefined, 'host', host.id, host.label)
+    item.hosts.push(host)
+    item.host ??= host
+  }
+  for (const edge of edges) {
+    if (edge.kind !== 'relay' || edge.runtimeId === undefined) continue
+    const relay = { edgeId: edge.edgeId, label: edge.label, runtimeId: edge.runtimeId }
+    const item = row(relay.runtimeId, 'relay', relay.edgeId, relay.label)
+    item.relays.push(relay)
+    item.relay ??= relay
+  }
+  for (const device of devices) row(device.runtimeId, 'device', device.id, device.alias || device.serverId).devices.push(device)
+  return [...rows.values()]
 }
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 const interval = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
@@ -91,9 +99,11 @@ export async function observeClusterResources(machine: ClusterMachine, port: Des
       read = () => readRelay(relay)
       first = await read()
     }
-  } else {
+  } else if (relay) {
     read = () => readRelay(relay)
     first = await read()
+  } else {
+    return
   }
   publish(first)
   // Cumulative CPU counters need an actual interval. This finite second sample

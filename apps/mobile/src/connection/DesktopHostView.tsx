@@ -1,0 +1,116 @@
+import { useEffect, useState } from 'react'
+import { connectHostedAgentMux, type AgentMuxHostedClient, type AgentMuxHostedRpcPort } from '@agentmux/core/hosted'
+import type { AgentMuxRuntimeFence } from '@agentmux/core'
+import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
+import type { MobileConnection } from '../conversation/use-hosted-conversation'
+import { getDeviceWorkface } from '../recovery/device-workface'
+import { prepareMobileApp } from './prepare-mobile-app'
+import './startup.css'
+
+type Reply<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
+type RemoteHostViewBridge = {
+  request(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<unknown>>
+  subscribe(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<void>>
+  cancel(token: string): Promise<void>
+  onFrame(receive: (token: string, kind: string, value?: unknown) => void): () => void
+}
+function unwrap<T>(value: Reply<T>) {
+  if (!value.ok) throw Object.assign(new Error(value.error.message), value.error)
+  return value.value
+}
+
+function remoteHostRpc(bridge: RemoteHostViewBridge) {
+  const token = () => crypto.randomUUID()
+  const cancel = (id: string) => { void bridge.cancel(id).catch(() => {}) }
+  async function request(method: string, params: unknown, signal?: AbortSignal, fence?: AgentMuxRuntimeFence): Promise<never> {
+    const id = token()
+    signal?.throwIfAborted()
+    const abort = () => cancel(id)
+    signal?.addEventListener('abort', abort, { once: true })
+    try { return unwrap(await bridge.request(id, method, params, fence)) as never }
+    finally { signal?.removeEventListener('abort', abort) }
+  }
+  const subscribe: NonNullable<AgentMuxHostedClient['subscribeRpc']> = (method, params, handlers) => {
+    const id = token(), { signal } = handlers
+    signal?.throwIfAborted()
+    return new Promise((resolve, reject) => {
+      let started = false
+      const dispose = async () => { release(); signal?.removeEventListener('abort', abort); cancel(id) }
+      const finish = (cause?: unknown) => {
+        void dispose()
+        const error = cause ? Object.assign(new Error('Remote View stream closed.'), cause) : undefined
+        if (started) handlers.onEnd?.(error)
+        else reject(error ?? new Error('Remote View stream closed before connection.'))
+      }
+      const abort = () => finish(signal?.reason ?? new Error('Remote View request cancelled.'))
+      const release = bridge.onFrame((request, kind, value) => {
+        if (request !== id) return
+        if (kind === 'initial') {
+          try { handlers.onInitial(value as never); started = true; resolve({ subscriptionId: id, dispose }) }
+          catch (cause) { finish(cause) }
+        } else if (kind === 'event') handlers.onEvent(value as never)
+        else if (kind === 'end') finish(value)
+      })
+      signal?.addEventListener('abort', abort, { once: true })
+      void bridge.subscribe(id, method, params, handlers.runtimeFence).then(reply => {
+        if (!reply.ok) finish(reply.error)
+      }, finish)
+    })
+  }
+  const call: NonNullable<AgentMuxHostedClient['forwardRpc']> = (method, params, context, fence) =>
+    request(method, params, context?.signal, fence ?? context?.runtimeFence)
+  return { request, call, subscribe }
+}
+
+export function DesktopHostView({ bridge, runtimeId, platform }: { bridge: RemoteHostViewBridge; runtimeId: string; platform: ClientUiPlatform }) {
+  const [retry, setRetry] = useState(0)
+  const [App, setApp] = useState<(typeof import('../MobileApp'))['MobileApp']>()
+  const [client, setClient] = useState<AgentMuxHostedClient | null>(null)
+  const [connection, setConnection] = useState<MobileConnection>({ state: 'connecting', message: 'Opening Remote View…' })
+  useEffect(() => {
+    const controller = new AbortController()
+    let owned: AgentMuxHostedClient | undefined, release: (() => void) | undefined
+    async function connect() {
+      const module = await prepareMobileApp()
+      controller.signal.throwIfAborted()
+      const rpc = remoteHostRpc(bridge)
+      owned = await connectHostedAgentMux({
+        rpc: { call: (method, params, options) => rpc.request(method, params, options?.signal), subscribe: rpc.subscribe } as AgentMuxHostedRpcPort,
+        forwardRpc: rpc.call, subscribeRpc: rpc.subscribe, expectedRuntimeId: runtimeId, sessions: 'summary', waitForReady: false,
+      })
+      if (controller.signal.aborted) { await owned.dispose(); return }
+      let workfaceIssue: string | undefined
+      const show = (value: MobileConnection) => {
+        if (!controller.signal.aborted) setConnection({ ...value, paired: true, ...(workfaceIssue && !value.issue ? { issue: workfaceIssue } : {}) })
+      }
+      release = owned.onEvent(event => {
+        if (event.type !== 'connection-state' || event.observationOrigin.boundary !== 'consumer-core') return
+        if (event.state === 'restored') show({ state: 'connected', message: 'Connected to the device' })
+        else show({ state: event.state === 'unrecoverable' ? 'unavailable' : 'disconnected', message: 'The saved device connection is unavailable.',
+          ...(event.diagnostic ? { issue: event.diagnostic.code + ' · ' + event.diagnostic.message } : {}) })
+      })
+      try { await getDeviceWorkface().confirmHost({ origin: location.origin, hostId: runtimeId }) }
+      catch { workfaceIssue = 'The device connection is available. Saving this window’s workface could not be confirmed.' }
+      controller.signal.throwIfAborted()
+      setClient(owned)
+      setApp(() => module.MobileApp)
+      await owned.connect()
+      show({ state: 'connected', message: 'Connected to the device' })
+    }
+    setClient(null)
+    setConnection({ state: 'connecting', message: 'Opening Remote View…' })
+    void connect().catch(cause => {
+      if (!controller.signal.aborted) setConnection({ state: 'unavailable', message: 'The saved device connection is unavailable.',
+        issue: cause instanceof Error ? cause.message : String(cause) })
+    })
+    return () => { controller.abort(); release?.(); void owned?.dispose() }
+  }, [bridge, platform, retry, runtimeId])
+  const panel = <button type="button" onClick={() => setRetry(value => value + 1)}>Check connection again</button>
+  return App ? <App client={client} connection={connection} platform={platform} connectionPanel={panel} />
+    : <main className="mobile-startup" role="status"><p>{connection.message}</p>{connection.issue && <p>{connection.issue}</p>}
+      {connection.state === 'unavailable' ? panel : null}</main>
+}
+
+export function desktopHostViewBridge(): RemoteHostViewBridge | undefined {
+  return (window as typeof window & { amuxRemoteHostView?: RemoteHostViewBridge }).amuxRemoteHostView
+}
