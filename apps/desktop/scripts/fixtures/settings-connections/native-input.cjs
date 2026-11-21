@@ -22,7 +22,7 @@ function nativeRendererInput(win, interactions, pane) {
       interactions.push({ kind: 'native-renderer-key', electronKey: key, expectedDOMKey: expected, events })
     }
     const factsOf = selector => `(() => { const node=${selector.startsWith('js:') ? selector.slice(3) : `document.querySelector(${JSON.stringify(selector)})`}; if(!node)return null; const r=node.getBoundingClientRect(); const x=r.x+r.width/2,y=r.y+r.height/2; const hit=document.elementFromPoint(x,y); return {connected:node.isConnected,visible:node.checkVisibility(),bounds:r.toJSON(),value:node.value,disabled:node.disabled,focused:document.activeElement===node,pseudoFocus:node.matches(':focus'),documentHasFocus:document.hasFocus(),cssHit:!!hit&&(hit===node||node.contains(hit)),x,y}; })()`
-    async function click(selector) {
+    async function click(selector, { settleAfter = true } = {}) {
       await read(`(${selector.startsWith('js:') ? selector.slice(3) : `document.querySelector(${JSON.stringify(selector)})`})?.scrollIntoView({block:'nearest',inline:'nearest'})`)
       await settle()
       const facts = await read(factsOf(selector))
@@ -32,7 +32,8 @@ function nativeRendererInput(win, interactions, pane) {
       const before = await read('window.__connectionsTrustedEvents.length')
       win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, x: Math.round(facts.x), y: Math.round(facts.y) })
       win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: Math.round(facts.x), y: Math.round(facts.y) })
-      await settle()
+      if (settleAfter) await settle()
+      else await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
       const events = await read(`window.__connectionsTrustedEvents.slice(${before})`)
       assert.ok(events.some(event => event.type === 'click' && event.trusted), 'Actual native click creates a trusted Renderer event')
       interactions.push({ kind: 'native-renderer-click', selector, facts, events })
