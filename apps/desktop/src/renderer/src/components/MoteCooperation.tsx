@@ -38,11 +38,12 @@ const Settings = semanticIconComponent('action.quick-mode')
 const Conversations = semanticIconComponent('object.conversations')
 const Search = semanticIconComponent('action.search')
 const Back = semanticIconComponent('navigation.back')
+const NeedsInput = semanticIconComponent('status.needs-input')
 
 /** One compact reading surface over original members. All actions navigate existing owners. */
 export function MoteCooperation({ scope, active, reference, onSelect, actions, presentation, conversation, onMembers }: {
   scope: MoteWorkfaceScope; active: boolean; reference?: WorkbenchProjectionSelection | null | undefined
-  onSelect(reference: WorkbenchProjectionSelection): boolean; actions?: ReactNode; presentation: 'navigation' | 'threads'
+  onSelect(reference: WorkbenchProjectionSelection): boolean; actions?: ReactNode; presentation: 'navigation' | 'attention' | 'threads'
   conversation?: { mode: 'main' | 'member' | 'threads'; original: boolean; onMain(): void; onThreads(): void; onWorkspace(): void } | undefined
   onMembers?: ((count: MoteThreadCount, working: MoteWorkingMember[]) => void) | undefined
 }) {
@@ -141,7 +142,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   useEffect(() => { if (!active) setExpanded(false) }, [active])
   useLayoutEffect(() => {
     const anchor = trigger.current
-    if (presentation !== 'navigation' || !expanded || !active || !anchor || !panel) return
+    if (presentation === 'threads' || !expanded || !active || !anchor || !panel) return
     let current = true
     const update = async () => {
       const result = await computePosition(anchor, panel, { strategy: 'fixed', placement: 'bottom-end',
@@ -208,14 +209,18 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   const memberProjection = JSON.stringify({ count: { value: spaceId ? new Set(known).size : null, ...(!spaceId ? { unavailable: true } : {}), ...(known.length !== counted.length || !roleConfirmed ? { more: true } : {}) }, working })
   useEffect(() => { if (active) { const result = JSON.parse(memberProjection); onMembers?.(result.count, result.working) } }, [active, memberProjection, onMembers])
   const search = query.trim().toLocaleLowerCase()
-  const shown = ordered.filter(member => !search || title(member).toLocaleLowerCase().includes(search))
+  const attentionOnly = presentation === 'attention'
+  const shown = attentionOnly ? attention : ordered.filter(member => !search || title(member).toLocaleLowerCase().includes(search))
+  const popupTitle = attentionOnly ? '待你处理' : '切换对话'
+  const searchBox = <label className="mote-cooperation__search"><Search size={14} /><input aria-label={presentation === 'threads' ? '查找空间成员' : '查找对话'}
+    placeholder={presentation === 'threads' ? '查找空间成员…' : '查找对话…'} value={query} onChange={event => setQuery(event.target.value)} /></label>
   const currentTitle = conversation?.mode === 'main' ? '主对话' : conversation?.mode === 'threads' ? '切换对话' : current ? title(current) : '原对话'
   const mainMember = members.find(isPrimary), mainRequest = mainMember && requestFor(mainMember)
   const mainDetail = mainRequest ? mainRequest.kind === 'permission' ? mainRequest.title || '请求权限' : '等你回答'
     : roleConfirmed ? `${primary ? '继续' : '开始'}与 ${scope.topic.title} 合作` : '主对话来源待核对'
   function main() { setExpanded(false); conversation?.onMain() }
-  const membersPanel = presentation === 'navigation' ? <div className="mote-cooperation__team-body" id={id} data-mote-team>
-      <div className="mote-cooperation__team-heading"><strong>原工作对话</strong><span>{ordered.length}</span></div>
+  const membersPanel = presentation !== 'threads' ? <div className="mote-cooperation__team-body" id={id} data-mote-team>
+      {!attentionOnly ? <div className="mote-cooperation__team-heading"><strong>原工作对话</strong><span>{ordered.length}</span></div> : null}
       {scope.issue || !spaceId || workIssue ? <p className="mote-cooperation__issue" role="status">{workIssue ?? (spaceId ? '显示最后确认的成员及其原对话。' : '原团队绑定尚未确认，已有成员和对话都保留。')}</p> : null}
       {humanGoals.map(goal => <button key={goal.id} type="button" className="mote-cooperation__goal" onClick={() => openGoal(goal.id)}>
         <span>待你审阅</span><strong>{goal.title}</strong><Forward size={14} /></button>)}
@@ -242,13 +247,14 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
           </div> : null}
         </div>
       })}
-      {!members.length && spaceId ? <p className="mote-cooperation__empty">这个 Mote 还没有 Agent，从原讨论开始。</p> : null}
+      {attentionOnly && !needed ? <p className="mote-cooperation__empty">当前没有待处理项。</p> : null}
+      {!attentionOnly && !members.length && spaceId ? <p className="mote-cooperation__empty">这个 Mote 还没有 Agent，从原讨论开始。</p> : null}
       {search && !shown.length ? <p className="mote-cooperation__empty" role="status">没有匹配的对话。<button type="button" onClick={() => setQuery('')}>清除查找</button></p> : null}
     </div> : null
   const editDialog = editing ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={path => openMoteMaterial(scope, path)}
       onClose={() => setEditing(false)} returnFocus={() => trigger.current} /> : null
   if (presentation === 'threads') {
-    const choices = shown.map(member => {
+    const choices = ordered.map(member => {
       const observed = sessions[member.key], request = requestFor(member), name = title(member)
       const hostId = member.hostId ?? observed?.control.hostId
       const detail = request ? request.kind === 'permission' ? request.title || '请求权限' : '等你回答' : observed ? sessionStatusLabel(observed) : '状态未确认'
@@ -264,33 +270,36 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
     return <section className="mote-cooperation mote-cooperation--threads" aria-label="其他 Agent 对话">
       {issue ? <p role="status">{issue}</p> : null}
       {scope.issue || !spaceId ? <p className="mote-cooperation__issue" role="status">原团队绑定尚未确认，显示最后确认的成员及其原对话。</p> : null}
-      <MoteConversationBrowser key={identity} choices={choices} active={active} initialSelection={shown.find(member => member.hostId || sessions[member.key])?.key}
+      <MoteConversationBrowser key={identity} choices={choices} active={active} initialSelection={ordered.find(member => member.hostId || sessions[member.key])?.key}
+        heading={ordered.length > 1 || query ? searchBox : undefined} query={search}
         empty={<p className="mote-cooperation__empty">{members.length ? '没有匹配的对话。' : spaceId ? '这个 Mote 还没有其他 Agent。' : '成员来源尚未确认。'}</p>} />
     </section>
   }
+  if (attentionOnly && !needed && !expanded) return null
   return <Dialog.Root modal={false} open={expanded && active} onOpenChange={setExpanded}>
-    <section className="mote-cooperation mote-cooperation--navigation" data-mote-cooperation={scope.topic.id} data-mote-conversation-switcher aria-label="Mote 对话">
-      {conversation && conversation.mode !== 'main' ? <button type="button" className="mote-cooperation__home" data-mote-main-entry aria-label="返回主对话" title="返回主对话" onClick={main}><Back size={14} /></button> : null}
-      <Dialog.Trigger asChild><button type="button" ref={trigger} className="mote-cooperation__team" aria-label="切换对话" title={conversation ? currentTitle : '切换对话'}
+    <section className="mote-cooperation mote-cooperation--navigation" data-mote-cooperation={scope.topic.id}
+      data-mote-conversation-switcher={!attentionOnly || undefined} data-mote-attention-entry={attentionOnly || undefined} aria-label={attentionOnly ? popupTitle : 'Mote 对话'}>
+      {!attentionOnly && conversation && conversation.mode !== 'main' ? <button type="button" className="mote-cooperation__home" data-mote-main-entry aria-label="返回主对话" title="返回主对话" onClick={main}><Back size={14} /></button> : null}
+      <Dialog.Trigger asChild><button type="button" ref={trigger} className="mote-cooperation__team" aria-label={popupTitle} title={attentionOnly ? popupTitle : conversation ? currentTitle : popupTitle}
         aria-expanded={expanded} aria-controls={id} data-needs-you={needed > 0 ? 'true' : undefined}>
-        <Conversations size={14} /><span>{conversation ? currentTitle : '对话'}</span>{needed ? <small aria-label={`${needed} 项待你处理`}>{needed}</small> : null}<Down size={12} />
+        {attentionOnly ? <NeedsInput size={14} /> : <Conversations size={14} />}<span>{attentionOnly ? popupTitle : conversation ? currentTitle : '对话'}</span>{needed ? <small aria-label={`${needed} 项待你处理`}>{needed}</small> : null}{!attentionOnly ? <Down size={12} /> : null}
       </button></Dialog.Trigger>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Content ref={setPanel} className="mote-cooperation mote-cooperation__popover" style={{ visibility: 'hidden' }} aria-describedby={undefined}
           onOpenAutoFocus={event => { event.preventDefault(); panel?.focus({ preventScroll: true }) }}>
-          <header className="mote-cooperation__popover-heading"><Dialog.Title>切换对话</Dialog.Title>
-            <Dialog.Close type="button" className="icon-button" aria-label="关闭对话切换"><Close size={14} /></Dialog.Close></header>
+          <header className="mote-cooperation__popover-heading"><Dialog.Title>{popupTitle}</Dialog.Title>
+            <Dialog.Close type="button" className="icon-button" aria-label={attentionOnly ? '关闭待处理列表' : '关闭对话切换'}><Close size={14} /></Dialog.Close></header>
           {issue || primaryIssue ? <p className="mote-cooperation__issue" role="status">{issue || primaryIssue}</p> : null}
-          {conversation ? <button type="button" className="mote-cooperation__main" data-mote-main-entry aria-label="主对话" aria-current={conversation.mode === 'main' ? 'page' : undefined} onClick={main}>
+          {!attentionOnly && conversation ? <button type="button" className="mote-cooperation__main" data-mote-main-entry aria-label="主对话" aria-current={conversation.mode === 'main' ? 'page' : undefined} onClick={main}>
             <span><strong>主对话</strong><small>{mainDetail}</small></span>{conversation.mode === 'main' ? <small>当前</small> : <Forward size={14} />}
           </button> : null}
-          <label className="mote-cooperation__search"><Search size={14} /><input aria-label="查找对话" placeholder="查找对话…" value={query} onChange={event => setQuery(event.target.value)} /></label>
+          {!attentionOnly ? searchBox : null}
           {membersPanel}
-          <footer className="mote-cooperation__popover-actions">
+          {!attentionOnly ? <footer className="mote-cooperation__popover-actions">
             {conversation ? <button type="button" className="mote-cooperation__return" onClick={() => { setExpanded(false); conversation.onWorkspace() }}>{conversation.original ? '返回对话' : '原工作区'}<Forward size={13} /></button> : null}
             <button type="button" className="mote-cooperation__return" onClick={() => { setExpanded(false); setEditing(true) }}><Settings size={14} />协作设置</button>
             {actions}
-          </footer>
+          </footer> : null}
         </Dialog.Content>
       </DocumentOverlayPortal>
       {editDialog}

@@ -23,7 +23,7 @@ export type MoteStartActions = { reading: MoteMainActionReading | null; result: 
   restoringInput?: boolean; restoreInput?(): Promise<boolean>;
   submit(query: MoteMainDeferredInput, rollover?: MoteMainRolloverDecision, onRetained?: (query: MoteMainDeferredInput) => void | Promise<void>): Promise<void>;
   inspect(id: string): void; advance(id: string): void; refresh(): void }
-export function MoteMainActions({ scope, active, entryToken, onConfigure, onCreated, onRefresh, onOpenWorkspace, onOpenCreated, presentation, renderStart, onQueryResult, onStartNew, onResult, onPendingCreation, onInspectRecovery }: {
+export function MoteMainActions({ scope, active, entryToken, onConfigure, onCreated, onRefresh, onOpenWorkspace, onOpenCreated, presentation, renderStart, onQueryResult, onStartNew, onResult, onPendingCreation, onInspectRecovery, workspaceLabel, menuFooter }: {
   scope: MoteWorkfaceScope; active: boolean; presentation?: 'menu' | 'setup' | undefined; entryToken?: string | undefined
   onConfigure(invoker?: HTMLElement | null): void; onCreated?(reference: MoteDefaultConversation): void; onOpenCreated?: ((reference: MoteDefaultConversation) => void) | undefined; onRefresh?: (() => void) | undefined; onOpenWorkspace?: (() => void) | undefined
   onStartNew?: (() => void) | undefined; renderStart?: ((state: MoteStartActions) => ReactNode) | undefined
@@ -31,6 +31,8 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
   onResult?: ((result: MoteMainActionResult, mayNavigate: () => boolean) => void) | undefined
   onPendingCreation?: ((operationIds: string[]) => void) | undefined
   onInspectRecovery?: (() => void) | undefined
+  workspaceLabel?: string | undefined
+  menuFooter?: ReactNode
 }) {
   const model = useMoteDialogueView()
   const [reading, setReading] = useState<MoteMainActionReading | null>(null), [result, setResult] = useState<MoteMainActionResult | null>(null)
@@ -152,7 +154,7 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
     <Button type="button" disabled={busy || !onStartNew && (!reading || Boolean(reading.issue))}
       onClick={() => { if (onStartNew) leave(onStartNew)(); else if (reading) void run(() => createMoteMain(scope, reading), undefined, true) }}>{busy ? '正在核对…' : current ? '开始新一轮对话' : '开始对话'}</Button>
     <Button type="button" onClick={event => { const invoker = menu ? menuTrigger : event.currentTarget; setMenuOpen(false); onConfigure(invoker) }}>设置 Executor 优先级</Button>
-    {current && onOpenWorkspace ? <Button type="button" onClick={leave(onOpenWorkspace)}>在工作区打开</Button> : null}
+    {(current || workspaceLabel) && onOpenWorkspace ? <Button type="button" onClick={leave(onOpenWorkspace)}>{workspaceLabel ?? '在工作区打开'}</Button> : null}
     {onInspectRecovery ? <Button type="button" onClick={leave(onInspectRecovery)}>核对恢复进度</Button> : null}
     <Button type="button" disabled={busy} onClick={() => setGeneration(value => value + 1)}>重新核对</Button>
   </>
@@ -182,7 +184,7 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Content ref={setMenuPanel} className="mote-main-actions__menu" style={{ visibility: 'hidden' }} aria-describedby={undefined} aria-busy={busy}>
           <Dialog.Title className="mote-main-actions__title">主 Agent</Dialog.Title>
-          <div>{actions}</div><p className="mote-details__hint">新的主 Agent 会接手这个 Mote 的主对话，原对话及其运行中的工作都保留。</p>{status}
+          <div>{actions}</div><p className="mote-details__hint">新的主 Agent 会接手这个 Mote 的主对话，原对话及其运行中的工作都保留。</p>{status}{menuFooter}
         </Dialog.Content>
       </DocumentOverlayPortal>
     </Dialog.Root>
