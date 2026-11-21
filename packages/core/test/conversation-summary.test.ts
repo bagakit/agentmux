@@ -3,12 +3,18 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { conversationRevision, projectConversationRecords, projectConversationSummary, projectConversationTimeline,
   type AgentConversationRecord, type ConversationProjectionInput } from '../src/conversation.js'
+import { projectConversationEventFacts } from '../src/conversation-timeline.js'
 import type { AgentSessionHistoryPage, AgentTimelineItem, AgentTimelineSnapshot } from '../src/types.js'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 
 vi.mock('@noble/hashes/sha2.js', async original => {
   const actual = await original<typeof import('@noble/hashes/sha2.js')>()
   return { ...actual, sha256: vi.fn(actual.sha256) }
+})
+
+vi.mock('../src/conversation-timeline.js', async original => {
+  const actual = await original<typeof import('../src/conversation-timeline.js')>()
+  return { ...actual, projectConversationEventFacts: vi.fn(actual.projectConversationEventFacts) }
 })
 
 const digest = vi.mocked(sha256)
@@ -126,6 +132,21 @@ it('materializes each captured summary body once after graph selection', () => {
     // materializing a second original-record collection exceeds this budget.
     expect.soft(bodyReads).toBeLessThanOrEqual(count * 2)
   }
+})
+
+it('visits each original event membership once when projecting a summary', () => {
+  const timeline = snapshot(Array.from({ length: 112 }, (_, index) => captured(`member-${index}`)))
+  const input = { agentSessionId: sid, timeline }
+  const graph = projectConversationEventFacts(input)
+  const membershipReads = vi.fn()
+  vi.mocked(projectConversationEventFacts).mockReturnValueOnce({ ...graph,
+    events: graph.events.map(event => ({ ...event, get recordIds() { membershipReads(event.id); return event.recordIds } })) })
+
+  const summary = projectConversationSummary(input)
+  expect(summary).toHaveLength(112)
+  expect(summary[111]!.original.item).toBe(timeline.items[111])
+  expect(membershipReads).toHaveBeenCalledTimes(112)
+  expect(membershipReads.mock.calls.map(([id]) => id)).toEqual(graph.events.map(event => event.id))
 })
 
 it('keeps the full public event hash byte-for-byte accurate after summary materialization', () => {
