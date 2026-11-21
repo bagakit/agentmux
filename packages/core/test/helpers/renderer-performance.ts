@@ -1,7 +1,7 @@
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../../test/fixture-values.mjs"
 import { createInputPerformanceRecorder } from '../../src/performance-diagnostics.js'
 import type { RendererPerformanceSnapshot, RendererTerminalWriteContext } from '../../src/metrics.js'
-import { RENDERER_SESSION_EVENT_TYPES, RENDERER_TIMING_KINDS, type RendererTerminalCost } from '../../src/renderer-performance.js'
+import { RENDERER_SESSION_EVENT_TYPES, RENDERER_SURFACE_MODULES, RENDERER_TIMING_KINDS, type RendererTerminalCost } from '../../src/renderer-performance.js'
 export function performanceFixture(): RendererPerformanceSnapshot {
   const timing = () => ({ count: 0, totalMs: 0, maxMs: 0 })
   const kinds = RENDERER_TIMING_KINDS
@@ -13,6 +13,8 @@ export function performanceFixture(): RendererPerformanceSnapshot {
     consumers: { composer: visibility(), sessionPane: visibility() }, sessionEvents: { ...timing(),
       byType: Object.fromEntries(Object.keys(RENDERER_SESSION_EVENT_TYPES).map(kind => [kind, timing()])) as RendererPerformanceSnapshot['sessionEvents']['byType'] },
     inputRequestDetails: createInputPerformanceRecorder().snapshot(),
+    surfaceModules: Object.fromEntries(RENDERER_SURFACE_MODULES.map(kind =>
+      [kind, { requested: 0, abandoned: 0, loaded: timing(), failed: timing() }])) as NonNullable<RendererPerformanceSnapshot['surfaceModules']>,
     inputRequests: { user: { started: 0, completed: 0, failed: 0, pending: 0, wall: timing() }, protocol: { started: 0, completed: 0, failed: 0, pending: 0, wall: timing() }, paste: { started: 0, completed: 0, failed: 0, pending: 0, wall: timing() } },
     overlay: { triggers: { initial: 0, demand: 0, mutation: 0, resize: 0, scroll: 0, toggle: 0, font: 0, collect: 0 }, scheduled: 0, coalesced: 0, candidates: 0, geometryReads: 0, nativeDemandCount: null, latestCandidates: null, latestGeometryReads: null, collect: timing() },
     terminalWrites: { visible: timing(), hidden: timing(), bytes: 0, stringCodeUnits: 0 },
