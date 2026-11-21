@@ -31,6 +31,7 @@ Inputs 的纯呈现投影、Mobile 操作编排及宿主浮层几何的目标职
 
 - Agent/Session 的单一身份位置归[《Agent Region 关闭与身份入口》](spaces-and-layout.md#agent-region-关闭与身份入口)：Region 顶部标明正在观察哪个 Agent，输入区不复制名称与身份条。输入区表达输入模式与输入动作；Message Tools 在右侧显示接收 Agent 的头像，与左侧功能区分离，让用户直接看出此刻在跟哪个 Agent 说话。Session 名、Tab 上下文和状态放在头像的悬停提示及可访问名称中，不常驻名称文字。
 - Terminal 与对话模式是单个 Agent 内部的交互模式，只保留一个紧凑的图标切换按钮，放在该 Agent 的 Message Tool 区域，不占用工作区顶栏；顶栏只表达工作区、当前工作面和 Agent 生命周期汇总。按钮的图标、tooltip 和可访问名称说明点击后将进入的视图；切换沿用同一个 Session 的视图模式（代码名 `viewMode`），不创建第二个 Terminal、对话视图或 Session，也不改变 Session、Tab 或 Region 的生命周期。切换控件与其他消息工具共用命中区、焦点、禁用和窄栏规则。
+- 同一 Session 已选的视图优先。没有选择时，Core 确认当前原 Run 通过受管协议接收结构化输入的 Agent 默认打开对话。其他 Agent 沿现有工作面默认，普通 Agent 从 Terminal 开始。默认值由呈现时的原 Session 事实派生，启动、重接或恢复回执不写入视图偏好。视图选择不授予输入、权限或就绪资格。普通 Terminal 保持原终端工作面，在里面运行某个 CLI 不产生 Agent 身份或 Message Tool。
 
 ### 可收起的 Agent 快捷输入区
 

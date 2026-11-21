@@ -9,7 +9,7 @@ amux agent provider probe --host HOST --runtime RUNTIME --executor EXECUTOR \
   --config-revision REVISION --workspace WORKSPACE_PATH
 ```
 
-Antigravity 新建 Agent 的 **Interaction** 选项提供 **Terminal** 和 **ACP**，默认是 Terminal。使用 CLI 时，将 `{"interaction":"acp"}` 作为 `agent open --launch-options` 的 JSON 输入，使用原 Executor 和明确的显示位置。用 `amux agent open --help` 查看该位置可用的参数。
+在 Launcher 中选择 **Antigravity** 创建托管 Agent。**Interaction** 提供 **Terminal** 和 **ACP**，默认以 Terminal 启动，两种方式都提供 Message Tool 和视图切换。选择 ACP 后默认打开对话，已保存的视图选择优先。在普通 Terminal 中手动执行 `agy` 时，工作面仍是普通 Terminal。使用 CLI 创建 ACP Agent 时，将 `{"interaction":"acp"}` 作为 `agent open --launch-options` 的 JSON 输入，使用原 Executor 和明确的显示位置。用 `amux agent open --help` 查看该位置可用的参数。[Agent 输入行与视图切换](../design/behavior/conversation-input.md#agent-输入行与视图切换)
 
 DeepSeek Harness 使用 `dsh --profile acp` 启动。Kiro CLI 和 Oh My Pi 默认以 Terminal 启动，也可在 **Interaction** 选择 ACP，对应 `kiro-cli acp` 和 `omp --mode acp`。各 Provider 使用原 Executor 的命令、配置和账号环境。[DeepSeek Harness CLI](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) · [Kiro CLI](https://kiro.dev/docs/reference/cli-commands/) · [Oh My Pi CLI](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md)
 
