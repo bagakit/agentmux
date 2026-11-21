@@ -7,6 +7,11 @@ import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 
 export function connectGroupFixture(target: MotePreferencesTarget) {
+  const observeConversation = api.conversation.observeConversation
+  api.conversation.observeConversation = async (input, listener, options) => {
+    if (input.agentSessionId === 'mote-primary' && input.view) throw new Error('名册观察暂不可用，保留最近确认消息。')
+    return observeConversation(input, listener, options)
+  }
   const avatar = document.createElement('canvas')
   avatar.width = avatar.height = 64
   const drawing = avatar.getContext('2d')!

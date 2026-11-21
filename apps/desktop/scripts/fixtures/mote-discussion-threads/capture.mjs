@@ -25,7 +25,7 @@ const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-perfor
   boundary: 'Original App/PmoTeamsTopicFloatingPanel/MoteSpaceFrame/WorkspaceWorkbench/SessionPane/Composer/Store and CSS in private Electron. Original Core conversation projector/codec consumes controlled typed source pages. Exact private Sessions/Run/Space bindings and finite API/native ports only; no real user App/Run, Provider, model, package, install or native recovery claim.' }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const mutant = process.env.AMUX_MOTE_GROUP_UI_MUTANT
-assert.ok(!mutant || advanced && mutant === 'drop-topic-binding' || groupThreads && mutant === 'drop-thread-speaker-scope', 'Use a mutation from the selected Group scenario')
+assert.ok(!mutant || advanced && mutant === 'drop-topic-binding' || groupThreads && mutant === 'drop-thread-speaker-scope' || process.argv.includes('--native-groups') && mutant === 'drop-group-long-form', 'Use a mutation from the selected Group scenario')
 const chatMutant = process.env.AMUX_MOTE_CHAT_REFINEMENT_MUTANT
 const chatMutations = {
   'reading-column': ['apps/desktop/src/renderer/src/styles/mote-workface.css', '.activity-feed[data-mote-conversation="true"] .mote-conversation > .conversation-native-thread', '.activity-feed[data-mote-conversation="true"] > .conversation-native-thread'],
@@ -51,6 +51,7 @@ const groupMutation = { name: 'mote-group-product-mutation', setup(plugin) {
     const original = await fs.readFile(args.path, 'utf8')
     const [before, after] = mutant === 'drop-thread-speaker-scope'
       ? ['<ConversationSpeakerScope.Provider value={scope}>{children}</ConversationSpeakerScope.Provider>', '<>{children}</>']
+      : mutant === 'drop-group-long-form' ? ['data-long-form={longForm || undefined}', 'data-long-form={undefined}']
       : ['...(setup.topic ? { topic: setup.topic } : {})', '...{}']
     assert.equal(original.split(before).length, 2, 'The exact current Group mutation must load once')
     const changed = original.replace(before, after)
@@ -119,6 +120,7 @@ try {
     format: 'esm', platform: 'browser', conditions: ['browser', 'production'], target: 'esnext', jsx: 'automatic', logLevel: 'error', metafile: true, alias, plugins: [...(mutant ? [groupMutation] : []), ...(chatMutant ? [chatMutation] : []), clientSources, rendererDemand, workers],
     loader: { '.png': 'file', '.jpg': 'file', '.gif': 'file', '.svg': 'file', '.avif': 'file', '.woff': 'file', '.woff2': 'file', '.ttf': 'file' }, define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' } })
   for (const file of Object.keys({ ...built.metafile.inputs, ...workerInputs }).filter(file => !file.startsWith('original-worker:') && !file.startsWith('original-url:') && !file.startsWith('original-raw:'))) receipt.source[file] = sha(await fs.readFile(path.resolve(root, file)))
+  if (mutant) assert.equal(receipt.mutant?.name, mutant, 'The actual Group product mutation must be loaded')
   if (chatMutant) assert.equal(receipt.mutant?.name, chatMutant, 'The actual product source mutation must be loaded')
   for (const file of [import.meta.filename, path.join(fixture, 'renderer-main.cjs'), ...navigation ? [] : chatRefinement ? [path.join(fixture, 'chat-refinement.cjs')] : [path.join(fixture, 'thread-discovery.cjs'), ...(groups ? [path.join(fixture, 'native-groups.cjs')] : []), ...(advanced ? [path.join(fixture, 'group-management.cjs')] : [])]]) receipt.source[path.relative(root, file)] = sha(await fs.readFile(file))
   if (inboxOrganization) {
@@ -140,7 +142,7 @@ try {
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.renderer.passed, true)
-  assert.equal(receipt.renderer.images.length, linkedMote ? 7 : inboxOrganization ? 3 : chatRefinement ? 7 : direct ? 10 : navigation ? 17 : advanced ? 16 : groupThreads ? 9 : groups ? 12 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
+  assert.equal(receipt.renderer.images.length, linkedMote ? 7 : inboxOrganization ? 3 : chatRefinement ? 7 : direct ? 10 : navigation ? 17 : advanced ? 16 : groupThreads ? 9 : groups ? 13 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
   if (navigation || inboxOrganization) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
     receipt.restart = JSON.parse(await fs.readFile(path.join(directory, 'renderer-restart-result.json'), 'utf8'))
