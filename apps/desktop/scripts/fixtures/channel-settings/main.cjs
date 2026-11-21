@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const { nativeRendererInput } = require('../settings-connections/native-input.cjs')
-const [html, privateRoot, evidence] = process.argv.slice(2)
+const [html, privateRoot, evidence, mode] = process.argv.slice(2)
 app.setPath('userData', path.join(privateRoot, 'user-data')); app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 const result = { passed: false, frames: [], scenes: [], interactions: [], consoleErrors: [], boundary: 'Actual SettingsPanel → ConnectionHostingSettings → ExternalConnectionsSettings, original bot/Mote controls and CSS. Native input with controlled public data only. No live credential, platform effect, IPC/SDK, owner transfer or installation qualification.' }
 let win
@@ -10,7 +10,7 @@ app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ width: 1380, height: 980, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     win.webContents.on('console-message', message => { if (message.level === 'error') result.consoleErrors.push({ message: message.message, source: message.sourceId, line: message.lineNumber }) })
-    await win.loadFile(html)
+    await win.loadFile(html, mode ? { query: { mode } } : undefined)
     const { read, until, settle, click } = nativeRendererInput(win, result.interactions, '')
     let channel = 'lark'
     const pane = () => '[data-settings-pane="' + channel + '"]:not([hidden])'
@@ -39,6 +39,35 @@ app.whenReady().then(async () => {
     await until('window.channelSettingsProof?.ready')
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     win.showInactive(); win.focus(); win.webContents.focus(); await until('document.hasFocus()')
+    if (mode === 'query-reactions') {
+      for (const [key, adapter, narrow] of [['lark', 'feishu', false], ['discord', 'discord', true]]) {
+        await show(key, 'normal', narrow)
+        await click(pane() + ' [data-connection="' + adapter + '-complete"] .connector-record__open')
+        await click(action('Edit connection'))
+        const field = pane() + ' .connector-reaction-settings'
+        await until('!!document.querySelector(' + JSON.stringify(field) + ')')
+        if (!narrow) await capture('query-reactions-' + adapter)
+        const controls = JSON.stringify(field + ' select')
+        await read('(() => { const [waiting, delivered] = document.querySelectorAll(' + controls + '); for (const [field, value] of [[waiting,"off"],[delivered,' + JSON.stringify(adapter === 'feishu' ? 'THUMBSUP' : '👍') + ']]) { field.value=value; field.dispatchEvent(new Event("change",{bubbles:true})); } })()')
+        await click(pane() + ' ' + '[aria-label="Clear reactions after reply"]')
+        if (narrow) {
+          await read('document.querySelector(' + JSON.stringify(pane() + ' [data-connection-save]') + ').scrollIntoView({block:"end"})')
+          await capture('query-reactions-' + adapter)
+        }
+        await click(action('Save changes'))
+        await until('[...document.querySelectorAll(' + JSON.stringify(pane() + ' [role="status"]') + ')].some(node=>node.textContent.includes("Application saved"))').catch(async error => {
+          const facts = await read('({ status:document.querySelector(' + JSON.stringify(pane()) + ').innerText, methods: window.channelSettingsProof.facts().calls.map(call=>call.method) })')
+          throw new Error(error.message + ' ' + JSON.stringify(facts))
+        })
+        const policy = await read('window.channelSettingsProof.facts().calls.filter(call=>call.method==="connection.configure").at(-1).input.connection')
+        assert.equal(policy.connectionId, adapter + '-complete')
+        assert.deepEqual(policy.queryReactions, { waiting: null, delivered: adapter === 'feishu' ? 'THUMBSUP' : '👍', clearAfterReply: false })
+        await click(action('Edit connection'))
+        assert.deepEqual(await read('[...document.querySelectorAll(' + controls + ')].map(field=>field.value)'), ['off', adapter === 'feishu' ? 'THUMBSUP' : '👍'])
+      }
+      result.passed = true
+      return
+    }
     await show('lark', 'normal', false)
     await capture('channel-settings-lark-normal-wide')
     // Open the exact same-name identity, then return using its original component action.

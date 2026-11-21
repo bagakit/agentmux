@@ -30,7 +30,10 @@ const observed: ConnectionRecord['observation'] = { authentication: { state: 're
 const records: ConnectionRecord[] = (['feishu', 'discord'] as const).flatMap(adapterId => ['complete', 'incomplete', 'paused'].map((state, index): ConnectionRecord => ({
   config: { connectionId: adapterId + '-' + state, adapterId, application: { domain: adapterId === 'discord' ? 'discord.com' : 'open.feishu.cn', appId: adapterId === 'discord' ? '12345678901234567' + index : 'cli_preview_application_' + index }, label: index < 2 ? 'Research assistant' : 'Release helper', enabled: state !== 'paused', credentialRef: 'preview-private-reference-' + adapterId + '-' + state }, revision: index + 1,
   initialSetup: { state: state === 'incomplete' ? 'incomplete' : 'complete' },
-  capabilities: { roomDiscovery: true, roomCreation: adapterId === 'feishu', roomLink: true },
+  capabilities: { roomDiscovery: true, roomCreation: adapterId === 'feishu', roomLink: true,
+    queryReactions: adapterId === 'feishu'
+      ? { waiting: 'OneSecond', delivered: 'Get', choices: [{ id: 'OneSecond', label: '⏳ Wait' }, { id: 'Get', label: '📨 Received' }, { id: 'THUMBSUP', label: '👍 Thumbs up' }] }
+      : { waiting: '👀', delivered: '📨', choices: [{ id: '👀', label: '👀 Eyes' }, { id: '📨', label: '📨 Incoming envelope' }, { id: '👍', label: '👍 Thumbs up' }] } },
   observation: state === 'paused' ? { authentication: { state: 'disabled' }, transport: { state: 'disabled' }, intake: { state: 'disabled' }, delivery: { state: 'disabled' } }
     : state === 'incomplete' ? { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: 'unknown', reason: 'not-started' }, intake: { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } } : structuredClone(observed),
 })))
@@ -102,6 +105,15 @@ api.connections.call = async <M extends ConnectionMethod>(method: M, input: Conn
   }
   else if (method === 'connection.ls') result = { connections: visible }
   else if (method === 'connection.inspect') result = { connection: record ?? null, operation: null }
+  else if (method === 'connection.configure' && new URLSearchParams(location.search).get('mode') === 'query-reactions') {
+    const intent = input as ConnectionParamsMap['connection.configure']
+    const index = records.findIndex(item => item.config.connectionId === intent.connection.connectionId)
+    const previous = records[index]
+    if (!previous || previous.revision !== intent.expectedRevision || !intent.connection.queryReactions) throw Error('The exact original reaction policy save is required.')
+    const connection = { ...previous, config: intent.connection, revision: previous.revision + 1 }
+    records[index] = connection
+    result = { status: 'configured', operationId: intent.operationId, connection }
+  }
   else if (method === 'connection.enrollment.ls') result = { operations: [], next: null, capabilities: [] }
   else if (method === 'connection.setup.ls') result = { operations: [], next: null, support: null }
   else if (method === 'connection.profile.ls') result = { operations: [], next: null }
