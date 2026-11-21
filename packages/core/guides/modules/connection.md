@@ -63,7 +63,7 @@ while keeping other authorized work available. Never copy Host credentials into 
 
 ## Reply in a connected conversation
 
-Each new message from a connected chat carries this note in its platform guidance, selected by the original adapter's direct or group conversation kind and frozen with that input. The connector never shortens, summarizes or withholds a reply; the note only guides writing.
+Each new message from a connected chat carries the guidance for its original audience, frozen with that input. In a Mote group, a direct @ requires a reply. Use the exact `message read` invocation in that input to retrieve original group context. If an unmentioned message carries a conditional reply instruction, use its exact AMUX result to stay quiet. The publication owner accounts for that result locally. Ordinary reply text follows the original group delivery route.
 
 [Channel instant reply](../shared/channel/instant-reply.md "amux:include")
 
