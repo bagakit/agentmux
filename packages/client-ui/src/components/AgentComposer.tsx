@@ -113,6 +113,20 @@ export function AgentComposer({
             </button>
           ) : null}
   </>
+  const primaryButton = (
+    <button
+      type="button"
+      className={`composer-send${primaryAction === 'stop' ? ' composer-send--working' : ''}`}
+      disabled={primaryAction === 'stop' ? disabled || !onInterrupt : !canSubmit}
+      onClick={primaryAction === 'stop' ? onInterrupt : onSubmit}
+      aria-label={primaryAction === 'stop' ? 'Interrupt the current turn' : submitLabel}
+      title={primaryAction === 'stop' ? 'Interrupt the current reply — keep this session' : submitLabel}
+    >
+      <SemanticIcon name={primaryAction === 'stop' ? 'conversation.interrupt-turn' : 'conversation.send-draft'}
+        size={16} aria-hidden="true" />
+    </button>
+  )
+
   return (
     <>
     {aboveInput}
@@ -189,18 +203,11 @@ export function AgentComposer({
               {identity}{configurationTool}{contextUsage}
             </div>
           ) : null}
-          {mailbox ? <div className="composer__mailbox-slot">{mailbox}</div> : null}
-          <button
-            type="button"
-            className={`composer-send${primaryAction === 'stop' ? ' composer-send--working' : ''}`}
-            disabled={primaryAction === 'stop' ? disabled || !onInterrupt : !canSubmit}
-            onClick={primaryAction === 'stop' ? onInterrupt : onSubmit}
-            aria-label={primaryAction === 'stop' ? 'Interrupt the current turn' : submitLabel}
-            title={primaryAction === 'stop' ? 'Interrupt the current reply — keep this session' : submitLabel}
-          >
-            <SemanticIcon name={primaryAction === 'stop' ? 'conversation.interrupt-turn' : 'conversation.send-draft'}
-              size={16} aria-hidden="true" />
-          </button>
+          {mailbox ? (
+            <div className="composer__delivery-actions" role="group" aria-label="Message actions">
+              {mailbox}{primaryButton}
+            </div>
+          ) : primaryButton}
         </div>
       </div>
       {feedback}
