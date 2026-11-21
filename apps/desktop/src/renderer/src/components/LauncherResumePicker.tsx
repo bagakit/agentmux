@@ -8,7 +8,7 @@ import { usePathDisplay } from '../hooks/usePathDisplay'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { AgentLaunchInput, AgentTimelineSnapshot, NativeAgentSessionsInput, SessionHistoryDescriptor, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
+import type { AgentLaunchInput, AgentTimelineSnapshot, SessionHistoryDescriptor, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { useAppStore } from '../store'
 import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -27,7 +27,8 @@ import type { TakeoverSource } from '../lib/session-takeover'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { SettingsNavigation } from './SettingsNavigation'
-import { launcherCatalogWarnings, launcherDiscoveryKey, launcherNativeDiscovery, launcherNativeSourceKey, mergeLauncherNativeCatalog, visibleLauncherCatalogs, type ObservedLauncherCatalog } from '../lib/launcher-native-discovery'
+import { launcherNativeDiscovery, launcherNativeSourceKey } from '../lib/launcher-native-discovery'
+import { useLauncherNativeCatalogs } from '../hooks/useLauncherNativeCatalogs'
 import { launcherPreviewKey, useLauncherResumePreviews } from '../hooks/useLauncherResumePreviews'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
 
@@ -66,8 +67,6 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const resumeNativeSession = useAppStore(state => state.resumeNativeSession)
   const retained = useFocusHistorySources(open, config?.hosts.map(host => host.id))
   const reopenOperations = useRef(new Map<string, { source: SessionHistoryDescriptor; operationId: string }>())
-  const [observedCatalogs, setCatalogs] = useState<ObservedLauncherCatalog[]>([])
-  const [discovery, setDiscovery] = useState<{ pending: NativeAgentSessionsInput[]; total: number; errors: string[] }>({ pending: [], total: 0, errors: [] })
   const [discoveryPaused, setDiscoveryPaused] = useState(false)
   const [discoveryRetry, setDiscoveryRetry] = useState(0)
   const nativeOperations = useRef<Record<string, { request: AgentLaunchInput; source: import('@agentmux/core').AgentNativeSessionCandidate; capabilities: import('@agentmux/core').AgentCapabilities; attempted: boolean }>>({})
@@ -77,8 +76,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const scope = workspace ? preferredScope : 'global'
   const inventories = useAppStore(state => open ? state.hostExecutorInventories : EMPTY_INVENTORIES)
   const discoverHostExecutors = useAppStore(state => state.discoverHostExecutors)
-  const discoveryPlan = launcherNativeDiscovery(config, workspace, scope, inventories)
-  const catalogs = useMemo(() => visibleLauncherCatalogs(discoveryPlan.routes, observedCatalogs), [discoveryPlan.key, observedCatalogs])
+  const discoveryPlan = useMemo(() => launcherNativeDiscovery(config, workspace, scope, inventories), [config, workspace, scope, inventories])
+  const { catalogs, discovery } = useLauncherNativeCatalogs(discoveryPlan.routes, open, discoveryPaused, discoveryRetry)
   const [executorFilter, setExecutorFilter] = useState('')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -241,37 +240,10 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     if (scroller && message) scroller.scrollTop += message.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12
   }, [open, conversationKey, selectedNativeRead?.state])
 
-  // Discovery observes metadata. Every source publishes independently, so a slow
-  // Host cannot hide completed conversations or restart reads on unrelated Settings updates.
   useEffect(() => {
     if (!open || discoveryPaused) return
     for (const host of discoveryPlan.remoteHosts) void discoverHostExecutors(host.id)
   }, [open, discoveryPlan.remoteKey, discoveryRetry, discoveryPaused, discoverHostExecutors])
-
-  useEffect(() => {
-    if (!open || !config || discoveryPaused) return
-    let current = true
-    const routes = discoveryPlan.routes
-    setDiscovery({ pending: routes.map(route => route.input), total: routes.length, errors: [] })
-    for (const route of routes) {
-      const { input, label } = route
-      const finish = (errors: string[]) => {
-        if (!current) return
-        setDiscovery(state => ({ ...state,
-          pending: state.pending.filter(request => launcherDiscoveryKey(request) !== launcherDiscoveryKey(input)),
-          errors: [...state.errors, ...errors.map(error => `${label}: ${error}`)] }))
-      }
-      void Promise.resolve().then(() => api.sessions.nativeSessions(input)).then(catalog => {
-        if (!current) return
-        if (catalog.hostId !== input.hostId || catalog.executorId !== input.executorId || catalog.providerId !== route.providerId) {
-          throw new Error('Conversation discovery returned another Host, Executor or Provider.')
-        }
-        setCatalogs(previous => mergeLauncherNativeCatalog(previous, route, catalog))
-        finish(launcherCatalogWarnings(catalog))
-      }).catch(error => finish([presentError(error)]))
-    }
-    return () => { current = false }
-  }, [open, discoveryPlan.key, discoveryRetry, discoveryPaused])
 
   // Pin the first available choice. Later source completions cannot silently select
   // a newer conversation while its details are being read or Resume is in flight.
@@ -617,7 +589,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
               {discoveryPaused ? 'Refresh discovery' : 'Pause updates'}</Button></div>
           {discoveryPlan.inventoryPending ? <p>Reading execution Host Executor lists…</p> : null}
           {discovery.pending.length ? <details><summary>{discovery.pending.length} {discovery.pending.length === 1 ? 'source' : 'sources'} still unconfirmed · Listed Sessions remain available</summary>
-            <ul>{discovery.pending.map(input => <li key={launcherDiscoveryKey(input)}>{discoveryPlan.routes.find(route => launcherDiscoveryKey(route.input) === launcherDiscoveryKey(input))?.label ?? input.executorId}</li>)}</ul></details> : null}
+            <ul>{discovery.pending.map(route => <li key={route.scope}>{route.label}</li>)}</ul></details> : null}
         </div> : null}
         {discoveryErrors.length ? <div className="launcher-resume__feedback launcher-resume__catalog-notice" role="status">
           <details><summary><strong>{discoveryErrors.length} discovery {discoveryErrors.length === 1 ? 'notice' : 'notices'}</strong><span> · Listed Sessions remain available</span></summary>

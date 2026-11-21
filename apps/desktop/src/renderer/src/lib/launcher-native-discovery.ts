@@ -18,7 +18,7 @@ function sameExecutorSource(left: ExecutorSource | undefined, right: ExecutorSou
   return Boolean(left && right && left.runtimeId === right.runtimeId && left.configRevision === right.configRevision)
 }
 
-/** Refreshed Settings objects do not invalidate an unchanged native source query. */
+/** Identify exact source queries independently of Settings objects and labels. */
 export function launcherNativeDiscovery(config: AppConfig | null, workspace: WorkspaceRecord | undefined, scope: 'project' | 'global',
   inventories: Readonly<Record<string, HostExecutorInventoryState>>) {
   const hosts = config?.hosts.filter(host => scope === 'global' || !workspace || host.id === workspace.hostId) ?? []
@@ -50,11 +50,11 @@ export function launcherNativeDiscovery(config: AppConfig | null, workspace: Wor
     const inventory = inventories[host.id]
     return !hostExecutorInventoryMatches(inventory, host) || inventory.state === 'idle' || inventory.state === 'checking'
   })
-  return { routes, key: JSON.stringify(routes.map(route => route.scope)), remoteHosts,
+  return { routes, remoteHosts,
     remoteKey: JSON.stringify(remoteHosts.map(hostAddress)), inventoryErrors, inventoryPending }
 }
 
-export function launcherDiscoveryKey(input: NativeAgentSessionsInput): string { return JSON.stringify([input.hostId, input.executorId]) }
+function launcherDiscoveryKey(input: NativeAgentSessionsInput): string { return JSON.stringify([input.hostId, input.executorId]) }
 
 export function visibleLauncherCatalogs(routes: readonly DiscoveryRoute[], observed: readonly ObservedLauncherCatalog[]): NativeAgentSessionsResult[] {
   const planned = new Map(routes.map(route => [route.address, route]))
