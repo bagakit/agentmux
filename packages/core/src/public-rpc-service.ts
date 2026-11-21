@@ -61,7 +61,7 @@ import { agentPromptSubmissionOutcome, isHumanPromptAdmission } from './agent-in
 import { moteMainHandoverInputId, moteMainBindingDefaults, moteMainBaseline, spatialAgentOpenRecord, isSpatialAgentAssociation, spatialAgentAssociationRecord } from './spatial-agent-open-contract.js'
 import { agentTakeoverInput } from './agent-takeover-context.js'
 import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields } from './agent-derived-actions.js'
-import { reconcileMoteMainSetup } from './mote/main-setup.js'
+import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
 import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod } from './mote/dialogue.js'
 import { moteInputObservationId } from './mote/input.js'
 import { parseCreationContinueParams, parseCreationContinueReceipt, parseCreationContinueResult } from './agent-creation-continue.js'
@@ -423,6 +423,8 @@ export type AgentMuxRpcCallContext = {
   retainAcceptedInputAuthority?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority'];
   /** In-process-only authority for one already verified creator intake's original Main setup. */
   creatorMainSetup?: { target: MotePreferencesTarget; operationId: string };
+  /** Local Main setup's dispatch admission, consumed only by the original quick settings writer. */
+  beforeMoteMainBindingWrite?: () => Promise<void>;
   runtimeFence?: AgentMuxRuntimeFence; afterResponse?: Array<() => void | Promise<void>>;
   /** Actual receiving hop, supplied only by the transport owner. */
   transport?: 'unix' | 'http' | 'relay' }
@@ -764,6 +766,7 @@ export class AgentMuxRpcService {
     intent?: import('./spatial-agent-open-contract.js').MoteMainCreationIntent): Promise<import('./space-control.js').AgentMuxSpaceMutationReport> {
     if (!report.agent?.takeover || !report.agent.runId || !report.to || report.outcome === 'retired') return report
     let issue: string | null = null
+    let next: import('./mote/dialogue.js').MoteMainSetupResult['bindingNext'] = 'inspect'
     try {
       if (!advance) {
         const state = await this.spatial.read()
@@ -772,21 +775,34 @@ export class AgentMuxRpcService {
         const followUps = record.moteMainFollowUps
         const receipt = followUps?.bindingReceipt
         if (followUps?.bindingObserved || receipt?.status === 'saved' || receipt?.status === 'unchanged') return report
-        issue = receipt?.message ?? null
+        const cancelled = Boolean(takeoverCancellationRecord(state!.graph, report.requestId))
+        next = moteMainBindingNext(record, cancelled) ?? 'inspect'
+        issue = receipt?.message ?? (cancelled ? 'The original Takeover was cancelled. The created Agent remains available.' : null)
+        if (context.caller === undefined && context.principal && ['user','device'].includes(context.principal.kind)) {
+          const setup = await this.moteMainSetup('space.mote.dialogue.setup.inspect',
+            { target: record.moteMain.target, creation: { hostId: 'local', operationId: report.requestId } }, context)
+          if (setup.creation === 'confirmed' && setup.binding === 'confirmed') return report
+          issue = setup.issue ?? issue
+          next = setup.bindingNext ?? next
+        }
       } else if (intent) {
         const setup = await this.moteMainSetup('space.mote.dialogue.setup.advance',
           { target: intent.target, creation: { hostId: 'local', operationId: report.requestId } }, context)
         if (setup.creation === 'confirmed' && setup.binding === 'confirmed') return report
         issue = setup.issue
+        next = setup.bindingNext ?? 'inspect'
       }
     } catch (error) {
       context.signal?.throwIfAborted()
       issue = error instanceof Error ? error.message : String(error)
     }
-    return { ...report, outcome: 'partial', issues: [...report.issues, { step: 'mote-main',
-      code: 'MOTE_PROMOTION_MAIN_UNCONFIRMED',
-      message: issue ?? 'The original Takeover Agent is available. Its Mote Main binding is unconfirmed.',
-      recovery: 'Inspect the original Main setup. Continue the same Takeover or advance its original Main setup operation.' }] }
+    const guidance = next === 'advance'
+      ? { code: 'MOTE_PROMOTION_MAIN_CAN_ADVANCE', recovery: 'Continue the original Main setup.' }
+      : next === 'settings'
+        ? { code: 'MOTE_PROMOTION_MAIN_REVIEW_SETTINGS', recovery: 'Open the created Agent or review the current Main in Mote settings.' }
+        : { code: 'MOTE_PROMOTION_MAIN_INSPECT_ONLY', recovery: 'Check the original Main write; keep its original operation.' }
+    return { ...report, outcome: 'partial', issues: [...report.issues, { step: 'mote-main', ...guidance,
+      message: issue ?? 'The Takeover Agent is available. Its Main binding is still unconfirmed.' }] }
   }
 
   private async expandDerivedAction(params: AgentMuxRpcParams<'agent.open'>, context: AgentMuxRpcCallContext): Promise<AgentMuxRpcParams<'agent.open'>> {
@@ -3295,10 +3311,19 @@ export class AgentMuxRpcService {
         return parseMotePreferencesReadResult(result, input) as AgentMuxRpcResult<M>
       }
       const input = parseMotePreferencesSaveParams(params)
-      const result = input.kind === 'quick' ? await this.ports.moteQuickPreferences!.save(input, administration) : await this.ports.motePreferences!.save(input, administration)
+      const original = input.kind === 'quick' && input.destination?.kind === 'occurrence' && !input.baseline.defaults.conversation &&
+        !input.action && !context.beforeMoteMainBindingWrite ? await this.spatial.takeoverMainBindingRequest(input) : undefined
+      let dispatched = false
+      const beforeWrite = context.beforeMoteMainBindingWrite ?? (original ? async () => {
+        await administration.assertCurrent()
+        const admission = await this.spatial.claimMoteMainFollowUp({ requestId: original, step: 'binding' })
+        if (!admission.claimed) throw new AgentMuxError('The original Main write is already recorded. Check it before saving again.', 'SPACE_REQUEST_CONFLICT')
+        dispatched = true
+      } : undefined)
+      const result = input.kind === 'quick' ? await this.ports.moteQuickPreferences!.save(input, { ...administration, ...(beforeWrite ? { beforeWrite } : {}) }) : await this.ports.motePreferences!.save(input, administration)
       await administration.assertCurrent()
       const parsed = parseMotePreferencesSaveResult(result,input)
-      if (input.kind === 'quick' && parsed.kind === 'quick' && !input.action) {
+      if (input.kind === 'quick' && parsed.kind === 'quick' && !input.action && !context.beforeMoteMainBindingWrite && (!original || dispatched)) {
         // Only this original writer result enters the admission; no public receipt-submission API.
         try { await this.spatial.recordMoteMainBindingResult(input,parsed) }
         catch (error) { return { ...parsed, message:[parsed.message,'The original preference result is retained; Main admission retention is unconfirmed: ' + String(error)].filter(Boolean).join('\n') } as AgentMuxRpcResult<M> }
@@ -4951,19 +4976,19 @@ export class AgentMuxRpcService {
       const result = parseMoteDialogueResult(method,await routes[0]!.client.forwardRpc!(method,original,await this.inputForwardContext(context)),original)
       return {...result,ownerHostId:input.creation.hostId}
     }
-    const resourceCall = async <M extends 'space.mote.preferences.read' | 'space.mote.preferences.save' | 'space.mote.dialogue.read' | 'space.mote.dialogue.link'>(leaf:M, request:AgentMuxRpcParams<M>):Promise<AgentMuxRpcResult<M>> => {
+    const resourceCall = async <M extends 'space.mote.preferences.read' | 'space.mote.preferences.save' | 'space.mote.dialogue.read' | 'space.mote.dialogue.link'>(leaf:M, request:AgentMuxRpcParams<M>, beforeWrite?: () => Promise<void>):Promise<AgentMuxRpcResult<M>> => {
       await assertCurrent()
       const hostId = input.target.expectedResource.hostId
       if (context.creatorMainSetup && hostId === 'local' && sameMotePreferencesTarget(context.creatorMainSetup.target, input.target)) {
         const preferences = this.ports.moteQuickPreferences, dialogue = this.ports.moteDialogue
         if (!preferences || !dialogue) throw new AgentMuxError('The original Mote Main owners are unavailable.', 'CONTROL_UNAVAILABLE')
         const result = leaf === 'space.mote.preferences.read' ? await preferences.read(parseMotePreferencesReadInput(request) as import('./mote/preferences.js').MoteQuickPreferencesReadInput)
-          : leaf === 'space.mote.preferences.save' ? await preferences.save(parseMotePreferencesSaveParams(request) as import('./mote/preferences.js').MoteQuickPreferencesSaveParams, { assertCurrent })
+          : leaf === 'space.mote.preferences.save' ? await preferences.save(parseMotePreferencesSaveParams(request) as import('./mote/preferences.js').MoteQuickPreferencesSaveParams, { assertCurrent, ...(beforeWrite ? { beforeWrite } : {}) })
             : leaf === 'space.mote.dialogue.read' ? await dialogue.read(parseMoteDialogueParams(leaf, request), { assertCurrent })
               : await dialogue.link(parseMoteDialogueParams('space.mote.dialogue.link', request), { assertCurrent })
         return result as AgentMuxRpcResult<M>
       }
-      if (hostId === 'local') return await this.call(leaf,request,context)
+      if (hostId === 'local') return await this.call(leaf, request, beforeWrite ? { ...context, beforeMoteMainBindingWrite: beforeWrite } : context)
       const routes = (await this.ports.coreClients?.() ?? []).filter(scope => scope.hostId === hostId)
       if (routes.length !== 1 || this.endpointUnverified(routes[0]!.client) || !routes[0]!.client.forwardRpc) throw new AgentMuxError('The exact original MOTE resource Host is unavailable or ambiguous. No other Host was selected.', 'CONTROL_UNAVAILABLE')
       // Frozen resource and Session Host fields are opaque facts, never route aliases to rewrite.
@@ -4977,7 +5002,7 @@ export class AgentMuxRpcService {
         await assertCurrent(); return await routes[0]!.client.inspectAgentCreation(sessionId)
       },
       read:async request => parseMotePreferencesReadResult(await resourceCall('space.mote.preferences.read',request),request) as import('./mote/preferences.js').MoteQuickPreferencesReadResult,
-      save:async request => parseMotePreferencesSaveResult(await resourceCall('space.mote.preferences.save',request),request) as import('./mote/preferences.js').MoteQuickPreferencesSaveResult,
+      save:async (request, beforeWrite) => parseMotePreferencesSaveResult(await resourceCall('space.mote.preferences.save',request,beforeWrite),request) as import('./mote/preferences.js').MoteQuickPreferencesSaveResult,
       sources:async request => parseMoteDialogueResult('space.mote.dialogue.read',await resourceCall('space.mote.dialogue.read',request),request),
       link:async request => parseMoteDialogueResult('space.mote.dialogue.link',await resourceCall('space.mote.dialogue.link',request),request)
     })

@@ -56,8 +56,11 @@ export type MoteGuidanceReading = { availableRevision: string; currentDefinition
 export type MoteMaintenanceAdoption = ContinuousProgressGuidanceAdoption & { loopId: string }
 export type MoteGuidanceAdoptionAction = { kind: 'adopt-current-guidance'; expectedSchedule: { loopId: string; revision: number }; expectedMain: { roleRevision: string; reference: MoteDefaultConversation }; expectedDefinition: ContinuousProgressDefinitionReference; guidanceRevision: string }
 export type MotePresenceReading = { status: 'active' | 'paused' | 'disabled' | 'unbound' | 'unconfirmed'; schedule: import('../continuous-progress-scheduler.js').ContinuousProgressLoop | null; issue: string | null; guidance?: MoteGuidanceReading; input?: ContinuousProgressInputReading }
-export type MoteQuickPreferencesWriteContext = import('../connection-enrollment-contract.js').ConnectionEnrollmentCallContext |
-  { actor?: never; signal?: AbortSignal; assertCurrent(): void | Promise<void> }
+export type MoteQuickPreferencesWriteContext = (import('../connection-enrollment-contract.js').ConnectionEnrollmentCallContext |
+  { actor?: never; signal?: AbortSignal; assertCurrent(): void | Promise<void> }) & {
+    /** After all original settings checks, immediately before the Files CAS. */
+    beforeWrite?: () => Promise<void>
+  }
 export interface MoteQuickPreferencesPort {
   read(input: MoteQuickPreferencesReadInput): Promise<MoteQuickPreferencesReadResult>
   save(input: MoteQuickPreferencesSaveParams, context?: MoteQuickPreferencesWriteContext): Promise<MoteQuickPreferencesSaveResult>

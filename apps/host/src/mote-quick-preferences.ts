@@ -121,8 +121,9 @@ export class HostMoteQuickPreferences implements MoteQuickPreferencesPort {
       if (document?.content === content) return result('unchanged', { resource: read.source.resource, document, defaults: values }, null)
       context?.signal?.throwIfAborted(); await context?.assertCurrent?.()
       const base = { ...input.target, expectedResource: read.source.resource, path: 'MOTE.md', content }
+      const fileContext = context?.actor || context?.beforeWrite ? { actor: context.actor, ...(context.beforeWrite ? { beforeWrite: context.beforeWrite } : {}) } : undefined
       dispatched = true
-      const saved = document ? parseFileWriteResult(await this.ports.files.write({ ...base, expectedRevision: document.revision }, context?.actor ? { actor: context.actor } : undefined), { ...base, expectedRevision: document.revision }) : parseFileCreateResult(await this.ports.files.create({ ...base, expectedRevision: null }, context?.actor ? { actor: context.actor } : undefined), { ...base, expectedRevision: null })
+      const saved = document ? parseFileWriteResult(await this.ports.files.write({ ...base, expectedRevision: document.revision }, fileContext), { ...base, expectedRevision: document.revision }) : parseFileCreateResult(await this.ports.files.create({ ...base, expectedRevision: null }, fileContext), { ...base, expectedRevision: null })
       if (saved.result.status !== 'written') return result(saved.result.status === 'unknown' ? 'unconfirmed' : 'refused-before-write', null, saved.result.status === 'conflict' ? 'The original file changed before this save. Keep this request and reread.' : saved.result.message)
       const actual = saved.result.content ?? content, parsed = parseMoteQuickMode(actual)
       if (!saved.resource || parsed.status !== 'valid' || !sameMoteQuickDefaults(parsed.defaults, values)) throw new Error('The original writer result is unconfirmed. Inspect this same save; do not overwrite or replay it.')

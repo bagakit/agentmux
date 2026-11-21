@@ -504,6 +504,15 @@ export class AgentMuxSpatialStateStore {
       const graph=structuredClone(current.graph),document=graph.resources[AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE] as unknown as {requests:Record<string,typeof record>};document.requests[requestId]=record;spatialAgentOpenRecord(graph,requestId);await this.writeLocked(current,graph)
     })
   }
+  async takeoverMainBindingRequest(input: import('./mote/preferences.js').MoteQuickPreferencesSaveParams): Promise<string | undefined> {
+    const graph = (await this.read())?.graph
+    if (!graph) return
+    for (const [id, candidate] of Object.entries(spatialAgentOpenDocument(graph).requests)) {
+      if (!candidate || !('takeover' in candidate) || !candidate.takeover || candidate.moteMain?.bindOperationId !== input.operationId) continue
+      const record = spatialAgentOpenRecord(graph, id)
+      if (record && matchesMoteMainBindingInput(record, input)) return id
+    }
+  }
   /** Called only with the result returned by the original writer, never with a client receipt. */
   async recordMoteMainBindingResult(input: import('./mote/preferences.js').MoteQuickPreferencesSaveParams, result: import('./mote/preferences.js').MoteQuickPreferencesSaveResult) {
     return this.locked(async () => {

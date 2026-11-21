@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { basename, dirname, relative, resolve, sep, posix } from 'node:path'
 import type { FileDocumentReadResult, FileWriteReceipt, FileNameListing, FilePathObservation, FilePathScopeWitness, FilePathMutationReceipt, FileEntryWitness, FileMoveReceipt, FileMoveParams, FileDeleteParams, FileDeleteReceipt } from '@agentmux/core/files'
-import type { FileReadIdentity } from '@agentmux/core/files'
+import type { FileReadIdentity, FileWriteContext } from '@agentmux/core/files'
 import type { NoteFileWitness } from '@agentmux/core/note-history'
 import { SCRATCH_WORKSPACE_ID, scratchTopicIdFromDirectoryName, scratchTopicDirectoryName } from './mote-topic-model.js'
 import { resolveScratchTopicDirectory, scratchStorageTopicIds } from './mote-directories.js'
@@ -391,9 +391,13 @@ export class OrdinaryWorkspaceFiles {
 
   async write(
     workspace: FileWorkspace,
-    input: OrdinaryFileWriteInput
+    input: OrdinaryFileWriteInput,
+    context?: FileWriteContext
   ): Promise<OrdinaryFileWriteResult> {
-    return await this.writeContent(workspace, { ...input, ...(input.expectedRevision === null ? { exclusive: true } : {}) }, () => this.options.beforeWrite?.(input))
+    return await this.writeContent(workspace, { ...input, ...(input.expectedRevision === null ? { exclusive: true } : {}) }, async () => {
+      await this.options.beforeWrite?.(input)
+      await context?.beforeWrite?.()
+    })
   }
 
   /** Publish a new binary file through the same atomic, root-confined owner as editor saves. */

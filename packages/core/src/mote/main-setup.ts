@@ -1,26 +1,39 @@
 import { dequal } from 'dequal'
 import type { AgentMuxAgentCreationInspection } from '../types.js'
 import type { AgentMuxSpatialStateStore } from '../spatial-state.js'
-import { moteMainBaseline, moteMainBindingDefaults, moteMainBindingInput, moteMainCreatedReference, retainedMoteMainBindingReceipt, sameMoteMainBaseline, spatialAgentOpenRecord, type MoteMainBindingObservation } from '../spatial-agent-open-contract.js'
+import { moteMainBaseline, moteMainBindingDefaults, moteMainBindingInput, moteMainCreatedReference, retainedMoteMainBindingReceipt, sameMoteMainBaseline, spatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRecord, type MoteMainBindingObservation } from '../spatial-agent-open-contract.js'
+import { takeoverCancellationRecord } from '../agent-takeover-cancellation-record.js'
+import { AgentMuxError } from '../errors.js'
 import { moteQuickBaseline, sameMotePreferencesTarget, sameMoteQuickDefaults, type MoteQuickPreferencesReadInput, type MoteQuickPreferencesReadResult, type MoteQuickPreferencesSaveParams, type MoteQuickPreferencesSaveResult } from './preferences.js'
 import type { MoteDialoguePage, MoteDialogueRead, MoteDialogueReceipt, MoteDialogueWrite, MoteMainSetupRequest, MoteMainSetupResult } from './dialogue-contract.js'
+
+/** Interpret the original binding admission, without observing or re-running a write. */
+export function moteMainBindingNext(record: AgentMuxSpatialAgentOpenRecord, cancelled: boolean): MoteMainSetupResult['bindingNext'] {
+  const followUp = record.moteMainFollowUps, receipt = followUp?.bindingReceipt
+  if (followUp?.bindingObserved || receipt?.status === 'saved' || receipt?.status === 'unchanged') return
+  if (followUp?.refusedBeforeBinding || receipt?.status === 'refused-before-write') return 'settings'
+  if (followUp?.bindStarted) return 'inspect'
+  return cancelled ? 'settings' : 'advance'
+}
 
 /** Composition over the original admission, Session, dialogue and Files owners. No new durable owner. */
 export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advance: boolean, ports: {
   spatial: AgentMuxSpatialStateStore
   creation(hostId: string, sessionId: string): Promise<AgentMuxAgentCreationInspection>
   read(input: MoteQuickPreferencesReadInput): Promise<MoteQuickPreferencesReadResult>
-  save(input: MoteQuickPreferencesSaveParams): Promise<MoteQuickPreferencesSaveResult>
+  save(input: MoteQuickPreferencesSaveParams, beforeWrite?: () => Promise<void>): Promise<MoteQuickPreferencesSaveResult>
   sources(input: MoteDialogueRead): Promise<MoteDialoguePage>
   link(input: MoteDialogueWrite): Promise<MoteDialogueReceipt>
   assertCurrent(): Promise<void>
 }): Promise<MoteMainSetupResult> {
   const result: MoteMainSetupResult = { operationId:input.creation.operationId,ownerHostId:input.creation.hostId,record:null,reference:null,
     creation:'unconfirmed',source:'unconfirmed',binding:'unconfirmed',issue:null,bindingReceipt:null,bindingObserved:null }
+  let cancelled = false
   try {
     const state = await ports.spatial.read(), record = state && spatialAgentOpenRecord(state.graph,input.creation.operationId)
     if (!record?.moteMain || !sameMotePreferencesTarget(record.moteMain.target,input.target)) throw new Error('The exact original Main admission and Mote target are unconfirmed. Keep the original Agent and request.')
     result.record = record; result.reference = moteMainCreatedReference(record)
+    cancelled = Boolean(record.takeover && takeoverCancellationRecord(state!.graph, record.requestId))
     result.bindingReceipt = record.moteMainFollowUps?.bindingReceipt ?? null
     result.bindingObserved = record.moteMainFollowUps?.bindingObserved ?? null
     if (result.bindingReceipt) result.binding = result.bindingReceipt.status === 'saved' || result.bindingReceipt.status === 'unchanged' ? 'confirmed' : result.bindingReceipt.status === 'refused-before-write' ? 'refused' : 'unconfirmed'
@@ -70,18 +83,42 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
     }
     if (original.moteMainFollowUps?.refusedBeforeBinding) { result.binding = 'refused'; result.issue = 'The original MOTE settings changed before binding was submitted. The created Agent is kept; review it in settings or begin a new action from the current source.'; return result }
     if (result.source === 'unconfirmed') throw new Error('The old Main source association is unconfirmed. Inspect its original operation before binding the available new Agent.')
-    if (!advance || original.moteMainFollowUps?.bindStarted) throw new Error('The original Main binding is unconfirmed. Inspect this same operation without saving again or replacing a later Main.')
+    if (original.moteMainFollowUps?.bindStarted) throw new Error('The original Main write may have been dispatched. Check its receipt before making another change.')
+    if (cancelled) throw new Error('The original Takeover was cancelled before the Main binding was confirmed. The created Agent remains available.')
     if (read.status !== 'ready' || !baseline) throw new Error('The original binding source cannot currently be read. The created Agent and request are retained.')
-    await ports.assertCurrent()
     if (!sameMoteMainBaseline(intent.baseline,moteMainBaseline(baseline))) {
+      if (!advance) {
+        result.bindingNext = 'settings'
+        result.issue = 'MOTE settings have changed since this request. The created Agent is available; review the current Main in settings.'
+        return result
+      }
+      await ports.assertCurrent()
       const refused = await ports.spatial.claimMoteMainFollowUp({requestId:record.requestId,step:'binding',baselineChanged:moteMainBaseline(baseline)})
       result.record = refused.record; result.binding = 'refused'; result.issue = 'The original MOTE settings changed before binding was submitted. The created Agent is kept; review it in settings.'; return result
     }
-    const binding = moteMainBindingInput(record,baseline), claimed = await ports.spatial.claimMoteMainFollowUp({requestId:record.requestId,step:'binding'})
-    result.record = claimed.record
-    if (!claimed.claimed) throw new Error('The original binding was already dispatched. Inspect it without saving again.')
-    await ports.assertCurrent()
-    const saved = await ports.save(binding)
+    if (!advance) return result
+    const binding = moteMainBindingInput(record,baseline)
+    let dispatched = false
+    const beforeWrite = async () => {
+      await ports.assertCurrent()
+      try {
+        const admission = await ports.spatial.claimMoteMainFollowUp({ requestId: record.requestId, step: 'binding' })
+        result.record = admission.record
+        if (!admission.claimed) throw new Error('The original binding is already recorded. Check its receipt before making another change.')
+        dispatched = true
+      } catch (error) {
+        if (error instanceof AgentMuxError && error.code === 'AGENT_TAKEOVER_CANCELLED') cancelled = true
+        throw error
+      }
+    }
+    // Initial Takeover and its writer share the original local owner. Other Main
+    // setup routes keep their established pre-transport dispatch boundary.
+    if (!record.takeover) await beforeWrite()
+    const saved = await ports.save(binding, record.takeover ? beforeWrite : undefined)
+    if (record.takeover && !dispatched) {
+      result.issue = saved.message ?? 'The original Main writer has not admitted this binding.'
+      return result
+    }
     result.bindingReceipt = retainedMoteMainBindingReceipt(record,saved)
     result.binding = saved.status === 'saved' || saved.status === 'unchanged' ? 'confirmed' : saved.status === 'refused-before-write' ? 'refused' : 'unconfirmed'; result.issue = saved.message
     try {
@@ -91,5 +128,11 @@ export async function reconcileMoteMainSetup(input: MoteMainSetupRequest, advanc
       result.bindingReceipt = result.record?.moteMainFollowUps?.bindingReceipt ?? result.bindingReceipt
     } catch (cause) { result.issue = [result.issue,'The original binding receipt retention is unconfirmed: ' + String(cause)].filter(Boolean).join('\n') }
   } catch (cause) { result.issue = cause instanceof Error ? cause.message : String(cause) }
+  finally {
+    if (result.record && result.binding !== 'confirmed' && !result.bindingNext) {
+      const next = moteMainBindingNext(result.record, cancelled)
+      if (next) result.bindingNext = next
+    }
+  }
   return result
 }

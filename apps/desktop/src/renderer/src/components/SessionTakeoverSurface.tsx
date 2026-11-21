@@ -10,6 +10,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
 import { agentOperationsForSubject, type AgentOperationFeedback } from '../lib/agent-operation'
+import { settleAgentCreation } from '../lib/agent-operation-feedback'
 import { useAppStore } from '../store'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { AgentAvatar } from './AgentAvatar'
@@ -198,8 +199,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       restoreFocus(node, target)
     }
   }, [active, closing])
-  async function accept(report: AgentMuxSpaceMutationReport) {
+  async function accept(report: AgentMuxSpaceMutationReport, observed?: AgentOperationFeedback) {
     if (!mounted.current || submitted.current) return
+    if (observed) settleAgentCreation(observed, report)
     if (report.outcome === 'opened') {
       const current = activeRef.current
       if (current) focusTakeoverResult(workingSource, report)
@@ -283,7 +285,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         return
       }
       const report = await inspectTakeover(workingSource)
-      if (report) await accept(report)
+      if (report) await accept(report, operations.find(operation => operation.operationId === report.requestId))
       else { admitted.current = false; setUnconfirmed(false); setSelected(null); setIssue(null); setClosedRequest(null); setPreviousRequest(undefined) }
     } catch (error) { if (mounted.current) setIssue(presentError(error)) }
     finally { if (mounted.current) setBusy(false) }
@@ -307,7 +309,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       setDestinationKey(JSON.stringify(held.coreRequest.destination))
       if (held.coreRequest.content.kind === 'takeover-agent') setSelected(held.coreRequest.content.executorId)
       setBusy(true)
-      try { const report = await inspectTakeover(held); if (report) await accept(report) }
+      try { const report = await inspectTakeover(held); if (report) await accept(report, operation) }
       catch (cause) { setUnconfirmed(true); setIssue(presentError(cause)) }
       finally { if (mounted.current) setBusy(false) }
     } else if (held.clubPreparation) {
@@ -317,6 +319,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   }
   const sourceExecutor = source.executorId ? config?.executors[source.executorId] : undefined
   const currentReport = workingSource.coreRequest ? operations.find(operation => operation.operationId === workingSource.coreRequest!.operationId)?.report : null
+  const mainIssue = currentReport?.issues.find(item => item.step === 'mote-main')
+  const mainIssueHeading = mainIssue?.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE' ? 'Main setup is incomplete'
+    : mainIssue?.code === 'MOTE_PROMOTION_MAIN_REVIEW_SETTINGS' ? 'Main settings need review' : 'Main binding needs checking'
   function operationDestination(operation: Extract<AgentOperationFeedback, { kind: 'takeover' }>) {
     const held = operation.takeoverSource, request = held.coreRequest, prepared = held.clubPreparation
     if (request) {
@@ -384,14 +389,14 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         <button type="button" className="session-takeover__back" onClick={() => close()}>Back<span aria-hidden="true">Esc</span></button>
       </div>
       {issue ? <Notice className="session-takeover__issue" role="status" tone={unconfirmed ? 'unknown' : 'warning'}
-        heading={closedRequest ? 'Takeover Agent was closed' : unconfirmed ? 'Takeover is not confirmed' : 'Could not take over'}>
+        heading={closedRequest ? 'Takeover Agent was closed' : mainIssue ? mainIssueHeading : unconfirmed ? 'Takeover is not confirmed' : 'Could not take over'}>
         <p>{issue}</p>
         <div className="session-takeover__issue-actions">
           {closedRequest ? <Button type="button" disabled={busy} onClick={chooseAnother}>Choose another Agent</Button> : null}
           {currentReport?.agent && currentReport.to && currentReport.outcome === 'partial' ? <Button type="button" onClick={() => { focusTakeoverResult(workingSource, currentReport); close(false) }}>Open created Agent</Button> : null}
           {workingSource.clubPreparation && !workingSource.coreRequest ? <Button type="button" disabled={busy || creatingClub} onClick={() => { admitted.current = false; void createClub(true) }}>{workingSource.clubPreparation.launch ? 'Continue original Club Takeover' : 'Continue original Club preparation'}</Button> : null}
-          {workingSource.coreRequest && !closedRequest ? <Button type="button" disabled={busy} onClick={() => { const request = workingSource.coreRequest!; if (request.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) } }}>Continue original Takeover</Button> : null}
-          <Button type="button" disabled={busy} onClick={() => { void check() }}><ThemeActionRefreshIcon size={12} /> Check again</Button>
+          {workingSource.coreRequest && !closedRequest && (!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE') ? <Button type="button" disabled={busy} onClick={() => { const request = workingSource.coreRequest!; if (request.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) } }}>Continue original Takeover</Button> : null}
+          <Button type="button" disabled={busy} onClick={() => { void check() }}><ThemeActionRefreshIcon size={12} /> {mainIssue ? 'Check Main binding' : 'Check again'}</Button>
         </div>
       </Notice> : null}
     </div>

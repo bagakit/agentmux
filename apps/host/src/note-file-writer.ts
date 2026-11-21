@@ -97,7 +97,7 @@ export class NoteFileWriter {
   /** Only the original shared owner may supply a verified inverse and trusted transferred creators. */
   async writeSharedUndo(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput, context: FileWriteContext | undefined, action: NoteHistoryWriteAction, transferredBlocks?: Record<string, NoteBlockProvenance>): Promise<WorkspaceFileWriteResult> { return this.writeOriginal(workspace, input, context, action, transferredBlocks) }
   async write(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput, context?: FileWriteContext): Promise<WorkspaceFileWriteResult> { return this.writeOriginal(workspace, input, context) }
-  private async writeOrdinaryFile(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput): Promise<WorkspaceFileWriteResult> { const result = await this.files.write(workspace, input); if (result.status !== 'written') return result; const { fileWitness: _internal, ...receipt } = result; return receipt }
+  private async writeOrdinaryFile(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput, context?: FileWriteContext): Promise<WorkspaceFileWriteResult> { const result = await this.files.write(workspace, input, context); if (result.status !== 'written') return result; const { fileWitness: _internal, ...receipt } = result; return receipt }
   private async writeOriginal(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput, context?: FileWriteContext, action?: NoteHistoryWriteAction, transferredBlocks?: Record<string, NoteBlockProvenance>): Promise<WorkspaceFileWriteResult> {
     const submitted = { ...input }, enhanced = input.baseContent !== undefined || input.operationId !== undefined
     // Only the shared-file owner submits an operation-tagged exclusive creation.
@@ -105,7 +105,7 @@ export class NoteFileWriter {
     input = submitted
     if (!input.path.endsWith(NOTE_FILE_EXTENSION)) return enhanced
       ? { status: 'error', code: 'NOTE_SUBMISSION_UNSUPPORTED', message: 'Baseline-aware submissions apply to original Note Markdown files. Ordinary file revision saves remain available.' }
-      : this.writeOrdinaryFile(workspace, input)
+      : this.writeOrdinaryFile(workspace, input, context)
     let candidate = readNoteDocument(input.content)
     let requestFingerprint: string | undefined, submissionBaseline: NoteDocument | undefined, submissionNoteId: string | undefined
     if (enhanced) {

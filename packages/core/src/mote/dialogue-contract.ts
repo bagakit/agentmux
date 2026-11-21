@@ -70,6 +70,7 @@ export type MoteMainSetupResult = {
   reference: import('./preferences.js').MoteDefaultConversation | null
   creation: 'confirmed' | 'unconfirmed'; source: 'confirmed' | 'not-needed' | 'unconfirmed'
   binding: 'confirmed' | 'refused' | 'unconfirmed'; issue: string | null
+  bindingNext?: 'advance' | 'inspect' | 'settings'
   /** Original File receipt references; an observed writer role is deliberately separate. */
   bindingReceipt: MoteMainBindingReceipt | null; bindingObserved: MoteMainBindingObservation | null
   deferredInput?: MoteDialogueInputInspection | null; handoverInput?: MoteDialogueInputInspection | null
@@ -211,10 +212,12 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
       arrangements: parseMoteSupervisionArrangements(arrangements, result, (input as MoteSupervisionRead).limit) } as MoteDialogueResultMap[M]
   }
   if (method === 'space.mote.dialogue.setup.inspect' || method === 'space.mote.dialogue.setup.advance') {
-    const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['operationId','ownerHostId','record','initialTakeover','reference','creation','source','binding','issue','bindingReceipt','bindingObserved','deferredInput','handoverInput'], code), query = input as MoteMainSetupRequest
+    const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['operationId','ownerHostId','record','initialTakeover','reference','creation','source','binding','bindingNext','issue','bindingReceipt','bindingObserved','deferredInput','handoverInput'], code), query = input as MoteMainSetupRequest
     if (p.operationId !== query.creation.operationId || p.ownerHostId !== query.creation.hostId || !['confirmed','unconfirmed'].includes(String(p.creation)) ||
       !['confirmed','not-needed','unconfirmed'].includes(String(p.source)) || !['confirmed','refused','unconfirmed'].includes(String(p.binding)) || p.issue !== null && typeof p.issue !== 'string') return fail(code)
     if (p.initialTakeover !== undefined && (p.initialTakeover !== true || p.record === null)) return fail(code)
+    if (p.bindingNext !== undefined && (p.record === null || p.binding === 'confirmed' ||
+        !['advance','inspect','settings'].includes(String(p.bindingNext)))) return fail(code)
     if (p.reference !== null) parseMoteDefaultConversation(p.reference,code)
     if (p.record !== null) {
       const raw = rpcRecord(p.record,['requestId','digest','agentSessionId','executorId','address','execution','moteMain','moteMainFollowUps'],code)

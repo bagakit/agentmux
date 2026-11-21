@@ -53,7 +53,8 @@ export type FileUndoParams = Omit<FileRestoreParams, 'eventId'> & { batchId: str
 export type FileRestoreResult = FileWriteResult
 export type FileUndoResult = FileWriteResult
 /** Host-internal authority, never accepted from a File request body. */
-export type FileWriteContext = { actor?: import('./notebook-catalog.js').NotebookActor | undefined; callerHostId?: string }
+export type FileWriteContext = { actor?: import('./notebook-catalog.js').NotebookActor | undefined; callerHostId?: string;
+  beforeWrite?: () => Promise<void> }
 export type NoteWriteAttribution = { status: 'recorded' } | { status: 'unconfirmed'; reason: string }
 export type NoteWriteConflict = { reason: 'overlap' | 'identity' | 'invalid-structure'; baseContent: string; currentContent: string; proposedContent: string }
 export type FileWriteReceipt =

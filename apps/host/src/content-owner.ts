@@ -60,7 +60,7 @@ export function createHostContent(options: {
     read: (workspace, path, budget) => ordinary.read(local(workspace), path, budget),
     readDirectory: (workspace, path) => ordinary.readDirectory(local(workspace), path),
     listFiles: (workspace, path, limit, context) => ordinary.listFiles(local(workspace), path, limit, context),
-    write: (workspace, input) => ordinary.write(local(workspace), input),
+    write: (workspace, input, context) => ordinary.write(local(workspace), input, context),
     writeBytes: (workspace, input) => ordinary.writeBytes(local(workspace), input),
     deleteExact: (workspace, input) => ordinary.deleteExact(local(workspace), input)
   }
