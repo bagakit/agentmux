@@ -48,37 +48,62 @@ async function terminalScene(width) {
   report.stage={proof:'terminal',width}
   await viewport(width*2+1,740); await evaluate(`terminalChrome.workbench();terminalNotice.seed('healthy')`)
   await wait(`Boolean(${surface}?.querySelector('.xterm-helper-textarea')) && !${surface}.querySelector('.terminal-view__xterm--hydrating')`);await delay(350);await paint()
+  await pointer(`${surface}.querySelector('.xterm-screen')`)
+  await wait(`terminalNotice.facts().tab.layout.activeRegionId==='result-input-owner'`)
   const before=await terminalFacts()
   assert.equal(before.buttons.length,2); assert.ok(before.terminal.rows>15)
+  const chromeStable=after=>{
+    stable(before,after)
+    assert.deepEqual(after.buttons.map(button=>button.box),before.buttons.map(button=>button.box),'Interaction retains the original control hitboxes')
+  }
   for(const selector of [`.agent-region-header__more`,`:scope > .workbench-region__close`]) {
     const target=selector.startsWith(':scope')?`${surface}.closest('.workbench-region').querySelector(${JSON.stringify(selector)})`:`${surface}.querySelector(${JSON.stringify(selector)})`
-    await pointer(target,'left',true);const hovered=await terminalFacts();stable(before,hovered)
-    assert.deepEqual(hovered.buttons.map(b=>b.box),before.buttons.map(b=>b.box),'Hover retains each control hitbox')
+    await pointer(target,'left',true);const hovered=await terminalFacts();chromeStable(hovered)
     for(const button of hovered.buttons) {assert.equal(button.background,'rgba(0, 0, 0, 0)','Hover preserves the transparent hitbox');assert.equal(button.paintHeight,'16px','Hover paint remains inside the quiet glyph band')}
+    await evaluate(`${target}.focus()`)
+    await wait(`document.activeElement===${target}`)
+    chromeStable(await terminalFacts())
   }
   await evaluate('terminalNotice.observed(true)');await wait(`Boolean(${surface}.querySelector('.terminal-service-window'))`);await paint()
-  const notified=await terminalFacts();stable(before,notified)
+  const notified=await terminalFacts();chromeStable(notified)
   assert.equal(await evaluate(`getComputedStyle(${surface}.querySelector('.terminal-service-window')).position`),'absolute','Notices stay outside vertical flow')
   await frame('terminal-'+width+'-notice',width)
   const trigger=`${surface}.querySelector('.terminal-service-window .service-disclosure__trigger')`
   await pointer(trigger);await wait(`Boolean(${surface}.querySelector('[popover]:popover-open'))`)
   assert.ok(await evaluate(`${surface}.querySelector('[popover]').innerText.length>80`),'Complete original recovery facts remain available')
-  await frame('terminal-'+width+'-details',width);await escape();stable(before,await terminalFacts())
+  await frame('terminal-'+width+'-details',width);await escape();chromeStable(await terminalFacts())
   await evaluate('terminalChrome.alternate()');await wait(`terminalNotice.terminal().visibleLines.some(s=>s.includes('Live full-screen application'))`)
-  assert.equal(await evaluate(`Boolean(${surface}.querySelector('.terminal-replay-gap--compact'))`),false,'Full-screen history has no permanent central banner')
-  await pointer(`${surface}.querySelector('.terminal-view__xterm')`,'right')
-  await wait(`Boolean(document.querySelector('.terminal-context-menu [role="note"]'))`)
-  const notes=await evaluate(`[...document.querySelectorAll('.terminal-context-menu [role="note"]')].map(e=>e.textContent)`)
-  assert.ok(notes.length>0); assert.ok(notes.some(n=>n.includes('The full-screen buffer has no terminal scrollback')),'The actual buffer boundary is available on demand')
-  await frame('terminal-'+width+'-buffer-menu',width);await escape()
+  const boundary='The full-screen buffer has no terminal scrollback'
+  assert.equal(await evaluate(`${surface}.innerText.includes(${JSON.stringify(boundary)})`),false,'Full-screen history has no permanent central banner')
+  const contextMenu=`document.querySelector('.agent-region-menu[data-menu-entry="context"][data-owner-region-id="result-input-owner"]')`
+  await pointer(`${surface}.querySelector('.xterm-screen')`,'right')
+  await wait(`Boolean(${contextMenu}?.querySelector('[data-terminal-menu-tools]'))`)
+  assert.equal(await evaluate(`Boolean(${contextMenu}.querySelector('[role="note"]'))`),false,'Buffer details stay out of the root menu')
+  const terminalInfo=`Array.from(${contextMenu}.querySelectorAll('[role="menuitem"]')).find(item=>item.textContent.trim()==='Terminal info')`
+  await wait(`Boolean(${terminalInfo})`)
+  await evaluate(`(${terminalInfo}).focus()`)
+  const submenuKey=async (key,windowsVirtualKeyCode)=>{
+    for(const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode})
+  }
+  await submenuKey('ArrowRight',39)
+  const info=`document.getElementById((${terminalInfo}).getAttribute('aria-controls'))`
+  await wait(`Boolean(${info}?.checkVisibility())`)
+  const notes=await evaluate(`Array.from(${info}.querySelectorAll('[role="note"]'),e=>e.textContent)`)
+  assert.ok(notes.some(note=>note.includes(boundary)),'The actual buffer boundary is available on demand')
+  await frame('terminal-'+width+'-buffer-menu',width)
+  await submenuKey('ArrowLeft',37);await wait(`!${info}`)
+  assert.equal(await evaluate(`document.activeElement===(${terminalInfo})`),true,'Closing Terminal info restores focus to its original disclosure')
+  await escape();chromeStable(await terminalFacts())
   const writes=await evaluate('terminalNotice.facts().writes.length')
   await evaluate(`${surface}.querySelector('.xterm-helper-textarea').focus()`)
   for(const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'q',code:'KeyQ',windowsVirtualKeyCode:81,...(type==='keyDown'?{text:'q'}:{})})
   await wait('terminalNotice.facts().writes.length>'+writes)
   assert.equal(await evaluate('terminalNotice.facts().writes.at(-1).data'),'q','Healthy Terminal still accepts actual trusted input')
   await pointer(`${surface}.querySelector('.agent-region-header__more')`)
-  await wait(`Boolean(document.querySelector('.agent-region-menu'))`)
-  assert.equal(await evaluate(`[...document.querySelectorAll('.agent-region-menu [role="menuitem"]')].filter(e=>e.textContent==='Conversation history').length`),1,'The original unique history entry remains reachable')
+  const moreMenu=`document.querySelector('.agent-region-menu[data-menu-entry="more"][data-owner-region-id="result-input-owner"]')`
+  await wait(`Boolean(${moreMenu})`)
+  chromeStable(await terminalFacts())
+  assert.equal(await evaluate(`Array.from(${moreMenu}.querySelectorAll('[role="menuitem"]')).filter(e=>e.textContent.trim()==='Conversation history').length`),1,'The original unique history entry remains reachable')
   await escape();report.scenarios.push({width,before,notified,notes,passed:true})
 }
 async function connectorFacts() {

@@ -13,6 +13,7 @@ const privateRoot=await mkdtemp(_hygiene_fixturePath("tmp/amx-chrome-craft-")), 
 const hash=value=>createHash('sha256').update(value).digest('hex')
 const files=['components/TerminalView.tsx','components/TerminalContextMenu.tsx','components/SessionPane.tsx','components/FullPageLoadingSurface.tsx','styles/terminal.css','styles/agent-region-header.css','styles/full-page-loading.css']
 if(connectorGeometry)files.push('components/ConnectorHeaderLinks.tsx')
+if(!recovery&&!connectorGeometry)files.push('components/TerminalMenuTools.tsx','styles/service-notice.css')
 const result={schema:'agentmux.terminal-chrome-craft.v1',passed:false,recovery,candidateOnly,connectorGeometry,connectorNeutral,geometryBaseline,userRunTouched:false,
   boundary:'Actual isolated production Renderer/CSS/xterm. Controlled preview API and loading caller facts. No installed App, user Run, TCC, Vendor CLI or durable restart claim.',
   aestheticReview:'Root self-review only; independent image review pending under user no-messaging instruction',mutations:[],callers:[]}
@@ -36,10 +37,10 @@ const mutations=connectorNeutral?[
 ]:[
   {label:'hover-band-expands',file:'styles/agent-region-header.css',expected:/Hover paint remains inside the quiet glyph band/,
     change:source=>replaceOne(source,'width: 100%; height: 16px;','width: 100%; height: 22px;')},
-  {label:'notice-enters-flow',file:'styles/terminal.css',expected:/original Terminal viewport|outside vertical flow/,
-    change:source=>replaceOne(source,'position: absolute; isolation: isolate; z-index: 42;','position: static; isolation: isolate; z-index: 42;')},
-  {label:'buffer-boundary-unplugged',file:'components/TerminalContextMenu.tsx',expected:/actual buffer boundary|Actual Renderer fact absent/,
-    change:source=>replaceOne(source,'return historyBoundary ? <div className="tab-context-menu__hint" role="note">{historyBoundary}</div> : null', 'return null')}
+  {label:'notice-enters-flow',file:'styles/service-notice.css',expected:/original Terminal viewport|outside vertical flow/,
+    change:source=>replaceOne(source,'position: absolute; z-index: 42; inset: var(--sp-1) auto auto var(--sp-2);','position: static; z-index: 42; inset: var(--sp-1) auto auto var(--sp-2);')},
+  {label:'buffer-boundary-unplugged',file:'components/TerminalMenuTools.tsx',expected:/actual buffer boundary/,
+    change:source=>replaceOne(source,'{props.historyBoundary ? <Menu.Label className="tab-context-menu__hint" role="note">{props.historyBoundary}</Menu.Label> : null}', '')}
 ]
 async function renderer(label,mutation=null){
   const directory=join(evidence,label), processRoot=join(privateRoot,label),outDir=join(processRoot,'out')
