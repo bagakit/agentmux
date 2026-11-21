@@ -26,7 +26,7 @@ import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../../../
 
 const closes: (() => unknown | Promise<unknown>)[] = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
-async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missingOldRun?: boolean; sdkEnv?: boolean; ended?: boolean; oneShot?: boolean } = {}) {
+async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missingOldRun?: boolean; sdkEnv?: boolean; ended?: boolean; oneShot?: boolean; goalLoop?: boolean } = {}) {
   const root = process.env.RESTORED_FUTURE_ROOT ?? await mkdtemp(join(tmpdir(), 'amux-future-resume-')), reopen = process.env.RESTORED_FUTURE_STAGE === 'restore'
   closes.push(async () => { if (!process.env.RESTORED_FUTURE_ROOT) { await rm(root, { recursive: true, force: true }); await expect(access(root)).rejects.toMatchObject({ code: 'ENOENT' }); if (process.env.RESTORED_FUTURE_CLEANUP) await appendFile(process.env.RESTORED_FUTURE_CLEANUP, JSON.stringify({ root, absent: true, pid: process.pid }) + '\n') } })
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', join(root, 'runtime')); vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state')); vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
@@ -55,14 +55,18 @@ async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missi
         threadId: target.nativeSessionId, operation: target.idleOnly ? 'queue-idle' as const : 'start-or-steer' as const }, assertCurrent: verifyNative, send, dispose: async () => {} }
     }
   const provider = { ...builtin,
+    ...(options.goalLoop ? { planPromptInput: (prompt: string) => ({ kind: 'single-phase' as const, data: prompt + '\r' }) } : {}),
     readPromptExecutionEvidence: vi.fn(providerId === 'codex' ? readCodexPromptExecutionEvidence : readGrokPromptExecutionEvidence), ...(providerId === 'codex' ? { prepareNativeInput: queueInput } : {}) }
   const core = new AgentMuxClient({ store, providers: [provider] }); closes.push(() => core.dispose())
   const inner = core as unknown as { connected: boolean; registry: { load(host: string): Promise<void> }; kernel: Record<string, any>; hookServer: Record<string, any>; ensureManagedHooks: unknown; ensureTerminalHandshakeOrDegrade: unknown }
   await inner.registry.load('local'); inner.connected = true
   let byte = 17
-  let oldMissing = false
-  const run = (id: string) => ({ runId: id, lifecycleOperationId: null, nativeService: null, program: 'codex', args: [], workspacePath: root, pid: id === 'old-run' ? null : 321,
-    state: id === 'old-run' ? { type: 'exited', exitCode: 1, signal: null } : { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: byte })
+  let oldMissing = false, oldRunning = options.goalLoop === true
+  const run = (id: string) => {
+    const running = id !== 'old-run' || oldRunning
+    return { runId: id, lifecycleOperationId: null, nativeService: null, program: 'codex', args: [], workspacePath: root, pid: running ? 321 : null,
+      state: running ? { type: 'running' } : { type: 'exited', exitCode: 1, signal: null }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: byte }
+  }
   let originalSpec: any
   const start = vi.fn(async (spec: any) => { originalSpec = spec; return { ...run('resumed-run'), program: spec.program, args: spec.args, lifecycleOperationId: spec.operationKey } })
   Object.assign(inner.kernel, { isConnected: () => true, identity: () => ({ daemonInstanceId: 'private-daemon', protocolVersion: 22, buildIdentity: 'controlled-runtime' }),
@@ -82,12 +86,35 @@ async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missi
   inner.ensureManagedHooks = async () => {}; inner.ensureTerminalHandshakeOrDegrade = async (session: AgentMuxAgentSession) => session
   const runtime = createGoalRuntime({ clients: () => [{ hostId: 'local', client: core }], checkIn: async () => ({ known: false, reason: 'No quiet check-in in this fixture' }) })
   let now = Date.now()
-  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(root, 'schedule.json')), (...args) => deliverContinuousProgress(runtime, ...args), () => now,
-    runtime.observeContinuousProgress, runtime)
+  let supervisor = old.agentSessionId, loseAck = false
+  const target = { hostId: 'local', agentSessionId: old.agentSessionId, providerId: old.providerId, workspacePath: root }
+  const clockStore = new ContinuousProgressLoopStore(join(root, 'schedule.json'))
+  const openManager = () => new ContinuousProgressLoopManager(clockStore, async (...args) => {
+    const result = await deliverContinuousProgress(runtime, ...args)
+    if (loseAck && result === 'sent') { loseAck = false; return 'unknown' }
+    return result
+  }, () => now, runtime.observeContinuousProgress, runtime, options.goalLoop ? {
+    read: async () => ({ id: 'original-goal', title: 'Original Goal', description: 'Carry the same plan forward', status: 'in_progress',
+      sessionIds: [old.agentSessionId, supervisor], assigneeSessionIds: [supervisor], supervisorSessionId: supervisor,
+      alignment: { revision: 1, confirmedAt: 1, summary: 'Original scope', criteria: [], openQuestions: [] } }),
+    inspectInitial: loop => runtime.inspectContinuousProgressInitial(loop)
+  } : undefined)
+  const manager = openManager()
   closes.push(() => manager.stop()); await manager.start()
-  const created = reopen ? { schedule: manager.list()[0]! } : await manager.call('schedule.create', { target: { hostId: 'local', agentSessionId: old.agentSessionId, providerId: old.providerId, workspacePath: root },
-    operationId: 'original-arrangement', ...(options.oneShot ? { afterMs: 60_000 } : { everyMs: 60_000 }), prompt: 'Original saved heartbeat' }, { principal: { kind: 'user', id: 'private-person' } })
-  const loop = created.schedule
+  let loop
+  if (options.goalLoop) {
+    const original = await manager.prepareGoal({ ...target, goalId: 'original-goal', alignmentRevision: 1, intervalMs: 60_000,
+      operationId: 'original-goal-input', prompt: 'Carry the same plan forward' })
+    const initial = original.initialDelivery!
+    await manager.submitGoalInitial(target, 'original-goal', original.loopId, initial.operationId, initial.prompt, initial.condition, async () => {
+      await runtime.submitPrompt({ kind: 'agent', ...target, run: old.run }, initial.prompt, initial.operationId, initial.condition)
+    })
+    loop = await manager.initialGoalInput(target, original.loopId, initial.operationId, 'confirm')
+    expect(loop.initialDelivery?.state).toBe('confirmed')
+    send.mockClear()
+    oldRunning = false
+  } else loop = reopen ? manager.list()[0]! : (await manager.call('schedule.create', { target,
+    operationId: 'original-arrangement', ...(options.oneShot ? { afterMs: 60_000 } : { everyMs: 60_000 }), prompt: 'Original saved heartbeat' }, { principal: { kind: 'user', id: 'private-person' } })).schedule
   oldMissing = options.missingOldRun === true
   const recovery = reopen ? { kind: 'resumed' as const } : await core.ensureAgentContinuity({ agentSessionId: old.agentSessionId, expectedRun: old.run, operationId: 'original-resume', trigger: 'manual',
     ...(options.sdkEnv ? { env: { ...originalEnv, ORIGINAL_RESUME_MARKER: 'retained-sdk-source' } } : {}), policy: { continuationEnabled: false, reminderMode: 'off' } })
@@ -104,8 +131,60 @@ async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missi
   expect(resumed.semanticStatus).toBeUndefined(); expect(resumed.currentActivity).toBeUndefined()
   const evidence = await provider.readPromptExecutionEvidence({ args: [], env: originalEnv, workspacePath: root, nativeHandle: resumed.nativeHandle!, nativePromptPredecessor: resumed.nativePromptPredecessor! })
   expect(evidence?.state).toBe('idle'); expect(evidence?.nativeTurnId).toBeUndefined()
-  return { root, core, store, runtime, manager, loop, resumed, old, send, start, provider, inner, transcriptPath, originalEnv, verifyNative, advance: () => { now = loop.nextCheckAt; return now }, changeByte: () => { byte++ } }
+  return { root, core, store, runtime, manager, loop, resumed, old, send, start, provider, inner, transcriptPath, originalEnv, verifyNative,
+    advance: () => { now = loop.nextCheckAt; return now }, changeByte: () => { byte++ },
+    loseNextAck: () => { loseAck = true }, replaceSupervisor: () => { supervisor = 'different-supervisor' },
+    reopenManager: async () => { await manager.stop(); const reopened = openManager(); closes.push(() => reopened.stop()); await reopened.start(); return reopened } }
 }
+
+it('the original Goal Loop uses the proved restored idle boundary before the new Run completes a turn', async () => {
+  const f = await restored('codex', { goalLoop: true })
+  const paused = await f.manager.goalAction('original-goal', f.loop.loopId, 'pause', f.loop.revision!, 'pause-original')
+  const resumed = f.manager.goalAction('original-goal', paused.loopId, 'resume', paused.revision!, 'resume-original')
+  await expect(resumed).resolves.toMatchObject({ status: 'active' })
+  expect((await resumed).pause).toBeUndefined()
+  await f.manager.check(f.advance(), f.loop.loopId)
+  const settled = f.manager.inspectLoop(f.loop.loopId)!
+  expect(settled, settled.lastDecision).toMatchObject({ status: 'active', lastOutcome: 'sent', initialDelivery: { condition: { expectedRun: f.old.run } } })
+  expect(f.send).toHaveBeenCalledTimes(1)
+  const key = { kind: 'prompt' as const, agentSessionId: f.old.agentSessionId, expectedRun: f.resumed.run, submissionId: settled.lastTickId! }
+  expect(await f.core.inspectAgentPromptSubmission(key)).toMatchObject({ admission: { inputKey: key, restoredFrom: f.old.run.runId, acknowledged: true } })
+  const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: f.core }] })
+  const probe = new ObjectCliProbe(request => service.call(request.method as never, request.params as never))
+  closes.push(() => service.dispose(), () => probe.stop()); await probe.start()
+  const receipt = await runSourceObjectCli(['--endpoint', 'unix:' + probe.socketPath, 'agent', 'input', 'inspect', '--input', '-'], probe.environment(), JSON.stringify({ key }))
+  expect(receipt.code, receipt.stderr).toBe(0)
+  expect(JSON.parse(receipt.stdout).result).toMatchObject({ record: { admission: { inputKey: key, restoredFrom: f.old.run.runId, acknowledged: true } } })
+  expect(f.core.agentSession(f.old.agentSessionId).semanticStatus).toBeUndefined()
+  await f.manager.check(settled.nextCheckAt, f.loop.loopId)
+  expect(f.send).toHaveBeenCalledTimes(1)
+})
+
+it('Core rejects an unproved restored-idle source before any native input can be claimed', async () => {
+  const f = await restored('codex', { goalLoop: true })
+  const expectedRun = f.resumed.run, operationId = 'foreign-resume-input'
+  await expect(f.core.submitAgentPrompt({ agentSessionId: f.old.agentSessionId, expectedRun, afterSubmissionId: null,
+    expectedInputByte: (await f.core.statusAgent(f.old.agentSessionId)).run.acceptedInputBytes!,
+    expectedRestoredFromRunId: 'foreign-run', operationId, prompt: 'Must not be delivered' }))
+    .rejects.toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied' } })
+  expect(await f.core.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: f.old.agentSessionId, expectedRun, submissionId: operationId })).toBeNull()
+  expect(f.send).not.toHaveBeenCalled()
+})
+
+it('the original Goal receipt reconciles after Host reopen even after Supervisor authority changes', async () => {
+  const f = await restored('codex', { goalLoop: true })
+  f.loseNextAck!()
+  await f.manager.check(f.advance(), f.loop.loopId)
+  const held = f.manager.inspectLoop(f.loop.loopId)!
+  expect(held, held.lastDecision).toMatchObject({ status: 'paused', lastOutcome: 'unknown', pendingCompletion: { condition: { expectedRun: f.resumed.run }, restoredFrom: f.old.run.runId } })
+  f.replaceSupervisor!()
+  const reopened = await f.reopenManager!()
+  await reopened.check(held.nextCheckAt, held.loopId)
+  const settled = reopened.inspectLoop(held.loopId)!
+  expect(settled).toMatchObject({ status: 'paused', lastOutcome: 'sent' })
+  expect(settled.pendingCompletion).toBeUndefined()
+  expect(f.send).toHaveBeenCalledTimes(1)
+})
 it('the original lifecycle restored initial idle admits the exact next Host due without a completed new turn', async () => {
   const f = await restored(); await f.manager.check(f.advance(), f.loop.loopId)
   expect(f.manager.inspectLoop(f.loop.loopId), JSON.stringify({ loop: f.manager.inspectLoop(f.loop.loopId), sends: f.send.mock.calls.length })).toMatchObject({ status: 'active', lastOutcome: 'sent' })

@@ -28,13 +28,14 @@ async function packageFixture(root, name, manifest = {}, value = '') {
 }
 async function graphFixture(root, cycle = false) {
   const core = join(root, 'packages/core'), modules = join(root, 'node_modules')
-  for (const name of ['capsule', 'demand', 'diagnostic-evidence', 'git', 'identity', 'relay']) {
+  const workspaces = ['automation', 'capsule', 'demand', 'diagnostic-evidence', 'git', 'identity', 'providers', 'relay']
+  for (const name of workspaces) {
     const workspace = join(root, 'packages', name)
     await packageFixture(workspace, '@agentmux/' + name, { files: ['index.cjs'] })
     await put(join(workspace, 'private-source.txt'), 'must not ship')
   }
   await packageFixture(core, '@agentmux/core', { type: 'commonjs', main: 'dist/index.cjs',
-    dependencies: { ordinary: '*', first: 'npm:plugin@1', second: 'npm:plugin@1', '@agentmux/capsule': 'workspace:*' },
+    dependencies: { ordinary: '*', first: 'npm:plugin@1', second: 'npm:plugin@1', '@agentmux/capsule': 'workspace:*', '@agentmux/automation': 'workspace:*' },
     optionalDependencies: { 'present-optional': '*', 'absent-optional': '*', 'foreign-installed-optional': '*' },
     peerDependencies: { 'root-peer': '*', 'absent-peer': '*' }, peerDependenciesMeta: { 'absent-peer': { optional: true } } })
   await put(join(core, 'dist/index.cjs'), `module.exports={ordinary:require('ordinary').value,optional:require('present-optional').value,rootPeer:require('root-peer').value,first:require('first'),second:require('second')}\n`)
@@ -47,7 +48,7 @@ async function graphFixture(root, cycle = false) {
   await packageFixture(join(modules, 'foreign-installed-optional'), 'foreign-installed-optional', {
     os: [process.platform === 'darwin' ? 'linux' : 'darwin'], cpu: ['x64'] })
   await mkdir(join(modules, '@agentmux'), { recursive: true })
-  for (const name of ['capsule', 'demand', 'diagnostic-evidence', 'git', 'identity', 'relay']) {
+  for (const name of workspaces) {
     await symlink(join(root, 'packages', name), join(modules, '@agentmux', name))
   }
   for (const [alias, value] of [['first', 1], ['second', 2]]) {
