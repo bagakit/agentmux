@@ -108,12 +108,11 @@ it('committed conversation reads deliver native history and live changes while o
   const rpc = new core.AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: f.client }] })
   cleanup.push(() => rpc.dispose())
 
-  let releaseProjection!: () => void, enterProjection!: () => void
+  let releaseProjection!: () => void
   const held = new Promise<void>(resolve => { releaseProjection = resolve })
-  const entered = new Promise<void>(resolve => { enterProjection = resolve })
   const projection = f.store.readInputConversationProjection.bind(f.store)
   const projectionRead = vi.spyOn(f.store, 'readInputConversationProjection').mockImplementation(async (...args) => {
-    enterProjection(); await held; return projection(...args)
+    await held; return projection(...args)
   })
   const outstanding: Promise<unknown>[] = []
   const start = <T>(result: Promise<T>) => {
@@ -138,7 +137,18 @@ it('committed conversation reads deliver native history and live changes while o
     cleanup.push(() => watch.dispose())
     await watch.start?.()
     expect(watch.initial.scope).toEqual(seed.scope)
-    await settleBeforeRelease(start(entered), 'The exact observation starts real input recovery without a synchronized caller')
+    await vi.waitFor(() => expect(projectionRead, 'The exact observation starts real input recovery without a synchronized caller').toHaveBeenCalledOnce(),
+      { timeout: 8000 })
+
+    const current = await settleBeforeRelease(start(rpc.subscribe('agent.conversation.watch', committed, vi.fn())),
+      'The public current observation proves the native source while original input projection is held')
+    cleanup.push(() => current.dispose())
+    await current.start?.()
+    expect(current.initial.scope).toEqual(seed.scope)
+    expect(current.initial.coverage.find(value => value.source.kind === 'native')).toMatchObject({
+      source: { kind: 'native', providerId: 'claude', nativeSessionId: 'native-main' }, current: 'complete-through-cut',
+      readExtent: { through: expect.any(String) } })
+    await current.dispose()
 
     const synchronized = start(rpc.call('agent.conversation.inspect', ref))
     const frozen = start(rpc.call('agent.conversation.checkpoint', ref))
