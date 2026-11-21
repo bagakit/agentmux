@@ -79,17 +79,19 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
 }) {
   const [rows, setRows] = useState<Record<string, Row>>({}), latest = useRef(rows); latest.current = rows
   const request = useRef<(hostId?: string) => void>(() => {})
-  const [expandedId, setExpandedId] = useState<string>()
+  const [expandedKey, setExpandedKey] = useState<string>()
   const [query, setQuery] = useState(''), [filter, setFilter] = useState<DeviceStatusFilter>('all')
   const [openingResults, setOpeningResults] = useState<Record<string, OpeningObservation | undefined>>({})
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
   const section = useRef<HTMLElement>(null)
   const [reading, setReading] = useState(false)
   const machines = useMemo(() => clusterMachines(hosts, relayEdges, devices), [hosts, relayEdges, devices])
-  const requestedMachineId = reveal?.field ? machines.find(machine => machine.devices.some(device => savedDeviceSettingsField(device.id) === reveal.field))?.id : undefined
+  const requestedDeviceId = reveal?.field ? devices.find(device => savedDeviceSettingsField(device.id) === reveal.field)?.id : undefined
+  const requestedMachineId = requestedDeviceId ? machines.find(machine => machine.devices.some(device => device.id === requestedDeviceId))?.id : undefined
+  const expandedMachineId = expandedKey ? machines.find(machine => machine.id === expandedKey || machine.devices.some(device => device.id === expandedKey))?.id : undefined
   useLayoutEffect(() => {
-    if (active && requestedMachineId) setExpandedId(requestedMachineId)
-  }, [active, requestedMachineId, reveal])
+    if (active && requestedDeviceId) setExpandedKey(requestedDeviceId)
+  }, [active, requestedDeviceId, reveal])
   const fingerprint = JSON.stringify(machines.map(machine => [machine.id, clusterMachineKey(machine)]))
   useEffect(() => { const changed = () => setVisible(document.visibilityState !== 'hidden'); document.addEventListener('visibilitychange', changed); return () => document.removeEventListener('visibilitychange', changed) }, [])
   const currentMachines = useRef(machines)
@@ -200,7 +202,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   const needle = query.trim().toLocaleLowerCase()
   const shown = originals.filter(item => {
     const { machine, row } = item
-    if (machine.id === requestedMachineId && expandedId === machine.id) return true
+    if (machine.id === requestedMachineId && expandedMachineId === machine.id) return true
     const fields = [machine.label, row?.read?.reply.node.runtimeId ?? '']
     for (const host of machine.hosts) {
       fields.push(host.id, hostConnectionSummary(host))
@@ -240,7 +242,8 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
       {shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row}
         settingsField={machine.id === requestedMachineId ? reveal?.field : undefined}
         pairingVerified={machine.devices.some(device => pairedChecks?.has(device.id))}
-        expanded={expandedId === machine.id} onToggle={() => setExpandedId(current => current === machine.id ? undefined : machine.id)}
+        expanded={expandedMachineId === machine.id} onToggle={() => setExpandedKey(
+          expandedMachineId === machine.id ? undefined : machine.runtimeId ? machine.id : machine.devices[0]?.id ?? machine.id)}
         openingResult={openingResults[machine.id]} updateOpening={update => setOpeningResults(current => ({ ...current, [machine.id]: update(current[machine.id]) }))}
         onRefresh={() => request.current(machine.id)} onConnections={onConnections} />)}</div>
       {!shown.length ? <p className="cluster-machines-empty">{machines.length ? `No saved devices match this filter. ${machines.length} saved connections remain available.` : 'No saved connections yet.'}{needle ? <> <Button type="button" onClick={() => setQuery('')}>Clear filter</Button></> : null}</p> : null}
