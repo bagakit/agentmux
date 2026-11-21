@@ -7,9 +7,9 @@ import { parseMoteGroupMemberPin, type MoteGroupMemberPin } from './group-member
 import { parseMoteGroupParams, type MoteGroupParamsMap, type MoteGroupResultMap } from './group.js'
 
 export const MOTE_GROUP_THREAD_CALL = 'space.mote.group.thread.call'
-export type MoteGroupThreadMethod = 'space.mote.group.inspect' | 'space.mote.group.reply'
+export type MoteGroupThreadMethod = 'space.mote.group.inspect' | 'space.mote.group.reply' | 'space.mote.group.members.leave'
 export const isMoteGroupThreadMethod = (method: unknown): method is MoteGroupThreadMethod =>
-  method === 'space.mote.group.inspect' || method === 'space.mote.group.reply'
+  method === 'space.mote.group.inspect' || method === 'space.mote.group.reply' || method === 'space.mote.group.members.leave'
 
 type PromptKey = Extract<AgentPromptInputKey, { kind: 'prompt' }>
 export type MoteGroupThreadBinding = {
@@ -43,6 +43,7 @@ export function parseMoteGroupThreadRequest(method: unknown, params: unknown): M
     return { method, params: input }
   }
   if (method === 'space.mote.group.reply') return { method, params: parseMoteGroupParams(method, params) }
+  if (method === 'space.mote.group.members.leave') return { method, params: parseMoteGroupParams(method, params) }
   throw new AgentMuxError('This proof names an unsupported Group Thread operation.', 'CONTROL_PERMISSION_DENIED')
 }
 
