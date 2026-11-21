@@ -50,7 +50,10 @@ async function fixture() {
   await store.compareAndSwap(null, { kind: 'agent', agentSessionId: 'original-managed', providerId: 'codex', executorId: 'native-custom', hostId: 'local',
     workspacePath, run: { runId: 'original-run' }, nativeHandle: source.nativeHandle, retiredRuns: [],
     hookBindingId: 'fixture-hook', hookToken: 'fixture-token', capabilityHash: hashAgentCapability(issueAgentCapability()), createdAt: reshapeFixtureEpoch(0, 0, 1), updatedAt: reshapeFixtureEpoch(0, 0, 2) })
-  const server = new AgentMuxControlServer({ coreClients: () => [{ hostId: 'local', client }] }, join(root, 'control.sock'))
+  const server = new AgentMuxControlServer({ coreClients: (hostId) => {
+    if (hostId === undefined) throw new Error('Unrelated Host inventory must not gate exact native discovery.')
+    return hostId === 'local' ? [{ hostId: 'local', client }] : []
+  } }, join(root, 'control.sock'))
   await server.start(); cleanups.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   cleanups.push(() => rpc.dispose())
@@ -87,6 +90,10 @@ describe('original native conversations through public RPC and the compiled CLI'
     const cliResult = JSON.parse(output.stdout).result
     expect(rpcResult.executorId).toBe('native-custom')
     expect(cliResult.executorId).toBe('same-source-other-executor')
+    for (const [result, executorId] of [[rpcResult, 'native-custom'], [cliResult, 'same-source-other-executor']] as const) {
+      const { descriptor } = await f.executorOwner.readConfiguration(executorId)
+      expect(result.executorSource).toEqual({ runtimeId: 'original-native-owner', configRevision: descriptor.configRevision })
+    }
     for (const result of [rpcResult, cliResult]) expect(result.sessions).toEqual([expect.objectContaining({ source: f.source,
       managed: { agentSessionId: 'original-managed', executorId: 'native-custom', run: { runId: 'original-run' }, state: 'active' } })])
     expect(output.stdout).not.toContain('PRIVATE_SECRET'); expect(output.stdout).not.toContain('catalog-must-not-leak')
@@ -109,6 +116,28 @@ describe('original native conversations through public RPC and the compiled CLI'
     expect(output.stdout).not.toContain('PRIVATE_SECRET'); expect(output.stdout).not.toContain('catalog-must-not-leak')
     expect(f.connect).not.toHaveBeenCalled()
     expect((await loadAgentSessions(f.store))[0]!.run).toEqual({ runId: 'original-run' })
+  })
+
+  it('attests the configuration consumed by an in-flight scan after the registered profile changes', async () => {
+    const f = await fixture(), params = { hostId: 'local', executorId: 'native-custom' }
+    const { config, descriptor } = await f.executorOwner.readConfiguration(params.executorId)
+    const provider = f.client.providers.get('codex'), original = provider.listNativeSessions!.bind(provider)
+    let entered!: () => void, finish!: () => void
+    const started = new Promise<void>(resolve => { entered = resolve })
+    const hold = new Promise<void>(resolve => { finish = resolve })
+    vi.spyOn(provider, 'listNativeSessions').mockImplementationOnce(async context => { entered(); await hold; return await original(context) })
+    const before = f.rpc.call('agent.native.ls', params)
+    try {
+      await started
+      const next = await f.executorOwner.configure({ executorId: params.executorId, expectedRevision: descriptor.configRevision,
+        config: { ...config, env: { CODEX_HOME: join(f.root, 'replacement-profile') } } })
+      const after = await f.rpc.call('agent.native.ls', params)
+      expect(after.executorSource).toEqual({ runtimeId: 'original-native-owner', configRevision: next.executor.configRevision })
+      expect(after.sessions).toEqual([])
+    } finally { finish() }
+    const originalDirectory = await before
+    expect(originalDirectory.executorSource).toEqual({ runtimeId: 'original-native-owner', configRevision: descriptor.configRevision })
+    expect(originalDirectory.sessions.map(entry => entry.source)).toEqual([f.source])
   })
 
   it('consumes meaningful wrong-Host and wrong-Executor failures through the actual CLI without changing retained work', async () => {
@@ -154,6 +183,8 @@ describe('original native conversations through public RPC and the compiled CLI'
     const candidate = valid.sessions[0]!
     const corruptions = [
       { ...valid, hostId: 'different' }, { ...valid, executorId: 'different' }, { ...valid, capabilities: {} },
+      { ...valid, executorSource: { runtimeId: 'original-native-owner', configRevision: 'fake' } },
+      { ...valid, executorSource: { ...valid.executorSource, secret: 'unexpected private field' } },
       { ...valid, sessions: [{ ...candidate, source: { ...candidate.source, nativeHandle: { ...candidate.source.nativeHandle, providerId: 'claude' } } }] },
       { ...valid, sessions: [{ ...candidate, source: { ...candidate.source, revision: 'missing' } }] },
       { ...valid, sessions: [{ ...candidate, managed: { ...candidate.managed, run: {} } }] },
