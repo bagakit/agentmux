@@ -8,6 +8,7 @@ import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { connectionOfferUrl } from '@agentmux/relay/offer'
 import { api } from '../src/renderer/src/lib/api.js'
 import { ClusterMachinesPane } from '../src/renderer/src/components/settings/ClusterMachinesPane.js'
+import { HostRuntimePanel } from '../src/renderer/src/components/settings/HostRuntimePanel.js'
 import { DevicesSettingsPane } from '../src/renderer/src/components/settings/DevicesSettingsPane.js'
 import { nodeTrendPoints } from '../src/renderer/src/components/settings/node-resource-view.js'
 import type { AppConfig } from '../src/shared/contracts.js'
@@ -350,5 +351,16 @@ it('rejects a foreign resource revision after real Main sampling and keeps the o
   expect(measurements(f, 'local', 'settings.node.resources')).toHaveLength(privateCount)
   f.transformRendererReplies(undefined); await refresh('published-device')
   expect(state('published-device')).toBe('Sampled')
+  const host = f.hosts.find(value => value.id === 'published-device')!
+  await act(async () => root.render(createElement(HostRuntimePanel, { host, committed: host, active: true })))
+  await vi.waitFor(() => expect(container.textContent).toContain('Showing the node’s published measurements.'))
+  f.transformRendererReplies((method, value) => {
+    const envelope = value as { ok: boolean; value?: NodeResources }
+    if (method !== 'node.resources' || !envelope.ok || envelope.value?.status !== 'available') return value
+    return { ...envelope, value: { ...envelope.value, sample: { ...envelope.value.sample, policyRevision: 'wrong-policy' } } }
+  })
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Refresh Runtime observation"]')!.click())
+  await vi.waitFor(() => expect(container.textContent).toContain('Measurements belong to another original Runtime or resource revision'))
+  expect(container.textContent).toContain('Showing the node’s published measurements.')
   facts.push({ originalOwner: f.originals[1]!.owner, actualLoadedOwners: await f.loadedOriginalOwners(), originalRetainedSample: original, injectedAfterActualMainSample: injected, mismatchedField: 'sample.policyRevision', unrelatedPrivateReadCountRetained: privateCount, explicitRefreshRecovered: true })
 }, 90000)
