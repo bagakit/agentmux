@@ -154,6 +154,7 @@ app.whenReady().then(async()=>{try{
    await frame('mesh-device-detail-narrow')
    await evaluate("document.querySelector('.settings-content__scroll:not([hidden])').scrollTop = 0")
    await evaluate("Array.from(document.querySelectorAll('.cluster-machines-hero button')).find(button => button.textContent === 'Share this device').click()")
+   await wait("document.querySelector('[data-quick-view=mesh-share] [data-settings-field=mesh-share]')?.checkVisibility()")
    await frame('mesh-device-share-narrow')
    window.webContents.debugger.detach()
    receipt.passed = true
