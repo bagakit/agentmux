@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { defineRun } from '../../../packages/core/node_modules/@ctxmux/sdk/dist/index.js'
 import { AgentMuxClient } from '../../../packages/core/src/client.js'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
+import { parseScheduleRecord } from '../../../packages/core/src/public-rpc-schedules.js'
 import { ObjectCliProbe } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { AgentMuxFileAgentSessionStore } from '../../../packages/core/src/agent-session-store.js'
@@ -155,6 +156,11 @@ it('the original Goal Loop uses the proved restored idle boundary before the new
   const receipt = await runSourceObjectCli(['--endpoint', 'unix:' + probe.socketPath, 'agent', 'input', 'inspect', '--input', '-'], probe.environment(), JSON.stringify({ key }))
   expect(receipt.code, receipt.stderr).toBe(0)
   expect(JSON.parse(receipt.stdout).result).toMatchObject({ record: { admission: { inputKey: key, restoredFrom: f.old.run.runId, acknowledged: true } } })
+  const original = (await f.core.inspectAgentPromptSubmission(key))!.admission!.intent!.message!
+  const retry = { agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId,
+    afterSubmissionId: null, prompt: original.userContent!, agentMuxNote: original.systemContext!, sourceChannel: 'message-tool' as const }
+  for (const changed of [retry, { ...retry, expectedInputByte: 17, expectedRestoredFromRunId: 'foreign-run' }])
+    await expect(f.core.submitAgentPrompt(changed)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
   expect(f.core.agentSession(f.old.agentSessionId).semanticStatus).toBeUndefined()
   await f.manager.check(settled.nextCheckAt, f.loop.loopId)
   expect(f.send).toHaveBeenCalledTimes(1)
@@ -171,18 +177,23 @@ it('Core rejects an unproved restored-idle source before any native input can be
   expect(f.send).not.toHaveBeenCalled()
 })
 
-it('the original Goal receipt reconciles after Host reopen even after Supervisor authority changes', async () => {
+it.each(['same Supervisor', 'manual pause', 'different Supervisor'] as const)('the original Goal receipt reconciles after Host reopen with %s', async state => {
   const f = await restored('codex', { goalLoop: true })
   f.loseNextAck!()
   await f.manager.check(f.advance(), f.loop.loopId)
   const held = f.manager.inspectLoop(f.loop.loopId)!
   expect(held, held.lastDecision).toMatchObject({ status: 'paused', lastOutcome: 'unknown', pendingCompletion: { condition: { expectedRun: f.resumed.run }, restoredFrom: f.old.run.runId } })
-  f.replaceSupervisor!()
+  if (state === 'different Supervisor') f.replaceSupervisor!()
+  if (state === 'manual pause') await f.manager.goalAction('original-goal', held.loopId, 'pause', held.revision!, 'pause-before-reopen')
   const reopened = await f.reopenManager!()
   await reopened.check(held.nextCheckAt, held.loopId)
   const settled = reopened.inspectLoop(held.loopId)!
-  expect(settled).toMatchObject({ status: 'paused', lastOutcome: 'sent' })
+  expect(settled.lastOutcome).toBe('sent')
   expect(settled.pendingCompletion).toBeUndefined()
+  if (state === 'same Supervisor') {
+    expect(settled.status).toBe('active')
+    expect(settled.pause).toBeUndefined()
+  } else expect(settled).toMatchObject({ status: 'paused', pause: { reason: state === 'manual pause' ? 'manual' : 'source-changed' } })
   expect(f.send).toHaveBeenCalledTimes(1)
 })
 it('the original lifecycle restored initial idle admits the exact next Host due without a completed new turn', async () => {
@@ -354,11 +365,24 @@ it('a paused original arrangement does not read native activity or send due inpu
   await f.manager.check(f.advance(), f.loop.loopId)
   expect(activity).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled(); expect(f.manager.inspectLoop(f.loop.loopId)?.status).toBe('paused')
 })
-it('ordinary completion-driven progress does not gain initial-idle eligibility', async () => {
-  const f = await restored(), activity = vi.spyOn(f.core, 'readAgentInputActivity')
-  const { decideContinuousProgress } = await import('../../../packages/core/src/continuous-progress.js')
-  const observation = await f.runtime.observeContinuousProgress({ hostId: 'local', agentSessionId: f.old.agentSessionId, providerId: f.old.providerId, workspacePath: f.root }, 'ordinary-tick', Date.now())
-  expect(decideContinuousProgress(observation)).toEqual({ kind: 'skip', reason: 'unknown-status' }); expect(activity).not.toHaveBeenCalled()
+it('ordinary progress reuses the same restored idle admission and reconciles its original automatic input', async () => {
+  const f = await restored()
+  const loop = await f.manager.create({ hostId: 'local', agentSessionId: f.old.agentSessionId, providerId: f.old.providerId,
+    workspacePath: f.root, intervalMs: 300_000, prompt: 'Continue ordinary work', operationId: 'ordinary-loop' })
+  f.loseNextAck!()
+  await f.manager.check(loop.nextCheckAt, loop.loopId)
+  const held = f.manager.inspectLoop(loop.loopId)!
+  expect(held, held.lastDecision).toMatchObject({ status: 'paused', lastOutcome: 'unknown', pendingCompletion: { restoredFrom: f.old.run.runId } })
+  expect(parseScheduleRecord(held).pendingCompletion).toEqual(held.pendingCompletion)
+  const reopened = await f.reopenManager!()
+  await reopened.check(held.nextCheckAt, loop.loopId)
+  const settled = reopened.inspectLoop(loop.loopId)!
+  expect(settled).toMatchObject({ status: 'active', lastOutcome: 'sent' })
+  expect(settled.pendingCompletion).toBeUndefined()
+  expect(settled.pause).toBeUndefined()
+  await reopened.check(settled.nextCheckAt, loop.loopId)
+  expect(f.send).toHaveBeenCalledTimes(1)
+  expect(f.core.agentSession(f.old.agentSessionId).semanticStatus).toBeUndefined()
 })
 it('an existing completed future boundary keeps its original strict current-activity requirement', async () => {
   const f = await restored('grok'), before = (await f.store.readMetadata(f.old.agentSessionId))!, now = Date.now()

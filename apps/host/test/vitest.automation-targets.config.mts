@@ -6,8 +6,10 @@ const mutations: Record<string, { file: string; anchor: string; replacement: str
     anchor: "return ['mote-schedule-thread', loop.hostId, loop.loopId]", replacement: "return ['mote-schedule-thread', loop.hostId]" },
   'fixed-supervisor-run': { file: 'apps/host/src/goal-loop-execution.ts',
     anchor: 'session.run.runId !== initialRunId &&\n      !sessionSemanticResumeSourceRuns(session).includes(initialRunId)', replacement: 'session.run.runId !== initialRunId' },
+  'replace-restored-anchor': { file: 'packages/core/src/prompt-submission.ts',
+    anchor: 'originalAdmission.restoredFrom !== control?.restoredFrom || intent.prompt !== prompt', replacement: 'intent.prompt !== prompt' },
   'skip-original-receipt': { file: 'apps/host/src/continuous-progress-loop-manager.ts',
-    anchor: 'if (hasHeldGoalInput(selected)) await this.reconcileGoalInput(selected, checkAt, controller.signal)', replacement: 'if (hasHeldGoalInput(selected)) return' }
+    anchor: 'if (hasHeldLoopInput(selected)) await this.reconcileLoopInput(selected, checkAt, controller.signal)', replacement: 'if (hasHeldLoopInput(selected)) return' }
 }
 const selected = process.env.AUTOMATION_TARGET_MUTATION
 const mutation = selected ? mutations[selected] : undefined
