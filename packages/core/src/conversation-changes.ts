@@ -21,10 +21,15 @@ export const CONVERSATION_MAX_READ_BYTES = 4 * 1024 * 1024
 export const CONVERSATION_MAX_UNIT_BYTES = 32 * 1024 * 1024
 export const CONVERSATION_MAX_WINDOW_RECORDS = 1200
 export const CONVERSATION_VIEW_UPDATE_PREFIX = 'conversation-view-updates-v1:'
+export const CONVERSATION_VIEW_RANGE_PREFIX = 'conversation-view-updates-v2:'
 const RELATIVE_VIEW_PREFIX = 'relative:'
-/** The selected read route advertises relative updates on its accepted view token. */
+/** Only the published transport marker is inspected. The signed body stays opaque. */
+export function conversationViewUpdatePrefix(token: string | null | undefined) {
+  if (token?.startsWith(CONVERSATION_VIEW_RANGE_PREFIX)) return CONVERSATION_VIEW_RANGE_PREFIX
+  if (token?.startsWith(CONVERSATION_VIEW_UPDATE_PREFIX)) return CONVERSATION_VIEW_UPDATE_PREFIX
+}
 export function conversationViewSupportsUpdates(view: string | null | undefined): boolean {
-  return view?.startsWith(CONVERSATION_VIEW_UPDATE_PREFIX) === true
+  return conversationViewUpdatePrefix(view) !== undefined
 }
 /** Request a relative representation on this read only. Keep the accepted token for watch and release. */
 export function requestRelativeConversationView(view: string): string {
@@ -44,20 +49,23 @@ export type ConversationTimelineReadInput = ConversationRef & { limit?: number; 
   /** Older expansion must retain every accepted contribution or leave the original view unchanged. */
   preserveCurrent?: boolean; processDetails?: 'deferred' }
 export type ConversationUnit = { event: ConversationEvent; records: readonly ConversationReadRecord[] }
-export type ConversationUnitEntry = JsonReadEntry<ConversationUnit>
+export type ConversationBaseRange = { kind: 'base'; from: number; count: number }
+export type ConversationUnitEntry = JsonReadEntry<ConversationUnit> | ConversationBaseRange
+export type ConversationRelativeUpdate = { kind: 'relative'; base: { id: string; revision: number } }
 export type ConversationWindowBoundary = { record: ConversationItemRef; revision: string }
-/** A complete replacement of one backend-owned accepted window, never an append delta. */
+/** One backend-owned window transaction. Relative entries reconstruct its complete replacement. */
 export type ConversationReadWindow = { id: string; revision: number; itemCount: number; complete: boolean;
   view: string | null; replay: string; checkpoint: ConversationCheckpoint; anchor?: ConversationVersionedAnchor;
   outside: { older: ConversationWindowBoundary | null; newer: ConversationWindowBoundary | null };
   navigation: { older: string | null; newer: string | null } }
 export type AgentConversationReadPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; coverage: readonly ConversationSourceCoverage[];
-  order: ConversationTimeline['order'] & { direction: 'newest-first' }; items: readonly ConversationUnitEntry[]; nextCursor: string | null; budgetBytes: number; window: ConversationReadWindow; processDetails?: 'deferred' }
+  order: ConversationTimeline['order'] & { direction: 'newest-first' }; items: readonly ConversationUnitEntry[]; nextCursor: string | null; budgetBytes: number; window: ConversationReadWindow;
+  processDetails?: 'deferred'; update?: 'unchanged' | ConversationRelativeUpdate }
 export type ConversationCheckpointPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; checkpoint: ConversationCheckpoint; coverage: readonly ConversationSourceCoverage[] }
 /** Native position only; captured sources retain their current independent cut. Reading grants no sharing authority. */
 export type ConversationCheckpointInput = ConversationRef & { nativePosition?: 'beginning'; nativeSnapshot?: 'scope' | 'range'; nativeSource?: { providerId: string; nativeSessionId: string } }
 export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' }
-export type ConversationChangesPage = AgentConversationReadPage & { update?: 'unchanged'; checkpoint: ConversationCheckpoint; more: boolean; nativeRecoveryRange?: { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint } }
+export type ConversationChangesPage = AgentConversationReadPage & { checkpoint: ConversationCheckpoint; more: boolean; nativeRecoveryRange?: { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint } }
 export type ConversationWatchInput = ConversationRef & { view?: string }
 export type ConversationViewReleaseInput = ConversationRef & { view: string }
 export type ConversationViewReleaseResult = ConversationRef & { sourceHostId: string; viewId: string; released: boolean }
@@ -66,13 +74,15 @@ export type ConversationObservation = ConversationRef & { sourceHostId: string; 
 export type ConversationObservationHandle = ConversationWatchOpening & { closed: AbortSignal; dispose(): void }
 /** Cancellation owns this read lease, never the original Agent or its source namespace. */
 export type ConversationReadOptions = { signal?: AbortSignal }
-export type ConversationWindowSnapshot = Omit<AgentConversationReadPage, 'items'> & { units: readonly ConversationUnit[] }
+export type ConversationWindowSnapshot = Omit<AgentConversationReadPage, 'items' | 'update'> & { units: readonly ConversationUnit[] }
 export type ConversationWindowAssembly = { scopeKey: string; windowId: string; revision: number; itemCount: number;
   units: readonly ConversationUnit[]; bytes: number; eventIds: ReadonlySet<string>; recordIds: ReadonlySet<string>; fragment?: JsonReadAssembly }
 
 // Exact immutable responses own their validation without retaining pages or
 // adding wire-visible properties. Copies and completed fragments remain strict.
 const parsedPages = new WeakSet<object>()
+const acceptedSnapshots = new WeakSet<ConversationWindowSnapshot>()
+const unitSizes = new WeakMap<ConversationUnit, number>()
 function ownsParsedPage(page: unknown): page is AgentConversationReadPage {
   return page !== null && typeof page === 'object' && parsedPages.has(page)
 }
@@ -113,21 +123,47 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
     return { kind: 'complete', snapshot: base }
   }
   const validated = ownsParsedPage(page)
-  const scopeKey = JSON.stringify([page.hostId, page.sourceHostId, page.agentSessionId, page.scope, page.window.anchor, page.processDetails])
+  const relative = typeof page.update === 'object' ? page.update : undefined
+  if (relative && (!base || !acceptedSnapshots.has(base) || page.window.id !== base.window.id || relative.base.id !== base.window.id ||
+      relative.base.revision !== base.window.revision || page.window.revision <= base.window.revision ||
+      page.hostId !== base.hostId || page.sourceHostId !== base.sourceHostId || page.agentSessionId !== base.agentSessionId ||
+      page.processDetails !== base.processDetails || page.window.anchor || base.window.anchor || !same(page.scope, base.scope)))
+    return bad('Relative conversation data requires its exact accepted window. Read the complete original window to recover.', 'AGENT_CONVERSATION_BASE_MISMATCH')
+  const scopeKey = JSON.stringify([page.hostId, page.sourceHostId, page.agentSessionId, page.scope, page.window.anchor, page.processDetails, relative])
   if (pending && (pending.scopeKey !== scopeKey || pending.windowId !== page.window.id || pending.revision !== page.window.revision || pending.itemCount !== page.window.itemCount)) return bad('A window fragment belongs to another original scope or revision.')
   const units = [...(pending?.units ?? [])]
   const eventIds = new Set(pending?.eventIds), recordIds = new Set(pending?.recordIds)
   let fragment = pending?.fragment, length = pending?.bytes ?? 0
+  const append = (unit: ConversationUnit, size: number) => {
+    if (eventIds.has(unit.event.id) || unit.records.some(record => recordIds.has(record.id))) return bad('The replacement window repeats an event or original contribution.')
+    eventIds.add(unit.event.id)
+    for (const record of unit.records) recordIds.add(record.id)
+    units.push(unit)
+    length += size
+    if (recordIds.size > CONVERSATION_MAX_WINDOW_RECORDS || length > CONVERSATION_MAX_UNIT_BYTES || units.length > page.window.itemCount)
+      return bad('The replacement window exceeds its original bounded inventory.')
+  }
   for (const entry of page.items) {
+    if (entry.kind === 'base') {
+      const { from, count } = entry
+      if (!relative || !base || fragment || !Number.isSafeInteger(from) || !Number.isSafeInteger(count) ||
+          from < 0 || count < 1 || from + count > base.units.length) return bad('The base range exceeds its accepted window.')
+      for (let index = from; index < from + count; index++) {
+        const unit = base.units[index]!
+        append(unit, unitSizes.get(unit)!)
+      }
+      continue
+    }
     const consumed = consumeJsonReadEntry({ entry, scopeKey: JSON.stringify([scopeKey, page.window.id, page.window.revision]), ...(fragment ? { pending: fragment } : {}), maxTotalBytes: CONVERSATION_MAX_UNIT_BYTES })
     if (consumed.kind === 'pending') { fragment = consumed.pending; continue }
     const unit = validated && entry.kind === 'item' ? entry.item
-      : parseConversationUnit(consumed.value, { hostId: page.sourceHostId, agentSessionId: page.agentSessionId }, page.scope)
+      : immutablePageValue(parseConversationUnit(consumed.value, { hostId: page.sourceHostId, agentSessionId: page.agentSessionId }, page.scope))
     if (page.processDetails !== 'deferred' && unit.records.some(record => !isCompleteConversationRecord(record))) return bad('Deferred process body was not requested.')
-    if (entry.kind === 'fragment' && entry.itemId !== unit.event.id || eventIds.has(unit.event.id) || unit.records.some(record => recordIds.has(record.id))) return bad('The replacement window repeats an event or original contribution.')
-    eventIds.add(unit.event.id); for (const record of unit.records) recordIds.add(record.id)
-    fragment = undefined; units.push(unit); length += bytes(unit)
-    if (recordIds.size > CONVERSATION_MAX_WINDOW_RECORDS || length > CONVERSATION_MAX_UNIT_BYTES || units.length > page.window.itemCount) return bad('The replacement window exceeds its original bounded inventory.')
+    if (entry.kind === 'fragment' && entry.itemId !== unit.event.id) return bad('The original event fragment changed identity.')
+    const size = bytes(unit)
+    unitSizes.set(unit, size)
+    append(unit, size)
+    fragment = undefined
   }
   if (!page.window.complete) {
     if (!page.nextCursor) return bad('An incomplete window has no exact continuation.')
@@ -141,8 +177,10 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
     const target = adoption.targets.get(record.id), actual = unit.event.relations.find(relation => relation.kind === 'same-event' && conversationRecordId(relation.from) === record.id)
     if (target ? !actual || actual.kind !== 'same-event' || !same(target, actual.to) : actual !== undefined) return bad('Native adoption contradicts the complete accepted window or its retained counterevidence.')
   }
-  const { items: _items, ...envelope } = page
-  return { kind: 'complete', snapshot: { ...envelope, units } }
+  const { items: _items, update: _update, ...envelope } = page
+  const snapshot = Object.freeze({ ...(validated ? envelope : immutablePageValue(envelope)), units: Object.freeze(units) })
+  acceptedSnapshots.add(snapshot)
+  return { kind: 'complete', snapshot }
 }
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
@@ -252,6 +290,10 @@ function optionValues(value: Record<string, unknown>) {
 export function parseConversationTimelineReadInput(value: unknown): ConversationTimelineReadInput {
   const p = rpcRecord(value, ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'processDetails'])
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId })
+  const relative = typeof p.cursor === 'string' ? originalRelativeConversationView(p.cursor) : undefined
+  if (relative !== undefined && (conversationViewUpdatePrefix(relative) !== CONVERSATION_VIEW_RANGE_PREFIX ||
+      p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined))
+    return bad('Relative navigation requires an advertised original adjacent cursor.', 'INVALID_CONTROL_REQUEST')
   if (p.processDetails !== undefined && (p.record !== undefined || p.anchor !== undefined)) return bad('Exact original detail reads require complete records.')
   if (p.record !== undefined && (p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('An exact current record cannot be combined with another read mode.')
   if (p.preserveCurrent !== undefined && typeof p.preserveCurrent !== 'boolean') return bad('Window preservation must be a boolean.')
@@ -469,8 +511,17 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
   return { event: { ...event, revision: version }, records }
 }
 function basePage(value: unknown, input: ConversationTimelineReadInput, changes = false, original?: AgentConversationReadPage): AgentConversationReadPage {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'scope', 'coverage', 'order', 'items', 'nextCursor', 'budgetBytes', 'window', 'processDetails', ...(changes ? ['checkpoint', 'more', 'nativeRecoveryRange', 'update'] : [])], 'CONTROL_PROTOCOL_ERROR')
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'scope', 'coverage', 'order', 'items', 'nextCursor', 'budgetBytes', 'window', 'processDetails', 'update', ...(changes ? ['checkpoint', 'more', 'nativeRecoveryRange'] : [])], 'CONTROL_PROTOCOL_ERROR')
   if (p.hostId !== input.hostId || p.agentSessionId !== input.agentSessionId || p.budgetBytes !== (input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES) || bytes(value) > Number(p.budgetBytes) || !Array.isArray(p.items) || p.items.length > (input.limit ?? 30)) return bad()
+  let relative: ConversationRelativeUpdate | undefined
+  if (p.update !== undefined && (p.update !== 'unchanged' || !changes)) {
+    const selected = originalRelativeConversationView(changes ? input.view : input.cursor)
+    if (conversationViewUpdatePrefix(selected) !== CONVERSATION_VIEW_RANGE_PREFIX) return bad('This read did not select relative ranges.')
+    const update = rpcRecord(p.update, ['kind', 'base'], 'CONTROL_PROTOCOL_ERROR')
+    const base = rpcRecord(update.base, ['id', 'revision'], 'CONTROL_PROTOCOL_ERROR')
+    if (update.kind !== 'relative') return bad()
+    relative = { kind: 'relative', base: { id: text(base.id), revision: integer(base.revision, 1) } }
+  }
   if (p.processDetails !== input.processDetails) return bad('The process detail representation changed during reading.')
   const accepted = scope(p.scope), source = { hostId: text(p.sourceHostId), agentSessionId: input.agentSessionId }, order = rpcRecord(p.order, ['basis', 'crossSource', 'direction'], 'CONTROL_PROTOCOL_ERROR')
   if (input.record && (input.record.hostId !== source.hostId || !accepted.sources.some(value => value.kind === input.record!.source.kind &&
@@ -481,6 +532,12 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
     source.hostId === original.sourceHostId && input.agentSessionId === original.agentSessionId &&
     p.processDetails === original.processDetails && Object.hasOwn(original, 'checkpoint') === changes && same(accepted, original.scope)
   const items = reusable ? original.items : p.items.map(value => {
+    if (relative && rpcRecord(value).kind === 'base') {
+      const range = rpcRecord(value, ['kind', 'from', 'count'], 'CONTROL_PROTOCOL_ERROR')
+      const from = integer(range.from, 0, CONVERSATION_MAX_WINDOW_RECORDS - 1), count = integer(range.count, 1, CONVERSATION_MAX_WINDOW_RECORDS)
+      if (from + count > CONVERSATION_MAX_WINDOW_RECORDS) return bad()
+      return { kind: 'base' as const, from, count }
+    }
     const entry = rpcRecord(value, ['kind', 'item', 'itemId', 'encoding', 'sha256', 'offsetBytes', 'totalBytes', 'dataBase64'], 'CONTROL_PROTOCOL_ERROR')
     if (entry.kind === 'item') { rpcRecord(value, ['kind', 'item'], 'CONTROL_PROTOCOL_ERROR'); return { kind: 'item' as const, item: parseConversationUnit(entry.item, source, accepted) } }
     rpcRecord(value, ['kind', 'itemId', 'encoding', 'sha256', 'offsetBytes', 'totalBytes', 'dataBase64'], 'CONTROL_PROTOCOL_ERROR')
@@ -511,13 +568,14 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
     ...(anchor ? { anchor } : {}), complete: w.complete, view: w.view === null ? null : text(w.view, 131_072), replay: text(w.replay, 131_072), checkpoint,
     outside: { older: boundary(outside.older), newer: boundary(outside.newer) },
     navigation: { older: navigationCursor(navigation.older), newer: navigationCursor(navigation.newer) } }
-  return { hostId: input.hostId, agentSessionId: input.agentSessionId, ...(input.processDetails ? { processDetails: input.processDetails } : {}), sourceHostId: source.hostId, scope: accepted, coverage: coverage(p.coverage, source, accepted), order: order as AgentConversationReadPage['order'], items, nextCursor: p.nextCursor === null ? null : text(p.nextCursor, 131_072), budgetBytes: Number(p.budgetBytes), window }
+  if (relative && (relative.base.id !== window.id || relative.base.revision >= window.revision || window.anchor)) return bad()
+  return { hostId: input.hostId, agentSessionId: input.agentSessionId, ...(input.processDetails ? { processDetails: input.processDetails } : {}), sourceHostId: source.hostId, scope: accepted, coverage: coverage(p.coverage, source, accepted), order: order as AgentConversationReadPage['order'], items, nextCursor: p.nextCursor === null ? null : text(p.nextCursor, 131_072), budgetBytes: Number(p.budgetBytes), window, ...(relative ? { update: relative } : {}) }
 }
 export function parseConversationReadPage(value: unknown, input: ConversationTimelineReadInput): AgentConversationReadPage { return basePage(value, input) }
 function changesPage(value: unknown, input: ConversationChangesInput, original?: AgentConversationReadPage): ConversationChangesPage {
   const result = basePage(value, input, true, original), p = rpcRecord(value), checkpoint = parseConversationCheckpoint(p.checkpoint, input)
   if (input.checkpoint.sourceHostId !== result.sourceHostId || checkpoint.sourceHostId !== result.sourceHostId || !same(result.scope, input.checkpoint.frontier.scope) || !same(result.scope, checkpoint.frontier.scope) || !same(result.window.checkpoint, checkpoint) || typeof p.more !== 'boolean') return bad()
-  if (p.update !== undefined && (p.update !== 'unchanged' || !input.view || originalRelativeConversationView(input.view) !== result.window.view ||
+  if (p.update === 'unchanged' && (!input.view || originalRelativeConversationView(input.view) !== result.window.view ||
       !result.window.complete || result.items.length || result.nextCursor !== null || p.more || p.nativeRecoveryRange !== undefined ||
       !same(checkpoint, input.checkpoint))) return bad('Invalid unchanged conversation receipt.')
   const range = p.nativeRecoveryRange === undefined ? undefined : rpcRecord(p.nativeRecoveryRange, ['from', 'through'], 'CONTROL_PROTOCOL_ERROR')

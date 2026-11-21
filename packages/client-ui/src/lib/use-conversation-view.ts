@@ -413,8 +413,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const limit = options.limit ?? 100
       const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails: 'deferred' as const } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
         ...selection, ...(kind === 'reopen' && originalNative?.kind === 'native' ? { nativeSource: { providerId: originalNative.providerId, nativeSessionId: originalNative.nativeSessionId } } : {}),
-        ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}), ...(kind === 'older' && prior?.window.navigation.older ? { cursor: prior.window.navigation.older } : {}),
-        ...(kind === 'newer' && prior?.window.navigation.newer ? { cursor: prior.window.navigation.newer } : {}) }
+        ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}),
+        ...(kind === 'older' && prior?.window.navigation.older ? { cursor: requestRelativeConversationView(prior.window.navigation.older) } : {}),
+        ...(kind === 'newer' && prior?.window.navigation.newer ? { cursor: requestRelativeConversationView(prior.window.navigation.newer) } : {}) }
       const change: ConversationChangesInput | null = kind === 'changes' && prior ? {
         ...ref, ...(prior.processDetails ? { processDetails: prior.processDetails } : {}), checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
       } : null
@@ -492,7 +493,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             releaseResponse?.(); releaseResponse = nextLease
             if (!isCurrent()) { releaseComplete(); return }
             note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: page.items.length })
-            const result = consumeConversationWindowPage(page, assembly)
+            const result = consumeConversationWindowPage(page, assembly, prior ?? undefined)
             if (result.kind === 'complete') {
               complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
               more = 'more' in page && Boolean(page.more); break
@@ -619,6 +620,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           retryOperation.current = { client, key, kind, selection }
           setState(value => ({ ...value, error: errorOf(error), errorOperation: kind }))
           const code = (error as { code?: string })?.code
+          if (code === 'AGENT_CONVERSATION_BASE_MISMATCH') retryOperation.current = { client, key, kind: 'resume', selection: {} }
           // A parked current view is a disposable reader, not a durable source.
           // Rebuild it once from the original source; the normal commit guard
           // still owns reading position, selection and the displayed frame.
