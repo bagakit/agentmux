@@ -171,7 +171,9 @@ process.stdin.setRawMode?.(true)
 process.stdin.setEncoding('utf8')
 let protocolInput = ''
 let observedHandshake = false
-let tuiReady = false
+// This executable supplies controlled missing-composer faults and ready frames.
+// Its frame schedule does not model a real Codex turn or its busy-time input.
+let fixtureComposerMounted = false
 let composer = ''
 let composerReady = false
 let renderGeneration = 0
@@ -227,7 +229,7 @@ const writeComposerNearMiss = (value) => {
   writeDiagnostic('codex-composer-near-miss')
 }
 const writeReadyFrame = () => {
-  tuiReady = true
+  fixtureComposerMounted = true
   controlledReadyPending = false
   writeDiagnostic('codex-composer-ready-frame')
   const footer = nativeRecordPath ? '\u001b[23;1H? for shortcuts\u001b[K\u001b[24;1H\u001b[K' : ''
@@ -321,8 +323,9 @@ process.stdin.on('data', (data) => {
     writeReadyFrame()
     return
   }
-  if (!tuiReady) {
+  if (!fixtureComposerMounted) {
     if (data.replaceAll('\r', '')) {
+      // Retain the fixture diagnostic for launch-only consumers that forbid PTY writes.
       process.stdout.write('codex-dropped-pre-ready-payload\n')
     }
     if (data.includes('\r')) process.stdout.write('codex-ignored-early-enter\n')
@@ -353,7 +356,7 @@ process.stdin.on('data', (data) => {
           type: 'message', role: 'user', content: [{ type: 'input_text', text: submitted }]
         }
       })}\n`)
-      tuiReady = false
+      fixtureComposerMounted = false
       nativeTurnGeneration += 1
       writeNativeBoundary('task_started')
       // 不能裸 `void`：settleTurn 里有 await 的网络投递，它抛出时会变成没人看的 unhandled

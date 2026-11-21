@@ -2,25 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { AgentTerminalScreen } from '../src/agent-terminal-screen.js'
 
-// ---------------------------------------------------------------------------
-// 「Provider 声明 = 测试合同」的第一条可执行纵切：Codex 的 recorded-PTY prompt-render conformance。
-//
-// 此前这条轴的覆盖是断开的两半，中间没人接：
-//   1. `agent-provider.test.ts:299` 断言 codex 声明的三个 marker 字面量——那份期望是**手抄的**，
-//      改坏声明和改坏断言是同一处知识，等于自证。
-//   2. `fixtures/fake-codex-cli.mjs` 真的发出那些序列，但它自己也是手写常量，与声明各写一遍。
-// 于是「声明的 marker 真的能在这个 Provider 的 PTY 输出里定位到 composer」从来没被执行过。
-//
-// **这里的关键是锚点必须独立于声明。** 我第一版把 transcript 用声明的 marker 合成，实测两个变异
-// 存活：把 codex 的 `activeComposer` 从 '›' 换成 '>'、把 frameStart/frameEnd 对调，六条全绿——
-// 因为 transcript 跟着声明一起变，自洽所以恒真。那是把「等于自证」从断言搬到了 fixture 里。
-//
-// 所以下面的 RECORDED 是**固定的录制字节**，形状照 fake-codex-cli.mjs 真实发出的那些帧（含 SGR
-// 上色、逐字符写入、`[K` 擦除、第 5 行的历史回显），marker 在里面是写死的 '›' 和
-// `?2026h/l`。声明只被用来**查询**这段录制。声明一改，查询就对不上录制，测试红。
-//
-// 断言形态遵循 T-005 的纪律：来自匹配结果而非手写清单，且 `toBeGreaterThan(0)` 挡住空集取胜。
-// ---------------------------------------------------------------------------
+// These fixed ANSI frames exercise the Provider matcher independently of its
+// declarations. They come from the controlled fake-codex-cli.mjs fixture.
+// The real busy-time input witness lives in codex-current-carrier-native.test.ts.
 
 const encoder = new TextEncoder()
 
@@ -33,19 +17,12 @@ async function feed(screen: AgentTerminalScreen, data: string): Promise<void> {
   })
 }
 
-/**
- * Codex TUI 真实发出的几帧，逐字节录制，**不引用任何 Provider 声明**。
- *
- * 形状取自 `test/fixtures/fake-codex-cli.mjs`（`writeReadyFrame` / `writeComposerFrame` /
- * `writeAssistantMarkerWithoutComposer` / `writeComposerNearMiss`）：composer 提示符是 U+203A '›'
- * 在第 22 行，同步更新用 `?2026h`/`?2026l` 包裹，正文渲染在第 5 行。这里保留了 SGR 上色与逐字符
- * 写入——真实 TUI 不会把一个词一次写完，而屏幕必须把它们拼回同一个词。
- */
+/** Fixed fixture output with SGR styling, split writes and a historical marker. */
 const RECORDED = {
   /** 就绪帧：composer 空，提示符加粗，光标停在输入位。 */
   ready:
     '[?2026h[22;1H[1m›[0m [K[22;3H[?25h[?2026l',
-  /** 渲染帧：把 '/exit' 逐字符上色写进 composer——分色写入是真实形状，不是简化。 */
+  /** Render '/exit' as individually styled characters in the fixture composer. */
   typedExit:
     '[?2026h[22;3H' +
     '[32m/[0m[36me[0m[32mx[0m[36mi[0m[32mt[0m' +
@@ -53,7 +30,7 @@ const RECORDED = {
   /** 助手正文里出现同一个提示符：第 5 行不是 composer，绝不能被当成 composer。 */
   assistantMarkerOnly:
     '[2J[5;1H› assistant text only[22;1Hstatus[22;7H',
-  /** near-miss：提示符后**没有空格**，紧跟内容——真实 TUI 的 composer 行不长这样。 */
+  /** Near miss with no space between the marker and text. */
   nearMiss: '[?2026h›/·e·x·i·t[?2026l'
 } as const
 
@@ -63,7 +40,7 @@ const RECORDED_TYPED = '/exit'
 const registry = new AgentProviderRegistry()
 const codex = registry.get('codex')
 
-describe('Codex recorded-PTY prompt-render conformance', () => {
+describe('Codex prompt-render conformance against fixed fixture frames', () => {
   it('codex 声明了终端渲染合同——否则下面每条都在 undefined 上取胜', () => {
     // T-005 明确要的那把尺：断言依赖声明存在时，声明缺席会让后面每条静默失去被测对象。
     expect(codex.terminalPromptRender).toBeDefined()
@@ -83,7 +60,7 @@ describe('Codex recorded-PTY prompt-render conformance', () => {
     }
   })
 
-  it('声明的 marker 在录制的渲染帧里读出那段真实文本，逐字符上色也拼得回来', async () => {
+  it('声明的 marker 在夹具的渲染帧里读出正文，逐字符上色也拼得回来', async () => {
     const matcher = codex.terminalPromptRender!
     const screen = new AgentTerminalScreen(80, 24)
     try {
@@ -171,8 +148,7 @@ describe('Codex recorded-PTY prompt-render conformance', () => {
 
   it('这条 harness 对其余声明了渲染合同的 Provider 同样可入口——不为它们伪造通过', () => {
     // 为 Claude 第二接入留同一个入口：列出所有声明了合同的 Provider，逐个验声明**自洽**
-    // （三段非空互异 + 配套 render-then-submit）。但**不**为它们断言录制匹配——上面那段录制是
-    // Codex 的 PTY，拿它去证别的 Provider 就是伪造证据。它们各自的录制要各自补。
+    // （三段非空互异 + 配套 render-then-submit）。其他 Provider 的输出各自取证。
     const declared = registry.list().filter((provider) => provider.terminalPromptRender)
     expect(declared.length).toBeGreaterThan(0)
     expect(declared.map((provider) => provider.id)).toContain('codex')
