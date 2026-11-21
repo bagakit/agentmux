@@ -15,3 +15,7 @@ Sent 校对已提交通知与其原结果时间，列表无回复查询，也不
 采图覆盖 320／380／640px 的深浅主题和 320px 矮窗口，包括 Sent 列表、原信及回复、展开后的回复正文。私有编译分别撤掉方向选中线、原详情恢复、来信阅读锚点和 Inputs 的紧凑消费，每个变异都须触发自己的断言。产品源文件保持原样。图片清单、原回执、编译输入和产物哈希写入本次证据目录；独立评审逐张打开相关图像。
 
 这是源码 Chromium Renderer 与受控 API 证据，不能代签真实 Host、安装包、Native CLI、上游消息读取或持久 Run 恢复。这个 preview entry 每进程都会重新初始化并 seed Workbench，不能用同 userData 重开冒充原工作面恢复。真实双进程工作面恢复另复用 `verify-workbench-persistence-restart.mjs` 的私有产品 oracle，并绑定其当前编译身份；该 oracle 的执行与通过须查本轮回执。
+
+## 一级轨道与选中底
+
+`pnpm --filter @agentmux/desktop capture:visual --mailbox-radius-owning` 沿同一桌面入口，采集宽面浅色、窄面深色及小圆角 Fallout 主题。指针悬浮 Agent messages，点击并采实际 WAAPI 中间帧，再通过方向键进入 Notices。检查三项标签、真实可读面板、焦点、轨道 3px 内缩、选中底和键帧四角。在已打开的深色邮箱切换 Fallout 后核键盘动画终点，并用浏览器减少动态偏好核静态到达。两次私有编译分别撤掉同一 CSS 内角和还原错误动画终点，必须在相应断言处变红。

@@ -26,13 +26,15 @@ const mailboxHoverMutation=process.argv.includes('--mailbox-hover-mutation')
 const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
-const previewSourceAliases=(mailboxLayoutOwning||composerToolbarOwning) ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
+const mailboxRadiusOwning=process.argv.includes('--mailbox-radius-owning')
+const previewSourceAliases=(mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning) ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
   const manifest=JSON.parse(await readFile(join(repository,directory,'package.json'),'utf8'))
   return Object.entries(manifest.exports).map(([key,target])=>({
     find:name+(key==='.'?'':key.slice(1)), replacement:join(repository,directory,target.import.replace('./dist/','./src/').replace(/\.js$/,'.ts'))
   })).sort((a,b)=>b.find.length-a.find.length)
 }))).flat() : []
 assert.ok(!mailboxLayoutOwning||visualOnly,'Mailbox layout uses only the private visual fixture')
+assert.ok(!mailboxRadiusOwning||visualOnly,'Mailbox corners use only the private visual fixture')
 assert.ok(!composerToolbarOwning||visualOnly,'Composer toolbar uses only the private visual fixture')
 assert.ok(!composerDeliveryOwning||visualOnly,'Composer delivery controls use only the private visual fixture')
 assert.ok(!mailboxHoverMutation||visualOnly,'Mailbox hover mutation stays in the private visual compilation')
@@ -123,12 +125,19 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
     export class Terminal extends xterm.Terminal { constructor(...args){super(...args);const entries=globalThis.identityTerminals??=[];this.probeIdentity={id:entries.length,terminal:this,disposed:false};entries.push(this.probeIdentity)}
       dispose(){this.probeIdentity.disposed=true;return super.dispose()} }
   `)
-  const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
+  const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning||mailboxRadiusOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
   const loadedSourceInputs={},importedStyleInputs={},progressCssMutations=[],sourceMutations=[],isolatedSourceInputs=[],positioningImports={}
   await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}, ...previewSourceAliases]},
     plugins:[{name:'record-private-renderer-inputs',enforce:'pre',async transform(source,id){
       if((id.startsWith(join(desktop,'src')+'/')||id.startsWith(join(repository,'packages/client-ui/src')+'/')||id.startsWith(fixture+'/')||
-          mailboxLayoutOwning&&['packages/core/src','apps/host/src'].some(directory=>id.startsWith(join(repository,directory)+'/')))&&!id.includes('?'))loadedSourceInputs[id.slice(repository.length+1)]=hash(source)
+          (mailboxLayoutOwning||mailboxRadiusOwning)&&['packages/core/src','apps/host/src'].some(directory=>id.startsWith(join(repository,directory)+'/')))&&!id.includes('?'))loadedSourceInputs[id.slice(repository.length+1)]=hash(source)
+      if(composerMutation==='mailbox-animation-radius'&&id===join(desktop,'src/renderer/src/components/LiquidSelectionSurface.tsx')){
+        const anchor="borderRadius: 'var(--radius)', offset: 1"
+        assert.equal(source.split(anchor).length,2,'The actual WAAPI destination keyframe is unique')
+        const altered=source.replace(anchor,"borderRadius: '9px', offset: 1")
+        sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
+        return altered
+      }
       if(agentMenuOwning&&['EditorPane','FileSurfaceView','GitBranchDiffPane'].some(name=>id===join(desktop,`src/renderer/src/components/${name}.tsx`))){
         const name=id.slice(id.lastIndexOf('/')+1,-4),code=`export function ${name}(){throw new Error('No File or Git editor belongs to the Agent menu scene.')}`
         isolatedSourceInputs.push({path:id.slice(repository.length+1),originalSHA256:hash(source),loadedSHA256:hash(code),boundary:'No File/Git Region in this scene; attempting to render its editor fails explicitly'})
@@ -183,6 +192,16 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
       if(agentMenuOwning)for(const file of this.getWatchFiles())if(Object.hasOwn(result.positioningInputs.files,file))positioningImports[file]=hash(await readFile(file))
     }}],
     css:{postcss:{plugins:[{postcssPlugin:'private-progress-controls',async Once(sheet){
+      if(composerMutation==='mailbox-static-radius'){
+        const selector='.composer-mailbox__folders > .liquid-selection', declarations=[]
+        sheet.walkRules(selector,rule=>{if(rule.source?.input.file===cssPath)rule.walkDecls('--radius',declaration=>declarations.push(declaration))})
+        if(!declarations.length)return
+        assert.equal(declarations.length,1,'The imported Mailbox selection radius is unique')
+        assert.equal(declarations[0].value,'var(--radius-sm)')
+        declarations[0].remove()
+        progressCssMutations.push({path:cssPath.slice(repository.length+1),selector,property:'--radius',from:'var(--radius-sm)',productionWritten:false})
+        return
+      }
       if(menuRhythmMutation){
         const identity=menuRhythmMutation==='identity',selector=identity?'.agent-region-menu__identity':':is(.agent-region-menu, .focus-context-menu) .workbench-layout-menu'
         const property=identity?'display':'padding',from=identity?'grid':'0 var(--sp-4)',to=identity?'block':'0 var(--sp-3)',declarations=[]
@@ -237,9 +256,10 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   const cssKey=cssPath.slice(repository.length+1),cssAfter=await readFile(cssPath)
   assert.equal(importedStyleInputs[cssKey],hash(cssBefore),'The compiled renderer watches the exact owner CSS')
   assert.equal(hash(cssAfter),hash(cssBefore),'The owner CSS stays unchanged through compilation')
-  assert.equal(progressCssMutations.length,unreadableProgressActions||composerMutation==='navigation'||composerMutation==='wide-trigger'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
-  assert.equal(sourceMutations.length,focusMutation||composerMutation==='restore-reading'||composerMutation==='restore-anchor'||composerMutation==='compact'||composerMutation==='send-only'||menuMutation?1:0)
+  assert.equal(progressCssMutations.length,unreadableProgressActions||composerMutation==='navigation'||composerMutation==='wide-trigger'||composerMutation==='mailbox-static-radius'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
+  assert.equal(sourceMutations.length,focusMutation||composerMutation==='restore-reading'||composerMutation==='restore-anchor'||composerMutation==='compact'||composerMutation==='send-only'||composerMutation==='mailbox-animation-radius'||menuMutation?1:0)
   const harnessInputs={}
+  if(mailboxRadiusOwning)for(const name of ['main.cjs','entry.tsx','mailbox-radius.cjs'])harnessInputs[name]=hash(await readFile(join(fixture,name)))
   if(mailboxLayoutOwning||agentMenuOwning||nativeGoalVisual)for(const name of nativeGoalVisual?['main.cjs','entry.tsx']:agentMenuOwning?['main.cjs','menu-product.cjs','entry.tsx']:['main.cjs','mailbox-layout.cjs']){
     const source=await readFile(join(fixture,name));harnessInputs[name]=hash(source)
     await writeFile(join(directory,`driver-${name}`),source)
@@ -253,7 +273,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   await writeFile(join(directory,'process.log'),log.join('\n'))
   const rendered=JSON.parse(await readFile(join(directory,'render.json'),'utf8'))
   assert.equal(outcome.timedOut,false);assert.equal(outcome.interruption,null)
-  if(mailboxLayoutOwning||agentMenuOwning)await rm(outDir,{recursive:true})
+  if(mailboxLayoutOwning||mailboxRadiusOwning||agentMenuOwning)await rm(outDir,{recursive:true})
   return{outcome,rendered,directory,compiledFiles,terminalWrapperSha256}
 }
 async function mutation(label,file,from,to,probe,message){
@@ -318,7 +338,7 @@ try{
   await mkdir(evidence,{recursive:true});result.sourceCommit=(await exec('git',['rev-parse','HEAD'],{cwd:repository})).stdout.trim()
   if(!visualOnly)result.sourceBefore=await sources()
   const swapOnly=process.argv.includes('--swap-render-only')
-  result.render=await renderer('fixed',visualOnly?(composerDeliveryOwning?'composer-delivery-owning':nativeGoalVisual?'native-goal-visual':agentMenuOwning?'agent-menu-owning':mailboxLayoutOwning?'mailbox-layout-owning':composerToolbarOwning?'composer-toolbar-owning':mailboxMotionOwning?'mailbox-motion-owning':messageFeedbackOwning?'message-feedback-owning':terminalLoadingOwning?'terminal-loading-owning':progressLayoutOwning?'composer-layout-owning':'composer-visual'):swapOnly?'swap-full':'complete');assert.equal(result.render.outcome.exitCode,0,JSON.stringify(result.render.rendered.failure));assert.equal(result.render.rendered.passed,true)
+  result.render=await renderer('fixed',visualOnly?(composerDeliveryOwning?'composer-delivery-owning':nativeGoalVisual?'native-goal-visual':agentMenuOwning?'agent-menu-owning':mailboxLayoutOwning?'mailbox-layout-owning':mailboxRadiusOwning?'mailbox-radius-owning':composerToolbarOwning?'composer-toolbar-owning':mailboxMotionOwning?'mailbox-motion-owning':messageFeedbackOwning?'message-feedback-owning':terminalLoadingOwning?'terminal-loading-owning':progressLayoutOwning?'composer-layout-owning':'composer-visual'):swapOnly?'swap-full':'complete');assert.equal(result.render.outcome.exitCode,0,JSON.stringify(result.render.rendered.failure));assert.equal(result.render.rendered.passed,true)
   if(visualOnly){
     if(agentMenuOwning){
       await productionCallers()
@@ -349,6 +369,15 @@ try{
         {label:'mailbox-reading-selection-restore-removed',red:restoreRed,productionWritten:false},
         {label:'mailbox-reading-anchor-removed',red:anchorRed,productionWritten:false},
         {label:'mailbox-desktop-compact-consumer-removed',red:compactRed,productionWritten:false})
+    }
+    if(mailboxRadiusOwning){
+      for(const [kind,message] of [['mailbox-static-radius','Static selection uses the tab corner radius'],['mailbox-animation-radius','WAAPI terminal keyframe uses the tab corner radius']]){
+        const red=await renderer(`${kind}-red`,'mailbox-radius-owning',false,false,kind)
+        assert.equal(red.outcome.exitCode,1);assert.equal(red.rendered.failure.name,'AssertionError')
+        assert.ok(red.rendered.failure.message.includes(message),JSON.stringify(red.rendered.failure))
+        assert.notDeepEqual(red.compiledFiles,result.render.compiledFiles,'The actual private Renderer bundle carries the mutation')
+        result.mutations.push({label:kind,red,productionWritten:false})
+      }
     }
     if(composerDeliveryOwning){
       const mailboxRed=await renderer('mailbox-wide-trigger-red','composer-delivery-owning',false,false,'wide-trigger')

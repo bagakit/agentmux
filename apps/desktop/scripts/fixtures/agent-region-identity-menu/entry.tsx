@@ -212,7 +212,9 @@ const probe = {
     }
   },
   feedbackWaitCancelCalls() { return [...waitCancelCalls] },
-  appearance(mode: 'dark' | 'light') { return updateThemeSelection({ ...useAppStore.getState().config?.appearance, appAppearance: mode }) },
+  appearance(mode: 'dark' | 'light', themeId?: string) {
+    return updateThemeSelection({ ...useAppStore.getState().config?.appearance, ...(themeId && { themeId }), appAppearance: mode })
+  },
   nativeGoal(state: 'active' | 'gap' | 'empty') {
     const session = useAppStore.getState().sessions.find(session => session.id === first.id)
     if (session?.kind !== 'agent') throw new Error('The private native Goal needs the original Agent')
