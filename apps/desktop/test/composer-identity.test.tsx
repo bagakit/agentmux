@@ -25,7 +25,7 @@ it('shows and updates the actual Session identity, including same-provider sibli
   expect(identity().textContent).toBe('')
   expect(identity().parentElement).toBe(dom.container.querySelector('.composer-session-controls'))
   expect(identity().closest('.composer__mailbox')).toBeNull()
-  expect(dom.container.querySelector('.composer__mailbox-slot')?.previousElementSibling).toBe(identity().parentElement)
+  expect(dom.container.querySelector('.composer__delivery-actions')?.previousElementSibling).toBe(identity().parentElement)
   expect(identity().closest('.composer-session-controls')?.parentElement).toBe(dom.container.querySelector('.composer__toolbar > div:last-child'))
   expect(identity().parentElement?.querySelectorAll('.agent-avatar')).toHaveLength(1)
   expect(identityName(identity())).toBe('Review queue · Status unknown · Agent status and actions')

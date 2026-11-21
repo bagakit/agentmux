@@ -126,6 +126,7 @@ async function geometry() {
         }
         return {
           trigger: rect(t),
+          actions: rect(s.querySelector('.composer__delivery-actions')),
           mark: rect(t.querySelector('.composer-mailbox__mark')),
           envelope: rect(envelope),
           face: rect(envelope.querySelector('use')),
@@ -157,7 +158,7 @@ async function geometry() {
 const separated = (a, b) =>
   a.right <= b.x + 0.1 || b.right <= a.x + 0.1 || a.bottom <= b.y + 0.1 || b.bottom <= a.y + 0.1
 function stable(a, b) {
-  for (const name of ['trigger', 'composer', 'editor', 'editorSlot', 'avatar', 'model', 'context', 'send', 'terminal'])
+  for (const name of ['envelope', 'actions', 'trigger', 'composer', 'editor', 'editorSlot', 'avatar', 'model', 'context', 'send', 'terminal'])
     assert.deepEqual(b[name], a[name], 'Original geometry/terminal preserved: ' + name)
   for (const name of ['sessions', 'tab', 'layout', 'drafts', 'resizes', 'writes'])
     assert.deepEqual(b.facts[name], a.facts[name], 'Original workface preserved: ' + name)
@@ -174,16 +175,15 @@ function verifyLayout(g) {
     'Executor, model and Context read left to right with independent targets')
   assert.ok(g.avatar.y < g.context.bottom && g.context.y < g.avatar.bottom,
     'Session controls share one baseline')
+  assert.ok(g.actions && g.trigger.x === g.actions.x && g.trigger.right === g.send.x && g.send.right === g.actions.right &&
+    g.trigger.y === g.send.y && g.trigger.height === g.send.height,
+    'Messages and the primary action share one uninterrupted control with independent hit areas')
   if (g.mode === 'collapsed' || g.composer.width > 420) {
-    assert.ok(g.context.right <= g.trigger.x && g.trigger.right <= g.send.x && g.trigger.y === g.send.y,
-      'The lower row keeps Messages between Context and Send')
+    assert.ok(g.context.right <= g.actions.x, 'The lower row keeps the action group after Context')
   } else {
-    assert.ok(g.trigger.bottom <= g.send.y && g.trigger.y - g.editorSlot.y <= 8 && g.trigger.right <= g.composer.right,
-      'Narrow expanded modes place Messages at the top right')
-    assert.ok(g.editorSlot.right <= g.trigger.x,
-      'The upper Messages slot leaves the entire editor and its scrollbar clear')
-    assert.equal(g.trigger.x + g.trigger.width / 2, g.send.x + g.send.width / 2,
-      'Expanded Messages and Send share a center axis')
+    assert.ok(g.actions.y - g.editorSlot.y <= 8 && g.actions.right <= g.composer.right &&
+      g.actions.y < g.context.y && g.editorSlot.right <= g.actions.x,
+      'Narrow expanded modes place the complete action group beside the editor without covering it')
     assert.ok(g.toolButtons.length >= 2 && g.toolButtons.every(button => button.right <= g.tools.right + 1),
       'Narrow expanded tools are fully visible, individually reachable and never half clipped')
   }
@@ -192,7 +192,8 @@ async function verify(count, hasNotice) {
   const g = await geometry()
   assert.equal(g.trigger.width, g.coarse ? 44 : 42, 'Messages owns one fixed tool width')
   assert.equal(g.trigger.height, g.coarse ? 44 : 24, 'Original fine/coarse hit height')
-  assert.equal(g.send.width, g.trigger.width, 'Send and Messages use the same hit width')
+  assert.equal(g.send.width, g.coarse ? 44 : 28, 'The compact primary region stays independently reachable')
+  assert.equal(g.actions.width, g.coarse ? 88 : 70, 'The combined control reclaims inline space on a fine pointer')
   verifyLayout(g)
   assert.equal(g.envelopeIcon, 'object.session-messages')
   assert.equal(g.envelope.width, 16, 'Envelope is on the original glyph scale')
@@ -200,9 +201,11 @@ async function verify(count, hasNotice) {
   assert.ok(g.face.width > 0 && g.face.height > 0, 'The filled glyph is visibly loaded')
   const center = (rect, axis, size) => rect[axis] + rect[size] / 2
   assert.ok(Math.abs(center(g.mark, 'x', 'width') - center(g.trigger, 'x', 'width')) < 1,
-    'The envelope and its current hint are centered together')
+    'The fixed indicator grid fills its Messages segment')
   assert.ok(Math.abs(center(g.envelope, 'y', 'height') - center(g.trigger, 'y', 'height')) < 1,
     'The envelope remains vertically centered in every state')
+  assert.ok(Math.abs(center(g.face, 'y', 'height') - center(g.trigger, 'y', 'height')) < 1,
+    'The visible envelope face shares the action baseline')
   assert.ok(g.mark.width <= g.trigger.width && g.mark.height <= g.trigger.height, 'The complete mark fits its target')
   assert.equal(Boolean(g.badge), count > 0, 'Only actual journal unread creates a number')
   assert.equal(Boolean(g.attention), !count && hasNotice, 'The trigger shows at most one hint')
@@ -478,7 +481,7 @@ async function verifyPrimaryAction(s) {
   for (const action of [send, disabled, interrupt]) {
     assert.ok(action.centered && action.hit, 'The primary glyph is centered in its hit target')
     assert.equal(action.iconSize, 16, 'Send and Interrupt share the same glyph canvas')
-    assert.equal(action.width, s.touch ? 44 : 42, 'The primary hit box has a fixed width')
+    assert.equal(action.width, s.touch ? 44 : 28, 'The primary hit box has a fixed width')
     assert.equal(action.height, s.touch ? 44 : 24, 'The primary hit box preserves tool height')
   }
   result.primaryActions.push({ scene: s, send, disabled, interrupt })
@@ -644,10 +647,16 @@ async function scene(s) {
   const mixed = await verify(100, true, true)
   stable(baseline, mixed)
   await frame(s, 'mixed')
+  if (s.width === 640) await cssMutation({
+    name: 'unread-repositions-the-envelope', selector: '.composer__mailbox[data-unread="true"] .composer-mailbox__envelope',
+    property: 'transform', value: 'translateX(-2px)',
+    check: async () => stable(baseline, await verify(100, true)),
+    failure: /Original geometry\/terminal preserved: envelope/
+  })
   if (s.mode === 'expanded') await cssMutation({
-    name: 'expanded-mailbox-slips-down', selector: '.composer__mailbox-slot',
+    name: 'narrow-message-actions-slip-down', selector: '.composer__delivery-actions',
     property: 'transform', value: 'translateY(48px)', count: 100, notices: true,
-    failure: /Narrow expanded modes place Messages at the top right/
+    failure: /Narrow expanded modes place the complete action group/
   })
   if (s.width === 640 || s.mode === 'expanded') {
     if (s.width === 640) await setMode('current')
@@ -734,7 +743,7 @@ app.whenReady().then(async () => {
     ])
       await scene(s)
     assert.equal(result.scenes.length, 4)
-    assert.equal(result.mutations.length, 5)
+    assert.equal(result.mutations.length, 6)
     assert.equal(result.primaryActions.length, 4)
     assert.equal(result.openNotices.filter(scene => scene.reachable).length, 3)
     assert.equal(result.keyboard.length, 2)

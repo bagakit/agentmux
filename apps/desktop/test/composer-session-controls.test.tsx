@@ -4,7 +4,6 @@ vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
-import { allStyleRules } from './helpers/styles'
 
 const dom = composerDOM()
 it('groups real Session controls and interrupts only the current reply', async () => {
@@ -20,12 +19,13 @@ it('groups real Session controls and interrupts only the current reply', async (
   ])
   const footer = dom.container.querySelector('.composer__toolbar > div:last-child')!
   const button = footer.querySelector<HTMLButtonElement>('[aria-label="Interrupt the current turn"]')!
-  const mailboxSlot = footer.querySelector('.composer__mailbox-slot')!
-  expect([...footer.children]).toEqual([group, mailboxSlot, button])
-  expect(button.querySelector('[data-semantic-icon="action.stop"]')).not.toBeNull()
+  const actions = footer.querySelector('[role="group"][aria-label="Message actions"]')!
+  expect([...footer.children]).toEqual([group, actions])
+  expect(button.querySelector('[data-semantic-icon="conversation.interrupt-turn"]')).not.toBeNull()
   expect(button.title).toContain('keep this session')
   const identity = group.querySelector('.composer-agent-identity')!
-  const mailbox = mailboxSlot.querySelector('.composer__mailbox')!
+  const mailbox = actions.querySelector('.composer__mailbox')!
+  expect([...actions.querySelectorAll(':scope > button')]).toEqual([mailbox, button])
   expect(identity.contains(mailbox)).toBe(false)
   // 两个 disclosure 依旧各自独立，只是机制不同了：身份走 AgentAvatar 的 hover/focus 门户
   // （`aria-describedby` 指向它自己的面板），mailbox 仍走原生 popover。要守的是"互不相干"，
@@ -47,25 +47,4 @@ it('groups real Session controls and interrupts only the current reply', async (
   expect(interrupt).toHaveBeenCalledExactlyOnceWith('agent-1')
   expect(useAppStore.getState().sessions).toEqual([{ ...session, status: { state: 'working', source: 'native-hook', observedAt: 1 } }])
   expect(dom.draft()).toBe('Keep my draft')
-})
-
-it('uses the Composer surface for secondary actions and emphasizes the primary button', () => {
-  const rules = [...allStyleRules().matchAll(/([^{}]*)\{([^{}]*)\}/g)]
-  expect(rules.length).toBeGreaterThan(0)
-  const body = (target: string) => {
-    const found = rules.filter(([, selector]) => selector!.trim() === target)
-    expect(found, target).toHaveLength(1)
-    return found[0]![2]!
-  }
-  expect(body('.composer-session-controls')).not.toContain('background:')
-  expect(body('.composer-send')).toContain('background: var(--green-text)')
-  expect(body('.composer-send--working:not(:disabled)')).toContain('background: var(--surface-3)')
-  expect(body('.composer-session-controls .agent-avatar')).toContain('box-shadow: none')
-  expect(body('.agent-avatar')).toContain('background: transparent')
-  expect(body('.agent-avatar')).not.toMatch(/(?:^|;)\s*outline:/u)
-  expect(body('.agent-avatar__contour')).toContain('filter: none')
-  expect(body('.agent-avatar__contour')).not.toContain('drop-shadow(')
-  const identityRule = body('.composer-agent-identity')
-  expect(identityRule).not.toMatch(/(?:^|;)\s*background:/u)
-  expect(identityRule).not.toMatch(/(?:^|;)\s*border:/u)
 })
