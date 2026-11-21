@@ -34,7 +34,11 @@ export function createBatchedPersistentStorage<State>(
   onRecovered?: (error: unknown) => void
 ): FlushablePersistentStorage<State> {
   const pending = new Map<string, StorageValue<State>>()
-  const checkpoints = new Map<string, object>()
+  type Checkpoint = { name: string; value: StorageValue<State>; resolve(): void; reject(error: unknown): void }
+  const checkpoints: Checkpoint[] = []
+  const rejectCheckpoints = (error: unknown) => {
+    for (const checkpoint of checkpoints.splice(0)) checkpoint.reject(error)
+  }
   // Input identity does not imply that its pending write has reached storage.
   const inputs = new Map<string, StorageValue<State>>()
   const removals = new Map<string, number>()
@@ -44,65 +48,75 @@ export function createBatchedPersistentStorage<State>(
   let attempt = 0, failures = 0
   let reportedFailure: unknown
 
+  const observeWrite = <T>(result: Promise<T>): Promise<T> => {
+    let deadline: ReturnType<typeof setTimeout>
+    return new Promise<T>((resolve, reject) => {
+      deadline = setTimeout(() => reject(Object.assign(new Error('Desktop saving is still unconfirmed. Current input is retained; the original writer is retrying without replaying input.'),
+        { code: 'WORKBENCH_USER_STATE_REPLY_OVERDUE' })), USER_SAVE_REPLY_MS)
+      result.then(resolve, reject)
+    }).finally(() => clearTimeout(deadline))
+  }
   const writePending = (generation = attempt): void | Promise<void> => {
     if (generation !== attempt) return
-    for (const [name, value] of pending) {
-      if (removals.has(name)) continue
-      const checkpoint = checkpoints.get(name)
+    while (generation === attempt) {
+      const checkpoint = checkpoints.find(entry => !removals.has(entry.name))
+      let next: readonly [string, StorageValue<State>] | undefined
+      if (checkpoint) next = [checkpoint.name, checkpoint.value]
+      else for (const entry of pending) { if (!removals.has(entry[0])) { next = entry; break } }
+      if (!next) return
+      const [name, value] = next
       const finish = () => {
-        // An ACK belongs to its captured input; newer edits remain pending.
-        if (generation === attempt && checkpoints.get(name) === checkpoint) checkpoints.delete(name)
-        if (generation === attempt && pending.get(name) === value) pending.delete(name)
+        if (generation !== attempt) return
+        if (pending.get(name) === value) pending.delete(name)
+        if (checkpoint) {
+          const index = checkpoints.indexOf(checkpoint)
+          if (index >= 0) {
+            checkpoints.splice(index, 1)
+            checkpoint.resolve()
+          }
+        }
       }
-      const save = (current: StoredValue<State>, confirm = false): void | Promise<void> => {
+      const save = (current: StoredValue<State>, confirm = false): void | Promise<unknown> => {
         if (generation !== attempt) return
         let result: void | Promise<unknown>
         if ('writeProjection' in base) {
-          // Only the native document owner can confirm a durable write, even
-          // when a read sees bytes from an earlier unconfirmed replacement.
+          // Only the native document owner can confirm a durable checkpoint.
           result = base.writeProjection(name, value, checkpoint !== undefined)
         } else {
           const encoded = JSON.stringify(value)
-          if (current === encoded && !confirm) { finish(); return }
+          if (current === encoded && !confirm && !checkpoint) return
           result = base.setItem(name, encoded)
         }
-        if (asynchronous(result)) return result.then(finish)
-        finish()
+        return result
       }
       const current = base.getItem(name)
       const result = asynchronous(current) ? current.then(value => save(value, true)) : save(current)
-      // Serial drain protects ordering across native IPC waits. Encoding, read,
-      // or durable write failure keeps the exact latest input available.
-      if (asynchronous(result)) return result.then(() => writePending(generation))
+      if (asynchronous(result)) return observeWrite(result).then(() => { finish(); return writePending(generation) })
+      finish()
     }
   }
   const track = (result: Promise<void>): Promise<void> => {
     const generation = attempt
-    let deadline: ReturnType<typeof setTimeout>
-    const observed = new Promise<void>((resolve, reject) => {
-      deadline = setTimeout(() => reject(Object.assign(new Error('Desktop saving is still unconfirmed. Current input is retained; the original writer is retrying without replaying input.'),
-        { code: 'WORKBENCH_USER_STATE_REPLY_OVERDUE' })), USER_SAVE_REPLY_MS)
-      result.then(resolve, reject)
-    })
-    const active = observed.then(() => {
+    const active = result.then(() => {
       failures = 0
       if (!pending.size && reportedFailure !== undefined) { const error = reportedFailure; reportedFailure = undefined; onRecovered?.(error) }
     }, error => {
       if (attempt === generation) attempt++ // retire observation only; Main owns every admitted effect
+      rejectCheckpoints(error)
       failures++
       schedule(Math.min(120_000, 1000 * 2 ** Math.min(failures - 1, 7)))
       throw error
-    }).finally(() => { clearTimeout(deadline); if (flushing === active) flushing = null })
+    }).finally(() => { if (flushing === active) flushing = null })
     flushing = active
     return active
   }
   const flush = (): void | Promise<void> => {
-    if (timer !== null) { clearTimeout(timer); timer = null; timerDue = 0 }
     if (flushing) return flushing.then(() => flush())
+    if (timer !== null) { clearTimeout(timer); timer = null; timerDue = 0 }
     try {
       const result = writePending()
       return asynchronous(result) ? track(result) : result
-    } catch (error) { failures++; schedule(Math.min(120_000, 1000 * 2 ** Math.min(failures - 1, 7))); throw error }
+    } catch (error) { rejectCheckpoints(error); failures++; schedule(Math.min(120_000, 1000 * 2 ** Math.min(failures - 1, 7))); throw error }
   }
   const report = (error: unknown) => {
     if (reportedFailure === error) return
@@ -146,7 +160,9 @@ export function createBatchedPersistentStorage<State>(
     },
     removeItem: name => {
       pending.delete(name)
-      checkpoints.delete(name)
+      for (let index = checkpoints.length - 1; index >= 0; index--) {
+        if (checkpoints[index]!.name === name) checkpoints.splice(index, 1)[0]!.reject(new Error('The captured save was superseded by removal.'))
+      }
       inputs.delete(name)
       if (pending.size === 0 && timer !== null) { clearTimeout(timer); timer = null }
       // An already accepted write must settle before removal, otherwise its
@@ -163,7 +179,7 @@ export function createBatchedPersistentStorage<State>(
       const remove = (): void | Promise<void> => {
         try {
           const result = base.removeItem(name)
-          if (asynchronous(result)) return result.then(() => { release(); return writePending() }, error => { release(); throw error })
+          if (asynchronous(result)) return observeWrite(result).then(() => { release(); return writePending() }, error => { release(); throw error })
           release()
           return writePending()
         } catch (error) { release(); throw error }
@@ -178,9 +194,13 @@ export function createBatchedPersistentStorage<State>(
       // Explicit save captures current inputs even when observation missed a
       // mutation or the original native file was removed after an earlier ACK.
       pending.set(name, value)
-      checkpoints.set(name, {})
       inputs.set(name, value)
-      return flush()
+      const receipt = new Promise<void>((resolve, reject) => checkpoints.push({ name, value, resolve, reject }))
+      try {
+        const draining = flush()
+        if (asynchronous(draining)) void draining.catch(error => { if (onError) report(error) })
+      } catch (error) { if (onError) report(error) }
+      return receipt
     } }
 }
 
