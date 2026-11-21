@@ -66,9 +66,11 @@ it('the actual Club workface opens an original worker occurrence after that Thre
   expect(state.workbenchSpaceSelection).toMatchObject({ workspaceId: scratchWorkspace.id, groupId: 'mote-group',
     tabId: customTab.id, regionId: customTab.layout.activeRegionId })
   expect(state.mainSurface).toBe('agents')
-  expect(app.container.querySelector('aside[aria-label="Focus workspace"]')).not.toBeNull()
   expect(readPmoTeamsTopicFloatingState().open).toBe(false)
-  await vi.waitFor(() => expect(app.container.querySelector('.global-focus-surface:not([hidden]) [data-activity-session="' + customAgent.id + '"]')).not.toBeNull())
+  await vi.waitFor(() => {
+    expect(app.container.querySelector('.global-focus-surface:not([hidden]) aside[aria-label="Focus workspace"]')).not.toBeNull()
+    expect(app.container.querySelector('.global-focus-surface:not([hidden]) [data-activity-session="' + customAgent.id + '"]')).not.toBeNull()
+  })
   expect(identities()).toEqual(sessions); expect(state.agentComposerDrafts).toEqual(drafts)
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
