@@ -2,6 +2,9 @@ type Point = { x: number; y: number }
 type Box = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>
 type Segment = { end: Point; controls?: [Point, Point] }
 type Port = { tip: Point; normal: Point }
+type Arrival = Port & { approach: Point; approachLength: number; approachCost: number }
+
+const arrowApproach = 14
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const contains = (box: Box, point: Point) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
@@ -63,7 +66,7 @@ function insideFraction(a: Point, b: Point, box: Box) {
   return end - start
 }
 
-function roundTurns(points: readonly Point[]) {
+function roundTurns(points: readonly Point[], approachLength: number) {
   const route: Point[] = []
   for (const point of points) {
     const previous = route.at(-1), before = route.at(-2)
@@ -78,7 +81,12 @@ function roundTurns(points: readonly Point[]) {
   for (let index = 1; index < route.length - 1; index++) {
     const point = route[index]!, before = route[index - 1]!, after = route[index + 1]!
     const incoming = distance(before, point), outgoing = distance(point, after)
-    const radius = Math.min(14, incoming / 2, outgoing / 2)
+    const available = index === route.length - 2 ? Math.max(0, outgoing - approachLength) : 14
+    const radius = Math.min(14, incoming / 2, outgoing / 2, available)
+    if (radius === 0) {
+      segments.push({ end: point })
+      continue
+    }
     const entry = mix(point, before, radius / incoming), exit = mix(point, after, radius / outgoing)
     segments.push({ end: entry }, { end: exit, controls: [mix(entry, point, .55), mix(exit, point, .55)] })
   }
@@ -88,11 +96,33 @@ function roundTurns(points: readonly Point[]) {
 
 /** Prefer space around the cards, with stronger protection for the text than for the card edges. */
 export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], content: readonly Box[] = []): string | null {
-  const starts = connectionPorts(from, to, view), ends = connectionPorts(to, from, view).filter(port => arrowFits(port, view))
+  // Keep rail centres inside the visible stroke area, including when a longer approach is clipped.
+  const inView = (point: Point) => ({
+    x: clamp(point.x, view.left + 1, view.right - 1),
+    y: clamp(point.y, view.top + 1, view.bottom - 1)
+  })
+  const starts = connectionPorts(from, to, view)
   const surfaces = [...new Set([from, to, ...obstacles])]
+  const arrival = (port: Port): Arrival => {
+    const approach = inView(outward(port, arrowApproach))
+    const approachLength = distance(port.tip, approach)
+    // A little overlap is acceptable along the route. At the arrow it can make the stem look disconnected.
+    const overlap = surfaces.reduce((total, box) => total + insideFraction(approach, port.tip, box), 0) * approachLength
+    return { ...port, approach, approachLength, approachCost: (arrowApproach - approachLength) * 3 + overlap * 3 }
+  }
+  const centered = connectionPorts(to, to, view)
+  const ends = connectionPorts(to, from, view).filter(port => arrowFits(port, view)).flatMap(port => {
+    const projected = arrival(port)
+    // Keep the same edge available when its nearest landing point sits behind a heading.
+    if (!content.some(box => insideFraction(projected.approach, port.tip, box) > 0)) return [projected]
+    const alternate = centered.find(entry => entry.normal.x === port.normal.x && entry.normal.y === port.normal.y)
+    return alternate && distance(alternate.tip, port.tip) > 1 && arrowFits(alternate, view)
+      ? [projected, arrival(alternate)] : [projected]
+  })
   let best: { start: Point; segments: Segment[]; clearCurve: boolean } | undefined, bestScore = Infinity
-  const consider = (start: Point, segments: Segment[], detourCost = 0) => {
-    const tip = segments.at(-1)!.end, chord = distance(start, tip)
+  const consider = (start: Point, end: Arrival, segments: Segment[], detourCost = 0) => {
+    const { tip, approachCost } = end
+    const chord = distance(start, tip)
     if (chord < 8) return
     const points = sampledRoute(start, segments)
     let length = 0, extent = 0
@@ -102,7 +132,7 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
       extent = Math.max(extent, Math.abs((tip.x - start.x) * (point.y - start.y) - (tip.y - start.y) * (point.x - start.x)) / chord)
       return { previous, point, step }
     })
-    const score = length + detourCost + Math.max(0, 6 - extent) * 6
+    const score = length + detourCost + Math.max(0, 6 - extent) * 6 + approachCost
     if (score >= bestScore) return
     let overlap = 0
     for (const { previous, point, step } of steps) {
@@ -111,20 +141,19 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
       if (score + overlap >= bestScore) return
     }
     bestScore = score + overlap
-    best = { start, segments, clearCurve: overlap < .01 && extent >= 5 }
+    best = { start, segments, clearCurve: overlap < .01 && approachCost < .01 && extent >= 5 }
   }
 
   for (const start of starts) for (const end of ends) {
     const reach = clamp(distance(start.tip, end.tip) * .34, 14, 96)
-    const inView = (point: Point) => ({ x: clamp(point.x, view.left, view.right), y: clamp(point.y, view.top, view.bottom) })
     const aligned = start.tip.y === end.tip.y && start.normal.x && end.normal.x
       || start.tip.x === end.tip.x && start.normal.y && end.normal.y
     for (const length of new Set([Math.min(24, reach), reach, Math.min(128, reach * 1.6)])) {
-      const first = outward(start, length), last = inView(outward(end, length))
+      const first = outward(start, length), last = inView(outward(end, end.approachLength + length))
       // Facing ports otherwise produce a flat line. A small bow can lean to either side.
       for (const bow of aligned ? [-22, 22] : [0]) {
         const departure = inView({ x: first.x + bow * start.normal.y, y: first.y + bow * start.normal.x })
-        consider(start.tip, [{ end: end.tip, controls: [departure, last] }])
+        consider(start.tip, end, [{ end: end.approach, controls: [departure, last] }, { end: end.tip }])
       }
     }
   }
@@ -136,10 +165,10 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     const yRails = [from.top - 14, from.bottom + 14, to.top - 14, to.bottom + 14,
       (from.top + from.bottom + to.top + to.bottom) / 4, view.top + 1, view.bottom - 1]
     for (const start of starts) for (const end of ends) {
-      const a = outward(start, 1), b = outward(end, 1)
+      const a = outward(start, 1), b = inView(outward(end, end.approachLength + 14))
       const via = (turns: Point[]) => {
-        const segments = roundTurns([start.tip, a, ...turns, b, end.tip])
-        if (segments && turns.every(point => contains(view, point))) consider(start.tip, segments, 8 * turns.length)
+        const segments = roundTurns([start.tip, a, ...turns, b, end.tip], end.approachLength)
+        if (segments && turns.every(point => contains(view, point))) consider(start.tip, end, segments, 8 * turns.length)
       }
       via([{ x: a.x, y: b.y }])
       via([{ x: b.x, y: a.y }])
