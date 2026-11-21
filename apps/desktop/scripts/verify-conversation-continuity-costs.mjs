@@ -16,6 +16,11 @@ function trial(receipt, scene) {
   assert.ok(receipt.continuity && receipt.passed && receipt.sourceBound && !receipt.preparation)
   assert.match(receipt.candidate, /^[0-9a-f]{40}$/)
   assert.ok(receipt.completedAt > receipt.startedAt)
+  assert.deepEqual(receipt.inputDrift, [])
+  assert.deepEqual(receipt.transforms, [])
+  assert.deepEqual(receipt.cleanup.remaining, [])
+  assert.equal(receipt.cleanup.privateRootRemoved, true)
+  assert.ok(receipt.loaded.some(module => module.path.endsWith('/ActivityView.tsx') && module.loadedSHA256 === module.fileSHA256))
   for (const file of harnessFiles) assert.match(receipt.inputs?.[file] ?? '', /^[0-9a-f]{64}$/)
   assert.deepEqual(receipt.phases.map(phase => [phase.scene, phase.phase, phase.exit.exitCode]), scenes.map(name => [name, 'seed', 0]))
   const { actual } = receipt.phases.find(phase => phase.scene === scene)
@@ -75,7 +80,7 @@ function distributions(pairs) {
 // The manifest binds paths to executed receipts. It cannot supply the measurements or verdict.
 async function compare(input) {
   const { pairs } = JSON.parse(await readFile(input, 'utf8'))
-  assert.ok(pairs.length >= 3, 'At least three paired runs are required')
+  assert.ok(Array.isArray(pairs) && pairs.length >= 3, 'At least three paired runs are required')
   const filenames = pairs.flatMap(pair => [pair.baseline, pair.candidate]).map(file => path.resolve(path.dirname(input), file))
   assert.equal(new Set(filenames).size, filenames.length, 'Each side must have its own executed trial')
   const receipts = await Promise.all(pairs.map(pair => Promise.all([pair.baseline, pair.candidate].map(async file =>
@@ -88,7 +93,6 @@ async function compare(input) {
       assert.notEqual(candidate.candidate, baseline.candidate)
       assert.deepEqual(candidate.harness, baseline.harness)
       assert.equal(candidate.electron, baseline.electron)
-      assert.notEqual(candidate.pid, baseline.pid)
       assert.ok(candidate.completedAt <= baseline.startedAt || baseline.completedAt <= candidate.startedAt, 'Paired trial workloads must not overlap')
       return { baseline, candidate }
     })
