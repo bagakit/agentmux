@@ -242,22 +242,35 @@ describe('Desktop and Renderer Agent exact run continuity integration', () => {
     const control: SessionControl = {
       kind: 'terminal', hostId: 'local', runId: created.run.runId, run: { runId: created.run.runId }
     }
-    activeSessionControl = control
-    const attached = await runtime.attachSession(renderer.id, control, 0, config)
-    expect(attached.currentSize).toEqual({ cols: 132, rows: 45 })
-    expect(attached.session.control).toEqual(control)
-    // A separate Node client changes the same retained PTY while this Desktop View stays attached.
-    const changed = await runWorker('resize', created.run.runId)
-    expect(changed.run).toMatchObject({ runId: created.run.runId, pid: created.run.pid, cols: 160, rows: 50 })
-    const resized = await waitFor('independent owner resize reaching the existing Renderer', () =>
-      renderer.sentEvents.flatMap((entry) => entry.args as RuntimeEvent[]).find((event) =>
-        event.hostId === 'local' && event.event.type === 'terminal-resized' &&
-        event.event.run.runId === created.run.runId && event.event.cols === 160 && event.event.rows === 50))
-    expect(resized).toMatchObject({ type: 'core', hostId: 'local', event: {
-      type: 'terminal-resized', run: { runId: created.run.runId }, cols: 160, rows: 50
-    } })
-    await runtime.detachSession(renderer.id, attached.attachmentId)
-    detach()
+    try {
+      runtime.setTerminalEventDemand(renderer as any, control.hostId, control.runId, true)
+      const attached = await runtime.attachSession(renderer.id, control, 0, config)
+      expect(attached.currentSize).toEqual({ cols: 132, rows: 45 })
+      expect(attached.session.control).toEqual(control)
+      // A separate Node client changes the same retained PTY while this Desktop View stays attached.
+      const changed = await runWorker('resize', created.run.runId)
+      expect(changed.run).toMatchObject({ runId: created.run.runId, pid: created.run.pid, cols: 160, rows: 50 })
+      const resized = await waitFor('independent owner resize reaching the existing Renderer', () =>
+        renderer.sentEvents.flatMap((entry) => entry.args as RuntimeEvent[]).find((event) =>
+          event.hostId === 'local' && event.event.type === 'terminal-resized' &&
+          event.event.run.runId === created.run.runId && event.event.cols === 160 && event.event.rows === 50))
+      expect(resized).toMatchObject({ type: 'core', hostId: 'local', event: {
+        type: 'terminal-resized', run: { runId: created.run.runId }, cols: 160, rows: 50
+      } })
+      const reattachedAfterResize = await runWorker('attach', created.run.runId)
+      expect(reattachedAfterResize.clientPid).not.toBe(changed.clientPid)
+      expect(reattachedAfterResize.daemonInstance).toBe(created.daemonInstance)
+      expect(reattachedAfterResize.run).toMatchObject({
+        runId: created.run.runId, pid: created.run.pid, cols: 160, rows: 50, state: 'running'
+      })
+      await runtime.detachSession(renderer.id, attached.attachmentId)
+    } finally {
+      detach()
+      // The private fixture creates its Run directly through Core and has no Desktop Host transport.
+      const cleanup = await connectLocalAgentMux({ store: new AgentMuxFileAgentSessionStore(storePath) })
+      try { await cleanup.stopTerminal(control.run) }
+      finally { await cleanup.dispose() }
+    }
   }, 30_000)
 
   it('recovers the original Agent and durable prompt identity in a new Node process without rewriting bytes', async () => {

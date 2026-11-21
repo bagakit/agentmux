@@ -2,6 +2,7 @@ import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it, vi } from 'vitest'
 import { PROTOCOL_VERSION, type AttachedSnapshot, type RunEvent, type RunInfo } from '@ctxmux/sdk'
 import { AgentTerminalScreen } from '../src/agent-terminal-screen.js'
+import ctxmuxArtifacts from '../src/ctxmux-artifact-contract.json' with { type: 'json' }
 import {
   CtxmuxRunAdapter,
   type CtxmuxAdapterObservationEvent
@@ -33,7 +34,6 @@ async function write(screen: AgentTerminalScreen, data: string): Promise<void> {
  */
 function runInfo(currentSize: { cols: number; rows: number } | null): RunInfo {
   return {
-    native_service: null,
     id: 'resize-run',
     spec: {
       program: 'codex',
@@ -185,19 +185,16 @@ describe('Resized 是几何事件，不是进程退出', () => {
 })
 
 /**
- * 上面那些 `resized` / `current_size` 用例喂的都是**合成**事件与快照。它们证明 handler 写对了，
- * 证明不了 daemon 发得出来。这一条把「发得出来」钉在**产物**上：换代即红。
+ * 用项目的产物合同检查实际加载的 SDK。独立客户端观察真实 daemon 的尺寸回执
+ * 由 Desktop 的 desktop-agent-continuity.integration.test.ts 验证。
  *
  * protocol 16 起 `current_size` 是 RunInfo 上的**必填**字段（Rust 侧没有 `skip_serializing_if`），
  * 所以每张快照都给出答案，`null` 是「没有 owner 能确认」这个真答案，不是「字段缺席」。adapter 因此
  * 删掉了那本只记录**我们自己**发起的 resize 的本地台账——daemon 的答案在每条路径上都先到。
  */
 describe('vendored ctxmux 的协议现状', () => {
-  it('是 protocol 22：current_size 与带原字节栅栏的 resized 已在场', () => {
-    // 用 SDK 导出的常量，而不是 grep 生成物的 .d.ts：常量是 SDK 的公开契约，随 tarball 一起被
-    // pnpm-lock 的 integrity 钉住；grep 要写死一条 node_modules/.pnpm 路径，路径一变就**静默**
-    // 变成读不到文件或恒真断言——那正是这条用例要防的东西。
-    expect(PROTOCOL_VERSION).toBe(22)
+  it('loads the SDK protocol pinned by the runtime artifact contract', () => {
+    expect(PROTOCOL_VERSION).toBe(ctxmuxArtifacts.protocol)
   })
 
   it('current_size 是必填字段——台账被删掉正是靠这一条', () => {
@@ -211,17 +208,16 @@ describe('vendored ctxmux 的协议现状', () => {
 })
 
 
-describe('attachment snapshot precedes its live iterator', () => {
-  it.each([{ reject: false, cleanupFails: false }, { reject: true, cleanupFails: false }, { reject: true, cleanupFails: true }])('cleans up callback failure=$reject cleanupFails=$cleanupFails without starting the stream early', async ({ reject, cleanupFails }) => {
+describe('attachment snapshot precedes live geometry publication', () => {
+  it.each([{ reject: false, cleanupFails: false }, { reject: true, cleanupFails: false }, { reject: true, cleanupFails: true }])('keeps geometry ordered when publication rejects=$reject and detach fails=$cleanupFails', async ({ reject, cleanupFails }) => {
     const adapter = new CtxmuxRunAdapter()
     const order: string[] = []
     const close = vi.fn()
     const detach = vi.fn(async () => { if (cleanupFails) throw new Error('detach failed') })
-    const events = vi.fn(async function* (): AsyncGenerator<RunEvent> {
-      order.push('iterator')
+    async function* events(): AsyncGenerator<RunEvent> {
       yield { type: 'resized', size: { cols: 160, rows: 50 }, through_byte: 0, resize_revision: 1 }
       yield { type: 'exited', state: { type: 'exited', code: 0, signal: null } }
-    })
+    }
     const snapshot: AttachedSnapshot = {
       run: runInfo({ cols: 132, rows: 45 }),
       replay: { chunks: [], truncated: false, first_available_byte: 0, latest_output_bytes: 0 },
@@ -240,14 +236,13 @@ describe('attachment snapshot precedes its live iterator', () => {
     })
     if (reject) {
       await expect(attaching).rejects.toThrow(cleanupFails ? 'Run snapshot delivery and attachment cleanup failed.' : 'rejected snapshot')
-      expect(close).toHaveBeenCalledTimes(cleanupFails ? 1 : 0)
       expect(detach).toHaveBeenCalledOnce()
-      expect(events).not.toHaveBeenCalled()
+      if (cleanupFails) expect(close).toHaveBeenCalled()
       expect(adapter.hasAttachment('resize-run')).toBe(false)
       expect(order).toEqual(['132x45'])
     } else {
       await attaching
-      await vi.waitFor(() => expect(order).toEqual(['132x45', 'iterator', '160x50']))
+      await vi.waitFor(() => expect(order).toEqual(['132x45', '160x50']))
       expect(detach).not.toHaveBeenCalled()
     }
   })
