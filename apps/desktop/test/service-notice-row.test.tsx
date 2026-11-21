@@ -27,14 +27,15 @@ beforeEach(() => {
 
 it('separates unread and unconfirmed state from the exact original action and detail', async () => {
   const action = vi.fn(), acknowledge = vi.fn()
-  await dom.render(<SessionMailbox system={{ available: true, notices: [notice('indeterminate', { label: 'Check delivery', run: action })], unread: ['delivery'], acknowledge }} queued={[]} />)
+  const original = notice('indeterminate', { label: 'Check delivery', run: action })
+  await dom.render(<SessionMailbox system={{ available: true, notices: [original], unread: [original], acknowledge }} queued={[]} />)
   const navigation = panel().querySelector('.composer-mailbox__folders')!
   expect(resizeObserve.mock.calls.some(([target]) => target === navigation)).toBe(false)
   await open()
   expect(resizeObserve.mock.calls.some(([target]) => target === navigation)).toBe(true)
   await chooseNotices()
   await act(async () => panel().dispatchEvent(new Event('pointerdown', { bubbles: true })))
-  expect(acknowledge).toHaveBeenCalledWith(['delivery'])
+  expect(acknowledge).toHaveBeenCalledWith([original])
   expect(panel().querySelector('.composer-mailbox__heading-icon')).not.toBeNull()
   expect(panel().querySelector('.composer-mailbox__folders > .liquid-selection')).not.toBeNull()
   const row = panel().querySelector<HTMLButtonElement>('.composer-mailbox__row')!
