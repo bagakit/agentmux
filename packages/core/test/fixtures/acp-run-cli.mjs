@@ -1,11 +1,15 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { setTimeout } from 'node:timers/promises'
 
-if (process.argv.length !== 3 || process.argv[2] !== 'acp' || !process.env.ACP_RUN_TRACE || !process.env.ACP_RUN_RELEASE) process.exit(2)
+const expectedArgs = JSON.parse(process.env.ACP_RUN_EXPECTED_ARGS ?? '["acp"]')
+const invocation = JSON.stringify(process.argv.slice(2))
+if (process.env.ACP_RUN_INVOCATION) appendFileSync(process.env.ACP_RUN_INVOCATION, invocation + '\n')
+if (invocation !== JSON.stringify(expectedArgs) || !process.env.ACP_RUN_TRACE || !process.env.ACP_RUN_RELEASE) process.exit(2)
 if (process.env.AGENTMUX_ACP_ACTOR_TOKEN || process.env.AGENTMUX_HOOK_TOKEN) process.exit(3)
 const sessionId = process.env.ACP_RUN_NATIVE_HISTORY_ID ?? 'fixture-original-acp-session'
 const options = [
@@ -37,6 +41,15 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (method === 'session/new') {
     while (!existsSync(process.env.ACP_RUN_RELEASE)) await setTimeout(20)
     reply({ sessionId, configOptions: configuration })
+    if (process.env.ACP_RUN_CLOSE_INPUT_SIGNAL) {
+      const closed = once(process.stdin, 'close')
+      process.stdin.destroy()
+      await closed
+      try { closeSync(0) } catch (error) { if (error.code !== 'EBADF') throw error }
+      appendFileSync(process.env.ACP_RUN_CLOSE_INPUT_SIGNAL, 'native input closed')
+      await setTimeout(120_000)
+      break
+    }
   } else if (method === 'session/resume' && params.sessionId === sessionId && process.env.ACP_RUN_RESUME_RELEASE) {
     while (!existsSync(process.env.ACP_RUN_RESUME_RELEASE)) await setTimeout(20)
     reply(readFileSync(process.env.ACP_RUN_RESUME_RELEASE, 'utf8') === 'mismatch' ? { sessionId: 'fixture-foreign-acp-session' } : {})
@@ -80,7 +93,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'session/cancel' && params.sessionId === sessionId && id === undefined && pendingPrompt) {
     cancelNotified = true
   } else if (method === undefined && pendingPrompt) {
-    if (id === 41 && result?.outcome?.outcome === 'selected' && result.outcome.optionId === 'native-deny-exact') permission('41', 'second-tool-call')
+    if (process.env.ACP_RUN_EXPECTED_ARGS && id === 41 && result?.outcome?.outcome === 'selected' && result.outcome.optionId === 'native-allow-exact') {
+      send({ id: pendingPrompt, result: { stopReason: 'end_turn' } })
+      pendingPrompt = undefined
+    } else if (id === 41 && result?.outcome?.outcome === 'selected' && result.outcome.optionId === 'native-deny-exact') permission('41', 'second-tool-call')
     else if (id === '41' && result?.outcome?.outcome === 'cancelled' && cancelNotified) {
       while (!existsSync(process.env.ACP_RUN_CANCEL_RELEASE)) await setTimeout(20)
       send({ id: pendingPrompt, result: { stopReason: 'cancelled' } })

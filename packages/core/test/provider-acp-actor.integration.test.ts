@@ -1,5 +1,7 @@
-import { execFile } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -10,10 +12,186 @@ import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
+import { acpActor } from '../src/providers/acp-owner.js'
 
 const exec = promisify(execFile)
 const entry = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
 type RecordedRequest = { pid: number; id?: number | string; method: string; params: unknown; result?: unknown }
+
+it('cannot acknowledge a prompt when the original native writer is closed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'acp-original-writer-'))
+  const release = join(root, 'session-ready')
+  const closed = join(root, 'native-input-closed')
+  const trace = join(root, 'native-requests.ndjson')
+  await writeFile(release, '')
+  // The deployed owner runs from the built package. Only the native CLI is a fixture.
+  const { AgentProviderRegistry: BuiltRegistry } = await import('../dist/index.js')
+  const built = new BuiltRegistry().get('antigravity')
+  const plan = await built.prepareManagedLaunch!({
+    command: entry('./fixtures/acp-run-cli.mjs'), args: [], env: {
+      ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release, ACP_RUN_CLOSE_INPUT_SIGNAL: closed
+    }
+  }, 'original-writer-operation', { kind: 'create', workspacePath: root, invocationArgs: [], prompt: '', launchOptions: { interaction: 'acp' } })
+  expect(JSON.parse(plan.plan.args[1]!)).toEqual({
+    command: entry('./fixtures/acp-run-cli.mjs'), args: [], cwd: root
+  })
+  const processEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_')))
+  const child = spawn(plan.plan.command, plan.plan.args, { cwd: root, env: { ...processEnv, ...plan.plan.env }, stdio: ['ignore', 'ignore', 'pipe'] })
+  let diagnostic = ''
+  child.stderr.on('data', bytes => { diagnostic = (diagnostic + bytes.toString()).slice(-2048) })
+  try {
+    const { actorId, lifecycleOperationId, token } = plan.nativeActor!
+    const identity = { actorId, lifecycleOperationId, processId: child.pid! }
+    const signal = AbortSignal.timeout(8_000)
+    await until(() => access(closed).then(() => true, () => false), Boolean, 'the original CLI has closed its stdin', 6000)
+      .catch(error => { throw new Error(diagnostic || error.message, { cause: error }) })
+    const original = await acpActor.inspect(identity, token, signal)
+    expect(original).toMatchObject({ state: 'ready', sessionId: 'fixture-original-acp-session' })
+    await expect(acpActor.submitPrompt(identity, token, {
+      sessionId: 'fixture-original-acp-session', requestId: 'acp-prompt-' + 'a'.repeat(64),
+      prompt: 'a'.repeat(512 * 1024)
+    }, signal)).rejects.toMatchObject({ code: 'AGENT_ACP_ACTOR_UNCONFIRMED' })
+    const requests: RecordedRequest[] = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    expect(requests.map(request => request.method)).toEqual(['initialize', 'session/new'])
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit')
+      child.kill('SIGTERM')
+      const cleanupTimeout = setTimeout(() => child.kill('SIGKILL'), 2000)
+      try { await exited } finally { clearTimeout(cleanupTimeout) }
+    }
+    await rm(root, { recursive: true, force: true })
+  }
+}, 15000)
+
+it('qualifies a terminal-only Executor without removing Antigravity ACP from the Host', async () => {
+  const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
+    ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
+  const core = await scope.client()
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
+  let started: { agentSessionId: string; run: AgentMuxRunRef } | undefined
+  try {
+    const executorId = 'terminal-wrapper'
+    const command = join(scope.root, 'terminal-wrapper.sh')
+    await writeFile(command, '#!/bin/sh\nexec /bin/sleep 180\n', { mode: 0o700 })
+    await rpc.call('settings.executors.register', { hostId: 'local', executorId, input: { config: {
+      providerId: 'antigravity', label: 'Original terminal wrapper', command, args: [], env: {},
+      injectAgentMuxGuide: false, terminalOnly: true
+    } } })
+    const exact = (await rpc.call('settings.executors.discover', { hostId: 'local', executorId })).executors[0]
+    expect(exact).toMatchObject({ executorId, terminalOnly: true, launchOptions: [{ id: 'sandbox' }] })
+    const original = (await rpc.call('settings.executors.discover', { hostId: 'local', executorId: 'antigravity' })).executors[0]
+    expect(original?.launchOptions?.map(option => option.id)).toEqual(['interaction', 'sandbox'])
+
+    const state = await new AgentMuxSpatialStateStore(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json')).read()
+    const { spaceId, zoneId } = state!.graph.bindings[0]!
+    const cli = [entry('../bin/amux'), '--endpoint', `unix:${scope.socketPath}`, 'agent', 'open', '--space', spaceId, '--zone', zoneId,
+      '--new-tab', '--executor', executorId]
+    const choices = join(scope.root, 'interaction.json')
+    await writeFile(choices, JSON.stringify({ interaction: 'acp' }))
+    const before = await core.listRuns()
+    await expect(core.createAgentWithDelivery({ providerId: 'antigravity', executorId,
+      createOperationId: 'refused-desktop-acp', workspacePath: scope.root, commandOverride: command,
+      terminalOnly: true, launchOptions: { interaction: 'acp' } })).rejects.toMatchObject({
+      code: 'AGENT_EXECUTOR_INTERACTION_UNSUPPORTED'
+    })
+    const refused = await exec(process.execPath, [...cli, '--operation-id', 'refused-acp', '--launch-options', choices], { env: scope.env })
+      .then(result => result.stdout, error => error.stdout || error.stderr)
+    expect(refused).toContain('AGENT_EXECUTOR_INTERACTION_UNSUPPORTED')
+    expect(await core.listRuns()).toEqual(before)
+    const result = await exec(process.execPath, [...cli, '--operation-id', 'allowed-terminal'], { env: scope.env })
+    const { agentSessionId, runId } = JSON.parse(result.stdout).result.agent
+    started = { agentSessionId, run: { runId } }
+    expect(await core.readAgentSession(agentSessionId)).toMatchObject({ agentSessionId, executorId, run: { runId } })
+    expect((await core.listRuns()).find(run => run.runId === runId)?.state).toBe('running')
+  } finally {
+    try {
+      if (started) await core.stopAgent(started.agentSessionId, started.run, { operationId: 'stop-terminal-fixture' }).catch(() => {})
+      await rpc.dispose()
+    } finally { await scope.cleanup() }
+  }
+}, 30000)
+
+it.each([
+  { providerId: 'dsh', argv: ['--profile', 'acp'], selectedMode: false },
+  { providerId: 'kiro', argv: ['acp'], selectedMode: true },
+  { providerId: 'omp', argv: ['--mode', 'acp'], selectedMode: true }
+])('uses the exact $providerId invocation for creation, input and resume', async ({ providerId, argv, selectedMode }) => {
+  const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
+    ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
+  const core = await scope.client()
+  let started: { agentSessionId: string; run: AgentMuxRunRef } | undefined
+  try {
+    const invocation = join(scope.root, 'native-invocation.ndjson')
+    const trace = join(scope.root, 'native-requests.ndjson')
+    const release = join(scope.root, 'native-response-ready')
+    await writeFile(release, 'resume the original')
+    const catalog = await core.catalog()
+    expect(catalog.find(item => item.id === providerId)).toMatchObject({ acpStrategy: { kind: 'adapter' } })
+    await core.configureHostExecutor({ executorId: providerId, config: {
+      providerId, label: providerId, command: entry('./fixtures/acp-run-cli.mjs'), args: [],
+      env: { ACP_RUN_EXPECTED_ARGS: JSON.stringify(argv), ACP_RUN_INVOCATION: invocation, ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release,
+        ACP_RUN_RESUME_RELEASE: release }, injectAgentMuxGuide: false
+    } })
+    const state = await new AgentMuxSpatialStateStore(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json')).read()
+    const { spaceId, zoneId } = state!.graph.bindings[0]!
+    const cli = [entry('../bin/amux'), '--endpoint', `unix:${scope.socketPath}`]
+    const launchOptions = join(scope.root, 'launch-options.json')
+    await writeFile(launchOptions, JSON.stringify({ interaction: 'acp' }))
+    const operationId = `open-${providerId}-fixture`
+    const opened = await exec(process.execPath, [...cli, 'agent', 'open', '--space', spaceId, '--zone', zoneId,
+      '--new-tab', '--executor', providerId, '--operation-id', operationId,
+      ...(selectedMode ? ['--launch-options', launchOptions] : [])], { env: scope.env })
+    const { agentSessionId, runId } = JSON.parse(opened.stdout).result.agent
+    started = { agentSessionId, run: { runId } }
+    const readInvocation = () => readFile(invocation, 'utf8').then(body => body.trim().split('\n').map(line => JSON.parse(line)), error => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const [actualArgv] = await until(readInvocation, invocations => invocations.length > 0, 'invocation of the original native process')
+    expect(actualArgv).toEqual(argv)
+    await core.refreshAgentSession(agentSessionId, { runId })
+    const original = await until(() => core.readAgentSession(agentSessionId), session =>
+      session?.structuredPromptInput === true && !!session.nativeHandle, 'confirmed original native Session')
+    expect(original).toMatchObject({ agentSessionId, providerId, run: { runId }, structuredPromptInput: true,
+      nativeHandle: { kind: 'provider', providerId, sessionId: 'fixture-original-acp-session' } })
+    expect((await core.statusAgent(agentSessionId)).capabilities).toMatchObject({ timeline: 'streaming', permission: 'respond' })
+    const promptFile = join(scope.root, 'prompt.json')
+    await writeFile(promptFile, JSON.stringify({ prompt: 'Original native permission diagnostic', expectedRun: { runId },
+      execution: 'immediate', admissionIntent: { kind: 'session-conversation' } }))
+    const input = JSON.parse((await exec(process.execPath, [...cli, 'agent', 'input', 'submit', '--session', agentSessionId,
+      '--operation-id', `prompt-${providerId}-fixture`, '--input', promptFile], { env: scope.env })).stdout).result
+    const admitted = await until(() => core.inspectAgentPromptSubmission(input.key), record =>
+      record?.admission?.native?.outcome === 'admitted', 'confirmed original native prompt dispatch')
+    const permission = await until(async () => (await core.readAgentSession(agentSessionId))?.pendingInteraction?.request,
+      request => request?.kind === 'permission', 'the original Provider permission')
+    expect(permission).toMatchObject({ evidence: { source: 'acp', acpAdapterId: providerId, acpSessionId: 'fixture-original-acp-session' } })
+    const answer = join(scope.root, 'answer.json')
+    await writeFile(answer, JSON.stringify({ agentSessionId, expectedRun: { runId },
+      operationId: `permission-${providerId}-fixture`, expectedRequest: permission,
+      response: { kind: 'permission', requestId: permission?.id, decision: { outcome: 'selected', optionId: 'native-allow-exact' } } }))
+    const response = await exec(process.execPath, [...cli, 'agent', 'interaction', 'respond', '--input', answer], { env: scope.env })
+    expect(JSON.parse(response.stdout).result).toMatchObject({ delivery: 'acp-acknowledged' })
+    await until(() => core.statusAgent(agentSessionId), status => status.observation.semantic === 'idle',
+      'the original native prompt completion')
+    const restarted = JSON.parse((await exec(process.execPath, [...cli, 'agent', 'restart', '--session', agentSessionId,
+      '--run', runId, '--operation-id', `restart-${providerId}-fixture`], { env: scope.env })).stdout).result.session
+    started = restarted
+    expect(restarted.run.runId).not.toBe(runId)
+    expect(restarted).toMatchObject({ agentSessionId, nativeHandle: original!.nativeHandle })
+    expect(await readInvocation()).toEqual([argv, argv])
+    const requests: RecordedRequest[] = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    expect(requests.map(request => request.method)).toEqual(['initialize', 'session/new', 'session/prompt', 'client-response', 'initialize', 'session/resume'])
+    expect(admitted?.admission?.native).toMatchObject({ requestId: requests[2]!.id })
+    expect(requests[2]!.params).toMatchObject({ sessionId: 'fixture-original-acp-session',
+      prompt: [{ type: 'text', text: 'Original native permission diagnostic' }] })
+    expect(requests[5]!.params).toMatchObject({ sessionId: 'fixture-original-acp-session', cwd: scope.root })
+  } finally {
+    try {
+      if (started) await core.stopAgent(started.agentSessionId, started.run, { operationId: `stop-${providerId}-fixture` }).catch(() => {})
+    } finally { await scope.cleanup() }
+  }
+}, 30000)
 
 it('opens and rejoins one ACP Session, then awaits an exact resume before binding a replacement Run', async () => {
   const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
