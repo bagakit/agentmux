@@ -49,7 +49,7 @@ async function showMailbox(op = originalOp) {
   if (!panel.showPopover) Object.defineProperty(panel, 'showPopover', { configurable: true, value() {
     const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: 'open' }); panel.dispatchEvent(event)
   } })
-  await click(action(card(op), '在 Outbox 查看待发消息和操作'))
+  await click(action(card(op), '全文 · 在 Outbox 查看这条待发消息'))
   expect(row(op)).not.toBeNull()
   expect(row(op).querySelector('.composer-outbox__inline')).not.toBeNull()
 }

@@ -10,7 +10,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/pending-delivery-layout
       'drop-terminal-port': ['apps/desktop/src/renderer/src/lib/pending-delivery-layout.ts', 'let top = terminal ? readTerminalInputOverlapTop(terminal, popup) : undefined', 'let top: number | undefined = undefined'],
       'drop-interaction-anchor': ['apps/desktop/src/renderer/src/components/SessionPane.tsx', 'surfaceRef={interactionRef}', 'surfaceRef={undefined}'],
       'hidden-observation': ['apps/desktop/src/renderer/src/lib/pending-delivery-layout.ts', 'mutation.disconnect(); stopTerminal()', 'mutation.disconnect()'],
-      'drop-composer-layout': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'pendingLayout={pendingLayout}', 'pendingLayout={undefined}']
+      'drop-composer-layout': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'pendingLayout={pendingLayout}', 'pendingLayout={undefined}'],
+      'keep-pending-hover': ['apps/desktop/src/renderer/src/components/ComposerPendingDelivery.tsx', 'setHoveredId(null)\n    setSelectedId(id)', 'setSelectedId(id)']
     }
     const change = changes[mutation]
     if (!change) throw Error('Unknown pending layout mutation: ' + mutation)

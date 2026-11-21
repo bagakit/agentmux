@@ -15,7 +15,7 @@ const strip = `document.querySelector('.composer-pending:not([hidden])')`;
 const selectedCard = `${strip}.querySelector('.composer-pending__card[data-selected="true"]')`;
 const panel = `${surface}.querySelector('.composer-mailbox')`;
 const send = `${selectedCard}.querySelector('.composer-pending__send')`;
-const more = `${strip}.querySelector('.composer-pending__count[aria-label="在 Outbox 查看待发消息和操作"]')`;
+const more = `${selectedCard}.querySelector('button[aria-label="全文 · 在 Outbox 查看这条待发消息"]')`;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function evaluate(expression) {
   const value = await win.webContents.executeJavaScript(`(async()=>{try{return await eval(${JSON.stringify(expression)})}catch(error){return{__probeError:true,name:error.name,message:error.message,stack:error.stack}}})()`);

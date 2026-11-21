@@ -40,6 +40,20 @@ api.ui.writeClipboardText = async text => { if (copyFails) throw new Error('Priv
 api.continuousProgress.list = async () => []
 // The fixture supplies existing Store/API facts; it never owns admission or sends to a user Run.
 const probe = {
+  seedPendingNavigation(appearance: 'dark' | 'light') {
+    base.mode('terminal')
+    updateThemeSelection({ ...useAppStore.getState().config?.appearance, appAppearance: appearance })
+    const [session, neighbor] = useAppStore.getState().sessions
+    const entries = ['核对当前工作区的恢复状态。', '保留原草稿，再查看这条消息的完整内容。', '确认相邻工作区仍在运行。'].map((text, index) => ({
+      operationId: `private-pending-navigation-${index}`, runId: session!.control.run.runId, text,
+      status: 'queued' as const, promptCondition: null, awaitingExplicitSend: true as const, enqueuedAt: Date.now() + index
+    }))
+    flushSync(() => useAppStore.setState({
+      agentComposerDrafts: { [session!.id]: '保留当前输入草稿', [neighbor!.id]: '邻侧草稿保持可用' },
+      agentSteerQueues: { [session!.id]: entries }
+    }))
+    return entries
+  },
   seedQueuedEditor(appearance: 'dark' | 'light', long: boolean) {
     base.mode('terminal')
     updateThemeSelection({ ...useAppStore.getState().config?.appearance, appAppearance: appearance })

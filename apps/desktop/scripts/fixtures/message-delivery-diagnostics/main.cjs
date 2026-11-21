@@ -34,6 +34,43 @@ async function capture(width, state, settle = true) {
   assert.ok(png.length > 0); await fs.writeFile(path.join(evidence, file), png)
   result.frames.push({ width, state, file, sha256: createHash('sha256').update(png).digest('hex') })
 }
+async function pendingNavigationScene(width) {
+  const touch = width === 320
+  const entries = await evaluate(`deliveryDiagnostics.seedPendingNavigation(${JSON.stringify(touch ? 'light' : 'dark')})`)
+  const strip = "document.querySelector('.composer-pending:not([hidden])')"
+  const card = index => `${strip}.querySelector('[data-queue-index="${index}"]')`
+  const terminal = `${surface}.querySelector('.xterm')`
+  const originalFacts = `(() => {
+    const { drafts, queues, sessions } = deliveryDiagnostics.facts()
+    return { drafts, queues, sessions, terminal: ${terminal}.getBoundingClientRect().toJSON() }
+  })()`
+  await waitFor(`${strip}?.dataset.positioned === 'true' && ${terminal}`)
+  const before = await evaluate(originalFacts)
+  let index = 0
+  if (!touch) {
+    await evaluate(`${card(0)}.focus()`)
+    const point = await evaluate(`(() => { const rect = ${card(0)}.getBoundingClientRect(); return { x: rect.x + 24, y: rect.y + rect.height / 2 } })()`)
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    for (const next of [1, 2]) {
+      await key('ArrowDown', 'ArrowDown', 40)
+      assert.equal(await evaluate(`document.activeElement === ${card(next)} && ${card(next)}.dataset.selected === 'true'`), true,
+        'Focused and selected pending card advance together under a stationary mouse')
+    }
+    await key('ArrowUp', 'ArrowUp', 38)
+    index = 1
+    assert.equal(await evaluate(`document.activeElement === ${card(index)} && ${card(index)}.dataset.selected === 'true'`), true)
+  }
+  const fullText = `${card(index)}.querySelector('.composer-pending__more')`
+  assert.equal(await evaluate(`${fullText}.textContent.trim()`), `${index + 1}/3全文`)
+  assert.match(await evaluate(`${fullText}.getAttribute('aria-label')`), /^全文/)
+  await capture(width, touch ? 'pending-navigation-touch' : 'pending-navigation-keyboard')
+  await click(fullText, touch)
+  const record = `${mailbox}.querySelector('[data-record-key="queue:${entries[index].operationId}"]')`
+  await waitFor(`${record}?.textContent.includes(${JSON.stringify(entries[index].text)})`)
+  assert.deepEqual(await evaluate(originalFacts), before, 'Full text selection preserves both drafts, the original queue, Sessions and terminal geometry')
+  await capture(width, 'pending-navigation-original')
+  result.events.push({ width, interaction: touch ? 'touch' : 'keyboard and mouse', originalOperationId: entries[index].operationId })
+}
 async function journalWaitingScene(width) {
   const touch = width === 320
   const seeded = await evaluate(`deliveryDiagnostics.seedJournalWait(${JSON.stringify(touch ? 'light' : 'dark')})`)
@@ -466,6 +503,20 @@ app.whenReady().then(async () => {
       return
     }
     await waitFor('Boolean(window.deliveryDiagnostics)')
+    if (only === 'pending-navigation') {
+      for (const width of [640, 320]) {
+        result.stage = `${width}-pending-navigation`
+        if (result.events.length) await win.loadFile(html)
+        await waitFor('Boolean(window.deliveryDiagnostics)')
+        await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: width * 2 + 1, height: 820, deviceScaleFactor: 1, mobile: false })
+        await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: width === 320 })
+        await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: width === 320 ? 'reduce' : 'no-preference' }] })
+        await pendingNavigationScene(width)
+      }
+      assert.equal(result.frames.length, 4)
+      result.passed = true
+      return
+    }
     if (only === 'journal-wait') {
       for (const width of [640, 320]) {
         result.stage = `${width}-journal-wait`

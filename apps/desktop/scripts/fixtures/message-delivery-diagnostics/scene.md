@@ -21,6 +21,8 @@ node apps/desktop/scripts/capture-message-delivery-diagnostics.mjs
 
 `--repeat-pending-state` 在同一已加载组件中重复短状态，必须在真实界面的唯一状态断言上失败。编译清单保留源码指纹。产品预览只读合成回执，不操作用户 Session。
 
+`--only=pending-navigation` 在同一 Message Tool 输入区挂载三条待发。640px 深色保持真实鼠标位置，连续用方向键移动并核对焦点与主卡，点击「全文」打开原第二条。320px 浅色用触摸打开正确条目，同时验证 44px 命中和减少动态。两处均比对原队列、双方草稿、Session 与终端几何。
+
 ## 诊断摘要与完整资料（density）
 
 `--only=queued-editor` 从同一 WorkspaceWorkbench 的悬浮待发卡片打开编辑，在 640px 和 320px 分屏中分别采集明暗主题，核对编辑框通栏、底栏命中和原终端几何。窄面采集展开正文的状态，核对原字段、原选区及动作，插入更长正文验证字段内滚动，再用键盘收起并撤销原生输入。真实复制、取消和保存经过现有 Renderer 与队列 owner。窄浅色另外复现保存冲突，检查原编辑稿、字段关联的完整诊断及 Save 同时可达，再从邮箱的同一条 Inputs 记录打开共享编辑器，验证 Escape 取消后原队列不变。
