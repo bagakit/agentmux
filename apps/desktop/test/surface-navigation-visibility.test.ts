@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { surfaceNavigationVisibility } from '../src/renderer/src/lib/surface-navigation-visibility.js'
 import { activeTopicIdFromLayout } from '../src/renderer/src/lib/scratch-topic-layout.js'
 import { collectSurfaceMemoryCandidates } from '../src/renderer/src/lib/surface-memory-budget-candidates.js'
-import { createWorkspaceLayout } from '@agentmux/layout'
+import { visibleSessionIds } from '../src/renderer/src/lib/session-visibility.js'
+import { createWorkspaceLayout, type WorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { SCRATCH_WORKSPACE_ID } from '../src/shared/contracts.js'
 
@@ -48,6 +49,66 @@ function terminalTab(id: string, workspaceId = 'workspace-1') {
   })
 }
 
+function visibilityForTab(
+  tab: ReturnType<typeof createWorkbenchTab>,
+  layout: WorkspaceLayout,
+  tabs: Parameters<typeof surfaceNavigationVisibility>[0]['tabs'],
+  input: Omit<Parameters<typeof surfaceNavigationVisibility>[0], 'layouts' | 'tabs'>,
+  regionId?: string
+) {
+  return surfaceNavigationVisibility({ ...input, tabs, layouts: { [tab.workspaceId]: layout } }).forSurface(tab, regionId)
+}
+
+function scratchVisibilityFixture(tabCount: number, includeFiles = true) {
+  const scratch = Array.from({ length: tabCount }, (_, index) => ({
+    ...(includeFiles && index % 2 === 1 ? fileTab(`file-${index}`, SCRATCH_WORKSPACE_ID)
+      : terminalTab(`shell-${index}`, SCRATCH_WORKSPACE_ID)),
+    topicId: index < tabCount / 2 ? 'topic-a' : 'topic-b'
+  }))
+  const layout = createWorkspaceLayout('scratch', scratch.map(tab => tab.id))
+  let groupReads = 0
+  const observed = { ...layout, get groups() { groupReads++; return layout.groups } }
+  return {
+    input: {
+      tabs: Object.fromEntries(scratch.map(tab => [tab.id, tab])),
+      layouts: { [SCRATCH_WORKSPACE_ID]: observed },
+      activeWorkspaceId: SCRATCH_WORKSPACE_ID,
+      workbenchVisible: true,
+      documents: {}, dirtyDocuments: {}, savingDocuments: {}
+    },
+    groupReads: () => groupReads
+  }
+}
+
+it('resource budget reads one active Scratch layout regardless of candidate count', () => {
+  const small = scratchVisibilityFixture(12)
+  const large = scratchVisibilityFixture(524)
+  expect(collectSurfaceMemoryCandidates(small.input)).toHaveLength(6)
+  const candidates = collectSurfaceMemoryCandidates(large.input)
+  expect(candidates).toHaveLength(262)
+  expect(candidates.filter(candidate => candidate.navigationContextActive)).toHaveLength(131)
+  expect(candidates.some(candidate => candidate.visible)).toBe(false)
+  expect(small.groupReads()).toBeGreaterThan(0)
+  expect(large.groupReads()).toBe(small.groupReads())
+  expect(large.groupReads()).toBeLessThanOrEqual(2)
+})
+
+it('resource budget does not read an active layout that has only terminals', () => {
+  const { input, groupReads } = scratchVisibilityFixture(48, false)
+  expect(collectSurfaceMemoryCandidates(input)).toEqual([])
+  expect(groupReads()).toBe(0)
+})
+
+it('notification visibility reads one active Scratch layout regardless of tab count', () => {
+  const small = scratchVisibilityFixture(12)
+  const large = scratchVisibilityFixture(524)
+  expect(visibleSessionIds(small.input)).toEqual(new Set(['session:shell-0']))
+  expect(visibleSessionIds(large.input)).toEqual(new Set(['session:shell-0']))
+  expect(small.groupReads()).toBeGreaterThan(0)
+  expect(large.groupReads()).toBe(small.groupReads())
+  expect(large.groupReads()).toBeLessThanOrEqual(2)
+})
+
 it('resource owners skip covered layouts and keep exact visible projections', () => {
   const scratch = Array.from({ length: 48 }, (_, index) => ({
     ...(index % 2 === 0 ? fileTab(`file-${index}`, SCRATCH_WORKSPACE_ID)
@@ -83,11 +144,11 @@ it('resource owners skip covered layouts and keep exact visible projections', ()
   expect(memory.filter(candidate => candidate.visible).map(candidate => candidate.id)).toEqual(['region:file-0'])
   expect(groupReads).toEqual({ scratch: 0, other: 0 })
 
-  const reopened = surfaceNavigationVisibility(tabs['shell-3']!, layouts[SCRATCH_WORKSPACE_ID], tabs, { ...input, workbenchVisible: true })
+  const reopened = surfaceNavigationVisibility({ ...input, workbenchVisible: true }).forSurface(tabs['shell-3']!)
   expect(groupReads.scratch).toBeGreaterThan(0)
   expect(groupReads.other).toBe(0)
   expect(reopened.navigationContextActive).toBe(true)
-  expect(surfaceNavigationVisibility(tabs['shell-25']!, layouts[SCRATCH_WORKSPACE_ID], tabs, { ...input, workbenchVisible: true }).navigationContextActive).toBe(false)
+  expect(visibilityForTab(tabs['shell-25']!, layouts[SCRATCH_WORKSPACE_ID], tabs, { ...input, workbenchVisible: true }).navigationContextActive).toBe(false)
 })
 
 // ---------------------------------------------------------------------------
@@ -102,11 +163,11 @@ describe('surfaceNavigationVisibility 的取值', () => {
     const layout = createWorkspaceLayout('group', [first.id, second.id])
     const input = { activeWorkspaceId: 'workspace-1', workbenchVisible: true }
 
-    expect(surfaceNavigationVisibility(first, layout, tabs, input)).toEqual({
+    expect(visibilityForTab(first, layout, tabs, input)).toEqual({
       navigationContextActive: true,
       tabVisible: true
     })
-    expect(surfaceNavigationVisibility(second, layout, tabs, input)).toEqual({
+    expect(visibilityForTab(second, layout, tabs, input)).toEqual({
       navigationContextActive: true,
       tabVisible: false
     })
@@ -117,7 +178,7 @@ describe('surfaceNavigationVisibility 的取值', () => {
     const layout = createWorkspaceLayout('group', [tab.id])
 
     expect(
-      surfaceNavigationVisibility(tab, layout, { [tab.id]: tab }, {
+      visibilityForTab(tab, layout, { [tab.id]: tab }, {
         activeWorkspaceId: 'another-workspace',
         workbenchVisible: true
       })
@@ -129,7 +190,7 @@ describe('surfaceNavigationVisibility 的取值', () => {
     const layout = createWorkspaceLayout('group', [tab.id])
 
     expect(
-      surfaceNavigationVisibility(tab, layout, { [tab.id]: tab }, {
+      visibilityForTab(tab, layout, { [tab.id]: tab }, {
         activeWorkspaceId: 'workspace-1',
         workbenchVisible: false
       })
@@ -145,11 +206,11 @@ describe('surfaceNavigationVisibility 的取值', () => {
     const layout = createWorkspaceLayout('group', [shown.id, hidden.id])
     const input = { activeWorkspaceId: SCRATCH_WORKSPACE_ID, workbenchVisible: true }
 
-    expect(surfaceNavigationVisibility(shown, layout, tabs, input)).toEqual({
+    expect(visibilityForTab(shown, layout, tabs, input)).toEqual({
       navigationContextActive: true,
       tabVisible: true
     })
-    expect(surfaceNavigationVisibility(hidden, layout, tabs, input)).toEqual({
+    expect(visibilityForTab(hidden, layout, tabs, input)).toEqual({
       navigationContextActive: false,
       tabVisible: false
     })
@@ -210,17 +271,17 @@ describe('surfaceNavigationVisibility 的取值', () => {
       '当前 Topic 没解析成 topic-A，这批输入观察不到投影'
     ).toBe('view:topic-a')
 
-    expect(surfaceNavigationVisibility(leftShown, layout, tabs, input)).toEqual({
+    expect(visibilityForTab(leftShown, layout, tabs, input)).toEqual({
       navigationContextActive: true,
       tabVisible: true
     })
     // 主角：存着的活动项是别的 Topic，投影把 right 组的活动项改成这一张，所以它在屏上。
     expect(
-      surfaceNavigationVisibility(rightProjected, layout, tabs, input),
+      visibilityForTab(rightProjected, layout, tabs, input),
       'Topic 投影没有把另一组的活动项重定向到当前 Topic——在屏的 Tab 被判成隐藏，会被回收'
     ).toEqual({ navigationContextActive: true, tabVisible: true })
     // 对照：它是 right 组存着的活动项，但属于另一个 Topic，投影后不再是活动项。
-    expect(surfaceNavigationVisibility(rightStored, layout, tabs, input)).toEqual({
+    expect(visibilityForTab(rightStored, layout, tabs, input)).toEqual({
       navigationContextActive: false,
       tabVisible: false
     })
@@ -248,7 +309,7 @@ describe('surfaceNavigationVisibility 的取值', () => {
     ).toBe('view:topic-a')
 
     expect(
-      surfaceNavigationVisibility(unbound, layout, tabs, input),
+      visibilityForTab(unbound, layout, tabs, input),
       '未绑定 Topic 的 Tab 被判成上下文已离开——它的面永远等不到 TTL，是泄漏'
     ).toEqual({ navigationContextActive: true, tabVisible: false })
   })
@@ -285,7 +346,7 @@ describe('surfaceNavigationVisibility 的取值', () => {
     ).toBe('view:topic-a')
 
     expect(
-      surfaceNavigationVisibility(bound, layout, tabs, input),
+      visibilityForTab(bound, layout, tabs, input),
       '停在未绑 Topic 的页上时，绑了 Topic 的隐藏面被判成上下文已离开——它们永不冷泊，是泄漏'
     ).toEqual({ navigationContextActive: true, tabVisible: false })
   })
@@ -328,7 +389,7 @@ describe('内存预算沿用统一在屏判定', () => {
     // 用准确 Region 对齐实际 file/browser 候选。
     const expected = new Map(
       Object.values(tabs).map((tab) => {
-        const { navigationContextActive, tabVisible } = surfaceNavigationVisibility(
+        const { navigationContextActive, tabVisible } = visibilityForTab(
           tab,
           layout,
           tabs,
