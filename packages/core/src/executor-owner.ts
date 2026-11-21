@@ -56,7 +56,7 @@ function revision(config: AgentExecutorConfig): string {
     env: Object.fromEntries(Object.entries(config.env).sort(([a], [b]) => a.localeCompare(b))) })).digest('hex')
 }
 
-/** One target-Host command resolver for discovery and admitted launches. It never executes a program. */
+/** Observe command availability in the inventory's context. It never executes a program. */
 async function probeCommand(config: AgentExecutorConfig, environment: NodeJS.ProcessEnv): Promise<Probe> {
   if (!isAbsolute(config.command) && config.command.includes('/')) return { availability: 'check-failed', cause: {
     code: 'EXECUTABLE_WORKSPACE_REQUIRED', message: 'This saved Executor command is relative to its launch workspace. The inventory has no working directory; its original command and existing Agents are retained.'
@@ -206,14 +206,20 @@ export class AgentMuxHostExecutorOwner {
     return { runtimeId: this.options.runtimeId, executors }
   }
 
-  async resolve(executorId: string): Promise<AgentMuxResolvedHostExecutor> {
+  /** The saved declaration is independent of the inventory's executable observation. */
+  async readConfiguration(executorId: string): Promise<AgentMuxResolvedHostExecutor> {
     const id = text(executorId, 'Executor ID', 512)
     const state = await this.read(), selected = (await this.entries(state.executors, id)).get(id)
     if (!selected) throw new AgentMuxError('The requested Executor is not registered on this target Host. Register its existing command or choose a discovered Executor.', 'HOST_EXECUTOR_NOT_FOUND')
     const { config, source } = selected
+    return { config: structuredClone(config), descriptor: this.descriptor(id, config, source, state.registrationRevisions[id]) }
+  }
+
+  async resolve(executorId: string): Promise<AgentMuxResolvedHostExecutor> {
+    const { config, descriptor } = await this.readConfiguration(executorId)
     const observation = await this.observe(config)
-    return { config: structuredClone({ ...config, ...(observation.executable ? { command: observation.executable } : {}) }),
-      descriptor: { ...this.descriptor(executorId, config, source, state.registrationRevisions[executorId]), ...observation } }
+    return { config: { ...config, ...(observation.executable ? { command: observation.executable } : {}) },
+      descriptor: { ...descriptor, ...observation } }
   }
 
   /** Borrow private launch configurations from one inventory cut without probing commands. */

@@ -4,7 +4,7 @@ import { CTXMUX_VERSION } from './ctxmux-run-adapter.js'
 import { AgentMuxError } from './errors.js'
 import { AGENTMUX_TERMINAL_PROGRAM, removeHostColorSignals } from './terminal-environment-policy.js'
 import { defaultAgentMuxMessageQueuePath, defaultAgentMuxStateDirectory, resolveCoreBinPath } from './runtime-paths.js'
-import type { AgentProviderId, AgentMuxAgentSession, AgentMuxRunRef, AgentTerminalHandshake } from './types.js'
+import type { AgentLaunchPlan, AgentProviderId, AgentMuxAgentSession, AgentMuxRunRef, AgentTerminalHandshake } from './types.js'
 const AGENTMUX_CLI_PATH = resolveCoreBinPath('amux')
 export function runRef(runId: string): AgentMuxRunRef {
   return { runId }
@@ -43,6 +43,11 @@ export function terminalInitialPromptReadinessIdentity(
       handshakeOperationId
     ]))
     .digest('base64url')
+}
+
+/** Keep a concurrent Host environment refresh from changing the checked launch. */
+export function captureLaunchPath(plan: AgentLaunchPlan): AgentLaunchPlan {
+  return { ...plan, env: { ...plan.env, PATH: plan.env.PATH ?? process.env.PATH ?? '' } }
 }
 
 export function terminalEnvironment(

@@ -61,7 +61,7 @@ import { AgentSessionRecoveryService } from './agent-session-recovery/service.js
 import { retryAgentCreationResources, type AgentCreationResourceContext } from './agent-creation-resource-retry.js'
 import { parseCreationContinueInput, type AgentMuxCreationContinueInput, type AgentMuxCreationContinueReceipt } from './agent-creation-continue.js'
 import type { AgentMuxAgentResumeInput, AgentMuxAgentReopenInput } from './agent-session-recovery/resume-contract.js'
-import { runRef, safeId, terminalHandshakeOperationIdentity, terminalInitialPromptReadinessIdentity, terminalEnvironment } from './agent-runtime-helpers.js'
+import { captureLaunchPath, runRef, safeId, terminalHandshakeOperationIdentity, terminalInitialPromptReadinessIdentity, terminalEnvironment } from './agent-runtime-helpers.js'
 import { parseExternalConversationReference, parseExternalConversationAuthority, externalConversationAuthor, externalConversationRecordId, type AgentExternalConversationAuthorityPort, type AgentExternalConversationReceipt, type AgentExternalConversationReference } from './external-conversation.js'
 import { mintObjectId } from './object-id.js'
 import type { ReadingDiagnosticRecord, ReadingDiagnosticReason } from './reading-diagnostic.js'
@@ -1159,7 +1159,7 @@ export class AgentMuxClient {
           if (!isDeepStrictEqual(current, identity)) throw new AgentMuxError('The original target creation authority changed.', 'AGENT_CREATION_TARGET_MISMATCH')
           const verified = input.initialMessageAdmission ? await preparation(() => authority.verify(input.initialMessageAdmission!, { runtimeId: identity.runtimeId, intentDigest })) : undefined
           if (!isDeepStrictEqual(verified, origin)) throw new AgentMuxError('The original creation admission changed.', 'AGENT_CREATION_ADMISSION_INVALID')
-          const { config, descriptor } = await preparation(() => this.hostExecutorOwner!.resolve(input.executorId))
+          const { config, descriptor } = await preparation(() => this.hostExecutorOwner!.readConfiguration(input.executorId))
           if (descriptor.configRevision !== input.executorRevision || resolved &&
             !isDeepStrictEqual({ providerId: config.providerId, injectAgentMuxGuide: config.injectAgentMuxGuide, args: config.args, env: config.env, commandOverride: config.command },
               { providerId: resolved.providerId, injectAgentMuxGuide: resolved.injectAgentMuxGuide, args: resolved.args, env: resolved.env, commandOverride: resolved.commandOverride })) {
@@ -1187,7 +1187,7 @@ export class AgentMuxClient {
         return { session: this.projectSession(session), creation: session.creation!, promptConfirmed: creationPromptConfirmed(session.creation!) }
       }
       if (!resolved) {
-        const { config, descriptor } = await preparation(() => this.hostExecutorOwner!.resolve(input.executorId))
+        const { config, descriptor } = await preparation(() => this.hostExecutorOwner!.readConfiguration(input.executorId))
         if (descriptor.configRevision !== input.executorRevision) throw new AgentMuxError('Target Executor configuration changed. Refresh its inventory before a new operation.', 'EXECUTOR_REVISION_CONFLICT')
         resolved = {
           agentSessionId: input.agentSessionId!, createOperationId: input.createOperationId!,
@@ -4094,7 +4094,7 @@ export class AgentMuxClient {
         if (targetOwned) throw new AgentMuxError('The target Executor owner is unavailable. The original Session and Run are retained; restore its Host configuration.', 'CONTROL_UNAVAILABLE')
         return input
       }
-      config = (await this.hostExecutorOwner.resolve(session.executorId)).config
+      config = (await this.hostExecutorOwner.readConfiguration(session.executorId)).config
     }
     if (config.providerId !== session.providerId) throw new AgentMuxError('The target Executor Provider differs from the retained Session. Its original native identity and Run are retained.', 'EXECUTOR_PROVIDER_CONFLICT')
     return { ...input, commandOverride: config.command, args: config.args, env: config.env }
@@ -6585,9 +6585,9 @@ export class AgentMuxClient {
         env: input.env ?? {},
         ...(input.commandOverride === undefined ? {} : { commandOverride: input.commandOverride })
       }
-      let plan = forkSource ? provider.buildForkLaunch!({ ...launchContext, nativeHandle: forkSource.expectedNativeHandle })
+      let plan = captureLaunchPath(forkSource ? provider.buildForkLaunch!({ ...launchContext, nativeHandle: forkSource.expectedNativeHandle })
         : nativeResumeSource ? provider.buildResumeLaunch({ ...launchContext, nativeHandle: nativeResumeSource.nativeHandle })
-        : provider.buildLaunch(launchContext)
+        : provider.buildLaunch(launchContext))
       const executableContext = { workspacePath: input.workspacePath, env: terminalEnvironment(plan.env) }
       const capability = await this.probePreparedAgent(input.providerId, plan.command, executableContext)
       if (!capability.installed && !(capability.providerId === provider.id && unconfirmedExecutableObservation(capability, plan.command))) {

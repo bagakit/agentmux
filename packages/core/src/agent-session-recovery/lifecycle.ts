@@ -28,7 +28,7 @@ import { type AgentHookBinding } from '../hook-server.js'
 import type { AgentCapabilitySnapshot, AgentLaunchPromptInputPlan, AgentMuxAgentSession, AgentPromptMessageContent, AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
 import { agentCreationIntentDigest } from '../agent-creation-authority.js'
 import type { AgentMuxAgentResumeInput, AgentMuxAgentReopenInput, AgentMuxAgentResumeOperationInput } from './resume-contract.js'
-import { runRef, safeId, terminalHandshakeOperationIdentity, terminalInitialPromptReadinessIdentity, terminalEnvironment } from '../agent-runtime-helpers.js'
+import { captureLaunchPath, runRef, safeId, terminalHandshakeOperationIdentity, terminalInitialPromptReadinessIdentity, terminalEnvironment } from '../agent-runtime-helpers.js'
 import type { AgentSessionRecoveryPorts } from './ports.js'
 
 /** A saved terminal observation names this exact old Run and native target, never a missing mapping. */
@@ -371,7 +371,7 @@ export class AgentSessionRunLifecycle {
       env: input.env ?? {},
       ...(input.commandOverride === undefined ? {} : { commandOverride: input.commandOverride })
     })
-    return { plan, deferredResumePrompt }
+    return { plan: captureLaunchPath(plan), deferredResumePrompt }
   }
 
   /** Only the original input owner stores the launch outcome; observation failure keeps the Run usable. */
