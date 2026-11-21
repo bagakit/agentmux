@@ -103,7 +103,8 @@ export class GoalAdvanceObserver {
     void this.prepareAdvance(goalId, candidate).catch(error => {
       if (candidate.controller.signal.aborted) return
       delete candidate.idle
-      if (candidate.retryMs === undefined) console.warn('The original Supervisor reminder is waiting for a confirmed input window.', error instanceof Error ? error.message : String(error))
+      if (candidate.retryMs === undefined) console.warn('The original Supervisor reminder is waiting for a confirmed input window.',
+        { goalId, supervisorSessionId: candidate.scope.supervisorSessionId, issue: error instanceof Error ? error.message : String(error) })
       candidate.retryMs = Math.min((candidate.retryMs ?? 1000) * 2, 60_000)
       this.scheduleAdvance(goalId, candidate, candidate.retryMs)
     }).finally(() => {
@@ -171,7 +172,9 @@ export class GoalAdvanceObserver {
       step: advanceSteps[scope.first.kind] })
     signal.throwIfAborted()
     await this.demands.preparePatrol(goalId, { purpose: 'advance', recipientHostId: hostId, operationId, expectedScope: scope.scope,
-      supervisorAgentSessionId: scope.supervisorSessionId, executions: [], context: note, requestedBy: { kind: scope.author.kind, id: scope.author.id },
+      supervisorAgentSessionId: scope.supervisorSessionId, executions: [],
+      context: JSON.stringify({ planRevision: scope.planRevision, nodeId: scope.first.nodeId, attempt: scope.first.attempt, action: scope.first.kind }),
+      requestedBy: { kind: scope.author.kind, id: scope.author.id },
       attempt: { operationId, actionOperationId: operationId, intentId: operationId, target, agentMuxNote: note,
         ...(epoch === undefined ? {} : { inputEpoch: epoch }) } })
     await this.submit(goalId, operationId, { idleKey, signal, target: candidate.key })

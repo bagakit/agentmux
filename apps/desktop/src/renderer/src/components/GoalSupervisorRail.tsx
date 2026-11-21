@@ -17,7 +17,7 @@ const ReviewIcon = semanticIconComponent('action.review-source')
 const ForwardIcon = semanticIconComponent('navigation.forward')
 const RECENT = 6
 const coordinationTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-type RecordedAuthor = GoalPlanReviewer | { kind: 'recorded'; id: string }
+type RecordedAuthor = GoalPlanReviewer | { kind: 'recorded'; id: string } | { kind: 'system' }
 export type GoalCoordinationReveal = { key: string; focus(element: HTMLElement): void }
 type AttemptTarget = { nodeId: string; operationId: string; title: string }
 type CoordinationEntry = {
@@ -27,6 +27,7 @@ type CoordinationEntry = {
 
 function authorLabel(author: RecordedAuthor | null): string {
   if (!author) return 'Author not recorded'
+  if (author.kind === 'system') return 'AgentMux'
   const role = { agent: 'Agent', user: 'User', device: 'Device', recorded: 'Recorded actor' }[author.kind]
   return `${role} ${author.id}${'hostId' in author && author.hostId ? ` · Host ${author.hostId}` : ''}${'runtimeId' in author && author.runtimeId ? ` · Runtime ${author.runtimeId}` : ''}`
 }
@@ -75,7 +76,7 @@ function coordinationEntries(demand: DemandProjection): CoordinationEntry[] {
   for (const patrol of demand.patrols ?? []) {
     entries.push({ key: `patrol:${patrol.operationId}`, at: patrol.requestedAt, label: patrol.purpose === 'plan' ? 'Plan requested' : patrol.purpose === 'confirmation' ? 'Continuation requested'
       : patrol.purpose === 'advance' ? 'Supervisor reminder prepared' : 'Inspection requested',
-      author: patrol.purpose === 'advance' ? null : patrol.requestedBy, sourceKind: 'Operation', sourceId: patrol.operationId })
+      author: patrol.purpose === 'advance' ? { kind: 'system' } : patrol.requestedBy, sourceKind: 'Operation', sourceId: patrol.operationId })
     if (patrol.report) entries.push({ key: `patrol-report:${patrol.operationId}`, at: patrol.report.reportedAt,
       label: patrol.report.applied ? 'Inspection recorded' : 'Inspection reported · not applied',
       author: { kind: 'agent', id: patrol.report.authorAgentSessionId }, sourceKind: 'Operation', sourceId: patrol.report.operationId,
