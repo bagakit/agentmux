@@ -19,6 +19,9 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
       if (code.split(size).length !== 2) throw Error('Missing unique wire entry measurement')
       code = code.replace(size, 'measureWireEntry(entry)') +
         '\nfunction measureWireEntry(entry: ConversationUnitEntry) { ' + counter('wireMeasurements') + ' return ' + size + ' }'
+      const body = 'const size = Buffer.byteLength(JSON.stringify(body))'
+      if (code.split(body).length !== 2) throw Error('Missing unique original body measurement')
+      code = code.replace(body, counter('bodyMeasurements') + '\n  ' + body)
     }
     if (path.endsWith('conversation-stream.ts')) {
       const target = 'export function conversationRevision(value: unknown): string {'
@@ -29,7 +32,8 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
     const edits: Record<string, [string,string,string]> = {
       'repeat-navigation': ['packages/core/src/conversation-reader.ts', 'const navigation = snapshot.navigation', 'const navigation = historyNavigation(snapshot.rows, snapshot.history)'],
       'restore-unused-locators': ['packages/core/src/conversation-reader.ts', 'const batch: Batch = { ...loaded.batch, index: 0, offset: 0, digests: [] }', "const batch: Batch = { ...loaded.batch, records: loaded.rows.map(r => ({ id: r.id, reference: r.reference!, revision: r.revision, order: r.order, source: r.original.kind })), index: 0, offset: 0, digests: [] }"],
-      'repeat-unchanged-body': ['packages/core/src/conversation-reader.ts', 'if (relativeView && state.viewRevision === view.revision', 'if (false && relativeView && state.viewRevision === view.revision']
+      'repeat-unchanged-body': ['packages/core/src/conversation-reader.ts', 'if (relativeView && state.viewRevision === view.revision', 'if (false && relativeView && state.viewRevision === view.revision'],
+      'remeasure-retained-bodies': ['packages/core/src/conversation-reader.ts', 'if (retained !== undefined) return retained', 'if (false && retained !== undefined) return retained']
     }
     const selected = mutation === 'legacy-all' ? [edits['repeat-navigation']!, edits['restore-unused-locators']!] :
       mutation === 'pin-unchanged-receipt' ? [

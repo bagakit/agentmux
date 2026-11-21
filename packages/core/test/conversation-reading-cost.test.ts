@@ -13,8 +13,8 @@ import type { AgentTimelineItem } from '../src/types.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 const samples: unknown[] = []
-type Probe = { navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number }
-const probe = (): Probe => ({ navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0 })
+type Probe = { navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number }
+const probe = (): Probe => ({ navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0, bodyMeasurements: 0 })
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close()
   vi.restoreAllMocks(); Reflect.deleteProperty(globalThis, '__amuxConversationCost')
@@ -70,6 +70,7 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   expect(cost.revisionCalls, 'An unchanged read must not rebuild original event revisions').toBe(0)
   expect(cost.navigationCalls, 'An unchanged read must preserve accepted navigation without deriving it again').toBe(0)
   expect(cost.wireMeasurements, 'An unchanged read must measure zero original wire entries').toBe(0)
+  expect(cost.bodyMeasurements, 'An unchanged read must measure zero original body sizes').toBe(0)
   const unchangedWork = { ...cost }
   const map = Array.prototype.map
   vi.spyOn(Array.prototype, 'map').mockImplementation(function (this: unknown[], callback: any, context?: unknown) {
@@ -108,6 +109,7 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   expect(targets.mock.calls.every(call => call[0] === f.session.agentSessionId)).toBe(true); expect(all).not.toHaveBeenCalled()
   expect(cost.navigationCalls, 'An immutable Snapshot needs one adjacency derivation across all wire fragments').toBe(1)
   expect(cost.locatorRecords, 'Discarded Batch locator copies are not consumed by the public frame').toBe(0)
+  expect(cost.bodyMeasurements, 'Only the appended row and its new semantic unit need original body sizes').toBe(2)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
   const replayed = await f.rpc.call('agent.conversation.changes', { ...input, cursor: replay })
   expect(replayed).toMatchObject({ update: 'unchanged', items: [], checkpoint: input.checkpoint,

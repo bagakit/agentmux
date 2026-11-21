@@ -6,7 +6,7 @@ import original from '../../../vitest.config.ts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, [string, string, string]> = {
   'restore-unit-record-cap': ['conversation-changes.ts', 'p.records.length > CONVERSATION_MAX_WINDOW_RECORDS', 'p.records.length > 200'],
-  'drop-retained-contributions': ['conversation-reader.ts', 'const records = new Map(view.rows.map(record => [record.id, record]))', 'const records = new Map()'],
+  'drop-retained-contributions': ['conversation-reader.ts', 'new Map(view.rows.map(record => [record.id, record]))', 'new Map<string, ConversationSourceRecord>()'],
   'ignore-window-record-cap': ['conversation-changes.ts', 'recordIds.size > CONVERSATION_MAX_WINDOW_RECORDS || ', ''],
   'evict-owned-view': ['conversation-reader.ts', 'this.views.set(view.id, view); return view', 'this.views.set(view.id, view); if (this.views.size > 16) this.views.delete(this.views.keys().next().value!); return view'],
   'retain-failed-open': ['conversation-reader.ts', 'if (created && !delivered) port.state.release', 'if (false && created && !delivered) port.state.release'],
