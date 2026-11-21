@@ -292,7 +292,7 @@ it('the foreign execution binding and target Core consume the same original canc
     if(hostId==='local')return {runtimeId:f.owner.runtimeId,client:f.client}
     if(hostId!=='foreign-target')throw Error('Cancellation must address only the original configured Cores.')
     return {runtimeId:foreign.owner.runtimeId,client:foreign.client}
-  }})
+  }}, { spatial: f.spatial, runtimeId: () => f.owner.runtimeId })
   cleanup.push(()=>bindings.dispose())
   const advance=bindings.continueOriginal.bind(bindings)
   vi.spyOn(bindings,'continueOriginal').mockImplementation(async(...args)=>{reached.resolve();await release.promise;return await advance(...args)})
@@ -301,7 +301,7 @@ it('the foreign execution binding and target Core consume the same original canc
   }})
   const base=originalRequest(f,'foreign-original'),request={...base,content:{...base.content,agentTarget:{hostId:'foreign-target',runtimeId:foreign.owner.runtimeId}}}
   const opening=f.rpc.call('agent.open',request),settled=opening.catch(error=>error)
-  await reached.promise
+  await Promise.race([reached.promise, opening.then(() => { throw Error('Takeover returned before the original execution binding barrier.') })])
   const input={expectedRuntimeId:f.owner.runtimeId,operationId:'foreign-cancel',request}
   const coordinator=await (bindings as any).owner
   const graph=(await f.spatial.read())!.graph,admission=(graph.resources['core:agent-open'] as any).requests[request.operationId]
