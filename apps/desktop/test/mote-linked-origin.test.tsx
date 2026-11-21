@@ -4,29 +4,42 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxControlServer, AgentMuxSpatialStateStore, connectAgentMuxRpc, homeZoneId, type AgentMuxSpatialGraph } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxControlServer, AgentMuxFileAgentSessionStore, AgentMuxSpatialStateStore, connectAgentMuxRpc, homeZoneId, type AgentMuxSpatialGraph } from '@agentmux/core'
 import type { AgentMuxHostedForwardRpc } from '@agentmux/core/hosted'
+import type { HostRouteChoice, HostRouteIdentity } from '@agentmux/core/host-route'
+import { linkedMoteGroupMemberId, type MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
 import type { HostConfig, HostTransportSnapshot } from '../src/shared/contracts'
 import { createMoteApp, moteClick, settleMoteApp } from './fixtures/mote-app'
 import { moteTopics } from './fixtures/mote-workface'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { originalSourceRegionProjectionId, originalSourceTabProjectionId } from '../src/renderer/src/lib/original-space-navigation'
-import { requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState, updateMoteFloatingPreference } from '../src/renderer/src/lib/pmo-teams-topic-floating'
+import { requestMoteGroupFloatingOpen, requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState, updateMoteFloatingPreference } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { linkedMoteConnection, linkedMoteMainPosition, loadLinkedMote } from '../src/renderer/src/lib/linked-motes'
 import { parseLinkedMotes } from '../src/renderer/src/lib/linked-mote-contract'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { registerConversationReadIpc } from '../src/main/conversation-read-ipc'
+import { createPreloadConversationRead } from '../src/preload/conversation-read'
+import { createConversationReadApi } from '../src/renderer/src/lib/conversation-read-api'
+import { registerHostRoutesIpc } from '../src/main/host-routes-ipc'
+import { createPreloadHostRoutes } from '../src/preload/host-routes'
+import { createRendererHostRoutes } from '../src/renderer/src/lib/host-routes-client'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.restoreAllMocks() })
 const spaceId = 'collision-space', workspaceId = 'collision-workspace', tabId = 'collision-tab', regionId = 'collision-region'
 const zoneId = homeZoneId(spaceId)
+const sharedThread = 'same-group-thread-session'
 const avatarTarget = { workspaceId, topicId: 'collision-topic', objectKey: spaceId }
 const avatarImage = { width: 256, height: 256,
   dataUrl: 'data:image/png;base64,' + (await readFile(join(import.meta.dirname, '../resources/avatar-series/mote-silhouettes/klei.png'))).toString('base64') }
 
-async function twoSources() {
+const routeIdentity = (id: string): HostRouteIdentity => ({ runtimeId: id + '-runtime', publicKey: id + '-key', fingerprint: id + '-fingerprint' })
+const routeChoice = (id: string, runtime: string): HostRouteChoice => ({ id, agentTarget: { hostId: id, runtimeId: routeIdentity(runtime).runtimeId,
+  adoptedRoute: { source: routeIdentity('peer-a'), hops: [{ edgeId: id, target: routeIdentity(runtime) }] } } })
+
+async function twoSources({ groupEvidence = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'mote-linked-sources-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const cores = []
@@ -68,9 +81,25 @@ async function twoSources() {
       expect(input.target).toEqual(avatarTarget)
       return { target: avatarTarget, revision: 'sha256:' + 'a'.repeat(64), choice: null, image: avatarImage, issues: [] }
     })
+    const choices = vi.fn(async () => ({ identity: routeIdentity(id), actor: { kind: 'user' as const, source: routeIdentity(id), id: 'local' },
+      routes: id === 'peer-a' ? [routeChoice('other-runtime', 'other'), routeChoice('primary-device', 'peer-b'), routeChoice('secondary-device', 'peer-b')] : [], observedAt: 1 }))
+    const journal = new AgentMuxFileAgentSessionStore(join(root, id + '-sessions.json'))
+    const core = new AgentMuxClient({ store: journal })
+    cleanup.push(() => core.dispose())
+    if (groupEvidence) {
+      await journal.compareAndSwap(null, { kind: 'agent', agentSessionId: sharedThread, providerId: 'codex', executorId: 'codex', hostId: 'local',
+        workspacePath, run: { runId: id + '-thread-run' }, retiredRuns: [], hookBindingId: id + '-binding', hookToken: id + '-token', createdAt: 1, updatedAt: 1 })
+      await core['persistAndPublishTimeline']({ type: 'upsert', agentSessionId: sharedThread, item: { agentSessionId: sharedThread, id: 'shared-record',
+        kind: 'assistant_message', source: 'agentmux', title: 'Thread Original', content: 'Original Group Thread on ' + id, status: 'complete', createdAt: 2, updatedAt: 2 } },
+        { source: 'agentmux', observedAt: 2 }, 'local')
+    }
+    const readConversation = vi.spyOn(core, 'readAgentConversation')
+    const readWatch = vi.spyOn(core, 'observeConversation')
+    const releaseView = vi.spyOn(core, 'releaseConversationView')
     const server = new AgentMuxControlServer({ socketPath: join(root, id + '.sock'), spatialState: store,
-      coreClients: () => [], snapshot: async () => ({ workspaces: [workspace] }),
+      coreClients: () => groupEvidence ? [{ hostId: 'local', client: core }] : [], snapshot: async () => ({ workspaces: [workspace] }),
       hostedRuntime: () => fake as never,
+      hostRoutes: { choices } as never,
       moteDialogue: { read } as never, moteAvatars: { call: avatar } as never })
     cleanup.push(() => server.stop()); await server.start()
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
@@ -78,10 +107,11 @@ async function twoSources() {
     const link = await rpc.call('space.link.ensure', { target: { runtimeId: identity.runtimeId, spaceId }, operationId: 'publish-link' })
     const forwardRpc: AgentMuxHostedForwardRpc = (method, params, context, fence) => rpc.call(method, params, { ...context, ...(fence ? { runtimeFence: fence } : {}) })
     const carrier = { forwardRpc, subscribeRpc: rpc.subscribe.bind(rpc) }
-    cores.push({ id, host, carrier, link, read, avatar, sessionId })
+    cores.push({ id, host, carrier, link, read, avatar, sessionId, path: server.path, choices, readConversation, readWatch, releaseView })
   }
   const transport = spaceMountTransport(cleanup, cores)
   cores.forEach(core => Object.assign(transport.routes.get(core.id)!, { config: core.host }))
+  transport.routes.set('local', transport.routes.get(cores[0]!.id)!)
   return { transport, a: cores[0]!, b: cores[1]! }
 }
 
@@ -151,4 +181,126 @@ it('renders Base availability using only the confirmed carrier and preserves a l
   expect(a.read).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled()
   await expect(loadLinkedMote(source.entry, { ...source.entry, reference: { ...source.entry.reference, spaceId: 'other' } })).rejects.toThrow('不同的对象')
   updateMoteFloatingPreference(() => ({ linkedMotes: [] }))
+})
+
+const groupBase = (members: MoteGroupSummary['members'] = []): MoteGroupSummary => ({ id: 'linked-source-room', name: '跨设备研究',
+  revision: 1, members, avatarMoteIds: [], announcement: null, topic: null, lastMessage: null })
+const button = (label: string, root: ParentNode = document) => [...root.querySelectorAll<HTMLButtonElement>('button')]
+  .find(node => node.textContent?.trim() === label || node.getAttribute('aria-label') === label)!
+
+async function exposeGroup(group: MoteGroupSummary, transport: Awaited<ReturnType<typeof twoSources>>['transport'], b: Awaited<ReturnType<typeof twoSources>>['b']) {
+  const app = createMoteApp(); cleanup.push(() => app.dispose())
+  const source = await transport.api.call('linkedMote', { hostId: b.id, address: b.link.address })
+  const config = useAppStore.getState().config!
+  useAppStore.setState({ config: { ...config, hosts: [...config.hosts, b.host] }, hostTransports: {
+    [b.id]: { state: 'connected', runtimeId: source.entry.reference.runtimeId, transport: 'ssh', fallback: false, establishedAt: 1, observedAt: 2 }
+  } })
+  updateMoteFloatingPreference(() => ({ linkedMotes: [source.entry] }))
+  cleanup.push(() => act(async () => { updateMoteFloatingPreference(() => ({ linkedMotes: [] })) }))
+  vi.spyOn(api.spaceMounts, 'call').mockImplementation(transport.api.call)
+  const call = vi.spyOn(api.moteGroup, 'call').mockImplementation(async (method, input) => {
+    if (method === 'space.mote.group.list') return { groups: [group], nextBeforeSequence: null } as never
+    if (method === 'space.mote.group.inspect') return { group, messages: [], nextBeforeSequence: null, viewerId: 'local' } as never
+    if (method === 'space.mote.group.members.add' && 'members' in input) {
+      group = { ...group, revision: group.revision + 1, members: [...group.members,
+        { moteId: linkedMoteGroupMemberId(source.entry.reference), reference: source.entry.reference, name: source.entry.name, role: 'member', state: 'active', thread: null }] }
+      return { group } as never
+    }
+    throw Error('Unexpected Group action: ' + method)
+  })
+  await app.mount()
+  await act(async () => requestMoteGroupFloatingOpen(group.id))
+  await settleMoteApp()
+  return { app, call, source }
+}
+
+async function openDisclosure(selector: string, root: ParentNode) {
+  const details = root.querySelector<HTMLDetailsElement>(selector)!
+  expect(details).not.toBeNull()
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  await settleMoteApp()
+  return details
+}
+
+it('uses an exact linked Base in the original Group picker', async () => {
+  const { transport, a, b } = await twoSources()
+  const routes = registerHostRoutesIpc({ handle: (channel, fn) => { transport.handlers.set(channel, (event, ...args) => fn(event, ...args as never)) },
+    call: (target, method, input, signal) => transport.runtime.callHostRoute(target, method, input, signal) })
+  cleanup.push(routes.dispose)
+  const publicRoutes = createRendererHostRoutes(createPreloadHostRoutes(transport.ipc))
+  const readRoutes = vi.spyOn(api.hostRoutes, 'call').mockImplementation(publicRoutes.call)
+  a.choices.mockRejectedValueOnce(new Error('Saved Base routes temporarily unavailable'))
+  const group = groupBase(), { app, call, source } = await exposeGroup(group, transport, b)
+  expect(readRoutes).not.toHaveBeenCalled()
+  await moteClick(button('群资料', app.panel()))
+  const picker = await openDisclosure('.mote-group-settings__invite', app.panel())
+  const peer = [...picker.querySelectorAll<HTMLLabelElement>('label')].find(label => label.textContent?.includes(b.host.label))!
+  expect(peer.querySelector('[data-base-connection]')?.getAttribute('data-base-connection')).toBe('connected')
+  await moteClick(peer.querySelector<HTMLInputElement>('input')!)
+  await vi.waitFor(() => expect(picker.textContent).toContain('Saved Base routes temporarily unavailable'))
+  expect([...picker.querySelectorAll('input')].some(input => input !== peer.querySelector('input') && !input.disabled)).toBe(true)
+  await moteClick(button('重读 Base 路由', picker))
+  const route = await vi.waitFor(() => {
+    const found = button(source.entry.name + ' 的邀请路由', picker)
+    expect(found).toBeDefined(); return found
+  })
+  const invite = button('邀请成员', picker)
+  expect(invite.disabled).toBe(true)
+  await moteClick(route)
+  const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"][data-value]')].filter(option => option.closest('.selection-field__menu'))
+  expect(options.map(option => option.dataset.value)).toEqual(['primary-device', 'secondary-device'])
+  await moteClick(options[1]!)
+  await moteClick(invite)
+  expect(readRoutes).toHaveBeenCalledWith({ hostId: 'local' }, 'route.choices', {}, expect.any(AbortSignal))
+  expect(a.choices).toHaveBeenCalledTimes(2); expect(b.choices).not.toHaveBeenCalled()
+  expect(call.mock.calls.filter(([method]) => method === 'space.mote.group.members.add')).toEqual([['space.mote.group.members.add',
+    { groupId: group.id, expectedRevision: 1, operationId: expect.any(String), members: [{ reference: b.link.target, routeId: 'secondary-device' }] }]])
+  expect(call.mock.calls.some(([method]) => method === 'space.mote.group.create')).toBe(false)
+  const member = app.panel().querySelector('.mote-group-settings__member')!
+  expect(member.textContent).toContain(source.entry.name)
+  expect(member.querySelector('[data-base-connection]')).not.toBeNull()
+  await act(async () => useAppStore.setState(state => ({ hostTransports: { ...state.hostTransports, [b.id]: { ...state.hostTransports[b.id]!, state: 'disconnected' } } })))
+  expect(member.querySelector('[data-base-connection]')?.getAttribute('data-base-connection')).toBe('disconnected')
+  expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
+})
+
+it('reads linked Group Threads at their original Runtime', async () => {
+  const { transport, a, b } = await twoSources({ groupEvidence: true })
+  const ipc = registerConversationReadIpc({ handle: (channel, fn) => { transport.handlers.set(channel, (event, ...args) => fn(event, ...args as never)) },
+    connect: () => connectAgentMuxRpc({ endpoint: { transport: 'unix', path: a.path } }),
+    connectSource: (source, signal) => transport.runtime.connectOriginalConversation(source, signal) })
+  cleanup.push(ipc.dispose)
+  const reader = createConversationReadApi(createPreloadConversationRead(transport.ipc))
+  const originalPort = vi.spyOn(api.conversation, 'atSource').mockImplementation(reader.atSource)
+  vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(reader.readAgentConversation)
+  vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(reader.readConversationChanges)
+  vi.spyOn(api.conversation, 'observeConversation').mockImplementation(reader.observeConversation)
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(reader.releaseConversationView)
+  const group = groupBase([{ moteId: linkedMoteGroupMemberId(b.link.target), reference: b.link.target, name: '彼方 Thread',
+    role: 'member', state: 'active', thread: { runtimeId: b.link.target.runtimeId, agentSessionId: sharedThread } }])
+  const { app } = await exposeGroup(group, transport, b)
+  await moteClick(button('彼方 Thread', app.panel()))
+  expect(originalPort).not.toHaveBeenCalled()
+  const thread = await openDisclosure('.mote-group__thread', app.panel())
+  await vi.waitFor(() => expect(a.readConversation.mock.calls.length + b.readConversation.mock.calls.length).toBeGreaterThan(0))
+  expect(a.readConversation).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(thread.textContent).toContain('Original Group Thread on peer-b'))
+  expect(originalPort).toHaveBeenCalledWith({ hostId: b.id, expectedRuntimeId: b.link.target.runtimeId })
+  expect(a.readConversation).not.toHaveBeenCalled()
+  expect(thread.textContent).not.toContain('Original Group Thread on peer-a')
+  expect(b.readConversation).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'local', agentSessionId: sharedThread }), expect.anything())
+  await vi.waitFor(() => expect(b.readWatch).toHaveBeenCalled())
+  const wrongSource = reader.atSource({ hostId: a.id, expectedRuntimeId: b.link.target.runtimeId })
+  await expect(wrongSource.readAgentConversation({ hostId: 'local', agentSessionId: sharedThread })).rejects.toThrow('Another Runtime')
+  expect(a.readConversation).not.toHaveBeenCalled()
+  const originalCarrier = transport.routes.get(b.id)!
+  transport.routes.delete(b.id)
+  await moteClick(button('重读原对话', thread))
+  await vi.waitFor(() => expect(thread.textContent).toContain('原对话与已读内容保留'))
+  expect(thread.textContent).toContain('Original Group Thread on peer-b')
+  expect(a.readConversation).not.toHaveBeenCalled()
+  transport.routes.set(b.id, originalCarrier)
+  await act(async () => { thread.open = false; thread.dispatchEvent(new Event('toggle')) })
+  await vi.waitFor(() => expect(b.releaseView).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'local', agentSessionId: sharedThread })))
+  expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })

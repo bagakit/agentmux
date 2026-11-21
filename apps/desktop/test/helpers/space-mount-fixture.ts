@@ -67,5 +67,5 @@ export function spaceMountTransport(cleanup: Array<() => unknown | Promise<unkno
   const ipc = { invoke: async (channel: string, ...values: unknown[]) => await handlers.get(channel)!(event, ...values),
     on: renderer.on.bind(renderer), removeListener: renderer.removeListener.bind(renderer) } as Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>
   const api = createRendererSpaceMount(createPreloadSpaceMount(ipc))
-  return { api, routes, sender, renderer, event, handlers }
+  return { api, runtime, routes, sender, renderer, event, handlers, ipc }
 }

@@ -5,17 +5,22 @@ import { defineConfig } from 'vitest/config'
 import base from './mote-discussion-threads.config.mts'
 
 const mutation = process.env.AMUX_LINKED_MOTE_MUTATION
-const target = resolve(import.meta.dirname, '../src/renderer/src/lib/linked-motes.ts')
+const linkedMotes = '../src/renderer/src/lib/linked-motes.ts'
 const mutations = {
-  'wrong-session': ['member.agentSessionId !== current.sessionId || ', ''],
-  'offline-from-route-alias': [' && runtimeId === entry.reference.runtimeId', '']
+  'wrong-session': [linkedMotes, 'member.agentSessionId !== current.sessionId || ', ''],
+  'offline-from-route-alias': [linkedMotes, ' && runtimeId === entry.reference.runtimeId', ''],
+  'group-route-ignores-base': ['../../../packages/client-ui/src/components/MoteGroupInvitePicker.tsx',
+    'discovery.byRuntime.get(candidate.reference.runtimeId) ?? []', '[...discovery.byRuntime.values()].flat()'],
+  'group-thread-uses-local-reader': ['../src/renderer/src/components/MoteSessionConversation.tsx',
+    'api.conversation.atSource({ hostId: sourceHost, expectedRuntimeId: runtimeId })', 'api.conversation']
 } as const
 if (mutation && !Object.hasOwn(mutations, mutation)) throw Error('Unknown linked Mote mutation')
 export default defineConfig({
   ...base,
   plugins: [...base.plugins ?? [], { name: 'loaded-linked-mote-mutation', enforce: 'pre', transform(source, id) {
-    if (!mutation || id.split('?')[0] !== target) return
-    const [before, after] = mutations[mutation as keyof typeof mutations]
+    if (!mutation) return
+    const [file, before, after] = mutations[mutation as keyof typeof mutations]
+    if (id.split('?')[0] !== resolve(import.meta.dirname, file)) return
     if (source.split(before).length !== 2) throw Error('The linked Mote mutation must load one original source anchor')
     const changed = source.replace(before, after), trace = process.env.AMUX_LINKED_MOTE_TRACE
     if (!trace) throw Error('A loaded-source trace is required')
