@@ -68,13 +68,15 @@ export function useSpaceObjectActionsMenu() {
 }
 
 /** A real object menu for Space Motes/Topics; registered Folder menus reuse the same entry. */
-export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuOpen, moteArchive, moteActions, extraActions, container }: {
+export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuOpen, moteArchive, moteActions, extraActions, container, language }: {
   target: SpaceIconTarget | null; onChangeIcon?(target: SpaceIconTarget): void; children: ReactNode; onMenuOpen?(): void
   moteArchive?: { archived: boolean; disabled?: boolean; reason?: string; onChange(): Promise<boolean>; returnFocus?(): HTMLElement | null }
   moteActions?: { pinned?: boolean; onTogglePin?(): void; onEdit(): void; onRename?(): void; onNewDiscussion?(): void; onMaterials?(): void; onOpenSpace?(): void } | undefined
   extraActions?: ReactNode
   container?: () => HTMLElement | null
+  language?: 'zh-CN'
 }) {
+  const chinese = language === 'zh-CN'
   const menu = useSpaceObjectMenu()
   const archiveReturnFocus = useRef<(() => void) | null>(null)
   const archived = useRef(moteArchive?.archived); archived.current = moteArchive?.archived
@@ -90,22 +92,22 @@ export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuO
       }}>
         {target?.kind === 'mote' ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
           void copyMoteAddress({ spaceId: target.key }, useAppStore.getState().reportError)
-        }}><ThemeObjectLinkIcon size={14} /><span>Copy Mote link</span></ContextMenu.Item> : null}
-        {moteActions?.onRename ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onRename!)}><ThemeActionEditIcon size={14} /><span>Rename Mote…</span></ContextMenu.Item> : null}
+        }}><ThemeObjectLinkIcon size={14} /><span>{chinese ? '复制 Mote 链接' : 'Copy Mote link'}</span></ContextMenu.Item> : null}
+        {moteActions?.onRename ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onRename!)}><ThemeActionEditIcon size={14} /><span>{chinese ? '重命名…' : 'Rename Mote…'}</span></ContextMenu.Item> : null}
         {onChangeIcon && target ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(() => target && onChangeIcon(target))}>
-          <ThemeObjectShapesIcon size={14} /><span>{target.avatarTarget || target.imageTarget ? 'Change avatar…' : 'Change icon…'}</span>
+          <ThemeObjectShapesIcon size={14} /><span>{target.avatarTarget || target.imageTarget ? (chinese ? '更换头像…' : 'Change avatar…') : (chinese ? '更换图标…' : 'Change icon…')}</span>
         </ContextMenu.Item> : null}
         {moteActions ? <>
           <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onEdit)}>
-            <ThemeActionEditNoteIcon size={14} /><span>Edit persona</span>
+            <ThemeActionEditNoteIcon size={14} /><span>{chinese ? '编辑自我设定' : 'Edit persona'}</span>
           </ContextMenu.Item>
           {moteActions.onNewDiscussion || moteActions.onMaterials || moteActions.onOpenSpace ? <ContextMenu.Separator className="tab-context-menu__separator" /> : null}
-          {moteActions.onNewDiscussion ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onNewDiscussion!)}><ThemeActionCreateDiscussionIcon size={14} /><span>New discussion</span></ContextMenu.Item> : null}
-          {moteActions.onMaterials ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onMaterials!)}><ThemeObjectNoteIcon size={14} /><span>Open materials</span></ContextMenu.Item> : null}
-          {moteActions.onOpenSpace ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onOpenSpace!)}><ThemeLayoutExpandIcon size={14} /><span>Open in Space</span></ContextMenu.Item> : null}
+          {moteActions.onNewDiscussion ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onNewDiscussion!)}><ThemeActionCreateDiscussionIcon size={14} /><span>{chinese ? '新建讨论' : 'New discussion'}</span></ContextMenu.Item> : null}
+          {moteActions.onMaterials ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onMaterials!)}><ThemeObjectNoteIcon size={14} /><span>{chinese ? '打开资料' : 'Open materials'}</span></ContextMenu.Item> : null}
+          {moteActions.onOpenSpace ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onOpenSpace!)}><ThemeLayoutExpandIcon size={14} /><span>{chinese ? '在空间中打开' : 'Open in Space'}</span></ContextMenu.Item> : null}
           {moteActions.onTogglePin ? <><ContextMenu.Separator className="tab-context-menu__separator" />
             <ContextMenu.Item className="tab-context-menu__item" onSelect={moteActions.onTogglePin}>
-            <ThemeActionPinIcon size={14} /><span>{moteActions.pinned ? 'Unpin Mote' : 'Pin Mote'}</span>
+            <ThemeActionPinIcon size={14} /><span>{moteActions.pinned ? (chinese ? '取消置顶' : 'Unpin Mote') : (chinese ? '置顶' : 'Pin Mote')}</span>
           </ContextMenu.Item></> : null}
         </> : null}
         {extraActions ? <>{moteActions || target ? <ContextMenu.Separator className="tab-context-menu__separator" /> : null}{extraActions}</> : null}
@@ -169,7 +171,7 @@ export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuO
             }, relinquish)
           }}>
           {moteArchive.archived ? <ThemeActionRestoreIcon size={14} /> : <ThemeActionArchiveIcon size={14} />}
-          <span>{moteArchive.reason ?? (moteArchive.archived ? 'Restore Mote' : 'Archive Mote')}</span>
+          <span>{moteArchive.reason ?? (moteArchive.archived ? (chinese ? '恢复 Mote' : 'Restore Mote') : (chinese ? '归档 Mote' : 'Archive Mote'))}</span>
         </ContextMenu.Item> : null}
       </ContextMenu.Content>
     </DocumentOverlayPortal>

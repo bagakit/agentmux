@@ -35,7 +35,7 @@ import { StatusDot } from './StatusDot'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { topicSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { useMoteWorkfaceScope, type MoteWorkfaceScope } from '../lib/mote-workface'
-import { openMoteMaterial, useMoteMaterialsActions } from '../lib/mote-materials-actions'
+import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { SpaceIconPicker } from './SpaceIconPicker'
 import { MoteRenameDialog } from './MoteRenameDialog'
 import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
@@ -234,7 +234,6 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
     const candidates = catalog?.locations.filter(location => location.tabId === tabId && location.regionId === regionId) ?? []
     return candidates.length === 1 ? candidates[0] : null
   }, [selected, reference, catalog, tabId, regionId])
-  const files = useMoteMaterialsActions(scope, { floating: true, reference: fileReference, onReferenceSelect: value => onReferenceSelect(topic.id, value) })
   const manualIcon = useAppStore(state => iconTarget ? state.spaceObjectIcons[iconTarget.key] ?? null : null)
   const retainedPrimaryBot = useAppStore(state => topic.id === PMO_TEAMS_TOPIC_ID && primaryMoteHasBot(state))
   const target = identityIssue ? null : moteTargetStatusFact(tab, session, tabId, regionId ?? null)
@@ -269,11 +268,15 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
     </button>
   </div>
   const organizationKey = moteInboxKey({ kind: 'mote', topicId: topic.id })
-  const organizationActions = <MoteInboxMenuActions pinned={inboxPinned}
+  const inboxActions = <MoteInboxMenuActions pinned={inboxPinned}
     {...(groupId ? { groupPin: { pinned: pinnedInGroup, toggle: () => onGroupPin(organizationKey, groupId, !pinnedInGroup) } } : {})}
     onPin={() => onPin(organizationKey, topic.id)} onMove={() => onMove(organizationKey, topic.title)} />
-  return <SpaceObjectContextMenu target={iconTarget ?? null} container={container} onChangeIcon={onAvatar} extraActions={organizationActions} moteActions={iconTarget ? {
-    onRename: () => onRename(topic), onEdit: () => { if (scope && fileReference) void files.open(scope.rootPath + '/' + MOTE_SOUL_PATH); else onOpenSpace(topic.id, tabId, 'persona') },
+  return <SpaceObjectContextMenu target={iconTarget ?? null} container={container} language="zh-CN" onChangeIcon={onAvatar} extraActions={inboxActions} moteActions={iconTarget ? {
+    onRename: () => onRename(topic), onEdit: () => {
+      if (scope && fileReference) void openMoteMaterial(scope, `${scope.rootPath}/${MOTE_SOUL_PATH}`, { floating: true, reference: fileReference })
+        .catch(error => useAppStore.getState().reportError(error))
+      else onOpenSpace(topic.id, tabId, 'persona')
+    },
     onNewDiscussion: () => { const state = useAppStore.getState(), layout = state.layouts[SCRATCH_WORKSPACE_ID]
       if (!layout) return
       const id = state.openLauncher({ workspaceId: SCRATCH_WORKSPACE_ID, tabGroupId: layout.activeGroupId, topicId: topic.id, reveal: false })
@@ -281,33 +284,33 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
     }, onOpenSpace: () => onOpenSpace(topic.id, tabId)
   } : undefined} moteArchive={{
     archived: topic.moteArchive?.state === 'archived', disabled: pending === topic.id || topic.id === PMO_TEAMS_TOPIC_ID || !topic.moteArchive || topic.moteArchive.state === 'unknown',
-    ...(topic.id === PMO_TEAMS_TOPIC_ID ? { reason: 'Primary Mote cannot be archived' } : {}),
+    ...(topic.id === PMO_TEAMS_TOPIC_ID ? { reason: '主 Mote 无法归档' } : {}),
     onChange: () => onArchive(topic, topic.moteArchive?.state !== 'archived'),
     returnFocus: () => {
       const panel = container(), resource = useAppStore.getState().config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
       if (!panel?.matches(':popover-open') || panel.dataset.moteTargetTopic !== currentTopicId || resource?.hostId !== workspace?.hostId || resource?.path !== workspace?.path) return null
-      return panel.querySelector<HTMLButtonElement>(`[data-mote-archived="${topic.id}"] button`) ?? panel.querySelector<HTMLButtonElement>('[aria-label="Show archived Clubs"]')
+      return panel.querySelector<HTMLButtonElement>(`[data-mote-archived="${topic.id}"] button`) ?? panel.querySelector<HTMLButtonElement>('.mote-chooser__archive')
     }
   }}>{choice}</SpaceObjectContextMenu>
 })
-function MoteIdentityTip({ anchor }: { anchor: HTMLButtonElement }) {
+function MoteIdentityTip({ anchor, footer = false }: { anchor: HTMLButtonElement; footer?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
-  const [label, setLabel] = useState(anchor.getAttribute('aria-label') ?? '')
+  const [label, setLabel] = useState(anchor.dataset.moteActionTip ?? anchor.getAttribute('aria-label') ?? '')
   useLayoutEffect(() => {
     const tooltip = ref.current, boundary = anchor.closest<HTMLElement>('[data-pmo-teams-topic-floating]')
     if (!tooltip || !boundary) return
     let disposed = false
-    const sync = () => setLabel(anchor.getAttribute('aria-label') ?? '')
+    const sync = () => setLabel(anchor.dataset.moteActionTip ?? anchor.getAttribute('aria-label') ?? '')
     const observer = new MutationObserver(sync)
-    observer.observe(anchor, { attributes: true, attributeFilter: ['aria-label'] }); sync()
+    observer.observe(anchor, { attributes: true, attributeFilter: ['aria-label', 'data-mote-action-tip'] }); sync()
     const position = async () => {
-      const result = await computePosition(anchor, tooltip, { placement: 'bottom-start', strategy: 'fixed',
-        middleware: [offset(12), flip({ boundary, padding: 8 }), shift({ boundary, padding: 8 })] })
+      const result = await computePosition(anchor, tooltip, { placement: footer ? 'top' : 'bottom-start', strategy: 'fixed',
+        middleware: [offset(footer ? 6 : 12), flip({ boundary, padding: 8 }), shift({ boundary, padding: 8 })] })
       if (!disposed) Object.assign(tooltip.style, { left: result.x + 'px', top: result.y + 'px' })
     }
     const stop = autoUpdate(anchor, tooltip, () => { void position() })
     return () => { disposed = true; observer.disconnect(); stop() }
-  }, [anchor])
+  }, [anchor, footer])
   return <div ref={ref} role="tooltip" className="mote-chooser__identity">{label}</div>
 }
 
@@ -400,6 +403,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
       renderMoteAvatar={renderGroupMoteAvatar} open={openGroup} container={container} inboxActions={inboxActions} />
   }
   const [identityAnchor, setIdentityAnchor] = useState<HTMLButtonElement | null>(null)
+  const [footerAnchor, setFooterAnchor] = useState<HTMLButtonElement | null>(null)
   const showIdentity = useCallback((anchor: HTMLButtonElement | null) => {
     const name = anchor?.querySelector<HTMLElement>('.mote-chooser__name > strong')
     setIdentityAnchor(anchor && (railMode === 'avatars' || name && name.scrollWidth > name.clientWidth) ? anchor : null)
@@ -444,20 +448,28 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
       })}
       {groupFooter}
     </div>
-    <div className="mote-chooser__actions">
+    <div className="mote-chooser__actions" onPointerOver={event => {
+      if (event.pointerType !== 'mouse') return
+      const button = (event.target as Element).closest('button')
+      if (button?.parentElement === event.currentTarget) setFooterAnchor(button)
+    }} onPointerOut={event => {
+      const button = (event.target as Element).closest('button')
+      if (button && !(event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) setFooterAnchor(null)
+    }} onFocus={event => { if (event.target instanceof HTMLButtonElement && event.target.parentElement === event.currentTarget) setFooterAnchor(event.target) }}
+      onBlur={() => setFooterAnchor(null)} onClickCapture={() => setFooterAnchor(null)}>
       {groupActions}
       <LinkMoteAction container={container} />
-      <button ref={organizationButton} type="button" aria-label="管理会话分组" title="管理会话分组" onClick={() => {
+      <button ref={organizationButton} type="button" aria-label="管理会话分组" onClick={() => {
         pinPmoTeamsTopicFloating()
         setOrganizationIntent({ kind: 'manage' })
       }}><ThemeInboxFolderIcon size={15} /></button>
-      <button type="button" className="mote-chooser__archive" aria-label="Show archived Clubs" aria-pressed={showArchived} title={showArchived ? 'Hide archived Clubs' : 'Show archived Clubs'} onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} /><span>{topics.filter(topic => topic.moteArchive?.state === 'archived').length}</span></button>
-      <button type="button" aria-label="Show Mote avatars only" aria-pressed={railMode === 'avatars'} title={railMode === 'cards' ? 'Show avatars only' : 'Show Mote cards'} onClick={onToggleMode}>
+      <button type="button" className="mote-chooser__archive" aria-label="Show archived Clubs" data-mote-action-tip={showArchived ? '隐藏已归档的 Mote' : '显示已归档的 Mote'} aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} /><span>{topics.filter(topic => topic.moteArchive?.state === 'archived').length}</span></button>
+      <button type="button" aria-label="Show Mote avatars only" data-mote-action-tip={railMode === 'cards' ? '仅显示头像' : '显示会话列表'} aria-pressed={railMode === 'avatars'} onClick={onToggleMode}>
         {railMode === 'cards' ? <ThemeLayoutCloseLeftIcon size={14} /> : <ThemeLayoutOpenLeftIcon size={14} />}
       </button>
-      <button type="button" aria-label="Close Mote" title="Close" onClick={onClose}><ThemeActionCloseIcon size={13} /></button>
+      <button type="button" aria-label="Close Mote" data-mote-action-tip="关闭 Mote 浮窗" onClick={onClose}><ThemeActionCloseIcon size={13} /></button>
     </div>
-    {identityAnchor?.isConnected ? <MoteIdentityTip anchor={identityAnchor} /> : null}
+    {footerAnchor?.isConnected ? <MoteIdentityTip anchor={footerAnchor} footer /> : identityAnchor?.isConnected ? <MoteIdentityTip anchor={identityAnchor} /> : null}
     {organizationIntent ? <MoteInboxOrganizer intent={organizationIntent} preferences={inbox} container={container}
       onClose={() => setOrganizationIntent(null)} onRestoreFocus={restoreOrganizationFocus} /> : null}
   </div>
@@ -989,7 +1001,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       groupFooter={<>
         {groupDirectory.error ? <Button className="mote-chooser__group-more" onClick={groupDirectory.refresh} title={groupDirectory.error}>重读群聊</Button> : null}
         {groupDirectory.hasMore ? <Button className="mote-chooser__group-more" disabled={groupDirectory.loading} onClick={groupDirectory.loadMore}>更多群聊</Button> : null}</>}
-      groupActions={<button type="button" aria-label="创建群聊" title="创建群聊" onClick={() => {
+      groupActions={<button type="button" aria-label="创建群聊" onClick={() => {
         pinPmoTeamsTopicFloating()
         setCreatingGroup(true)
       }}><ThemeMoteGroupNewIcon size={16} /></button>}

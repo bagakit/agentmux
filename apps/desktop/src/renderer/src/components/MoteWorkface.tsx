@@ -109,7 +109,6 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const section = sharedFrame?.section === 'threads' ? 'threads' : sharedFrame?.section === 'discussion' ? 'discussion' : currentLocal.section
   const entryHold = useMoteHeldEntryInput(scope ? moteEntryDraftKey(scope) : null, visible && section === 'discussion')
   const memberIntent = section === 'threads' && currentLocal.member
-  const presentation = currentLocal.original ? 'workface' as const : 'conversation' as const
   const selectReference = useCallback((next: WorkbenchProjectionSelection, intent?: 'main' | 'member') => {
     if (onReferenceSelect) return onReferenceSelect(next, intent)
     const state = useAppStore.getState()
@@ -174,6 +173,11 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     (floating && conversationEntry !== undefined && !memberEntry ? `${owner}:${conversationEntry}:${memberEntry}` : undefined) : undefined
   const entryRecovery = useMoteMainEntry({ scope, entryToken, active: visible && section === 'discussion' && !memberIntent })
   const selected = useAppStore(state => floating ? reference : state.workbenchSpaceSelection)
+  const selectedFile = useAppStore(state => {
+    if (!scope || !selected?.tabId || !selected.regionId) return false
+    const tab = state.tabs[selected.tabId], region = tab?.regions[selected.regionId]
+    return tab?.topicId === scope.topic.id && region?.kind === 'file' && region.workspaceId === scope.workspace.id
+  })
   const main = dialogue?.page?.main
   const currentMain = main?.status === 'ready' && !dialogue?.unavailable && main.identity?.hostId === scope?.workspace.hostId && main.identity?.moteId === scope?.topic.id ? main.current : null
   const mainOccurrence = useAppStore(useShallow(state => currentMain ? {
@@ -236,7 +240,10 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const readingMain = matchesSelection(currentMain) ? currentMain : matchesSelection(retainedMain) ? retainedMain :
     main?.identity?.hostId === scope?.workspace.hostId && main?.identity?.moteId === scope?.topic.id ? main?.current : null
   const selectedMain = matchesSelection(readingMain)
-  const showOriginal = !scope || presentation === 'workface' || section === 'threads' && memberIntent || section === 'discussion' && selectedMain && !currentLocal.start && !currentLocal.period
+  const standaloneFile = selectedFile && !selectedMain && section === 'discussion' && !currentLocal.start && !currentLocal.period
+  const presentation = currentLocal.original || standaloneFile ? 'workface' as const : 'conversation' as const
+  const showOriginal = !scope || presentation === 'workface' || section === 'threads' && memberIntent ||
+    section === 'discussion' && selectedMain && !currentLocal.start && !currentLocal.period
   // Only the original role owner can say there is no current Main. Reading, unknown or an unselected current Main is never the start welcome.
   const roleOwned = main?.status === 'ready' && !dialogue?.unavailable && main.identity?.hostId === scope?.workspace.hostId && main.identity?.moteId === scope?.topic.id
   const entry = !scope || section !== 'discussion' || showOriginal || currentLocal.period ? null : currentLocal.start ? 'welcome' as const
@@ -318,8 +325,8 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
           actions={service.action ? <Button type="button" onClick={service.action === 'settings' ? event => openSettings(event.currentTarget) : showNewRound}>{service.label}</Button> : undefined} />
       </div> : null}
       {scope && (floating ? floatingActionsHost : sharedFrame?.actionsHost) ? createPortal(<>
-        {!floating && visible ? conversations : null}
-        <MoteMainActions scope={scope} active={visible && section === 'discussion' && (floating || showOriginal) && (!sharedFrame || sharedFrame.section === 'discussion')}
+        {!floating && visible && !standaloneFile ? conversations : null}
+        <MoteMainActions scope={scope} active={visible && !standaloneFile && section === 'discussion' && (floating || showOriginal) && (!sharedFrame || sharedFrame.section === 'discussion')}
           entryToken={entryToken} presentation="menu" onConfigure={openSettings} onCreated={openMain} onStartNew={showNewRound} onOpenCreated={created => { showThread(created) }}
           onOpenWorkspace={!floating || selectedReference ? () => setLocal(previous => ({ ...previous, owner, original: !floating || !previous.original })) : undefined}
           workspaceLabel={floating ? (currentLocal.original ? '返回对话' : '原工作区') : undefined} menuFooter={floating ? newDiscussion : null}

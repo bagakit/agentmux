@@ -18,6 +18,8 @@
   gap: 6px;
 }
 .mote-page-bar__identity { gap: 8px; }
+.mote-page-bar__identity > .mote-heartbeat-lamp { flex: 0 1 auto; min-width: 26px; }
+.mote-page-bar__identity .mote-heartbeat-lamp__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mote-page-bar__identity > .sidebar-toggle-chrome { flex: none; width: auto; height: auto; padding: 0; }
 .mote-page-bar__actions { justify-content: flex-end; gap: 2px; }
 .mote-workface__navigation .mote-page-bar__actions .mote-cooperation { border-bottom: 0; background: transparent; }

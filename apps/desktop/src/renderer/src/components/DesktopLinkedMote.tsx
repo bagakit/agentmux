@@ -156,7 +156,7 @@ export function LinkMoteAction({ container, label = '链接其他设备上的 Mo
     }
   }
   return <Dialog.Root open={open} onOpenChange={changeOpen}>
-    <Dialog.Trigger asChild><button type="button" aria-label={label} title={label}><SemanticIcon name="object.link" size={15} /></button></Dialog.Trigger>
+    <Dialog.Trigger asChild><button type="button" aria-label={label}><SemanticIcon name="object.link" size={15} /></button></Dialog.Trigger>
     <DocumentOverlayPortal component={Dialog.Portal} container={container()}>
       <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
       <Dialog.Content className="confirmation-dialog dialog-surface linked-mote-dialog" aria-busy={busy}>
