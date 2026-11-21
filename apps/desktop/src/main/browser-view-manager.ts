@@ -1131,7 +1131,8 @@ export class BrowserViewManager {
       // A native child paints above the App Renderer even at index zero. Use
       // an unfocusable shell for this original source, never another page.
       if (!lease.entry.visible) {
-        lease.entry.bounds ??= { ...lease.geometry.bounds }
+        // A first passive reader supplies a viewing area, not the Agent's execution size.
+        lease.entry.bounds ??= this.agentOwnsInput(lease.entry) ? capture.source.getBounds() : { ...lease.geometry.bounds }
         capture.preparingSource = true
         const { width, height } = lease.entry.bounds
         capture.preparationWindow = new BaseWindow({ show: false, focusable: false, frame: false,
@@ -1443,10 +1444,10 @@ export class BrowserViewManager {
    * recorded bounds move with the page, so a press on its preview maps through the size it has.
    */
   private followLayoutHost(entry: BrowserEntry, changed?: PresentationLease): void {
-    if (entry.visible || entry.inputLeaseId) return
+    if (entry.visible || entry.inputLeaseId || this.agentOwnsInput(entry)) return
     let lease = changed?.occurrence.layoutHost === true ? changed : undefined
     if (!lease) {
-      if (entry.viewport !== 'responsive' || this.agentOwnsInput(entry)) return
+      if (entry.viewport !== 'responsive') return
       for (const id of entry.presentationLeaseIds) {
         const visible = this.presentationLeases.get(id)
         if (!visible?.geometry.visible) continue
@@ -4198,6 +4199,7 @@ export class BrowserViewManager {
     const controlRevision = entry.controlRevision
     let activeStep: BrowserOperationStep | null = null
     const waitingSteps = new Set<number>()
+    let attemptedPolicyNavigation: string | null = null
     let beforeWaiting: { phase: BrowserOperation['phase']; summary: string } | null = null
     const requireCurrentDocumentOperation = () => {
       if (!this.owns(entry, observingView) || observingView.webContents.isDestroyed() || entry.activeRun?.operationId !== operation.id) throw new Error('The original Browser operation changed before document dispatch.')
@@ -4352,6 +4354,19 @@ export class BrowserViewManager {
           requireCurrentDocumentOperation()
           await this.waitForInitialDocument(entry, observingView, signal, deadlineMillis)
           requireCurrentDocumentOperation()
+          if (attemptedPolicyNavigation !== entry.navigationId) {
+            attemptedPolicyNavigation = entry.navigationId
+            // Hidden Widgets can still expose pre-zoom CSS metrics after DOM readiness.
+            // Synchronize the original policy once per consumed document, without showing or resizing it.
+            try { observingView.webContents.setBackgroundThrottling(observingView.webContents.getBackgroundThrottling()) }
+            catch (error) {
+              const nativePolicyWarning = `Native viewport synchronization could not be confirmed: ${error instanceof Error ? error.message : String(error)}. ` +
+                'The original Browser and Agent program remain available. Page layout readiness is unknown; inspect before relying on coordinates, and run a fresh observation to retry.'
+              operation.warning = appendWarning(operation.warning, nativePolicyWarning)
+              this.addCurrentOperationWarning(entry, observingView, operation, nativePolicyWarning)
+              try { this.emit(entry) } catch { /* The original operation retains the warning if its projection is unavailable. */ }
+            }
+          }
         }
         let value: unknown
         try {
