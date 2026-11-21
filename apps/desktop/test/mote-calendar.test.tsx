@@ -45,6 +45,8 @@ afterEach(async () => { await fixture?.dispose(); fixture = undefined })
 async function owner(records: ContinuousProgressLoop[], readHistory?: FutureProgressInputOwner['readHistory']) {
   fixture = await createScheduleRpcFixture({ records, now: () => now, futureInputs: { authorizeFutureIntent: async () => {}, saveFutureIntent: async () => {}, ...(readHistory ? { readHistory } : {}) } })
   const rpc = fixture.rpc, manager = fixture.manager
+  vi.spyOn(api.schedule, 'catalog').mockImplementation(() => rpc.call('schedule.catalog', {}))
+  vi.spyOn(api.schedule, 'subscribe').mockImplementation(params => rpc.call('schedule.subscribe', params))
   vi.spyOn(api.schedule, 'list').mockImplementation(params => rpc.call('schedule.list', params))
   vi.spyOn(api.schedule, 'history').mockImplementation(params => rpc.call('schedule.history', params))
   vi.spyOn(api.schedule, 'inspect').mockImplementation(params => rpc.call('schedule.inspect', params))
@@ -73,6 +75,37 @@ async function openForm() {
 }
 
 describe('Mote calendar original schedule consumer', () => {
+  it('subscribes from the real Calendar and changes visibility without pausing the original schedule', async () => {
+    const calls = await owner([])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('DreamingRSI'))
+    expect(calls.mock.calls.some(([method]) => method === 'schedule.subscribe')).toBe(false)
+    const pick = dialog()!.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')!
+    await act(async () => { pick.click() })
+    const confirm = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    expect(confirm.disabled).toBe(false)
+    await act(async () => { confirm.click() })
+    await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Show DreamingRSI on calendar"]')).not.toBeNull())
+    const request = calls.mock.calls.find(([method]) => method === 'schedule.subscribe')?.[1]
+    expect(request).toMatchObject({ target, definition: { scheduleId: 'dreaming-rsi', pluginId: 'agentmux.builtins' } })
+    const [record] = fixture!.manager.list()
+    const row = () => dom.container.querySelector(`[data-schedule-id="${record!.loopId}"]`)
+    await vi.waitFor(() => expect(row()?.textContent).toContain('DreamingRSI'))
+    const visibility = dom.container.querySelector<HTMLInputElement>('[aria-label="Show DreamingRSI on calendar"]')!
+    await act(async () => { visibility.click() })
+    expect(row()).toBeNull()
+    expect(calls.mock.calls.some(([method]) => method === 'schedule.pause')).toBe(false)
+    expect(fixture!.manager.list()[0]?.status).toBe('active')
+    await act(async () => { visibility.click() })
+    expect(row()?.textContent).toContain('DreamingRSI')
+    const cancel = [...row()!.querySelectorAll('button')].find(button => button.textContent === 'Cancel subscription')!
+    await act(async () => { cancel.click() })
+    await vi.waitFor(() => expect(fixture!.manager.list()[0]?.status).toBe('stopped'))
+    expect(fixture!.manager.list()[0]?.loopId).toBe(record!.loopId)
+  })
+
   it('compresses only the heartbeat issued for this Mote and keeps its original delivery description', async () => {
     // Persisted source IDs were issued with the original Host SHA-256 encoding.
     const source = (moteId: string) => ({ sourceId: 'mote-main:' + createHash('sha256')

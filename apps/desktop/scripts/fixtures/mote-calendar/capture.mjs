@@ -8,7 +8,7 @@ import { runProbeProcess } from '../../probe-process.mjs'
 import { radixOverlayAliases } from '../../../../../packages/client-ui/scripts/radix-overlay-aliases.ts'
 import { bundleIdentityRuntime } from '../../../../../packages/identity/scripts/runtime-bundle.mjs'
 
-const scenarios = { workspace: 'renderer-main.cjs', ideas: 'renderer-main.cjs', 'profile-personality': 'renderer-main.cjs', 'companion-navigation': 'renderer-navigation.cjs', 'discussion-files': 'renderer-discussion-files.cjs', 'calendar-density': 'renderer-density.cjs', 'calendar-assignments': 'renderer-density.cjs', 'floating-navigation': '../mote-surface-repair/context-main.cjs', 'mote-roster': '../mote-surface-repair/context-main.cjs' }
+const scenarios = { workspace: 'renderer-main.cjs', ideas: 'renderer-main.cjs', 'profile-personality': 'renderer-main.cjs', 'companion-navigation': 'renderer-navigation.cjs', 'discussion-files': 'renderer-discussion-files.cjs', 'calendar-density': 'renderer-density.cjs', 'calendar-assignments': 'renderer-density.cjs', 'calendar-subscriptions': 'renderer-density.cjs', 'floating-navigation': '../mote-surface-repair/context-main.cjs', 'mote-roster': '../mote-surface-repair/context-main.cjs' }
 const scenario = process.argv.length === 2 ? 'workspace' : process.argv.length === 3 && process.argv[2].startsWith('--scenario=') ? process.argv[2].slice('--scenario='.length) : null
 assert.ok(Object.hasOwn(scenarios, scenario), 'Unknown Mote capture scene: ' + scenario)
 const rendererRunner = scenarios[scenario]
@@ -38,7 +38,7 @@ try {
   const runnerInputs = ['capture.mjs', rendererRunner, 'README.md'].map(file => path.join(fixture, file))
   for (const file of [...runnerInputs, path.join(root, 'apps/desktop/package.json'), path.join(root, 'apps/desktop/scripts/probe-process.mjs'), path.join(root, 'packages/client-ui/scripts/radix-overlay-aliases.ts'), path.join(root, 'packages/identity/scripts/runtime-bundle.mjs')]) await readBound(file)
   const loaders = { '.ts': 'ts', '.mts': 'ts', '.cts': 'ts', '.tsx': 'tsx', '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'jsx', '.json': 'json', '.css': 'css',
-    '.png': 'file', '.gif': 'file', '.svg': 'file', '.avif': 'file', '.woff': 'file', '.woff2': 'file', '.ttf': 'file' }
+    '.png': 'file', '.jpg': 'file', '.gif': 'file', '.svg': 'file', '.avif': 'file', '.woff': 'file', '.woff2': 'file', '.ttf': 'file' }
   const captureInputs = { name: 'capture-actual-input-bytes', setup(plugin) {
     plugin.onLoad({ filter: /.*/, namespace: 'file' }, async args => {
       const contents = await readBound(args.path), loader = loaders[path.extname(args.path)]
@@ -119,7 +119,7 @@ try {
   receipt.engine = { executable, sha256: sha(await fs.readFile(executable)), version: require('electron/package.json').version,
     override: process.env.ELECTRON_OVERRIDE_DIST_PATH ?? null }
   const logs = []
-  const flags = { 'floating-navigation': ['--calendar-navigation'], 'mote-roster': ['--mote-roster'], ideas: ['--ideas'], 'profile-personality': ['--profile-personality'], 'calendar-assignments': ['--assignments'] }
+  const flags = { 'floating-navigation': ['--calendar-navigation'], 'mote-roster': ['--mote-roster'], ideas: ['--ideas'], 'profile-personality': ['--profile-personality'], 'calendar-assignments': ['--assignments'], 'calendar-subscriptions': ['--subscriptions'] }
   receipt.process = await runProbeProcess(executable, [path.join(fixture, rendererRunner), path.join(compiled, 'index.html'), directory, ...(flags[scenario] ?? [])],
     { cwd: root, env, timeoutMs: 120_000, onLine: line => logs.push(line) })
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n') + '\n')

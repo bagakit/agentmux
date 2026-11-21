@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 
 const [html, evidence] = process.argv.slice(2)
 const assignmentProof = process.argv.includes('--assignments')
+const subscriptionProof = process.argv.includes('--subscriptions')
 assert(evidence?.includes('/capture-'))
 app.setPath('userData', join(evidence, 'userData'))
 Menu.setApplicationMenu(null)
@@ -17,7 +18,7 @@ app.whenReady().then(async () => {
     const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true,
       webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } })
     win.webContents.on('console-message', (_event, info) => { if (info.level === 'error') result.errors.push(info.message) })
-    await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: assignmentProof ? 'calendar-assignments' : 'calendar-density' } })
+    await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: subscriptionProof ? 'calendar-subscriptions' : assignmentProof ? 'calendar-assignments' : 'calendar-density' } })
     win.webContents.focus()
     const read = async script => {
       try { return await win.webContents.executeJavaScript(script) }
@@ -94,6 +95,64 @@ app.whenReady().then(async () => {
     }
     await waitFor(`!!${control('[role="tab"]', 'Calendar')}`, 'Calendar tab')
     await click(control('[role="tab"]', 'Calendar'))
+    if (subscriptionProof) {
+      const subscribe = control('.mote-calendar__subscribe-tools button', 'Subscribe')
+      const choose = locator('[aria-label="Subscribe to DreamingRSI"]')
+      const picker = locator('.schedule-subscription-dialog')
+      const slowMotion = await win.webContents.insertCSS('.schedule-subscription-dialog[data-state="open"] { animation-duration: 1400ms !important; }')
+      await click(subscribe)
+      await waitFor(`!!${choose}`, 'the original subscription catalog')
+      assert.equal(await read(`(() => {
+        const animation = ${picker}.getAnimations().find(item => item.animationName === 'dialog-surface-enter')
+        if (!animation) return false
+        animation.pause()
+        animation.currentTime = Number(animation.effect.getTiming().duration) / 2
+        window.subscriptionOpening = animation
+        return true
+      })()`), true, 'Original dialog opening motion has an inspectable intermediate frame')
+      await capture('subscriptions-catalog-enter')
+      await read('window.subscriptionOpening.finish()')
+      await win.webContents.removeInsertedCSS(slowMotion)
+      await settleMotion()
+      await capture('subscriptions-catalog-wide')
+      await click(choose)
+      await waitFor(`!!${locator('.schedule-subscription-dialog__form')}`, 'the original subscription configuration')
+      await settleMotion()
+      await capture('subscriptions-confirm-wide')
+      await read(`(() => {
+        const field = document.querySelector('.schedule-subscription-dialog__form label:nth-of-type(2) select')
+        field.value = 'weekly'
+        field.dispatchEvent(new Event('change', { bubbles: true }))
+      })()`)
+      await waitFor(`!!${locator('.schedule-subscription-dialog__time input[type="time"]')}`, 'schedule custom period and timezone')
+      await capture('subscriptions-custom-period')
+      win.setContentSize(420, 680)
+      await win.webContents.debugger.attach('1.3')
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+      await settleMotion()
+      await capture('subscriptions-confirm-narrow-reduced-motion')
+      await click(control('.schedule-subscription-dialog footer button', 'Back'))
+      await waitFor(`!!${choose}`, 'the narrow subscription catalog')
+      await capture('subscriptions-catalog-narrow')
+      key('Escape')
+      await waitFor(`!${picker} && document.activeElement === ${subscribe}`, 'original Calendar focus')
+      await click(subscribe)
+      await waitFor(`!!${choose}`, 'reopened catalog')
+      await click(choose)
+      await click(locator('.schedule-subscription-dialog__form button[type="submit"]'))
+      await waitFor(`!!${locator('.mote-calendar__subscriptions input[aria-label="Show DreamingRSI on calendar"]')}`, 'same saved subscription row')
+      await capture('subscriptions-saved-narrow')
+      win.setContentSize(1440, 900)
+      await capture('subscriptions-saved-wide')
+      await read('window.moteCalendarScene.theme("light")')
+      await click(subscribe)
+      await waitFor(`!!${choose}`, 'light subscription catalog')
+      await capture('subscriptions-catalog-light')
+      assert.deepEqual(result.errors, [])
+      result.observations = { wide: true, narrow: true, reducedMotion: true, focusRestored: true }
+      result.passed = true
+      return
+    }
     if (assignmentProof) {
       await view('Upcoming')
       const direct = { scheduleId: 'calendar-direct-work', method: 'space.mote.direct.inspect', sourceId: 'another-private-assignment',

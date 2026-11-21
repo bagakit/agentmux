@@ -8,6 +8,7 @@ import type { AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, Cont
 import { parseMoteGroupResult } from '@agentmux/core/mote/group'
 import { parseMoteDirectResult } from '../../../../../packages/core/src/mote/direct'
 import { validateScheduleRpcResult, type ScheduleHistoryEntry, type ScheduleHistoryBucket } from '@agentmux/core/schedule-rpc'
+import { continuousProgressRequestDigest } from '@agentmux/core/continuous-progress-scheduler'
 import { parseMoteChatResult } from '@agentmux/core/mote-chat'
 import { parseConnectionResult } from '@agentmux/core/connections'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
@@ -40,7 +41,8 @@ const scenario = new URLSearchParams(location.search).get('scenario')
 const discussionFilesProof = scenario === 'discussion-files'
 const densityProof = scenario === 'calendar-density'
 const assignmentProof = scenario === 'calendar-assignments'
-const navigationProof = discussionFilesProof || scenario === 'companion-navigation' || densityProof || assignmentProof
+const subscriptionProof = scenario === 'calendar-subscriptions'
+const navigationProof = discussionFilesProof || scenario === 'companion-navigation' || densityProof || assignmentProof || subscriptionProof
 mountThemeRuntime(window, { appAppearance: 'dark' })
 const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: workspacePath, name: 'Motes', kind: 'folder' }
 const rootPath = scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID)
@@ -147,6 +149,32 @@ if (directFixture && groupFixture) api.moteGroup.call = async <M extends MoteGro
 }
 const assertTarget = (target: ContinuousProgressTarget) => {
   if (!targets.some(value => (['hostId', 'agentSessionId', 'providerId', 'workspacePath'] as const).every(key => value[key] === target[key]))) throw new Error('PRIVATE_FIXTURE_TARGET_MISMATCH')
+}
+if (subscriptionProof) {
+  api.schedule.catalog = async () => validateScheduleRpcResult('schedule.catalog', { executionScope: 'connected-host', issues: [],
+    definitions: [
+      { title: 'DreamingRSI', description: 'Review work evidence and save a method candidate for evaluation.', source: 'official',
+        defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'dreaming-rsi', digest: '4'.repeat(64) } },
+      { title: 'Daily work plan', description: 'Review active work and identify the next steps and decisions.', source: 'official',
+        defaultTiming: { everyMs: day }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'daily-work-plan', digest: '5'.repeat(64) } },
+      { title: 'Weekly work review', description: 'Review outcomes and open commitments.', source: 'official',
+        defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'weekly-work-review', digest: '6'.repeat(64) } },
+      { title: 'Research checkpoint', description: 'Find research worth revisiting next week.', source: 'third-party',
+        defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'example.research', version: '2.0.1', scheduleId: 'checkpoint', digest: '7'.repeat(64) } }
+    ]
+  })
+  api.schedule.subscribe = async params => {
+    assertTarget(params.target)
+    calls.push({ method: 'schedule.subscribe', params: clone(params) })
+    const definition = (await api.schedule.catalog()).definitions.find(entry => JSON.stringify(entry.reference) === JSON.stringify(params.definition))
+    if (!definition) throw new Error('PRIVATE_FIXTURE_DEFINITION_MISMATCH')
+    const schedule: ContinuousProgressLoop = { ...params.target, ...(params.timing ?? definition.defaultTiming),
+      loopId: 'captured-subscription-' + (++generation), creationOperationId: params.operationId, revision: 1,
+      futureIntentId: 'capture-subscription-' + generation, intervalMs: 1000, prompt: 'Review original evidence from this Agent.',
+      nextCheckAt: now + day, status: 'active', subscription: { definition, requestDigest: continuousProgressRequestDigest(params) } }
+    records.push(schedule)
+    return validateScheduleRpcResult('schedule.subscribe', { schedule: clone(schedule), diskDurability: 'confirmed', executionScope: 'connected-host' }, params)
+  }
 }
 api.schedule.list = async params => {
   calls.push({ method: 'schedule.list', params: clone(params) })
