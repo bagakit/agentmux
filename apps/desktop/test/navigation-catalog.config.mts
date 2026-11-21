@@ -10,15 +10,23 @@ const snapshots: Record<string, string> = process.env.AGENTMUX_NAVIGATION_CATALO
   ? JSON.parse(readFileSync(process.env.AGENTMUX_NAVIGATION_CATALOG_SOURCES, 'utf8')) : {}
 const owner = 'apps/desktop/src/renderer/src/lib/workbench-navigation-catalog.ts'
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+const mutants: Record<string, readonly [string, string]> = {
+  '1': ["index === 2 && sameNavigationLayouts(state.layouts, known.inputs[index] as Facts['layouts'])", 'false'],
+  'retain-browser-snapshot': ['regions[id] = { kind, regionId, workspaceId, browserId }', 'regions[id] = surface'],
+  'enumerate-tab-entries': ['const ids = Object.keys(tabs)', 'const ids = Object.entries(tabs).map(([id]) => id)']
+}
 
 export default defineConfig({ ...source, cacheDir: resolve(root, '.tmp/navigation-catalog-vitest-cache'),
   plugins: [{ name: 'actual-navigation-catalog-source', enforce: 'pre', transform(original, id) {
     const path = relative(root, id.split('?')[0]!)
     let code = snapshots[path] ?? original, mutated = false
-    if (process.env.AGENTMUX_NAVIGATION_CATALOG_MUTANT && path === owner) {
-      const anchor = "index === 2 && sameNavigationLayouts(state.layouts, known.inputs[index] as Facts['layouts'])"
-      assert.equal(code.split(anchor).length - 1, 1, 'Unique focus-only reuse boundary')
-      code = code.replace(anchor, 'false'); mutated = true
+    const mutation = process.env.AGENTMUX_NAVIGATION_CATALOG_MUTANT
+    if (mutation && path === owner) {
+      const edit = mutants[mutation]
+      assert.ok(edit, `Known navigation catalog mutation: ${mutation}`)
+      const [anchor, replacement] = edit
+      assert.equal(code.split(anchor).length - 1, 1, `Unique production mutation anchor: ${mutation}`)
+      code = code.replace(anchor, replacement); mutated = true
     }
     if (process.env.AGENTMUX_NAVIGATION_CATALOG_LOADED &&
       (path.startsWith('apps/desktop/') || path.startsWith('packages/'))) {

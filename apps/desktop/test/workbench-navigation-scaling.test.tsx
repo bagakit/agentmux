@@ -79,6 +79,36 @@ it('shares one graph across retained Pane file contexts and ignores Browser page
   expect(resolveRoot).toHaveBeenCalled()
 })
 
+it.each([0, 100, 1000])('keeps only Browser identity and avoids rebuilding the navigation map after page updates (%i unrelated Tabs)', noise => {
+  const { state, browser } = scene(noise)
+  const tab = state.tabs.browser!
+  const latest = { ...browser, faviconDataUrl: 'data:image/png;base64,AA==' }
+  const tabs = { ...state.tabs, [tab.id]: { ...tab, regions: { [browser.regionId]: latest } } }
+  useAppStore.setState({ ...state, tabs }, true)
+  const navigation = workbenchNavigationTabs(tabs)
+  const identity = { kind: 'browser', regionId: browser.regionId, workspaceId: browser.workspaceId, browserId: browser.browserId }
+  expect(navigation.browser?.regions[browser.regionId]).toEqual(identity)
+  expect(navigation.browser?.layout).toBe(tab.layout)
+  expect(workbenchNavigationTabs(navigation)).toBe(navigation)
+
+  const keys = vi.spyOn(Object, 'keys'), entries = vi.spyOn(Object, 'entries')
+  try {
+    for (let index = 0; index < 3; index++) {
+      keys.mockClear(); entries.mockClear()
+      const previous = useAppStore.getState().tabs
+      const title = `Live page ${index}`
+      useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: { ...latest, title, navigationId: `page-${index}` } })
+      const current = useAppStore.getState().tabs
+      expect(current).not.toBe(previous)
+      expect(current.browser?.regions[browser.regionId]).toMatchObject({ title, faviconDataUrl: latest.faviconDataUrl })
+      expect(workbenchNavigationTabs(current)).toBe(navigation)
+      expect(workbenchNavigationTabs(current)).toBe(navigation)
+      expect(entries.mock.calls.filter(([value]) => value === current)).toHaveLength(0)
+      expect(keys.mock.calls.filter(([value]) => value === current)).toHaveLength(1)
+    }
+  } finally { keys.mockRestore(); entries.mockRestore() }
+})
+
 it('keeps mounted object layout consumers asleep for page updates and fresh for a real close', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const { state, browser } = scene(3)
