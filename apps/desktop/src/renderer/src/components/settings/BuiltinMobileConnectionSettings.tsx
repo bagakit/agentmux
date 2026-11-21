@@ -15,9 +15,10 @@ const ThemeObjectPhoneIcon = semanticIconComponent('object.phone')
 const ThemeStatusLockedIcon = semanticIconComponent('status.locked')
 
 
-export function BuiltinMobileConnectionSettings({ preferences, active, onSave }: {
+export function BuiltinMobileConnectionSettings({ preferences, active, onSave, titleInHeader }: {
   preferences: MobileConnectionPreferences
   active: boolean
+  titleInHeader?: boolean
   onSave(value: MobileConnectionPreferences, expected: MobileConnectionPreferences): Promise<void>
 }) {
   const id = useId()
@@ -34,7 +35,7 @@ export function BuiltinMobileConnectionSettings({ preferences, active, onSave }:
     <section className="toolkit-settings__tool" aria-label="Phone connection tool">
       <div className="toolkit-settings__identity">
         <span className="toolkit-settings__icon"><ThemeObjectPhoneIcon size={24} strokeWidth={1.5} /></span>
-        <div><span className="toolkit-settings__eyebrow">Built-in toolkit</span><h3>Phone connection</h3><p>Official extension for connection links and device status.</p></div>
+        <div><span className="toolkit-settings__eyebrow">Built-in toolkit</span>{titleInHeader ? null : <h3>Phone connection</h3>}<p>Official extension for connection links and device status.</p></div>
         <Button type="button" variant="primary" className="toolkit-settings__phone-settings" data-phone-settings onClick={() => navigation?.open('mobile')}><ThemeObjectPhoneIcon size={15} /> Open phone settings</Button>
       </div>
       <div className="toolkit-settings__preview" aria-label="Phone connection status bar preview"><span>Workspace · Settings</span><span className="toolkit-settings__preview-tool" data-enabled={draft.value.enabled}><ThemeObjectPhoneIcon size={15} />{draft.value.statusBar === 'label' && <span>Phone connection</span>}</span></div>

@@ -54,23 +54,41 @@
 .settings-sidebar nav button[data-settings-target] strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); font-weight: 450; }
 .settings-sidebar nav button[data-settings-target].selected strong { font-weight: 650; }
 .settings-nav-empty { display: block; padding: var(--sp-4); color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; }
-.settings-content { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); padding-top: 34px; background: var(--surface-0); }
-.settings-content__header { position: sticky; top: 34px; z-index: 2; width: min(100%, calc(760px + var(--sp-7) * 2)); margin-inline: auto; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6); padding: var(--sp-5) var(--sp-7); background: var(--surface-0); }
-.settings-content__title { min-width: 0; display: flex; align-items: flex-start; gap: var(--sp-3); }
-.settings-content__breadcrumb { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
-.settings-content__header h2 { margin: var(--sp-2) 0 var(--sp-2); font-size: var(--fs-title); font-weight: 650; letter-spacing: -.015em; }
-/* Resource pages lay out a list and an editor up to 960px wide. Their header uses the same width and gutter,
-   so the title starts on the list's edge and Close ends on the editor's. */
-.settings-content:is([data-settings-active='browser-profiles'], [data-settings-active='prompts'], [data-settings-active='toolkit'], [data-settings-active='derived-actions']) > .settings-content__header {
-  width: 100%; padding-inline: max(var(--sp-7), calc((100% - 960px) / 2));
+.settings-content {
+  --settings-gutter: var(--sp-7);
+  --settings-inset: max(var(--settings-gutter), calc((100% - var(--settings-content-width, 760px)) / 2));
+  min-width: 0; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  padding-top: 34px; background: var(--surface-0);
 }
+.settings-content__header {
+  display: grid;
+  grid-template: "context context" "title actions" "description description" / minmax(0, 1fr) auto;
+  align-items: start; column-gap: var(--sp-4);
+  padding: var(--sp-5) var(--settings-inset); background: var(--surface-0);
+}
+.settings-content__title { grid-area: title; align-self: center; min-width: 0; overflow-wrap: anywhere; }
+.settings-content__breadcrumb { grid-area: context; margin-block-end: var(--sp-1); color: var(--text-3); font-size: var(--fs-micro); }
+.settings-content__back { grid-area: context; justify-self: start; margin-block-end: var(--sp-2); }
+.settings-content__header h2 { margin: 0; font-size: var(--fs-title); font-weight: 650; letter-spacing: -.015em; }
 .settings-content__header p { margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
-.settings-content__actions { display: flex; align-items: center; gap: var(--sp-3); }
+.settings-content__description { grid-area: description; overflow-wrap: anywhere; }
+.settings-content__actions { grid-area: actions; display: flex; align-items: center; gap: var(--sp-3); }
 .settings-content__hint { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .settings-content__hint kbd { min-width: 24px; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--text-2); font: var(--fs-micro)/1 var(--font-mono); text-align: center; }
 .settings-content__close { flex: 0 0 auto; }
-.settings-content__scroll { min-height: 0; padding: var(--sp-4) max(var(--sp-7), calc((100% - 760px) / 2)) 0; overflow: auto; }
+.settings-content__scroll { min-width: 0; min-height: 0; padding: var(--sp-4) var(--settings-inset) 0; overflow: auto; }
 .settings-content__scroll[hidden] { display: none; }
+.settings-data-table thead th {
+  padding: var(--sp-3);
+  border-block-end: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  text-align: start;
+  vertical-align: top;
+}
+.settings-data-table thead :is(a, button):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .settings-pane-stack { min-height: 100%; padding-bottom: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-5); animation: settings-pane-in var(--dur-enter) var(--ease-enter); }
 .settings-group { border-top: 1px solid var(--line-soft); background: transparent; }
 .workspace-composer { padding: var(--sp-5); border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--hl); }
@@ -193,8 +211,7 @@
 
 @media (max-width: 760px) {
   .settings-page { grid-template-columns: 188px minmax(0, 1fr); }
-  .settings-content__header { padding-inline: var(--sp-5); }
-  .settings-content__scroll { padding-inline: var(--sp-5); }
+  .settings-content { --settings-gutter: var(--sp-5); }
   .settings-pane-toolbar { gap: var(--sp-2); }
 }
 
@@ -204,13 +221,11 @@
   .settings-sidebar > header { grid-column: 1 / -1; padding: 0; }
   .settings-sidebar nav { display: none; }
   .settings-section-picker { display: flex; width: 100%; min-width: 0; min-block-size: 46px; white-space: normal; text-align: left; }
-  .settings-content { min-height: 0; flex: 1 1 auto; padding-top: 0; }
-  .settings-content__header { position: relative; top: auto; padding: var(--sp-5) var(--sp-4); }
+  .settings-content { --settings-gutter: var(--sp-4); min-height: 0; flex: 1 1 auto; padding-top: 0; }
   .settings-content__breadcrumb { display: none; }
-  .settings-content__header h2 { margin-top: 0; }
   .settings-detection-tools { margin-left: auto; }
   .settings-content__hint { display: none; }
-  .settings-content__scroll { padding: var(--sp-3) var(--sp-4) 0; }
+  .settings-content__scroll { padding-block-start: var(--sp-3); }
   .settings-pane-stack { gap: var(--sp-5); }
   .settings-pane-actions { gap: var(--sp-3); }
   .settings-pane-actions { flex-wrap: wrap; }

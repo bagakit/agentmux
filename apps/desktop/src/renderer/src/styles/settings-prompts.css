@@ -1,6 +1,5 @@
 /* Prompt authoring scopes filter one library; the selected instruction keeps its own editor. */
-.settings-content__scroll[data-settings-pane='prompts'] { padding-inline: max(var(--sp-7), calc((100% - 960px) / 2)); overflow: hidden; }
-[data-settings-page='prompts'] .settings-content__header { width: min(100%, calc(960px + var(--sp-7) * 2)); }
+.settings-content__scroll[data-settings-pane='prompts'] { overflow: hidden; }
 .prompt-workbench { height: 100%; min-height: 0; padding-bottom: 0; gap: var(--sp-4); container: prompt-settings / inline-size; }
 .prompt-scope { flex: none; display: flex; align-items: center; gap: var(--sp-2); overflow: auto; padding: var(--sp-1) 0 var(--sp-3); border-bottom: 1px solid var(--line-soft); }
 .prompt-scope button { flex: none; display: inline-flex; align-items: center; gap: var(--sp-3); min-height: 28px; padding: var(--sp-2) var(--sp-4); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; font: var(--fs-body)/1.5 var(--font-sans); cursor: pointer; }
@@ -91,6 +90,5 @@
   .prompt-editor__reach { grid-template-columns: minmax(0, 1fr); }
   .prompt-usage > div { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 700px) { .settings-content__scroll[data-settings-pane='prompts'] { padding-inline: var(--sp-4); } }
 @media (prefers-reduced-motion: reduce) { .prompt-workbench { animation: none; } }
 @media (forced-colors: active) { .prompt-library__search:focus-within { border-color: Highlight; } }

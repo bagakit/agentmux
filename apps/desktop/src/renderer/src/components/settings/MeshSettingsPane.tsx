@@ -27,8 +27,7 @@ export function MeshSettingsPane({ config, active, onNavigate }: SettingsPanePro
   }, [active, routeRefresh])
   const openConnection = (hostId: string) => onNavigate('network-node', 'connection', hostId)
   return <div className="cluster-workspace cluster-overview" data-cluster-page="mesh">
-    <header className="cluster-overview-header">
-      <div><h2>Network overview</h2><p>Explore your network, the paths it uses, and the machines you’ve saved.</p></div>
+    <div className="cluster-overview-header">
       <div className="cluster-actions">
         <Button type="button" variant="primary" onClick={() => onNavigate('remote-execution', 'mesh-join')}>Connect to a Relay Gateway</Button>
         <Button type="button" onClick={() => onNavigate('remote-execution', 'mesh-access-work')}>Open a device</Button>
@@ -39,7 +38,7 @@ export function MeshSettingsPane({ config, active, onNavigate }: SettingsPanePro
           machines?.focus({ preventScroll: true })
         }}>Machines <span aria-hidden="true">↓</span></a>
       </div>
-    </header>
+    </div>
     <MeshPathsPane key={separateRuntimeId ?? 'original'} separateRuntimeId={separateRuntimeId} active={active}
       hosts={config.hosts} locations={config.meshMapLocations} onDevice={openConnection} onReachableRelayChange={setReachableRelay}
       onGateway={() => onNavigate('network-node', separateRuntimeId ? 'mesh-separate-gateway' : 'mesh-configuration')} />

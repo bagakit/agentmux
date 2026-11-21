@@ -124,7 +124,7 @@ export function ContinuitySettingsPane({ preferences, onSave }: {
         { label: 'Continue in place', detail: 'Recovery does not resend earlier input. Unknown results stay available to inspect.' }
       ]} /></details>
     <section className="settings-group">
-      <header><span>Session recovery</span><small>Saved: {saved.activeRecovery === 'automatic' ? 'Automatic' : 'On demand'}</small></header>
+      <header><span>Recovery timing</span><small>Saved: {saved.activeRecovery === 'automatic' ? 'Automatic' : 'On demand'}</small></header>
       <fieldset className="recovery-mode" data-settings-field="activeRecovery">
         <legend>Automatic native recovery</legend>
         <div className="recovery-mode-options">

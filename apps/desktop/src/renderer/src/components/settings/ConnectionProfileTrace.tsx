@@ -60,8 +60,8 @@ export function ConnectionProfileTrace({ operationId, parentId, original, hostin
         }}>Copy diagnosis</Button>
       </div>
       <p role="status" className="connector-request-trace__feedback">{visible?.issue || copied}</p>
-      {operation ? <div className="connector-request-trace__scroll" tabIndex={0} aria-label="Original profile effects"><table>
-        <thead><tr><th>Original effect</th><th>Result</th></tr></thead>
+      {operation ? <div className="connector-request-trace__scroll" tabIndex={0} aria-label="Original profile effects"><table className="settings-data-table" aria-label="Profile request effects">
+        <thead><tr><th scope="col">Original effect</th><th scope="col">Result</th></tr></thead>
         <tbody>{([['upload', 'Upload bot image'], ['patch', 'Write bot profile']] as const).map(([key, label]) => <tr key={key}><td>{label}</td><td data-result={operation[key].state}>{profileEffectLabels[operation[key].state]}<small><Diagnostic diagnostic={operation[key].diagnostic} /></small></td></tr>)}</tbody>
       </table></div> : <p>The original profile request is kept. Its effect receipts are not available yet.</p>}
       <div className="connector-request-trace__identity"><span>Original profile update</span><code>{operationId ?? 'Awaiting the original child receipt'}</code><span>Mote request</span><code>{parentId}</code></div>

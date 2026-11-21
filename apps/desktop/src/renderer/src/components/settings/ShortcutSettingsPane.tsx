@@ -20,6 +20,8 @@ import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { describeAgentDisplayState } from '../../../../shared/agent-state-presentation'
 import { SettingsConceptSummary } from './SettingsConceptSummary'
 import { useSettingsLibraryView } from './use-settings-library-view'
+import type { SettingsDetailHeadingChange } from './settings-catalog'
+import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import './settings-prompts-editor.css'
 import './settings-starting-points.css'
 
@@ -46,10 +48,11 @@ const scopeIncludes = (scope: PromptScope, prompt: ComposerShortcut) => scope.ki
   (scope.kind === 'shared' ? prompt.providerId === undefined : prompt.providerId === scope.providerId)
 
 /** Search, selection and text input stay in this view; the retained Settings owner holds authored data. */
-export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
+export function ShortcutSettingsPane({ config, active, onOpenGoals, onDetailHeadingChange }: {
   config: AppConfig
   active: boolean
   onOpenGoals(): void
+  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
 }) {
   const owner = useGoalsPrompts()
   const { resource, directory, saveState, update } = owner
@@ -72,6 +75,11 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
   const descriptionId = useId()
   const instructionId = `${descriptionId}-instruction`
   const prompt = selectedId !== null && Object.hasOwn(resource.value, selectedId) ? resource.value[selectedId] : undefined
+  const savedPrompt = prompt && Object.hasOwn(resource.expected, prompt.id) ? resource.expected[prompt.id] : undefined
+  const displayedPrompt = useSettingsDetailHeading(onDetailHeadingChange, active && narrow && view === 'editor' && prompt ? {
+    title: savedPrompt ? promptName(savedPrompt) : 'New prompt',
+    backLabel: 'Prompts', onBack: () => showLibrary(selectedId)
+  } : null)
   const { command, keywords } = resolveComposerInputConfig(config.messageToolCompletion)
   const keyword = prompt?.keyword.trim() || 'keyword'
   const usageExamples = [command !== null ? `${command}${keyword}` : null, keywords ? keyword : null].filter(value => value !== null)
@@ -229,7 +237,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
           {!visible.length ? <p className="settings-resource-empty">{drafts.length ? 'No prompts in this view. Your edits are kept.' : 'Keep the instructions you use often here. Add a prompt to get started.'}</p> : null}
         </section>
         {prompt ? <section onFocusCapture={() => rememberFocus('editor')} className="prompt-settings-card prompt-editor" data-prompt-editor={prompt.id} aria-label={`Edit ${promptName(prompt)}`}>
-          <div className="prompt-editor__heading"><Button type="button" className="prompt-editor__back" onClick={() => showLibrary(selectedId)}><ThemeNavigationBackIcon size={13} /> Back to prompts</Button><span>{providerName(prompt)}</span><span className="prompt-editor__status" data-prompt-status={promptStatus}><SemanticIcon name={`status.prompt-${promptStatus}`} size={4} />{promptStatus === 'invalid' ? 'Needs attention' : promptStatus === 'unsaved' ? 'Unsaved' : 'Saved'}</span></div>
+          <div className="prompt-editor__heading">{displayedPrompt ? null : <Button type="button" className="prompt-editor__back" onClick={() => showLibrary(selectedId)}><ThemeNavigationBackIcon size={13} /> Back to prompts</Button>}<span>{providerName(prompt)}</span><span className="prompt-editor__status" data-prompt-status={promptStatus}><SemanticIcon name={`status.prompt-${promptStatus}`} size={4} />{promptStatus === 'invalid' ? 'Needs attention' : promptStatus === 'unsaved' ? 'Unsaved' : 'Saved'}</span></div>
           {selectedChanged && Object.hasOwn(resource.expected, prompt.id) ? <Button type="button" className="prompt-editor__revert" disabled={saveState.saving} onClick={() => resource.setValue(current => ({ ...current, [prompt.id]: resource.expected[prompt.id]! }))}>Cancel edit</Button> : null}
           {!visible.some((candidate) => candidate.id === prompt.id) ? <p className="prompt-editor__filtered" role="status">This prompt is outside your search or scope. <Button type="button" onClick={showInLibrary}>Show in library</Button></p> : null}
           <div className="prompt-editor__fields">
@@ -304,7 +312,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
       {recentDelete ? <div className="prompt-pending-delete" role="status"><span>Recently removed “{promptName(recentDelete.prompt)}”.</span><Button type="button" onClick={undoDelete}>Undo</Button></div> : null}
       <footer className="prompt-save-footer">
         <p className="prompt-save-summary" role="status">Saves the whole prompt library.{resource.dirty ? <> {changedCount} changed{deletedCount ? ` · ${deletedCount} pending ${deletedCount === 1 ? 'deletion' : 'deletions'}` : ''}.</> : null}{directory.dirty ? ' Also saves Goals common actions.' : null}</p>
-        <SettingsSaveBar save={saveState} dirty={resource.dirty || directory.dirty} resolution={owner.promptsResolution} blocked={problems.length ? `${problems.length === 1 ? 'one prompt needs' : `${problems.length} prompts need`} attention.` : undefined} label="Save prompts" saveButtonRef={saveButton} shortcut="Meta+Enter Control+Enter" onSave={() => void save()} />
+        <SettingsSaveBar save={saveState} dirty={resource.dirty || directory.dirty} resolution={owner.promptsResolution} blocked={problemsById.size ? `${problemsById.size === 1 ? 'one prompt needs' : `${problemsById.size} prompts need`} attention.` : undefined} label="Save prompts" saveButtonRef={saveButton} shortcut="Meta+Enter Control+Enter" onSave={() => void save()} />
       </footer>
     </div>
   )

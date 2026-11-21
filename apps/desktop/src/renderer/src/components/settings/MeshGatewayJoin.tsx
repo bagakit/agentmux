@@ -142,7 +142,6 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   return <div className="mesh-network-settings mesh-gateway-join" data-mesh-settings>
     <header className="mesh-join-landing" data-mesh-phase={phase}>
       <div className="mesh-join-lead">
-        <h3>Bring this Mac into your network.</h3>
         <p>Connect through a Relay Gateway to reach approved devices and their work.</p>
         {identityIssue && !preparingIdentity ? <span className="mesh-join-identity-flag"><i aria-hidden="true" />Device identity needs attention</span> : null}
         {preparingIdentity ? <span className="mesh-join-identity-progress" role="status">Verifying the separate identity…</span> : null}

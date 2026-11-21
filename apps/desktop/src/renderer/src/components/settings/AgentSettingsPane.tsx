@@ -23,6 +23,9 @@ import { SelectionField } from '../SelectionField'
 import { ProviderCatalogPane } from './ProviderCatalogPane'
 import { ProviderComparisonPane } from './ProviderComparisonPane'
 import { ProviderHooksPane, type ProviderHookDestination } from './ProviderHooksPane'
+import type { SettingsDetailHeadingChange } from './settings-catalog'
+import { useSettingsDetailHeading } from './use-settings-detail-heading'
+import { useSettingsLibraryView } from './use-settings-library-view'
 import { api } from '../../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { SettingsNavigationRequest } from '../SettingsNavigation'
@@ -102,10 +105,11 @@ export function assertExecutorProviderIdentity(
 // Quote and split are one reversible codec. This is argv editing, with no shell execution
 // or environment expansion; adding a flag must preserve every other literal argument.
 
-export function AgentSettingsPane({ config, onSave, executorId, navigationRequest, onSubpageChange, active = true }: {
+export function AgentSettingsPane({ config, onSave, executorId, navigationRequest, onSubpageChange, onDetailHeadingChange, active = true }: {
   active?: boolean
   navigationRequest?: SettingsNavigationRequest | undefined
   onSubpageChange?: ((field: string | undefined) => void) | undefined
+  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
   config: AppConfig
   executorId?: string | undefined
   onSave: (executors: Record<string, AgentExecutorConfig>, expected: Record<string, AgentExecutorConfig>) => Promise<void>
@@ -116,7 +120,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   const [filter, setFilter] = useState({ query: '', snapshot: new Set<string>() })
   const [selectedId, setSelectedId] = useState<string | null>(() => executorId ?? Object.keys(config.executors)[0] ?? null)
   const [providerId, setProviderId] = useState<string | null>(null)
-  const [view, setView] = useState<'library' | 'editor'>('library')
+  const { view, setView, narrow, host: pane, rememberFocus } = useSettingsLibraryView(active, 'library', 720)
   const [catalogRead, setCatalogRead] = useState<{ state: 'idle' | 'loading' | 'ready' | 'error'; error?: string }>({ state: 'idle' })
   const catalogPending = useRef(false)
   const mounted = useRef(true)
@@ -391,6 +395,15 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     setPendingEdit({ id, select: true })
   }
 
+  function backToExecutors() {
+    setView('library')
+    setReturnFocus({ id: selectedId })
+  }
+  const savedExecutor = selectedId !== null && Object.hasOwn(config.executors, selectedId) ? config.executors[selectedId] : undefined
+  const displayedExecutor = useSettingsDetailHeading(onDetailHeadingChange, active && scope === 'templates' && narrow && view === 'editor' && selectedId !== null && Object.hasOwn(drafts, selectedId) ? {
+    title: savedExecutor ? `${savedExecutor.label} executor` : 'New executor',
+    description: 'Global template', backLabel: 'All executors', onBack: backToExecutors
+  } : null)
   const scopeControl = <label className="settings-compact-field"><span>Configure</span><SelectionField label="Executor configuration scope" value={scope === 'host' ? 'host' : 'templates'} options={[{ value: 'templates', label: 'Global templates' }, { value: 'host', label: 'On a Host' }]} searchable={false} onValueChange={value => setScope(value as 'templates' | 'host')} /></label>
   const executorCounts = Object.values(drafts).reduce<Record<string, number>>((counts, draft) => {
     counts[draft.providerId] = (counts[draft.providerId] ?? 0) + 1
@@ -402,7 +415,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     setScope('host')
   }
   return (
-    <div className="settings-agent-pane" data-editor-view={scope === 'templates' ? view : scope}>
+    <div ref={pane} className="settings-agent-pane" data-editor-view={scope === 'templates' ? view : scope}>
       <ProviderComparisonPane hosts={config.hosts} active={active && scope === 'providers' && !hookDestination}
         destination={providerDestination} onExecutors={openHostExecutors}
         onHooks={(hostId, providerId, label) => setHookDestination({ hostId, providerId, label })}
@@ -414,13 +427,13 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
         </details>} />
       {scope === 'providers' && hookDestination ? <ProviderHooksPane key={JSON.stringify([hookDestination.hostId, hookDestination.providerId])}
         active={active} destination={hookDestination} host={hookHost} workspaces={config.workspaces}
-        onBack={() => setHookDestination(undefined)} onExecutor={openHostExecutors} /> : null}
+        onBack={() => setHookDestination(undefined)} onExecutor={openHostExecutors} onDetailHeadingChange={onDetailHeadingChange} /> : null}
       <div className="settings-pane-toolbar settings-agent-toolbar" data-settings-field="executors" hidden={scope === 'providers'}>
         {scopeControl}
         <span className="settings-resource-count">{scope === 'templates' ? `${executors.length} global templates` : null}</span>
       </div>
       <div className="settings-agent-body" data-settings-field="host-executors" hidden={scope !== 'host'}><HostExecutorSettings config={config} active={active && scope === 'host'}
-        destination={hostDestination} onHooks={(hostId, providerId, executorId) => {
+        destination={hostDestination} onDetailHeadingChange={onDetailHeadingChange} onHooks={(hostId, providerId, executorId) => {
           setProviderDestination({ hostId })
           setHookDestination({ hostId, providerId, executorId, label: providerCatalog.find(provider => provider.id === providerId)?.label ?? agentProviderLabel(providerId) })
           setScope('providers')
@@ -434,7 +447,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
             <button className="icon-button" aria-label="Refresh saved executor availability" title="Refresh saved commands" disabled={checking} onClick={() => void detectExecutors(hostId)}>{checking ? <ThemeStatusLoadingIcon animation="spin" size={14} /> : <ThemeActionRefreshIcon size={14} />}</button>
             <button className="small-button" disabled={saving} onClick={() => addExecutor()}><ThemeActionCreateExecutorIcon size={13} /> Add executor</button>
           </div>
-          <div className="settings-resource-split">
+          <div className="settings-resource-split" onFocusCapture={event => rememberFocus((event.target as HTMLElement).closest('.settings-resource-editor') ? 'editor' : 'library')}>
         <SettingsResourceLibrary label="Executors" selectedId={selectedId} query={filter.query} onQuery={filterExecutors} onSelect={selectExecutor} focusRequest={returnFocus}
           items={visibleExecutors.map(({ id, draft, detection }) => ({
             id, name: draft.label, detail: draft.command,
@@ -442,7 +455,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
             status: <>{!configValuesEqual(drafts[id], resource.expected[id]) ? <span className="settings-dirty-dot" title="Unsaved changes" /> : null}<span className={`settings-resource-row__check check-pill--${detection?.state ?? 'idle'}`} role="img" aria-label={statusCopy(detection).label} title={statusCopy(detection).label}>{statusCopy(detection).icon}</span></>,
           }))} />
         <div ref={editor} className="settings-resource-editor">
-          <button className="small-button settings-resource-back" onClick={() => { setView('library'); setReturnFocus({ id: selectedId }) }}><ThemeNavigationBackIcon size={13} />All executors</button>
+          {displayedExecutor ? null : <button className="small-button settings-resource-back" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button>}
           {selectedId && !visibleExecutors.some(({ id }) => id === selectedId) && drafts[selectedId] ? <p className="settings-filter-notice">This executor is outside your search. <button type="button" onClick={() => setFilter({ query: '', snapshot: new Set<string>() })}>Show in list</button></p> : null}
         {executors.filter(({ id }) => id === selectedId).map(({ id, draft, detection }) => {
           const status = statusCopy(detection)
@@ -453,7 +466,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
             <section className="agent-settings-card" key={id} id={`executor-settings-${id}`} data-resource-editor={id}>
               <header className="settings-resource-editor__header">
                 <span className="agent-provider-mark"><AgentAvatar providerId={draft.providerId} executorId={id} label={draft.label} appearance={avatar ?? {}} size={20} /></span>
-                <label className="settings-executor-name"><span>Name</span><TextInput data-executor-name value={draft.label} onChange={(event) => update(id, { label: event.target.value })} /><small>{agentProviderLabel(draft.providerId)} executor · Global template</small></label>
+                <label className="settings-executor-name"><span>Name</span><TextInput data-executor-name value={draft.label} onChange={(event) => update(id, { label: event.target.value })} />{displayedExecutor ? null : <small>{agentProviderLabel(draft.providerId)} executor · Global template</small>}</label>
                 <em className={`check-pill check-pill--${detection?.state ?? 'idle'}`}>{status.icon}{status.label}</em>
               </header>
               <div className="agent-settings-fields">

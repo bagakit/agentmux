@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 type LibraryView = 'library' | 'editor'
 
 /** Both panes stay mounted. The wide view remembers which side should stay visible when space runs out. */
-export function useSettingsLibraryView(active: boolean, initialView: LibraryView = 'library') {
+export function useSettingsLibraryView(active: boolean, initialView: LibraryView = 'library', compactWidth = 660) {
   const [view, setView] = useState(initialView)
   const [narrow, setNarrow] = useState(false)
   const host = useRef<HTMLDivElement>(null)
@@ -14,13 +14,13 @@ export function useSettingsLibraryView(active: boolean, initialView: LibraryView
     if (!active || !node) return
     const update = () => {
       const width = node.getBoundingClientRect().width
-      setNarrow(width > 0 && width <= 660)
+      setNarrow(width > 0 && width <= compactWidth)
     }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(node)
     return () => observer.disconnect()
-  }, [active])
+  }, [active, compactWidth])
   useLayoutEffect(() => {
     const target = pendingFocus.current
     pendingFocus.current = null
@@ -44,5 +44,5 @@ export function useSettingsLibraryView(active: boolean, initialView: LibraryView
     setView('library')
   }
 
-  return { view, narrow, host, editor, rememberFocus, openEditor, returnToLibrary }
+  return { view, setView, narrow, host, editor, rememberFocus, openEditor, returnToLibrary }
 }

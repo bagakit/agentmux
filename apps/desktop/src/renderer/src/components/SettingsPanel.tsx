@@ -3,7 +3,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { BrandIcon } from './BrandIcon'
 import { normalizeSettingsNavigationRequest, type SettingsNavigationRequest } from './SettingsNavigation'
 import { wasWindowOverlayDismissed } from './WindowOverlayHost'
@@ -15,10 +15,11 @@ import { NodePublicationObservation } from './settings/NodePublicationObservatio
 import { SettingsOverviewPane } from './settings/SettingsOverviewPane'
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
-import { SETTINGS_GROUPS, type SettingsModule } from './settings/settings-catalog'
+import { SETTINGS_GROUPS, type SettingsDetailHeading, type SettingsModule } from './settings/settings-catalog'
 import { settingsCatalog, settingsModules, visibleSettingsSections, settingsNavGroups, type SettingsPageId, type SettingsSectionId } from './settings/settings-modules'
 
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
+const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeStatusSelectedIcon = semanticIconComponent('status.selected')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const OverviewIcon = semanticIconComponent('object.board')
@@ -61,6 +62,11 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const normalizedInitialSection = normalizedNavigationRequest?.section ?? initialSection
   const [active, setActive] = useState<SettingsPageId>(normalizedInitialSection)
   const [activeSubpage, setActiveSubpage] = useState<string>()
+  const [presentedDetail, setPresentedDetail] = useState<{ section: SettingsPageId; heading: SettingsDetailHeading } | null>(null)
+  const reportDetail = useCallback((heading: SettingsDetailHeading | null) => {
+    setPresentedDetail(current => heading ? { section: active, heading } : current?.section === active ? null : current)
+  }, [active])
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const [query, setQuery] = useState('')
   const searchInput = useRef<HTMLInputElement>(null)
   const opener = useRef(typeof document === 'undefined' ? null : document.activeElement)
@@ -78,6 +84,11 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const [targetIssue, setTargetIssue] = useState('')
   const searching = query.trim().length > 0
   const preserveInput = inputPolicy === 'preserve'
+  const detail = visible && !showResults && presentedDetail?.section === active ? presentedDetail.heading : undefined
+  const focusDetailTitle = detail?.focusTitle ? detail.title : undefined
+  useLayoutEffect(() => {
+    if (focusDetailTitle && !preserveInput) titleRef.current?.focus({ preventScroll: true })
+  }, [focusDetailTitle, preserveInput])
   const preserveInputRef = useRef(preserveInput)
   preserveInputRef.current = preserveInput
   useLayoutEffect(() => {
@@ -288,15 +299,16 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   }, [onClose, query, visible])
 
   if (!config) return null
-  const currentSection = settingsModules.find((candidate) => candidate.id === active)
-  const subpages = (currentSection as SettingsModule | undefined)?.subpages
+  const currentSection: SettingsModule | undefined = settingsModules.find(candidate => candidate.id === active)
+  const subpages = currentSection?.subpages
   const subpage = subpages?.find(item => item.field === activeSubpage)
   const navigationSelection = subpage ? `${active}:${subpage.field}` : active
   const openNavigation = (id: string, field?: string) => chooseSection(id as SettingsPageId, field, true)
   const section = searching && showResults ? { title: 'Search results', description: '' } : active === 'overview' ? { title: 'Overview', description: '' } : currentSection!
-  const description = showResults ? section.description : subpage?.description ?? section.description
+  const description = showResults ? section.description : detail ? detail.description : subpage?.description ?? section.description
   const currentGroup = currentSection && SETTINGS_GROUPS.find(group => group.id === currentSection.group)
   const groupTitle = searching && showResults || !currentGroup ? 'Settings' : currentGroup.title
+  const contentWidth = showResults ? 760 : active === 'overview' ? 1040 : currentSection?.contentWidth ?? 760
   const overviewGroups = settingsNavGroups('')
 
   const renderPane = (pane: SettingsSectionId) => {
@@ -308,7 +320,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     return <div key={pane} className="settings-content__scroll" data-settings-pane={pane} hidden={!paneVisible} inert={!paneVisible}>
       {paneVisible && searching ? <div className="settings-search-return"><Button type="button" onClick={returnToSearchResults}>Search results</Button><span>“{query}”</span>{targetIssue ? <span role="status">{targetIssue}</span> : null}</div>
         : paneVisible && targetIssue ? <p className="settings-target-issue" role="status" data-settings-target-issue>{targetIssue}</p> : null}
-      <Pane config={config} onClose={onClose} onNavigate={(section, field, hostId) => chooseSection(section, field, false, hostId)} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
+      <Pane config={config} onClose={onClose} onNavigate={(section, field, hostId) => chooseSection(section, field, false, hostId)} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} onDetailHeadingChange={paneVisible ? reportDetail : undefined} />
     </div>
   }
 
@@ -360,20 +372,18 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           navigationGroup={settingsModules.find(candidate => candidate.id === normalizedInitialSection)?.group}
           searching={searching} visible={visible} navigationKey={route} onOpen={openNavigation} />
       </aside>
-      {/* The open pane names itself, so a wide resource pane can bring the page header out to its own gutter. */}
-      <main className="settings-content" data-settings-active={showResults ? undefined : active}>
+      <main className="settings-content" data-settings-active={showResults ? undefined : active}
+        style={{ '--settings-content-width': `${contentWidth}px` } as CSSProperties}>
         <header className="settings-content__header">
-          <div className="settings-content__title">
-            <div>
-              <div className="settings-content__breadcrumb">{groupTitle}{subpage && !showResults ? ` / ${currentSection?.title}` : ''}</div>
-              <h2>{searching && showResults ? section.title : subpage?.title ?? section.title}</h2>
-              {description ? <p>{description}</p> : null}
-            </div>
-          </div>
+          {detail ? <Button type="button" className="settings-content__back" aria-label={`Back to ${detail.backLabel}`} onClick={detail.onBack}>
+            <ThemeNavigationBackIcon size={14} />{detail.backLabel}
+          </Button> : <div className="settings-content__breadcrumb">{groupTitle}{subpage && !showResults ? ` / ${currentSection?.title}` : ''}</div>}
+          <h2 ref={titleRef} className="settings-content__title" tabIndex={-1}>{detail?.title ?? (showResults ? section.title : subpage?.title ?? section.title)}</h2>
           <div className="settings-content__actions">
             <span className="settings-content__hint"><kbd>Esc</kbd><span>{query ? 'Clear search' : 'Close'}</span></span>
             <IconButton className="settings-content__close" type="button" onClick={onClose} aria-label="Close settings" title="Close settings"><ThemeActionCloseIcon size={15} /></IconButton>
           </div>
+          {description ? <p className="settings-content__description">{description}</p> : null}
         </header>
         {searching && showResults ? <SettingsSearchResults results={searchResults} query={query} onChoose={chooseSearchResult} /> : null}
         {active === 'overview' && !(searching && showResults) ? <SettingsOverviewPane config={config} groups={overviewGroups} onOpen={chooseSection} active={visible} notice={unmatchedChannel(navigationRequest)} /> : null}

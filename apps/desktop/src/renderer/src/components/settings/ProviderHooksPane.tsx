@@ -7,6 +7,8 @@ import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import type { AppConfig, HostConfig } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
 import { ServiceWindowNotice } from '../ServiceWindowNotice'
+import type { SettingsDetailHeadingChange } from './settings-catalog'
+import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import './provider-hooks.css'
 
 export type ProviderHookDestination = { hostId: string; providerId: string; label: string; executorId?: string }
@@ -212,13 +214,14 @@ function HookScopeCard({ scope, target, runtimeId, hostId, workspacePath, worksp
   </li>
 }
 
-export function ProviderHooksPane({ active, destination, host, workspaces, onBack, onExecutor }: {
+export function ProviderHooksPane({ active, destination, host, workspaces, onBack, onExecutor, onDetailHeadingChange }: {
   active: boolean
   destination: ProviderHookDestination
   host: HostConfig | undefined
   workspaces: AppConfig['workspaces']
   onBack(): void
   onExecutor(hostId: string, providerId: string, executorId: string): void
+  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
 }) {
   const { hostId, providerId, label, executorId } = destination
   const [workspacePath, setWorkspacePath] = useState<string>()
@@ -227,6 +230,9 @@ export function ProviderHooksPane({ active, destination, host, workspaces, onBac
   const heading = useRef<HTMLHeadingElement>(null)
   const requestedScope = useRef<HTMLElement | null>(null)
   const focusScope = useRef(true)
+  const displayedInHeader = useSettingsDetailHeading(onDetailHeadingChange, active ? {
+    title: `${label} Hooks`, description: host?.label ?? hostId, backLabel: 'Providers', onBack, focusTitle: true
+  } : null)
   const availableWorkspaces = workspaces.filter(workspace => workspace.hostId === hostId && !workspace.closeout)
   const current = read && read.host === host && read.workspacePath === workspacePath ? read : undefined
   const scopes = current?.result?.scopes
@@ -236,7 +242,7 @@ export function ProviderHooksPane({ active, destination, host, workspaces, onBac
   const workspaceControl = workspaceAnchor || workspacePath ? <HookWorkspaceField label="Hook workspace" caption="Workspace for relative Hook paths"
     path={workspacePath} workspaces={availableWorkspaces} onChange={setWorkspacePath} /> : null
 
-  useEffect(() => { if (active) heading.current?.focus() }, [active, destination])
+  useEffect(() => { if (active && !displayedInHeader) heading.current?.focus() }, [active, destination, displayedInHeader])
   useEffect(() => {
     if (active && focusScope.current && requestedScope.current) {
       focusScope.current = false
@@ -263,12 +269,14 @@ export function ProviderHooksPane({ active, destination, host, workspaces, onBac
   }, [active, host, hostId, providerId, workspacePath, refresh])
 
   return <section className="settings-pane-stack provider-hooks" aria-label="Provider Hooks" hidden={!active}>
-    <button type="button" className="provider-hooks__back" aria-label="Back to Providers" onClick={onBack}>
+    {!displayedInHeader ? <button type="button" className="provider-hooks__back" aria-label="Back to Providers" onClick={onBack}>
       <SemanticIcon name="navigation.back" size={14} aria-hidden="true" /> Providers
-    </button>
+    </button> : null}
     <header className="provider-hooks__heading">
-      <AgentProviderIcon providerId={providerId} size={25} />
-      <div><h3 ref={heading} tabIndex={-1}>{label} Hooks</h3><p>{host?.label ?? hostId}</p></div>
+      {displayedInHeader ? <div><h3>Hook scopes</h3></div> : <>
+        <AgentProviderIcon providerId={providerId} size={25} />
+        <div><h3 ref={heading} tabIndex={-1}>{label} Hooks</h3><p>{host?.label ?? hostId}</p></div>
+      </>}
       {host ? <button type="button" className="icon-button" aria-label="Refresh Hook scopes" title="Refresh Hook scopes" disabled={current?.refreshing} onClick={() => setRefresh(value => value + 1)}>
         <SemanticIcon name="action.refresh" size={14} aria-hidden="true" />
       </button> : null}

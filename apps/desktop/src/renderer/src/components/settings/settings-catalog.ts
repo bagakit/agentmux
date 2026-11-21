@@ -8,6 +8,16 @@ import type { ConnectionApplication } from '@agentmux/core/connections'
 export type ChannelEntry = { section: SettingsPageId; adapterId: string; title: string; domains: readonly string[]; icon: ComponentType<{ size?: number | undefined }> }
 export type ChannelPresentation = { section: SettingsPageId; title: string; icon: ComponentType<{ size?: number | undefined }> }
 
+export type SettingsDetailHeading = {
+  title: string
+  description?: string | undefined
+  backLabel: string
+  onBack(): void
+  focusTitle?: boolean | undefined
+}
+
+export type SettingsDetailHeadingChange = (heading: SettingsDetailHeading | null) => void
+
 export const SETTINGS_GROUPS = [
   { id: 'preferences', icon: 'object.settings-preferences', title: 'Preferences', description: 'Your profile and everyday defaults.' },
   { id: 'cluster', icon: 'object.settings-cluster', title: 'Cluster', description: 'Connect your devices, publish resources and work across machines.' },
@@ -27,6 +37,7 @@ export type SettingsPaneProps = {
   active: boolean
   onNavigate(section: SettingsPageId, field?: string, hostId?: string): void
   onSubpageChange?: ((field: string | undefined) => void) | undefined
+  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
   executorId?: string | undefined
   toolId?: string | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
@@ -45,6 +56,7 @@ export type SettingsModule = {
   id: string
   /** The page's editing model; presentation analysis never changes its save owner. */
   archetype: 'preference' | 'library' | 'console' | 'reference'
+  contentWidth?: 960 | 1000 | 1080
   group: typeof SETTINGS_GROUPS[number]['id']
   title: string
   description: string

@@ -1,6 +1,5 @@
 /* Overview is a directory, with a small set of module-owned shortcuts. */
-.settings-page[data-settings-page='overview'] .settings-content__header { width: min(100%, calc(1040px + var(--sp-7) * 2)); }
-.settings-overview { padding-inline: max(var(--sp-7), calc((100% - 1040px) / 2)); padding-bottom: var(--sp-7); container: settings-home / inline-size; }
+.settings-overview { padding-bottom: var(--sp-7); container: settings-home / inline-size; }
 .settings-overview__hero { position: relative; isolation: isolate; height: 112px; overflow: hidden; border: 1px solid var(--line-soft); border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--surface-1); }
 .settings-overview__art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none; }
 .settings-overview__hero::before { content: ''; position: absolute; z-index: 1; inset: 0; background: linear-gradient(90deg, var(--surface-1), color-mix(in srgb, var(--surface-1) 94%, transparent) 25%, transparent 78%); pointer-events: none; }
@@ -55,9 +54,6 @@
   .settings-overview__entries { grid-template-columns: minmax(0, 1fr); }
   .settings-overview__shortcut { grid-template-columns: minmax(0, 1fr); grid-template-rows: 24px 1fr; justify-items: center; gap: var(--sp-2); text-align: center; }
   .settings-overview__directory-heading { margin-top: var(--sp-6); }
-}
-@media (max-width: 560px) {
-  .settings-overview { padding-inline: var(--sp-4); }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-overview__sweep { animation: none; }

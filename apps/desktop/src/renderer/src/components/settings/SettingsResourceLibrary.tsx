@@ -12,7 +12,7 @@ type ResourceRow = { id: string; name: string; detail: string; mark: ReactNode; 
 const NO_ROWS: ResourceRow[] = []
 
 /** A compact selector only. Drafts and resource operations stay in the owning pane. */
-export function SettingsResourceLibrary({ label, items: projection, selectedId, onSelect, query = '', onQuery, focusRequest, layout = 'list', followFocus = false, selection }: {
+export function SettingsResourceLibrary({ label, items: projection, selectedId, onSelect, query = '', onQuery, focusRequest, layout = 'list', followFocus = false, selection, hidden }: {
   label: string
   items: ResourceRow[] | null
   selectedId: string | null
@@ -21,6 +21,7 @@ export function SettingsResourceLibrary({ label, items: projection, selectedId, 
   onQuery?: (query: string) => void
   focusRequest: { id: string | null } | null
   layout?: 'list' | 'horizontal'
+  hidden?: boolean
   /** Arrow keys also select, so the editor follows the row the keyboard is on. Only for editors that keep no unsaved draft. */
   followFocus?: boolean
   /** In explicit selection mode row activation toggles exact IDs and keeps the editor target. */
@@ -72,7 +73,7 @@ export function SettingsResourceLibrary({ label, items: projection, selectedId, 
   }, [focusRequest])
   const tabId = items.some((item) => item.id === focusedId) ? focusedId : items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id
   return (
-    <aside className={`settings-resource-library${layout === 'horizontal' ? ' settings-resource-library--horizontal' : ''}`}>
+    <aside hidden={hidden} className={`settings-resource-library${layout === 'horizontal' ? ' settings-resource-library--horizontal' : ''}`}>
       {onQuery ? <SearchInput className="settings-resource-search" ref={search} aria-label={`Filter ${label.toLowerCase()}`}
         placeholder={`Find ${label.toLowerCase()}…`} clearLabel={`Clear ${label.toLowerCase()} filter`} value={query} onValueChange={onQuery} /> : null}
       <div className="settings-resource-library__viewport">

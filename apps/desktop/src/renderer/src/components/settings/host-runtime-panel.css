@@ -46,8 +46,10 @@
 .host-resource-trends img { display:block; width:100%; height:290px; }
 .host-node-resources__table { overflow-x:auto; margin-top:12px; }
 .host-node-resources__table table { border-collapse:collapse; width:100%; font-size:10px; font-variant-numeric:tabular-nums; }
-.host-node-resources__table th,.host-node-resources__table td { padding:6px 8px; border-bottom:1px solid var(--line-soft); text-align:right; white-space:nowrap; }
+.host-node-resources__table :is(th,td) { text-align:right; white-space:nowrap; }
+.host-node-resources__table td { padding:6px 8px; border-bottom:1px solid var(--line-soft); }
 .host-node-resources__table th:first-child,.host-node-resources__table td:first-child { text-align:left; }
+.host-node-resources__table thead th:not(:first-child) { text-align:right; }
 .host-published-resources { display:grid; gap:12px; padding-block:16px; min-width:0; }
 .host-published-resources__roots,.host-published-resources__path { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:11px; overflow-wrap:anywhere; }
 .host-published-resources ul { list-style:none; padding:0; margin:0; }

@@ -33,7 +33,7 @@ export function ToolkitToolEditor({ id, entry, active, nameInput, save, palette,
   id: string; entry: ToolkitDraft<ToolkitToolFields, ToolkitInlineToolConfiguration>; active: boolean; nameInput: RefObject<HTMLInputElement | null>
   save: ReturnType<ReturnType<typeof useToolkitDrafts>['saveFor']>
   palette?: ToolkitPaletteDraft
-  onEdit(patch: Partial<ToolkitToolFields>): void; onSave(): void; onBack(): void
+  onEdit(patch: Partial<ToolkitToolFields>): void; onSave(): void; onBack?: (() => void) | undefined
   onRemove(): Promise<boolean>; onRun(definition: ToolkitToolDefinition): Promise<string>
 }) {
   const uid = useId()
@@ -109,7 +109,7 @@ export function ToolkitToolEditor({ id, entry, active, nameInput, save, palette,
   }
   return <section className="toolkit-editor" data-tool-editor={id} aria-label={`Edit ${tool.name.trim() || 'new tool'}`}>
     <header className="toolkit-editor__heading">
-      <Button type="button" className="toolkit-editor__back" onClick={onBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>
+      {onBack ? <Button type="button" className="toolkit-editor__back" onClick={onBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button> : null}
       <span className="toolkit-editor__metadata"><span>Custom tool · {tui ? 'TUI' : 'JavaScript ESM'}</span><span className="toolkit-editor__status" data-dirty={dirty}>{saving ? 'Saving…' : dirty ? 'Unsaved' : 'Saved'}</span></span>
       {!tui ? <Button type="button" className="toolkit-editor__run" disabled={dirty || entry.saving || !entry.expected || !tool.enabled || executing || entry.missing} onClick={() => void run()}><ThemeActionStartIcon size={13} /> {executing ? 'Starting…' : actionId === null ? 'Run' : 'Run main script'}</Button> : null}
     </header>

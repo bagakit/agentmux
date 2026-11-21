@@ -7,6 +7,7 @@ import { MeshNetworkSettings } from '../MeshNetworkSettings'
 import { MeshDeviceAccess } from '../MeshDeviceAccess'
 import { RemoteExecutionSettingsPane } from '../RemoteExecutionSettingsPane'
 import type { SettingsPaneProps } from '../settings-catalog'
+import { useSettingsDetailHeading } from '../use-settings-detail-heading'
 import { useAppStore } from '../../../store'
 import '../cluster-settings.css'
 
@@ -21,7 +22,7 @@ const tasks = [
 const workFields = new Set(['prepare', 'bindings', 'guide', 'routes'])
 
 export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
-  const { config, active, onNavigate, navigationRequest } = props
+  const { config, active, onNavigate, navigationRequest, onDetailHeadingChange } = props
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId)
   const field = navigationRequest?.field
   const task = tasks.find(item => item.id === field)
@@ -34,9 +35,14 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
   const showShare = field === 'mesh-share'
   const home = !task && !work
   const lastTask = useRef<string | undefined>(undefined)
+  const workspace = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const journey = useRef<HTMLElement>(null)
   const [workRequest, setWorkRequest] = useState(navigationRequest)
+  const taskTitle = task?.title ?? (field === 'routes' ? 'Work routes' : 'Prepare remote work')
+  const displayedTask = useSettingsDetailHeading(onDetailHeadingChange, active && !home ? {
+    title: taskTitle, backLabel: 'All Quick tasks', onBack: () => go(), focusTitle: true
+  } : null)
 
   useLayoutEffect(() => {
     if (field === undefined) return
@@ -50,21 +56,21 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
       const button = content.current?.querySelector<HTMLButtonElement>(`[data-quick-task="${lastTask.current}"]`)
       button?.focus()
     }
-    if (!home && lastTask.current !== field && journey.current) {
-      const scroll = journey.current.closest<HTMLElement>('[data-settings-pane]')
+    if (!home && lastTask.current !== field) {
+      const scroll = workspace.current?.closest<HTMLElement>('[data-settings-pane]')
       if (scroll) scroll.scrollTop = 0
-      journey.current.focus({ preventScroll: true })
+      journey.current?.focus({ preventScroll: true })
     }
     lastTask.current = field
   }, [active, home, field])
 
   function go(next?: string) { onNavigate('remote-execution', next) }
 
-  return <div className="cluster-workspace cluster-quick" data-cluster-page="quick" data-quick-view={home ? 'home' : field}>
+  return <div ref={workspace} className="cluster-workspace cluster-quick" data-cluster-page="quick" data-quick-view={home ? 'home' : field}>
     <div hidden={!home} inert={!home} className="cluster-panel" ref={content}>
       <header className="cluster-landing">
         <img src={meshArt} width="1100" height="619" alt="" draggable={false} />
-        <div><h2>Work beyond this Mac.</h2><p>Connect your devices and bring the right machine into your work.</p>
+        <div><p>Connect your devices and bring the right machine into your work.</p>
           <Button type="button" variant="primary" data-quick-task="mesh-join" onClick={() => go('mesh-join')}>Connect to a Relay Gateway</Button></div>
       </header>
       <div className="cluster-task-grid" aria-label="Quick tasks">
@@ -76,7 +82,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
       <div className="cluster-quick-links"><Button type="button" data-quick-task="routes" onClick={() => go('routes')}>Work routes</Button>
         <Button type="button" onClick={() => onNavigate('hosts')}>View network</Button></div>
     </div>
-    {!home ? <header className="cluster-journey-nav" ref={journey} tabIndex={-1}>
+    {!home && !displayedTask ? <header className="cluster-journey-nav" ref={journey} tabIndex={-1}>
       <Button type="button" onClick={() => go()}><SemanticIcon name="navigation.back" size={14} />All Quick tasks</Button>
     </header> : null}
     {remoteHost ? <section className="cluster-panel cluster-task-content" data-settings-field="mesh-join">
@@ -94,7 +100,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     </div>
     {showShare ? <section className="cluster-panel cluster-task-content" data-settings-field="mesh-share">
       <header className="cluster-landing cluster-landing--compact"><img src={meshArt} width="1100" height="619" alt="" draggable={false} />
-        <div><h2>Give a device access.</h2><p>Invite another Mac to open a workspace through a reachable Relay Gateway.</p></div>
+        <div>{displayedTask ? null : <h3>Give a device access.</h3>}<p>Invite another Mac to open a workspace through a reachable Relay Gateway.</p></div>
       </header>
       <ol className="cluster-checklist">
         <li><div><strong>Create and share a link</strong><p>Choose the original endpoint and a published Gateway address. Copy the link to the accessing Mac.</p></div>
@@ -109,7 +115,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     <div hidden={!work} inert={!work} className="cluster-panel cluster-task-content">
       {work ? <header className="cluster-landing cluster-landing--compact" data-settings-field={field === 'guide' ? 'guide' : undefined}>
         <img src={workArt} width="1100" height="619" alt="" draggable={false} />
-        <div><h2>{task?.title ?? (field === 'routes' ? 'Work routes' : 'Prepare remote work')}</h2>
+        <div>{displayedTask ? null : <h3>{taskTitle}</h3>}
           <p>{task?.description ?? (field === 'routes' ? 'Manage direct and delegated access between known devices.' : 'Choose the project and the Agent device before opening Launcher.')}</p></div>
       </header> : null}
       {work || workRequest && workFields.has(workRequest.field ?? '') ? <RemoteExecutionSettingsPane {...props} embedded

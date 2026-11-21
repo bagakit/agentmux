@@ -2,7 +2,6 @@
 .settings-browser-profiles { display: flex; flex-direction: column; }
 .settings-content__scroll[data-settings-pane='browser-profiles'] {
   container: settings-resource / inline-size;
-  padding-inline: max(var(--sp-7), calc((100% - 960px) / 2));
   overflow: hidden;
 }
 .settings-browser-profiles.settings-resource-workbench { display: flex; flex-direction: column; }

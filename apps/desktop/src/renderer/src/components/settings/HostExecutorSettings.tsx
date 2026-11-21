@@ -13,12 +13,16 @@ import { AgentAvatar } from '../AgentAvatar'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { SettingsResourceLibrary } from './SettingsResourceLibrary'
 import { ServiceWindowNotice } from '../ServiceWindowNotice'
+import type { SettingsDetailHeadingChange } from './settings-catalog'
+import { useSettingsDetailHeading } from './use-settings-detail-heading'
+import { useSettingsLibraryView } from './use-settings-library-view'
 
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeActionRegisterCommandIcon = semanticIconComponent('action.register-command')
 const ThemeObjectAgentIcon = semanticIconComponent('object.agent')
 const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
+const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 
 
 // A display rename does not change the target that acknowledged a registration.
@@ -41,10 +45,13 @@ type Registration = {
 export type HostExecutorDestination = { hostId?: string | undefined; providerId?: string | undefined; executorId?: string | undefined }
 
 /** Read the executing Host's registry. Registration is an explicit complete configuration. */
-export function HostExecutorSettings({ config, active, destination, onHooks }: {
+export function HostExecutorSettings({ config, active, destination, onHooks, onDetailHeadingChange }: {
   config: AppConfig; active: boolean; destination?: HostExecutorDestination | undefined
   onHooks?: ((hostId: string, providerId: string, executorId: string) => void) | undefined
+  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
 }) {
+  const { view, setView, narrow, host: pane, editor, rememberFocus, openEditor, returnToLibrary } =
+    useSettingsLibraryView(active, destination?.executorId ? 'editor' : 'library', 720)
   const [hostId, setHostId] = useState(() => destination?.hostId ?? config.workspaces.find(workspace => workspace.id === useAppStore.getState().activeWorkspaceId)?.hostId ?? config.hosts[0]?.id ?? '')
   const inventory = useAppStore(state => state.hostExecutorInventories[hostId])
   const detect = useAppStore(state => state.discoverHostExecutors)
@@ -60,6 +67,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     if (destination.hostId) setHostId(destination.hostId)
     setProviderFilter(destination.providerId)
     setSelected(destination.executorId ?? null)
+    setView(destination.executorId ? 'editor' : 'library')
     setQuery('')
     if (destination.executorId) setRegistration(current => current.adding ? { ...current, adding: false } : current)
   }, [destination])
@@ -81,6 +89,14 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     `${item.label} ${item.executorId} ${item.command}`.toLowerCase().includes(queryText))
   const selectedExecutor = descriptors.find(item => item.executorId === selected && (!providerFilter || item.providerId === providerFilter))
   const checking = inventory?.state === 'checking'
+  const compactDetail = narrow && view === 'editor' && !adding && Boolean(selectedExecutor)
+  function backToExecutors() {
+    returnToLibrary(() => Array.from(pane.current?.querySelectorAll<HTMLButtonElement>('[data-resource-row]') ?? [])
+      .find(row => row.dataset.resourceRow === selected) ?? pane.current?.querySelector<HTMLInputElement>('[aria-label="Filter host executors"]') ?? null)
+  }
+  const displayedExecutor = useSettingsDetailHeading(onDetailHeadingChange, active && compactDetail && selectedExecutor ? {
+    title: `${selectedExecutor.label} executor`, description: host?.label ?? hostId, backLabel: 'All executors', onBack: backToExecutors
+  } : null)
   useEffect(() => {
     if (active && host && !hostExecutorInventoryMatches(inventory, host)) void refresh()
   }, [active, hostId, host, inventory])
@@ -119,17 +135,17 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
     } catch (cause) { setRemovalError({ hostId, executorId: submitted.executorId, detail: presentError(cause) }) }
     finally { setSaving(false) }
   }
-  return <div className="settings-pane-stack settings-host-executors" aria-label="Host executors">
-    <div className="settings-pane-toolbar">
-      <label className="settings-compact-field"><span>Run on</span><NativeSelect aria-label="Executor Host" value={hostId} disabled={saving} onChange={event => { setHostId(event.target.value); setProviderFilter(undefined); setSelected(null); setQuery(''); setError(null) }}>
+  return <div ref={pane} className="settings-pane-stack settings-host-executors" aria-label="Host executors" data-compact-detail={compactDetail || undefined}>
+    <div className="settings-pane-toolbar" hidden={compactDetail}>
+      <label className="settings-compact-field"><span>Run on</span><NativeSelect aria-label="Executor Host" value={hostId} disabled={saving} onChange={event => { setHostId(event.target.value); setProviderFilter(undefined); setSelected(null); setView('library'); setQuery(''); setError(null) }}>
         {config.hosts.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </NativeSelect></label>
       <span className="settings-resource-count">{descriptors.length} configurations</span>
       <button className="icon-button" aria-label="Refresh Host executors" disabled={checking} onClick={() => void refresh()}>{checking ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionRefreshIcon size={14} />}</button>
       <button className="small-button" disabled={saving || !host} onClick={() => setAdding(true)}><ThemeActionRegisterCommandIcon size={13} />Register command</button>
     </div>
-    {providerFilter ? <div className="settings-pane-toolbar"><span>Provider <strong>{providers.find(item => item.id === providerFilter)?.label ?? agentProviderLabel(providerFilter)}</strong></span><button className="small-button" type="button" onClick={() => setProviderFilter(undefined)}>Show all executors</button></div> : null}
-    <p className="settings-group-note">Commands and launch configuration belong to {host?.label ?? hostId}. Custom wrappers need an explicit target command. Discovery does not install software.</p>
+    {providerFilter ? <div className="settings-pane-toolbar" hidden={compactDetail}><span>Provider <strong>{providers.find(item => item.id === providerFilter)?.label ?? agentProviderLabel(providerFilter)}</strong></span><button className="small-button" type="button" onClick={() => setProviderFilter(undefined)}>Show all executors</button></div> : null}
+    <p className="settings-group-note" hidden={compactDetail}>Commands and launch configuration belong to {host?.label ?? hostId}. Custom wrappers need an explicit target command. Discovery does not install software.</p>
     {inventory?.state === 'error' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: 'Host Executor discovery failed', mode: inventory.detail ?? 'Current Host inventory is unknown. The last configurations are retained.', restore: 'Refresh this Host after restoring its connection. Existing Sessions remain available.' } }} /> : null}
     {error ? <p role="alert" className="dialog-error">{error}</p> : null}
     {removalError?.hostId === hostId && removalError.executorId === selected ? <p role="alert" className="dialog-error">{removalError.detail}</p> : null}
@@ -151,14 +167,16 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       <label className="agent-guide-toggle"><Switch checked={guide} onChange={event => update({ guide: event.target.checked })} /><span>Inject AgentMux guide</span></label>
       <button className="primary-button" disabled={saving} onClick={() => void register()}>{saving ? 'Saving…' : 'Register command'}</button>
       </div>
-    </section> : <div className="settings-resource-split">
-      <SettingsResourceLibrary label="Host Executors" selectedId={selected} query={query} onQuery={setQuery} onSelect={setSelected} focusRequest={null}
+    </section> : <div className="settings-resource-split" onFocusCapture={event => rememberFocus((event.target as HTMLElement).closest('.settings-resource-editor') ? 'editor' : 'library')}>
+      <SettingsResourceLibrary hidden={compactDetail} label="Host Executors" selectedId={selected} query={query} onQuery={setQuery} onSelect={id => { setSelected(id); openEditor(true) }} focusRequest={null}
         items={visibleDescriptors.length === 0 && observed?.state !== 'ready' ? null : visibleDescriptors.map(item => ({ id: item.executorId, name: item.label,
           detail: `${agentProviderLabel(item.providerId)} · ${item.executorId}`,
           mark: <AgentAvatar executorId={item.executorId} providerId={item.providerId} label={item.label} size={22} />,
           status: <span>{inventory?.state === 'error' ? 'Check failed' : item.availability === 'available' ? 'Available' : item.availability === 'missing' ? missingExecutableLabel(item.cause) : item.availability === 'check-failed' ? 'Check failed' : 'Not checked'}</span>
         }))} />
-      <div className="settings-resource-editor">{selectedExecutor ? <section className="agent-settings-card"><header className="agent-settings-card__header"><AgentAvatar executorId={selectedExecutor.executorId} providerId={selectedExecutor.providerId} label={selectedExecutor.label} size={22} /><strong>{selectedExecutor.label}</strong></header>
+      <section ref={editor} tabIndex={-1} className="settings-resource-editor" hidden={narrow && !compactDetail && Boolean(selectedExecutor)}>
+      {compactDetail && !displayedExecutor ? <button className="small-button" type="button" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button> : null}
+      {selectedExecutor ? <section className="agent-settings-card">{displayedExecutor ? null : <header className="agent-settings-card__header"><AgentAvatar executorId={selectedExecutor.executorId} providerId={selectedExecutor.providerId} label={selectedExecutor.label} size={22} /><strong>{selectedExecutor.label}</strong></header>}
         <dl className="settings-executor-identity"><div><dt>Host</dt><dd>{host?.label ?? hostId}</dd></div><div><dt>Command</dt><dd><code>{selectedExecutor.command}</code></dd></div><div><dt>Resolved executable</dt><dd><code>{selectedExecutor.executable ?? 'Not confirmed'}</code></dd></div><div><dt>Source</dt><dd>{selectedExecutor.source === 'registered' ? 'Registered on this Host' : selectedExecutor.source === 'configured' ? 'Saved on this Host' : 'Provider default'}</dd></div></dl>
         {onHooks ? <div className="settings-host-executor-actions settings-executor-hook-link">
           <button className="small-button" type="button" onClick={() => onHooks(hostId, selectedExecutor.providerId, selectedExecutor.executorId)}>View Hook scope</button>
@@ -168,7 +186,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
           <div className="settings-host-executor-actions"><button className="small-button" disabled={saving || !selectedExecutor.registrationRevision} onClick={() => void unregister()}>Remove registration</button></div>
         </div> : null}
         {selectedExecutor.cause ? <p className="settings-group-note">{selectedExecutor.cause.message}</p> : null}
-      </section> : <div className="settings-resource-editor__empty"><ThemeObjectAgentIcon size={28} /><strong>{checking ? 'Reading Host configurations…' : inventory?.state === 'error' ? 'Host inventory is unknown' : 'Choose a Host Executor'}</strong><p>Inspect the command and availability supplied by this Host.</p></div>}</div>
+      </section> : <div className="settings-resource-editor__empty"><ThemeObjectAgentIcon size={28} /><strong>{checking ? 'Reading Host configurations…' : inventory?.state === 'error' ? 'Host inventory is unknown' : 'Choose a Host Executor'}</strong><p>Inspect the command and availability supplied by this Host.</p></div>}</section>
     </div>}
   </div>
 }

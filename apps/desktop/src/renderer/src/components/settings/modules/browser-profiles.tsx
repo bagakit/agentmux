@@ -6,6 +6,7 @@ const ThemeObjectProfilesIcon = semanticIconComponent('object.contact')
 
 export const browserProfilesSettingsModule = {
   id: 'browser-profiles', archetype: 'library',
+  contentWidth: 960,
   group: 'browser-use',
   title: 'Browser Profiles',
   description: 'Each Profile keeps its own sign-ins, site data and saved settings.',

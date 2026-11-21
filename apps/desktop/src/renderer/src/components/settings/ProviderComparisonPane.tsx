@@ -200,7 +200,7 @@ export function ProviderComparisonPane({ hosts, active, destination, onExecutors
       {current?.state === 'ready' && !entries.length ? <p role="status">This Host reports no registered Providers.</p> : null}
       {entries.length && !visibleEntries.length ? <p className="provider-comparison__empty" role="status">No providers match your filter.</p> : null}
       {visibleEntries.length ? <div className="provider-comparison__viewport">
-        <table aria-label="Provider comparison table" role="table">
+        <table className="settings-data-table" aria-label="Provider comparison table" role="table">
           <colgroup><col className="provider-comparison__col-provider" /><col className="provider-comparison__col-executors" />
             {comparisons.map(column => <col className={`provider-comparison__col-${column.id}`} key={column.id} />)}
           </colgroup>

@@ -25,11 +25,12 @@ const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
 const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 
 
-export function ToolkitPackageEditor({ id, entry, fact, active, pathInput, save, onEdit, onSave, onRemove, onRun, onBack, onRefresh }: {
+export function ToolkitPackageEditor({ id, entry, fact, active, pathInput, save, onEdit, onSave, onRemove, onRun, onBack, onRefresh, titleInHeader }: {
   id: string; entry: ToolkitDraft<ToolkitPackageFields, ToolkitPackageConfiguration>; fact?: ToolkitPackageDescriptor | undefined
   active: boolean; pathInput: RefObject<HTMLInputElement | null>; save: ReturnType<ReturnType<typeof useToolkitDrafts>['saveFor']>
   onEdit(patch: Partial<ToolkitPackageFields>): void; onSave(): void; onRemove(): Promise<boolean>
-  onRun(): Promise<string>; onBack(): void; onRefresh(): Promise<void>
+  titleInHeader?: boolean
+  onRun(): Promise<string>; onBack?: (() => void) | undefined; onRefresh(): Promise<void>
 }) {
   const uid = useId(), epoch = useRef(0)
   const [source, setSource] = useState<ToolkitScript | null>(null), [sourceOpen, setSourceOpen] = useState(false)
@@ -62,11 +63,11 @@ export function ToolkitPackageEditor({ id, entry, fact, active, pathInput, save,
   }
   return <section className="toolkit-editor toolkit-package" data-tool-editor={id} data-tool-package={id} aria-label={`Configure ${name}`}>
     <header className="toolkit-editor__heading">
-      <Button type="button" className="toolkit-editor__back" onClick={onBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>
+      {onBack ? <Button type="button" className="toolkit-editor__back" onClick={onBack}><ThemeNavigationBackIcon size={13} /> Back to tools</Button> : null}
       <span className="toolkit-editor__metadata"><span>Custom · local extension</span><span className="toolkit-editor__status" data-dirty={dirty}>{entry.saving ? 'Saving…' : dirty ? 'Unsaved' : 'Saved'}</span></span>
       <Button type="button" className="toolkit-editor__run" disabled={dirty || entry.saving || !entry.expected || !tool.enabled || busy || entry.missing} onClick={() => void operate(onRun)}><ThemeActionStartIcon size={13} /> Run</Button>
     </header>
-    <div className="toolkit-package__identity"><span><ToolkitIcon icon={icon} size={24} /></span><div><h3>{entry.expected ? name : 'Install a local extension'}</h3><p>{entry.expected ? 'Loaded from your local package files' : 'Choose a directory containing manifest.json and its scripts.'}</p></div></div>
+    <div className="toolkit-package__identity"><span><ToolkitIcon icon={icon} size={24} /></span><div>{titleInHeader ? null : <h3>{entry.expected ? name : 'Install a local extension'}</h3>}<p>{entry.expected ? 'Loaded from your local package files' : 'Choose a directory containing manifest.json and its scripts.'}</p></div></div>
     {entry.missing ? <p className="settings-inline-error" role="status">This saved tool was removed. Your draft is kept.</p> : null}
     {fact?.reason ? <p className="settings-inline-error" role="status">{fact.reason} {fact.availability === 'unavailable' ? 'Configuration is kept. Existing executions remain in the status bar.' : ''}</p> : null}
     <div className="toolkit-editor__fields">

@@ -4,7 +4,7 @@
 .settings-executor-detail-layout .settings-resource-editor__header { align-items: flex-start; }
 .settings-executor-detail-layout .settings-resource-editor__header > .agent-provider-mark { padding-top: var(--sp-5); }
 .settings-executor-detail-layout .settings-resource-editor__header > .check-pill { align-self: center; }
-@container settings-resource (width < 720px) {
+@container settings-resource (max-width: 720px) {
   .settings-agent-pane[data-editor-view='editor'] > .settings-agent-toolbar,
   .settings-agent-pane[data-editor-view='editor'] .settings-executor-toolbar,
   .settings-agent-pane[data-editor-view='editor'] .settings-provider-catalog:not(:has(.settings-provider-catalog__notice)) { display: none; }
@@ -92,12 +92,6 @@
   vertical-align: top;
 }
 .provider-comparison__viewport thead { position: sticky; inset-block-start: 0; z-index: 1; }
-.provider-comparison__viewport thead th {
-  background: var(--surface-1);
-  color: var(--text-2);
-  font-size: var(--fs-meta);
-  font-weight: 600;
-}
 .provider-comparison__viewport thead th:first-child { border-start-start-radius: var(--radius); }
 .provider-comparison__viewport thead th:last-child { border-start-end-radius: var(--radius); }
 .provider-comparison__viewport tbody tr:last-child > * { border-block-end: 0; }

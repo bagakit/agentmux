@@ -106,8 +106,8 @@
 .connector-request-trace__actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .connector-request-trace__scroll { overflow: auto; max-height: 300px; overscroll-behavior: contain; }
 .connector-request-trace table { border-collapse: collapse; text-align: left; width: 100%; min-width: 650px; font-size: var(--fs-meta); }
-.connector-request-trace th, .connector-request-trace td { padding: var(--sp-3); border-bottom: 1px solid var(--line-soft); vertical-align: top; }
-.connector-request-trace th { position: sticky; top: 0; background: var(--surface-1); color: var(--text-3); font-weight: 500; }
+.connector-request-trace td { padding: var(--sp-3); border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.connector-request-trace th { position: sticky; top: 0; }
 .connector-request-trace td strong, .connector-request-trace td small { display: block; font-weight: 400; }
 .connector-request-trace td small { color: var(--text-3); }
 .connector-request-trace td[data-result='unknown'] { color: var(--amber-text); }
@@ -116,6 +116,7 @@
 .connector-request-trace__identity code { overflow-wrap: anywhere; }
 .connector-request-trace__feedback:empty { display: none; }
 .connector-profile-trace table { min-width: 0; }
+.connector-profile-trace { display: block; }
 
 .connector-profile-trace td { overflow-wrap: anywhere; }
 

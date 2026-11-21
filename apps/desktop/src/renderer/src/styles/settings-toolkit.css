@@ -31,8 +31,6 @@
 }
 
 /* User tools use the same library and working plane as Prompts; only the selected code model mounts. */
-.settings-content__scroll[data-settings-pane='toolkit'] { padding-inline: max(var(--sp-7), calc((100% - 960px) / 2)); }
-[data-settings-page='toolkit'] .settings-content__header { width: min(100%, calc(960px + var(--sp-7) * 2)); }
 .toolkit-workbench { container-type: inline-size; container-name: toolkit-settings; }
 .toolkit-workbench__toolbar { flex-wrap: wrap; justify-content: flex-end; border-bottom: 1px solid var(--line-soft); padding-bottom: var(--sp-3); }
 .toolkit-workbench__intro { flex: 1 1 180px; margin: 0; color: var(--text-2); font-size: var(--fs-body); }
@@ -123,7 +121,6 @@
   .toolkit-argument { grid-template-columns: minmax(0, 1fr) auto; }
   .toolkit-argument > span { grid-column: 1 / -1; }
 }
-@media (max-width: 700px) { .settings-content__scroll[data-settings-pane='toolkit'] { padding-inline: var(--sp-4); } }
 
 .toolkit-library__parent { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .toolkit-library__directory { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

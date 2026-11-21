@@ -10,9 +10,10 @@ const ThemeObjectPerformanceIcon = semanticIconComponent('object.performance')
 const ThemeStatusLockedIcon = semanticIconComponent('status.locked')
 
 
-export function BuiltinPerformanceSettings({ performance, active, onSave }: {
+export function BuiltinPerformanceSettings({ performance, active, onSave, titleInHeader }: {
   performance: PerformancePreferences
   active: boolean
+  titleInHeader?: boolean
   onSave(performance: PerformancePreferences, expected: PerformancePreferences): Promise<void>
 }) {
   const id = useId()
@@ -27,7 +28,7 @@ export function BuiltinPerformanceSettings({ performance, active, onSave }: {
     <section className="toolkit-settings__tool" aria-label="Performance tool">
       <div className="toolkit-settings__identity">
         <span className="toolkit-settings__icon"><ThemeObjectPerformanceIcon size={24} strokeWidth={1.5} /></span>
-        <div><span className="toolkit-settings__eyebrow">Built-in toolkit</span><h3>Performance</h3><p>A clear view of AgentMux and your agents’ resource use.</p></div>
+        <div><span className="toolkit-settings__eyebrow">Built-in toolkit</span>{titleInHeader ? null : <h3>Performance</h3>}<p>A clear view of AgentMux and your agents’ resource use.</p></div>
       </div>
       <div className="toolkit-settings__preview" aria-label="Status bar preview">
         <span>Workspace · Settings</span><span className="toolkit-settings__preview-tool" data-enabled={draft.value.enabled}>

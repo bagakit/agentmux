@@ -1,5 +1,5 @@
 /* Derived actions reuse the Prompt workbench layout; only the parts unique to actions live here. */
-.settings-content__scroll[data-settings-pane='derived-actions'] { padding-inline: max(var(--sp-7), calc((100% - 960px) / 2)); overflow: hidden; }
+.settings-content__scroll[data-settings-pane='derived-actions'] { overflow: hidden; }
 
 /* Library: quiet group labels, one glyph column, a single selected signal from the shared surface. */
 .derived-actions__section { display: flex; align-items: baseline; gap: var(--sp-2); margin: var(--sp-5) 0 var(--sp-1); padding-inline: var(--sp-4); color: var(--text-3); font-size: var(--fs-meta); font-weight: 550; }

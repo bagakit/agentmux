@@ -19,6 +19,7 @@ async function saveMobileConnection(mobileConnection: MobileConnectionPreference
 
 export const toolkitSettingsModule = {
   id: 'toolkit', archetype: 'library', group: 'toolkit', title: 'Toolkit Library', icon: ThemeObjectToolsIcon,
+  contentWidth: 960,
   description: 'Local tools and results, right where you work.',
   keywords: 'mods performance cpu memory rss process resource toolkit tool built in tui terminal shell script javascript directory arguments status bar icon label phone mobile connection device 手机 连接 设备 状态 auth account usage quota reset 账号 账户 鉴权 用量 额度 重置',
   savedSummary(config) {
@@ -27,10 +28,10 @@ export const toolkitSettingsModule = {
     const count = config.toolkit?.tools?.length ?? 0
     return `${count} ${count === 1 ? 'user tool' : 'user tools'} · ${preferences.enabled ? 'Performance available' : 'Performance hidden'} · ${mobile.enabled ? 'Phone connection available' : 'Phone connection hidden'}`
   },
-  Pane({ config, active, toolId, navigationRequest }) {
+  Pane({ config, active, toolId, navigationRequest, onDetailHeadingChange }) {
     return <ToolkitSettingsPane mobileConnection={resolveMobileConnectionPreferences(config)} onSaveMobileConnection={saveMobileConnection} performance={resolvePerformancePreferences(config)} tools={config.toolkit?.tools ?? []} toolId={toolId} navigationRequest={navigationRequest} active={active} onSave={savePerformance}
       writer={{ add: async (id, value) => (await api.toolkit.add(id, value)).definition, update: async (id, changes, expected) => (await api.toolkit.update(id, changes, expected)).definition }}
-      onRemoveTool={async (id, expected) => { await api.toolkit.remove(id, expected) }} onRunTool={runSavedTool} />
+      onRemoveTool={async (id, expected) => { await api.toolkit.remove(id, expected) }} onRunTool={runSavedTool} onDetailHeadingChange={onDetailHeadingChange} />
   }
 } as const satisfies SettingsModule
 

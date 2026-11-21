@@ -1,7 +1,6 @@
 /* Resource identity belongs to the library; only the selected draft owns a form. */
 .settings-content__scroll[data-settings-pane='agents'] {
   container: settings-resource / inline-size;
-  padding-inline: max(var(--sp-7), calc((100% - 1200px) / 2));
   overflow: hidden;
 }
 .settings-resource-workbench {
@@ -65,8 +64,6 @@
 .settings-resource-editor__empty p { max-width: 40ch; margin: 0; font-size: var(--fs-body); line-height: 1.6; }
 .settings-resource-workbench > .settings-pane-actions { flex: none; margin-top: 0; }
 .settings-resource-editor__header small { overflow-wrap: anywhere; }
-.settings-page[data-settings-page='agents'] .settings-content__header { width: min(100%, calc(1000px + var(--sp-7) * 2)); }
-.settings-content__scroll[data-settings-pane='agents'] { padding-inline: max(var(--sp-7), calc((100% - 1000px) / 2)); }
 /* Provider is the horizontal context; Executors are a vertical library within it. */
 .settings-agent-pane { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
 .settings-agent-toolbar { flex: none; }
@@ -78,6 +75,7 @@
 }
 .settings-agent-templates { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
 .settings-agent-pane [hidden] { display: none; }
+.settings-agent-pane:has(.settings-agent-body:not([hidden]) .settings-host-executors[data-compact-detail]) > .settings-agent-toolbar { display: none; }
 .settings-executor-detail-layout { flex: 1; display: flex; flex-direction: column; }
 .settings-executor-toolbar { flex: none; min-height: 28px; }
 .settings-executor-toolbar > strong { flex: 1; font-size: var(--fs-body); font-weight: 550; }
@@ -123,7 +121,7 @@
 .settings-filter-notice { color: var(--text-3); font-size: var(--fs-meta); }
 .settings-filter-notice button { border: 0; background: transparent; color: var(--text-2); text-decoration: underline; cursor: pointer; }
 
-@container settings-resource (width < 720px) {
+@container settings-resource (max-width: 720px) {
   .settings-resource-check-tools { order: 3; width: 100%; justify-content: flex-start; }
   .settings-resource-split { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .settings-resource-workbench[data-resource-view='library'] .settings-resource-editor { display: none; }
@@ -139,10 +137,6 @@
   .settings-resource-editor .host-settings-card > .settings-resource-editor__header { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
   .settings-resource-editor .host-settings-card > header > .check-pill { grid-column: 2 / -1; grid-row: 2; width: fit-content; }
 }
-@media (max-width: 640px) {
-  .settings-content__scroll[data-settings-pane='agents'] { padding-inline: var(--sp-5); }
-}
-
 .settings-executor-preview {
   display: grid;
   gap: var(--sp-1);
