@@ -5,7 +5,7 @@ import type { SettingsModule } from '../settings-catalog'
 const title = 'Mesh'
 export const hostsSettingsModule = {
   id: 'hosts', archetype: 'console', group: 'cluster', title,
-  contentWidth: 1080,
+  wideContent: true,
   description: 'See how this device participates in the network.',
   icon: semanticIconComponent('object.relationships'),
   keywords: 'mesh topology gateway paths routes peers connections cluster network map 组网 拓扑',

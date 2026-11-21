@@ -20,7 +20,6 @@ import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { describeAgentDisplayState } from '../../../../shared/agent-state-presentation'
 import { SettingsConceptSummary } from './SettingsConceptSummary'
 import { useSettingsLibraryView } from './use-settings-library-view'
-import type { SettingsDetailHeadingChange } from './settings-catalog'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import './settings-prompts-editor.css'
 import './settings-starting-points.css'
@@ -48,11 +47,10 @@ const scopeIncludes = (scope: PromptScope, prompt: ComposerShortcut) => scope.ki
   (scope.kind === 'shared' ? prompt.providerId === undefined : prompt.providerId === scope.providerId)
 
 /** Search, selection and text input stay in this view; the retained Settings owner holds authored data. */
-export function ShortcutSettingsPane({ config, active, onOpenGoals, onDetailHeadingChange }: {
+export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
   config: AppConfig
   active: boolean
   onOpenGoals(): void
-  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
 }) {
   const owner = useGoalsPrompts()
   const { resource, directory, saveState, update } = owner
@@ -76,7 +74,7 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals, onDetailHead
   const instructionId = `${descriptionId}-instruction`
   const prompt = selectedId !== null && Object.hasOwn(resource.value, selectedId) ? resource.value[selectedId] : undefined
   const savedPrompt = prompt && Object.hasOwn(resource.expected, prompt.id) ? resource.expected[prompt.id] : undefined
-  const displayedPrompt = useSettingsDetailHeading(onDetailHeadingChange, active && narrow && view === 'editor' && prompt ? {
+  const displayedPrompt = useSettingsDetailHeading(active && narrow && view === 'editor' && prompt ? {
     title: savedPrompt ? promptName(savedPrompt) : 'New prompt',
     backLabel: 'Prompts', onBack: () => showLibrary(selectedId)
   } : null)

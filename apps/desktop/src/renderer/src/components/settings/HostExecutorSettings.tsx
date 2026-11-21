@@ -13,7 +13,6 @@ import { AgentAvatar } from '../AgentAvatar'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { SettingsResourceLibrary } from './SettingsResourceLibrary'
 import { ServiceWindowNotice } from '../ServiceWindowNotice'
-import type { SettingsDetailHeadingChange } from './settings-catalog'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import { useSettingsLibraryView } from './use-settings-library-view'
 
@@ -45,10 +44,9 @@ type Registration = {
 export type HostExecutorDestination = { hostId?: string | undefined; providerId?: string | undefined; executorId?: string | undefined }
 
 /** Read the executing Host's registry. Registration is an explicit complete configuration. */
-export function HostExecutorSettings({ config, active, destination, onHooks, onDetailHeadingChange }: {
+export function HostExecutorSettings({ config, active, destination, onHooks }: {
   config: AppConfig; active: boolean; destination?: HostExecutorDestination | undefined
   onHooks?: ((hostId: string, providerId: string, executorId: string) => void) | undefined
-  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
 }) {
   const { view, setView, narrow, host: pane, editor, rememberFocus, openEditor, returnToLibrary } =
     useSettingsLibraryView(active, destination?.executorId ? 'editor' : 'library', 720)
@@ -94,7 +92,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks, onD
     returnToLibrary(() => Array.from(pane.current?.querySelectorAll<HTMLButtonElement>('[data-resource-row]') ?? [])
       .find(row => row.dataset.resourceRow === selected) ?? pane.current?.querySelector<HTMLInputElement>('[aria-label="Filter host executors"]') ?? null)
   }
-  const displayedExecutor = useSettingsDetailHeading(onDetailHeadingChange, active && compactDetail && selectedExecutor ? {
+  const displayedExecutor = useSettingsDetailHeading(active && compactDetail && selectedExecutor ? {
     title: `${selectedExecutor.label} executor`, description: host?.label ?? hostId, backLabel: 'All executors', onBack: backToExecutors
   } : null)
   useEffect(() => {

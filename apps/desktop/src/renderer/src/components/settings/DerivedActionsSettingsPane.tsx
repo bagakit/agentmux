@@ -14,6 +14,7 @@ import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useResourceDrafts } from './use-resource-drafts'
 import { useSettingDraftRecord } from './use-setting-draft'
+import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import { useSettingsLibraryView } from './use-settings-library-view'
 import '../../styles/settings-prompts.css'
 import './settings-derived-actions.css'
@@ -71,7 +72,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   const hidden = { value: visibility.value.hidden, expected: visibility.expected.hidden }
   const drafts = Object.values(resource.value)
   const [selected, setSelected] = useState<string>(() => AGENT_BUILT_IN_DERIVED_ACTIONS[0].id)
-  const { view, host, editor, rememberFocus, openEditor, returnToLibrary } = useSettingsLibraryView(active)
+  const { view, narrow, host, editor, rememberFocus, openEditor, returnToLibrary } = useSettingsLibraryView(active)
   const library = useRef<HTMLElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
   const focusName = useRef(false)
@@ -155,7 +156,12 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
     <span className="derived-actions__tile" aria-hidden="true"><Icon size={18} /></span>
     <div>{title}<span className="derived-actions__tag">{tag}</span></div>
   </div>
-  const back = <Button type="button" className="prompt-editor__back" onClick={() => showLibrary(selected)}><BackIcon size={13} /> Back to actions</Button>
+  const savedAction = Object.hasOwn(resource.expected, selected) ? resource.expected[selected] : undefined
+  const titleInPageHeader = useSettingsDetailHeading(active && narrow && view === 'editor' && (official || custom) ? {
+    title: official?.label ?? (savedAction ? nameOf(savedAction) : 'New action'),
+    backLabel: 'Derived actions', onBack: () => showLibrary(selected)
+  } : null)
+  const back = titleInPageHeader ? null : <Button type="button" className="prompt-editor__back" onClick={() => showLibrary(selected)}><BackIcon size={13} /> Back to actions</Button>
 
   return <div ref={host} className="settings-pane-stack prompt-workbench derived-actions" data-view={view}>
     <div className="settings-pane-toolbar prompt-workbench__toolbar">
@@ -177,8 +183,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
         </div>
       </section>
       {official ? <section ref={editor} tabIndex={-1} onFocusCapture={() => rememberFocus('editor')} className="prompt-settings-card prompt-editor derived-actions__editor" aria-label={`${official.label} options`} data-derived-editor={official.id}>
-        <div className="prompt-editor__heading">{back}</div>
-        {identity(OFFICIAL_ICONS[official.id], 'Official', <h3 className="derived-actions__title">{official.label}</h3>)}
+        {back ? <div className="prompt-editor__heading">{back}</div> : null}
+        {identity(OFFICIAL_ICONS[official.id], 'Official', titleInPageHeader ? null : <h3 className="derived-actions__title">{official.label}</h3>)}
         <p className="derived-actions__lead">{official.description}</p>
         <label className="derived-actions__toggle"><Switch checked={!hidden.value.includes(official.id)} onChange={() => toggle(official.id)} />
           <span><strong>Show in the Agent menu</strong><small>Hiding only affects the menu. Recovery options, such as Take over after a Session cannot resume, stay available.</small></span></label>
@@ -188,7 +194,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
           <DerivedIcon size={13} /> Start your own from this</Button><small>Keeps the full original context; you add the instruction.</small></div> : null}
       </section> : custom ? <section ref={editor} tabIndex={-1} onFocusCapture={() => rememberFocus('editor')} className="prompt-settings-card prompt-editor derived-actions__editor" aria-label={`Edit ${nameOf(custom)}`}
         aria-describedby={activeProblem ? `${describedBy}-problem` : undefined} data-derived-editor={custom.id}>
-        <div className="prompt-editor__heading">{back}</div>
+        {back ? <div className="prompt-editor__heading">{back}</div> : null}
         <div className="prompt-editor__fields">
           {activeProblem ? <p id={`${describedBy}-problem`} className="settings-inline-error" role="status">{activeProblem}</p> : null}
           {identity(DerivedIcon, 'Yours', <label className="prompt-editor__name derived-actions__name"><span>Name in the menu</span><TextInput ref={nameInput} value={custom.label} maxLength={AGENT_DERIVED_ACTION_LIMITS.label} placeholder="Review this work" onChange={event => update(custom.id, { label: event.target.value })} /></label>)}

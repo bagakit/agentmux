@@ -4,7 +4,6 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSettingsLibraryView } from './use-settings-library-view'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
-import type { SettingsDetailHeadingChange } from './settings-catalog'
 import { DEFAULT_TOOLKIT_WORKSPACE_PATH, type ToolkitToolConfiguration, type ToolkitConfigurationFields, type ToolkitToolFields } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { DEFAULT_MOBILE_CONNECTION_PREFERENCES, MOBILE_CONNECTION_TOOL_ID, type MobileConnectionPreferences, type PerformancePreferences } from '../../../../shared/toolkit-preferences'
@@ -42,13 +41,12 @@ function shortDirectory(path: string) {
   return { parent: segments.length > 1 ? `${segments.length > 2 ? '…/' : path.startsWith('/') ? '/' : ''}${segments.at(-2)}/` : '', name: segments.at(-1) ?? path }
 }
 
-export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MOBILE_CONNECTION_PREFERENCES, tools, toolId, navigationRequest, active, writer, onSave, onSaveMobileConnection, onRemoveTool, onRunTool, onDetailHeadingChange }: {
+export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MOBILE_CONNECTION_PREFERENCES, tools, toolId, navigationRequest, active, writer, onSave, onSaveMobileConnection, onRemoveTool, onRunTool }: {
   mobileConnection?: MobileConnectionPreferences
   onSaveMobileConnection?(value: MobileConnectionPreferences, expected: MobileConnectionPreferences): Promise<void>
   performance: PerformancePreferences; tools: readonly ToolkitToolConfiguration[]; toolId?: string | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
   active: boolean; writer: ToolkitDraftWriter
-  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
   onSave(performance: PerformancePreferences, expected: PerformancePreferences): Promise<void>
   onRemoveTool(id: string, expected: ToolkitConfigurationFields): Promise<void>
   onRunTool(id: string): Promise<string>
@@ -100,7 +98,7 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
   const title = selectedId === 'performance' ? 'Performance' : selectedId === MOBILE_CONNECTION_TOOL_ID ? 'Mobile connection'
     : selected?.expected ? toolkitIdentity(selected.expected, metadata.packages).name
     : selected ? 'kind' in selected.value ? 'Install a local extension' : 'New tool' : null
-  const displayedTool = useSettingsDetailHeading(onDetailHeadingChange, active && narrow && view === 'editor' && title ? {
+  const displayedTool = useSettingsDetailHeading(active && narrow && view === 'editor' && title ? {
     title, backLabel: 'Toolkit Library', onBack: back
   } : null)
   const editorBack = displayedTool ? undefined : back

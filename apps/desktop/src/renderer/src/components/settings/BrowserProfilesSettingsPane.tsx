@@ -29,6 +29,8 @@ import { SettingsConceptSummary } from './SettingsConceptSummary'
 import * as Menu from '../HoverDropdownMenu'
 import { DocumentOverlayPortal } from '../WindowOverlayHost'
 import { useBrowserProfileTextEditor } from './useBrowserProfileTextEditor'
+import { useSettingsLibraryView } from './use-settings-library-view'
+import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import './settings-browser-profiles.css'
 
 const ThemeActionCreateIcon = semanticIconComponent('action.create')
@@ -135,7 +137,7 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
   const retainedEditor = useRef<BrowserProfileSummary | null>(null)
   const [restoredTarget, setRestoredTarget] = useState<{ id: string; label: string } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [view, setView] = useState<'library' | 'editor'>('editor')
+  const { view, setView, narrow, host, editor, rememberFocus, openEditor } = useSettingsLibraryView(active, 'editor', 720)
   const [returnFocus, setReturnFocus] = useState<{ id: string | null } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -149,6 +151,14 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
   const selected = profiles.find(profile => profile.id === selectedId) ?? (retainedEditor.current?.id === selectedId ? retainedEditor.current : null) ?? profiles.find(profile => profile.isDefault) ?? profiles[0] ?? null
   if (selected) retainedEditor.current = selected
   const selectedIsActive = selected !== null && profiles.some(profile => profile.id === selected.id)
+  function backToProfiles() {
+    setShowTrash(false)
+    setView('library')
+    setReturnFocus({ id: selected?.id ?? null })
+  }
+  const profileInPageHeader = useSettingsDetailHeading(active && !showTrash && narrow && view === 'editor' && selected && selectedIsActive ? {
+    title: selected.label, backLabel: 'All Profiles', onBack: backToProfiles
+  } : null)
   useEffect(() => {
     if (active) { void browserProfiles.refresh(); void textDrafts.load() }
   }, [active, textDrafts])
@@ -191,16 +201,16 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
   }
 
   return (
-    <div className="settings-resource-workbench settings-browser-profiles" data-resource-view={view} data-settings-field="browser-profiles">
+    <div ref={host} className="settings-resource-workbench settings-browser-profiles" data-resource-view={view} data-settings-field="browser-profiles">
       <SettingsConceptSummary icon="object.settings-browser-use" title="Sign-ins, pages and environment"
         description="Choose a Profile to continue its pages. Network and device settings stay with that same environment." />
       <BrowserProfilePendingCreations />
-      <div className="settings-pane-toolbar">
+      <div className="settings-pane-toolbar" hidden={showTrash}>
         <strong>Profiles <span>{list.profiles ? profiles.length : '…'}</span></strong>
         <button className="small-button" type="button" aria-label="New Profile" title="New Profile" disabled={busy !== null || !list.profiles} onClick={() => void create()}>
           {busy === 'create' ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionCreateIcon size={13} />} New
         </button>
-        <button className="small-button" type="button" aria-pressed={showTrash} onClick={() => setShowTrash(value => !value)}>Recycled Profiles</button>
+        <button className="small-button" type="button" onClick={() => setShowTrash(true)}>Recycled Profiles</button>
         <ImportMenu disabled={busy !== null || !list.profiles} onImported={id => { setSelectedId(id); setView('editor') }} />
       </div>
       {notice ? <p className="browser-profiles-settings__service" role="status">{notice}{' '}
@@ -215,17 +225,17 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
         Profile name and notes draft storage is unconfirmed. {draftStorageError}{' '}
         <button type="button" onClick={() => void textDrafts.checkpoint()}>Retry draft storage</button>
       </p> : null}
-      <BrowserProfileTrash active={active && showTrash} folders={folders} onBack={() => setShowTrash(false)} onRestored={(id, label) => { setRestoredTarget({ id, label }); setNotice(`Restored \"${label}\" with its original sign-ins and site data.`) }} />
+      <BrowserProfileTrash active={active && showTrash} folders={folders} onBack={backToProfiles} onRestored={(id, label) => { setRestoredTarget({ id, label }); setNotice(`Restored \"${label}\" with its original sign-ins and site data.`) }} />
       <div className="settings-resource-split" hidden={showTrash}>
         <BrowserProfileLibrary list={list} active={active && !showTrash} selectedId={selected?.id ?? null} focusRequest={returnFocus} assignment={hueAssignment} openCounts={usage.openCounts} detailLine={detailLine}
-          onSelect={id => { setSelectedId(id); setView('editor'); setError(null); setErrorCode(null) }} />
-        <div className="settings-resource-editor">
+          onFocus={() => rememberFocus('library')} onSelect={id => { setSelectedId(id); openEditor(true); setError(null); setErrorCode(null) }} />
+        <div ref={element => { editor.current = element }} className="settings-resource-editor" tabIndex={-1} onFocusCapture={() => rememberFocus('editor')}>
           {!selectedIsActive && selected ? <p className="browser-profiles-settings__service" role="status">This Profile is recycled. Its editor draft is kept. <button type="button" onClick={() => setShowTrash(true)}>Show recycled Profiles</button></p> : null}
           <div hidden={!selectedIsActive}>
-          <button className="small-button settings-resource-back" type="button" onClick={() => { setView('library'); setReturnFocus({ id: selected?.id ?? null }) }}>
+          {!profileInPageHeader ? <button className="small-button settings-resource-back" type="button" onClick={backToProfiles}>
             <ThemeNavigationBackIcon size={13} />All Profiles
-          </button>
-          {selected && list.revision !== null ? <ProfileEditor active={active && !showTrash} assignment={hueAssignment} key={selected.id} profile={selected} textDrafts={textDrafts} revision={list.revision} folders={folders} proxies={list.proxies ?? []}
+          </button> : null}
+          {selected && list.revision !== null ? <ProfileEditor titleInPageHeader={profileInPageHeader} active={active && !showTrash} assignment={hueAssignment} key={selected.id} profile={selected} textDrafts={textDrafts} revision={list.revision} folders={folders} proxies={list.proxies ?? []}
             uses={usage.byProfile.get(selected.id) ?? []} busy={busy} run={run} error={error} errorCode={errorCode} automation={automation} exitCheckUrl={exitCheckUrl}
             onShow={use => void showBrowser(use, onClose)} onOpen={() => void openInProfile(selected.id, onClose)}
             onCopy={() => void copy(selected, selected.revision)}
@@ -239,7 +249,8 @@ export function BrowserProfilesSettingsPane({ active, onClose = () => {} }: { ac
   )
 }
 
-function ProfileEditor({ active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, automation, exitCheckUrl, editName, onNameEdited, onDeleted, onShow, onOpen, onCopy, folders, proxies }: {
+function ProfileEditor({ titleInPageHeader, active, assignment, profile, textDrafts, revision, uses, busy, run, error, errorCode, automation, exitCheckUrl, editName, onNameEdited, onDeleted, onShow, onOpen, onCopy, folders, proxies }: {
+  titleInPageHeader: boolean
   active: boolean
   profile: BrowserProfileSummary
   textDrafts: ReturnType<typeof createBrowserProfileTextDrafts>
@@ -314,7 +325,7 @@ function ProfileEditor({ active, assignment, profile, textDrafts, revision, uses
             aria-invalid={name.draft && !name.value.trim() ? true : undefined}
             onChange={event => { setSaved(false); name.change(event.currentTarget.value) }} onKeyDown={name.onKeyDown} onBlur={name.onBlur}
             onFocus={name.onFocus} onCompositionStart={name.onCompositionStart} onCompositionEnd={name.onCompositionEnd} />
-            : <h3><button ref={name.opener} type="button" className="browser-profile-editor__name" onClick={name.start} title="Rename">{profile.label}</button>
+            : <h3 role={titleInPageHeader ? 'presentation' : undefined}><button ref={name.opener} type="button" className="browser-profile-editor__name" onClick={name.start} title="Rename">{profile.label}</button>
               {saved && !notes.editing ? <span className="browser-profile-editor__saved" role="status"><ThemeStatusSavedIcon size={12} /> Saved</span> : null}</h3>}
           <small>{profile.isDefault ? 'Default for new Browsers · ' : ''}{open.length ? `Open in ${open.length} Browser${open.length > 1 ? 's' : ''}` : 'Not open'}</small>
         </div>

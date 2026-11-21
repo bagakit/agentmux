@@ -8,7 +8,7 @@ const ThemeObjectPromptIcon = semanticIconComponent('object.prompt')
 
 export const promptsSettingsModule = {
   id: 'prompts', archetype: 'library',
-  contentWidth: 960,
+  wideContent: true,
   group: 'message-tool',
   title: 'Prompts',
   overviewShortcut: 3,
@@ -19,7 +19,7 @@ export const promptsSettingsModule = {
     const count = resolveComposerShortcuts(config).length
     return `${count} ${count === 1 ? 'prompt' : 'prompts'}`
   },
-  Pane({ config, active, onNavigate, onDetailHeadingChange }) {
-    return <ShortcutSettingsPane config={config} active={active} onOpenGoals={() => onNavigate('goals')} onDetailHeadingChange={onDetailHeadingChange} />
+  Pane({ config, active, onNavigate }) {
+    return <ShortcutSettingsPane config={config} active={active} onOpenGoals={() => onNavigate('goals')} />
   }
 } as const satisfies SettingsModule

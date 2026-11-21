@@ -17,7 +17,7 @@ async function saveExecutors(executors: Record<string, AgentExecutorConfig>, exp
 
 export const agentsSettingsModule = {
   id: 'agents', archetype: 'library',
-  contentWidth: 1000,
+  wideContent: true,
   group: 'agents',
   title: 'Agent CLIs',
   overviewShortcut: 2,
@@ -33,7 +33,7 @@ export const agentsSettingsModule = {
     const count = Object.keys(config.executors).length
     return `${count} ${count === 1 ? 'executor' : 'executors'}`
   },
-  Pane({ config, active, executorId, navigationRequest, onSubpageChange, onDetailHeadingChange }) {
-    return <AgentSettingsPane config={config} onSave={saveExecutors} active={active} executorId={executorId} navigationRequest={navigationRequest} onSubpageChange={onSubpageChange} onDetailHeadingChange={onDetailHeadingChange} />
+  Pane({ config, active, executorId, navigationRequest, onSubpageChange }) {
+    return <AgentSettingsPane config={config} onSave={saveExecutors} active={active} executorId={executorId} navigationRequest={navigationRequest} onSubpageChange={onSubpageChange} />
   }
 } as const satisfies SettingsModule

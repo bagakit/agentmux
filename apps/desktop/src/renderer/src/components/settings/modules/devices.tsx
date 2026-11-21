@@ -5,7 +5,7 @@ import type { SettingsModule } from '../settings-catalog'
 const title = 'Devices'
 export const devicesSettingsModule = {
   id: 'devices', archetype: 'console', group: 'cluster', title,
-  contentWidth: 1080,
+  wideContent: true,
   description: 'Manage saved devices, open Remote View and check machine resources.',
   icon: semanticIconComponent('object.hosts'),
   keywords: 'device machines CPU memory storage resources SSH Tailcat Relay connections 设备 机器',

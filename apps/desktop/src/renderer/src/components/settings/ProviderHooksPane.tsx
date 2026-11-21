@@ -7,7 +7,6 @@ import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import type { AppConfig, HostConfig } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
 import { ServiceWindowNotice } from '../ServiceWindowNotice'
-import type { SettingsDetailHeadingChange } from './settings-catalog'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import './provider-hooks.css'
 
@@ -214,14 +213,13 @@ function HookScopeCard({ scope, target, runtimeId, hostId, workspacePath, worksp
   </li>
 }
 
-export function ProviderHooksPane({ active, destination, host, workspaces, onBack, onExecutor, onDetailHeadingChange }: {
+export function ProviderHooksPane({ active, destination, host, workspaces, onBack, onExecutor }: {
   active: boolean
   destination: ProviderHookDestination
   host: HostConfig | undefined
   workspaces: AppConfig['workspaces']
   onBack(): void
   onExecutor(hostId: string, providerId: string, executorId: string): void
-  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
 }) {
   const { hostId, providerId, label, executorId } = destination
   const [workspacePath, setWorkspacePath] = useState<string>()
@@ -230,7 +228,7 @@ export function ProviderHooksPane({ active, destination, host, workspaces, onBac
   const heading = useRef<HTMLHeadingElement>(null)
   const requestedScope = useRef<HTMLElement | null>(null)
   const focusScope = useRef(true)
-  const displayedInHeader = useSettingsDetailHeading(onDetailHeadingChange, active ? {
+  const displayedInHeader = useSettingsDetailHeading(active ? {
     title: `${label} Hooks`, description: host?.label ?? hostId, backLabel: 'Providers', onBack, focusTitle: true
   } : null)
   const availableWorkspaces = workspaces.filter(workspace => workspace.hostId === hostId && !workspace.closeout)

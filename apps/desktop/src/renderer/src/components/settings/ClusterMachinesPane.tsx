@@ -191,8 +191,9 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
           <Button disabled={reading} onClick={() => { onRefreshRoutes?.(); request.current() }}>{reading ? 'Reading resources…' : 'Refresh resources'}</Button>
         </div>
       </div>
-      {shown.length ? <div className="cluster-machines-column-headings" aria-hidden="true"><span>Device</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Resource status</span></div> : null}
-      <div className="cluster-machines-grid">{shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row}
+      <div className="cluster-machines-grid">
+      {shown.length ? <div className="cluster-machines-column-headings settings-data-column-headings" aria-hidden="true"><span>Device</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Resource status</span></div> : null}
+      {shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row}
         expanded={expandedId === machine.id} onToggle={() => setExpandedId(current => current === machine.id ? undefined : machine.id)}
         onRefresh={() => request.current(machine.id)} onConnections={onConnections} />)}</div>
       {!shown.length ? <p className="cluster-machines-empty">{machines.length ? `No saved devices match this filter. ${machines.length} saved connections remain available.` : 'No saved connections yet.'}{needle ? <> <Button type="button" onClick={() => setQuery('')}>Clear filter</Button></> : null}</p> : null}

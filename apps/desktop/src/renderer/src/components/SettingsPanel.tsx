@@ -3,7 +3,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BrandIcon } from './BrandIcon'
 import { normalizeSettingsNavigationRequest, type SettingsNavigationRequest } from './SettingsNavigation'
 import { wasWindowOverlayDismissed } from './WindowOverlayHost'
@@ -13,6 +13,7 @@ import { desktopElementVisible } from '../lib/desktop-presentation'
 import { GoalsPromptDraftProvider } from './settings/GoalsPromptDrafts'
 import { NodePublicationObservation } from './settings/NodePublicationObservation'
 import { SettingsOverviewPane } from './settings/SettingsOverviewPane'
+import { SettingsDetailHeadingContext } from './settings/use-settings-detail-heading'
 import { SettingsSearchResults } from './settings/SettingsSearchResults'
 import { SettingsSidebarNavigation } from './settings/SettingsSidebarNavigation'
 import { SETTINGS_GROUPS, type SettingsDetailHeading, type SettingsModule } from './settings/settings-catalog'
@@ -311,7 +312,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const description = showResults ? section.description : detail ? detail.description : subpage?.description ?? section.description
   const currentGroup = currentSection && SETTINGS_GROUPS.find(group => group.id === currentSection.group)
   const groupTitle = searching && showResults || !currentGroup ? 'Settings' : currentGroup.title
-  const contentWidth = showResults ? 760 : active === 'overview' ? 1040 : currentSection?.contentWidth ?? 760
+  const wideContent = !showResults && (active === 'overview' || currentSection?.wideContent)
   const overviewGroups = settingsNavGroups('')
 
   const renderPane = (pane: SettingsSectionId) => {
@@ -323,7 +324,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     return <div key={pane} className="settings-content__scroll" data-settings-pane={pane} hidden={!paneVisible} inert={!paneVisible}>
       {paneVisible && searching ? <div className="settings-search-return"><Button type="button" onClick={returnToSearchResults}>Search results</Button><span>“{query}”</span>{targetIssue ? <span role="status">{targetIssue}</span> : null}</div>
         : paneVisible && targetIssue ? <p className="settings-target-issue" role="status" data-settings-target-issue>{targetIssue}</p> : null}
-      <Pane config={config} onClose={onClose} onNavigate={(section, field, hostId) => chooseSection(section, field, false, hostId)} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} onDetailHeadingChange={paneVisible ? reportDetail : undefined} />
+      <SettingsDetailHeadingContext.Provider value={paneVisible ? reportDetail : undefined}>
+        <Pane config={config} onClose={onClose} onNavigate={(section, field, hostId) => chooseSection(section, field, false, hostId)} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
+      </SettingsDetailHeadingContext.Provider>
     </div>
   }
 
@@ -375,8 +378,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
           navigationGroup={settingsModules.find(candidate => candidate.id === normalizedInitialSection)?.group}
           searching={searching} visible={visible} navigationKey={route} onOpen={openNavigation} />
       </aside>
-      <main className="settings-content" data-settings-active={showResults ? undefined : active}
-        style={{ '--settings-content-width': `${contentWidth}px` } as CSSProperties}>
+      <main className="settings-content" data-settings-active={showResults ? undefined : active} data-wide-content={wideContent ? '' : undefined}>
         <header className="settings-content__header">
           {detail ? <Button type="button" className="settings-content__back" aria-label={`Back to ${detail.backLabel}`} onClick={detail.onBack}>
             <ThemeNavigationBackIcon size={14} />{detail.backLabel}

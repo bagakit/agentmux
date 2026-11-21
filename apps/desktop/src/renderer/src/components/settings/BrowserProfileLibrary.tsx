@@ -11,7 +11,8 @@ import { ProfileMark } from '../ProfileMark'
 import { SettingsResourceLibrary } from './SettingsResourceLibrary'
 
 /** This pane owns query/selection drafts only. Main remains the owner of all saved facts and writes. */
-export function BrowserProfileLibrary({ list, active, selectedId, onSelect, focusRequest, assignment, openCounts, detailLine }: {
+export function BrowserProfileLibrary({ list, active, selectedId, onSelect, focusRequest, assignment, openCounts, detailLine, onFocus }: {
+  onFocus?: () => void
   list: BrowserProfilesState; active: boolean; selectedId: string | null; onSelect: (id: string) => void
   focusRequest: { id: string | null } | null; assignment: ReadonlyMap<string, number>; openCounts: ReadonlyMap<string, number>; detailLine: (profile: BrowserProfileSummary) => string
 }) {
@@ -90,7 +91,7 @@ export function BrowserProfileLibrary({ list, active, selectedId, onSelect, focu
     const items = [...selected].map(profileId => ({ profileId, expectedRevision: profiles.find(profile => profile.id === profileId)?.revision ?? 'unavailable' }))
     void run(async () => { setResults(await api.browser.assignProxy(proxy.id, proxy.revision, items)) })
   }
-  return <div className="browser-profile-library">
+  return <div className="browser-profile-library" onFocusCapture={onFocus}>
     <div className="browser-profile-library__views">
       <label>View<NativeSelect aria-label="Saved Profile view" value={viewId} onChange={event => applyView(event.target.value)}><option value="">All Profiles</option>{views.map(view => <option key={view.id} value={view.id}>{view.label}</option>)}</NativeSelect></label>
       {viewId && !selectedView ? <p role="status">This saved view is no longer available. Its current query is kept.</p> : null}

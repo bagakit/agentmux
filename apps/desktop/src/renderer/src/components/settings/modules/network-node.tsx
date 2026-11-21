@@ -5,7 +5,7 @@ import type { SettingsModule } from '../settings-catalog'
 const title = 'Node'
 export const networkNodeSettingsModule = {
   id: 'network-node', archetype: 'console', group: 'cluster', title,
-  contentWidth: 1080,
+  wideContent: true,
   description: 'Manage identity, access and connection settings.',
   keywords: 'node publish identity alias shared resources directories paths access permissions listener relay gateway tailcat ssh host hostname user port key projects trust 节点 发布 权限',
   icon: NodePublicationIcon,

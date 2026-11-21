@@ -5,7 +5,7 @@ import type { SettingsModule } from '../settings-catalog'
 const title = 'Quick'
 export const remoteExecutionSettingsModule = {
   id: 'remote-execution', archetype: 'console', group: 'cluster', title,
-  contentWidth: 1080,
+  wideContent: true,
   description: 'Get connected and work across devices, step by step.',
   keywords: 'onboarding setup relay gateway pair identity open device work agent remote execution prepare resume guide 接入 向导 远程',
   icon: semanticIconComponent('object.remote-execution'),

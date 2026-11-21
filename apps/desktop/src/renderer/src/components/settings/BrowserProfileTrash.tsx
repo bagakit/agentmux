@@ -6,12 +6,14 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { BrowserProfileFolder, BrowserProfileTrashList } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
+import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import { browserProfiles } from '../../lib/browser-profiles'
 
 /** A transient view of the original metadata owner; hidden Settings do not read or subscribe. */
 export function BrowserProfileTrash({ active, folders, onBack, onRestored }: {
   active: boolean; folders: readonly BrowserProfileFolder[]; onBack(): void; onRestored(id: string, label: string): void
 }) {
+  const titleInPageHeader = useSettingsDetailHeading(active ? { title: 'Recycled Profiles', backLabel: 'All Profiles', onBack, focusTitle: true } : null)
   const [archive, setArchive] = useState<{ status: 'reading' | 'ready' | 'failed'; list: BrowserProfileTrashList | null }>({ status: 'reading', list: null })
   const { list } = archive
   const [error, setError] = useState<{ source: 'read' | 'restore' | 'purge'; message: string } | null>(null)
@@ -100,7 +102,7 @@ export function BrowserProfileTrash({ active, folders, onBack, onRestored }: {
     return Number.isFinite(remaining) ? remaining > 0 ? `${Math.ceil(remaining / 86_400_000)} days remaining · deletion approved for ${new Date(entry.retention.deleteAfter).toLocaleDateString()}` : 'Retention period ended · awaiting safe cleanup.' : 'Retention time is unknown · data is kept.'
   }
   return <section className="browser-profile-trash" aria-label="Recycled Profiles" hidden={!active}>
-    <header><Button type="button" onClick={onBack}>All Profiles</Button><h3>Recycled Profiles</h3></header>
+    {!titleInPageHeader ? <header><Button type="button" onClick={onBack}>All Profiles</Button><h3>Recycled Profiles</h3></header> : null}
     <p>Original sign-ins, site data and saved settings stay with each Profile. Restore brings back the same identity. Recycling does not free disk space or create a separate backup.</p>
     {error && !(error.source === 'purge' && confirm?.uncertain) ? <p className="browser-profiles-settings__service" role="status">Couldn’t confirm this action. {error.message} <button type="button" disabled={false} onClick={() => { setError(null); setRetry(value => value + 1) }}>Retry</button></p> : null}
     {!list?.entries.length && archive.status !== 'ready' ? <p role="status">{archive.status === 'failed' ? 'The last confirmed data is kept.' : 'Reading recycled Profiles…'}</p> : null}

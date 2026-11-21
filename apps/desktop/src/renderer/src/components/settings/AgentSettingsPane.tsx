@@ -23,7 +23,6 @@ import { SelectionField } from '../SelectionField'
 import { ProviderCatalogPane } from './ProviderCatalogPane'
 import { ProviderComparisonPane } from './ProviderComparisonPane'
 import { ProviderHooksPane, type ProviderHookDestination } from './ProviderHooksPane'
-import type { SettingsDetailHeadingChange } from './settings-catalog'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import { useSettingsLibraryView } from './use-settings-library-view'
 import { api } from '../../lib/api'
@@ -105,11 +104,10 @@ export function assertExecutorProviderIdentity(
 // Quote and split are one reversible codec. This is argv editing, with no shell execution
 // or environment expansion; adding a flag must preserve every other literal argument.
 
-export function AgentSettingsPane({ config, onSave, executorId, navigationRequest, onSubpageChange, onDetailHeadingChange, active = true }: {
+export function AgentSettingsPane({ config, onSave, executorId, navigationRequest, onSubpageChange, active = true }: {
   active?: boolean
   navigationRequest?: SettingsNavigationRequest | undefined
   onSubpageChange?: ((field: string | undefined) => void) | undefined
-  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
   config: AppConfig
   executorId?: string | undefined
   onSave: (executors: Record<string, AgentExecutorConfig>, expected: Record<string, AgentExecutorConfig>) => Promise<void>
@@ -400,7 +398,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     setReturnFocus({ id: selectedId })
   }
   const savedExecutor = selectedId !== null && Object.hasOwn(config.executors, selectedId) ? config.executors[selectedId] : undefined
-  const displayedExecutor = useSettingsDetailHeading(onDetailHeadingChange, active && scope === 'templates' && narrow && view === 'editor' && selectedId !== null && Object.hasOwn(drafts, selectedId) ? {
+  const displayedExecutor = useSettingsDetailHeading(active && scope === 'templates' && narrow && view === 'editor' && selectedId !== null && Object.hasOwn(drafts, selectedId) ? {
     title: savedExecutor ? `${savedExecutor.label} executor` : 'New executor',
     description: 'Global template', backLabel: 'All executors', onBack: backToExecutors
   } : null)
@@ -427,13 +425,13 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
         </details>} />
       {scope === 'providers' && hookDestination ? <ProviderHooksPane key={JSON.stringify([hookDestination.hostId, hookDestination.providerId])}
         active={active} destination={hookDestination} host={hookHost} workspaces={config.workspaces}
-        onBack={() => setHookDestination(undefined)} onExecutor={openHostExecutors} onDetailHeadingChange={onDetailHeadingChange} /> : null}
+        onBack={() => setHookDestination(undefined)} onExecutor={openHostExecutors} /> : null}
       <div className="settings-pane-toolbar settings-agent-toolbar" data-settings-field="executors" hidden={scope === 'providers'}>
         {scopeControl}
         <span className="settings-resource-count">{scope === 'templates' ? `${executors.length} global templates` : null}</span>
       </div>
       <div className="settings-agent-body" data-settings-field="host-executors" hidden={scope !== 'host'}><HostExecutorSettings config={config} active={active && scope === 'host'}
-        destination={hostDestination} onDetailHeadingChange={onDetailHeadingChange} onHooks={(hostId, providerId, executorId) => {
+        destination={hostDestination} onHooks={(hostId, providerId, executorId) => {
           setProviderDestination({ hostId })
           setHookDestination({ hostId, providerId, executorId, label: providerCatalog.find(provider => provider.id === providerId)?.label ?? agentProviderLabel(providerId) })
           setScope('providers')

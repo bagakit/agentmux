@@ -12,7 +12,7 @@
 .settings-browser-profiles .settings-pane-toolbar > strong { margin-right: auto; font-size: var(--fs-body); font-weight: 550; }
 .settings-browser-profiles .settings-pane-toolbar > strong > span { color: var(--text-3); font-weight: 400; font-variant-numeric: tabular-nums; }
 /* In the narrow single layer the editor opens on Back alone; New and Import belong to the list layer. */
-@container settings-resource (width < 720px) {
+@container settings-resource (max-width: 720px) {
   .settings-browser-profiles .settings-pane-toolbar { width: auto; }
   .settings-browser-profiles[data-resource-view='editor'] > .settings-pane-toolbar { display: none; }
 }
@@ -110,9 +110,9 @@
 .browser-profile-editor__route-fields > .browser-profile-editor__link { justify-self: start; }
 .browser-profile-editor__route-apply { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-3); }
 .browser-profile-editor__route-apply > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-@container settings-resource (width < 720px) { .browser-profile-editor__route-fields { grid-template-columns: minmax(0, 1fr); } }
+@container settings-resource (max-width: 720px) { .browser-profile-editor__route-fields { grid-template-columns: minmax(0, 1fr); } }
 .browser-profile-editor__sign-in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); }
-@container settings-resource (width < 720px) { .browser-profile-editor__sign-in { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@container settings-resource (max-width: 720px) { .browser-profile-editor__sign-in { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .browser-profile-editor__link { padding: 0; border: 0; color: var(--text-2); background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
 .browser-profile-editor__link:hover:not(:disabled) { color: var(--text); }
 .browser-profile-editor__link:disabled { color: var(--text-3); cursor: default; }
@@ -192,7 +192,7 @@
 .browser-profile-library ul { padding-left: var(--sp-4); margin: var(--sp-1) 0; }
 .browser-profile-library code { font-size: var(--fs-meta); color: var(--text-3); }
 .settings-resource-library[aria-multiselectable='true'] .settings-resource-row { cursor: pointer; }
-@container settings-resource (width < 720px) {
+@container settings-resource (max-width: 720px) {
   .browser-profile-editor__section-nav > span { display: none; }
   .settings-browser-profiles[data-resource-view='editor'] .browser-profile-library { display: none; }
   .settings-browser-profiles[data-resource-view='library'] .browser-profile-library { flex: 1; }

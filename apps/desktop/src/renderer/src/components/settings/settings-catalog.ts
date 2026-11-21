@@ -37,7 +37,6 @@ export type SettingsPaneProps = {
   active: boolean
   onNavigate(section: SettingsPageId, field?: string, hostId?: string): void
   onSubpageChange?: ((field: string | undefined) => void) | undefined
-  onDetailHeadingChange?: SettingsDetailHeadingChange | undefined
   executorId?: string | undefined
   toolId?: string | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
@@ -56,7 +55,7 @@ export type SettingsModule = {
   id: string
   /** The page's editing model; presentation analysis never changes its save owner. */
   archetype: 'preference' | 'library' | 'console' | 'reference'
-  contentWidth?: 960 | 1000 | 1080
+  wideContent?: true
   group: typeof SETTINGS_GROUPS[number]['id']
   title: string
   description: string

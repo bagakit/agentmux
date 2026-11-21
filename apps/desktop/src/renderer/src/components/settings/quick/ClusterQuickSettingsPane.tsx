@@ -22,7 +22,7 @@ const tasks = [
 const workFields = new Set(['prepare', 'bindings', 'guide', 'routes'])
 
 export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
-  const { config, active, onNavigate, navigationRequest, onDetailHeadingChange } = props
+  const { config, active, onNavigate, navigationRequest } = props
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId)
   const field = navigationRequest?.field
   const task = tasks.find(item => item.id === field)
@@ -40,7 +40,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
   const journey = useRef<HTMLElement>(null)
   const [workRequest, setWorkRequest] = useState(navigationRequest)
   const taskTitle = task?.title ?? (field === 'routes' ? 'Work routes' : 'Prepare remote work')
-  const displayedTask = useSettingsDetailHeading(onDetailHeadingChange, active && !home ? {
+  const displayedTask = useSettingsDetailHeading(active && !home ? {
     title: taskTitle, backLabel: 'All Quick tasks', onBack: () => go(), focusTitle: true
   } : null)
 
