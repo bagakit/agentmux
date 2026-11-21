@@ -77,7 +77,7 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
     <div className="mote-space-frame" data-mote-space={visible ? scope.topic.id : undefined} data-mote-space-id={visible ? objectTarget?.spaceId : undefined} data-mote-page={visible ? section : undefined}>
       {scope && presentation ? <MotePageNavigation surface="space" scope={scope} active={visible}
         value={section === 'threads' ? currentThreads.view : section} counts={currentThreads.counts}
-        onChange={next => next === 'work' || next === 'private' || next === 'members' ? selectThreads(next) : select(next)}
+        onChange={next => next === 'work' || next === 'private' || next === 'group' || next === 'members' ? selectThreads(next) : select(next)}
         leading={!projectRailOpen ? <SidebarToggleChrome /> : null}
         actions={<span className="mote-main-slot" hidden={section !== 'discussion'} ref={setActionsHost} />} /> : null}
       {children}

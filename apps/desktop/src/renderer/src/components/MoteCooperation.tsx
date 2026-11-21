@@ -23,6 +23,7 @@ import { MoteQuickModeDialog } from './MoteQuickMode'
 import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { resolveMoteDefaultConversation, moteDefaultCatalog, useMoteDefaultConversation } from '../lib/mote-quick-preferences'
 import { MoteConversationBrowser } from './MoteConversationBrowser'
+import { FocusListLine } from './FocusListLine'
 import { MoteSessionConversation } from './MoteSessionConversation'
 import '../styles/mote-cooperation.css'
 import { agentActivityRemainingMs } from '@agentmux/core/agent-status'
@@ -208,7 +209,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   useEffect(() => { if (active) { const result = JSON.parse(memberProjection); onMembers?.(result.count, result.working) } }, [active, memberProjection, onMembers])
   const search = query.trim().toLocaleLowerCase()
   const shown = ordered.filter(member => !search || title(member).toLocaleLowerCase().includes(search))
-  const currentTitle = conversation?.mode === 'main' ? '主对话' : conversation?.mode === 'threads' ? '全部工作' : current ? title(current) : '原对话'
+  const currentTitle = conversation?.mode === 'main' ? '主对话' : conversation?.mode === 'threads' ? '切换对话' : current ? title(current) : '原对话'
   const mainMember = members.find(isPrimary), mainRequest = mainMember && requestFor(mainMember)
   const mainDetail = mainRequest ? mainRequest.kind === 'permission' ? mainRequest.title || '请求权限' : '等你回答'
     : roleConfirmed ? `${primary ? '继续' : '开始'}与 ${scope.topic.title} 合作` : '主对话来源待核对'
@@ -252,9 +253,9 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
       const hostId = member.hostId ?? observed?.control.hostId
       const detail = request ? request.kind === 'permission' ? request.title || '请求权限' : '等你回答' : observed ? sessionStatusLabel(observed) : '状态未确认'
       return { id: member.key, title: name,
-        row: <span className="mote-conversation-browser__row" data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}>
-          {observed ? <ResolvedAgentAvatar label={observed.label} providerId={observed.providerId} state={observed.status.state} size={22} /> : <Team size={20} />}
-          <span><strong>{name}</strong><small>{isPrimary(member) ? '最后确认的主 Agent' : '成员'} · {detail}</small></span></span>,
+        row: <span data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}><FocusListLine title={name}
+          identity={observed ? <ResolvedAgentAvatar label={observed.label} providerId={observed.providerId} state={observed.status.state} size={22} /> : <Team size={18} />}
+          supporting={<span className="focus-task-list__summary">{isPrimary(member) ? '最后确认的主 Agent · ' : ''}{detail}</span>} /></span>,
         actions: member.locations.length === 1 ? <Button type="button" onClick={() => open(member.locations[0]!)}>在工作区打开</Button>
           : <details className="mote-conversation-browser__locations"><summary>原工作位置</summary>{member.locations.map((location, index) => <Button type="button" key={JSON.stringify(location)} onClick={() => open(location)}>位置 {index + 1}</Button>)}{!member.locations.length ? <span>原位置未确认</span> : null}</details>,
         conversation: (visible: boolean) => hostId ? <MoteSessionConversation hostId={hostId} agentSessionId={observed?.control.agentSessionId ?? member.agentSessionId} identity={'mote-member:' + member.key} active={visible} />
@@ -264,7 +265,6 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
       {issue ? <p role="status">{issue}</p> : null}
       {scope.issue || !spaceId ? <p className="mote-cooperation__issue" role="status">原团队绑定尚未确认，显示最后确认的成员及其原对话。</p> : null}
       <MoteConversationBrowser key={identity} choices={choices} active={active} initialSelection={shown.find(member => member.hostId || sessions[member.key])?.key}
-        heading={<div className="mote-cooperation__team-heading"><strong>其他 Agent</strong><span>{ordered.length}</span></div>}
         empty={<p className="mote-cooperation__empty">{members.length ? '没有匹配的对话。' : spaceId ? '这个 Mote 还没有其他 Agent。' : '成员来源尚未确认。'}</p>} />
     </section>
   }

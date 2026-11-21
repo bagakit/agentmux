@@ -5,15 +5,10 @@
 .mote-conversation-browser[data-layout="split"] > .mote-conversation-browser__list { border-inline-end: 1px solid var(--line-soft); }
 .mote-conversation-browser__list > ol { display: grid; align-content: start; gap: var(--sp-1); list-style: none; margin: 0; padding: 0; }
 .mote-conversation-browser__list li { min-width: 0; }
-.mote-conversation-browser__choice { display: flex; align-items: center; width: 100%; min-height: 58px; padding: var(--sp-3); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
-.mote-conversation-browser__choice:hover { background: var(--surface-2); }
-.mote-conversation-browser__choice[aria-current="page"] { background: var(--surface-2); border-color: var(--line); }
+.mote-conversation-browser__choice, .mote-work-event__summary--focus { display: flex; width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
+.mote-conversation-browser__choice:hover, .mote-conversation-browser__choice[aria-current="page"],
+.mote-threads__list > li[data-selected] .mote-work-event__summary--focus { background: var(--surface-2); }
 .mote-conversation-browser button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
-.mote-conversation-browser__row { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; width: 100%; }
-.mote-conversation-browser__row > svg { flex: none; color: var(--text-3); }
-.mote-conversation-browser__row > span { display: grid; gap: var(--sp-1); min-width: 0; }
-.mote-conversation-browser__row strong { color: var(--text); font-size: var(--fs-body); font-weight: 550; overflow-wrap: anywhere; }
-.mote-conversation-browser__row small { color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; overflow-wrap: anywhere; }
 .mote-conversation-browser__detail, .mote-conversation-browser__pane { min-width: 0; min-height: 0; height: 100%; }
 .mote-conversation-browser__pane:not([hidden]) { display: flex; flex-direction: column; }
 .mote-conversation-browser__heading { display: flex; flex: none; align-items: center; gap: var(--sp-2); min-height: 43px; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line-soft); }
@@ -37,3 +32,17 @@
 .mote-threads__members > .mote-cooperation--threads { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 .mote-session-conversation__footer { margin-top: var(--sp-3); }
+.mote-conversation-browser__branch { min-inline-size: 0; grid-column: 1 / -1; }
+.mote-conversation-browser__branch > summary { display: flex; cursor: pointer; list-style: none; }
+.mote-conversation-browser__branch > summary::-webkit-details-marker { display: none; }
+.mote-conversation-browser__branch .mote-group-avatar { inline-size: 26px; block-size: 26px; border-radius: var(--radius-sm); }
+.mote-conversation-browser__branch .mote-group-avatar .space-object-icon { inline-size: 19px; block-size: 19px; }
+.mote-conversation-browser__branch > ol, .mote-work-event__sources { list-style: none; margin: 0; padding: 0; }
+.mote-conversation-browser__branch > ol > li, .mote-work-event__sources > li { --focus-creation-depth: 1; }
+.mote-conversation-browser__branch > summary .focus-task-list__mark svg { rotate: -90deg; }
+.mote-conversation-browser__branch[open] > summary .focus-task-list__mark svg { rotate: 0deg; }
+.mote-conversation-browser__list .focus-task-list__trailing, .mote-work-event__summary--focus .focus-task-list__trailing { color: var(--text-3); font-size: var(--fs-micro); }
+.mote-private-source { flex: none; padding: var(--sp-2) var(--sp-3); }
+.mote-private-source__pane:not([hidden]), .mote-direct-directory { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mote-direct-directory > header { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); }
+.mote-direct-directory h3 { margin: 0; font-size: var(--fs-body); }

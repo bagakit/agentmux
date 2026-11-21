@@ -6,7 +6,7 @@ import { MoteGroupAvatar, MoteGroupConversation, useMoteGroups, type MoteGroupDr
 import type { MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
-import { scratchTopicLogicalPath } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { MoteGroupFiles } from '@agentmux/client-ui/components/MoteGroupFiles'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { useAppStore } from '../store'
@@ -20,6 +20,11 @@ import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { opensContextMenuFromKeyboard } from '../lib/context-menu-key'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
+import { useScratchTopics } from '../hooks/useScratchTopics'
+import { scratchMoteTopics } from '../lib/scratch-topic-snapshots'
+import { FocusListLine } from './FocusListLine'
+import { MoteConversationBrowser } from './MoteConversationBrowser'
+import type { MoteThreadCount } from './MoteThreadNavigation'
 
 const draftKey = (groupId: string) => 'mote-group:' + groupId
 const creationKey = 'mote-group-creation'
@@ -60,11 +65,6 @@ const creation = {
 }
 
 type TopicCandidate = MoteGroupCandidate & { topicId: string }
-export function DesktopGroupMoteAvatar({ workspace, topic }: { workspace: WorkspaceRecord; topic: ScratchTopicSnapshot }) {
-  const bindings = useAppStore(state => state.spaceZoneBindings)
-  const target = topicSpaceIconTarget(workspace, topic, bindings)
-  const manualIcon = useAppStore(state => target ? state.spaceObjectIcons[target.key] ?? null : null)
-  return <SpaceObjectIcon kind="mote" name={topic.title} manualIcon={manualIcon} avatarObjectKey={target?.key}
 
 export function useDesktopGroupMotes(workspace: WorkspaceRecord | undefined, motes: readonly ScratchTopicSnapshot[], visible: boolean) {
   const bindings = useAppStore(state => state.spaceZoneBindings)
@@ -82,6 +82,11 @@ export function useDesktopGroupMotes(workspace: WorkspaceRecord | undefined, mot
   }, [identities, workspace])
   return { identities, renderAvatar }
 }
+export function DesktopGroupMoteAvatar({ workspace, topic }: { workspace: WorkspaceRecord; topic: ScratchTopicSnapshot }) {
+  const bindings = useAppStore(state => state.spaceZoneBindings)
+  const target = topicSpaceIconTarget(workspace, topic, bindings)
+  const manualIcon = useAppStore(state => target ? state.spaceObjectIcons[target.key] ?? null : null)
+  return <SpaceObjectIcon kind="mote" name={topic.title} manualIcon={manualIcon} avatarObjectKey={target?.key}
     avatarWorkspaceId={target?.avatarTarget?.workspaceId} avatarTopicId={target?.avatarTarget?.topicId} />
 }
 
@@ -194,14 +199,37 @@ export function DesktopMoteGroupRow({ group, selected, avatars, renderMoteAvatar
   </ContextMenu.Root>
 }
 
-export function DesktopMoteThreadGroups({ moteId, active }: { moteId: string | undefined; active: boolean }): ReactNode {
-  const directory = useMoteGroups(api.moteGroup.call, { enabled: active && Boolean(moteId), ...(moteId ? { moteId } : {}) })
-  if (!active || !moteId || (!directory.groups.length && !directory.error)) return null
-  return <details className="mote-thread-groups">
-    <summary>群聊 <span>{directory.groups.length}</span></summary>
-    {directory.groups.map(group => <button className="mote-thread-groups__row" type="button" key={group.id} onClick={() => requestMoteGroupFloatingOpen(group.id, moteId)}>
-      <SemanticIcon name="object.team" size={16} /><strong>{group.name}</strong><span>群内视角</span></button>)}
-    {directory.error ? <div role="status" className="mote-thread-groups__issue"><span>{directory.error}</span><Button onClick={directory.refresh}>重读群聊</Button></div> : null}
-    {directory.hasMore ? <Button disabled={directory.loading} onClick={directory.loadMore}>更多群聊</Button> : null}
-  </details>
+export function DesktopMoteThreadGroups({ moteId, active, observe, onCount }: {
+  moteId: string | undefined; active: boolean; observe: boolean; onCount(count: MoteThreadCount): void
+}) {
+  const directory = useMoteGroups(api.moteGroup.call, { enabled: observe && Boolean(moteId), ...(moteId ? { moteId } : {}) })
+  const workspace = useAppStore(state => state.config?.workspaces.find(candidate => candidate.id === SCRATCH_WORKSPACE_ID))
+  const { topics } = useScratchTopics(SCRATCH_WORKSPACE_ID)
+  const motes = useMemo(() => scratchMoteTopics(topics), [topics])
+  const { renderAvatar } = useDesktopGroupMotes(workspace, motes, active)
+  const choices = directory.groups.flatMap(group => {
+    const member = group.members.find(entry => entry.moteId === moteId && entry.state === 'active')
+    if (!member) return []
+    const thread = member.thread
+    return [{
+      id: group.id, title: group.name + ' · 群内会话',
+      branch: <FocusListLine identity={<MoteGroupAvatar memberIds={group.avatarMoteIds} members={group.members} renderMoteAvatar={renderAvatar} />}
+        mark={<SemanticIcon name="navigation.down" size={13} />} title={group.name}
+        trailing={group.lastMessage && <MoteRailTime at={group.lastMessage.createdAt} />} />,
+      row: <FocusListLine identity={renderAvatar(member.moteId, member.name, member.target) ?? <SemanticIcon name="object.mote" size={17} />}
+        title={member.name} supporting={<span className="focus-task-list__summary">{thread ? '群内会话' : '尚未参与'}</span>} />,
+      actions: <Button type="button" onClick={() => requestMoteGroupFloatingOpen(group.id)}>打开公开群聊</Button>,
+      conversation: (visible: boolean) => thread ? <MoteSessionConversation {...thread} identity={'mote-group:' + group.id} active={visible} />
+        : <p className="mote-conversation__muted">这位 Mote 尚未参与发言或讨论。首次参与时建立原群内会话。</p>
+    }]
+  })
+  useEffect(() => {
+    if (observe) onCount({ value: directory.confirmed ? choices.length : null, more: directory.hasMore, unavailable: Boolean(directory.error) })
+  }, [observe, directory.confirmed, choices.length, directory.hasMore, directory.error, onCount])
+  return <MoteConversationBrowser key={moteId} active={active} choices={choices}
+    empty={directory.error && !directory.confirmed ? null : <p className="mote-conversation__muted">{directory.confirmed ? '尚未加入群聊。' : '群聊来源正在确认。'}</p>}
+    footer={<>
+      {directory.error ? <p className="mote-conversation__issue" role="status">{directory.error}<Button onClick={directory.refresh}>重读群聊</Button></p> : null}
+      {directory.hasMore ? <Button disabled={directory.loading} onClick={directory.loadMore}>更早的群聊</Button> : null}
+    </>} />
 }

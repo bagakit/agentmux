@@ -49,8 +49,8 @@
 .mote-threads__views button[aria-selected="true"] { background: var(--surface-2); border-color: var(--line-soft); }
 .mote-threads__views button[data-attention]::before { content: ''; position: absolute; inset-inline-end: -3px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--amber, #d9a441); }
 .mote-threads__views button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: 4px; }
-.mote-threads__toolbar [hidden], .mote-threads__work[hidden], .mote-threads__members[hidden], .mote-threads__private[hidden] { display: none; }
-.mote-threads__members, .mote-threads__private { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.mote-threads__toolbar[hidden], .mote-threads__toolbar [hidden], .mote-threads__work[hidden] { display: none; }
+.mote-threads__members:not([hidden]), .mote-threads__private:not([hidden]), .mote-threads__group:not([hidden]) { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* The tab already names and counts the members; the host's own panel heading would repeat it. */
 .mote-threads__members .mote-cooperation__team-heading { display: none; }
 .mote-threads__filters { display: inline-flex; flex-wrap: wrap; min-width: 0; gap: 2px; padding: 2px; border-radius: var(--radius, 8px); background: var(--surface-2); }

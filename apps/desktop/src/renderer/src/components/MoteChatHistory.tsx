@@ -8,6 +8,7 @@ import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { MoteConversationBrowser } from './MoteConversationBrowser'
+import { FocusListLine } from './FocusListLine'
 import { MoteSessionConversation } from './MoteSessionConversation'
 import type { MoteThreadCount } from './MoteThreadNavigation'
 
@@ -22,6 +23,7 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
   const [generations, setGenerations] = useState<MoteChatGeneration[]>([]), [next, setNext] = useState<string | null>(null)
   const [reading, setReading] = useState(false), [issue, setIssue] = useState('')
   const lifetime = useRef(0)
+  const previouslyActive = useRef(active)
   const [confirmed, setConfirmed] = useState(false)
   const read = useCallback(async (cursor?: string) => {
     const epoch = ++lifetime.current
@@ -39,15 +41,19 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
     finally { if (lifetime.current === epoch) setReading(false) }
   }, [target, actor, hostingTarget])
   useEffect(() => { if (observe) void read(); return () => { lifetime.current++ } }, [observe, read])
+  useEffect(() => {
+    if (active && !previouslyActive.current && confirmed) void read()
+    previouslyActive.current = active
+  }, [active, confirmed, read])
   useEffect(() => { onCount?.({ value: confirmed ? generations.length : null, more: Boolean(next), unavailable: Boolean(issue) }) }, [confirmed, generations.length, next, issue, onCount])
   const choices = generations.map(generation => {
     const name = people.find(person => JSON.stringify(person.actor) === JSON.stringify(generation.actor))?.name ?? generation.actor.userId
     const at = new Date(generation.lastActivityAt)
     const time = at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     return { id: generation.generationId, title: name + ' · ' + time,
-      row: <span className="mote-conversation-browser__row" data-mote-chat-generation={generation.generationId}><PersonIcon size={22} /><span>
-        <strong>{name}</strong><small>{generation.application.domain} · <time dateTime={at.toISOString()}>{time}</time></small>
-        {generation.phase === 'preparing' ? <small>正在准备原对话</small> : null}</span></span>,
+      row: <span data-mote-chat-generation={generation.generationId}><FocusListLine identity={<PersonIcon size={18} />} title={name}
+        supporting={<span className="focus-task-list__summary">{generation.application.domain}{generation.phase === 'preparing' ? ' · 正在准备' : ''}</span>}
+        trailing={<time dateTime={at.toISOString()}>{time}</time>} /></span>,
       actions: <Button type="button" onClick={() => useAppStore.getState().revealFocusAgent({ hostId: generation.executionHostId, agentSessionId: generation.agentSessionId })}>在 Focus 打开</Button>,
       conversation: (visible: boolean) => <MoteSessionConversation hostId={generation.executionHostId} agentSessionId={generation.agentSessionId} identity={'mote-private:' + generation.generationId} active={visible} /> }
   })

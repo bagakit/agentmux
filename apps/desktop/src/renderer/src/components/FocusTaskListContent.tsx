@@ -6,6 +6,7 @@ import { AgentContextAvatar, mandatoryAgentContextDetails } from './AgentContext
 import { FocusCreationMark } from './FocusCreationConnections'
 import { FocusInteractionAge } from './FocusInteractionAge'
 import { FocusContextStateMark } from './FocusContextState'
+import { FocusListLine } from './FocusListLine'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { MarkdownExcerpt } from '@agentmux/client-ui/components/MarkdownExcerpt'
@@ -60,17 +61,16 @@ export function FocusTaskListContent({ context, identity, device, placeholder = 
   const subagents = context.nativeSubagents
   const hasTime = !placeholder && activity !== null && Number.isSafeInteger(activity) && activity > 0 && activity <= Date.now()
   return <>
-    <span className="focus-task-list__line">
-      {identity ?? <AgentContextAvatar context={context} placeholder={placeholder} />}
-      <span className="focus-task-list__mark" title={inlineStatus ? context.detail : context.stateLabel}><FocusContextStateMark context={context} /></span>
-      <span className="focus-task-list__copy">
-        <strong className="focus-task-list__title">{context.name}</strong>
+    <FocusListLine identity={identity ?? <AgentContextAvatar context={context} placeholder={placeholder} />}
+      mark={<span title={inlineStatus ? context.detail : context.stateLabel}><FocusContextStateMark context={context} /></span>}
+      title={context.name}
+      supporting={<>
         {device}
         {inlineStatus ? <span className={`focus-task-list__summary${inlineRecovery ? ' focus-task-list__summary--recovery' : ''}`} title={context.detail}>{context.stateLabel}</span>
           : recap ? <span className="focus-task-list__summary focus-task-list__summary--excerpt"><MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span>
           : work ? <span className="focus-task-list__summary focus-task-list__summary--excerpt">{work}</span> : null}
-      </span>
-      <span className="focus-task-list__trailing">
+      </>}
+      trailing={<>
         {creationLabel ? <FocusCreationMark label={creationLabel} /> : null}
         {subagents ? <span className="focus-task-list__subagents" title={`Subagents · ${subagents.summary}`} aria-hidden="true">
           <TeamIcon size={13} /><span className="focus-task-list__subagent-count">{subagents.rows.length || '?'}{subagents.rows.length && subagents.coverageUnknown ? '+' : ''}</span>
@@ -78,8 +78,7 @@ export function FocusTaskListContent({ context, identity, device, placeholder = 
         </span> : null}
         {context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}
         <span className="focus-task-list__clock">{interactionAt ? <FocusInteractionAge at={interactionAt} /> : hasTime ? <LastActivity at={activity} /> : null}</span>
-      </span>
-    </span>
+      </>} />
     {showStatus || explanation ? <span className="focus-task-list__detail">
       {showStatus ? <span className="focus-task-list__state">{context.stateLabel}</span> : null}
       {explanation ? <span className="focus-task-list__explanation">{explanation}</span> : null}

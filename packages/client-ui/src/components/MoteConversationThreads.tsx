@@ -70,7 +70,13 @@ function EarlierConversation({ source, client, visible, name, geometry, describe
   </section>
 }
 export { EarlierConversation as MoteOriginalConversation }
-function WorkEventCard({ event, read, visible, memberName, onOpen, expanded, onExpand, refreshSource, discovering = false, onSummary, detailHost, detailHidden = false, renderEventActions }: {
+type WorkListRow = { title: string; detail: string; time: ReactNode; expanded: boolean }
+type WorkListPresentation = {
+  event(row: WorkListRow): ReactNode
+  source(name: string): ReactNode
+}
+
+function WorkEventCard({ event, read, visible, memberName, onOpen, expanded, onExpand, refreshSource, discovering = false, onSummary, detailHost, detailHidden = false, renderEventActions, listPresentation }: {
   event: MoteWorkEvent; read: MoteWorkReader; visible: boolean; memberName?: ((source: Work) => string) | undefined; onOpen?: ((source: Work) => void) | undefined
   expanded: boolean; onExpand(): void; refreshSource: MoteDialoguePage | null; discovering?: boolean
   onSummary?: ((id: string, summary: ThreadSummary) => void) | undefined
@@ -78,6 +84,7 @@ function WorkEventCard({ event, read, visible, memberName, onOpen, expanded, onE
   detailHost?: HTMLElement | null | undefined
   detailHidden?: boolean
   renderEventActions?: ((event: MoteWorkEvent) => ReactNode) | undefined
+  listPresentation?: WorkListPresentation | undefined
 }) {
   const visibility = useVisibleWork<HTMLElement>(visible)
   const key = workKey(event)
@@ -109,7 +116,7 @@ function WorkEventCard({ event, read, visible, memberName, onOpen, expanded, onE
   useEffect(() => { onSummary?.(event.id, { key, search, read: selected.values.length === event.sources.length && !selected.issue, reported, question: hasQuestion, replies }) },
     [event.id, key, search, selected.values.length, selected.issue, event.sources.length, reported, hasQuestion, replies, onSummary])
   const thread = expanded ? <div className="mote-work-event__thread" data-mote-work-thread={event.id} hidden={detailHidden}>
-      {onOpen ? <div className="mote-work-event__actions">{event.sources.map(source => <button type="button" key={source.sequence} onClick={() => onOpen(source)}>继续原工作{event.sources.length > 1 ? ` · ${memberName?.(source) ?? '执行者未确认'}` : ''}</button>)}</div> : null}
+      {onOpen && !listPresentation ? <div className="mote-work-event__actions">{event.sources.map(source => <button type="button" key={source.sequence} onClick={() => onOpen(source)}>继续原工作{event.sources.length > 1 ? ` · ${memberName?.(source) ?? '执行者未确认'}` : ''}</button>)}</div> : null}
       {selected.issue ? <p role="status" className="mote-work-event__issue">{selected.issue}<button type="button" onClick={() => setRetry(value => value + 1)}>重读原来源</button></p> : null}
       {selected.values.map(({ source, value }) => {
         const replyName = (sender: string | null) => sender === source.origin.recipientSessionId ? memberName?.(source) ?? sender : sender
@@ -126,13 +133,23 @@ function WorkEventCard({ event, read, visible, memberName, onOpen, expanded, onE
       {!selected.values.length && !selected.issue ? <p className="mote-conversation__muted">读取原工作 thread…</p> : null}
       <p className="mote-work-event__provenance">{reported ? '执行者已回报；任务验收另见原工作记录 · ' : ''}来源 {event.sources.map(source => `${source.origin.hostId} / ${source.origin.messageId} / ${source.origin.threadId}`).join('，')}</p>
     </div> : null
+  const detail = [memberName?.(event.sources[0]!) ?? '执行者未确认', workerCount > 1 && `${workerCount} 位执行者`,
+    reported ? '已回报' : hasQuestion ? '含问题记录' : first ? '已派出' : '待核对', replies > 0 && `${replies} 条回复`].filter(Boolean).join(' · ')
+  const row = { title: summary || '工作 Thread', detail, time: recordedTime(event.at), expanded }
   return <article ref={visibility.ref} className="mote-work-event" data-mote-work-event={event.id} data-expanded={expanded}>
-    <button type="button" className="mote-work-event__summary" aria-expanded={expanded} onClick={onExpand}>
-      <ThreadIcon className="mote-work-event__mark" size={16} aria-hidden="true" /><span><strong>{summary || '工作 Thread'}</strong>
-        <small>{memberName?.(event.sources[0]!) ?? '执行者未确认'}{workerCount > 1 ? ` · ${workerCount} 位执行者` : ''}
-          <span> · {reported ? '已回报' : hasQuestion ? '含问题记录' : first ? '已派出' : '待核对'}{replies ? ` · ${replies} 条回复` : ''}</span></small></span>
-      {recordedTime(event.at)}<span className="mote-work-event__disclosure" aria-hidden="true">{expanded ? '−' : '+'}</span>
+    <button type="button" className={listPresentation ? 'mote-work-event__summary--focus focus-context focus-context--card focus-context--list' : 'mote-work-event__summary'} aria-expanded={expanded} onClick={onExpand}>
+      {listPresentation ? listPresentation.event(row) : <>
+        <ThreadIcon className="mote-work-event__mark" size={16} aria-hidden="true" /><span><strong>{row.title}</strong><small>{detail}</small></span>
+        {row.time}<span className="mote-work-event__disclosure" aria-hidden="true">{expanded ? '−' : '+'}</span>
+      </>}
     </button>
+    {expanded && listPresentation && onOpen ? <ol className="mote-work-event__sources" data-focus-creation-tree>{event.sources.map(source => {
+      const name = memberName?.(source) ?? '执行者未确认'
+      return <li key={source.sequence} data-focus-card-key={source.sequence} data-focus-creation-depth="1">
+        <button type="button" className="mote-conversation-browser__choice focus-context focus-context--card focus-context--list"
+          onClick={() => onOpen(source)} aria-label={`继续原工作 · ${name}`}>{listPresentation.source(name)}</button>
+      </li>
+    })}</ol> : null}
     {expanded ? renderEventActions?.(event) : null}
     {detailHost === undefined ? thread : detailHost && thread ? createPortal(thread, detailHost) : null}
   </article>
@@ -140,16 +157,18 @@ function WorkEventCard({ event, read, visible, memberName, onOpen, expanded, onE
 /** Original dispatch threads, independent of the Main Agent's native reader.
  * Master-detail: one toolbar row (status tabs, search, refresh), a dense list, and the selected thread as a flat document.
  * Narrow containers show the list, then the selected thread full width with a back control. Grouping by day is a list option, not a mode. */
-export type MoteThreadView = 'work' | 'private' | 'members'
-export function MoteWorkThreads({ page, issue, loading, visible, readWork, memberName, onRefresh, onOlder, onOpenWork, members, privateChats, requestedEvent, renderEventActions, view: controlledView, onViewChange, showViews = true }: {
+export type MoteThreadView = 'work' | 'private' | 'group' | 'members'
+export function MoteWorkThreads({ page, issue, loading, visible, readWork, memberName, onRefresh, onOlder, onOpenWork, members, privateChats, groupThreads, requestedEvent, renderEventActions, listPresentation, view: controlledView, onViewChange, showViews = true }: {
   page: MoteDialoguePage | null; issue: string | null; loading: boolean; visible: boolean; readWork: MoteWorkReader
   memberName?: ((source: Work) => string) | undefined; onRefresh(): void; onOlder?(): void; onOpenWork(source: Work): void
   /** The host's original member directory, shown as a peer tab instead of a second block under the list. */
   members?: { count: number | null; attention?: boolean | undefined; content(visible: boolean): ReactNode } | undefined
   privateChats?: ((visible: boolean) => ReactNode) | undefined
+  groupThreads?: ((visible: boolean) => ReactNode) | undefined
   /** One explicit host navigation to this Mote's original event; no member inference. */
   requestedEvent?: { eventId: string; token: string } | undefined
   renderEventActions?: ((event: MoteWorkEvent) => ReactNode) | undefined
+  listPresentation?: WorkListPresentation | undefined
   /** Desktop places these same views in its persistent header; other hosts retain local navigation. */
   view?: MoteThreadView | undefined; onViewChange?: ((view: MoteThreadView) => void) | undefined; showViews?: boolean
 }) {
@@ -202,24 +221,25 @@ export function MoteWorkThreads({ page, issue, loading, visible, readWork, membe
   const open = selected && expanded.has(selected) ? selected : null
   const shownOpen = open !== null && events.some(event => event.id === open && matches(event))
   useMoteThreadReadingAnchor(pane, viewport.visible && view === 'work' && shownOpen ? open : null)
-  const localTabs = showViews && Boolean(members || privateChats)
+  const localTabs = showViews && Boolean(members || privateChats || groupThreads)
   const panelId = (value: MoteThreadView) => `${tabsId}-${value}`
   const tabId = (value: MoteThreadView) => `${panelId(value)}-tab`
   const panelProps = (value: MoteThreadView, label: string) => localTabs
     ? { role: 'tabpanel', id: panelId(value), 'aria-labelledby': tabId(value) }
     : { role: 'tabpanel', 'aria-label': label }
   const tabs: TabOption<MoteThreadView>[] = [
-    { value: 'work', panelId: panelId('work'), button: { id: tabId('work') }, label: <>工作<span>{events.length}</span></> },
+    { value: 'work', panelId: panelId('work'), button: { id: tabId('work') }, label: <>委派工作<span>{events.length}</span></> },
   ]
   if (privateChats) tabs.push({ value: 'private', panelId: panelId('private'), button: { id: tabId('private') }, label: '私聊' })
+  if (groupThreads) tabs.push({ value: 'group', panelId: panelId('group'), button: { id: tabId('group') }, label: '群聊' })
   if (members) tabs.push({ value: 'members', panelId: panelId('members'), button: { id: tabId('members'), 'data-attention': members.attention || undefined },
-    label: <>成员{members.count === null ? null : <span>{members.count}</span>}</> })
+    label: <>空间成员{members.count === null ? null : <span>{members.count}</span>}</> })
   const toggle = (id: string) => {
     setExpanded(previous => { const next = new Set(previous); if (next.has(id)) { next.delete(id); if (selected === id) setSelected(null) } else { next.add(id); setSelected(id) } return next })
   }
   let previousDay = ''
   return <section ref={viewport.ref} className="mote-conversation mote-threads" data-mote-threads={identity || undefined} data-view={view} data-detail={shownOpen ? 'open' : undefined}>
-    <header className="mote-threads__toolbar">
+    <header className="mote-threads__toolbar" hidden={!localTabs && view !== 'work'}>
       {localTabs ? <Tabs className="mote-threads__views" aria-label="Threads 内容" options={tabs} value={view} onValueChange={setView} /> : null}
       <div className="mote-threads__filters" role="group" aria-label="按回报记录筛选" hidden={view !== 'work'}>{([
         ['all', '全部'], ['question', '含问题'], ['reported', '已回报'], ['unconfirmed', '待核对']
@@ -232,25 +252,26 @@ export function MoteWorkThreads({ page, issue, loading, visible, readWork, membe
       <nav className="mote-conversation__navigation" aria-label="Threads 浏览方式">
         {view === 'work' ? <><button type="button" aria-pressed={!history} onClick={() => setHistory(false)}>工作列表</button>
         <button type="button" aria-pressed={history} onClick={() => setHistory(true)}>事件历史</button></> : null}
-        {view !== 'private' ? <button type="button" className="mote-conversation__refresh" onClick={onRefresh} disabled={loading} aria-label={loading ? '正在读取' : '刷新'} title="刷新">{loading ? '正在读取…' : '刷新'}</button> : null}
+        {view === 'work' ? <button type="button" className="mote-conversation__refresh" onClick={onRefresh} disabled={loading} aria-label={loading ? '正在读取' : '刷新'} title="刷新">{loading ? '正在读取…' : '刷新'}</button> : null}
       </nav>
     </header>
     {issue && view === 'work' ? <p role="status" className="mote-conversation__issue">{issue} 原工作与输入仍保留。</p> : null}
     {privateChats ? <div className="mote-threads__private" {...panelProps('private', '私聊')} hidden={view !== 'private'}>{privateChats(visible && view === 'private')}</div> : null}
-    {members ? <div className="mote-threads__members" {...panelProps('members', '成员')} hidden={view !== 'members'}>{members.content(visible && view === 'members')}</div> : null}
-    <div className="mote-threads__work" {...(localTabs || members ? panelProps('work', '工作') : {})} hidden={view !== 'work'}>
+    {groupThreads ? <div className="mote-threads__group" {...panelProps('group', '群聊')} hidden={view !== 'group'}>{groupThreads(visible && view === 'group')}</div> : null}
+    {members ? <div className="mote-threads__members" {...panelProps('members', '空间成员')} hidden={view !== 'members'}>{members.content(visible && view === 'members')}</div> : null}
+    <div className="mote-threads__work" {...(localTabs || members ? panelProps('work', '委派工作') : {})} hidden={view !== 'work'}>
     {discovering ? <p className="mote-threads__scope" role="status">在已载入的 {events.length} 项工作中查找{pending ? ` · ${pending} 项资料待核对` : ''}{page?.next ? ' · 可继续读取更早工作' : ''}</p> : null}
     {open && shownOpen ? <button type="button" className="mote-threads__back" onClick={() => toggle(open)}>
       <DisclosureIcon size={12} aria-hidden="true" />返回工作列表</button> : null}
     <div className="mote-threads__body">
-    <ol className={`mote-threads__list${history ? ' mote-threads__list--history' : ''}`}>{[...events].reverse().map(event => {
+    <ol className={`mote-threads__list${history ? ' mote-threads__list--history' : ''}`} data-task-layout={listPresentation ? 'list' : undefined}>{[...events].reverse().map(event => {
       const date = event.at === null ? null : new Date(event.at), valid = date && Number.isFinite(date.getTime())
       const day = valid ? date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '日期未记录'
       const shown = matches(event), heading = history && shown && previousDay !== day
       if (shown) previousDay = day
-      return <li key={event.id} hidden={!shown} data-selected={open === event.id || undefined}>{heading ? <h3 className="mote-threads__day">{day}</h3> : null}
+      return <li key={event.id} hidden={!shown} data-selected={open === event.id || undefined} data-focus-card-key={listPresentation ? event.id : undefined}>{heading ? <h3 className="mote-threads__day">{day}</h3> : null}
         <WorkEventCard key={event.id} event={event} read={readWork} visible={visible && view === 'work'} discovering={discovering && viewport.visible} memberName={memberName} onOpen={onOpenWork} refreshSource={page} onSummary={onSummary} renderEventActions={renderEventActions}
-          expanded={expanded.has(event.id)} onExpand={() => toggle(event.id)} detailHost={open === event.id ? pane : undefined} detailHidden={!shown} />
+          listPresentation={listPresentation} expanded={expanded.has(event.id)} onExpand={() => toggle(event.id)} detailHost={open === event.id ? pane : undefined} detailHidden={!shown} />
       </li>
     })}</ol>
     <div ref={setPane} className="mote-threads__pane" aria-live="polite">
@@ -258,7 +279,7 @@ export function MoteWorkThreads({ page, issue, loading, visible, readWork, membe
     </div>
     </div>
     {events.length > 0 && !matched ? <p className="mote-conversation__muted">没有匹配的已载入工作。{pending ? '部分原资料尚未确认，可重新读取。' : page?.next ? '可继续读取更早的工作。' : '试试其他标题或执行者。'}</p> : null}
-    {!events.length ? <p className="mote-conversation__muted">{loading ? '读取工作 threads…' : members ? '还没有已关联的工作。成员的原对话在「成员」中。' : '还没有已关联的工作事件。'}</p> : null}
+    {!events.length ? <p className="mote-conversation__muted">{loading ? '读取工作 threads…' : members ? '还没有已关联的工作。成员的原对话在「空间成员」中。' : '还没有已关联的工作事件。'}</p> : null}
     {page?.next ? <button type="button" className="mote-conversation__link" onClick={onOlder}>更早的工作事件</button> : null}
     </div>
   </section>

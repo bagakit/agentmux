@@ -19,10 +19,12 @@ const status = (message: MoteDirectMessage) => message.replyToMessageId && !mess
 const issueText = (error: unknown) => error instanceof Error ? error.message : String(error)
 const assignmentId = (message: MoteDirectMessage) => message.deliveries.length ? message.id : message.replyToMessageId
 
-/** Scoped to one Mote's Main view; opening a transcript only reads its original thread. */
-export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar }: {
-  mote: MotePreferencesTarget; active: boolean; read: ReadMoteDirect; readGroup?: ReadMoteGroupWork;
+/** The same original direct transcripts back the Main shortcut and Threads directory. */
+export function MoteDirectThreads({ mote, active, inline = false, read, readGroup, renderAvatar, renderRow, onCount }: {
+  mote: MotePreferencesTarget; active: boolean; inline?: boolean; read: ReadMoteDirect; readGroup?: ReadMoteGroupWork;
   renderAvatar?(moteId: string, name: string): ReactNode
+  renderRow?: ((row: { name: string; face: ReactNode; preview?: string | undefined; status: string | null }) => ReactNode) | undefined
+  onCount?: ((count: { value: number | null; more: boolean; unavailable: boolean }) => void) | undefined
 }) {
   const [list, setList] = useState<List | null>(null)
   const [issue, setIssue] = useState('')
@@ -44,6 +46,7 @@ export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar 
   const pageGeneration = useRef(0)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const returnToReport = useRef<string | null>(null)
+  const directoryThread = useRef<string | null>(null)
   const reportHeading = useRef<HTMLHeadingElement | null>(null)
   const dialog = useRef<HTMLDivElement | null>(null)
   const closing = useRef<Animation | null>(null)
@@ -58,7 +61,7 @@ export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar 
     let live = true, timer: ReturnType<typeof setTimeout>
     async function refresh() {
       await Promise.all([
-        read('space.mote.direct.list', { mote, limit: 12, includeLastAssignment: true }).then(
+        read('space.mote.direct.list', { mote, limit: 12, ...(!inline ? { includeLastAssignment: true } : {}) }).then(
           result => { if (live) { setList(result); setIssue('') } }, error => { if (live) setIssue(issueText(error)) }),
         readGroup?.('space.mote.group.list', { moteId: mote.spaceId, limit: 8, includeLastAssignment: true }).then(
           result => { if (live) { setGroups(result); setGroupIssue('') } }, error => { if (live) setGroupIssue(issueText(error)) })
@@ -67,10 +70,10 @@ export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar 
     }
     void refresh()
     return () => { live = false; clearTimeout(timer) }
-  }, [active, mote, read, readGroup])
+  }, [active, mote, read, readGroup, inline])
 
   useEffect(() => {
-    if (!active || !open || !selected || assignment) return
+    if (!active || !(open || inline) || !selected || assignment) return
     const threadId = selected
     let live = true, timer: ReturnType<typeof setTimeout>
     async function refresh() {
@@ -82,16 +85,26 @@ export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar 
     }
     void refresh()
     return () => { live = false; clearTimeout(timer) }
-  }, [active, mote, open, read, assignment, selected])
+  }, [active, mote, open, inline, read, assignment, selected])
 
   useEffect(() => {
-    if (active && open && assignment) reportHeading.current?.focus()
+    if (active && (open || inline) && assignment) reportHeading.current?.focus()
     const id = returnToReport.current
     if (!assignment && id) {
       returnToReport.current = null
       dialog.current?.querySelector<HTMLButtonElement>(`[data-direct-message-id="${CSS.escape(id)}"] [data-open-assignment]`)?.focus()
     }
-  }, [active, open, assignment])
+  }, [active, open, inline, assignment])
+
+  useEffect(() => {
+    if (!active || !inline || directoryThread.current === selected) return
+    if (selected) reportHeading.current?.focus()
+    else {
+      const id = directoryThread.current
+      if (id) dialog.current?.querySelector<HTMLButtonElement>(`[data-direct-thread-id="${CSS.escape(id)}"]`)?.focus()
+    }
+    directoryThread.current = selected
+  }, [active, inline, selected])
 
   const pick = (id: string | null) => {
     pageGeneration.current++
@@ -123,6 +136,9 @@ export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar 
   const currentPeer = thread?.participants.find(participant => participant.moteId !== mote.spaceId)
   const moreThreads = listCursor === undefined ? list?.nextBeforeSequence : listCursor
   const moreMessages = cursor === undefined ? detail?.nextBeforeSequence : cursor
+  useEffect(() => {
+    if (active) onCount?.({ value: list ? threads.length : null, more: Boolean(moreThreads), unavailable: Boolean(issue) })
+  }, [active, list !== null, threads.length, moreThreads, issue, onCount])
   const recent = [
     ...(list?.threads ?? []).flatMap(thread => {
       const original = thread.lastAssignment
@@ -151,8 +167,45 @@ export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar 
     } catch (error) { if (generation === pageGeneration.current) (selected ? setDetailIssue : setIssue)(issueText(error)) }
     finally { if (generation === pageGeneration.current) setPageLoading(false) }
   }
-  if (!threads.length && !recent.length && !issue && !groupIssue && !open) return null
   const face = (id: string, name: string) => renderAvatar?.(id, name) ?? Array.from(name)[0]
+  const backToList = assignment
+    ? <Button onClick={() => { returnToReport.current = detail ? selectedAssignment?.anchor?.id ?? null : null; setSelectedAssignment(null) }}>返回私聊</Button>
+    : selected ? <Button onClick={() => pick(null)}>全部私聊</Button> : null
+  const title = assignment ? '作业与回报' : currentPeer?.name ?? 'Mote 私聊'
+  const body = assignment ? <MoteAssignmentDetails key={assignment.messageId} target={assignment} initialReply={selectedAssignment?.anchor} />
+    : selected ? <div className="mote-direct-panel__body" aria-label="私聊消息">
+      {detailIssue && <Notice density="compact" heading="私聊暂未更新">{detailIssue}</Notice>}
+      {!detail && !detailIssue && <p role="status">正在读取私聊…</p>}
+      {moreMessages && <Button disabled={pageLoading} onClick={() => void loadOlder()}>更早的消息</Button>}
+      {mergeMessages(older, detail?.messages ?? []).map(message => {
+        const messageId = assignmentId(message)
+        return <MoteAssignmentMessage key={message.id} message={message} own={message.author.moteId === mote.spaceId} opensFromReply={!message.deliveries.length}
+          readImage={(original, imageOperationId) => read('space.mote.direct.image.read', { mote, threadId: original.threadId, messageId: original.id, imageOperationId })}
+          onOpenAssignment={messageId ? () => setSelectedAssignment({ messageId, anchor: message }) : undefined} />
+      })}
+    </div> : <div className="mote-direct-panel__body" data-task-layout={renderRow ? 'list' : undefined}>
+      {issue && <Notice density="compact" heading="私聊列表暂未更新">{issue}</Notice>}
+      {inline && !threads.length && !issue ? <p className="mote-conversation__muted">{list ? '还没有 Mote 私聊。' : '正在读取 Mote 私聊…'}</p> : null}
+      {threads.map(entry => {
+        const peer = entry.participants.find(person => person.moteId !== mote.spaceId)
+        if (!peer) return null
+        const avatar = <span aria-hidden="true" className="mote-direct-row__avatar">{face(peer.moteId, peer.name)}</span>
+        const preview = entry.lastMessage?.body, delivery = entry.lastMessage ? status(entry.lastMessage) : null
+        return <button type="button" key={entry.id} data-direct-thread-id={entry.id} data-focus-card-key={renderRow ? entry.id : undefined}
+          className={renderRow ? 'mote-conversation-browser__choice focus-context focus-context--card focus-context--list' : 'mote-direct-row'} onClick={() => pick(entry.id)}>
+          {renderRow ? renderRow({ name: peer.name, face: avatar, preview, status: delivery }) : <>
+            {avatar}<span className="mote-direct-row__text"><strong>{peer.name}</strong>{preview && <span>{preview}</span>}</span>
+            {delivery && <small>{delivery}</small>}
+          </>}
+        </button>
+      })}
+      {moreThreads && <Button disabled={pageLoading} onClick={() => void loadOlder()}>更多私聊</Button>}
+    </div>
+  if (inline) return <section ref={dialog} className="mote-direct-directory" aria-label="Mote 私聊">
+    {selected ? <header>{backToList}<h3 ref={reportHeading} tabIndex={-1}>{title}</h3></header> : null}
+    {body}
+  </section>
+  if (!threads.length && !recent.length && !issue && !groupIssue && !open) return null
   return <><Dialog.Root open={active && open} onOpenChange={changeOpen}>
     {(threads.length > 0 || issue || open) && <div className="mote-direct-entry">
       <Dialog.Trigger asChild><button type="button" className="mote-direct-row mote-direct-entry__summary" onClick={event => {
@@ -177,34 +230,10 @@ export function MoteDirectThreads({ mote, active, read, readGroup, renderAvatar 
       <Dialog.Content ref={dialog} className="mote-direct-panel" data-view={assignment ? 'assignment' : selected ? 'detail' : 'list'} aria-describedby={undefined}
         onCloseAutoFocus={event => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}>
         <header>
-          <div>{assignment ? <Button onClick={() => { returnToReport.current = detail ? selectedAssignment?.anchor?.id ?? null : null; setSelectedAssignment(null) }}>返回私聊</Button> : selected && <Button onClick={() => pick(null)}>全部私聊</Button>}
-            <Dialog.Title ref={reportHeading} tabIndex={-1}>{assignment ? '作业与回报' : currentPeer?.name ?? 'Mote 私聊'}</Dialog.Title></div>
+          <div>{backToList}<Dialog.Title ref={reportHeading} tabIndex={-1}>{title}</Dialog.Title></div>
           <Dialog.Close asChild><Button aria-label="关闭私聊">关闭</Button></Dialog.Close>
         </header>
-        {assignment ? <MoteAssignmentDetails key={assignment.messageId} target={assignment} initialReply={selectedAssignment?.anchor} />
-        : selected ? <div className="mote-direct-panel__body" aria-label="私聊消息">
-          {detailIssue && <Notice density="compact" heading="私聊暂未更新">{detailIssue}</Notice>}
-          {!detail && !detailIssue && <p role="status">正在读取私聊…</p>}
-          {moreMessages && <Button disabled={pageLoading} onClick={() => void loadOlder()}>更早的消息</Button>}
-          {mergeMessages(older, detail?.messages ?? []).map(message => {
-            const messageId = assignmentId(message)
-            return <MoteAssignmentMessage key={message.id} message={message} own={message.author.moteId === mote.spaceId} opensFromReply={!message.deliveries.length}
-              readImage={(original, imageOperationId) => read('space.mote.direct.image.read', { mote, threadId: original.threadId, messageId: original.id, imageOperationId })}
-              onOpenAssignment={messageId ? () => setSelectedAssignment({ messageId, anchor: message }) : undefined} />
-          })}
-        </div> : <div className="mote-direct-panel__body">
-          {issue && <Notice density="compact" heading="私聊列表暂未更新">{issue}</Notice>}
-          {threads.map(entry => {
-            const peer = entry.participants.find(person => person.moteId !== mote.spaceId)
-            if (!peer) return null
-            return <button type="button" key={entry.id} className="mote-direct-row" onClick={() => pick(entry.id)}>
-              <span aria-hidden="true" className="mote-direct-row__avatar">{face(peer.moteId, peer.name)}</span>
-              <span className="mote-direct-row__text"><strong>{peer.name}</strong>{entry.lastMessage && <span>{entry.lastMessage.body}</span>}</span>
-              {entry.lastMessage && status(entry.lastMessage) && <small>{status(entry.lastMessage)}</small>}
-            </button>
-          })}
-          {moreThreads && <Button disabled={pageLoading} onClick={() => void loadOlder()}>更多私聊</Button>}
-        </div>}
+        {body}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>

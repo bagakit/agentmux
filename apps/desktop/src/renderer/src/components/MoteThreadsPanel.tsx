@@ -14,7 +14,9 @@ import { useAppStore } from '../store'
 import { api } from '../lib/api'
 import { DesktopMoteThreadGroups } from './DesktopMoteGroup'
 import { MoteCooperation } from './MoteCooperation'
-import { MotePrivateConversations } from './MotePrivateConversations'
+import { MotePrivateThreads } from './MotePrivateConversations'
+import { FocusListLine } from './FocusListLine'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { copyMoteAddress } from '../lib/mote-address-copy'
 import { sessionPresentationById } from '../lib/session-presentation'
 
@@ -31,6 +33,7 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
   const workCount = dialogue?.page?.sourceStatus === 'read' ? moteWorkEvents(dialogue.page.links).length : null
   useEffect(() => { if (observe) onCount?.('work', { value: workCount, more: Boolean(dialogue?.page?.next), unavailable: Boolean(dialogue?.issue) }) }, [observe, workCount, dialogue?.page?.next, dialogue?.issue, onCount])
   const privateCount = useCallback((count: MoteThreadCount) => onCount?.('private', count), [onCount])
+  const groupCount = useCallback((count: MoteThreadCount) => onCount?.('group', count), [onCount])
   const direct = useMoteDialogue(api.moteDialogue.read, dialogue?.target ?? undefined, active && requestedEvent !== undefined,
     requestedEvent?.token, requestedEvent ? { kind: 'work', eventId: requestedEvent.eventId } : undefined)
   const work = requestedEvent ? direct : dialogue
@@ -76,14 +79,22 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
   }
   if (!dialogue) return null
   return <div className="mote-threads-panel" hidden={!active}>
-    <DesktopMoteThreadGroups moteId={dialogue.target?.spaceId} active={active} />
     <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active} readWork={readWork} requestedEvent={requestedEvent} view={view} onViewChange={onViewChange} showViews={view === undefined}
+      listPresentation={{
+        event: ({ title, detail, time, expanded }) => <FocusListLine identity={<SemanticIcon name="object.link" size={16} />}
+          mark={<SemanticIcon name={expanded ? 'navigation.down' : 'navigation.forward'} size={13} />} title={title}
+          supporting={<span className="focus-task-list__summary">{detail}</span>} trailing={time} />,
+        source: name => <FocusListLine identity={<SemanticIcon name="object.agent" size={16} />} title={name}
+          trailing={<SemanticIcon name="navigation.forward" size={13} />} />
+      }}
       renderEventActions={event => dialogue.target ? <button type="button" className="mote-conversation__link" aria-label="复制 thread 链接" onClick={() => {
         void copyMoteAddress({ spaceId: dialogue.target!.spaceId, eventId: event.id }, useAppStore.getState().reportError)
       }}>复制 thread 链接</button> : null}
       memberName={source => members.find(member => member.hostId === source.origin.hostId && member.agentSessionId === source.origin.recipientSessionId)?.regions.find(region => region.title)?.title ?? source.origin.recipientSessionId}
       onRefresh={() => work?.refresh()} onOlder={() => void work?.older()}
-      privateChats={visible => <MotePrivateConversations scope={scope} active={visible} observe={observe} onCount={privateCount} />}
+      privateChats={visible => <MotePrivateThreads key={JSON.stringify(dialogue.target)} scope={scope} mote={dialogue.target}
+        active={visible} observe={observe} onCount={privateCount} />}
+      groupThreads={visible => <DesktopMoteThreadGroups moteId={dialogue.target?.spaceId} active={visible} observe={observe} onCount={groupCount} />}
       members={{ count: null, content: visible => <MoteCooperation scope={scope} active={visible} presentation="threads" onSelect={onSelect} /> }} onOpenWork={source => openOriginal(source)} />
     {issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}
     {locations ? <div className="mote-threads-panel__locations" role="group" aria-label="选择原工作位置">

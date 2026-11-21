@@ -8,6 +8,7 @@ export type MoteConversationChoice = {
   id: string
   title: string
   row: ReactNode
+  branch?: ReactNode
   actions?: ReactNode
   conversation(active: boolean): ReactNode
 }
@@ -43,13 +44,19 @@ export function MoteConversationBrowser({ choices, active, heading, footer, empt
   const open = (id: string) => { setSelected({ id, explicit: true }); setVisited(previous => new Set(previous).add(id)); setDetailOpen(true); if (!wide) requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.mote-conversation-browser__pane:not([hidden]) [aria-label="返回对话列表"]')?.focus({ preventScroll: true })) }
   const showDetail = wide || detailOpen
   return <div ref={root} className="mote-conversation-browser" data-layout={wide ? 'split' : 'stack'} data-detail-open={detailOpen || undefined}>
-    <aside className="mote-conversation-browser__list" hidden={!wide && detailOpen} aria-label="对话列表">
+    <aside className="mote-conversation-browser__list" data-task-layout="list" hidden={!wide && detailOpen} aria-label="对话列表">
       {heading}
-      <ol>{choices.map(choice => <li key={choice.id}>
-        <button type="button" className="mote-conversation-browser__choice" data-mote-conversation-choice={choice.id}
+      <ol className="focus-context-group__cards">{choices.map(choice => {
+        const row = <button type="button" className="mote-conversation-browser__choice focus-context focus-context--card focus-context--list" data-mote-conversation-choice={choice.id}
           aria-label={`阅读 ${choice.title}`} aria-current={choice.id === current ? 'page' : undefined} aria-controls={detailId} onClick={() => open(choice.id)}>{choice.row}</button>
-      </li>)}</ol>
-      {!choices.length ? empty : null}
+        return <li key={choice.id} data-focus-card-key={choice.id}>
+          {choice.branch ? <details className="mote-conversation-browser__branch" open={choice.id === current}>
+            <summary className="focus-context focus-context--card focus-context--list">{choice.branch}</summary>
+            <ol data-focus-creation-tree><li data-focus-card-key={choice.id} data-focus-creation-depth="1">{row}</li></ol>
+          </details> : row}
+        </li>
+      })}</ol>
+      {!showDetail && !panes.length ? empty : null}
       {footer}
     </aside>
     <div id={detailId} className="mote-conversation-browser__detail" hidden={!showDetail}>
@@ -61,7 +68,7 @@ export function MoteConversationBrowser({ choices, active, heading, footer, empt
         </header>
         <div className="mote-conversation-browser__reading">{!selectedChoice && choice.id === current ? <p role="status" className="mote-conversation__issue">原列表来源暂未确认，所选原对话保留。</p> : null}{choice.conversation(active && showDetail && choice.id === current)}</div>
       </section>)}
-      {!choices.length ? empty : null}
+      {showDetail && !panes.length ? empty : null}
     </div>
   </div>
 }
