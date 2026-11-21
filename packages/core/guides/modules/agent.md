@@ -179,11 +179,11 @@ active loop. Both evaluate eligibility rather than force a prompt. Read the retu
 loop outcome and decision; a completed check does not by itself confirm a new Agent turn.
 
 `agent automation pause` gives observed human input priority for the exact Session, Run
-and Host owner. It can pause ordinary progress. Saved arrangements remain enabled and yield
-the due input that has yet to reach Core. Standing Mote maintenance may defer its due time.
-The command grants no input authority. Read `agent automation inspect` with the same owner,
-Session, Run and operation after an unconfirmed response. Use the `schedule` module to
-pause, resume or cancel a saved arrangement.
+and Host owner. A competing automatic input that has yet to reach Core may yield; the
+arrangement stays enabled. A competing standing Mote heartbeat may defer that occurrence.
+The command grants no input authority. After an unconfirmed response, read
+`agent automation inspect` with the same owner, Session, Run and operation. Use the
+arrangement's own controls to pause, resume or stop automation.
 
 agent conversation checkpoint cuts current native and captured positions by default.
 Use --native-position beginning only when the consuming owner explicitly needs the original
