@@ -523,8 +523,9 @@ export type AgentMuxDemandDecision = {
 }
 export type AgentMuxControlDemandListRequest = RequestBase & { operation: 'demand.list'; activity?: 'latest' }
 export type AgentMuxControlDemandShowRequest = RequestBase & { operation: 'demand.show'; activity?: 'latest' } & (
-  | { demandId: string; dispatchOperationId?: string; access?: GoalInspectionAccess; creationOperationId?: never }
-  | { creationOperationId: string; demandId?: never; dispatchOperationId?: never; access?: never }
+  | { demandId: string; dispatchOperationId?: string; access?: GoalInspectionAccess; creationOperationId?: never; link?: never }
+  | { creationOperationId: string; demandId?: never; dispatchOperationId?: never; access?: never; link?: never }
+  | { link: string; demandId?: never; dispatchOperationId?: never; access?: never; creationOperationId?: never; activity?: never }
 )
 export type AgentMuxControlDemandCreateRequest = RequestBase & {
   operation: 'demand.create'

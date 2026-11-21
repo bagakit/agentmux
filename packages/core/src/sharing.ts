@@ -86,6 +86,17 @@ export function hasOriginalGoalBinding(goalId: string, address: AmuxGoalAddress)
     goalId === deriveBoundGoalId(address.runtimeId, address.namespace, address.creationOperationId)
 }
 
+export function goalLinkMatchesAddress(target: AmuxGoalLinkTarget, goalId: string, address: AmuxGoalAddress): boolean {
+  return target.goalId === goalId && (target.runtimeId === undefined ? hasOriginalGoalBinding(goalId, address)
+    : target.runtimeId === address.runtimeId && target.namespace === address.namespace)
+}
+
+export function parseGoalLink(value: string): AmuxGoalLinkTarget & { kind: 'goal' } {
+  const target = parseAmuxObjectLink(value)
+  if (target.kind !== 'goal') throw new TypeError('A Goal, plan or Ticket link is required.')
+  return target
+}
+
 export function formatGoalTicketLink(goalId: string, address: AmuxGoalAddress, nodeId: string): string {
   return formatAmuxObjectLink(hasOriginalGoalBinding(goalId, address) ? { kind: 'goal', goalId, nodeId }
     : { kind: 'goal', goalId, nodeId, runtimeId: address.runtimeId, namespace: address.namespace })

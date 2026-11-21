@@ -10,7 +10,7 @@ import { parseStorageRecoveryParams } from './storage-recovery-rpc.js'
 import { CAPTURE_SEQUENCE_CLI_COMMANDS } from './capture-sequence-cli.js'
 import { parseAgentTakeoverSource, parseAgentTakeoverQuery } from './agent-takeover.js'
 import { parseFocusParams } from './focus-control.js'
-import { hasRecallLinkLibrary, parseAmuxObjectLink, RECALL_LINK_LIBRARY_REQUIRED } from './sharing.js'
+import { hasRecallLinkLibrary, parseAmuxObjectLink, parseGoalLink, RECALL_LINK_LIBRARY_REQUIRED } from './sharing.js'
 import { SPACE_LINK_CLI_COMMANDS } from './space-link-cli.js'
 import { parseAgentPromotionParams } from './agent-promotion.js'
 import { parseTopicKnowledgeResource } from './public-rpc-topics.js'
@@ -1253,7 +1253,20 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
   command('goal.patrol.all', '--operation-id ID [--executor ID]', 'Open one new primary PMO Mote discussion to inspect every durable Goal and discuss confirmed next actions.', { ...OP, '--executor': 'data' },
     f => ({ operationId: id(f, '--operation-id', true), ...fields(f, { '--executor': 'executorId' }) }),
     'Retain this original operation. Inspect its original agent.open with space inspect --operation-id ID after an unknown reply. This starts inspection and discussion only; creation/input receipts do not prove inspection finished. Goal changes require explicit confirmation of the proposed exact actions.'),
-  command('goal.inspect', '--goal ID [--dispatch-operation ID --access JSON | --latest-activity] | --creation-operation OP', 'Read an original Goal by ID or by its exact creation operation. With a Goal ID, also read one original Start without sending input.', { '--goal': 'data', '--creation-operation': 'data', '--dispatch-operation': 'data', '--access': 'data', '--latest-activity': 'boolean' }, f => ({ ...(f.booleans.has('--latest-activity') ? { activity: 'latest' } : {}), ...fields(f, { '--goal': 'goalId', '--creation-operation': 'creationOperationId', '--dispatch-operation': 'dispatchOperationId' }), ...(f.values.has('--access') ? { access: jsonValue(value(f, '--access', true)!, '--access') } : {}) })),
+  command('goal.inspect', '--goal ID [--dispatch-operation ID [--access JSON] | --latest-activity] | --link URL | --creation-operation OP',
+    'Read the original Goal, plan or Ticket without changing the Desktop view.',
+    { '--goal': 'data', '--link': 'data', '--creation-operation': 'data', '--dispatch-operation': 'data', '--access': 'data', '--latest-activity': 'boolean' }, f => {
+      const selector = one(f, ['--goal', '--link', '--creation-operation'], 'Goal inspection')
+      if (selector !== '--goal' && (f.booleans.has('--latest-activity') || f.values.has('--dispatch-operation') || f.values.has('--access')))
+        invalid('Activity and Start receipt options require --goal.')
+      if (selector === '--link') {
+        const link = value(f, '--link', true)!
+        try { parseGoalLink(link) } catch { invalid('Supply the exact original Goal, plan or Ticket link.') }
+        return { link }
+      }
+      return { ...(f.booleans.has('--latest-activity') ? { activity: 'latest' } : {}), ...fields(f, { '--goal': 'goalId', '--creation-operation': 'creationOperationId', '--dispatch-operation': 'dispatchOperationId' }),
+        ...(f.values.has('--access') ? { access: jsonValue(value(f, '--access', true)!, '--access') } : {}) }
+    }, 'Use --link with the complete copied address, including any namespace and Ticket fragment. The selected endpoint verifies its original owner and exact Ticket. The original Goal includes its plan and node state. Use --dispatch-operation with --goal to reconcile an original Start without sending input. To show the target in Desktop use goal focus explicitly.'),
   command('goal.create', '--title TEXT [--description TEXT] [--project ID] [--priority VALUE] [--status VALUE] [--session ID|--related JSON] [--content-refs JSON] [--assignees JSON] [--supervisor SESSION|--supervisor-ref JSON|--clear-supervisor] [--relation-access JSON]', 'Create a Goal with an ID issued by its original owner. Retain --operation-id for readback.', { '--title': 'data', '--description': 'data', '--project': 'data', '--priority': 'value', '--status': 'value', '--session': 'data', '--risk': 'value', '--confirm': 'value', '--wiki-version': 'data', '--content-refs': 'data', '--related': 'data', ...RELATION_FLAGS, ...OP }, f => ({ ...operation(f), ...relationFields(f), title: value(f, '--title', true), ...fields(f, { '--description': 'description', '--project': 'projectId', '--priority': 'priority', '--status': 'status', '--risk': 'risk', '--confirm': 'confirmation', '--wiki-version': 'wikiVersion' }), ...(f.values.has('--session') ? { sessionIds: [id(f, '--session')] } : {}), ...(f.values.has('--content-refs') ? { contentRefs: jsonValue(value(f, '--content-refs', true)!, '--content-refs') } : {}) }), SAVE_NOTICE),
   goal('update', '--goal ID [--title TEXT|--description TEXT|--project ID|--priority VALUE|--status VALUE|--session ID|--related JSON|--alignment JSON|--grounding JSON|--content-refs JSON|--assignees JSON] [--supervisor SESSION|--supervisor-ref JSON|--clear-supervisor] [--relation-access JSON] [--expected-updated-at MS]', 'Update original Goal content and exact collaboration relations; proposal validation belongs to its owner.', { '--title': 'data', '--goal': 'data', '--description': 'data', '--project': 'data', '--priority': 'value', '--status': 'value', '--session': 'data', '--alignment': 'data', '--grounding': 'data', '--content-refs': 'data', '--expected-updated-at': 'value', '--related': 'data', ...RELATION_FLAGS }, f => {
     const { relationAccess, ...relations } = relationFields(f)
@@ -1307,7 +1320,7 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
       return { expectedBasis: id(f, '--basis', true), reason: value(f, '--reason', true), ...fields(f, { '--activity': 'activityId' }) }
     }, true),
   goal('handoff', '--goal ID [--assignees JSON] [--session ID] [--supervisor SESSION|--supervisor-ref JSON|--clear-supervisor] [--relation-access JSON] [--expected-updated-at MS]', 'Save accurate handoff relations without starting or rebinding an existing Loop.', { '--session': 'data', '--expected-updated-at': 'value', ...RELATION_FLAGS }, f => ({ ...fields(f, { '--session': 'sessionId' }), ...relationFields(f), ...numbers(f, { '--expected-updated-at': 'expectedUpdatedAt' }) }), true),
-  command('goal.focus', '--goal ID [--runtime ID --namespace ID] [--section plan] | --link URL', 'Read the original Goal, plan or Ticket while preserving eligible conversation input.', {
+  command('goal.focus', '--goal ID [--runtime ID --namespace ID] [--section plan] | --link URL', 'Switch the Desktop main view to the selected Goal, plan or Ticket.', {
     '--goal': 'data', '--runtime': 'data', '--namespace': 'data', '--section': 'value', '--link': 'data', ...OP,
   }, f => {
     const link = value(f, '--link')
@@ -1315,11 +1328,10 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
       ...fields(f, { '--runtime': 'runtimeId', '--namespace': 'namespace', '--section': 'section' }) }
     if (['--goal', '--runtime', '--namespace', '--section'].some(flag => f.values.has(flag))) invalid('Use the exact Goal link or explicit Goal coordinates.')
     let target
-    try { target = parseAmuxObjectLink(link) } catch { invalid('The original Goal link is invalid.') }
-    if (!target || target.kind !== 'goal') return invalid('This link must name an original Goal or Ticket.')
+    try { target = parseGoalLink(link) } catch { return invalid('Supply the exact original Goal, plan or Ticket link.') }
     const { kind: _kind, ...coordinates } = target
     return { ...coordinates, input: 'preserve', ...operation(f) }
-  }, 'Copy the original Ticket address from goal plan. Navigation opens its exact node without sending input.'),
+  }, 'Navigation preserves eligible conversation input. Use goal inspect --link URL to read without changing the current view.'),
   goal('link-session', '--goal ID --session ID', 'Link an actual Session to the original Goal.', { '--session': 'data' }, f => ({ sessionId: id(f, '--session') }), true),
   goal('link-project', '--goal ID --project ID', 'Link a real Project to the original Goal.', { '--project': 'data' }, f => ({ projectId: id(f, '--project') }), true),
   goal('decisions', '--goal ID', 'Read original Goal decision records.', {}, () => ({})),

@@ -1,6 +1,6 @@
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 import { parseFocusParams, parseFocusResult, parseFocusSource } from './focus-control.js'
-import { parseGoalAddress } from './sharing.js'
+import { parseGoalAddress, parseGoalLink } from './sharing.js'
 import { parseGoalAgentReference, parseGoalAgentReferences, parseGoalQualifiedAccess, parseGoalInspectionAccess, parseGoalRelationAccesses } from './goal-agent-reference.js'
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import { parseGoalConfirmationRecipient } from '@agentmux/demand/goal-patrol'
@@ -603,9 +603,16 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, demandIds }
   }
   if (source.operation === 'demand.show') {
+    const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation } as const
+    if (source.link !== undefined) {
+      if (source.demandId !== undefined || source.creationOperationId !== undefined || source.dispatchOperationId !== undefined || source.access !== undefined || source.activity !== undefined)
+        throw new AgentMuxError('Use the exact Goal link on its own.', 'INVALID_CONTROL_REQUEST')
+      const link = id(source.link, 'Goal link is invalid.', 'INVALID_CONTROL_REQUEST')
+      try { parseGoalLink(link) } catch { throw new AgentMuxError('Supply the exact original Goal, plan or Ticket link.', 'INVALID_CONTROL_REQUEST') }
+      return { ...base, link }
+    }
     if (source.activity !== undefined && (source.activity !== 'latest' || source.creationOperationId !== undefined || source.dispatchOperationId !== undefined))
       throw new AgentMuxError('Latest activity applies to reading a Goal by ID.', 'INVALID_CONTROL_REQUEST')
-    const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation } as const
     if (source.creationOperationId !== undefined) {
       if (source.demandId !== undefined || source.dispatchOperationId !== undefined || source.access !== undefined)
         throw new AgentMuxError('Choose the original creation operation or a Goal ID and optional Start receipt.', 'INVALID_CONTROL_REQUEST')

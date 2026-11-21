@@ -6,6 +6,7 @@ import { isBrowserProfileCookieFileOperation } from './browser-profile-cookie-fi
 import { isBrowserProfileBookmarkOperation } from './browser-profile-bookmarks.js'
 import { isBrowserProfileExtensionOperation } from './browser-profile-extensions.js'
 import { mintObjectId } from './object-id.js'
+import { goalLinkMatchesAddress, parseGoalLink } from './sharing.js'
 import { parseRendererAllocationsResult } from './renderer-allocations.js'
 import { parseRendererSceneCaptureResult, parseRendererSceneInspection } from './renderer-performance-scene.js'
 import { parseRendererV8ProfileResult } from './renderer-v8-profile.js'
@@ -403,6 +404,12 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
       break
     }
     case 'demand.show':
+      if (request.link !== undefined) {
+        const target = parseGoalLink(request.link), goal = actual.demand as AgentMuxDemand | null
+        if (!goal?.address || !goalLinkMatchesAddress(target, goal.id, goal.address) ||
+            target.nodeId !== undefined && !goal.plan?.nodes.some(node => node.id === target.nodeId)) fail()
+        break
+      }
       if (actual.demand) {
         const goal = actual.demand as AgentMuxDemand
         if (request.creationOperationId !== undefined ? goal.creationOrigin?.operationId !== request.creationOperationId : goal.id !== request.demandId) fail()

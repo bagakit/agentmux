@@ -5,7 +5,7 @@ import { demandAgentReferenceKey, type DemandSpaceMemberReference } from '@agent
 import { createHash } from 'node:crypto'
 import { mkdir, realpath } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { deriveBoundGoalId, formatAmuxObjectLink, formatGoalTicketLink } from '@agentmux/core/sharing'
+import { deriveBoundGoalId, formatAmuxObjectLink, formatGoalTicketLink, goalLinkMatchesAddress, parseGoalLink } from '@agentmux/core/sharing'
 import { assertNewGoalSourceRelations, goalSourceRpc } from './goal-source-relations.js'
 import { createHostGoalDiscussions } from './goal-discussions.js'
 import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, resolveGoalsPreferences, type GoalsPreferences } from './goals-preferences.js'
@@ -281,6 +281,15 @@ export function createHostGoals(options: {
     const req = request as GoalRequest
     if (req.operation === 'demand.list') return { operation: req.operation, demands: await projectGoals(await demands.list(), false, req.activity) }
     if (req.operation === 'demand.show') {
+      if (req.link !== undefined) {
+        const target = parseGoalLink(req.link), goal = await get(target.goalId)
+        const address = hostGoalAddress(goal, await planOwner())
+        if (!goalLinkMatchesAddress(target, goal.id, address))
+          throw new AgentMuxError('This link names another Goal owner or has no confirmed original binding. Keep the link and select its original endpoint.', 'CONTROL_REQUEST_CONFLICT')
+        if (target.nodeId !== undefined && !goal.plan?.nodes.some(node => node.id === target.nodeId))
+          throw new AgentMuxError('The original Goal has no confirmed node for this Ticket. Keep its link and inspect the original plan.', 'TICKET_UNKNOWN')
+        return { operation: req.operation, demand: await readGoal(goal), goalContinuations: await progress.listGoals(goal.id) }
+      }
       if (req.creationOperationId !== undefined) {
         const goalId = await demands.originalGoalCreationId(req.creationOperationId)
         const goal = goalId === undefined ? null : await demands.get(goalId)
