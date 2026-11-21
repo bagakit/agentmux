@@ -483,8 +483,9 @@ it('lets the original thread author send private discussion to the linked inbox 
     sourceRuntimeId: source.identity.runtimeId, publicKey: source.identity.publicKey,
     targetRuntimeId: base.identity.runtimeId, targetKeyFingerprint: base.identity.fingerprint } })
   const forward = link.forwardRpc!
-  let loseAck = true
+  let loseAck = true, intakeCalls = 0
   vi.spyOn(link, 'forwardRpc').mockImplementation(async (method, input, context, fence) => {
+    if (method === 'message.federation.intake') intakeCalls++
     const result = await forward(method, input, context, fence)
     if (method === 'message.federation.intake' && loseAck) {
       loseAck = false
@@ -511,7 +512,24 @@ it('lets the original thread author send private discussion to the linked inbox 
   expect(JSON.stringify(projection)).not.toContain(request.body)
   expect((await base.rpc.call('space.mote.group.list', { receiptProjection: 'stored' })).groups).toEqual([])
 
+  const pending = { ...request, operationId: 'lose-receipt-before-removal' }
+  const pendingMessageId = groupStableId('peer', group.id, pending.operationId)
+  loseAck = true
+  expect((await source.cli(['discuss'], pending, sender.agentSessionId)).code).toBe(1)
+  const pendingInbox = await base.client.readMessage({ messageId: pendingMessageId })
+  expect(pendingInbox).toMatchObject({ deliveryMode: 'reference', envelope: { body: pending.body } })
+  expect((await source.client.readMessage({ messageId: pendingMessageId }))?.peerInbox).toBeUndefined()
+  const callsBeforeRemoval = intakeCalls
   await source.rpc.call('space.mote.group.members.remove', { groupId: group.id, operationId: 'leave-closed-discussion', expectedRevision: joined.group.revision, memberIds: [linkedId] })
+  source.links([])
+  const readback = await source.cli(['discuss'], pending, sender.agentSessionId)
+  expect(readback.code, readback.stderr).toBe(0)
+  expect(JSON.parse(readback.stdout).result.discussion).toEqual({ ...expected, messageId: pendingMessageId })
+  expect(intakeCalls).toBe(callsBeforeRemoval)
+  expect(await base.client.readMessage({ messageId: pendingMessageId })).toMatchObject({ sequence: pendingInbox?.sequence })
+  const liveRead = await source.rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id })
+  expect(liveRead.discussions).toContainEqual({ ...expected, messageId: pendingMessageId })
+  expect(JSON.stringify(liveRead)).not.toContain(pending.body)
   const replay = await source.cli(['discuss'], request, sender.agentSessionId)
   expect(replay.code, replay.stdout + replay.stderr).toBe(0)
   expect(JSON.parse(replay.stdout).result.discussion).toEqual(expected)

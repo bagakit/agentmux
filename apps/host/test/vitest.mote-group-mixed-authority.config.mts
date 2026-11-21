@@ -22,6 +22,8 @@ const variants = {
     'base?.fingerprint !== remote.source.fingerprint || base?.publicKey !== remote.source.publicKey', 'false'],
   'trust-changed-private-discussion': ['apps/host/src/mote-group-discussion-receipt.ts',
     'moteGroupDiscussionBodyDigest(envelope.body) === expected.bodyDigest', 'true'],
+  'forget-withdrawn-peer-inbox': ['apps/host/src/mote-group-discussion.ts',
+    "if ('sender' in ref && !await store.discussionMembershipCurrent(ref, runtimeId?.()))", 'if (false)'],
 } as const
 const variant = process.env.AMUX_MIXED_GROUP_MUTANT as keyof typeof variants | undefined
 if (variant && !Object.hasOwn(variants, variant)) throw Error('Unknown Group member mutation ' + variant)
