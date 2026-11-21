@@ -1,4 +1,5 @@
 import { useMobileCommands } from './use-mobile-commands'
+import { mobileConversationToolLabels } from '../platform/browser'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
 import { consumeProgrammaticReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
@@ -79,11 +80,6 @@ function retainFocusedMessageActions(reading: HTMLElement, target: EventTarget) 
   const message = target.closest('.log-turn')
   if (!message || !reading.contains(message) || !message.querySelector(':scope > .log-turn__head')?.contains(target)) return
   if (!message.hasAttribute('data-actions-revealed')) message.setAttribute('data-actions-revealed', '')
-}
-
-const mobileConversationToolLabels: NonNullable<ClientUiPlatform['conversationToolLabels']> = {
-  copy: '复制', copying: '正在复制…', copied: '已复制', retryCopy: '重新复制',
-  formatJson: '格式化 JSON', formatJsonHint: '格式化便于阅读；复制时保留原文', input: '输入', output: '输出', self: '我'
 }
 
 export type { MobileConnection } from './use-hosted-conversation'

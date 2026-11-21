@@ -56,7 +56,7 @@
     display: block;
   }
 }
-.agent-operation-feedback__label:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; border-radius: 2px; }
+.agent-operation-feedback__label:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .agent-operation-feedback__popover { position: fixed; z-index: var(--layer-popover); box-sizing: border-box; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--elev-3), var(--hl-strong); color: var(--text); font-size: var(--fs-meta); }
 .agent-operation-feedback__popover:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .agent-operation-feedback__popover-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); background: var(--surface-1); }
@@ -124,9 +124,7 @@
 .agent-operation-feedback__summary { max-width: 48ch; line-height: 1.5; }
 .agent-operation-feedback__actions .agent-operation-feedback__quiet { background: transparent; box-shadow: none; color: var(--text-3); }
 .agent-operation-feedback__actions .agent-operation-feedback__quiet:hover:not(:disabled) { background: var(--wash-2); color: var(--text); box-shadow: none; }
-.agent-operation-feedback__technical { margin-top: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
-.agent-operation-feedback__technical > summary { width: fit-content; padding-block: var(--sp-1); cursor: pointer; }
-.agent-operation-feedback__technical > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
+.agent-operation-feedback__technical { margin-top: var(--sp-2); }
 .agent-operation-feedback__technical p { white-space: pre-wrap; user-select: text; }
 .agent-operation-feedback__reference { display: flex; align-items: start; gap: var(--sp-2); margin-block: var(--sp-2); }
 .agent-operation-feedback__reference code { flex: 1; min-width: 0; font-size: var(--fs-meta); overflow-wrap: anywhere; user-select: text; }
@@ -137,15 +135,9 @@
   .agent-operation-feedback__popover:is([data-kind='stop'], [data-kind='fork']) :is(
     .agent-operation-feedback__popover-header .icon-button,
     .agent-operation-feedback__actions .agent-button,
-    .agent-operation-feedback__technical > summary,
     .agent-operation-feedback__reference .content-copy
   ) {
     min-width: 44px;
     min-height: 44px;
-  }
-  .agent-operation-feedback__popover:is([data-kind='stop'], [data-kind='fork']) .agent-operation-feedback__technical > summary {
-    align-content: center;
-    padding-inline: var(--sp-2);
-    border-radius: var(--radius-sm);
   }
 }

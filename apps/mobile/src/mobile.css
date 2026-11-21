@@ -336,6 +336,9 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-sheet--agent .mobile-menu-row { min-height: 44px; font-size: var(--fs-meta); }
 .mobile-agent-actions__shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; border-top: 1px solid var(--line-soft); }
 .mobile-agent-actions__shortcuts .mobile-menu-row { border-bottom: 0; gap: 8px; }
+.mobile-agent-actions__result { scroll-margin-block: var(--sp-2); }
+.mobile-agent-actions__result > summary, .mobile-agent-actions__result .content-copy { min-height: 44px; }
+.mobile-agent-actions__result p { margin: 4px 0 0; white-space: pre-wrap; user-select: text; }
 .mobile-agent-usage { padding-bottom: 2px; }
 .mobile-agent-usage > .mobile-notice { margin: 4px 0 8px; font-size: var(--fs-body); line-height: 1.5; }
 .mobile-agent-usage__heading { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-micro); }

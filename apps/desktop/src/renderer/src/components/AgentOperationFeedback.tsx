@@ -11,6 +11,7 @@ import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetain
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
+import { NoticeDetails } from '@agentmux/client-ui/components/Notice'
 import { useSessionStop } from './SessionStop'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { cancelledTakeoverStopTarget, cancelTakeoverOperation, openCancelledTakeoverTarget, TakeoverCancellationOwnerUnconfirmed } from '../lib/session-takeover-cancellation'
@@ -112,6 +113,10 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   const takeover = operation.kind === 'takeover' ? operation : null
   const request = takeover?.takeoverSource.coreRequest
   const report = takeover?.report
+  const forkReport = operation.kind === 'fork' && operation.report?.requestId === operation.operationId ? operation.report : null
+  const forkAgent = forkReport?.agent
+  const forkFound = forkAgent?.createOperationId === operation.operationId && forkAgent.runId !== null &&
+    !forkAgent.retirement && forkReport?.outcome !== 'retired'
   const recordedCreation = report?.requestId === operation.operationId && (report.outcome === 'opened' || report.outcome === 'partial' || report.outcome === 'retired')
     ? report.agent : null
   const recordedRetirement = report?.requestId === operation.operationId && report.outcome === 'retired'
@@ -183,7 +188,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       : clubPreparation ? phase === 'partial' ? '接手尚未提交。可从原 Agent 的 Promotion 继续这次晋升。'
         : '可检查原 Mote，或从原 Agent 的 Promotion 继续这次晋升。'
       : hasRequest ? '取消会撤销尚未执行的接手步骤，原会话和草稿会保留。' : '旧记录缺少完整请求，只能检查结果。'}</p>
-      : operation.message ? <p>{operation.message}</p> : null}
+      : forkFound || operation.message ? <p>{forkFound && '已找到新 Agent。'}{operation.message}</p> : null}
     {cancelPreparationIssue ? <p className="agent-operation-feedback__action-note" role="status">{cancelPreparationIssue.message}</p> : null}
     {showSaveGap ? <p className="agent-operation-feedback__save-notice">取消结果已核对，原保存回执待确认。</p> : null}
     <div className="agent-operation-feedback__actions">
@@ -203,7 +208,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
           }).catch(cause => useAppStore.getState().reportError(cause))
         }}>停止接手 Agent…</Button> : null}
     </div>
-    <details className="agent-operation-feedback__technical"><summary>{takeover ? '技术信息' : '操作详情'}</summary>
+    <NoticeDetails className="agent-operation-feedback__technical" summary="技术信息">
       {operation.kind === 'takeover' && operation.message ? <p>原接手反馈：{operation.message}</p> : null}
       <div className="agent-operation-feedback__reference"><code>{operation.operationId}</code><ContentCopyButton text={operation.operationId} identity={key} label="复制原操作编号" actionLabel="复制" /></div>
       {operation.kind === 'stop' ? <p>原 Run：{operation.control.run.runId}</p> : null}
@@ -215,7 +220,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
         {cancellation.result ? <p>取消记录保存：{cancellation.result.diskDurability === 'confirmed' ? '已确认' : '尚未确认'} · 原输入：{cancellation.result.initialInput === 'held' ? '未派发步骤已保留' : cancellation.result.initialInput === 'already-dispatched' ? '已派发' : '尚未确认'}</p> : null}
         {cancellation.result?.agent ? <p>接手 Agent：{cancellation.result.agent.agentSessionId}</p> : null}
       </> : null}
-    </details>
+    </NoticeDetails>
   </div>
   const showTakeoverRail = !compact && Boolean(takeover) && !retainedOnly
   return <>

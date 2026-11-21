@@ -30,7 +30,7 @@ export type MobileAgentRecoveryRequest = {
   client: MobileConversationClient; agentSessionId: string; expectedHostId?: string
   /** Opening an existing main Agent inspects any pending operation; only Continue may redispatch that same request. */
   mode?: 'open' | 'new' | 'inspect' | 'continue'
-  isCurrent(): boolean; onNotice(message: string, technical?: string): void
+  isCurrent(): boolean; onNotice(message: string, technical?: string, operationId?: string): void
   /** A confirmed reattach or resume is a normal state. Callers that open a conversation stay quiet;
    *  explicit recovery actions keep the confirmation visible. Failures and unknowns always notify. */
   quietWhenConfirmed?: boolean
@@ -47,11 +47,15 @@ export async function recoverMobileAgent({ client, agentSessionId, expectedHostI
   const scope = { runtimeId: client.runtimeOwnerIdentity?.()?.runtimeId, deviceHostId: owner.snapshot().record.host?.hostId ?? null }
   const unchanged = () => isCurrent() && owner.recordIdentity() === recordId && client.runtimeOwnerIdentity?.()?.runtimeId === scope.runtimeId &&
     (owner.snapshot().record.host?.hostId ?? null) === scope.deviceHostId
-  const notice = (message: string, technical?: string) => { if (unchanged()) technical ? onNotice(message, technical) : onNotice(message) }
-  const confirmedNotice = (message: string) => { if (!quietWhenConfirmed) notice(message) }
   const pending = pendingMobileAgentRecovery(client, agentSessionId)
   const action = mode === 'open' ? pending ? 'inspect' : 'new' : mode
   let intent: MobileAgentResumeIntent | undefined = pending
+  const notice = (message: string, technical?: string) => {
+    if (!unchanged()) return
+    if (technical) onNotice(message, technical, intent?.input.operationId)
+    else onNotice(message)
+  }
+  const confirmedNotice = (message: string) => { if (!quietWhenConfirmed) notice(message) }
   try {
     if (!scope.runtimeId) throw new Error('还没确认 Mac 的身份。')
     const result = await client.forwardRpc('agent.inspect', { target: { kind: 'agent-session', agentSessionId } })

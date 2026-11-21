@@ -29,6 +29,19 @@ export function NoticeIcon({ tone, size = 16 }: { tone: NoticeTone; size?: numbe
   </span>
 }
 
+/** Read an original explanation in place. The browser owns disclosure and keyboard activation. */
+export function NoticeDetails({ summary, children, className }: { summary: ReactNode; children: ReactNode; className?: string }) {
+  return <details className={className ? `ui-notice-details ${className}` : 'ui-notice-details'} onToggle={event => {
+    if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }}>
+    <summary>
+      <span className="ui-notice-details__label">{summary}</span>
+      <SemanticIcon className="ui-notice-details__chevron" name="navigation.disclosure" size={14} aria-hidden="true" />
+    </summary>
+    <div className="ui-notice-details__body">{children}</div>
+  </details>
+}
+
 /** An inline notice with an optional heading and the original caller-owned actions. */
 export function Notice({ tone = 'info', heading, actions, children, messageRole, ...attributes }: NoticeSurfaceProps & {
   tone?: NoticeTone

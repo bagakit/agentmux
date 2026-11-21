@@ -1,6 +1,11 @@
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 
+export const mobileConversationToolLabels: NonNullable<ClientUiPlatform['conversationToolLabels']> = {
+  copy: '复制', copying: '正在复制…', copied: '已复制', retryCopy: '重新复制',
+  formatJson: '格式化 JSON', formatJsonHint: '格式化便于阅读；复制时保留原文', input: '输入', output: '输出', self: '我'
+}
+
 /** Plain LAN browsers use their synchronous, explicitly invoked copy action. */
 function copyWithBrowserCommand(text: string): void {
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -54,6 +59,7 @@ export function createBrowserPlatform(options: {
   clipboard?: Pick<Clipboard, 'writeText'>
 } = {}): ClientUiPlatform {
   return {
+    conversationToolLabels: mobileConversationToolLabels,
     async copyText(text, reportError) {
       try {
         const clipboard = options.clipboard ?? navigator.clipboard
