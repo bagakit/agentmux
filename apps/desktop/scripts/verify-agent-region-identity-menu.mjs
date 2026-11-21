@@ -134,10 +134,11 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
       }
-      if(composerMutation==='restore-reading'&&id===join(desktop,'src/renderer/src/components/SessionMailbox.tsx')){
-        const anchor='setSelection(saved?.selection ?? null)'
-        assert.equal(source.split(anchor).length,2,'The original direction selection restore is unique')
-        const altered=source.replace(anchor,'setSelection(null)')
+      if((composerMutation==='restore-reading'||composerMutation==='restore-anchor')&&id===join(desktop,'src/renderer/src/components/SessionMailbox.tsx')){
+        const anchor=composerMutation==='restore-reading'?'setSelection(saved?.selection ?? null)':'const anchor = position.anchor'
+        const replacement=composerMutation==='restore-reading'?'setSelection(null)':'const anchor = null'
+        assert.equal(source.split(anchor).length,2,'The original direction restoration is unique')
+        const altered=source.replace(anchor,replacement)
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
       }
@@ -230,7 +231,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   assert.equal(importedStyleInputs[cssKey],hash(cssBefore),'The compiled renderer watches the exact owner CSS')
   assert.equal(hash(cssAfter),hash(cssBefore),'The owner CSS stays unchanged through compilation')
   assert.equal(progressCssMutations.length,unreadableProgressActions||composerMutation==='navigation'||composerMutation==='wide-trigger'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
-  assert.equal(sourceMutations.length,focusMutation||composerMutation==='restore-reading'||composerMutation==='compact'||composerMutation==='send-only'||menuMutation?1:0)
+  assert.equal(sourceMutations.length,focusMutation||composerMutation==='restore-reading'||composerMutation==='restore-anchor'||composerMutation==='compact'||composerMutation==='send-only'||menuMutation?1:0)
   const harnessInputs={}
   if(mailboxLayoutOwning||agentMenuOwning||nativeGoalVisual)for(const name of nativeGoalVisual?['main.cjs','entry.tsx']:agentMenuOwning?['main.cjs','menu-product.cjs','entry.tsx']:['main.cjs','mailbox-layout.cjs']){
     const source=await readFile(join(fixture,name));harnessInputs[name]=hash(source)
@@ -333,10 +334,13 @@ try{
       assert.equal(navigationRed.outcome.exitCode,1);assert.equal(navigationRed.rendered.failure.name,'AssertionError');assert.match(navigationRed.rendered.failure.message,/The selected direction has its own thin underline/)
       const restoreRed=await renderer('mailbox-reading-restore-red','mailbox-layout-owning',false,false,'restore-reading')
       assert.equal(restoreRed.outcome.exitCode,1);assert.equal(restoreRed.rendered.failure.name,'AssertionError');assert.match(restoreRed.rendered.failure.message,/Returning restores the exact original message/)
+      const anchorRed=await renderer('mailbox-anchor-red','mailbox-layout-owning',false,false,'restore-anchor')
+      assert.equal(anchorRed.outcome.exitCode,1);assert.equal(anchorRed.rendered.failure.name,'AssertionError');assert.match(anchorRed.rendered.failure.message,/Returning after new arrivals restores the original inbox row and position/)
       const compactRed=await renderer('mailbox-compact-red','mailbox-layout-owning',false,false,'compact')
       assert.equal(compactRed.outcome.exitCode,1);assert.equal(compactRed.rendered.failure.name,'AssertionError');assert.match(compactRed.rendered.failure.message,/Desktop input journal consumes the shared compact record frame/)
       result.mutations.push({label:'mailbox-direction-underline-removed',red:navigationRed,productionWritten:false},
         {label:'mailbox-reading-selection-restore-removed',red:restoreRed,productionWritten:false},
+        {label:'mailbox-reading-anchor-removed',red:anchorRed,productionWritten:false},
         {label:'mailbox-desktop-compact-consumer-removed',red:compactRed,productionWritten:false})
     }
     if(composerDeliveryOwning){

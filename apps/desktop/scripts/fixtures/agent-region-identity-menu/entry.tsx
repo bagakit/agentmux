@@ -321,6 +321,20 @@ const probe = {
     return { hostId: session.hostId, agentSessionId: session.id, incoming: layoutJournal[26]!.envelope.messageId,
       body: layoutJournal[26]!.envelope.body, bodyInput: body, wireInput: wire }
   },
+  appendMailboxLayoutArrivals() {
+    const source = layoutJournal!.find(record => record.envelope.recipientSessionId === first.id)!
+    const high = Math.max(...layoutJournal!.map(record => record.sequence))
+    const arrivals = [1, 2].map(index => {
+      const messageId = `${source.envelope.messageId}-new-${index}`
+      return { ...source, sequence: high + index, envelope: { ...source.envelope, messageId,
+        operationId: `${source.envelope.operationId}-new-${index}`, createdAt: source.envelope.createdAt + (100 + index) * 60_000 } }
+    })
+    layoutJournal = [...arrivals, ...layoutJournal!]
+    const last = arrivals.at(-1)!
+    for (const listener of layoutListeners) listener({ type: 'core', hostId: first.hostId, event: { type: 'agent-message-changed',
+      messageId: last.envelope.messageId, sequence: last.sequence, senderSessionId: last.envelope.senderSessionId!, recipientSessionId: first.id } })
+    return last.envelope.messageId
+  },
   mailboxLayoutFacts() { return { calls: [...layoutCalls], inputCopies: layoutInputs.map(item => item.kind === 'controlled' && item.intent.source.kind === 'prompt'
     ? item.intent.source.promptWire ?? item.intent.source.prompt : item.kind === 'submission' ? item.record?.admission?.intent?.prompt : undefined) } },
   mailbox(tag: string) {

@@ -12,7 +12,8 @@ let win
 const surface = `document.querySelector('[data-workbench-region-id="region-actions-target"]')`
 const panel = `${surface}.querySelector('.composer-mailbox')`
 const editor = `${surface}.querySelector('.composer [role="textbox"]')`
-const visiblePanel = `${panel}.querySelector('[role="tabpanel"]:not([hidden])')`
+const visiblePanel = `${panel}.querySelector('[role="tabpanel"]:not([hidden]), [role="region"][aria-label="Collaboration"]:not([hidden])')`
+const collaborationBack = `${panel}.querySelector('[aria-label="Back to Agent messages"]')`
 const query = `${visiblePanel}.querySelector('input[type="search"]')`
 const buttons = (name, root = panel) => `([...${root}.querySelectorAll('button')].find(n=>!n.closest('[hidden]')&&(n.getAttribute('aria-label')===${JSON.stringify(name)}||n.textContent.trim()===${JSON.stringify(name)})))`
 const tab = name => `([...${panel}.querySelectorAll('[role="tab"]')].find(n=>!n.closest('[hidden]')&&(n.querySelector('.composer-mailbox__folder-label')?.textContent??n.textContent).trim()===${JSON.stringify(name)}))`
@@ -40,7 +41,16 @@ async function replace(target, value) {
   await click(target); win.webContents.selectAll(); await key('Backspace', 'Backspace', 8)
   await win.webContents.insertText(value); await painted()
 }
-async function choose(name) { await click(tab(name)); await waitFor(`${tab(name)}.getAttribute('aria-selected')==='true'`) }
+async function choose(name) {
+  if (name === 'Collaboration') {
+    await click(buttons(name))
+    await waitFor(`${visiblePanel}?.getAttribute('aria-label')==='Collaboration'`)
+    return
+  }
+  if (await evaluate(`Boolean(${collaborationBack})`)) await click(collaborationBack)
+  await click(tab(name))
+  await waitFor(`${tab(name)}.getAttribute('aria-selected')==='true'`)
+}
 async function frame(width, theme, state) {
   await painted()
   const file = `${theme}-${width}-${state}.png`, png = (await win.webContents.capturePage()).toPNG()
@@ -56,11 +66,14 @@ async function densityOracle({ secondary = false, search = false, coarse = false
     const p=${panel},content=p.querySelector('.composer-mailbox__content'),bounds=content.getBoundingClientRect();
     const displayed=n=>!n.closest('[hidden]')&&n.getBoundingClientRect().height>0;
     const sizes=selector=>[...p.querySelectorAll(selector)].filter(displayed).map(n=>({height:n.getBoundingClientRect().height,width:n.getBoundingClientRect().width}));
+    const fontSizes=selector=>[...p.querySelectorAll(selector)].filter(displayed).map(n=>parseFloat(getComputedStyle(n).fontSize));
+    const tokens=getComputedStyle(${surface});
     const records=[...p.querySelectorAll('.composer-mailbox__record')].filter(displayed).filter(n=>{const r=n.getBoundingClientRect();return r.top>=bounds.top&&r.bottom<=bounds.bottom&&r.left>=bounds.left&&r.right<=bounds.right&&n.querySelector('[data-record-key]')?.textContent.trim()});
     return{pointer:matchMedia('(pointer: coarse)').matches?'coarse':matchMedia('(pointer: fine)').matches?'fine':'none',
       primary:sizes('.composer-mailbox__folders > button'),secondary:sizes('.composer-mailbox__direction-bar :is([role=tab], .composer-tool)'),
       search:sizes('.input-history__search > input, .input-history__search > button'),automation:sizes('.composer-mailbox__automation'),actions:sizes('.composer-mailbox__record-actions > button'),
-      bodyToken:parseFloat(getComputedStyle(${surface}).getPropertyValue('--fs-body')),bodySizes:[...p.querySelectorAll('.composer-mailbox__preview, .log-turn__body')].filter(displayed).map(n=>parseFloat(getComputedStyle(n).fontSize)),
+      bodyToken:parseFloat(tokens.getPropertyValue('--fs-body')),bodySizes:fontSizes('.log-turn__body'),
+      previewToken:parseFloat(tokens.getPropertyValue('--fs-meta')),previewSizes:fontSizes('.composer-mailbox__preview'),
       fullyVisibleRecords:records.map(n=>n.querySelector('[data-record-key]').dataset.recordKey)}
   })()`)
   assert.equal(actual.pointer, coarse ? 'coarse' : 'fine', 'The density check uses the actual pointer media')
@@ -76,11 +89,12 @@ async function densityOracle({ secondary = false, search = false, coarse = false
     densityCheck(actual.primary.every(size => size.height <= 28), 'PRIMARY_NAV_HEIGHT', actual.primary.map(size => size.height), '<= 28px')
     densityCheck(actual.secondary.every(size => size.height <= 32), 'SECONDARY_NAV_HEIGHT', actual.secondary.map(size => size.height), '<= 32px')
     densityCheck(actual.search.every(size => size.height >= 24 && size.height <= 28), 'SEARCH_HEIGHT', actual.search.map(size => size.height), '24–28px')
-    densityCheck(actual.automation[0].height <= 30, 'AUTOMATION_HEIGHT', actual.automation[0].height, '<= 30px')
+    densityCheck(actual.automation[0].height === 36, 'AUTOMATION_HEIGHT', actual.automation[0].height, '36px')
   }
   assert.equal(actual.bodyToken, 12, 'The shared body text token remains unchanged')
-  assert.ok(actual.bodySizes.length > 0, 'Real message bodies are present for font measurement')
+  assert.ok(actual.bodySizes.length + actual.previewSizes.length > 0, 'Visible original content supplies the font measurements')
   densityCheck(actual.bodySizes.every(size => size === actual.bodyToken), 'MESSAGE_BODY_FONT', actual.bodySizes, 'the shared fs-body token')
+  densityCheck(actual.previewSizes.every(size => size === actual.previewToken), 'MESSAGE_PREVIEW_FONT', actual.previewSizes, 'the shared fs-meta token')
   if (record) assert.ok(actual.fullyVisibleRecords.length > 0, 'At least one complete original record is visible without scrolling')
   return actual
 }
@@ -161,7 +175,7 @@ async function emptyStates(width, theme, original, before, geometry) {
   const notices = await emptyOracle(false)
   const automation = await evaluate(`(()=>{const n=${buttons('Automation')},icon=n.querySelector('svg'),r=icon.getBoundingClientRect(),href=icon.querySelector('use').getAttribute('href'),symbol=document.getElementById(href.slice(1)),box=icon.getBBox();return{semantic:icon.dataset.semanticIcon,width:r.width,height:r.height,entryHeight:n.getBoundingClientRect().height,hidden:icon.getAttribute('aria-hidden'),status:document.getElementById(n.getAttribute('aria-describedby')).textContent,shapes:symbol?.querySelectorAll('path,rect').length??0,drawing:{width:box.width,height:box.height},animation:getComputedStyle(icon).animationName,motion:Boolean(n.querySelector('[data-icon-animation]'))}})()`)
   assert.equal(automation.semantic, 'object.automation'); assert.equal(automation.width, 14); assert.equal(automation.height, 14)
-  assert.equal(automation.entryHeight, 28); assert.equal(automation.hidden, 'true'); assert.ok(automation.status)
+  assert.equal(automation.entryHeight, 36); assert.equal(automation.hidden, 'true'); assert.ok(automation.status)
   assert.ok(automation.shapes > 0 && automation.drawing.width > 0 && automation.drawing.height > 0, 'The original theme sprite supplies actual Automation geometry')
   assert.equal(automation.animation, 'none'); assert.equal(automation.motion, false)
   await frame(width, theme, 'empty-notices')
@@ -176,7 +190,7 @@ async function emptyStates(width, theme, original, before, geometry) {
   await click(buttons('Automation'))
   assert.equal(await evaluate(`document.activeElement===${buttons('Back to messages')}`), true)
   await click(buttons('Back to messages'))
-  assert.equal(await evaluate(`${tab('Collaboration')}.getAttribute('aria-selected')`), 'true')
+  assert.equal(await evaluate(`${visiblePanel}.getAttribute('aria-label')`), 'Collaboration')
   assert.equal(await evaluate(`document.activeElement===${buttons('Automation')}`), true)
   assert.deepEqual(await emptyOracle(true), collaboration)
   await key('Escape', 'Escape', 27)
@@ -642,8 +656,13 @@ async function scenario(width, theme, short = false) {
   result.stage.action = 'automation'
   const automation = `([...${panel}.querySelectorAll('button')].find(n=>!n.closest('[hidden]')&&n.textContent.includes('Automation')))`
   await click(automation)
-  await click(`${panel}.querySelector('[data-progress-details="interval"] > summary')`)
-  const interval = `${panel}.querySelector('.continuous-progress-control input[type="number"]')`
+  const editProgress = `${panel}.querySelector('[aria-label="Edit continuous progress"]')`
+  if (await evaluate(visible(editProgress))) await click(editProgress)
+  else {
+    await click(buttons('New automation'))
+    await click(`${panel}.querySelector('input[type="radio"][value="progress"]').closest('label')`)
+  }
+  const interval = `${panel}.querySelector('[aria-label="Continuous progress setup"] input[type="number"]')`
   await waitFor(visible(interval)); await replace(interval, '23')
   await evaluate(`window.workspaceInterval=${interval}`)
   const subscriptions = await evaluate('messageWorkspace.facts().progress.subscribers')

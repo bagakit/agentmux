@@ -198,39 +198,44 @@ it('keeps journal detail selected while editing its original local pending item'
 })
 
 it('keeps the three message paths distinct from Automation and retains its unsaved form on return', async () => {
-  const observer = vi.spyOn(api.continuousProgress, 'onChanged').mockReturnValue(() => {})
+  const progressRead = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
   const create = vi.spyOn(api.continuousProgress, 'create'), action = vi.spyOn(api.continuousProgress, 'action')
   vi.spyOn(api.schedule, 'list').mockRejectedValue(new Error('Calendar source unavailable'))
   await open()
   const labels = () => [...panel().querySelectorAll('.composer-mailbox__folder-label')].map(node => node.textContent)
   expect(labels()).toEqual(['Inputs', 'Agent messages', 'Notices'])
   await click(panel().querySelector('[id$="-agents-tab"]'))
-  expect(labels()).toEqual(['Inputs', 'Agent messages', 'Notices', 'Received', 'Sent', 'Collaboration'])
+  expect(labels()).toEqual(['Inputs', 'Agent messages', 'Notices'])
+  expect([...panel().querySelectorAll('.composer-mailbox__directions [role="tab"]')].map(item => item.textContent)).toEqual(['Received', 'Sent'])
+  await click(panel().querySelector('button[aria-controls$="-collaboration"]'))
+  expect(panel().querySelector<HTMLElement>('[role="region"][aria-label="Collaboration"]')?.hidden).toBe(false)
+  expect(panel().querySelector('[role="tablist"]')).toBeNull()
+  await click(panel().querySelector('[aria-label="Back to Agent messages"]'))
   await click(panel().querySelector('[id$="-outbox-tab"]'))
-  expect(panel().querySelector('[aria-label="Automation"] > svg')?.getAttribute('data-semantic-icon')).toBe('object.automation')
+  expect(panel().querySelector('[aria-label="Automation"] [data-semantic-icon="object.automation"]')?.getAttribute('data-semantic-icon')).toBe('object.automation')
   await click(panel().querySelector('[aria-label="Automation"]'))
   expect(panel().querySelector('[role="tablist"]')).toBeNull()
   expect(panel().textContent).toContain('Calendar source unavailable')
   expect(panel().textContent).toContain('Retry arrangements')
   expect(panel().textContent).not.toContain('Reading arrangements…')
-  const settings = panel().querySelector<HTMLDetailsElement>('[data-progress-details="interval"]')!
-  await act(async () => { settings.open = true; settings.dispatchEvent(new Event('toggle')) })
-  const interval = settings.querySelector<HTMLInputElement>('input[type="number"]')!
+  await click(panel().querySelector('.calendar-schedules__heading button'))
+  await click(panel().querySelector('input[type="radio"][value="progress"]'))
+  const interval = panel().querySelector<HTMLInputElement>('[aria-label="Continuous progress setup"] input[type="number"]')!
   await type(interval, '23')
-  const count = observer.mock.calls.length
+  const count = progressRead.mock.calls.length
   await click(panel().querySelector('[aria-label="Back to messages"]'))
   expect(panel().querySelector('[id$="-outbox-tab"]')?.getAttribute('aria-selected')).toBe('true')
   await click(panel().querySelector('[id$="-user-tab"]'))
   await click(panel().querySelector('[aria-label="Automation"]'))
-  expect(panel().querySelector('[data-progress-details="interval"] input[type="number"]')).toBe(interval)
+  expect(panel().querySelector('[aria-label="Continuous progress setup"] input[type="number"]')).toBe(interval)
   expect(interval.value).toBe('23')
-  expect(observer).toHaveBeenCalledTimes(count)
+  expect(progressRead).toHaveBeenCalledTimes(count)
   expect(create).not.toHaveBeenCalled(); expect(action).not.toHaveBeenCalled()
   expect(dom.draft()).toBe('Keep my draft')
 })
 
 it('keeps the static Automation object distinct from its observed progress status', async () => {
-  const observer = vi.spyOn(api.continuousProgress, 'onChanged').mockReturnValue(() => {})
+  const progressRead = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
   vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
   await open()
   const entry = panel().querySelector<HTMLButtonElement>('[aria-label="Automation"]')!
@@ -239,11 +244,12 @@ it('keeps the static Automation object distinct from its observed progress statu
   expect(icon.getAttribute('width')).toBe('14'); expect(icon.getAttribute('height')).toBe('14')
   expect(icon.getAttribute('aria-hidden')).toBe('true'); expect(entry.querySelector('[data-icon-animation]')).toBeNull()
   const status = document.getElementById(entry.getAttribute('aria-describedby')!)!
-  expect(status.textContent).toBe('Not enabled')
+  expect(status.textContent).toBe('Not set up')
   for (const [state, label] of [['active', 'Running'], ['paused', 'Paused'], ['unconfirmed', 'Status unknown']] as const) {
-    await act(async () => observer.mock.calls.at(-1)![0]({ loopId: 'observed-loop', hostId: session.hostId, agentSessionId: session.id,
+    progressRead.mockResolvedValue([{ loopId: 'observed-loop', hostId: session.hostId, agentSessionId: session.id,
       providerId: session.providerId, workspacePath: session.workspacePath, intervalMs: 60_000, prompt: 'Keep the original task.', nextCheckAt: 60_000,
-      status: state === 'active' ? 'active' : 'paused', ...(state === 'unconfirmed' ? { lastOutcome: 'unknown' as const } : {}) }))
+      status: state === 'active' ? 'active' : 'paused', ...(state === 'unconfirmed' ? { lastOutcome: 'unknown' as const } : {}) }])
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
     await flush()
     expect(entry.querySelector('svg')).toBe(icon)
     expect(status.textContent).toBe(label); expect(status.getAttribute('data-status')).toBe(state)
@@ -258,38 +264,43 @@ it('stops the calendar display clock when Automation is hidden while retaining b
   const started = vi.spyOn(globalThis, 'setInterval'), cleared = vi.spyOn(globalThis, 'clearInterval')
   const displayClocks = () => started.mock.calls.flatMap(([, delay], index) => delay === 1000 ? [started.mock.results[index]!.value] : [])
   const activeClocks = () => displayClocks().filter(timer => !cleared.mock.calls.some(([stopped]) => stopped === timer))
-  const disposed = vi.fn(), observer = vi.spyOn(api.schedule, 'onChanged').mockReturnValue(disposed)
-  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  const scheduleRead = vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
   const create = vi.spyOn(api.schedule, 'create'), startProgress = vi.spyOn(api.continuousProgress, 'create')
   await open()
   expect(activeClocks()).toHaveLength(0)
   await click(panel().querySelector('[aria-label="Automation"]'))
   expect(activeClocks()).toHaveLength(1)
-  const firstClock = activeClocks()[0], subscriptions = observer.mock.calls.length
-  expect(subscriptions).toBe(1)
-  const intervalDetails = panel().querySelector<HTMLDetailsElement>('[data-progress-details="interval"]')!
-  const calendarDetails = panel().querySelector<HTMLDetailsElement>('.schedule-create')!
-  await act(async () => {
-    for (const details of [intervalDetails, calendarDetails]) { details.open = true; details.dispatchEvent(new Event('toggle')) }
-  })
-  const interval = intervalDetails.querySelector<HTMLInputElement>('input[type="number"]')!
-  const message = calendarDetails.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!
-  await type(interval, '23'); await type(message, 'Retain this unsaved calendar message')
+  const firstClock = activeClocks()[0], initialReads = scheduleRead.mock.calls.length
+  expect(initialReads).toBeGreaterThan(0)
+  await click(panel().querySelector('.calendar-schedules__heading button'))
+  const message = panel().querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!
+  await type(message, 'Retain this unsaved calendar message')
+  const progress = panel().querySelector<HTMLInputElement>('input[type="radio"][value="progress"]')!
+  await click(progress)
+  const interval = panel().querySelector<HTMLInputElement>('[aria-label="Continuous progress setup"] input[type="number"]')!
+  await type(interval, '23')
   const retained = () => {
-    expect(panel().querySelector('[data-progress-details="interval"] input[type="number"]')).toBe(interval)
+    expect(panel().querySelector('[aria-label="Continuous progress setup"] input[type="number"]')).toBe(interval)
     expect(panel().querySelector('[aria-label="Arranged message"]')).toBe(message)
     expect(interval.value).toBe('23'); expect(message.value).toBe('Retain this unsaved calendar message')
-    expect(intervalDetails.open).toBe(true); expect(calendarDetails.open).toBe(true)
+    expect(progress.checked).toBe(true)
   }
   await click(panel().querySelector('[aria-label="Back to messages"]'))
   expect(cleared).toHaveBeenCalledWith(firstClock)
   expect(activeClocks()).toHaveLength(0); retained()
   await click(panel().querySelector('[aria-label="Automation"]'))
   expect(activeClocks()).toHaveLength(1); retained()
+  expect(scheduleRead).toHaveBeenCalledTimes(initialReads)
   const reopenedClock = activeClocks()[0]
   const toggle = async (state: string) => {
-    const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: state })
-    await act(async () => panel().dispatchEvent(event)); await flush()
+    await act(async () => {
+      for (const type of ['beforetoggle', 'toggle']) {
+        const event = new Event(type)
+        Object.defineProperty(event, 'newState', { value: state })
+        panel().dispatchEvent(event)
+      }
+    })
+    await flush()
   }
   await toggle('closed')
   expect(cleared).toHaveBeenCalledWith(reopenedClock)
@@ -298,7 +309,7 @@ it('stops the calendar display clock when Automation is hidden while retaining b
   expect(activeClocks()).toHaveLength(0)
   await click(panel().querySelector('[aria-label="Automation"]'))
   expect(activeClocks()).toHaveLength(1); retained()
-  expect(observer).toHaveBeenCalledTimes(subscriptions); expect(disposed).not.toHaveBeenCalled()
+  expect(scheduleRead).toHaveBeenCalledTimes(initialReads + 1)
   expect(create).not.toHaveBeenCalled(); expect(startProgress).not.toHaveBeenCalled()
   expect(dom.draft()).toBe('Keep my draft')
 })

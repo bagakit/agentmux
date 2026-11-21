@@ -95,6 +95,7 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await evaluate(`${collaboration}.focus({preventScroll:true})`); await enter()
     await waitFor(`document.activeElement===${collaborationBack}`)
     await waitFor(`${folder('collaboration')}.querySelector('[data-source-message]') !== null`)
+    assert.equal((await evaluate('identityMenu.mailboxLayoutFacts().calls')).filter(item => item.action === 'read').length, reads.length, 'The retained A2A detail issues no original-body read while hidden')
     assert.equal(await evaluate(`${panel}.querySelector('[role="tablist"]')`), null, 'Collaboration owns one separate reading page')
     const collaborationLayout = await evaluate(`(() => {
       const row = ${folder('collaboration')}.querySelector('[data-source-message]')
@@ -126,6 +127,50 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await evaluate(`${back}.focus()`); await enter(); await waitFor(`${rows('inbox')}.length===27`)
     await waitFor(`document.activeElement===${top}`)
     await preserve(before)
+    if (width === 640 && theme === 'dark') {
+      result.stage.phase = 'arrivals-while-reading'
+      const visibleRecord = key => `(() => {
+        const bounds = ${content}.getBoundingClientRect()
+        const row = [...${rows('inbox')}].find(row => {
+          const rect = row.getBoundingClientRect()
+          return ${key ? `row.dataset.recordKey===${JSON.stringify(key)}` : 'rect.bottom > bounds.top && rect.top < bounds.bottom'}
+        })
+        return row && { key:row.dataset.recordKey, offset:row.getBoundingClientRect().top-bounds.top }
+      })()`
+      await evaluate(`${content}.scrollTop=250`); await painted()
+      const anchor = await evaluate(visibleRecord())
+      assert.ok(anchor?.key && anchor.key !== `a2a:${original.incoming}`, 'The inbox is scrolled into its loaded history')
+      await choose('collaboration')
+      const count = (await evaluate('identityMenu.mailboxLayoutFacts().calls')).length
+      const arrived = await evaluate('identityMenu.appendMailboxLayoutArrivals()')
+      await waitFor(`identityMenu.mailboxLayoutFacts().calls.slice(${count}).some(call=>call.action==='list'&&call.query.direction==='incoming')`)
+      await painted()
+      const backgroundCalls = (await evaluate('identityMenu.mailboxLayoutFacts().calls')).slice(count)
+      assert.ok(backgroundCalls.every(call => call.action !== 'read'), 'Background inbox updates read metadata only')
+      await click(collaborationBack)
+      await waitFor(`[...${rows('inbox')}].some(row=>row.dataset.recordKey===${JSON.stringify('a2a:' + arrived)})`)
+      await painted()
+      const restored = await evaluate(visibleRecord(anchor.key))
+      assert.ok(restored && Math.abs(restored.offset - anchor.offset) <= 1, 'Returning after new arrivals restores the original inbox row and position')
+      await choose('collaboration')
+      const filter = `${folder('collaboration')}.querySelector('[aria-label="Find loaded collaboration records"]')`
+      await waitFor(visible(filter))
+      await click(filter); await win.webContents.insertText('layout-')
+      const firstRecord = `${folder('collaboration')}.querySelector('[data-source-message]')`
+      await waitFor(visible(firstRecord)); await click(firstRecord)
+      const dispatch = `${folder('collaboration')}.querySelector('[data-dispatch-source]')`
+      await waitFor(visible(dispatch))
+      const dispatchId = await evaluate(`${dispatch}.dataset.dispatchSource`)
+      await choose('progress')
+      assert.equal(await evaluate(`${folder('collaboration')}.hidden`), true)
+      await click(control('Back to messages'))
+      await waitFor(visible(dispatch))
+      assert.equal(await evaluate(`${dispatch}.dataset.dispatchSource`), dispatchId, 'Automation returns to the original collaboration detail')
+      await click(`([...${folder('collaboration')}.querySelectorAll('button')].find(item=>item.textContent==='Back to records'))`)
+      await waitFor(visible(filter))
+      assert.equal(await evaluate(`${filter}.value`), 'layout-', 'Automation retains the original collaboration query')
+      await click(collaborationBack)
+    }
     result.stage.phase = 'automation'
     // The automation manager retains its form across mailbox navigation.
     await choose('progress')
