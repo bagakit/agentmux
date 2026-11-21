@@ -3,6 +3,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { act } from 'react'
 import type { Editor } from '@tiptap/core'
 import { expect, it, vi } from 'vitest'
+import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -24,7 +25,7 @@ async function mount(launcher = false) {
   useAppStore.setState({ agentComposerDrafts: { 'agent-1': 'alpha omega', region: 'alpha omega' } })
   if (launcher) {
     useAppStore.setState({ tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace' }) }, activeWorkspaceId: 'workspace' })
-    await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" visible={false} />)
+    await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   } else await dom.render(<AgentSessionComposer sessionId="agent-1" />)
 }
 async function select(from: number, to = from) {
@@ -102,7 +103,7 @@ it.each([false, true])('file picker preserves its captured insertion and newer e
   await dom.click(launcher ? '[aria-label="Reference files for the Agent"]' : '[aria-label="Reference files for the Agent to read"]')
   await act(async () => { editor().commands.insertContentAt(1, 'new ') })
   await act(async () => chosen([_hygiene_fixturePath("repo/a.ts"), _hygiene_fixturePath("repo/b.ts")]))
-  expect(dom.draft(launcher ? 'region' : 'agent-1')).toBe('new alpha @a.ts @b.ts omega')
+  expect(expandComposerInput(dom.draft(launcher ? 'region' : 'agent-1')!).text).toBe('new alpha @a.ts @b.ts omega')
 })
 
 it('capture inserts into the selection rather than appending after the whole draft', async () => {

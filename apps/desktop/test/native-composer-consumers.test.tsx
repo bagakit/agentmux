@@ -28,13 +28,14 @@ beforeEach(async () => {
   useLauncherState.setState({ sections: { workspace: { agents: 'expanded', terminal: 'hidden', browser: 'hidden', note: 'hidden' } }, drafts: {}, executors: {} })
 })
 afterEach(async () => { await rm(home, { recursive: true, force: true }) })
-function connect(captureScreenshot: ReturnType<typeof vi.fn>, countdown = vi.fn(async (_seconds: number) => true)) {
+function connect(captureScreenshot: ReturnType<typeof vi.fn>, present = presentSelection(() => captureScreenshot())) {
+  const countdown = vi.fn(async (_seconds: number) => true)
   const handlers = new Map<string, (...args: any[]) => any>()
   const native = { captureScreenshot, readClipboardText: vi.fn(), writeClipboardText: vi.fn(), writeClipboardImage: vi.fn() }
   // captureScreenshot is the person's choice on the capture surface: Done on a selection, or Esc.
-  const capture = new ScreenCapture({ home, native: () => native, appActive: () => true, edit: vi.fn(), present: presentSelection(() => captureScreenshot()), reportIssue: vi.fn(), countdown })
+  const capture = new ScreenCapture({ home, native: () => native, appActive: () => true, edit: vi.fn(), present, reportIssue: vi.fn(), countdown })
   registerNativeDesktopIpc({ capture: (mode, options) => capture.capture(true, mode, options), native: () => native,
-    handle: (channel, handler) => { handlers.set(channel, handler) }, trust: () => {} })
+    handle: (channel, handler) => { handlers.set(channel, handler) } })
   vi.spyOn(api.ui, 'captureScreenshot').mockImplementation((mode, options) => handlers.get('ui:captureScreenshot')!({}, mode, options))
   vi.spyOn(api.ui, 'readPastedImage').mockImplementation(path => readPastedImage(home, path))
   return { countdown }
@@ -109,17 +110,18 @@ it('keeps a late native selection out of the same live Launcher editor after its
   expect(useAppStore.getState().error).toBeNull()
 })
 
-it('the Composer source menu starts a delayed region capture after the chosen countdown', async () => {
-  const captureScreenshot = vi.fn(async () => ({ state: 'cancelled' as const }))
-  const { countdown } = connect(captureScreenshot)
+it('the Composer capture honors a delayed region chosen on the capture surface', async () => {
+  const cancelSelection = vi.fn(async () => ({ state: 'cancelled' as const }))
+  const present = vi.fn(presentSelection(cancelSelection))
+    .mockResolvedValueOnce({ state: 'source', mode: 5, background: 'included' })
+  const { countdown } = connect(cancelSelection, present)
   await mount(false)
-  const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Choose screenshot source"]')!
-  await act(async () => { trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 })) })
-  const items = [...document.querySelectorAll<HTMLElement>('button[data-choice]')]
-  expect(items.map(item => item.textContent)).toEqual(['Screen region', 'Region in 3 s', 'Region in 5 s', 'Region in 10 s', 'Entire display…', 'Application window…'])
-  await act(async () => { items.find(item => item.textContent === 'Region in 5 s')!.click() })
-  await vi.waitFor(() => expect(captureScreenshot).toHaveBeenCalledOnce())
+  await dom.click('[aria-label="Capture a screen region"]')
+  expect(api.ui.captureScreenshot).toHaveBeenCalledOnce()
+  expect(present).toHaveBeenCalledTimes(2)
+  expect(present.mock.calls[0]?.[0].sourceChoices).toBe(true)
   expect(countdown).toHaveBeenCalledExactlyOnceWith(5)
-  expect(captureScreenshot).toHaveBeenCalledWith()
-  expect(useAppStore.getState().error).toBeNull()
+  expect(countdown.mock.invocationCallOrder[0]).toBeLessThan(present.mock.invocationCallOrder[1]!)
+  expect(cancelSelection).toHaveBeenCalledOnce()
+  expect(dom.draft()).toBe('alpha omega')
 })
