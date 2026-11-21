@@ -208,6 +208,8 @@ it('shows the result of the manual gateway check even when a network read is alr
 
   await act(async () => { release() })
   expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Checked. Gateway connection is still unconfirmed')
+  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('reach the gateway address above')
+  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('approve this Mac’s current identity')
   expect(check.getAttribute('aria-busy')).toBeNull()
   expect(check.textContent).toBe('Check connection')
   expect(document.activeElement).toBe(check)
