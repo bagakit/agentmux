@@ -5,6 +5,16 @@ import { defineConfig } from 'vitest/config'
 import original from './vitest.conversation-resilience.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..')
+const mutations: Record<string, [string, string]> = {
+  'repeat-prefix': ['Buffer.byteLength(JSON.stringify(result(index, offset, []))) + itemsBytes + entrySize',
+    'Buffer.byteLength(JSON.stringify(result(index, offset, items))) + entrySize'],
+  'repeat-entry-size': ['itemsBytes += entrySize;', 'itemsBytes += entryBytes(entry);'],
+  'eager-fragment-work': ['const budgetBytes = input.maxBytes',
+    'for (const unit of units) observedFragmentHash(observedFragmentBuffer(unit));\n    const budgetBytes = input.maxBytes'],
+  'reserialize-fragment-trials': ['headerBytes + 4 * Math.ceil(length / 3)',
+    "entryBytes({ ...fragment, dataBase64: buffer.subarray(offset, offset + length).toString('base64') })"],
+  'rehash-fragment-replay': ['batch.digests[index] ??= hash(buffer)', 'hash(buffer)']
+}
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-budget', plugins: [...original.plugins ?? [], {
   name: 'original-reader-page-budget-work', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
@@ -12,21 +22,49 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-b
     let code = source
     const mutation = process.env.AGENTMUX_PAGE_BUDGET_MUTATION
     if (mutation) {
-      if (mutation !== 'repeat-prefix') throw Error('Unknown page budget mutation')
-      const target = 'Buffer.byteLength(JSON.stringify(result(index, offset, []))) + itemsBytes + entryBytes(entry)'
-      if (code.split(target).length !== 2) throw Error('Missing unique actual page budget owner')
-      code = code.replace(target, 'Buffer.byteLength(JSON.stringify(result(index, offset, [...items, entry])))')
+      const change = mutations[mutation]
+      if (!change || code.split(change[0]).length !== 2) throw Error('Missing unique actual page budget mutation: ' + mutation)
+      code = code.replace(...change)
     }
-    const trial = 'JSON.stringify(result(index, offset,', final = 'JSON.stringify(page)'
-    if (code.split(trial).length !== 2 || code.split(final).length !== 2) throw Error('Missing unique original Reader budget checks')
-    code = code.replace(trial, 'observedBudgetStringify(false, result(index, offset,').replace(final, 'observedBudgetStringify(true, page)')
-    code = `function observedBudgetStringify(final: boolean, value: any) {
+    const counters = [
+      ['JSON.stringify(result(index, offset,', 'observedBudgetStringify(false, result(index, offset,'],
+      ['JSON.stringify(page)', 'observedBudgetStringify(true, page)'],
+      ['Buffer.byteLength(JSON.stringify(entry))', 'observedWireEntryBytes(entry)'],
+      ['Buffer.from(JSON.stringify(unit))', 'observedFragmentBuffer(unit)'],
+      ['hash(buffer)', 'observedFragmentHash(buffer)']
+    ] as const
+    for (const [target, observation] of counters) {
+      if (code.split(target).length !== 2) throw Error('Missing unique original Reader budget check: ' + target)
+      code = code.replace(target, observation)
+    }
+    code = `function observedBudgetStringify(final: boolean, value: { items: readonly ConversationUnitEntry[] }) {
       const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
       if (probe) {
-        if (final) { probe.finalEntries += value.items.length; probe.finalChecks++ }
+        if (final) {
+          probe.finalEntries += value.items.length; probe.finalChecks++
+          probe.finalWholeEntries += value.items.filter(entry => entry.kind === 'item').length
+        }
         else { probe.trialEntries += value.items.length; probe.trials++ }
       }
       return JSON.stringify(value)
+    }
+    function observedWireEntryBytes(entry: ConversationUnitEntry) {
+      const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
+      if (probe) {
+        if (entry.kind === 'item') probe.wholeMeasurements++
+        else if (entry.dataBase64.length) probe.fragmentPayloadMeasurements++
+      }
+      return Buffer.byteLength(JSON.stringify(entry))
+    }
+    function observedFragmentBuffer(unit: ConversationUnit) {
+      const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
+      if (probe) probe.fragmentBuffers++
+      return Buffer.from(JSON.stringify(unit))
+    }
+    function observedFragmentHash(buffer: Buffer) {
+      const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
+      if (probe) probe.fragmentDigests++
+      return hash(buffer)
     }\n` + code
     if (process.env.AGENTMUX_PAGE_BUDGET_LOADED) {
       const hash = (value: string) => createHash('sha256').update(value).digest('hex')
