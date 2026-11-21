@@ -2,7 +2,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteInputReceipt } from './MoteInputReceipt'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { api } from '../lib/api'
-import { inputMailboxItemKey, useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbox'
+import { inputMailboxItemKey, inputMailboxReadFailure, useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbox'
 import { InputMailboxRecord, InputMailboxFrame, inputMailboxPresentation } from '@agentmux/client-ui/components/InputMailboxRecords'
 import { ChannelProfileAvatar } from '@agentmux/client-ui/components/ChannelProfileAvatar'
 import { InputChannelSummary } from '@agentmux/client-ui/components/InputChannelSummary'
@@ -148,11 +148,17 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
     ? presentMessageDeliveryFailure({ error: null, inputSubmission: item.message.inputSubmission }) : undefined
   const selected = selectedKey ? recent.find(item => messageKey(item) === selectedKey) : undefined
   const selectedInput = selected?.message.source.kind === 'captured' ? originalInput : undefined
-  const receipt = !inputFailure && selectedInput?.kind === 'controlled' ? selectedInput.receipt : undefined
-  const observation = selected && !inputFailure ? submission(selected) : undefined
+  const receipt = selectedInput?.kind === 'controlled' ? selectedInput.receipt : undefined
+  const observation = selected ? submission(selected) : undefined
+  const retainCaptured = Boolean(inputFailure && observation && (!receipt || receipt.status === 'unknown'))
+  const deliveryReceipt = retainCaptured ? undefined : receipt
   const moteObservationId = receipt?.moteObservationId ?? (selectedInput?.kind === 'submission' ? selectedInput.moteObservationId : undefined)
   const moteMemberId = receipt?.key.agentSessionId ?? (selectedInput?.kind === 'submission' ? selectedInput.key.agentSessionId : undefined)
-  const delivery = selectedInput ? inputFailure ? '原输入观察未确认' : inputMailboxPresentation(selectedInput).state : observation?.title
+  const originalReadFailure = selectedInput && inputFailure
+    ? { item: inputFailure, retained: selectedInput !== inputFailure || retainCaptured } : undefined
+  const delivery = selectedInput ? inputFailure
+    ? inputMailboxReadFailure(inputFailure) === 'admission' ? '本次接纳读取未确认' : '原输入观察未确认'
+    : inputMailboxPresentation(selectedInput).state : observation?.title
   if (selected) return <MailboxLocationContext origin={mailboxOrigin} sessionId={sessionId}>{(locationSummary, locationDetails) => <article className="composer-mailbox__detail" data-record-key={messageKey(selected)}>
     <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata copyInParent={copyInParent} messageActions={renderNavigation(selected, true)} {...(sessionId ? { conversationSessionId: sessionId } : {})}
       messageId={messageKey(selected)} {...(selected.reference ? { itemRef: selected.reference } : {})} speaker={identity(selected).speaker} name={authorLabel(selected)}
@@ -168,14 +174,15 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
       messageDetails={<>{locationSummary}<InputChannelSummary speaker={identity(selected).speaker} described={identity(selected).described} inputs={selected.group?.mailbox} /><dl className="composer-mailbox__record-facts">
         {!isUserMessage(selected.original) ? <><dt>Source</dt><dd>Captured input</dd><dt>Recorded author</dt><dd>{authorLabel(selected)}</dd></> : null}
         <dt>Time</dt><dd><MailboxTime value={time(selected)} complete /></dd>
-        {!receipt && !observation ? <><dt>Delivery</dt><dd>{selected.message.source.kind === 'native' ? 'Recorded · not a delivery receipt' : delivery ?? (state(selected) === 'complete' ? 'Submission confirmed · CLI acceptance and reply are separate' : 'Delivery not confirmed · Original receipt unavailable')}</dd></> : null}
+        {!deliveryReceipt && !observation && !originalReadFailure ? <><dt>Delivery</dt><dd>{selected.message.source.kind === 'native' ? 'Recorded · not a delivery receipt' : delivery ?? (state(selected) === 'complete' ? 'Submission confirmed · CLI acceptance and reply are separate' : 'Delivery not confirmed · Original receipt unavailable')}</dd></> : null}
       </dl>{locationDetails}</>} />
     {renderContributions?.(selected)}
     {!selected.message.content && !(isUserMessage(selected.original) && selected.message.contentParts.length) ? <MailboxEmpty title="No text recorded" /> : null}
     {moteObservationId && moteMemberId ? <MoteInputReceipt reference={{ hostId, agentSessionId: moteMemberId }} observationId={moteObservationId} /> : null}
-    {receipt || observation ? <MessageDeliveryDisclosure label={delivery ?? '原输入观察未确认'}>
-      <MessageDeliveryFailure embedded error={selectedInput?.failure ?? null} inputReceipt={receipt ?? undefined}
-        inputSubmission={observation ? selected.message.inputSubmission : undefined} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
+    {deliveryReceipt || observation || originalReadFailure ? <MessageDeliveryDisclosure label={delivery ?? '原输入观察未确认'}>
+      <MessageDeliveryFailure embedded error={selectedInput?.failure ?? null} inputReceipt={deliveryReceipt ?? undefined}
+        originalReadFailure={originalReadFailure} inputSubmission={observation ? selected.message.inputSubmission : undefined}
+        copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
     </MessageDeliveryDisclosure> : (inputFailure || state(selected) !== 'complete') && selected.message.source.kind !== 'native'
       ? <p className="composer-mailbox__risk">Original delivery receipt is unavailable. The message is retained.</p> : null}
   </article>}</MailboxLocationContext>
@@ -589,10 +596,13 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   function renderJournal(row: Extract<MailboxInputRow, { kind: 'journal' }>, detailOnly = false) {
     const observationId = row.item.kind === 'controlled' ? row.item.receipt?.moteObservationId : row.item.moteObservationId
     const memberId = row.item.kind === 'controlled' ? row.item.intent.key.agentSessionId : row.item.key.agentSessionId
-    const receiptActions = detailOnly && row.local.length === 0 && row.item.kind === 'controlled' && row.item.receipt
-      ? <OriginalInputWaitingControl hostId={inputMailboxHost} receipt={row.item.receipt} onRefresh={inputMailbox.refresh} /> : undefined
+    const current = journalFailures.get(row.key)
+    const actionReceipt = current?.kind === 'controlled' && current.receipt ? current.receipt
+      : row.item.kind === 'controlled' ? row.item.receipt : undefined
+    const receiptActions = detailOnly && row.local.length === 0 && actionReceipt
+      ? <OriginalInputWaitingControl hostId={inputMailboxHost} receipt={actionReceipt} onRefresh={inputMailbox.refresh} /> : undefined
     return <InputMailboxRecord key={row.key} compact externalSelection expanded={detailOnly} detailOnly={detailOnly}
-      hostId={inputMailboxHost} item={row.item} group={row.group} failed={journalFailures.get(row.key)}
+      hostId={inputMailboxHost} item={row.item} group={row.group} failed={current}
       reading={reading} onCopy={onCopyQueued} onOpen={selectRecord} receiptActions={receiptActions}
       related={detailOnly ? <>{observationId ? <MoteInputReceipt reference={{ hostId: inputMailboxHost, agentSessionId: memberId }} observationId={observationId} /> : null}{renderOriginalHistory(row.group.messages)}</> : null}
       local={detailOnly && row.local.length ? <ol className="composer-mailbox__messages"><ComposerOutbox {...queueRecordProps()}

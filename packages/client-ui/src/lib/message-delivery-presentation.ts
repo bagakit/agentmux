@@ -3,6 +3,7 @@ import type { ClientDeliveryLog } from './delivery-diagnostics.js'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import { readAgentPromptPreparationWait } from '@agentmux/core/prompt-preparation'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt, AgentSessionUserMessage } from '@agentmux/core'
+import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 
 export type MessageDeliveryDiagnostic = {
   error: unknown
@@ -17,6 +18,8 @@ export type MessageDeliveryDiagnostic = {
   /** Core's typed conversation projection; it does not invent the omitted operation or waiting phase. */
   inputSubmission?: AgentSessionUserMessage['inputSubmission'] | undefined
   inputStopReceipt?: AgentInputWaitStopReceipt | undefined
+  /** A mailbox read's current failure can accompany a previously confirmed receipt. */
+  originalReadFailure?: { item: AgentInputMailboxItem; retained: boolean } | undefined
   context?: 'delivery' | 'tool' | undefined
 }
 
@@ -35,6 +38,17 @@ export function isOriginalInputWaitStopped(input: AgentInputSubmissionReceipt | 
 
 /** Presentation only: no input admission, error-string protocol interpretation or replay decision. */
 export function presentMessageDeliveryFailure(input: MessageDeliveryDiagnostic) {
+  const reading = input.originalReadFailure
+  if (reading && !input.inputReceipt && !input.inputSubmission) return {
+    kind: 'unknown', title: '原输入观察未确认', state: '本次没有读到原回执，原记录保留。', action: '可刷新核对原记录。'
+  }
+  const outcome = presentDeliveryOutcome(input)
+  if (!reading) return outcome
+  const prior = reading.retained ? '此前已读 · ' : ''
+  return { ...outcome, title: prior + outcome.title, state: prior + outcome.state, action: '可刷新核对原记录。' }
+}
+
+function presentDeliveryOutcome(input: MessageDeliveryDiagnostic) {
   const presented = describeError(input.error)
   const failure = input.log?.record.error ?? fields(input.error)
   const code = input.errorCode ?? (typeof failure?.code === 'string' ? failure.code : presented.code)
@@ -143,6 +157,12 @@ export function messageDeliveryDiagnosticReport(input: MessageDeliveryDiagnostic
     `等待代次: ${receipt?.ref.waitGeneration ?? '未知'}`,
     `Core: ${receipt ? `status=${receipt.status}; persistence=${receipt.persistence}; control=${receipt.control.state}; observation=${receipt.observation}` : '未知'}`,
     `admission: ${receipt ? receipt.admission === null ? 'null（本回执无输入记录，不代签此前未输入）' : '收到原输入记录（实际层次见 status，完整字段见资料）' : '未知'}`]
+  const currentRead = input.originalReadFailure?.item
+  const currentReceipt = currentRead?.kind === 'controlled' ? currentRead.receipt : null
+  if (currentRead?.failure) lines.push(`本次原回执读取: ${brief(currentRead.failure.message)}`)
+  else if (currentReceipt?.admissionFailure) {
+    lines.push(`本次接纳读取（等待代次 ${currentReceipt.ref.waitGeneration}）: ${brief(currentReceipt.admissionFailure.message)}`)
+  }
   if (receipt?.control.deliveryKey) lines.push(`实际投递: ${JSON.stringify(receipt.control.deliveryKey)}`)
   if (receipt?.continuation) lines.push(`可用的原操作续接: ${receipt.continuation}`)
   const dispatch = receipt?.admission?.admission

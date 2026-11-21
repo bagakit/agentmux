@@ -10,6 +10,16 @@ export const inputMailboxKey = (hostId: string, key: AgentPromptInputKey) =>
   JSON.stringify([hostId, key.agentSessionId, key.expectedRun.runId, key.kind, agentPromptInputId(key)])
 export const inputMailboxItemKey = (hostId: string, item: AgentInputMailboxItem) =>
   inputMailboxKey(hostId, item.kind === 'controlled' ? item.intent.key : item.key)
+export function inputMailboxReadFailure(item: AgentInputMailboxItem) {
+  if (item.failure) return 'record'
+  return item.kind === 'controlled' && item.receipt?.admissionFailure ? 'admission' : null
+}
+
+function hasConfirmedInputResult(item: AgentInputMailboxItem) {
+  const receipt = item.kind === 'controlled' ? item.receipt : null
+  return receipt?.persistence === 'confirmed' && receipt.status !== 'unknown' && receipt.status !== 'waiting'
+}
+
 type Window = { scope: string; items: readonly AgentInputMailboxItem[]; failures: readonly AgentInputMailboxItem[]; page: AgentInputMailboxPage | null; loading: boolean; error: string | null }
 const empty = (scope: string): Window => ({ scope, items: [], failures: [], page: null, loading: false, error: null })
 const sameSource = (a: AgentInputMailboxPage, b: AgentInputMailboxPage) => a.queueId === b.queueId && a.cut.incarnation === b.cut.incarnation
@@ -71,6 +81,9 @@ export function useAgentInputMailbox({ hostId, agentSessionId, enabled, read }: 
       for (const item of accepted) {
         const old = originals.get(inputMailboxItemKey(hostId,item))
         if (!old) continue
+        // A legacy receipt read can fail without returning the recorded body.
+        // Identity and position matched above, so retain the old row and show this read's failure.
+        if (item.kind === 'submission' && old.kind === 'submission' && item.failure && !item.record) continue
         const oldContent = immutableContent(old), nextContent = immutableContent(item)
         if (item.failure && nextContent === null || oldContent !== null && oldContent !== nextContent) {
           throw new Error(`这条原输入的不可变内容身份未确认；此前读取窗口保留。${item.failure ? '\n' + JSON.stringify(item.failure) : ''}`)
@@ -82,11 +95,18 @@ export function useAgentInputMailbox({ hostId, agentSessionId, enabled, read }: 
         const indices = new Map(records.map((item,index) => [inputMailboxItemKey(hostId,item),index]))
         for (const item of accepted) {
           const key = inputMailboxItemKey(hostId,item), index = indices.get(key)
-          if (index === undefined) { indices.set(key, records.length); records.push(item) } else if (!item.failure) records[index] = item
+          if (index === undefined) {
+            indices.set(key, records.length)
+            records.push(item)
+            continue
+          }
+          const failure = inputMailboxReadFailure(item)
+          if (failure === 'record' || failure === 'admission' && hasConfirmedInputResult(records[index]!)) continue
+          records[index] = item
         }
         records.sort((a,b) => b.sequence - a.sequence)
         const observed = new Set(accepted.map(item => inputMailboxItemKey(hostId,item)))
-        const failures = [...value.failures.filter(item => !observed.has(inputMailboxItemKey(hostId,item))), ...accepted.filter(item => item.failure)]
+        const failures = [...value.failures.filter(item => !observed.has(inputMailboxItemKey(hostId,item))), ...accepted.filter(inputMailboxReadFailure)]
         return { scope, items: records, failures, page: last, loading: false, error: null }
       })
     } catch (error) {
