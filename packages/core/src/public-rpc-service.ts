@@ -1064,6 +1064,8 @@ export class AgentMuxRpcService {
     if (owner?.runtimeId !== runtimeId) throw unavailable()
     await assertCurrent()
     const proof = await caller.client.attestMoteGroupThreadCall({ caller: { agentSessionId: caller.agentSessionId, capability: caller.capability },
+    if (!isDeepStrictEqual(await route.client.agentMessageAuthority(), binding.groupAuthority))
+      throw new AgentMuxError('The original Group Core connection presents a different key. Keep the original operation.', 'HOST_ROUTE_KEY_MISMATCH')
       binding, request, expectedRun: caller.session.run })
     await assertCurrent()
     const result = await route.client.forwardRpc(MOTE_GROUP_THREAD_CALL, { proof, request }, { ...(context.signal ? { signal: context.signal } : {}) },
