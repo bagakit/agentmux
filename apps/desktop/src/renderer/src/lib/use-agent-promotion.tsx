@@ -9,7 +9,7 @@ import { useAppStore } from '../store'
 
 /** Promotion selects a Mote in the original Takeover surface; it has no separate creation path. */
 export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'agent' }> | null | undefined,
-  title: string, reference?: WorkbenchProjectionSelection, regionId?: string) {
+  title: string, reference?: WorkbenchProjectionSelection, regionId?: string, onOpenHere?: (trigger?: HTMLElement) => void) {
   const [selection, setSelection] = useState<{ source: TakeoverSource; trigger: HTMLElement | null } | null>(null)
   function open(trigger?: HTMLElement) {
     if (!session) return
@@ -21,6 +21,7 @@ export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'age
       const exact = reference ?? (candidates.length === 1 ? candidates[0] : undefined)
       if (exact) {
         requireFocusAgentMenuLocation(state, session, exact)
+        if (onOpenHere) { onOpenHere(trigger); return }
         if (!state.focusExecutionSession(current.id, exact)) return
         state.requestRegionDerivedAction({ tabId: exact.tabId, regionId: exact.regionId, sessionId: current.id,
           runId: current.control.run.runId, actionId: 'mote-promotion' })

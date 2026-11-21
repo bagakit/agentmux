@@ -202,7 +202,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
         </WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
       </ContextMenu.Content>
     </DocumentOverlayPortal> : null}
-  </ContextMenu.Root>{promotion.feedback}{active ? <>{promotion.dialog}{restart.dialog}{stop.dialog}{connector.dialog}{reading?.mode === 'history' ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
+  </ContextMenu.Root>{promotion.feedback}{active ? <>{promotion.dialog ? <FocusWorkspaceStage>{promotion.dialog}</FocusWorkspaceStage> : null}{restart.dialog}{stop.dialog}{connector.dialog}{reading?.mode === 'history' ? <AgentSessionReadingSurface source={reading.source} label={reading.label} returnTrigger={origin.current} onClose={() => setReading(null)} /> : null}
     {reading?.mode === 'learn' ? <FocusWorkspaceStage><SessionLearningSurface source={reading.source} label={reading.label} active returnTrigger={origin.current as HTMLButtonElement | null} onClose={() => setReading(null)} /></FocusWorkspaceStage> : null}
     {takeover ? <FocusWorkspaceStage><SessionTakeoverSurface source={takeover} active returnTrigger={origin.current as HTMLButtonElement | null} onClose={() => setTakeover(null)} /></FocusWorkspaceStage> : null}</> : null}</>
 }

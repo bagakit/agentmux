@@ -28,7 +28,7 @@ const ThemeActionMoreIcon = semanticIconComponent('action.more')
 
 
 /** SessionPane owns identity/reading; layout and address actions arrive already bound to the Region. */
-export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind, executionHost, regionId, readOnly, onHistory, onTakeOver, onLearn, onDerived, onRefreshObservation, refreshing = false, portalTargetId = null, resultReview, recordDetails, nativeSession, currentConversationActions, forkAction }: {
+export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind, executionHost, regionId, readOnly, onHistory, onTakeOver, onPromotion, onLearn, onDerived, onRefreshObservation, refreshing = false, portalTargetId = null, resultReview, recordDetails, nativeSession, currentConversationActions, forkAction }: {
   name: string
   executorLabel: string
   sessionId: string
@@ -38,6 +38,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
   readOnly: boolean
   onHistory: ((trigger?: HTMLButtonElement) => void) | undefined
   onTakeOver?: ((trigger?: HTMLButtonElement) => void) | undefined
+  onPromotion?: ((trigger?: HTMLElement) => void) | undefined
   onLearn?: ((trigger?: HTMLButtonElement) => void) | undefined
   onDerived?: ((action: AgentDerivedAction, trigger?: HTMLButtonElement) => void) | undefined
   onRefreshObservation?: (() => void) | undefined
@@ -57,7 +58,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
   })
   const presentation = useContext(WorkbenchPresentationContext)
   const selectedRegion = useAppStore(state => Boolean(regionId && state.workbenchSpaceSelection?.regionId === regionId))
-  const promotion = useAgentPromotion(readOnly ? null : connectorSession, name, presentation.reference && regionId ? { ...presentation.reference, regionId } : undefined, regionId)
+  const promotion = useAgentPromotion(readOnly ? null : connectorSession, name, presentation.reference && regionId ? { ...presentation.reference, regionId } : undefined, regionId, onPromotion)
   const entries = useRegionMenuEntries()
   const active = useWorkbenchPresentationActive()
   const stop = useSessionStop(active)

@@ -7,7 +7,6 @@ import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
-import * as Dialog from '@agentmux/client-ui/components/Modal'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
@@ -25,7 +24,6 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { AgentPromotionRecovery } from './AgentPromotionRecovery'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { homeZoneId } from '../../../shared/space-addresses'
-import { DocumentOverlayPortal } from './WindowOverlayHost'
 
 const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
 const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
@@ -145,7 +143,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const [completion, setCompletion] = useState<AgentMuxSpaceMutationReport | null>(null)
   const completionHeading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
-    if (completion && active) completionHeading.current?.focus({ preventScroll: true })
+    if (completion && active) {
+      if (surface.current) surface.current.scrollTop = 0
+      completionHeading.current?.focus({ preventScroll: true })
+    }
   }, [completion, active])
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -160,7 +161,6 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   function close(cancel = true) {
     cancelled.current = cancel
     activeRef.current = false
-    if (promotion) { onCloseRef.current(); return }
     setClosing(true)
   }
   useEffect(() => {
@@ -200,11 +200,11 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       node.querySelector<HTMLButtonElement>('[aria-label="Cancel takeover"]'))?.focus({ preventScroll: true })
   }
   useLayoutEffect(() => {
-    if (promotion || !active || closing || !surface.current) return
+    if (!active || closing || !surface.current) return
     const node = surface.current, parent = node.parentElement
     const previous = originalInvoker(node)
     returnFocus.current = previous
-    const held = Array.from(parent?.children ?? []).filter((item): item is HTMLElement => item instanceof HTMLElement && item !== node)
+    const held = Array.from(parent?.children ?? []).filter((item): item is HTMLElement => 'inert' in item && item !== node)
       .map(item => ({ item, inert: item.inert }))
     held.forEach(({ item }) => { item.inert = true })
     // The Region menu yields its close focus; the local surface owns entry focus,
@@ -216,7 +216,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       const target = previous?.isConnected ? previous : parent?.querySelector<HTMLElement>('.agent-region-header__more')
       restoreFocus(node, target)
     }
-  }, [active, closing, promotion])
+  }, [active, closing])
   async function accept(report: AgentMuxSpaceMutationReport, observed?: AgentOperationFeedback, submittedHere = false) {
     if (!mounted.current || submitted.current) return
     if (observed) settleAgentCreation(observed, report)
@@ -407,15 +407,24 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     </div>
   </Notice> : null
   const newMote = Boolean(workingSource.coreRequest?.moteMain)
-  const stage = <section ref={surface} className={promotion ? 'session-takeover session-takeover--promotion' : 'session-takeover'} aria-label={source.derived ? `${source.derived.label}: choose an Agent` : promotion ? 'Agent Promotion' : 'Take over this work'} data-derived-action={source.derived?.id} hidden={!active} inert={closing || !active}
+  const destinationField = !chooseDisplayFirst ? <SelectionField label="Takeover destination" value={destinationKey} missingOptionLabel="Selected destination unavailable" missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers." onValueChange={value => { setDestinationKey(value); setSelected(null) }} disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
+    options={[{ value: '', label: promotion ? 'Choose an existing Mote' : 'Choose a destination' }, ...destinations]} /> : null
+  const placementField = <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
+    <SelectionField label="Takeover display location" value={placementKey} missingOptionLabel="Selected display location unavailable" onValueChange={value => { setPlacementKey(value); setSelected(null) }}
+      disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
+      options={chooseDisplayFirst ? [{ value: '', label: 'Choose a display location' }, ...placements] : placements} />
+  </details>
+  const executorPicker = source.derived || destination || workingSource.coreRequest
+    ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || !source.derived && !destination}
+      onSelect={id => { void choose(id) }} /> : null
+  return <section ref={surface} className={promotion ? 'session-takeover session-takeover--promotion' : 'session-takeover'} aria-label={source.derived ? `${source.derived.label}: choose an Agent` : promotion ? 'Agent Promotion' : 'Take over this work'} data-derived-action={source.derived?.id} hidden={!active} inert={closing || !active}
     data-motion-active={active} data-state={closing ? 'closing' : 'open'} data-promotion-complete={completion ? '' : undefined} aria-busy={busy || creatingClub}
     onKeyDown={event => {
-      if (!promotion && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
+      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close() }
     }}>
     <div className="session-takeover__content">
       {!promotion ? origin : null}
       <header className="session-takeover__heading">
-        {promotion ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}
         <div className="session-takeover__heading-copy">
           {promotion ? <span className="session-takeover__promotion-label"><ThemePromotionIcon size={15} aria-hidden="true" />Agent Promotion</span> : null}
           {completion ? <div className="session-takeover__promotion-result">
@@ -428,9 +437,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
             {issue ? <p role="status">{issue}</p> : null}
           </div> : <>
             <h2>{source.derived ? source.derived.label : promotion ? 'Continue in a Mote.' : 'Keep the work moving.'}</h2>
-            <p>{source.derived ? 'Choose an Agent to start this from the original work.' : previousRequest ? 'The earlier takeover Agent was closed. Choose an Agent to take over again.' : promotion ? 'Carry the work and its context forward.' : 'Choose where the next Agent takes over.'}</p>
+            <p>{source.derived ? 'Choose an Agent to start this from the original work.' : previousRequest ? 'The earlier takeover Agent was closed. Choose an Agent to take over again.' : promotion ? 'Give this work a home that can carry it forward.' : 'Choose where the next Agent takes over.'}</p>
           </>}
         </div>
+        {promotion ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}
         <IconButton type="button" className="session-takeover__cancel" aria-label={completion ? 'Back to original work' : 'Cancel takeover'}
           title={completion ? 'Back to original work · Esc' : 'Cancel · Esc'} onClick={() => close()}><ThemeActionCancelIcon size={16} /></IconButton>
       </header>
@@ -440,39 +450,42 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           <summary><span>Instruction</span><small>Sent to the new Agent with the original work</small></summary>
           <p>{source.derived.instruction.trim()}</p>
         </details> : null}
-        {!promotion ? history : null}
-        {!source.derived ? <>
-          {!chooseDisplayFirst ? <SelectionField label="Takeover destination" value={destinationKey} missingOptionLabel="Selected destination unavailable" missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers." onValueChange={value => { setDestinationKey(value); setSelected(null) }} disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
-            options={[{ value: '', label: source.destinationKind === 'club' ? 'Choose an existing Mote' : 'Choose a destination' }, ...destinations]} /> : null}
-          <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
-            <SelectionField label="Takeover display location" value={placementKey} missingOptionLabel="Selected display location unavailable" onValueChange={value => { setPlacementKey(value); setSelected(null) }}
-              disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
-              options={chooseDisplayFirst ? [{ value: '', label: 'Choose a display location' }, ...placements] : placements} />
-          </details>
-          {placement && !destinations.length ? <p>No destination is confirmed for this Group. Choose another display location.</p> : null}
-          {promotion && !destination && !workingSource.clubPreparation ? <div className="session-takeover__club-create">
-            <div className="session-takeover__club-intro">
+        {promotion ? <>
+          {chooseDisplayFirst ? placementField : null}
+          <div className="session-takeover__promotion-paths">
+            <section className="session-takeover__promotion-path">
+              <h3>Join an existing Mote</h3>
+              <p>Continue this work in a new Thread.</p>
+              {destinationField}
+              {destination && !workingSource.coreRequest && !busy && !creatingClub && !unconfirmed && !closedRequest
+                ? <p className="session-takeover__notice">Choose an Agent to start the Thread.</p> : null}
+              {executorPicker}
+            </section>
+            {!destination && !workingSource.clubPreparation ? <section className="session-takeover__promotion-path">
               <h3>Start a new Mote</h3>
-              <p>The new Agent takes over as its Main.</p>
-            </div>
-            <div>
-              <label htmlFor={clubExecutorFieldId}>Executor</label>
-              <SelectionField id={clubExecutorFieldId} label="New Mote Executor" value={clubExecutor} onValueChange={setClubExecutorChoice} disabled={busy || creatingClub || unconfirmed}
-                options={[{ value: '', label: 'Choose an Executor' }, ...clubExecutors.map(executor => ({ value: executor.id, label: executor.label }))]} />
-            </div>
-            <Button type="button" variant="primary" disabled={!placement || !clubExecutors.some(executor => executor.id === clubExecutor) || busy || creatingClub || unconfirmed ||
-              hasUnfinishedClub ||
-              closedRequest !== null || config?.promotion?.enabled === false} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Mote and take over</Button>
-            {!creatingClub && !busy && (config?.promotion?.enabled === false || hasUnfinishedClub) ? <p className="session-takeover__club-blocked">
-              {hasUnfinishedClub ? 'Review the unfinished Mote preparation below to continue.' : 'New Mote creation is turned off in Promotion settings.'}
-            </p> : null}
-          </div> : null}
-        </> : null}
+              <p>Make the next Agent the Mote’s first Main.</p>
+              <div className="session-takeover__club-create">
+                <div>
+                  <label htmlFor={clubExecutorFieldId}>Executor</label>
+                  <SelectionField id={clubExecutorFieldId} label="New Mote Executor" value={clubExecutor} onValueChange={setClubExecutorChoice} disabled={busy || creatingClub || unconfirmed}
+                    options={[{ value: '', label: 'Choose an Executor' }, ...clubExecutors.map(executor => ({ value: executor.id, label: executor.label }))]} />
+                </div>
+                <Button type="button" variant="primary" disabled={!placement || !clubExecutors.some(executor => executor.id === clubExecutor) || busy || creatingClub || unconfirmed ||
+                  hasUnfinishedClub || closedRequest !== null || config?.promotion?.enabled === false} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Mote and take over</Button>
+              </div>
+              {!creatingClub && !busy && (config?.promotion?.enabled === false || hasUnfinishedClub) ? <p className="session-takeover__club-blocked">
+                {hasUnfinishedClub ? 'Review the unfinished Mote preparation below to continue.' : 'New Mote creation is turned off in Promotion settings.'}
+              </p> : null}
+            </section> : null}
+          </div>
+          {chooseDisplayFirst ? null : placementField}
+        </> : <>
+          {history}
+          {!source.derived ? <>{destinationField}{placementField}</> : null}
+          {executorPicker ?? <p className="session-takeover__notice">{!placement ? 'Choose where to show the new Agent.' : 'Choose a destination to see available Agents.'}</p>}
+        </>}
+        {placement && !destinations.length && !source.derived ? <p className="session-takeover__notice">No destination is confirmed for this Group. Choose another display location.</p> : null}
         {notice ? <p className="session-takeover__notice" role="status">{notice}</p> : null}
-        {promotion && destination && !workingSource.coreRequest && !busy && !creatingClub && !unconfirmed && !closedRequest
-          ? <p className="session-takeover__notice">Choose an Agent to start a Thread.</p> : null}
-        {source.derived || destination || workingSource.coreRequest ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || !source.derived && !destination}
-          onSelect={id => { void choose(id) }} /> : !placement || source.destinationKind !== 'club' ? <p className="session-takeover__notice">{!placement ? 'Choose where to show the new Agent.' : 'Choose a destination to see available Agents.'}</p> : null}
         <div className="session-takeover__footer" aria-live="polite">
           {busy ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />{unconfirmed || closedRequest ? 'Checking the original request…' : 'Passing the work to your Agent…'}</span>
             : creatingClub ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />Preparing the Mote…</span>
@@ -484,28 +497,4 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       </div> : null}
     </div>
   </section>
-  if (!promotion) return stage
-  return <Dialog.Root open={active} onOpenChange={open => { if (!open) close() }}>
-    <DocumentOverlayPortal component={Dialog.Portal}>
-      <Dialog.Overlay className="dialog-scrim promotion-window-scrim" />
-      <Dialog.Content className="promotion-window" data-overlay-window-workface="" aria-describedby={undefined}
-        onOpenAutoFocus={event => {
-          const node = surface.current
-          if (!node) return
-          event.preventDefault()
-          returnFocus.current = originalInvoker(node)
-          focusChoice(node)
-        }}
-        onCloseAutoFocus={event => {
-          event.preventDefault()
-          const target = returnFocus.current
-          if (!cancelled.current || !target?.isConnected) return
-          const doc = target.ownerDocument
-          if (!doc.activeElement || doc.activeElement === doc.body) target.focus({ preventScroll: true })
-        }}>
-        <Dialog.Title className="sr-only">Agent Promotion</Dialog.Title>
-        {stage}
-      </Dialog.Content>
-    </DocumentOverlayPortal>
-  </Dialog.Root>
 }

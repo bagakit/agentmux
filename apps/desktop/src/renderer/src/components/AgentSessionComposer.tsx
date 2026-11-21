@@ -182,6 +182,7 @@ function SessionComposerSurface({ source, ...props }: AgentComposerProps & {
 
 export function AgentSessionComposer({
   pendingLayout,
+  pendingDeliveryObscured,
   sessionId,
   paneSession,
   ownerKey = sessionId,
@@ -200,6 +201,7 @@ export function AgentSessionComposer({
   visible = true
 }: {
   pendingLayout?: PendingDeliveryLayout | undefined
+  pendingDeliveryObscured?: boolean | undefined
   sessionId: string
   /** A Pane binds its exact local original. Null is unconfirmed. Standalone surfaces discover by ID. */
   paneSession?: ComposerSessionOwner | null | undefined
@@ -593,7 +595,7 @@ export function AgentSessionComposer({
   const sendImmediately = useMemo(() => queued.some(entry => entry.immediateSend), [queued])
 
   return (
-    <SessionMailbox pendingLayout={deliveryLayout} key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
+    <SessionMailbox pendingLayout={deliveryLayout} pendingDeliveryObscured={pendingDeliveryObscured} key={sessionId} inputHistory={inputHistory} historyResourceReader={inputHistory.resourceReader} userMessages={inputHistory.messages} onHistoryVisible={inputHistory.setMailboxOpen} mailboxOrigin={mailboxOrigin} reading={reading} onRevealMessage={onRevealMessage} visible={visible} system={inbox} timeline={timeline}
         noticePresentation={feedback.failure ? { id: 'tool', content: <ComposerFeedback compact failure={feedback.failure} onDismiss={feedback.dismiss} /> } : undefined}
         progressSession={!source && !readOnly && session?.kind === 'agent' ? session : undefined}
         originalProgress={!readOnly ? source?.originalProgress : undefined}

@@ -54,138 +54,135 @@
 .session-takeover__issue p { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-takeover__issue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.promotion-window-scrim[data-state='open'] { background: var(--surface-0); animation: none; backdrop-filter: none; }
-.promotion-window {
-  position: absolute;
-  inset: 0;
-  pointer-events: auto;
-  outline: none;
-  background: var(--surface-0);
-}
-.promotion-window .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
+.agent-surface:has(> .session-takeover--promotion:not([hidden])) { isolation: isolate; }
+.workbench-region:has(.session-takeover--promotion:not([hidden])) > .workbench-region__close { visibility: hidden; }
 .session-takeover--promotion {
-  --promotion-gutter: clamp(20px, 7cqi, 96px);
+  z-index: 45;
   container: agent-promotion / inline-size;
   inset: 0;
   padding: 0;
   justify-content: flex-start;
   background: var(--surface-0);
 }
-.session-takeover--promotion .session-takeover__content { width: 100%; }
+.session-takeover--promotion .session-takeover__content {
+  --promotion-gutter: max(clamp(18px, 4.5cqi, 54px), calc((100cqi - 960px) / 2));
+  flex: none;
+  width: 100%;
+}
 .session-takeover--promotion .session-takeover__heading {
   position: relative;
   isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.09fr);
   align-items: center;
-  min-block-size: clamp(260px, 35cqi, 440px);
+  gap: 0;
+  min-block-size: clamp(208px, 31cqi, 350px);
   margin: 0;
-  padding: clamp(46px, 8cqi, 88px) max(var(--promotion-gutter), calc((100cqi - 1200px) / 2));
+  padding: 26px var(--promotion-gutter);
+  color: #f5efe0;
+  background: radial-gradient(ellipse at 18% 54%, #283429, #171c17 51%, #141414 79%);
   overflow: hidden;
-  color: #f6f5ee;
-  background: radial-gradient(ellipse at 22% 40%, #263027, #151915 45%, #0e100f 76%);
 }
 .session-takeover__promotion-art {
-  position: absolute;
-  inset: 50% max(0px, calc((100cqi - 1440px) / 2)) auto auto;
-  inline-size: min(66%, 840px);
-  block-size: auto;
-  transform: translateY(-50%);
-  mask-image: linear-gradient(90deg, transparent, black 36%),
-    linear-gradient(180deg, transparent, black 8%, black 95%, transparent);
+  display: block;
+  inline-size: calc(100% + min(9cqi, 100px));
+  max-block-size: 320px;
+  margin-inline-start: max(-9cqi, -100px);
+  object-fit: contain;
+  object-position: right center;
+  mask-image: linear-gradient(90deg, transparent, black 32%, black 93%, transparent),
+    linear-gradient(180deg, transparent, black 7%, black 95%, transparent);
   mask-composite: intersect;
   pointer-events: none;
 }
-.session-takeover--promotion .session-takeover__heading-copy { position: relative; }
+.session-takeover--promotion .session-takeover__heading-copy { z-index: 2; min-inline-size: 0; }
 .session-takeover__promotion-label {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-block-end: 12px;
-  color: #decba7;
-  font: 550 var(--fs-meta)/1.4 var(--font-mono);
-  letter-spacing: .14em;
+  gap: 7px;
+  margin-block-end: 11px;
+  color: #e2c89b;
+  font: 570 var(--fs-meta)/1.35 var(--font-mono);
+  letter-spacing: .105em;
   text-transform: uppercase;
 }
 .session-takeover--promotion .session-takeover__heading h2 {
-  max-inline-size: 14ch;
-  color: inherit;
-  font-size: clamp(32px, 5.8cqi, 78px);
-  font-weight: 610;
-  letter-spacing: -.052em;
+  max-inline-size: 12ch;
+  color: #f5efe0;
+  font-size: clamp(32px, 6.2cqi, 68px);
+  font-weight: 590;
+  letter-spacing: -.058em;
   line-height: .99;
   text-wrap: balance;
 }
 .session-takeover--promotion .session-takeover__heading p {
-  max-inline-size: 26ch;
+  max-inline-size: 30ch;
   margin-block-start: 12px;
-  color: #cacdc1;
-  font-size: var(--fs-prose);
-  text-wrap: balance;
+  color: #d3d4c7;
+  font-size: var(--fs-body);
 }
 .session-takeover--promotion .session-takeover__cancel {
   position: absolute;
-  inset: 14px 16px auto auto;
+  z-index: 3;
+  inset: 10px 12px auto auto;
   color: #eeeae2;
-  background: #272a25;
+  background: #2a2c27;
 }
-.session-takeover--promotion .session-takeover__cancel:hover { background: #42463d; }
-.session-takeover--promotion .session-takeover__body { width: 100%; padding: clamp(18px, 4cqi, 42px) max(var(--promotion-gutter), calc((100cqi - 1200px) / 2)); }
+.session-takeover--promotion .session-takeover__cancel:hover { background: #45493f; }
+.session-takeover--promotion .session-takeover__body { padding: clamp(16px, 3.3cqi, 32px) var(--promotion-gutter); }
 .session-takeover--promotion .session-takeover__origin {
-  padding-block-end: 14px;
-  margin-block-end: 16px;
-  border-block-end: 1px solid var(--line-soft);
+  gap: 8px;
+  margin-block-end: 14px;
   color: var(--text-2);
 }
 .session-takeover--promotion .session-takeover__origin > .session-takeover__from { flex: none; color: var(--text-3); }
-.session-takeover--promotion .session-takeover__origin > span[title] { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
-.session-takeover--promotion .selection-field { min-block-size: 36px; }
-.session-takeover--promotion .session-takeover__placement { margin-block: 4px 12px; }
-.session-takeover__club-create {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(98px, max-content) max-content;
-  align-items: end;
-  gap: 10px;
-  margin-block: 0 16px;
-  padding-block-start: 14px;
-  border-block-start: 1px solid var(--line-soft);
+.session-takeover--promotion .session-takeover__origin > span[title] { font-weight: 590; white-space: normal; overflow-wrap: anywhere; }
+.session-takeover__promotion-paths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(8px, 2cqi, 18px); }
+.session-takeover__promotion-paths:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+.session-takeover__promotion-path {
+  min-inline-size: 0;
+  padding: clamp(13px, 2.6cqi, 24px);
+  border: 1px solid color-mix(in srgb, var(--green) 14%, var(--line-soft));
+  border-radius: var(--radius-lg);
+  background: linear-gradient(144deg, color-mix(in srgb, var(--green) 7%, var(--surface-1)), var(--surface-1) 74%);
 }
-.session-takeover__club-intro h3 { margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 620; }
-.session-takeover__club-intro p, .session-takeover__club-blocked {
-  margin: 4px 0 0;
-  color: var(--text-2);
-  font-size: var(--fs-meta);
-  line-height: 1.45;
+.session-takeover__promotion-path + .session-takeover__promotion-path {
+  border-color: color-mix(in srgb, #bd9761 19%, var(--line-soft));
+  background: linear-gradient(144deg, color-mix(in srgb, #bd9761 8%, var(--surface-1)), var(--surface-1) 74%);
 }
+.session-takeover__promotion-path h3 { margin: 0; color: var(--text); font-size: clamp(16px, 2.5cqi, 25px); font-weight: 610; letter-spacing: -.035em; }
+.session-takeover__promotion-path p { margin: 5px 0 14px; color: var(--text-2); font-size: var(--fs-body); line-height: 1.45; }
+.session-takeover__promotion-path p.session-takeover__notice { margin: 12px 0 8px; }
+.session-takeover--promotion .selection-field, .session-takeover__club-create > button { min-block-size: 36px; }
+.session-takeover--promotion .session-takeover__placement { margin-block: 6px 4px; }
+.session-takeover__club-create { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.session-takeover__club-create > div { flex: 1 1 98px; min-inline-size: 0; }
 .session-takeover__club-create label { display: block; margin-block-end: 4px; color: var(--text-2); font-size: var(--fs-meta); }
-.session-takeover__club-create > button { min-block-size: 36px; text-align: start; }
-.session-takeover__club-create > button:disabled { opacity: 1; color: var(--text-2); background: var(--surface-2); box-shadow: var(--hl); }
-.session-takeover__club-blocked { grid-column: 1 / -1; margin: 0; }
+.session-takeover__club-create > button { max-inline-size: 100%; text-align: start; white-space: normal; }
+.session-takeover__promotion-path .session-takeover__club-blocked { margin: 10px 0 0; font-size: var(--fs-meta); }
 .session-takeover--promotion .session-takeover__issue { margin-block: 0 14px; }
-.session-takeover__promotion-history { margin-block-start: 12px; border-block-start: 1px solid var(--line-soft); }
+.session-takeover--promotion .session-takeover__footer { padding-top: 10px; }
+.session-takeover__promotion-history { margin-block-start: 10px; }
 .session-takeover__promotion-history:empty { display: none; }
 .session-takeover__promotion-history .session-takeover__retained { margin: 0; }
 .session-takeover__promotion-history .session-takeover__retained > summary { color: var(--text-2); }
-@container agent-promotion (max-width: 590px) {
-  .session-takeover--promotion .session-takeover__heading { min-block-size: 220px; }
-  .session-takeover--promotion .session-takeover__heading-copy { max-inline-size: 58%; }
-  .session-takeover--promotion .session-takeover__heading p { max-inline-size: 22ch; }
-  .session-takeover__promotion-art { inline-size: 60%; }
-  .session-takeover__club-create { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .session-takeover__club-intro { grid-column: 1 / -1; }
+@container agent-promotion (max-width: 555px) {
+  .session-takeover__promotion-paths { grid-template-columns: minmax(0, 1fr); }
+  .session-takeover--promotion .session-takeover__heading { padding-block: 36px 23px; grid-template-columns: minmax(0, 1fr) minmax(0, .94fr); }
+  .session-takeover__promotion-art {
+    inline-size: calc(100% + 17cqi);
+    margin-inline-start: -17cqi;
+  }
 }
-@container agent-promotion (max-width: 350px) {
-  .session-takeover--promotion .session-takeover__heading { min-block-size: 205px; padding-block: 40px 24px; }
-  .session-takeover--promotion .session-takeover__heading-copy { max-inline-size: 58%; }
-  .session-takeover__promotion-art { inline-size: 64%; }
-  .session-takeover__club-create { grid-template-columns: minmax(0, 1fr); }
+@container agent-promotion (max-width: 410px) {
+  .session-takeover--promotion .session-takeover__heading { min-block-size: 185px; padding-block: 28px 16px; }
 }
-
-.session-takeover--promotion[data-promotion-complete] .session-takeover__heading { min-block-size: 100dvh; }
+@container agent-promotion (max-width: 325px) {
+  .session-takeover--promotion .session-takeover__heading { grid-template-columns: minmax(0, 1fr); padding-block: 22px 0; }
+  .session-takeover--promotion .session-takeover__heading h2 { font-size: 31px; }
+  .session-takeover__promotion-art { justify-self: end; inline-size: min(88%, 228px); margin: 0; }
+}
+.session-takeover--promotion[data-promotion-complete] .session-takeover__content { display: grid; min-block-size: 100%; }
 .session-takeover__promotion-result { display: grid; justify-items: start; gap: 16px; }
 .session-takeover__promotion-result > p { margin: 0; overflow-wrap: anywhere; }
 .session-takeover__promotion-result > h2:focus-visible { outline-offset: 6px; }
@@ -209,18 +206,19 @@
   opacity: 0;
   pointer-events: none;
 }
-.session-takeover--promotion[data-promotion-complete] .session-takeover__heading::before {
+.session-takeover--promotion[data-promotion-complete] .session-takeover__heading::after {
   content: '';
   position: absolute;
+  z-index: 1;
   inset: 0;
-  background: linear-gradient(112deg, transparent 18%, #e4b86b21 44%, #fdf3cc52 50%, transparent 59%);
+  background: linear-gradient(112deg, transparent 26%, #e4b86b19 43%, #fdf3cc3b 50%, transparent 64%);
   opacity: 0;
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .session-takeover__promotion-seal { animation: promotion-seal 620ms var(--ease-enter) both; }
   .session-takeover__promotion-seal::after { animation: promotion-ring 850ms var(--ease-enter) 90ms both; }
-  .session-takeover--promotion[data-promotion-complete] .session-takeover__heading::before { animation: promotion-light 880ms var(--ease-enter) both; }
+  .session-takeover--promotion[data-promotion-complete] .session-takeover__heading::after { animation: promotion-light 880ms var(--ease-enter) both; }
 }
 @keyframes promotion-seal { from { transform: scale(.76); } to { transform: none; } }
 @keyframes promotion-ring { 15% { opacity: .9; } to { opacity: 0; transform: scale(1.85); } }

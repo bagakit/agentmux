@@ -277,7 +277,7 @@ export function SessionPane({
   const consumerScope = useMemo(() => ({ sessionIds: [sessionId], navigation: visible && !readOnly,
     timeline: observationVisible, sessionActivityTime: observationVisible }), [sessionId, visible, readOnly, observationVisible])
   const projectionPolicy = sessionRegionProjectionPolicy(readOnly)
-  const [takeoverSelection, setTakeoverSelection] = useState<{ key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLButtonElement | null; derived?: AgentDerivedAction; destinationKind?: 'club' } | null>(null)
+  const [takeoverSelection, setTakeoverSelection] = useState<{ key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLElement | null; derived?: AgentDerivedAction; destinationKind?: 'club' } | null>(null)
   const [learningSelection, setLearningSelection] = useState<{ key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLButtonElement | null; open: boolean } | null>(null)
   const primaryPresentation = useWorkbenchBrowserPresentation()
   const primaryReference = primaryPresentation.reference
@@ -742,6 +742,8 @@ export function SessionPane({
   }, [takeoverKey, takeoverSelection])
   const takeOverAt = (origin: OpenHttpLinkOrigin, displayId: string | null = null) => surfaceKind === 'agent' && projectionPolicy.allowsRecovery && origin.tabId && origin.regionId
     ? (trigger?: HTMLButtonElement) => setTakeoverSelection({ key: takeoverKey, displayId, origin, trigger: trigger ?? null }) : undefined
+  const promoteAt = (origin: OpenHttpLinkOrigin, displayId: string | null = null) => surfaceKind === 'agent' && projectionPolicy.allowsRecovery && origin.tabId && origin.regionId
+    ? (trigger?: HTMLElement) => setTakeoverSelection({ key: takeoverKey, displayId, origin, trigger: trigger ?? null, destinationKind: 'club' }) : undefined
   const onTakeOver = takeOverAt(mailboxOrigin)
   // A user's new-agent action uses the same in-place surface and creation path as Take over.
   const derivedAt = (origin: OpenHttpLinkOrigin, displayId: string | null = null) => surfaceKind === 'agent' && projectionPolicy.allowsRecovery && origin.tabId && origin.regionId
@@ -763,12 +765,17 @@ export function SessionPane({
       return
     }
     if (derivedRequest.actionId === 'pass-on-experience') { learnAt(mailboxOrigin)?.(); return }
-    if (derivedRequest.actionId === 'mote-promotion') { setTakeoverSelection({ key: takeoverKey, displayId: null, origin: mailboxOrigin, trigger: null, destinationKind: 'club' }); return }
+    if (derivedRequest.actionId === 'mote-promotion') { promoteAt(mailboxOrigin)?.(); return }
     if (derivedRequest.actionId === 'take-over') { takeOverAt(mailboxOrigin)?.(); return }
     const action = useAppStore.getState().config?.agentDerivedActions?.actions?.find(item => item.id === derivedRequest.actionId && item.base === 'new-agent')
     if (action) derivedAt(mailboxOrigin)?.(action)
     else useAppStore.getState().reportError(new Error('This derived action changed or was removed. Nothing was started; the original Agent is kept.'), { kind: 'indeterminate' })
   }, [derivedRequest?.nonce, visible])
+  function promotionCovers(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
+    return takeoverSelection?.destinationKind === 'club' && takeoverSelection.key === takeoverKey &&
+      takeoverSelection.displayId === displayId && JSON.stringify(takeoverSelection.origin) === JSON.stringify(origin)
+  }
+  const promotionCoversPrimary = promotionCovers(mailboxOrigin)
   const takeoverAt = (origin: OpenHttpLinkOrigin, active: boolean, displayId: string | null = null) => <>{learningSelection?.key === takeoverKey && learningSelection.displayId === displayId &&
     JSON.stringify(learningSelection.origin) === JSON.stringify(origin) && takeoverOriginal?.hostId ? <SessionLearningSurface key={takeoverKey} active={active && learningSelection.open}
       source={{ hostId: takeoverOriginal.hostId, agentSessionId: sessionId }} label={agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId}
@@ -977,6 +984,7 @@ export function SessionPane({
     <AgentRegionHeader name={name} executorLabel={surfaceKind === 'terminal' ? 'Shell' : executorLabel}
       sessionId={sessionId} sessionKind={surfaceKind} executionHost={preSnapshotHost}
       regionId={origin.regionId} readOnly={readOnly} portalTargetId={portalTargetId} onHistory={onHistory} onTakeOver={retainedHistory?.state === 'deleted' ? undefined : takeOverAt(origin, displayId)}
+      onPromotion={promoteAt(origin, displayId)}
       onLearn={retainedHistory?.state === 'deleted' ? undefined : learnAt(origin, displayId)} onDerived={retainedHistory?.state === 'deleted' ? undefined : derivedAt(origin, displayId)}
       recordDetails={!session && retainedHistory && (retainedHistory.state === 'retired' || retainedHistory.state === 'deleted') ? <SessionRecordDetails key={JSON.stringify([retainedHistory.hostId, retainedHistory.agentSessionId])} target={{ hostId: retainedHistory.hostId, agentSessionId: retainedHistory.agentSessionId }} deleted={retainedHistory.state === 'deleted'} onDeleted={historyCatalogue.acceptDeletion} /> : undefined}
       currentConversationActions={currentConversationActions(origin)} forkAction={action => currentConversationActions(origin, { id: action.id, label: action.label, instruction: action.instruction })} resultReview={resultReview}
@@ -1043,7 +1051,7 @@ export function SessionPane({
       {sessionHeader()}
       {takeoverSurface}
       <div className="agent-body">{acceptedSurface}</div>
-      {!readOnly ? <PaneAgentComposer {...composerExecutionProps} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} /> : null}
+      {!readOnly ? <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} /> : null}
     </section>)
   }
 
@@ -1146,7 +1154,7 @@ export function SessionPane({
             restore: 'Check again to read the same Session identity; no Agent will be started.' }
         }} actions={<Button type="button" disabled={historyCatalogue.loading}
           onClick={historyCatalogue.refresh}><ThemeActionRefreshIcon size={12} /> Check again</Button>} /> : null}
-        {!readOnly && surfaceKind === 'agent' ? <PaneAgentComposer {...composerExecutionProps} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} /> : null}
+        {!readOnly && surfaceKind === 'agent' ? <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} /> : null}
       </section>
     )
   }
@@ -1382,6 +1390,7 @@ export function SessionPane({
       {...(hasAgentComposer ? { onAnnotate: annotateMessage } : {})}
       renderFrame={renderPresentationFrame} selectRegion={() => onPresentationSelected?.(target)}
       {...(hasAgentComposer ? { renderComposer: (pendingLayout: PendingDeliveryLayout) => <ProjectedAgentComposer {...composerExecutionProps} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} target={target} origin={linkOrigin} reveal={revealMailboxMessage} sessionId={session.id}
+        pendingDeliveryObscured={promotionCovers(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!))}
         visible={target.visible !== false && viewMode !== 'terminal' && canReadConversation} {...(tabName ? { tabName } : {})} /> } : {})}
     />) : null}
     <ConversationProcessSurface><section
@@ -1498,7 +1507,7 @@ export function SessionPane({
           data-input-surface={session.kind === 'agent' && viewMode === 'terminal' ? 'terminal' : 'activity'}
           aria-label={viewMode === 'terminal' ? 'Agent input channel' : undefined}
         >
-          <PaneAgentComposer {...composerExecutionProps} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} mailboxOrigin={mailboxOrigin} onRevealMessage={revealMailboxMessage} onOpenTerminal={openTerminal} key={sessionId} sessionId={session.id} resultReview={composerReview} visible={visible} {...(tabName ? { tabName } : {})} />
+          <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} mailboxOrigin={mailboxOrigin} onRevealMessage={revealMailboxMessage} onOpenTerminal={openTerminal} key={sessionId} sessionId={session.id} resultReview={composerReview} visible={visible} {...(tabName ? { tabName } : {})} />
         </div>
       ) : null}
     </section></ConversationProcessSurface>
