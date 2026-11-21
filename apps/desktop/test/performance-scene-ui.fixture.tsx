@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import type { AgentMuxPreloadApi } from '../src/shared/contracts'
 import {
-  parseRendererSceneCaptureResult, rendererSceneStatus, RENDERER_ALLOCATION_POLICY, RENDERER_TRACE_CATEGORIES,
+  parseRendererSceneCaptureResult, rendererAllocationsArtifact, rendererSceneStatus, RENDERER_ALLOCATION_POLICY, RENDERER_TRACE_CATEGORIES,
   type RendererSceneCaptureInput, type RendererSceneCaptureResult, type RendererSceneInspection,
   type RendererPerformanceScene, type RendererScenePhase, type RendererV8ProfileTarget,
 } from '@agentmux/core/control'
@@ -26,7 +26,7 @@ import { currentPerformanceCaptureTarget } from '../src/renderer/src/components/
 import { registerPerformanceCaptureIpc } from '../src/main/performance-capture-ipc'
 import { performanceAttributionSnapshots as snapshots } from '../scripts/fixtures/performance-panel/data'
 import { composerConfig } from './helpers/composer-dom-fixture'
-import * as profileAnalysis from '../src/renderer/src/lib/renderer-profile-analysis'
+import * as profileAnalysis from '@agentmux/core/control'
 
 // Controlled original wire material, not a machine measurement or native sampling proof.
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -127,6 +127,24 @@ it('opens the actual Panel with inspect only and sends one exact scene click thr
   expect(sceneNode().textContent).toContain('version unknown')
 })
 
+it('shows the original Scene with unmapped samples and an honest empty stack list', async () => {
+  const original = material(target()), result = original.scene.allocations.result!
+  result.profile!.head.children = []
+  const artifact = rendererAllocationsArtifact(result.profile)
+  result.profileBytes = artifact.bytes
+  result.sha256 = hash(result.profile)
+  result.issues = [artifact.attributionIssue!]
+  capturePort.mockResolvedValue(original)
+  await open(); await collect()
+  const summary = [...sceneNode().querySelectorAll('summary')].find(element => element.textContent === 'Sampled allocation stacks')!
+  const panel = summary.parentElement as HTMLDetailsElement
+  await act(async () => { panel.open = true; panel.dispatchEvent(new Event('toggle')) }); await settle()
+  expect(panel.textContent).toContain('1 of 1 original allocation samples have no matching call stack')
+  expect(panel.textContent).toContain('No positive sizes were attributed to the returned call stacks')
+  expect(panel.querySelector('.performance-allocation-list')).toBeNull()
+  expect(button('Export allocation profile', sceneNode())).toBeDefined()
+})
+
 it('missing or mismatched Renderer source cannot start capture while existing observations stay readable', async () => {
   await open()
   const missing = structuredClone(snapshots.fresh), mismatch = structuredClone(snapshots.fresh)
@@ -180,7 +198,7 @@ it('exports partial save-unknown scene and each available original profile witho
   await open(); await collect()
   expect(sceneNode().textContent).toContain('Scene partial'); expect(sceneNode().textContent).toContain('local file may have changed')
   expect(sceneNode().textContent).toContain('no replacement was sampled')
-  for (const name of ['Export scene', 'CPU profile', 'Allocation profile']) await click(button(name, sceneNode()))
+  for (const name of ['Export scene', 'CPU profile', 'Export allocation profile']) await click(button(name, sceneNode()))
   expect(button('Timeline', sceneNode())).toBeUndefined()
   expect(downloads.map(x => x.name)).toEqual(['performance-scene.json', 'renderer.cpuprofile', 'renderer.heapprofile'])
   expect(await downloads[0]!.blob.text()).toBe(JSON.stringify(original))
@@ -217,7 +235,7 @@ it('analyses the original CPU and allocation material only while the correspondi
 })
 
 it('does not reanalyse the same open profile on unrelated metrics refresh but analyses a new explicit result', async () => {
-  const analyse = vi.spyOn(profileAnalysis, 'analyseRendererProfile')
+  const analyse = vi.spyOn(profileAnalysis, 'analyseV8Profile')
   await open(); await collect(); expect(analyse).not.toHaveBeenCalled()
   const details = [...sceneNode().querySelectorAll('details')].find(item => item.querySelector('summary')?.textContent === 'JavaScript modules and flame graph')!
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) }); await settle()
