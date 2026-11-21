@@ -451,6 +451,62 @@ it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues
     elapsedAfterHeaderMs: Math.round(performance.now() - confirmedHeader!.at), writeCount: f.rawInput.mock.calls.length })
 })
 
+it.each(['silent', 'disconnected'] as const)('the Desktop workface opens on the approved gateway when the primary is %s before its header', async mode => {
+  const f = await desktopWorkfaceFixture()
+  const header = held()
+  f.cleanup(() => header.resolve())
+  let primary: number | undefined
+  f.reply(async (frame, connection, send) => {
+    const request = f.watches().find(value => value.connection === connection && value.frame.id === frame.id)
+    if (primary === undefined && request && refusesAt('opening reply', frame, request.frame.method)) {
+      primary = connection
+      const socket = f.pathSockets(0).at(-1)!
+      expect(socket.readyState).toBe(WebSocket.OPEN)
+      if (mode === 'disconnected') socket.close(4001, 'Original reader lost before its header')
+      await header.promise
+      return
+    }
+    await send(frame)
+  })
+  const controller = new AbortController()
+  f.cleanup(() => controller.abort())
+  const opened = await f.open(AbortSignal.any([controller.signal, AbortSignal.timeout(7_000)]))
+  f.cleanup(() => opened.client.dispose())
+  expect(primary).toBeDefined()
+  expect(opened.link).toBe(f.paths[1]!.link)
+  expect(await opened.readCurrentWorkface(f.fence, controller.signal)).toEqual({ relay: f.paths[1]!.offer.relay, runtimeId: f.fence.runtimeId })
+  expect(f.watches()).toHaveLength(2)
+  expect(new Set(f.watches().map(request => request.frame.params?.consumerId)).size).toBe(1)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  expect(f.rawInput).not.toHaveBeenCalled()
+})
+
+it('the Desktop workface can return to an approved reader that stalled earlier', async () => {
+  const f = await desktopWorkfaceFixture()
+  const firstStates = held()
+  f.cleanup(() => firstStates.resolve())
+  const stalled = new Set<number>()
+  f.reply(async (frame, connection, send) => {
+    if (refusesAt('first event', frame) && stalled.size < 2) {
+      stalled.add(connection)
+      await firstStates.promise
+      return
+    }
+    await send(frame)
+  })
+  const controller = new AbortController()
+  f.cleanup(() => controller.abort())
+  const opened = await f.open(AbortSignal.any([controller.signal, AbortSignal.timeout(11_000)]))
+  f.cleanup(() => opened.client.dispose())
+  expect(stalled.size).toBe(2)
+  expect(opened.link).toBe(f.paths[0]!.link)
+  expect(await opened.readCurrentWorkface(f.fence, controller.signal)).toEqual({ relay: f.paths[0]!.offer.relay, runtimeId: f.fence.runtimeId })
+  expect(f.watches()).toHaveLength(3)
+  expect(new Set(f.watches().map(request => request.frame.params?.consumerId)).size).toBe(1)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  expect(f.rawInput).not.toHaveBeenCalled()
+})
+
 it('the Desktop workface rechecks a standby that recovers while the first state remains stalled', async () => {
   const f = await desktopWorkfaceFixture()
   const heldState = held()
