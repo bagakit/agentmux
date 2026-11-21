@@ -12,23 +12,28 @@ function sample() {
   const start = { operationId: 'open-document', execution: 'finite', hostId: 'workstation', agentSessionId: 'navigation-editor',
     runId: 'original-navigation-run', stage: 'confirmed', prompt, preparedAt: createdAt, submittedAt: createdAt,
     receipt: { kind: 'core-prompt', itemId: 'document-request-receipt', createdAt } }
+  const review = { ...base, id: 'review-recovery', title: 'Check the restored workspace', status: 'in_review', alignment: {
+    summary: 'Open the same workspace with its unsent changes.', revision: 1, confirmedAt: createdAt, openQuestions: [],
+    criteria: [{ id: 'restored', text: 'The original workspace and its drafts reopen.' }]
+  }, grounding: { alignmentRevision: 1, submissionId: 'original-recovery-report', acceptedAt: null,
+    summary: 'The workspace reopened on the original tab, with the unsent changes intact.', checks: [{
+      criterionId: 'restored', outcome: 'met', note: 'Reopened and compared the same work.', evidence: ['artifacts/workspace-check.txt:1']
+    }] } }
+  const unverifiedReview = { ...review, id: 'review-unverified', title: 'Verify the restored drafts', grounding: {
+    ...review.grounding, submissionId: 'unverified-recovery-report', summary: 'The original workspace reopened. The previous drafts could not be checked.',
+    checks: [{ criterionId: 'restored', outcome: 'unknown', note: 'The prior draft evidence is unavailable.', evidence: [] }]
+  } }
   const inventory = [
     { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done' },
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
-    { ...base, id: 'review-recovery', title: 'Check the restored workspace', status: 'in_review', alignment: {
-      summary: 'Open the same workspace with its unsent changes.', revision: 1, confirmedAt: createdAt, openQuestions: [],
-      criteria: [{ id: 'restored', text: 'The original workspace and its drafts reopen.' }]
-    }, grounding: { alignmentRevision: 1, submissionId: 'original-recovery-report', acceptedAt: null,
-      summary: 'The workspace reopened on the original tab, with the unsent changes intact.', checks: [{
-        criterionId: 'restored', outcome: 'met', note: 'Reopened and compared the same work.', evidence: ['artifacts/workspace-check.txt:1']
-      }] } },
+    review, unverifiedReview,
     { ...base, id: 'workspace-check', title: 'Verify the original workspace', status: 'done', alignment: {
       summary: 'Keep working in the same workspace.', revision: 1, confirmedAt: null, openQuestions: [], criteria: [{ id: 'workspace', text: 'Restore the same workspace.' }] } }
   ]
   const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: createdAt,
     delegations: [], diskDurability: 'confirmed', dispatches: goal.dispatches ?? [] }]))
-  return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: 'review-recovery' }
+  return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: review.id, unverifiedReviewGoal: unverifiedReview.id }
 }
 
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -42,7 +47,7 @@ const pressEnter = async session => {
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) => {
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
-  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal } = input
+  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal } = input
   const original = inventory.find(goal => goal.id === startGoal)?.dispatches.find(start => start.execution === 'finite' && typeof start.prompt === 'string')
   const done = inventory.find(goal => goal.id === unverifiedGoal)
   assert.ok(original && done?.status === 'done' && !done.grounding && !done.alignment)
@@ -83,12 +88,23 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await click(q('[data-goal-flow-stage="you"]'))
       const row = q(goalRow(reviewGoal)), report = q('[data-goal-grounding-submission="original-recovery-report"]')
       await waitFor(`${row}?.textContent.includes('Your turn · Review results')`)
+      const unverifiedRow = unverifiedReviewGoal && q(goalRow(unverifiedReviewGoal))
+      if (unverifiedRow) assert.ok(await evaluate(`${unverifiedRow}.dataset.goalRowStage === 'you' && ${unverifiedRow}.textContent.includes('Your turn · Review 1 unverified result')`))
       await take(width + '-' + theme + '-review-card', width)
       await open(reviewGoal)
       await waitFor(`document.activeElement === ${report} && ${report}?.querySelector('[data-goal-finish]') !== null`)
       await take(width + '-' + theme + '-review-result', width)
       await back()
       await waitFor(`document.activeElement === ${row}`)
+      if (unverifiedRow) {
+        const unverifiedReport = q('[data-goal-grounding-submission="unverified-recovery-report"]')
+        await open(unverifiedReviewGoal)
+        await waitFor(`document.activeElement === ${unverifiedReport} && ${unverifiedReport}.textContent.includes('Close with unverified results')`)
+        assert.equal(await evaluate(`${unverifiedReport}.querySelector('[data-goal-finish]') === null`), true)
+        await take(width + '-' + theme + '-review-unverified-result', width)
+        await back()
+        await waitFor(`document.activeElement === ${unverifiedRow}`)
+      }
       await click(q(all))
     }
     if (readyGoal) {
