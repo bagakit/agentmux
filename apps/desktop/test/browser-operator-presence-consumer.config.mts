@@ -16,6 +16,7 @@ const mutations: Record<string, { file: string; edits: [string, string][] }> = {
   'lose-known-takeover': { file: surface, edits: [["const canTakeControl = control?.owner === 'agent'", 'const canTakeControl = controlled']] },
   'lose-cancellation': { file: surface, edits: [['if (current) void api.browser.setOperatorAvatar', 'void api.browser.setOperatorAvatar'], ['if (!current) return', 'void current']] },
   'lose-avatar-appearance': { file: surface, edits: [['operatorAppearance={appearance}', 'operatorAppearance={undefined}']] },
+  'lose-executor-disclosure': { file: surface, edits: [['operatorExecutorId={session?.executorId}', 'operatorExecutorId={undefined}']] },
   'lose-unique-identity': { file: identity, edits: [['candidates?.length === 1', 'Boolean(candidates?.length)']] },
   'lose-replay-identity': { file: store, edits: [[
     'api.browser.runReplay(request.browserId, runPlan, request.caller\n        ? browserOperatorForSession(request.caller.agentSessionId, get().sessions)',

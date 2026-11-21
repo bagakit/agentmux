@@ -15,6 +15,7 @@ vi.mock('../src/renderer/src/lib/browser-operator-avatar', async original => ({
   readBrowserOperatorAvatar: () => images.ready, prepareBrowserOperatorAvatar: images.prepare
 }))
 import { BrowserOperatorPresence } from '../src/renderer/src/components/BrowserOperationSurface'
+import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { WorkbenchDocumentContext } from '../src/renderer/src/lib/workbench-document'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -27,10 +28,14 @@ const control = { owner: 'agent', activeOperationId: operation.id, revision: 2, 
 const avatar = { dataUrl: 'data:image/png;base64,prepared-original', width: 64, height: 64, byteLength: 48 } as const
 const appearance = { badge: 'shield' as const, tint: '#469b78' }
 const session = (id = 'canonical-agent', hostId = 'original-host') => ({ id: 'presentation-agent', kind: 'agent', hostId,
-  label: 'Navigator', providerId: 'codex', executorId: 'codex', control: { kind: 'agent', hostId, agentSessionId: id } }) as unknown as SessionSnapshot
+  label: 'Navigator', providerId: 'codex', executorId: 'codex', processState: 'running', capabilities: { timeline: 'unsupported' },
+  status: { state: 'idle', source: 'native-hook', observedAt: Date.now() },
+  control: { kind: 'agent', hostId, agentSessionId: id, run: { runId: 'original-run' } } }) as unknown as SessionSnapshot
 const initial = useAppStore.getState()
 let host: HTMLDivElement, root: Root
-const take = vi.fn(), notice = vi.fn()
+const take = vi.fn(), notice = vi.fn(), openSettings = vi.fn()
+const navigation = { open: openSettings, openToolkit() {}, openHost() {}, openChannel() {}, openMoteConnection() {}, chooseAgent() {},
+  channelEntries: [], channelPresentation: () => null }
 function deferred() {
   let resolve!: (value: BrowserOperatorAvatarResult) => void
   const promise = new Promise<BrowserOperatorAvatarResult>(done => { resolve = done })
@@ -38,7 +43,9 @@ function deferred() {
 }
 const props = () => ({ browserId: operation.browserId, activity: { operation, control: 'agent' as const }, control, onTakeControl: take })
 async function render(overrides: Partial<Parameters<typeof BrowserOperatorPresence>[0]> = {}, ownerDocument?: Document) {
-  const content = <BrowserOperatorPresence {...props()} {...overrides} />
+  const content = <SettingsNavigation.Provider value={navigation}>
+    <BrowserOperatorPresence {...props()} {...overrides} />
+  </SettingsNavigation.Provider>
   await act(async () => root.render(ownerDocument
     ? <WorkbenchDocumentContext.Provider value={{ document: ownerDocument, window: null }}>{content}</WorkbenchDocumentContext.Provider>
     : content))
@@ -51,7 +58,7 @@ beforeEach(() => {
   const config = structuredClone(DEFAULT_CONFIG); config.executors.codex!.avatar = appearance
   useAppStore.setState({ config, sessions: [session()], reportError: notice })
   images.ready = undefined; images.prepare.mockReset().mockResolvedValue({ status: 'ready', avatar })
-  take.mockClear(); notice.mockClear()
+  take.mockClear(); notice.mockClear(); openSettings.mockClear()
   for (const [name, value] of Object.entries({ '--text-2': '#8192a3', '--surface-0': '#101214', '--text': '#f0f1f2', '--surface-1': '#242628' })) {
     document.documentElement.style.setProperty(name, value)
   }
@@ -77,6 +84,21 @@ it('consumes the original resolved face and warm PNG through the real status and
   const button = host.querySelector<HTMLButtonElement>('[aria-label="Take control of Browser"]')!
   expect(button).not.toBeNull(); expect(button.classList.contains('browser-toolbar__secondary')).toBe(false)
   await act(async () => button.click()); expect(take).toHaveBeenCalledOnce()
+})
+
+it('opens the original Executor details by keyboard without opening Browser activity', async () => {
+  await render()
+  const identity = host.querySelector<HTMLElement>('.agent-avatar[data-executor-id="codex"]')
+  const activity = host.querySelector<HTMLButtonElement>('button[aria-label^="Browser activity:"]')!
+  expect(identity).not.toBeNull()
+  expect(activity.contains(identity)).toBe(false)
+  await act(async () => identity!.focus())
+  const settings = document.querySelector<HTMLButtonElement>('.agent-identity-popover [title="Executor settings"]')
+  expect(settings).not.toBeNull()
+  expect(activity.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => settings!.click())
+  expect(openSettings).toHaveBeenCalledExactlyOnceWith('agents', 'codex')
+  expect(take).not.toHaveBeenCalled()
 })
 
 it('does not wait for cold decoding before the real browser.run Store branch completes', async () => {
