@@ -98,7 +98,9 @@ function managedHookPlan(services: ProviderHookServices<'antigravity'>, targetRo
   }
 }
 
-export function antigravityProvider(services: ProviderHookServices<'antigravity'>) {
+export function antigravityProvider(services: ProviderHookServices<'antigravity'> & {
+  buildPromptInputPayload(prompt: string): string
+}) {
   return {
     planLocalHooks: (targetRoot: string) => managedHookPlan(services, targetRoot),
     catalog: {
@@ -113,6 +115,10 @@ export function antigravityProvider(services: ProviderHookServices<'antigravity'
       }
     } as const,
     buildArgs: (prompt: string, args: readonly string[]) => prompt ? ['--prompt-interactive', prompt, ...args] : [...args],
+    planPromptInput: (prompt: string) => ({
+      kind: 'single-phase' as const,
+      data: `${services.buildPromptInputPayload(prompt.replace(/\r\n?/gu, '\n'))}\r`
+    }),
     hook: nativeHook(services),
     launchOptions: ANTIGRAVITY_LAUNCH_OPTIONS,
     buildResumeArgs: (sessionId: string, _transcriptPath: string | undefined, prompt: string | undefined, args: readonly string[]) => [

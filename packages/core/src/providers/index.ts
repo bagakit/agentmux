@@ -12,7 +12,7 @@ import { nativeTextBetween } from '../native-history-source.js'
 import type { ProviderConversationChangesContext, ProviderConversationChangesPage } from '../session-history-changes.js'
 import type { AgentProviderSessionHistoryContext, AgentProviderSessionHistoryObservation, AgentProviderSessionHistoryObservationContext, AgentSessionHistoryItem } from '../types.js'
 import { executionEnvironmentValue, executionHomeDirectory, executionPath, executionTemporaryDirectory } from './execution-environment.js'
-import { catalog, hookCommandTimeout, hookToolFields, inspectHookDisableSetting, runScopedHookCommand } from './shared.js'
+import { buildPromptInputPayload, catalog, hookCommandTimeout, hookToolFields, inspectHookDisableSetting, runScopedHookCommand } from './shared.js'
 import { createClaudeProvider } from './claude.js'
 import { createCodexProvider } from './codex.js'
 import { withGrokFailureNotice } from './grok.js'
@@ -45,7 +45,7 @@ const historyServices = { AgentMuxError, NativeJsonlHistoryReader, isNativeText,
 
 function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentProvider {
   const { catalog: seed, planLocalHooks, ...provider } = antigravityProvider({
-    formatHookToolOutput, hookToolFields, hookCommandTimeout, runScopedHookCommand
+    formatHookToolOutput, hookToolFields, hookCommandTimeout, runScopedHookCommand, buildPromptInputPayload
   })
   const { readAntigravitySessionHistoryPage, readAntigravityConversationChanges } =
     antigravityNativeHistory<NativeText, AgentProviderSessionHistoryContext, AgentSessionHistoryItem,
