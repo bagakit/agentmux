@@ -20,6 +20,38 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, 'Private recovery cohort cleanup failed: ' + errors.map(String).join(', '))
 })
 
+it('rechecks a failed pre-Start lifecycle read on the original Hosted recovery operation', async () => {
+  const f = await rpcOwnerFixture(['original'], undefined, root => ({
+    nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'original-native', transcriptPath: join(root, 'original.jsonl') }
+  }))
+  cleanup.push(f.close)
+  const core = f.client as any, run = { runId: 'run-original' }
+  const now = Date.now()
+  await core.registry.update('original', run, (session: AgentMuxStoredAgentSession) => ({ ...session, updatedAt: now,
+    semanticStatus: { state: 'working', source: 'native-hook', observedAt: now } }))
+  const provider = f.client.providers.get('codex')
+  core.hookServer.isRunning = () => true
+  core.probePreparedAgent = vi.fn(async () => ({ providerId: 'codex', executable: provider.executable, installed: true, capabilities: provider.catalog.capabilities }))
+  let runState: 'interrupted' | 'running' = 'interrupted'
+  core.kernel.status = vi.fn(async () => runState === 'interrupted'
+    ? { ...f.run(run.runId), state: { type: 'interrupted', reason: 'daemon_restart' } }
+    : f.run(run.runId))
+  const start = vi.spyOn(core.kernel, 'startPrepared')
+  const host = await hostedTestClient(f.client)
+  cleanup.push(host.dispose)
+  vi.spyOn(f.store, 'readLifecycleReservation').mockRejectedValueOnce(new AgentMuxError('Private lifecycle read temporarily unavailable.', 'CONTROL_UNAVAILABLE'))
+  const startup = await host.sdk.ensureAgentContinuity({ agentSessionId: 'original', expectedRun: run, operationId: 'original-startup',
+    trigger: 'startup', policy: { recheckMaxAttempts: 1, recheckIntervalMs: 150 } })
+  expect(startup).toMatchObject({ kind: 'pending', reason: 'lifecycle-unverified', nextActionAt: expect.any(Number),
+    continuity: { errorCode: 'CONTROL_UNAVAILABLE', supervision: { attemptCount: 0 } } })
+  runState = 'running'
+  await vi.waitFor(async () => expect((await f.store.readMetadata('original'))?.continuityOperations?.['original-startup']).toMatchObject({
+    kind: 'reattachable', previousRun: run, supervision: { phase: 'settled', attemptCount: 0, reason: 'original-run-reattached' }
+  }))
+  expect((await f.store.readMetadata('original'))?.continuityOperations?.['original-startup']?.errorCode).toBeUndefined()
+  expect(start).not.toHaveBeenCalled()
+})
+
 it('checks the sampled native binding again at Start admission', async () => {
   const f = await rpcOwnerFixture(['original'], undefined, root => ({
     nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'original-native', transcriptPath: join(root, 'original.jsonl') }

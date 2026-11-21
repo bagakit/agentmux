@@ -4,6 +4,12 @@ export default { ...base, plugins: [{
   name: 'startup-recovery-cohort-mutation', enforce: 'pre' as const, transform(code: string, id: string) {
     const mutation = process.env.AMX_STARTUP_COHORT_MUTANT
     if (!mutation) return
+    if (mutation === 'misclassify-lifecycle-read') {
+      if (!id.endsWith('/agent-session-recovery/continuity-attempt.ts')) return
+      const decision = "return pending('lifecycle-unverified', evidence,"
+      if (code.split(decision).length !== 2) throw new Error('Missing unique lifecycle observation decision')
+      return code.replace(decision, "return pending('operation-unconfirmed', evidence,")
+    }
     if (mutation === 'drop-start-fence') {
       if (!id.endsWith('/agent-session-recovery/continuity-attempt.ts')) return
       const guard = '    assertStartupObservation(value)\n    if (standing)'
