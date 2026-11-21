@@ -30,7 +30,7 @@ async function scene(pinned: boolean) {
   const trigger = container.querySelector<HTMLButtonElement>('button')!
   const open = async () => { await act(async () => { trigger.blur(); trigger.focus() }); await vi.waitFor(() => expect(owner.querySelector('.agent-information-reader')).not.toBeNull()); if (pinned) await act(async () => owner.querySelector<HTMLButtonElement>('.agent-information-reader__pin')!.click()) }
   const close = async () => { await act(async () => { const current = agentInformationPreview.get(); if (current) agentInformationPreview.dismiss(current.token, true); root.unmount() }); release(); container.remove(); frame.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals() }
-  return { owner, container, descriptor, open, close, trigger }
+  return { owner, container, descriptor, open, close, trigger, session }
 }
 
 it('keeps native-hidden pinned reading and its Range while stopping its actual layout and state clock until the same document is visible', async () => {
@@ -42,8 +42,12 @@ it('keeps native-hidden pinned reading and its Range while stopping its actual l
     const panel = owner.querySelector<HTMLElement>('.agent-information-reader')!, reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
     expect(panel.hidden).toBe(false); expect(agentInformationPreview.get()?.pinned).toBe(true)
     const text = reading.querySelector('p')!.firstChild!, range = owner.createRange(); range.setStart(text, 2); range.setEnd(text, 10)
-    owner.getSelection()!.removeAllRanges(); owner.getSelection()!.addRange(range); reading.scrollTop = 37
+    await act(async () => {
+      owner.getSelection()!.removeAllRanges(); owner.getSelection()!.addRange(range); reading.scrollTop = 37
+      reading.dispatchEvent(new Event('scroll')); owner.dispatchEvent(new Event('selectionchange'))
+    })
     const geometry = vi.spyOn(panel, 'getBoundingClientRect'), source = panel.textContent
+    const scrollRead = vi.spyOn(reading, 'scrollTop', 'get')
     const clocks = clock.mock.calls.flatMap((args, index) => args[1] === 1000 ? [clock.mock.results[index]!.value] : [])
     expect(clocks.length).toBeGreaterThan(0)
     const readCalls = vi.spyOn(api.sessions, 'historyPage')
@@ -54,7 +58,11 @@ it('keeps native-hidden pinned reading and its Range while stopping its actual l
     expect(owner.querySelector('.agent-information-reader')).toBe(panel); expect(agentInformationPreview.get()?.pinned).toBe(true)
     expect(clocks.some(id => clearClock.mock.calls.some(([cleared]) => cleared === id))).toBe(true)
     const bounds = geometry.mock.calls.length, reads = readCalls.mock.calls.length
-    await act(async () => { owner.defaultView!.dispatchEvent(new Event('resize')); await new Promise(resolve => setTimeout(resolve, 20)) })
+    await act(async () => {
+      owner.defaultView!.dispatchEvent(new Event('resize')); owner.dispatchEvent(new Event('selectionchange'))
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(scrollRead).not.toHaveBeenCalled()
     expect(geometry).toHaveBeenCalledTimes(bounds); expect(readCalls).toHaveBeenCalledTimes(reads)
     await act(async () => observeWorkbenchNativeVisibility([descriptor('unknown')]))
     expect(panel.hidden).toBe(true)
@@ -65,6 +73,26 @@ it('keeps native-hidden pinned reading and its Range while stopping its actual l
     expect(panel.textContent).toBe(source)
   } finally { await input.close() }
 })
+
+it.each([{ name: 'transient scroll', pinned: false }, { name: 'unrelated bookmark observations', pinned: true }])(
+  'keeps native-visible reading geometry idle on $name', async ({ pinned }) => {
+    const input = await scene(pinned)
+    try {
+      await input.open()
+      const panel = input.owner.querySelector<HTMLElement>('.agent-information-reader')!
+      const reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
+      const source = panel.textContent
+      const scrollRead = vi.spyOn(reading, 'scrollTop', 'get')
+      await act(async () => {
+        if (!pinned) reading.dispatchEvent(new Event('scroll'))
+        input.owner.dispatchEvent(new Event('selectionchange'))
+        useAppStore.setState({ sessions: [{ ...input.session }] })
+      })
+      expect(input.owner.querySelector('.agent-information-reader')).toBe(panel)
+      expect(panel.textContent).toBe(source)
+      expect(scrollRead).not.toHaveBeenCalled()
+    } finally { await input.close() }
+  })
 
 it('blocks new transient disclosure in a known hidden native document without adding a per-card visibility subscription', async () => {
   const input = await scene(false)

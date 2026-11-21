@@ -24,6 +24,10 @@ const dom = composerDOM({ agentInformation: true }), cleanup: Array<() => unknow
 const SID = 'original-recovery-agent', originalName = 'Original source task', originalText = 'The original source result remains selected and readable.'
 const replacementText = 'A later source result stays behind Show latest.'
 afterEach(async () => {
+  await act(async () => {
+    document.getSelection()?.removeAllRanges()
+    for (const preview of agentInformationPreview.getAll()) agentInformationPreview.dismiss(preview.token, true)
+  })
   await dom.render(null)
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
@@ -209,7 +213,7 @@ it('an unresolved source card does not remove the real ordinary Agent controls o
   await f.assertPreserved()
 })
 
-it('a pinned original reading survives an actual later Run while preserving selection, scroll and its original draft', async () => {
+it.each(['selection', 'scroll before its event', 'return to top before its event'] as const)('a pinned original reading handles an actual later Run with %s and keeps its draft', async protection => {
   const f = await fixture()
   await vi.waitFor(() => expect(f.card().textContent).toContain(originalName))
   await vi.waitFor(() => expect(f.card().textContent).toContain(originalText), { timeout: 5000 })
@@ -218,14 +222,22 @@ it('a pinned original reading survives an actual later Run while preserving sele
   const reading = panel.querySelector<HTMLElement>('.agent-information-reader__reading')!
   await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__pin')!.click())
   await vi.waitFor(() => expect(agentInformationPreview.get()?.pinned).toBe(true))
+  await openReader(f.card())
+  expect(document.activeElement).toBe(reading)
   const text = panel.querySelector('.focus-context-hover__prose p')!.firstChild!
   const range = document.createRange(); range.setStart(text, 4); range.setEnd(text, 18)
+  const scrollTop = protection === 'scroll before its event' ? 29 : 0
   await act(async () => {
-    reading.scrollTop = 29
-    reading.focus()
-    document.getSelection()!.removeAllRanges()
-    document.getSelection()!.addRange(range)
-    document.dispatchEvent(new Event('selectionchange'))
+    if (protection === 'return to top before its event') {
+      reading.scrollTop = 29
+      reading.dispatchEvent(new Event('scroll'))
+    }
+    reading.scrollTop = scrollTop
+    if (protection === 'selection') {
+      document.getSelection()!.removeAllRanges()
+      document.getSelection()!.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    }
   })
   const selected = document.getSelection()!.toString()
   const replacement = await act(async () => f.replaceRun())
@@ -233,13 +245,23 @@ it('a pinned original reading survives an actual later Run while preserving sele
   await vi.waitFor(() => expect(f.card().textContent).toContain(replacementText), { timeout: 5000 })
   expect(document.querySelector('.agent-information-reader')).toBe(panel)
   expect(panel.querySelector('.agent-information-reader__reading')).toBe(reading)
-  expect(reading.scrollTop).toBe(29)
-  expect(document.getSelection()!.toString()).toBe(selected)
-  expect(document.getSelection()!.anchorNode).toBe(text)
+  expect(reading.scrollTop).toBe(scrollTop)
+  await f.assertPreserved(replacement.run)
+  if (protection === 'return to top before its event') {
+    expect(panel.textContent).toContain(replacementText)
+    expect(panel.querySelector('.agent-information-reader__update')).toBeNull()
+    return
+  }
+  if (protection === 'selection') {
+    expect(document.getSelection()!.toString()).toBe(selected)
+    expect(document.getSelection()!.anchorNode).toBe(text)
+  }
   expect(panel.textContent).toContain(originalText)
   expect(panel.textContent).not.toContain(replacementText)
   expect(panel.textContent).toMatch(/earlier Run|source.*changed|Run.*changed/i)
-  await f.assertPreserved(replacement.run)
+  await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__update button')!.click())
+  expect(panel.textContent).toContain(replacementText)
+  expect(panel.querySelector('.agent-information-reader__reading')).toBe(reading)
 })
 
 it('the actual Focus source notice identifies the retained source, keeps raw connection details secondary and refreshes only that source', async () => {

@@ -13,7 +13,7 @@ const mutations: Record<string, [string, string, string]> = {
   'runtime-as-host': [menu, 'executionHostProjection(access.executionHostId, context.workspacePath)', 'executionHostProjection(access.identity.runtimeId, context.workspacePath)'],
   'diagnostic-as-heading': [menu, '<InformationIcon size={14} /><span>{focusSourceObservationLabel(access.observation)}</span>', '<InformationIcon size={14} /><span>{focusSourceObservationLabel(access.observation)}</span><span>{access.issue}</span>'],
   'unknown-as-lost-run': [reader, "'The current Run has not been confirmed.'", "'The original Run is no longer confirmed.'"],
-  'replace-protected-reading': [reader, 'if (request.bookmark && !protectedNow && changedReading && visible && session)', 'if (request.bookmark && changedReading && visible && session)']
+  'replace-protected-reading': [reader, 'if (!protectedNow) setReadingRequest(request)', 'setReadingRequest(request)']
 }
 const mutation = process.env.AGENTMUX_SOURCE_RECOVERY_MUTATION
 if (mutation) assert.ok(mutations[mutation], 'Known source recovery mutation')
