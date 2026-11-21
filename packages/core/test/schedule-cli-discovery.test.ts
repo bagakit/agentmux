@@ -16,7 +16,7 @@ const commands = AGENTMUX_CLI_COMMANDS.filter(command => command.method.startsWi
 
 describe('compiled schedule discovery and invocation', () => {
   it('prints one usable syntax with parser-accurate inputs in every discovery surface', async () => {
-    expect(commands).toHaveLength(8)
+    expect(commands).toHaveLength(10)
     const [catalog, surface] = await Promise.all([run(['--help']), run(['schedule', '--help'])])
     expect(catalog.code, catalog.stderr).toBe(0)
     expect(catalog.stdout.split('\n').map(line => line.trim())).toContain('amux schedule')
@@ -27,9 +27,10 @@ describe('compiled schedule discovery and invocation', () => {
         expect(error).toMatchObject({ code: 'INVALID_CLI_ARGUMENT' })
       }
       const syntax = 'amux ' + command.method.replaceAll('.', ' ') +
-        (acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
+        (command.method === 'schedule.catalog' ? '' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
       const lines = surface.stdout.split('\n').map(line => line.trim())
-      expect(lines.filter(line => line.startsWith('amux ' + command.method.replaceAll('.', ' ') + ' '))).toEqual([syntax])
+      const prefix = 'amux ' + command.method.replaceAll('.', ' ')
+      expect(lines.filter(line => line === prefix || line.startsWith(prefix + ' '))).toEqual([syntax])
       const leaf = await run([...command.method.split('.'), '--help'])
       expect(leaf.code, leaf.stderr).toBe(0)
       expect(leaf.stdout.split('\n').find(line => line.startsWith('Usage: '))).toBe('Usage: ' + syntax)
@@ -44,8 +45,8 @@ describe('compiled schedule discovery and invocation', () => {
   })
 
   it('rejects missing required data before contacting an owner', async () => {
-    const required = commands.filter(command => command.method !== 'schedule.list')
-    expect(required).toHaveLength(7)
+    const required = commands.filter(command => !['schedule.list', 'schedule.catalog'].includes(command.method))
+    expect(required).toHaveLength(8)
     for (const command of required) {
       const result = await run(command.method.split('.'))
       expect(result.code).toBe(1)

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { nextCalendarOccurrence, latestCalendarOccurrence } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
-import { observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
+import { createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from '../../../packages/core/src/agent-schedule.js'
 import { parseScheduleRpcParams, parseScheduleRecord, validateScheduleRpcResult } from '../../../packages/core/src/public-rpc-schedules.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -21,7 +21,7 @@ const stamp = (text: string) => Date.parse(text)
 const managers: ContinuousProgressLoopManager[] = [], dirs: string[] = []
 afterEach(async () => { await Promise.all(managers.splice(0).map(m => m.stop())); await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r }); return { promise, resolve } }
-async function owner(onTick: LoopTickHandler = async () => 'sent', save = async (_loop: ContinuousProgressLoop, _active: boolean, _context?: AgentMuxRpcCallContext) => {}, authorize = async () => {}, inspectInput?: FutureProgressInputOwner['inspectInput']) {
+async function owner(onTick: LoopTickHandler = async () => 'sent', save = async (_loop: ContinuousProgressLoop, _active: boolean, _context?: AgentMuxRpcCallContext) => {}, authorize = async () => {}, inspectInput?: FutureProgressInputOwner['inspectInput'], readPlugins?: () => Promise<{ registry: ReturnType<typeof createDefaultAgentMuxPluginRegistry>; issues: string[] }>) {
   const dir = await mkdtemp(_hygiene_fixturePath("tmp/am-schedule-unit-")); dirs.push(dir)
   const store = new ContinuousProgressLoopStore(join(dir, 'loops.json'))
   const intents: Record<string, { operationId: string; prompt: string; message: { userContent: string }; active: boolean }> = {}
@@ -35,7 +35,7 @@ async function owner(onTick: LoopTickHandler = async () => 'sent', save = async 
     ...(inspectInput ? { inspectInput, inspectFutureIntent: async (loop: ContinuousProgressLoop) => ({ active: intents[loop.futureIntentId!]?.active === true }) } : {}),
     observeCheckIn: async (_target, at) => ({ known: true, human: { id: 'original-human', createdAt: at - 36 * 3_600_000 } }) }
   const open = (storage: ContinuousProgressLoopStore) => {
-    const manager = new ContinuousProgressLoopManager(storage, onTick, () => now, observe, inputs)
+    const manager = new ContinuousProgressLoopManager(storage, onTick, () => now, observe, inputs, undefined, readPlugins)
     managers.push(manager)
     return manager
   }
@@ -64,6 +64,36 @@ describe('civil calendar', () => {
 })
 
 describe('original schedule owner', () => {
+  it('only subscribes the exact offered definition snapshot and retains original retry after a plugin change', async () => {
+    const definition = { id: 'review', title: 'A third-party review', description: 'Review open work.', defaultTiming: { everyMs: 60_000 }, prompt: 'Review the original work.' }
+    let version = '1.0.0'
+    const h = await owner(undefined, undefined, undefined, undefined, async () => ({
+      registry: createDefaultAgentMuxPluginRegistry([{ id: 'example.review', version, schedules: [definition] }]), issues: []
+    }))
+    const catalog = await h.manager.call('schedule.catalog', {})
+    expect(catalog.definitions.filter(entry => entry.source === 'official').map(entry => entry.title)).toEqual(['DreamingRSI', 'Daily work plan', 'Weekly work review'])
+    const entry = catalog.definitions.find(item => item.reference.pluginId === 'example.review')!
+    expect(entry).not.toHaveProperty('prompt')
+    const input = { target, definition: entry.reference, operationId: 'subscribe-original' }
+    const wrongDefinition = await h.manager.call('schedule.subscribe', { ...input, definition: { ...entry.reference, digest: '0'.repeat(64) } })
+      .then(() => 'accepted', error => error.code)
+    expect(wrongDefinition).toBe('SCHEDULE_DEFINITION_UNAVAILABLE')
+    const { schedule } = await h.manager.call('schedule.subscribe', input)
+    expect(schedule).toMatchObject({ ...target, everyMs: 60_000, prompt: definition.prompt, subscription: { definition: entry } })
+    await expect(h.manager.call('schedule.subscribe', { ...input, timing: { everyMs: 120_000 } }))
+      .rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+    expect((await h.manager.call('schedule.inspect', { operationId: input.operationId })).schedule?.loopId).toBe(schedule.loopId)
+    await h.manager.stop()
+    version = '2.0.0'
+    const restarted = h.reopen()
+    expect((await restarted.call('schedule.subscribe', input)).schedule.loopId).toBe(schedule.loopId)
+    h.set({ now: schedule.nextCheckAt })
+    await restarted.check(schedule.nextCheckAt)
+    expect((await restarted.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule).toMatchObject({
+      status: 'paused', pause: { reason: 'source-changed' }, nextCheckAt: schedule.nextCheckAt, subscription: { definition: entry }
+    })
+  })
+
   it.each(['claim', 'prepared-input', 'busy-check'] as const)('retains the due schedule through storage failure at %s', async stage => {
     const dispatched = vi.fn(async () => 'sent' as const)
     const h = await owner(dispatched)
@@ -326,7 +356,7 @@ describe('original schedule owner', () => {
     await expect(h.manager.call('schedule.create', { ...request, everyMs: 120_000 })).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
     expect(() => validateScheduleRpcResult('schedule.create', replay, { ...request, everyMs: 120_000 })).toThrow()
     const { weekday, ...rule } = rules('weekly', { weekday: 2 })
-    const calendarRequest = { target, calendar: { weekday, ...rule }, prompt: 'Calendar message', operationId: 'unordered-calendar' }
+    const calendarRequest = { target, calendar: { weekday: weekday!, ...rule }, prompt: 'Calendar message', operationId: 'unordered-calendar' }
     const calendarReceipt = await h.manager.call('schedule.create', calendarRequest)
     expect(validateScheduleRpcResult('schedule.create', calendarReceipt, calendarRequest)).toEqual(calendarReceipt)
   })

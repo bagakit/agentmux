@@ -1,17 +1,18 @@
 import { join } from 'node:path'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { AgentMuxFileAgentSessionStore, defineAgentProvider, startHeadlessAgentMux, connectAgentMuxRpc, connectHostedAgentMux, type AgentMuxHostedRpcPort, type AgentMuxHostedRuntimeParameterMap } from '@agentmux/core'
-import { AgentMuxControlServer } from '../../../../../packages/core/dist/public-rpc-server.js'
+import { AgentMuxControlServer } from '../../../../../packages/core/src/public-rpc-server.js'
 import { ContinuousProgressLoopManager } from '../../../../host/src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../../../../host/src/continuous-progress-loop-store.js'
 import { deliverContinuousProgress } from '../../../../host/src/continuous-progress-delivery.js'
 import { createGoalRuntime } from '../../../../host/src/goal-runtime.js'
+import { readSchedulePlugins } from '../../../../host/src/schedule-plugins.js'
 const state = process.env.AGENTMUX_STATE_DIRECTORY!, workspace = process.env.SCHEDULE_PROBE_WORKSPACE!
 // This private process owns a small authenticated begin/finish protocol, not Codex's vetoable Stop callback.
 const provider = defineAgentProvider({ catalog: { id: 'schedule-test', label: 'Schedule private test', executable: process.execPath,
   expectedProcess: 'node', promptDelivery: 'positional-argv', readySignal: { kind: 'foreground-process', expectedProcess: 'node' },
   hookStrategy: { kind: 'native', installation: 'unmanaged' }, resumeStrategy: { kind: 'none' }, acpStrategy: { kind: 'none' },
-  capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: false, replyCorrelation: 'none' } },
+  capabilities: { terminal: true, timeline: 'complete-events', permission: 'none', providerResume: false, replyCorrelation: 'none' } },
   hook: { nativeHandle: { sessionIdKeys: ['session_id'] }, rules: [
     { events: ['begin'], state: 'working', lifecycleEvent: 'turn-start' },
     { events: ['finish'], state: 'done', lifecycleEvent: 'turn-end' }
@@ -51,7 +52,7 @@ const loops = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(
   const outcome = await deliverContinuousProgress(runtime, ...args)
   if (process.env.SCHEDULE_PROBE_DROP_RECEIPT === '1') return 'unknown'
   return outcome
-}, () => Number(process.env.SCHEDULE_PROBE_NOW), (loop, tickId, now, signal) => runtime.observeContinuousProgress(loop, tickId, now, signal), { saveFutureIntent: (loop, active, context) => runtime.saveFutureIntent(loop, active, context), authorizeFutureIntent: (target, context) => runtime.authorizeFutureIntent(target, context) })
+}, () => Number(process.env.SCHEDULE_PROBE_NOW), (loop, tickId, now, signal) => runtime.observeContinuousProgress(loop, tickId, now, signal), { saveFutureIntent: (loop, active, context) => runtime.saveFutureIntent(loop, active, context), authorizeFutureIntent: (target, context) => runtime.authorizeFutureIntent(target, context) }, undefined, () => readSchedulePlugins(state))
 await loops.start()
 const server = new AgentMuxControlServer({ socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY!, 'schedule.sock'), schedules: loops, coreClients: () => [{ hostId: 'local', client }] })
 await server.start()
