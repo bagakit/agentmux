@@ -1065,7 +1065,7 @@ it('delivers only the exact quoted message from this Group as content in the fro
 })
 
 const restartStage = process.env.MOTE_GROUP_RESTART_STAGE
-it('rejoins the exact parked Group input after replacing the Host and Core owners', async () => {
+it.each(['temporary receipt failure', 'recorded input absent'] as const)('reconciles a parked Group input after replacing the Host and Core owners with %s', async failure => {
   const root = await mkdtemp(join(tmpdir(), 'amux-group-waiting-'))
   closes.push(() => rm(root, { recursive: true, force: true }))
   const original = await fixture(root), first = await original.start()
@@ -1096,8 +1096,30 @@ it('rejoins the exact parked Group input after replacing the Host and Core owner
   await first.server.stop()
   await original.close()
 
-  const replacement = await fixture(root), restarted = await replacement.start()
-  await vi.waitFor(async () => expect(await replacement.client.inspectAgentInput({ key })).toMatchObject({ key, status: 'admitted' }), { timeout: 4000 })
+  const replacement = await fixture(root), restarted = await replacement.start(undefined, undefined, undefined, false)
+  const inspect = replacement.client.inspectAgentInput.bind(replacement.client)
+  let reads = 0
+  const fault = vi.spyOn(replacement.client, 'inspectAgentInput').mockImplementation(async (selector, caller) => {
+    if ('key' in selector && core.agentPromptInputId(selector.key) === core.agentPromptInputId(key)) {
+      reads++
+      if (failure === 'recorded input absent') return null
+      if (reads === 1) throw new core.AgentMuxError('Temporary loss of the original receipt read.', 'AGENT_SESSION_STORE_BUSY')
+    }
+    return await inspect(selector, caller)
+  })
+  restarted.port.start()
+  if (failure === 'recorded input absent') {
+    await vi.waitFor(async () => expect(await checkpoint.delivery(group.id, message.id, a.spaceId)).toMatchObject({
+      key, recoverAt: null, delivery: { status: 'unknown' } }))
+    expect(reads).toBe(1)
+    expect(replacement.send).not.toHaveBeenCalled()
+    expect(replacement.created).not.toHaveBeenCalled()
+    expect(await inspect({ key })).toMatchObject({ key, status: 'waiting', admission: null })
+    return
+  }
+  await vi.waitFor(async () => expect(await inspect({ key })).toMatchObject({ key, status: 'admitted' }), { timeout: 9000 })
+  expect(reads).toBeGreaterThan(1)
+  fault.mockRestore()
   const read = await view(restarted.rpc, message.id)
   expect(read.messages[0]).toMatchObject({ id: message.id, body, deliveries: [{ operationId: core.agentPromptInputId(key), status: 'accepted' }] })
   expect(replacement.send).toHaveBeenCalledTimes(1)
