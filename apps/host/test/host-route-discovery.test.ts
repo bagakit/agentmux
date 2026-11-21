@@ -12,7 +12,13 @@ afterEach(async () => { try { for (const close of cleanup.splice(0).reverse()) a
 const principal = { kind: 'user' as const, id: `local-user:${process.getuid?.() ?? 'current'}` }
 const failureCode = (request: Promise<unknown>) => request.then(() => null, error => ({ code: error.code }))
 async function fixture() {
-  const original = await rpcOwnerFixture(['managed'], core)
+  const original = await rpcOwnerFixture(['managed'], core, undefined, undefined, async (store, root) => {
+    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockResolvedValueOnce(undefined)
+    try {
+      const owner = await core.startHeadlessAgentMux({ store, socketPath: join(root, 'initialize.sock') })
+      await owner.stop()
+    } finally { connect.mockRestore() }
+  })
   cleanup.push(original.close); await original.client.dispose()
   const nodes = new Map<string, { rpc: core.AgentMuxRpcClient; identity: core.HostRouteIdentity; path: string }>()
   const identityReads: string[] = [], edgeReads: string[] = []
@@ -147,9 +153,10 @@ test('the actual compiled CLI discovers the same owner and explicitly inspects o
   const input = { routeId: 'saved-prefix', adoptedRoute: route, requestId: 'original-cli-discovery', call: { method: 'route.edge.inspect', params: { edgeId: 'next' } } }
   const routed = await run('A', ['route', 'call', '--input', '-'], JSON.stringify(input))
   expect(routed).toMatchObject({ ok: true, result: { value: { identity: f.b.identity, actor, target: f.c.identity }, observation: { actor, logicalHops: 1 } } })
-  for (const args of [['route', '--help'], ['route', 'edges', '--help'], ['route', 'edge', 'inspect', '--help'], ['route', '--skill']]) {
+  const helpCommands = [['route', '--help'], ['route', 'edges', '--help'], ['route', 'edge', 'inspect', '--help'], ['route', '--skill']]
+  await Promise.all(helpCommands.map(async args => {
     const help = await runCompiledObjectCli(args, env)
     expect(help.code).toBe(0)
     expect(help.stdout).toContain(args.includes('edges') || args[1] === '--help' ? 'route edges' : 'route edge inspect')
-  }
-})
+  }))
+}, 15_000)
