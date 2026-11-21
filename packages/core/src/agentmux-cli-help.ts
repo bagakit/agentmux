@@ -1,10 +1,12 @@
-import { guideActionsCapsuleOpen, guideActionsSystemEndpoint, guideSharedCommandSafety } from './generated/agentmux-guides.js'
+import { guideActionsCapsuleOpen, guideActionsGoalStart, guideActionsSystemEndpoint, guideSharedCommandSafety, guideSharedGoalExecutor, guideSharedGoalPlan, guideSharedGoalRelations } from './generated/agentmux-guides.js'
+import { goalRoleGuidanceContract } from './goal-role-guidance.js'
+import { GLOBAL_GOAL_PATROL_GUIDANCE } from './goal-patrol.js'
 import { guideText } from './guide-text.js'
 import { AGENTMUX_NOTE_GUIDE } from './agentmux-cli-note-guide.js'
 import { AGENTMUX_CLI_COMMANDS, type AgentMuxCliCommand } from './agentmux-cli-commands.js'
 import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE } from './agentmux-cli-browser-guide.js'
 import { AGENTMUX_SETTINGS_RESOURCE_GUIDE, AGENTMUX_TOOLKIT_GUIDE, AGENTMUX_GOAL_CREATE_GUIDE } from './agentmux-cli-resource-guide.js'
-import { AGENT_OPEN_WORKFLOW, NATIVE_RESUME_GUIDE, GIT_GUIDE, DEVICE_GUIDE } from './agentmux-cli-shared-guides.js'
+import { AGENT_OPEN_WORKFLOW, NATIVE_RESUME_GUIDE, GIT_GUIDE, DEVICE_GUIDE, GOAL_ACTIVITY_GUIDE } from './agentmux-cli-shared-guides.js'
 import { AGENT_EXECUTION_GUIDE } from './agent-execution-guide.js'
 import { agentMuxBaseSkill, agentMuxCliModuleCatalog, agentMuxModuleSkillEntry } from './agentmux-cli-module-skills.js'
 
@@ -65,6 +67,13 @@ export function agentMuxCommandHelp(path: string): string | null {
     : path === 'settings' ? AGENTMUX_SETTINGS_RESOURCE_GUIDE
     : path.startsWith('settings.') ? 'Read amux settings --help for configuration ownership and compare-and-save conditions.'
     : path === 'goal.create' ? AGENTMUX_GOAL_CREATE_GUIDE
+    : path === 'goal.plan' ? guideText(guideSharedGoalPlan)
+    : path === 'goal.start' ? guideText(guideActionsGoalStart)
+    : path === 'goal.update' || path === 'goal.assign' || path === 'goal.handoff' ? guideText(guideSharedGoalRelations)
+    : path === 'goal.report' ? guideText(guideSharedGoalExecutor)
+    : path === 'goal.delegations' ? goalRoleGuidanceContract()
+    : path === 'goal.activity' ? GOAL_ACTIVITY_GUIDE
+    : path === 'goal.patrol.all' ? GLOBAL_GOAL_PATROL_GUIDANCE
     : path === 'browser.task' ? AGENTMUX_BROWSER_TASK_GUIDE
     : path.startsWith('browser.task.') ? 'Read amux browser task --help for task parameters, run/cursor and human-checkpoint boundaries.'
     : path === 'browser.targets' ? AGENTMUX_BROWSER_TARGET_GUIDE : ''
