@@ -100,6 +100,8 @@ GUI、Agent 与 CLI 应能发现准确 Topic 及其成员与资料，发起同�
 
 只有 Club 准备记录时，反馈以已确认的准备进度为准，原 Agent 的 Promotion 继续同次操作。Focus 卡片的提示可独立关闭，关闭偏好跨重启保留，原记录、Mote 与续接入口仍可用。
 
+晋升取消沿原 Takeover 的取消受理，携带本次完整 Main 请求。先受理的取消阻止尚未派发的 Main 绑定；已创建的接手 Agent 和已保存的角色保留。公共 Main setup 核对同一写入回执，接手任务和上下文继续留在原创建记录。
+
 Mote 资料继续由原内容 owner 保存；Takeover 的来源、准确目标、派生关系、上下文承接和执行回执统一沿[Takeover 合同](session-recovery.md#takeover-的流转性质与派生关系)。晋升不另建同名的会话搬迁或输入机制，不复制全部历史、知识或成员名册。新 Thread 未实际读取时，不把文件或创建成功说成已接手原工作。
 
 ## Takeover 的流转性质

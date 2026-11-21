@@ -47,6 +47,10 @@ The selected Executor starts the Agent and becomes the saved default when unset.
 Core advances the original Main setup and includes File Base initialization in the
 first Takeover task. Inspect the original space operation and Main setup after an
 uncertain result. Continue with the original inputs and the same operation ID.
+The Main setup receipt marks the initial Takeover and keeps its frozen task and
+context at the original owner. Cancel using the complete original request with
+its Main intent. A confirmed cancellation prevents any Main binding not yet
+dispatched and preserves the created Agent and any existing binding.
 
 Read `agent takeover ls --input FILE|-` with
 `{expectedRuntimeId,direction:"incoming"|"outgoing",subject:{runtimeId,agentSessionId},limit?}`.
