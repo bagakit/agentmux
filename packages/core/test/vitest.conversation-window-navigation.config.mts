@@ -12,6 +12,8 @@ const changes: Record<string, [string, string]> = {
   'delete-parked-view': ['return this.get(cursor.viewId, ref, cursor.scope).scope', 'const view = this.get(cursor.viewId, ref, cursor.scope); this.views.delete(view.id); return view.scope'],
   'lose-newer-position': ["newer: complete ? historyCursor(navigation.newer, 'newer') : null", 'newer: null'],
   'follow-anchored-view': ["if (mode === 'changes' && view.anchor)", "if (false && mode === 'changes' && view.anchor)"],
+  'block-partial-visited-page': ['if (nativeChanged || capturedChanged) return fail', "if (nativeChanged || capturedChanged || unavailable('native') || unavailable('captured')) return fail"],
+  'accept-altered-visited-record': ['membership: hash(JSON.stringify(native.map(row => [row.id, row.revision])))', 'membership: hash(JSON.stringify(native.map(row => row.id)))'],
   'ignore-retained-head-version': ['!sizes.has(row.id) || records.get(row.id)?.revision !== row.revision', '!sizes.has(row.id)']
 }
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-window-navigation', plugins: [...base.plugins ?? [], {

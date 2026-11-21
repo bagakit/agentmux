@@ -113,6 +113,85 @@ it('explicit previous source uses the original retained native binding through h
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
+it.each(['native', 'captured'] as const)('recovers the healthy contribution of a visited mixed page while its %s source fails', async unavailable => {
+  const base = _historyFixtureEpoch(0, 0, 0), count = 800
+  const f = await nativeHistoryFixture('claude', jsonl(rows(count).map((item, index) => ({
+    ...item, timestamp: new Date(base + index * 1000 + 100).toISOString()
+  }))))
+  closes.push(f.close)
+  const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
+  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  for (let index = 0; index < count; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
+    item: { id: 'captured-' + index, agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+      title: 'Original input', content: 'Captured original ' + index, createdAt: base + index * 1000, updatedAt: base + index * 1000 } })
+  const input = { hostId: 'local', agentSessionId: f.session.agentSessionId, limit: 100, maxBytes: 4 * 1024 * 1024 }
+  const read = (request: ConversationTimelineReadInput) => client.readAgentConversation(request)
+  let snapshot = await complete(read, input)
+  const records = (frame: typeof snapshot) => frame.units.flatMap(unit => unit.records)
+  const head = records(snapshot)
+  const visited = new Map(head.map(record => [record.id, record]))
+  for (let page = 0; snapshot.window.navigation.older && page < 10; page++) {
+    snapshot = await complete(read, { ...input, cursor: snapshot.window.navigation.older })
+    for (const record of records(snapshot)) visited.set(record.id, record)
+  }
+  const before = snapshot, originalIds = new Set(records(before).map(record => record.id))
+  expect(before.window.navigation.older).toBeNull()
+  expect(before.window.navigation.newer).toBeTruthy()
+  expect(head.some(record => record.original.kind === 'native' && !originalIds.has(record.id))).toBe(true)
+  expect(head.some(record => record.original.kind === 'captured' && !originalIds.has(record.id))).toBe(true)
+  const observeSource = () => unavailable === 'captured' ? vi.spyOn(store, 'readCapturedHistory') :
+    vi.spyOn(client as unknown as { readSessionHistoryPage: AgentMuxClient['sessionHistoryPage'] }, 'readSessionHistoryPage')
+  const source = observeSource()
+  source.mockRejectedValue(Object.assign(new Error('The original visited source could not be read'), { code: 'CONTROL_UNAVAILABLE' }))
+  let originalRequest
+  try {
+    if (unavailable === 'captured') {
+      const native = client as unknown as { readSessionHistoryPage: AgentMuxClient['sessionHistoryPage'] }
+      const original = native.readSessionHistoryPage.bind(client)
+      const changed = vi.spyOn(native, 'readSessionHistoryPage').mockImplementation(async (...args) => {
+        const page = await original(...args)
+        const middle = Math.floor(page.items.length / 2)
+        return { ...page, items: page.items.map((item, index) => index !== middle ? item :
+          { ...item, contentParts: [{ kind: 'text', text: 'An altered original interior version' }] }) }
+      })
+      try {
+        const refusal = await complete(read, { ...input, cursor: before.window.navigation.newer! }).then(() => null, error => error)
+        expect(refusal).toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED', message: expect.stringContaining('accepted record boundaries') })
+        expect(changed).toHaveBeenCalled()
+        expect((await complete(read, { ...input, view: before.window.view! })).units).toEqual(before.units)
+      } finally { changed.mockRestore() }
+      source.mockClear()
+    }
+    snapshot = await complete(read, { ...input, cursor: before.window.navigation.newer! })
+    expect(source).toHaveBeenCalled()
+    originalRequest = source.mock.calls.at(-1)
+    expect(snapshot.window).toMatchObject({ id: before.window.id, checkpoint: before.window.checkpoint })
+    expect(snapshot.coverage).toEqual(expect.arrayContaining([expect.objectContaining({
+      source: expect.objectContaining({ kind: unavailable }), current: 'unavailable'
+    })]))
+    const gained = records(snapshot).filter(record => !originalIds.has(record.id))
+    expect(gained.length).toBeGreaterThan(0)
+    expect(gained.every(record => record.original.kind !== unavailable)).toBe(true)
+    for (const record of gained) expect(record).toEqual(visited.get(record.id))
+    expect(snapshot.window.navigation.newer, 'The failed original page must remain reachable').toBeTruthy()
+  } finally { source.mockRestore() }
+  const retry = observeSource(), prior = new Set(records(snapshot).map(record => record.id))
+  try {
+    snapshot = await complete(read, { ...input, cursor: snapshot.window.navigation.newer! })
+    expect(retry.mock.calls.at(-1)).toEqual(originalRequest)
+    const recovered = records(snapshot).filter(record => !prior.has(record.id) && record.original.kind === unavailable)
+    expect(recovered.length).toBeGreaterThan(0)
+    for (const record of recovered) expect(record).toEqual(visited.get(record.id))
+  } finally { retry.mockRestore() }
+  for (let page = 0; snapshot.window.navigation.newer && page < 8; page++) {
+    snapshot = await complete(read, { ...input, cursor: snapshot.window.navigation.newer })
+  }
+  expect(snapshot.window.navigation.newer).toBeNull()
+  const returned = new Map(records(snapshot).map(record => [record.id, record]))
+  for (const record of head) expect(returned.get(record.id)).toEqual(record)
+  expect(f.controls.flatMap(control => control.mock.calls)).toEqual([])
+}, 60000)
+
 it('parks exact accepted views without reads, pins watched views and releases only their temporary resource', async () => {
   const f = await nativeHistoryFixture('claude', jsonl(rows(3))); closes.push(f.close)
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, read = (input: ConversationTimelineReadInput) => f.client.readAgentConversation(input)
