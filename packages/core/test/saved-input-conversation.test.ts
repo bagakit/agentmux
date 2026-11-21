@@ -91,6 +91,27 @@ it('journal-first capture failure recovers original membership before a new cut 
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+it('global user message search exposes capture gaps and recovers pending input without dispatch', async () => {
+  const f = await owner()
+  const at = fixtureEpoch(0, 0, 1)
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: 'recipient', item: { id: 'earlier-captured',
+    agentSessionId: 'recipient', kind: 'user_message', source: 'user', status: 'complete', title: 'Earlier original',
+    content: 'Earlier original', authorHuman: true, createdAt: at, updatedAt: at } })
+  const gap = vi.spyOn(f.store, 'applyTimelineMutation').mockRejectedValue(new Error('Original capture unavailable'))
+  await f.client.submitAgentPrompt({ ...input('recover-global'), authorProfile: { name: 'Author profile' } })
+  const rpc = new core.AgentMuxRpcService({ coreClients: f.coreClients }); cleanup.push(() => rpc.dispose())
+  const request = { mode: 'history', kind: 'user-message', query: '', ...reference, source: 'captured' } as const
+  const partial = await rpc.call('app.search', request)
+  expect(partial.hits).toMatchObject([{ kind: 'history', page: { userMessages: [{ rawId: 'earlier-captured', deliveryStatus: 'complete' }] } }])
+  expect(partial.coverage).toMatchObject({ complete: false, unavailableCount: 1, unavailable: [{ code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED' }] })
+  gap.mockRestore()
+  const recovered = await rpc.call('app.search', request)
+  expect(recovered.coverage.complete).toBe(true)
+  expect(recovered.hits[0]).toMatchObject({ kind: 'history', page: { userMessages: [{ rawId: 'prompt:recover-global', inputRef: key('recover-global'),
+    content: input('recover-global').prompt, authorProfile: { name: 'Author profile' }, inputSubmission: { status: 'waiting' } }] } })
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
 it('committed conversation reads deliver native history and live changes while original input projection waits', async () => {
   const transcript = (id: string, second: number, text: string) => ({ uuid: id, type: 'assistant', sessionId: 'native-main',
     timestamp: new Date(fixtureEpoch(0, 0, second)).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text }] } })

@@ -46,6 +46,10 @@ it('keeps a selected draft image in the original input journal and reads identic
   await h.client.submitAgentPrompt(h.input)
   const mailbox = await h.client.readAgentInputMailbox({ agentSessionId: 'recipient' })
   expect(mailbox.items[0]).toMatchObject({ kind: 'item', item: { intent: { source: { inputImages: [{ observation: 'confirmed' }] } } } })
+  const history = await h.rpc.call('app.search', { mode: 'history', kind: 'user-message', query: '', hostId: 'local', agentSessionId: 'recipient', source: 'captured' })
+  expect(history.hits[0]).toMatchObject({ kind: 'history', page: { userMessages: [{
+    inputRef: h.key, inputSubmission: { status: 'waiting' }, inputImages: [{ observation: 'confirmed', upload: h.upload }]
+  }] } })
   const first = await h.rpc.call('agent.input.resource', h.read, { principal: { kind: 'user', id: 'reader' } })
   expect(parseAgentInputResourceResult(first, h.read)).toMatchObject({ status: 'available', dataBase64: png.toString('base64'), width: 1, height: 1 })
   const path = join(h.root, 'image-reader.sock'), service = new AgentMuxHostedRuntimeService(h.client, h.store.path, () => hostedTestOwner(h.client))

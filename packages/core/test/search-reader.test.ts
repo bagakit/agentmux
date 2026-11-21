@@ -46,13 +46,17 @@ it('keeps captured and native original records and unavailable native coverage w
 })
 
 it('continues a zero-match scan through the original fixed source without rediscovery or moving appended work into it', async () => {
-  const f = await fixture(), original = Array.from({ length: 9 }, (_, index) => f.captured(index, index === 0 ? 'old needle' : 'other text'))
-  const snapshot = vi.spyOn(f.client, 'sessionTimeline').mockResolvedValue({ agentSessionId: f.session.agentSessionId, revision: 1, items: original })
+  const f = await fixture(), agentSessionId = f.session.agentSessionId
+  await f.store.applyTimelineMutation({ type: 'upsert', agentSessionId, item: { ...f.captured(0, 'old needle'), updatedAt: 2 } })
+  for (let index = 4; index < 9; index++) {
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: f.captured(index, 'other text') })
+  }
+  const snapshot = vi.spyOn(f.store, 'readCapturedHistory')
   const discovery = vi.spyOn(f.owner, 'sources')
   let page = await f.reader.read(f.input, { authority: 'first-reader' })
   expect(page.hits).toEqual([]); expect(page.coverage.examined).toBe(2); expect(page.nextCursor).toBeTypeOf('string')
   const cursor = page.nextCursor!
-  snapshot.mockResolvedValue({ agentSessionId: f.session.agentSessionId, revision: 2, items: [...original, f.captured(20, 'new needle')] })
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: f.captured(20, 'new needle') })
   const replay = await f.reader.read({ ...f.input, cursor }, { authority: 'first-reader' })
   expect(await f.reader.read({ ...f.input, cursor }, { authority: 'first-reader' })).toEqual(replay)
   const all: string[] = []
@@ -60,7 +64,8 @@ it('continues a zero-match scan through the original fixed source without redisc
     page = await f.reader.read({ ...f.input, cursor: page.nextCursor }, { authority: 'first-reader' }); all.push(...recordIds(page))
   }
   expect(all).toEqual(['captured-0']); expect(page.coverage.complete).toBe(true)
-  expect(discovery).toHaveBeenCalledOnce(); expect(snapshot).toHaveBeenCalledOnce()
+  expect(discovery).toHaveBeenCalledOnce()
+  expect(snapshot.mock.calls.filter(([, query]) => query?.throughSequence === undefined)).toHaveLength(1)
   for (const changed of [
     { ...f.input, query: 'different', cursor }, { mode: 'metadata' as const, query: f.input.query, hostId: f.input.hostId!, agentSessionId: f.input.agentSessionId!, cursor },
     { ...f.input, source: 'native' as const, cursor }, { ...f.input, hostId: 'another-host', cursor },
