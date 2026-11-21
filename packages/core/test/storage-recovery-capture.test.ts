@@ -1,20 +1,25 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 
-const control = vi.hoisted(() => ({ directoryFailure: '', availableBytes: undefined as bigint | undefined,
+const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
+  beforeRecord: undefined as ((path: string) => Promise<void>) | undefined,
   beforeBackup: undefined as undefined | (() => Promise<void>) }))
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs, statfs: (...args: Parameters<typeof fs.statfs>) => control.availableBytes === undefined ? fs.statfs(...args)
-    : Promise.resolve({ bavail: control.availableBytes, bsize: 1n }), open: async (path: any, ...args: any[]) => {
+    : Promise.resolve({ bavail: typeof control.availableBytes === 'function' ? control.availableBytes() : control.availableBytes, bsize: 1n }), open: async (path: any, ...args: any[]) => {
+    if (args[0] === 'wx' && String(path).includes('/operation.json.')) await control.beforeRecord?.(String(path))
     const file = await (fs.open as any)(path, ...args)
-    if (String(path) === control.directoryFailure && (await file.stat()).isDirectory()) file.sync = async () => { throw Object.assign(Error('controlled directory EIO'), { code: 'EIO' }) }
+    if (String(path) === control.directoryFailure && (await file.stat()).isDirectory()) file.sync = async () => {
+      if (!control.afterTarget || existsSync(control.afterTarget)) throw Object.assign(Error('controlled directory EIO'), { code: 'EIO' })
+    }
     return file
   } }
 })
@@ -29,7 +34,7 @@ import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../s
 import { claudeRecoveryFiles } from '../src/providers/claude-native-sources.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { grokRecoveryFiles } from '../src/providers/grok-history.js'
-import { recoveryDirectorySource, hashRecoveryFile } from '../src/storage-recovery.js'
+import { recoveryDirectorySource, recoveryDigest, hashRecoveryFile } from '../src/storage-recovery.js'
 import { semanticRecoverySource } from '../src/storage-recovery-sources.js'
 import { mintObjectId } from '../src/object-id.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -46,7 +51,7 @@ function fileSource(id: string, path: string) {
   return { id, capture }
 }
 afterEach(async () => {
-  control.directoryFailure = ''; control.availableBytes = undefined; control.beforeBackup = undefined
+  control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
   for (const value of owners.splice(0)) await value.dispose()
   for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true })
 })
@@ -433,4 +438,124 @@ it('resumes a capacity-gapped original source while reusing its completed neighb
     expect(second.capture).toHaveBeenCalledTimes(1)
     expect(recovery.status()).toMatchObject({ state: 'idle', pending: false })
   } finally { vi.useRealTimers() }
+})
+
+it('reclaims an unpublished object under pressure after a killed writer, preserving restore references', async () => {
+  const path = await root(), original = join(path, 'original'), other = join(path, 'other')
+  await writeFile(original, 'retained-original')
+  await writeFile(other, 'other-original')
+  const source = { ...fileSource('owner', original), async prepareRestore(members, output) {
+    const file = join(output, 'prepared')
+    await snapshotRecoveryFile(members[0]!.file, file)
+    return { state: 'prepared' as const, members: [{ ...members[0]!, file }] }
+  }, restoreMissing: member => restoreMissingRecoveryFile(member.file, member.target, member.sha256) } satisfies RecoverySource
+  const recovery = owner(path, [source, fileSource('other', other)])
+  const published = await recovery.capture()
+  await unlink(original)
+  const restore = { generationId: published.generationId, manifestHash: published.manifestHash, operationId: 'protected-restore',
+    selectors: [{ sourceId: 'owner', memberId: 'original' }] }
+  await expect(recovery.restorePreflight(restore)).resolves.toMatchObject({ state: 'prepared' })
+  const record = join(recovery.directory, 'restore-operations', restore.operationId, 'operation.json')
+  const archivedReceipt = await readFile(record, 'utf8')
+  const orphan = recovery.blobPath(recoveryDigest('unpublished-snapshot'))
+  const child = spawn(process.execPath, ['--no-warnings', '--experimental-loader',
+    fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url)),
+    fileURLToPath(new URL('./helpers/storage-recovery-staging-writer.mjs', import.meta.url)), recovery.directory, original],
+  { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  const exited = once(child, 'exit'), socket = join(path, 'control.sock')
+  const server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: recovery })
+  let client: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    const [stage] = await Promise.race([
+      once(child, 'message'), exited.then(([exit]) => { throw Error('Capture exited before manifest: ' + exit) })
+    ])
+    expect(stage).toBe('before-manifest')
+    expect((await lstat(orphan)).nlink).toBe(1)
+    expect(child.kill('SIGKILL')).toBe(true)
+    expect(await exited).toEqual([null, 'SIGKILL'])
+    await server.start()
+    client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } })
+    control.availableBytes = () => existsSync(orphan) ? 512n : 128n * 1024n * 1024n
+    await writeFile(record, archivedReceipt.replace(restore.manifestHash, '0'.repeat(64)))
+    await expect(client.call('storage.backup.create', {})).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(await readFile(orphan, 'utf8')).toBe('unpublished-snapshot')
+    await writeFile(record, archivedReceipt)
+
+    control.directoryFailure = join(recovery.directory, 'generations')
+    await expect(client.call('storage.backup.create', {})).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(await readFile(orphan, 'utf8')).toBe('unpublished-snapshot')
+    control.directoryFailure = ''
+
+    const captured = await client.call('storage.backup.create', {}).catch((error: NodeJS.ErrnoException) => ({ code: error.code }))
+    expect(captured).toMatchObject({ generation: { memberCount: 1 } })
+    expect(await readdir(join(recovery.directory, 'pending'))).toEqual([])
+    await expect(lstat(orphan)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(client.call('storage.backup.inspect', { generationId: published.generationId }))
+      .resolves.toMatchObject({ generation: { manifestHash: published.manifestHash } })
+    await expect(client.call('storage.restore.apply', { operationId: restore.operationId })).resolves.toMatchObject({ operation: { state: 'complete' } })
+    expect(await readFile(original, 'utf8')).toBe('retained-original')
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await exited.catch(() => {})
+    await client?.dispose()
+    await server.stop()
+  }
+})
+
+it('reclaims only unadmitted restore preparations after a failure or a cold retry', async () => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'sessions.sqlite'))
+  const original = normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'original-session', providerId: 'codex', executorId: 'proof',
+    hostId: 'local', workspacePath: path, run: { runId: 'original-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'binding', hookToken: 'token' })
+  await store.compareAndSwap(null, original)
+  const recovery = owner(path, [sessionRecoverySource(store)])
+  const published = await recovery.capture()
+  const operations = join(recovery.directory, 'restore-operations')
+  const restore = { generationId: published.generationId, manifestHash: published.manifestHash, operationId: 'retained-operation' }
+  const record = join(operations, restore.operationId, 'operation.json'), prepared = join(dirname(record), 'prepared')
+  const staleName = recoveryDigest('core.sessions') + '-' + mintObjectId()
+  const stale = join(prepared, staleName), unrelated = join(prepared, 'operator-notes')
+  await mkdir(stale, { recursive: true, mode: 0o700 })
+  await writeFile(join(stale, 'orphan'), 'interrupted')
+  await mkdir(unrelated, { mode: 0o700 })
+  await rename(store.path, join(path, 'offline-original.sqlite'))
+  const socket = join(path, 'control.sock'), server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: recovery })
+  let client: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await server.start()
+    client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } })
+    control.beforeRecord = async () => {
+      const cut = (await readdir(prepared)).filter(name => name !== 'operator-notes')
+      expect(cut).toHaveLength(1)
+      expect(cut[0]).not.toBe(staleName)
+      expect((await lstat(join(prepared, cut[0]!, 'session', 'database.sqlite'))).size).toBeGreaterThan(0)
+      throw Object.assign(Error('controlled record ENOSPC'), { code: 'ENOSPC' })
+    }
+    await expect(client.call('storage.restore.preflight', restore)).rejects.toMatchObject({ code: 'ENOSPC' })
+    expect(await readdir(prepared)).toEqual(['operator-notes'])
+    control.beforeRecord = undefined
+
+    control.directoryFailure = dirname(record)
+    control.afterTarget = record
+    await expect(client.call('storage.restore.preflight', restore)).rejects.toMatchObject({ code: 'EIO' })
+    const admittedCut = (await readdir(prepared)).find(name => name !== 'operator-notes')!
+    expect(admittedCut).toBeTruthy()
+    expect(await readFile(join(prepared, admittedCut, 'session', 'database.sqlite'))).not.toHaveLength(0)
+    control.directoryFailure = ''
+    control.afterTarget = ''
+
+    const abandoned = join(operations, 'abandoned-operation', 'prepared', staleName)
+    await mkdir(abandoned, { recursive: true, mode: 0o700 })
+    await writeFile(join(abandoned, 'orphan'), 'unadmitted')
+    control.availableBytes = () => existsSync(abandoned) ? 512n : 128n * 1024n * 1024n
+    const captured = await client.call('storage.backup.create', {}).catch((error: NodeJS.ErrnoException) => ({ code: error.code }))
+    expect(captured).toHaveProperty('generation')
+    await expect(lstat(abandoned)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await readdir(prepared)).sort()).toEqual([admittedCut, 'operator-notes'].sort())
+    await expect(client.call('storage.restore.preflight', restore)).resolves.toMatchObject({ operation: { state: 'prepared' } })
+    await expect(client.call('storage.restore.apply', { operationId: restore.operationId })).resolves.toMatchObject({ operation: { state: 'complete' } })
+    expect((await store.readMetadata(original.agentSessionId))?.run).toEqual(original.run)
+  } finally {
+    await client?.dispose()
+    await server.stop()
+  }
 })

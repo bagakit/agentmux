@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 22 : 21, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 22 : 23, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -84,7 +84,11 @@ try {
     ['skip-staging-reclamation', 'reclaims a killed capture'], ['staging-without-lock', 'reclaims a killed capture'],
     ['backup-consumes-reserve', 'before backup yields to low headroom'], ['retain-source-staging-until-publication', 'before starting the next'],
     ['forget-capacity-gapped-source', 'resumes a capacity-gapped original source'],
-    ['reclaim-selected-import', 'offline original selected through an alias'], ['follow-replaced-staging-root', 'substituted staging root']
+    ['reclaim-selected-import', 'offline original selected through an alias'], ['follow-replaced-staging-root', 'substituted staging root'],
+    ['skip-unpublished-object-reclamation', 'reclaims an unpublished object'], ['prune-without-restore-references', 'reclaims an unpublished object'],
+    ['prune-before-manifest-sync', 'reclaims an unpublished object'],
+    ['keep-interrupted-preparation', 'reclaims only unadmitted restore preparations'], ['keep-failed-preparation', 'reclaims only unadmitted restore preparations'],
+    ['reclaim-preparation-with-receipt', 'reclaims only unadmitted restore preparations'], ['clog-backup-with-abandoned-preparation', 'reclaims only unadmitted restore preparations']
   ]
   for (const [mutation, pattern] of variants) await tests('mutation-' + mutation, mutation, pattern)
   await tests('restored')
