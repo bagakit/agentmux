@@ -31,7 +31,7 @@ type Input = Parameters<CtxmuxRunAdapter['input']>[1]
 type Internals = {
   connected: boolean
   registry: { load(hostId: string): Promise<void>; update(id: string, run: { runId: string }, update: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession): Promise<AgentMuxStoredAgentSession> }
-  kernel: { isConnected(): boolean; identity(): { daemonInstanceId: string; protocolVersion: number; buildIdentity: string }; status: CtxmuxRunAdapter['status']; input: CtxmuxRunAdapter['input'] }
+  kernel: { isConnected(): boolean; identity(): { daemonInstanceId: string; protocolVersion: number; buildIdentity: string }; status: CtxmuxRunAdapter['status']; input: CtxmuxRunAdapter['input']; openInput: CtxmuxRunAdapter['openInput'] }
   screenEvidence: { wait: (...args: unknown[]) => Promise<number> }
 }
 const clients: AgentMuxClient[] = []
@@ -98,6 +98,15 @@ async function fixture(extra: Partial<AgentMuxStoredAgentSession> = {}) {
     state.kernel.isConnected = () => true
     state.kernel.identity = () => ({ daemonInstanceId: 'private-daemon', protocolVersion: 18, buildIdentity: 'private-I/O-seam' })
     state.kernel.status = vi.fn(async () => projection()); state.kernel.input = input
+    state.kernel.openInput = async runId => {
+      expect(runId).toBe(session.run.runId)
+      return { run: projection(), waitWritable: async () => {}, input: async data => {
+        const startByte = cursor
+        writes.push(typeof data === 'string' ? data : Buffer.from(data).toString('utf8'))
+        cursor += Buffer.byteLength(data)
+        return { appliedByteRange: { startByte, endByte: cursor } }
+      } }
+    }
     vi.spyOn(state.screenEvidence, 'wait').mockResolvedValue(0)
     const desktop = new RuntimeController(freshStore, localRuntimeConnector)
     // Already-connected manual client I/O seam; no connect/start/attach is performed.
@@ -258,17 +267,19 @@ describe('continuous progress uses the public ingress and shared observation', (
     expect(manager.list()[0]).toMatchObject({ status: 'active', lastOutcome: 'skipped', nextCheckAt: _tailFixtureEpoch(0, 0, 1010) })
   })
 
-  it('skips an unconfirmed terminal capability while preserving healthy manual raw input', async () => {
+  it('sends from the exact idle turn despite an unconfirmed keyboard handshake and keeps manual input available', async () => {
     const f = await fixture({ terminalCapability: { state: 'unknown', mode: 'degraded', reason: 'handshake-timeout',
       run: { runId: 'loop-run' }, observedAt: _tailFixtureEpoch(0, 0, 1) } })
     const observed = await f.observe()
     expect(observed.observation).toMatchObject({ process: 'running', semantic: 'idle', readiness: 'pending' })
-    expect(decideContinuousProgress(observed)).toEqual({ kind: 'skip', reason: 'readiness-unconfirmed' })
+    expect(decideContinuousProgress(observed)).toMatchObject({ kind: 'send' })
     const owner = await loopOwner(f), manager = owner.make()
     await manager.start(); await manager.check()
-    expect(f.requests).toEqual([])
+    expect(manager.list()[0]).toMatchObject({ lastOutcome: 'sent' })
+    const writes = f.writes.slice()
+    expect(writes).toHaveLength(2)
     await f.runtime.write({ kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }, 'healthy raw', 'user')
-    expect(f.writes).toEqual(['healthy raw'])
+    expect(f.writes).toEqual([...writes, 'healthy raw'])
   })
 
   it('keeps a typed question pending and never encodes an automatic answer', async () => {

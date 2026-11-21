@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { observeAgent } from '../src/agent-status-freshness.js'
 import { agentInteractionActiveRequest } from '../src/agent-interaction-state.js'
 import type { AgentMuxPendingInteraction } from '../src/types.js'
-import { decideContinuousProgress } from '../src/continuous-progress.js'
+import { decideContinuousProgress, decideFutureProgress, type ContinuousProgressObservation } from '../src/continuous-progress.js'
 
 const pending: AgentMuxPendingInteraction = { request: { kind: 'permission', id: 'permission', agentSessionId: 's', title: 'Private request',
   options: [{ id: 'allow-once', kind: 'allow-once', label: 'Allow' }], evidence: { source: 'native-hook', run: { runId: 'r' }, hookReceiptId: 'permission', observedAt: _liveTailFixtureEpoch(0, 0, 999) } } }
@@ -44,6 +44,25 @@ describe('decideContinuousProgress', () => {
     expect(decideContinuousProgress({ inputByte: 0, inputOccupied: false, observation: observation(base, 2000), session: base, tickId: 't2', lastCompletionId: '["r",1000]', now: 2000 })).toEqual({ kind: 'skip', reason: 'completion-consumed' })
     expect(decideContinuousProgress({ inputByte: 0, observation: observation(base, 2000), session: base, tickId: 't2', inputOccupied: true, now: 2000 })).toEqual({ kind: 'skip', reason: 'user-input-changed' })
   })
+})
+
+it('requires the exact native idle observation for a future input when keyboard capability is unknown', () => {
+  const { semanticStatus: _status, ...retained } = base
+  const occurrence = { intentId: 'original', occurrenceAt: 1000 }
+  const sample: ContinuousProgressObservation = {
+    session: { ...retained, futurePromptIntents: { original: { operationId: 'original-request', active: true, prompt: 'Continue', message: { userContent: 'Continue' } } } },
+    observation: observeAgent({ process: 'running', status: { state: 'running', source: 'run-process', observedAt: 1000 },
+      timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: true }, 2000),
+    inputByte: 0, tickId: 'future-input', now: 2000,
+  }
+  expect(sample.observation).toMatchObject({ semantic: 'unknown', readiness: 'pending' })
+  const futureInputActivity = { key: { kind: 'prompt' as const, agentSessionId: retained.agentSessionId, expectedRun: retained.run, submissionId: sample.tickId },
+    state: 'idle' as const, source: 'native-provider' as const, sourceId: 'original-native-idle', sourceNow: 2000, issue: null }
+  expect(decideFutureProgress(sample, occurrence)).toEqual({ kind: 'skip', reason: 'unknown-status' })
+  expect(decideFutureProgress({ ...sample, futureInputActivity }, occurrence)).toEqual({ kind: 'send', tickId: sample.tickId })
+  expect(decideFutureProgress({ ...sample, futureInputActivity: { ...futureInputActivity,
+    key: { ...futureInputActivity.key, expectedRun: { runId: 'retired' } } } }, occurrence)).toEqual({ kind: 'skip', reason: 'unknown-status' })
+  expect(decideFutureProgress({ ...sample, futureInputActivity, inputOccupied: true }, occurrence)).toEqual({ kind: 'skip', reason: 'user-input-changed' })
 })
 
 it('does not reuse done while a manual admission is waiting for its native start event', () => {

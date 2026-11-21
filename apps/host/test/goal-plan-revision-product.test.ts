@@ -34,7 +34,9 @@ it('wakes the idle Supervisor for an exact actionable goal without a manual loop
   await desktop.start(); cleanup.push(() => desktop.stop())
   const setState = async (state: 'working' | 'done' | 'waiting', turn: string) => {
     const previous = (await owner.original.store.readMetadata('supervisor'))!, at = Date.now(), core = owner.client()
-    const next = { ...previous, updatedAt: at, semanticStatus: {
+    const next = { ...previous, updatedAt: at, terminalCapability: {
+      state: 'unknown' as const, mode: 'degraded' as const, reason: 'handshake-timeout' as const, run: previous.run, observedAt: at,
+    }, semanticStatus: {
       state, source: 'native-hook' as const, observedAt: at, stateEnteredAt: at, nativeTurnId: turn,
     } }
     await owner.original.store.compareAndSwapMetadata(previous, next)
@@ -66,6 +68,10 @@ it('wakes the idle Supervisor for an exact actionable goal without a manual loop
     ['ready', 0], ['ready', 0], ['ready', 0], ['ready', 0], ['waiting', 0], ['waiting', 0],
   ])
   await setState('done', 'original-idle')
+  expect(await original.statusAgent('supervisor')).toMatchObject({
+    session: { terminalCapability: { reason: 'handshake-timeout' } },
+    observation: { process: 'running', semantic: 'idle', readiness: 'pending' },
+  })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   await owner.call(null, ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
   await vi.advanceTimersByTimeAsync(60_000)
