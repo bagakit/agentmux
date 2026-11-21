@@ -53,8 +53,9 @@ AppConfig 偏好的 GUI 与 CLI 写入都经过唯一 [Main ConfigOwner](../apps
 
 | 页面 | 内容与作用范围 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
-| Club | 全局目录视图与头像尺寸；打开原 Club 管理准确 Mote 的名称、头像、角色、Profile 与 SOUL。目录偏好不改 Mote 身份，也不是本人 My Profile。 | `amux settings inspect moteDirectoryView`、`amux settings inspect moteDirectoryAvatarSize` 查询全局目录偏好；准确 Mote 的内容继续沿原对象管理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/general.ts)、[Mote 身份与协作合同](design/behavior/motes-and-coordination.md) |
-| Promotion | 允许新晋升的开关，以及从准确 Agent／Topic 建立 Mote 的入口说明。Mote 有自己的资料空间，原合作与工作面连续；已有对象的 Profile、Quick mode 和连接沿 Club 配置。 | `amux settings inspect/set promotion.enabled`；普通 Agent 使用 `amux agent promote inspect/apply --input FILE`，Topic 继续原 `topic promote inspect/apply`；都保原 operationId，关闭只限制新受理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/TopicDirectorySettingsPane.tsx)、[Agent 晋升](../apps/host/src/agent-promotion.ts)、[Topic 晋升](../apps/host/src/topic-promotion.ts)、[开关合同](design/behavior/companions-from-work.md#promotion-配置与允许开关) |
+| Motes | 全局目录视图与头像尺寸。打开准确 Mote 管理其名称、头像、角色、Profile 与 SOUL。 | `amux settings inspect moteDirectoryView`、`amux settings inspect moteDirectoryAvatarSize` 查询全局目录偏好。具体 Mote 的内容沿原对象管理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/general.ts)、[Mote 身份与协作合同](design/behavior/motes-and-coordination.md) |
+| Threads | 内部、Club、外部与 Handson 的创建方式和原关系。按 Mote 进入原 Quick mode、Profile 或 Threads 管理具体对象。 | 原 Mote 主角色、外部连接、Club 与工作 Thread 各自的公共入口管理对应配置和关系。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote-threads.tsx)、[Thread 类型与设置](design/behavior/motes-and-coordination.md#thread-类型与设置) |
+| Promotion | 允许新晋升的开关，以及 Agent／Topic 进入 Mote 的路径。 | `amux settings inspect/set promotion.enabled`。原晋升各自保留原 operationId，关闭只限制新受理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Agent 晋升](../apps/host/src/agent-promotion.ts)、[Topic 晋升](../apps/host/src/topic-promotion.ts)、[开关合同](design/behavior/companions-from-work.md#promotion-配置与允许开关) |
 
 ## Work
 
