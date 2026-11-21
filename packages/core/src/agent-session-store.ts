@@ -1355,10 +1355,19 @@ function normalizePrivateNativeActor(value: unknown): import('./types.js').Agent
 export function normalizeStoredAgentSession(value: unknown): AgentMuxStoredAgentSession {
   const source = record(value, 'Agent Session')
   const session = normalizeAgentSession(source)
+  let latestNativeUserPrompt: AgentMuxStoredAgentSession['latestNativeUserPrompt']
+  if (source.latestNativeUserPrompt !== undefined) {
+    try {
+      const prompt = record(source.latestNativeUserPrompt, 'latestNativeUserPrompt')
+      latestNativeUserPrompt = { run: runRef(prompt.run), nativeSessionId: string(prompt.nativeSessionId, 'prompt native Session'),
+        observedAt: timestamp(prompt.observedAt, 'prompt observedAt') }
+    } catch { /* Optional suggestion evidence cannot make the original Session unreadable. */ }
+  }
   const initialInput = source.initialInput === undefined ? undefined : normalizeInitialInput(source.initialInput, session.agentSessionId)
   if (initialInput && (!initialInput.key || !isDeepStrictEqual(initialInput.key, session.creation?.initialInputKey) ||
       ![session.run, ...session.retiredRuns].some(run => run.runId === initialInput.key!.expectedRun.runId))) throw new AgentMuxError('Initial input lost its original creation Run.', 'INVALID_AGENT_SESSION_STORE')
   return { ...session,
+    ...(latestNativeUserPrompt ? { latestNativeUserPrompt } : {}),
     ...(source.nativeCreationKeys===undefined?{}:{nativeCreationKeys:nativeCreationKeys(source.nativeCreationKeys)}),
     ...(initialInput ? { initialInput } : {}),
     ...(source.recoveryActivity === undefined ? {} : { recoveryActivity: recoveryActivity(source.recoveryActivity, session) }),

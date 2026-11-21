@@ -43,8 +43,8 @@ import { ComposerSource, type ComposerConnection } from '@agentmux/client-ui/com
 import { moteComposerSessionKey } from './MoteComposer'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
-import { ComposerFollowUps, latestFollowUpPrompts, type ComposerFollowUpSource } from './ComposerFollowUps'
-import { clientIncidentDispatcher, createClientIncidentRecorder } from '../lib/client-incident-recorder'
+import { ComposerFollowUps, type ComposerFollowUpSource } from './ComposerFollowUps'
+import { composerFollowUpReading } from '../lib/composer-follow-up-reading'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { ComposerFeedback, useComposerFeedback } from './ComposerFeedback'
@@ -97,6 +97,7 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
     toolExecution, workPlacement, pendingInteraction, nativeConfiguration, nativeInformation, turnUsage, contextWindowUsage,
     nativeBinding, nativeConfirmation, nativeSourceObservation, mainSessionActivity } = session
   return { ...common, kind: session.kind, control, providerId, executorId, label, capabilities,
+    statusSource: status.source, settledAt: status.state === 'done' ? status.observedAt : undefined,
     detail: status.detail, continuity: status.continuity, continuityReason: status.continuityReason,
     ...(includeRecoveryFacts && session.continuityOperations ? { continuityOperations: session.continuityOperations } : {}),
     ...(inputEpoch === undefined ? {} : { inputEpoch }), ...(structuredPromptInput ? { structuredPromptInput } : {}),
@@ -110,19 +111,25 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
 }
 
 type FollowUpSession = Pick<AgentSession, 'control' | 'capabilities' | 'nativeHandle' | 'nativeBinding' | 'nativeConfirmation' |
-  'nativeSourceObservation' | 'pendingInteraction' | 'processState' | 'mainSessionActivity'> & { status: Pick<AgentSession['status'], 'state'> }
+  'nativeSourceObservation' | 'pendingInteraction' | 'processState' | 'mainSessionActivity'> & {
+    status: Pick<AgentSession['status'], 'state' | 'source'> & { observedAt?: number | undefined }
+  }
 
 function followUpTarget(session: FollowUpSession | undefined) {
   const handle = session?.nativeHandle
-  if (!session || session.capabilities.followUpPrompts !== 'assistant-reply' || session.status.state !== 'done' ||
+  if (!session || session.capabilities.followUpPrompts !== 'assistant-reply' ||
     session.pendingInteraction || session.processState !== 'running' || handle?.kind !== 'provider' ||
     nativeSourceUnconfirmed(session)) return
+  const { state, source } = session.status, settled = state === 'done'
   const activity = session.mainSessionActivity
+  if (!settled && (state !== 'working' && state !== 'running' ||
+      source === 'acp' || source === 'native-rpc' || activity?.state === 'active')) return
   const { hostId, agentSessionId, run } = session.control
   return {
-    hostId, agentSessionId, runId: run.runId,
+    hostId, agentSessionId, runId: run.runId, settled,
     nativeSource: { providerId: handle.providerId, nativeSessionId: handle.sessionId },
-    key: JSON.stringify([hostId, agentSessionId, run.runId, nativeBindingKey(session), activity?.nativeTurnId ?? activity?.observedAt]),
+    key: JSON.stringify([hostId, agentSessionId, run.runId, nativeBindingKey(session), settled,
+      activity?.nativeTurnId ?? (settled ? activity?.observedAt ?? session.status.observedAt : undefined)]),
     turnId: activity?.nativeTurnId
   }
 }
@@ -296,7 +303,8 @@ export function AgentSessionComposer({
   const fields = useObservedAppStore('composer', visible, consumerScope, useShallow(state =>
     source ? undefined : composerSessionFields(readSession(state), includeRecoveryFacts)))
   const observedSession = useMemo(() => fields && (fields.kind === 'terminal' ? { ...fields, status: { state: fields.state } }
-    : { ...fields, status: { state: fields.state, ...(fields.detail === undefined ? {} : { detail: fields.detail }),
+    : { ...fields, status: { state: fields.state, source: fields.statusSource, observedAt: fields.settledAt,
+      ...(fields.detail === undefined ? {} : { detail: fields.detail }),
       ...(fields.continuity === undefined ? {} : { continuity: fields.continuity }),
       ...(fields.continuityReason === undefined ? {} : { continuityReason: fields.continuityReason }) } }), [fields])
   const session = source ? source.session : observedSession
@@ -382,27 +390,8 @@ export function AgentSessionComposer({
   currentFollowUpScope.current = followUpScope
   const followUps: ComposerFollowUpSource | undefined = followUp && followUpScope ? {
     scope: followUpScope,
-    async read(signal) {
-      const options = { source: 'native' as const, limit: 12 }
-      const reference = originalHistory?.reference ?? { hostId: followUp.hostId, agentSessionId: followUp.agentSessionId }
-      const diagnostics = createClientIncidentRecorder({
-        hostId: reference.hostId, agentSessionId: followUp.agentSessionId, runId: followUp.runId,
-        regionId: () => null, read: () => ({}), send: report => clientIncidentDispatcher().send(report)
-      })
-      const unavailable = (error: unknown) => {
-        if (!signal.aborted) diagnostics.capture('follow-up-read-failed', 'follow-up-read', error)
-        return []
-      }
-      try {
-        const page = await (originalHistory ? originalHistory.readHistory(options, signal) :
-          api.sessions.readHistory(reference, options, { signal }))
-        if (page.hostId !== reference.hostId || page.agentSessionId !== followUp.agentSessionId ||
-          page.nativeSource?.providerId !== followUp.nativeSource.providerId ||
-          page.nativeSource.nativeSessionId !== followUp.nativeSource.nativeSessionId) return unavailable({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
-        return latestFollowUpPrompts(page, followUp.turnId)
-      } catch (error) { return unavailable(error) }
-    },
-    async insert(prompt) {
+    ...composerFollowUpReading(followUp, originalHistory),
+    async insert(prompt, isCurrent) {
       const editor = insertionRef.current
       if (!editor) return false
       let current = false
@@ -410,7 +399,7 @@ export function AgentSessionComposer({
         await editor.insert(() => {
           const app = useAppStore.getState()
           const sessionNow = readSession(app)
-          current = currentFollowUpScope.current === followUpScope && insertionRef.current === editor && !app.agentSteerInFlight?.[ownerKey] &&
+          current = isCurrent() && currentFollowUpScope.current === followUpScope && insertionRef.current === editor && !app.agentSteerInFlight?.[ownerKey] &&
             (Boolean(source) || followUpTarget(sessionNow?.kind === 'agent' ? sessionNow : undefined)?.key === followUp.key)
           if (!current) return null
           return readDraft().text.trim() ? '\n\n' + prompt : prompt

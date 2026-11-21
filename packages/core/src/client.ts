@@ -3443,9 +3443,24 @@ export class AgentMuxClient {
       // is distinct from the execution Host retained in its own durable descriptor.
       const descriptor = input.hostId === 'local' ? await this.historyDescriptor(input.agentSessionId) : undefined
       const page = await readAgentSessionHistory(this, descriptor ? { ...input, hostId: descriptor.hostId } : input,
-        { ...options, resolveSource: id => this.historyDescriptor(id), readCapturedHistory: (id, query) => this.store.readCapturedHistory(id, query) })
+        { ...options, resolveSource: id => this.historyDescriptor(id), readCapturedHistory: (id, query) => this.store.readCapturedHistory(id, query),
+          ...(input.expectedRun ? { qualifyFollowUp: (item, source) => this.currentFollowUpReply(input, item, source) } : {}) })
       return descriptor ? { ...page, hostId: input.hostId } : page
     })
+  }
+
+  private async currentFollowUpReply(input: AgentSessionHistoryReadInput, item: AgentSessionHistoryItem, source: AgentSessionHistorySource): Promise<boolean> {
+    const session = await this.store.readMetadata(input.agentSessionId)
+    if (!session || !input.expectedRun || !sameRun(session.run, input.expectedRun) ||
+        session.nativeHandle?.kind !== 'provider' || session.nativeHandle.providerId !== source.providerId ||
+        session.nativeHandle.sessionId !== source.nativeSessionId || session.pendingInteraction) return false
+    const prompt = session.latestNativeUserPrompt
+    const inputObservedAt = prompt && sameRun(prompt.run, session.run) && prompt.nativeSessionId === source.nativeSessionId ? prompt.observedAt : 0
+    const continuity = session.continuity, runAdmittedAt = continuity?.newRun && sameRun(session.run, continuity.newRun)
+      ? continuity.admittedAt : session.reopenedFrom?.observedAt ?? 0
+    const lowerBound = Math.max(inputObservedAt, runAdmittedAt)
+    // Older native logs record whole seconds. Only known ordering excludes a reply.
+    return lowerBound === 0 || item.startedAt !== undefined && item.startedAt >= Math.floor(lowerBound / 1000) * 1000
   }
 
   /** Read or reconcile this exact record, without a Start, Stop or deletion replay. */
@@ -13632,6 +13647,7 @@ export class AgentMuxClient {
       if (witness.handle && canPromoteLocator && normalized.nativeHandle) delete currentBase.observedNativeHandle
       if (witness.handle && !witness.candidates && !witnessTargetMismatch && normalized.mainSubject) delete currentBase.nativeSourceObservation
       const promotedHandle = witness.handle ?? normalized.nativeHandle
+      const inputHandle = canPromoteLocator ? promotedHandle ?? current.nativeHandle : current.nativeHandle
       let childState = !witnessTargetMismatch && normalized.subject ? nextSubagentSessions(provider.hook,
         { ...envelope, eventName: normalized.eventName }, { ...context, nativeActivitySourceId: current.recoveryActivity?.sourceId ?? context.nativeActivitySourceId, ...(current.nativeHandle ? { nativeHandle: current.nativeHandle } : {}),
           ...(current.nativeSubagents ? { nativeSubagents: current.nativeSubagents } : {}) }, normalized.subject, normalized.status.observedAt) : undefined
@@ -13640,6 +13656,10 @@ export class AgentMuxClient {
       }
       const next: AgentMuxStoredAgentSession = {
         ...currentBase,
+        ...(normalized.lifecycleEvent === 'user-prompt-submit' && normalized.mainSubject && !witnessTargetMismatch && inputHandle?.kind === 'provider' &&
+          (!current.latestNativeUserPrompt || !sameRun(current.latestNativeUserPrompt.run, current.run) || current.latestNativeUserPrompt.nativeSessionId !== inputHandle.sessionId ||
+            receipt.observedAt > current.latestNativeUserPrompt.observedAt)
+          ? { latestNativeUserPrompt: { run: current.run, nativeSessionId: inputHandle.sessionId, observedAt: receipt.observedAt } } : {}),
         ...(childState ? { nativeSubagents: childState } : {}),
         updatedAt: Math.max(current.updatedAt, normalized.status.observedAt),
         ...(keepsCurrentReceipt ? { hookReceipt: persistedReceipt } : {}),

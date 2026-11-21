@@ -1583,6 +1583,8 @@ export type AgentHookDeliveryObservation = {
 export type AgentMuxNativeCreationKeys = { keys: readonly string[]; coverage: 'complete' | 'partial' }
 
 export type AgentMuxStoredAgentSession = Omit<AgentMuxAgentSession, 'hookIngressObservation' | 'hookDeliveryObservation' | 'nativeHandlePersistence' | 'currentActivity' | 'mainSessionActivity' | 'terminalFrontend' | 'contextWindowUsage' | 'nativeInformation'> & {
+  /** Most recent source-qualified native input observation for read-only suggestions. */
+  latestNativeUserPrompt?: { run: AgentMuxRunRef; nativeSessionId: string; observedAt: number }
   /** Private original adopted machine keys, not Native liveness or a public role catalog. */
   nativeCreationKeys?: AgentMuxNativeCreationKeys
   /** Original creation input frozen before Start; only its key is public. */

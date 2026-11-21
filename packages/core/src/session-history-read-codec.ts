@@ -14,7 +14,7 @@ import { normalizeAgentTimelineMutation } from './session-timeline.js'
 import { parseConversationLandmarkRef } from './conversation-landmarks.js'
 import { parseConversationProvenance } from './conversation-provenance.js'
 import { validateAgentPromptInputKey } from './agent-prompt-condition.js'
-import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionUserMessage, AgentCapturedTimelineStream } from './types.js'
+import type { AgentMuxRunRef, AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionUserMessage, AgentCapturedTimelineStream } from './types.js'
 import { normalizeFollowUpPrompts } from './agent-follow-up-prompts.js'
 
 // Pure wire/data contract. Host readers own crypto, source IO and read leases;
@@ -28,11 +28,13 @@ export type AgentSessionContextReference = { hostId: string; agentSessionId: str
 export type AgentSessionHistoryReadInput = AgentSessionContextReference & {
   source: 'captured' | 'native'; limit?: number; cursor?: string; maxBytes?: number
   /** Explicit query view of the original source; text keeps original records, user-message projects inputs. */
-  kind?: 'user-message' | 'text'
+  kind?: 'user-message' | 'text' | 'follow-ups'
   /** Case-sensitive literal text, not a regular expression. Defaults to kind=user-message. */
   query?: string
   /** Maximum original records examined, independently of the matching-result limit. */
   scanLimit?: number
+  /** A Composer reads suggestions on the exact current Run, including its native input fence. */
+  expectedRun?: AgentMuxRunRef
 }
 export type AgentSessionHistoryReadEntry =
   | { kind: 'item'; item: AgentSessionHistoryItem | AgentTimelineItem }
@@ -45,7 +47,8 @@ export type AgentSessionHistoryReadPage = AgentSessionContextReference & {
   nativeSource?: AgentSessionHistorySource
   capturedStream?: AgentCapturedTimelineStream
   /** Text queries retain original items; user-message queries project only original inputs. */
-  kind?: 'user-message' | 'text'
+  kind?: 'user-message' | 'text' | 'follow-ups'
+  followUpReply?: { recordId: string; turnId?: string; atHead: boolean; prompts: string[] }
   userMessages?: AgentSessionUserMessage[]
   scan?: { examined: number; complete: boolean }
 }
@@ -56,11 +59,14 @@ function text(value: unknown): value is string {
   return typeof value === 'string' && Boolean(value) && !/[\0\r\n]/u.test(value) && byteLength(value) <= 4096
 }
 export function validateSessionHistoryReadInput(input: AgentSessionHistoryReadInput): void {
+  if (input.expectedRun !== undefined && (input.kind !== 'follow-ups' ||
+      !text(rpcRecord(input.expectedRun, ['runId']).runId))) fail('Follow-up Run scope requires its original Run ID.')
   if (!text(input.hostId) || !text(input.agentSessionId) || input.agentSessionId === 'self' ||
     !['captured', 'native'].includes(input.source) ||
     !Number.isSafeInteger(input.limit ?? 30) || (input.limit ?? 30) < 1 || (input.limit ?? 30) > 100 ||
     !Number.isSafeInteger(historyReadBudget(input)) || historyReadBudget(input) < 4096 || historyReadBudget(input) > (isSessionHistoryQuery(input) ? 16 * 1024 * 1024 : 128 * 1024) ||
-    (input.kind !== undefined && !['user-message', 'text'].includes(input.kind)) ||
+    (input.kind !== undefined && !['user-message', 'text', 'follow-ups'].includes(input.kind)) ||
+    (input.kind === 'follow-ups' && (input.source !== 'native' || input.cursor !== undefined || input.query !== undefined)) ||
     (input.query !== undefined && (typeof input.query !== 'string' || input.query.includes('\0') || byteLength(input.query) > 4096)) ||
     (input.scanLimit !== undefined && (!isSessionHistoryQuery(input) || !Number.isSafeInteger(input.scanLimit) || input.scanLimit < 1 || input.scanLimit > 1000)) ||
     (input.cursor !== undefined && (typeof input.cursor !== 'string' || !input.cursor || /[\0\r\n]/u.test(input.cursor) || input.cursor.length > 32768))) {
@@ -83,7 +89,7 @@ export function parseAgentSessionHistoryReadPage(value: unknown, input: AgentSes
   if (input.kind === 'text') return parseTextHistoryPage(value, input)
   if (isUserMessageHistoryRead(input)) return parseUserMessageHistoryPage(value, input)
   const bad = (): never => fail('History result is malformed, over budget or belongs to another source.', 'CONTROL_PROTOCOL_ERROR')
-  const page = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'source', 'revision', 'availability', 'order', 'items', 'nextCursor', 'budgetBytes', 'nativeSource', 'capturedStream'], 'CONTROL_PROTOCOL_ERROR')
+  const page = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'source', 'revision', 'availability', 'order', 'items', 'nextCursor', 'budgetBytes', 'nativeSource', 'capturedStream', 'kind', 'followUpReply'], 'CONTROL_PROTOCOL_ERROR')
   validateCapturedStream(page, input)
   if (page.sourceHostId !== undefined && !text(page.sourceHostId)) return fail('Original history source Host is malformed.', 'CONTROL_PROTOCOL_ERROR')
   if (page.hostId !== input.hostId || page.agentSessionId !== input.agentSessionId || page.source !== input.source ||
@@ -98,6 +104,15 @@ export function parseAgentSessionHistoryReadPage(value: unknown, input: AgentSes
     const source = rpcRecord(page.nativeSource, ['providerId', 'nativeSessionId'], 'CONTROL_PROTOCOL_ERROR')
     if (!text(source.providerId) || !text(source.nativeSessionId)) return bad()
   } else if (page.nativeSource !== undefined) return bad()
+  if (input.kind === 'follow-ups') {
+    if (page.kind !== input.kind || page.items.length || page.nextCursor !== null ||
+        (page.availability === 'available') !== (page.followUpReply !== undefined)) return bad()
+    if (page.followUpReply !== undefined) {
+      const reply = rpcRecord(page.followUpReply, ['recordId', 'turnId', 'atHead', 'prompts'], 'CONTROL_PROTOCOL_ERROR')
+      if (!text(reply.recordId) || reply.turnId !== undefined && !text(reply.turnId) || typeof reply.atHead !== 'boolean' ||
+          !sameOriginal(reply.prompts, normalizeFollowUpPrompts(reply.prompts)) || reply.prompts === undefined) return bad()
+    }
+  } else if (page.kind !== undefined || page.followUpReply !== undefined) return bad()
   const items: AgentSessionHistoryReadEntry[] = []
   for (const entry of page.items) {
     const row = rpcRecord(entry, undefined, 'CONTROL_PROTOCOL_ERROR')

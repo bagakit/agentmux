@@ -7,44 +7,66 @@ const MoreIcon = semanticIconComponent('navigation.disclosure')
 
 export type ComposerFollowUpSource = {
   scope: string
-  read(signal: AbortSignal): Promise<readonly string[]>
-  insert(text: string): Promise<boolean>
+  read(signal: AbortSignal): Promise<FollowUpReply | undefined>
+  observe?(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ dispose(): void }>
+  insert(text: string, isCurrent: () => boolean): Promise<boolean>
 }
-
-/** A previous reply never stands in for a later native input or an unread record. */
-export function latestFollowUpPrompts(page: AgentSessionHistoryReadPage, expectedTurn?: string): readonly string[] {
-  for (let index = page.items.length - 1; index >= 0; index--) {
-    const entry = page.items[index]!
-    if (entry.kind !== 'item') break
-    const item = entry.item
-    if (item.turnOutcome?.status === 'failed' || item.turnOutcome?.status === 'interrupted' || item.kind === 'user-message') break
-    if (item.kind !== 'assistant-message') continue
-    if (item.messagePhase === 'progress' || item.questionRequest ||
-      (expectedTurn && item.turnId && item.turnId !== expectedTurn)) break
-    return item.followUpPrompts ?? []
-  }
-  return []
-}
+type FollowUpReply = NonNullable<AgentSessionHistoryReadPage['followUpReply']> & { revision: string }
 
 export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }) {
-  const [prompts, setPrompts] = useState<readonly string[]>([])
+  const [reply, setReply] = useState<FollowUpReply>()
   const [expanded, setExpanded] = useState(false)
   const extraId = useId()
   const moreButton = useRef<HTMLButtonElement>(null)
-  const read = useEffectEvent((signal: AbortSignal) => source.read(signal))
+  const current = useRef<{ signal: AbortSignal; generation: number } | null>(null)
+  const selecting = useRef(false)
+  const port = useEffectEvent(() => source)
   useEffect(() => {
     const controller = new AbortController()
-    void read(controller.signal).then(prompts => {
-      if (!controller.signal.aborted) setPrompts(prompts)
-    })
-    return () => controller.abort()
+    const lifetime = { signal: controller.signal, generation: 0 }
+    current.current = lifetime
+    const { read, observe } = port()
+    let handle: { dispose(): void } | undefined, reading = false, available = true
+    const refresh = () => {
+      if (controller.signal.aborted || reading || !available) return
+      reading = true
+      const original = lifetime.generation
+      void read(controller.signal).then(value => {
+        reading = false
+        if (controller.signal.aborted) return
+        if (lifetime.generation === original) setReply(value)
+        else refresh()
+      })
+    }
+    if (observe) void observe(observable => {
+      if (controller.signal.aborted) return
+      available = observable
+      lifetime.generation++
+      setReply(undefined)
+      if (handle) refresh()
+    }, controller.signal).then(opened => {
+      if (controller.signal.aborted) opened.dispose()
+      else { handle = opened; refresh() }
+    }).catch(() => { /* The exact reader reports observation failure before declining suggestions. */ })
+    else refresh()
+    return () => { controller.abort(); handle?.dispose() }
   }, [source.scope])
 
-  const [first, ...extra] = prompts
+  if (!reply) return null
+  const [first, ...extra] = reply.prompts
   if (first === undefined) return null
   const choice = (text: string) => <button type="button" className="composer-follow-ups__choice"
     aria-label={`Add to draft: ${text}`} title="Add to draft" onClick={() => {
-      void source.insert(text).then(inserted => { if (inserted) setExpanded(false) })
+      const original = current.current
+      if (!original || original.signal.aborted || selecting.current) return
+      const generation = original.generation
+      const isCurrent = () => !original.signal.aborted && original.generation === generation
+      selecting.current = true
+      void source.read(original.signal).then(async latest => {
+        if (!isCurrent()) return
+        if (latest?.recordId !== reply.recordId || latest.revision !== reply.revision) { setReply(latest); return }
+        if (await source.insert(text, isCurrent) && isCurrent()) setExpanded(false)
+      }).finally(() => { selecting.current = false })
     }}><span dir="auto">{text}</span><InsertIcon size={14} aria-hidden="true" /></button>
   return <div className="composer-follow-ups__anchor">
     <section className="composer-follow-ups" aria-label="Suggested follow-ups" onKeyDown={event => {

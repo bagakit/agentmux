@@ -59,3 +59,14 @@ export function projectFollowUpPage<Page extends { items: AgentSessionHistoryIte
   const projected = { ...page, items }
   return Buffer.byteLength(JSON.stringify(projected)) <= maxBytes ? projected : page
 }
+
+/** The original native page is chronological. Choose before its wire fragments are made. */
+export function latestFollowUpReply(items: readonly AgentSessionHistoryItem[]) {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!
+    if (item.kind === 'user-message' || item.questionRequest || item.turnOutcome && item.turnOutcome.status !== 'completed') return
+    if (item.kind !== 'assistant-message') continue
+    if (item.messagePhase === 'progress' || !item.followUpPrompts?.length) return
+    return { item, prompts: item.followUpPrompts, atHead: index === items.length - 1 }
+  }
+}

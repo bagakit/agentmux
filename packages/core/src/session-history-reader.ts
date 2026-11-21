@@ -3,6 +3,7 @@ import { AgentMuxError } from './errors.js'
 import type { AgentMuxClient } from './client.js'
 import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentCapturedTimelineRead, AgentCapturedTimelinePage } from './types.js'
 import { readAgentSessionHistoryQuery } from './session-history-query.js'
+import { latestFollowUpReply } from './agent-follow-up-prompts.js'
 
 export * from './session-history-read-codec.js'
 import { validateSessionHistoryReadInput, isSessionHistoryQuery, type AgentSessionContextReference, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage, type AgentSessionHistoryReadEntry } from './session-history-read-codec.js'
@@ -10,7 +11,9 @@ import { validateSessionHistoryReadInput, isSessionHistoryQuery, type AgentSessi
 export type AgentSessionHistoryReader = Pick<AgentMuxClient, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage' | 'sessionHistoryResource'>
 type Reader = Pick<AgentSessionHistoryReader, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage'> & Partial<Pick<AgentSessionHistoryReader, 'sessionHistoryResource'>> & Partial<Pick<AgentMuxClient, 'readAgentSessionHistory'>>
 /** Host-local owner port, never a wire parameter or caller-supplied source fact. */
-export type AgentSessionHistoryReadContext = { signal?: AbortSignal; resolveSource?: (agentSessionId: string) => Promise<AgentSessionHistoryDescriptor>; readCapturedHistory?: (agentSessionId: string, input?: AgentCapturedTimelineRead) => Promise<AgentCapturedTimelinePage> }
+export type AgentSessionHistoryReadContext = { signal?: AbortSignal; resolveSource?: (agentSessionId: string) => Promise<AgentSessionHistoryDescriptor>; readCapturedHistory?: (agentSessionId: string, input?: AgentCapturedTimelineRead) => Promise<AgentCapturedTimelinePage>
+  qualifyFollowUp?: (item: AgentSessionHistoryItem, source: AgentSessionHistorySource) => Promise<boolean>
+}
 type Cursor = AgentSessionContextReference & { version: 1; source: 'captured' | 'native';
   revision?: string; index: number; offset: number; nativeCursor?: string; nativeLimit?: number; captured?: { epoch: string; throughSequence: number; beforeFirstSequence?: number } }
 // A cursor is a scoped read continuation, not a second history ledger. Host restart invalidates it.
@@ -51,7 +54,7 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
   const descriptor = options.resolveSource ? await options.resolveSource(input.agentSessionId)
     : (await client.sessionHistorySources()).find(entry => entry.hostId === input.hostId && entry.agentSessionId === input.agentSessionId)
   if (!descriptor || descriptor.hostId !== input.hostId || descriptor.agentSessionId !== input.agentSessionId) return fail('No exact retained Session exists at the requested Host.', 'UNKNOWN_AGENT_SESSION')
-  const limit = input.limit ?? 30
+  const limit = input.limit ?? (input.kind === 'follow-ups' ? 12 : 30)
   let items: Array<AgentSessionHistoryItem | AgentTimelineItem | null>, revision: string, afterNative: string | null = null
   let nativeSource: AgentSessionHistorySource | undefined, capturedPage: AgentCapturedTimelinePage | undefined
   if (input.source === 'captured') {
@@ -66,6 +69,18 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
     if (page.agentSessionId !== input.agentSessionId || !descriptor.history?.nativeHandle ||
       page.source.providerId !== descriptor.history.providerId || page.source.nativeSessionId !== descriptor.history.nativeHandle.sessionId) {
       return fail('Native history belongs to another Session source.', 'CONTROL_PROTOCOL_ERROR')
+    }
+    if (input.kind === 'follow-ups') {
+      let reply = latestFollowUpReply(page.items)
+      if (input.expectedRun && reply && !await options.qualifyFollowUp?.(reply.item, page.source)) reply = undefined
+      const item = reply?.item
+      const result: AgentSessionHistoryReadPage = { hostId: input.hostId, sourceHostId: descriptor.hostId, agentSessionId: input.agentSessionId,
+        source: 'native', nativeSource: page.source, kind: 'follow-ups', availability: item ? 'available' : 'empty',
+        revision: digest(JSON.stringify(item ?? null)), order: 'chronological-page', items: [], nextCursor: null, budgetBytes: input.maxBytes ?? 64 * 1024,
+        ...(item && reply ? { followUpReply: { recordId: item.id, atHead: reply.atHead, prompts: reply.prompts,
+          ...(item.turnId === undefined ? {} : { turnId: item.turnId }) } } : {}) }
+      if (Buffer.byteLength(JSON.stringify(result)) > result.budgetBytes - 1024) return fail('Follow-up drafts exceed the requested budget.', 'AGENT_SESSION_HISTORY_BUDGET')
+      return result
     }
     items = page.items
     nativeSource = page.source
