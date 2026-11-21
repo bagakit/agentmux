@@ -387,6 +387,8 @@ Cluster、Node、Mesh、Quick 与 Mobile 的图形沿同一语义图标系统，
 
 所选 Host 的服务指标应在其概览中直接可发现，当前服务用量与设备资源采用两个具名范围；服务 CPU／RSS 和 Running Runs／Attachments 等关键值先于身份诊断。Core 与 Native 的对象名称常驻，公开资源未共享时用短状态说明和准确 Node 入口，不以空白图或零值占位；已获原 owner 读取资格的私有视图明确写为 Private owner view，不冒充对外发布。
 
+Machines 在设备名下显示本次实际采用的连接。Relay 已验明目标且原 Node 未共享时，身份行显示 Relay 已连接，样本列显示未共享。保留原 Host 管理入口，来源与连接失败细节按需展开。行为和权限归[机器资源观察](../behavior/mesh.md#机器资源观察)。
+
 Service status 沿“关键读数 → 近期趋势 → 身份与能力详情”组织。整机 CPU／内存与 Core 进程 CPU／内存明确具名，单位、采样时刻和窗口常驻；磁盘卷容量、Run、Attachments 与保留输出各按真实口径显示，不把不同单位挤进一个纵轴。图形采用主题 token、完整中性边界、克制面积与清楚刻度，不使用单侧彩线、仪表盘装饰或持续动画。宽面可并排比较，小面保持单列可读，不缩字号保住图。
 
 Agent 摘要以 Saved／Running saved／Retired 三个具名读数呈现，不用“活跃”混合持久身份与 Provider 状态；准确口径唯一见[所选 Host 的观察合同](../behavior/mesh.md#所选-host-的只读网络观察)。Core I/O 使用清楚的 read／write 操作单位、累计值与 ops/s 趋势；不和 CPU、MiB 或 Native 输出混轴。原时间与当前／最后确认／未知状态可直接阅读，字段缺失不铺零值曲线。复用现数字、样本表与增量图引擎，新增摘要不增加后台监控或交互门槛。

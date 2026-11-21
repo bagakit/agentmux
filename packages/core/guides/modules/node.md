@@ -78,6 +78,12 @@ are cumulative counters; interval rates require two compatible samples. OS free 
 not Linux available RAM. Core-process RSS is not all Agents or the whole App. Missing
 sources remain unavailable; no synthetic network speed or fabricated history is supplied.
 
+On the original local user transport, use `amux route edges` to find a saved Relay edge
+and its pinned Runtime. `amux node resources --relay-edge EDGE --expected-runtime RUNTIME`
+reads that target's published resources through its approved device carrier. A Mesh
+publisher seen on the network has no device grant. This selection never applies to owner
+settings or private measurements.
+
 filesystemIo reports this Core process's cumulative readOperations/writeOperations,
 not bytes or Agent child-process work. Its scope is filesystem on Unix and process-io
 on Windows; these are operation counts, not disk/network bandwidth. Interval ops/s
