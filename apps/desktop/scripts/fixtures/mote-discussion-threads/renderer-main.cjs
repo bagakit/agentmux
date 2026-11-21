@@ -111,8 +111,8 @@ app.whenReady().then(async () => {
   }
   if (process.argv.includes('--native-groups')) {
    await until('Boolean(window.moteNativeGroupsCapture)', 'Native group source connected to original panel')
-   await require(process.argv.includes('--group-management') ? './group-management.cjs' : './native-groups.cjs')({ win, panel, findButton, read, until, click, type, capture, theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
-   result.final = await facts(); assert.deepEqual(result.final.identities, before.identities)
+   await require(process.argv.includes('--group-management') ? './group-management.cjs' : './native-groups.cjs')({ win, panel, findButton, read, until, click, type, capture, threadReview: process.argv.includes('--group-threads'), theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
+   result.final = await facts(); assert.deepEqual(result.final.identities, before.identities); assert.deepEqual(result.final.drafts, before.drafts)
    result.groupCalls = await read('window.moteNativeGroupsCapture.calls')
    result.passed = true
    return

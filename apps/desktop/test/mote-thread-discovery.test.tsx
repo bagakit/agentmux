@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useState } from 'react'
+import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { MoteWorkThreads } from '@agentmux/client-ui/components/MoteConversationThreads'
@@ -107,14 +107,13 @@ it('shared Threads searches original titles and executors, filters exact report 
 
 it('hidden member view pauses searched work reads until the original work view returns', async () => {
   const read = vi.fn(async (source: Work) => dispatch(source)), changeView = vi.fn()
-  function Threads() {
-    const [value, setValue] = useState(page)
+  function Threads({ value }: { value: MoteDialoguePage }) {
     return <MoteWorkThreads page={value} issue={null} loading={false} visible readWork={read} memberName={() => '资料研究员'}
-      onRefresh={() => setValue(previous => ({ ...previous }))} onOpenWork={() => {}}
+      onRefresh={() => {}} onOpenWork={() => {}}
       onViewChange={changeView} privateChats={visible => <p data-private-visible={String(visible)}>原私聊</p>}
       members={{ count: null, content: () => <p>原成员目录</p> }} />
   }
-  await act(async () => root.render(<Threads />))
+  await act(async () => root.render(<Threads value={page()} />))
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
   await click(container.querySelector<HTMLElement>('[data-mote-work-event="login"] .mote-work-event__summary')!)
   const original = container.querySelector('[data-mote-work-event="login"]')
@@ -124,7 +123,7 @@ it('hidden member view pauses searched work reads until the original work view r
   const tabs = container.querySelector<HTMLElement>('[role="tablist"]')!
   const workTab = tabs.querySelector<HTMLButtonElement>('[aria-selected="true"]')!
   const privateTab = button(tabs, '私聊')
-  const membersTab = button(tabs, '成员')
+  const membersTab = button(tabs, '空间成员')
   tabs.style.direction = 'rtl'
   const navigate = async (anchor: HTMLButtonElement, keyName: string, isComposing = false) => {
     const key = new KeyboardEvent('keydown', { key: keyName, bubbles: true, cancelable: true, isComposing })
@@ -145,7 +144,8 @@ it('hidden member view pauses searched work reads until the original work view r
   expect(membersPanel.getAttribute('aria-labelledby')).toBe(membersTab.id)
   expect(changeView.mock.calls).toEqual([['private'], ['members']])
   expect(container.querySelector('.mote-threads__work')?.hasAttribute('hidden')).toBe(true)
-  await click(button(container, '刷新'))
+  expect(button(container, '刷新')).toBeUndefined()
+  await act(async () => root.render(<Threads value={page()} />))
   expect(read).toHaveBeenCalledTimes(3)
   expect(container.querySelector('[data-mote-work-event="login"]')).toBe(original)
   expect(detail(container, 'login').querySelector('.mote-work-event__reply')).toBe(reply)
@@ -212,7 +212,7 @@ it('real Desktop App Threads searches the same original dispatch records and ret
   const read = prepareDesktop()
   await app!.mount(); await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id })); await settleMoteApp()
   const body = app!.panel().querySelector('[data-activity-session="' + current.sessionId + '"]')
-  await moteClick(button(app!.panel(), '工作'))
+  await moteClick(button(app!.panel(), '委派工作'))
   expect(app!.panel().querySelector('.mote-threads-panel:not([hidden])')).not.toBeNull()
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
   await search(app!.panel(), '缓存'); expect(shown(app!.panel())).toEqual(['cache'])

@@ -46,28 +46,22 @@ beforeEach(() => {
 })
 afterEach(async () => { await app.dispose() })
 
-async function openOriginalWork(collapseFocus = false) {
+async function openOriginalWork() {
   await app.mount()
-  if (collapseFocus) {
-    await act(async () => useAppStore.getState().setMainSurface('agents'))
-    const close = app.container.querySelector<HTMLButtonElement>('[aria-label="Close Focus workspace"]')
-    expect(close).not.toBeNull()
-    await act(async () => close!.click())
-    expect(app.container.querySelector('aside[aria-label="Focus workspace"]')).toBeNull()
-  }
+  expect(app.container.querySelector('aside[aria-label="Focus workspace"]')).toBeNull()
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
   await settleMoteApp()
-  await moteClick(button(app.panel(), '工作'))
-  await vi.waitFor(() => expect(workPanel()?.querySelector('.mote-work-event__summary')).not.toBeNull())
-  await moteClick(workPanel().querySelector<HTMLButtonElement>('.mote-work-event__summary')!)
-  await vi.waitFor(() => expect(button(workPanel(), '继续原工作')).toBeDefined())
+  await moteClick(button(app.panel(), '委派工作'))
+  await vi.waitFor(() => expect(workPanel()?.querySelector('.mote-work-event > button[aria-expanded]')).not.toBeNull())
+  await moteClick(workPanel().querySelector<HTMLButtonElement>('.mote-work-event > button[aria-expanded]')!)
+  await vi.waitFor(() => expect(workPanel().querySelector('[data-focus-creation-tree] [aria-label^="继续原工作"]')).not.toBeNull())
 }
 
 it('the actual Club workface opens an original worker occurrence after that Thread belongs to another Club', async () => {
   const identities = () => useAppStore.getState().sessions.map(session => ({ id: session.id, control: session.control, workspacePath: session.workspacePath }))
   const sessions = identities(), drafts = useAppStore.getState().agentComposerDrafts
-  await openOriginalWork(true)
-  await moteClick(button(workPanel(), '继续原工作'))
+  await openOriginalWork()
+  await moteClick(workPanel().querySelector<HTMLButtonElement>('[aria-label^="继续原工作"]')!)
   const state = useAppStore.getState()
   expect(state.workbenchSpaceSelection).toMatchObject({ workspaceId: scratchWorkspace.id, groupId: 'mote-group',
     tabId: customTab.id, regionId: customTab.layout.activeRegionId })
@@ -84,7 +78,7 @@ it('an equal worker SID on a foreign Host does not become an original work occur
     ? { ...session, control: { ...session.control, hostId: 'foreign-host' } } : session) }))
   const before = useAppStore.getState().workbenchSpaceSelection
   await openOriginalWork()
-  await moteClick(button(workPanel(), '继续原工作'))
+  await moteClick(workPanel().querySelector<HTMLButtonElement>('[aria-label^="继续原工作"]')!)
   expect(readPmoTeamsTopicFloatingState().open).toBe(true)
   expect(workPanel().textContent).toContain('原执行成员的位置暂未确认')
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before)

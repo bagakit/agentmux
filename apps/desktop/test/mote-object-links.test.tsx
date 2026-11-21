@@ -53,7 +53,7 @@ it('both original mounted Copy controls publish exact root/thread tuples through
  await act(async()=>{trigger.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:20,clientY:20}))});await settleMoteApp()
  await moteClick(button(document,'Copy Mote link'));await vi.waitFor(()=>expect(f.clipboard).toHaveBeenCalledTimes(1))
  await act(async()=>requestPmoTeamsTopicFloatingOpen({targetTopicId:moteTopics[0]!.id}));await settleMoteApp()
- await moteClick(button(app!.panel(),'工作'))
+ await moteClick(button(app!.panel(),'委派工作'))
  const card=app!.panel().querySelector<HTMLElement>('[data-mote-work-event]')!;expect(card).not.toBeNull()
  const expand=card.querySelector<HTMLButtonElement>('button')!;await moteClick(expand)
  await vi.waitFor(()=>expect(button(app!.panel(),'复制 thread 链接')).toBeDefined())

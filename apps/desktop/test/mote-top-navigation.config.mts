@@ -8,6 +8,7 @@ const mutations: Record<string, [string, string, string]> = {
  'duplicate-count': ['apps/desktop/src/renderer/src/components/MoteThreadsPanel.tsx', 'moteWorkEvents(dialogue.page.links).length', 'dialogue.page.links.length'],
  'unknown-zero': ['apps/desktop/src/renderer/src/components/MoteThreadsPanel.tsx', "dialogue?.page?.sourceStatus === 'read'", 'dialogue?.page'],
  'wrong-host': ['apps/desktop/src/renderer/src/components/MoteActiveWorkShortcut.tsx', 'source.origin.hostId === member.hostId && ', ''],
+ 'wrong-group-thread': ['apps/desktop/src/renderer/src/components/DesktopMoteGroup.tsx', "entry.moteId === moteId && entry.state === 'active'", "entry.state === 'active'"],
  'waiting-is-active': ['apps/desktop/src/renderer/src/components/MoteCooperation.tsx', "item.observation.semantic === 'active'", "item.observation.semantic !== 'unknown'"],
  'drop-main-dom': ['apps/desktop/src/renderer/src/components/MoteWorkface.tsx', 'hidden={!showOriginal} inert={!showOriginal}>{children}</div>', 'hidden={!showOriginal} inert={!showOriginal}>{showOriginal ? children : null}</div>']
 }

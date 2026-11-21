@@ -1,10 +1,50 @@
 const assert = require('node:assert/strict')
 
-module.exports = async ({ win, panel, findButton, read, until, click, type, capture, theme }) => {
+module.exports = async ({ win, panel, findButton, read, until, click, type, capture, theme, threadReview }) => {
  const rail = label => 'js:' + panel + '.querySelector(' + JSON.stringify('button[aria-label="' + label + '"]') + ')'
  const named = label => 'js:' + findButton(label)
  await until(panel + '.innerText.includes("协作体验研究")', 'Native group drives actual IM rail')
  await until(panel + '.querySelector(".mote-chooser__group-label")?.innerText === "群聊"', 'The Group shares the IM rail with a type label')
+ const openOriginalThread = async () => {
+   await click(rail('群聊'))
+   const branch = panel + '.querySelector(\'[role="tabpanel"][aria-label="群聊"]:not([hidden]) .mote-conversation-browser__branch:has([data-mote-conversation-choice="visual-mote-group"])\')'
+   const row = branch + '.querySelector(\'[data-mote-conversation-choice="visual-mote-group"]\')'
+   await until(branch + '?.querySelector("summary")?.checkVisibility()', 'Group tab presents the exact available Group branch')
+   if (!await read(branch + '.open')) await click('js:' + branch + '.querySelector("summary")')
+   await until(row + '?.checkVisibility()', 'The current Mote Thread is a child of its Group')
+   if (threadReview) await capture('group-thread-tree-narrow-light')
+   await click('js:' + row)
+   const thread = panel + '.querySelector(\'[data-mote-conversation-pane="visual-mote-group"]:not([hidden]) [data-mote-session-conversation]\')'
+   await until(thread + '?.checkVisibility()', 'Opens the original member Thread without going through the public view')
+   assert.deepEqual(await read('JSON.parse(' + thread + '.dataset.moteSessionConversation)'), { hostId: 'local', agentSessionId: 'mote-neighbor' })
+   await until(thread + '.innerText.includes("原会话来源")')
+   if (!threadReview) return
+   await capture('group-native-thread-narrow-light')
+   win.setContentSize(1180, 850); await theme(false)
+   const grip = panel + '.querySelector(\'[aria-label="Resize Mote window"]\')'
+   const point = await read(`(() => {const r=${grip}.getBoundingClientRect();return {x:Math.round(r.x+r.width/2), y:Math.round(r.y+r.height/2)}})()`)
+   win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
+   win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x + 365, y: point.y })
+   win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: point.x + 365, y: point.y })
+   await until(row + '?.checkVisibility()', 'Wide list and unchanged original conversation are visible together')
+   await capture('group-thread-split-wide-dark')
+ }
+ if (threadReview) {
+   await click(rail('协作体验研究'))
+   await until(panel + '.querySelector("[data-group-message-id=initial] .conversation-avatar--human img")?.naturalWidth === 64', 'Actual Desktop avatar resolver displays the configured local profile')
+   assert.equal(await read(panel + '.querySelector(".mote-group__message[data-own] strong")?.textContent'), '我')
+   await capture('group-configured-identity')
+   const publicOnly = panel + '.querySelector("[data-group-message-id=public-only] details.mote-group__progress")'
+   await until(publicOnly + '?.querySelector("summary")?.innerText.includes("设计搭档")', 'Private discussion appears even when this public message had no delivery')
+   await click('js:' + publicOnly + '.querySelector("summary")')
+   await until(publicOnly + '.querySelector(".mote-group__exchanges")?.innerText.includes("已入收件箱")', 'Expanding discussion reads the receipt for the original public message')
+   await read(publicOnly + '.querySelector(".mote-group__exchanges").scrollIntoView({block:"nearest"})')
+   await capture('group-public-discussion-receipt')
+   await click(named('返回'))
+   win.setContentSize(720, 700); await theme(true)
+   await openOriginalThread()
+   return
+ }
  const press = (keyCode, modifiers = []) => win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
  const railRows = panel + '.querySelectorAll(".mote-chooser__choice")'
  await until(`Array.from(${railRows}).filter(row => row.querySelector('time')).length >= 2`, 'One rail reads both Group and private recency')
@@ -137,9 +177,5 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
  assert.equal(creations[0].input.members.length, 1)
  await click(named('返回'))
  await until(panel + '.innerText.includes("把协作体验补完整")', 'Returns to retained original Mote conversation')
- await click('js:' + panel + '.querySelector(' + JSON.stringify('[aria-label="工作"]') + ')')
- await until(panel + '.querySelector(".mote-thread-groups summary")?.checkVisibility()', 'Original Mote Threads discovers its groups')
- await click('js:' + panel + '.querySelector(".mote-thread-groups summary")')
- await click('js:' + panel + '.querySelector(".mote-thread-groups__row:last-of-type")')
- await until(panel + '.innerText.includes("正在查看 研究搭档 的群内视角")', 'Mote Threads leads straight to the exact group perspective')
+ await openOriginalThread()
 }

@@ -4,7 +4,7 @@ import { relative } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import base from './mote-object-navigation.config.mts'
 const variants = {
-  'drop-private-entry': ['apps/desktop/src/renderer/src/components/MoteThreadsPanel.tsx', 'privateChats={visible => <MotePrivateConversations scope={scope} active={visible} />}', ''],
+  'drop-private-entry': ['apps/desktop/src/renderer/src/components/MoteThreadsPanel.tsx', "privateChats={visible => <MotePrivateThreads key={JSON.stringify(dialogue.target)} scope={scope} mote={dialogue.target}\n        active={visible} observe={observe} onCount={privateCount} />}", ''],
   'wrong-hosting-owner': ['apps/desktop/src/renderer/src/components/MotePrivateConversations.tsx', "{ target }, owner)", "{ target }, undefined)"],
   'wrong-conversation': ['apps/desktop/src/renderer/src/components/MoteSessionConversation.tsx', '({ hostId, agentSessionId }),', "({ hostId, agentSessionId: 'default-agent' }),"],
   'drop-retained-auto': ['apps/desktop/src/renderer/src/components/MoteConversationBrowser.tsx', 'selected.explicit || !fallback ||', 'selected.explicit ||'],
