@@ -105,6 +105,43 @@ async function capture(name) {
   const png=(await win.webContents.capturePage()).toPNG();assert.ok(png.length>0,'Actual captured image is nonempty');await fs.writeFile(path.join(evidence,name+'.png'),png)
   return createHash('sha256').update(png).digest('hex')
 }
+async function nativeGoalVisual() {
+  const panel = 'document.querySelector(".agent-identity-popover--actions")'
+  const goal = `${panel}?.querySelector('[aria-label="Native Goal"]')`
+  for (const [theme, width, state, text] of [
+    ['dark', 640, 'active', '32,000 tokens'],
+    ['light', 320, 'gap', 'Last seen active'],
+    ['light', 320, 'empty', 'No Goal set']
+  ]) {
+    await seed(width)
+    await evaluate(`identityMenu.appearance(${JSON.stringify(theme)})`)
+    await evaluate(`identityMenu.nativeGoal(${JSON.stringify(state)})`)
+    await click(`${surface}.querySelector('.composer-agent-identity .agent-avatar')`)
+    await waitFor(`(${goal})?.textContent.includes(${JSON.stringify(text)})`)
+    await painted()
+    const geometry = await evaluate(`(() => {
+      const goal = ${goal}, card = ${panel}, box = card.getBoundingClientRect()
+      const hit = node => {
+        const r = node.getBoundingClientRect()
+        return [r.top + 2, r.bottom - 2].every(y => node.contains(document.elementFromPoint(r.x + r.width / 2, y)))
+      }
+      return { width: innerWidth, left: box.left, right: box.right, contentWidth: goal.clientWidth,
+        scrollWidth: goal.scrollWidth, quotaVisible: Boolean(card.querySelector('[aria-label="Account limits"]')),
+        refreshHit: hit(card.querySelector('[aria-label="Refresh Agent information"]')),
+        sourceHit: hit(card.querySelector('.agent-state-face__facts summary')) }
+    })()`)
+    assert.ok(geometry.quotaVisible && geometry.left >= 0 && geometry.right <= geometry.width)
+    assert.equal(geometry.scrollWidth, geometry.contentWidth, 'Native Goal wraps in the original card')
+    assert.ok(geometry.refreshHit, 'The original refresh is visible and reachable in the card')
+    assert.ok(geometry.sourceHit, 'The whole State and source disclosure remains accessible')
+    const file = `native-goal-${theme}-${state}.png`
+    result.frames.push({ width: geometry.width, state: `${theme} · ${state}`, file, png: await capture(file.slice(0, -4)), geometry })
+    await click(`${panel}.querySelector('.agent-state-face__facts summary')`)
+    await waitFor(`${panel}.querySelector('.agent-state-face__facts').open`)
+    await click(`${panel}.querySelector('[aria-label="Close Agent status"]')`)
+    await waitFor(`!${panel}`)
+  }
+}
 async function composerVisual(layoutOwning=false) {
   result.captureOnly=true;result.aestheticReview='not-performed'
   const composer=`${surface}.querySelector('.composer')`,editor=`${composer}.querySelector('[role="textbox"]')`
@@ -356,6 +393,7 @@ app.whenReady().then(async()=>{
     else if(probe==='composer-toolbar-owning')await composerToolbarProof({win,evaluate,waitFor,visible,painted,click,key,seed,capture,result,surface})
     else if(probe==='mailbox-motion-owning')await mailboxMotionProof({win,evaluate,waitFor,visible,painted,click,key,seed,capture,result,surface})
     else if(probe==='message-feedback-owning')await messageFeedbackProof({win,evaluate,waitFor,visible,painted,click,key,seed,capture,result,surface})
+    else if(probe==='native-goal-visual')await nativeGoalVisual()
     else if(probe==='terminal-loading-owning')await terminalLoadingVisual()
     else if(probe==='composer-visual'||probe==='composer-layout-owning'){
       await composerVisual(probe==='composer-layout-owning')

@@ -237,6 +237,43 @@ it('Context and account windows stay separate and quota bars use remaining value
   expect(dom.container.querySelector('progress')?.getAttribute('aria-label')).toBe('Short window: 76% remaining')
 })
 
+it('opening the original Agent avatar reads its native Goal and distinguishes a retained sample from an empty thread', async () => {
+  const sample: NonNullable<AgentInformationSnapshot['nativeGoal']> = { observedAt: 5000, goal: {
+    objective: 'Review original evidence.\nRetain the exact thread.', status: 'paused', tokenBudget: 1000, tokensUsed: 250, timeUsedSeconds: 120
+  } }
+  const original = { ...composerSession(), nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: information.nativeSessionId } }
+  const inspect = vi.spyOn(api.sessions, 'inspectInformation')
+    .mockResolvedValueOnce({ ...informationInspection(), snapshot: { ...information, nativeGoal: sample } })
+    .mockResolvedValueOnce({ ...informationInspection(), snapshot: { ...information, nativeGoal: sample,
+      issues: [{ field: 'nativeGoal', kind: 'unavailable', code: 'AGENT_NATIVE_GOAL_READ_FAILED', message: 'Reading the original native thread Goal failed.' }] } })
+    .mockResolvedValueOnce({ ...informationInspection(), snapshot: { ...information, nativeGoal: { ...sample, goal: null } } })
+  useAppStore.setState({ sessions: [original] })
+  await dom.render(<AgentSessionComposer sessionId={original.id} />)
+  const composer = dom.container.querySelector<HTMLElement>('.composer')!
+  vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 420, 320, 40))
+  expect(inspect).not.toHaveBeenCalled()
+  await dom.click('.composer-agent-identity .agent-avatar')
+  const goal = () => {
+    const group = document.querySelector('[aria-label="Native Goal"]')
+    expect(group).not.toBeNull()
+    return group!
+  }
+  expect(inspect).toHaveBeenCalledExactlyOnceWith(original.control)
+  expect(goal().textContent).toContain(sample.goal!.objective)
+  expect(goal().textContent).toContain('Paused')
+  expect(goal().textContent).toMatch(/250 \/ 1.?000 tokens/u)
+  expect(document.querySelector<HTMLElement>('.agent-identity-popover--actions')?.style.maxHeight).toBe('400px')
+  expect(document.querySelector('[aria-label="Account limits"]')?.textContent).toContain('76% remaining')
+  const refresh = () => click(document.querySelector('[aria-label="Refresh Agent information"]')!)
+  await refresh()
+  expect(goal().textContent).toContain('Last seen paused')
+  expect(goal().textContent).toContain('Refresh failed')
+  expect(goal().querySelector('time')?.dateTime).toBe(new Date(sample.observedAt).toISOString())
+  await refresh()
+  expect(goal().textContent).toContain('No Goal set')
+  expect(goal().textContent).not.toContain('Refresh failed')
+})
+
 it('refreshes the open account face on cadence and preserves source time on failure and while hidden', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
   try {

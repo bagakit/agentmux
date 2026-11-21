@@ -205,6 +205,32 @@ const probe = {
   },
   feedbackWaitCancelCalls() { return [...waitCancelCalls] },
   appearance(mode: 'dark' | 'light') { return updateThemeSelection({ ...useAppStore.getState().config?.appearance, appAppearance: mode }) },
+  nativeGoal(state: 'active' | 'gap' | 'empty') {
+    const session = useAppStore.getState().sessions.find(session => session.id === first.id)
+    if (session?.kind !== 'agent') throw new Error('The private native Goal needs the original Agent')
+    const nativeSessionId = 'private-native-goal-thread'
+    const observedAt = Date.now() - 120_000
+    const goal = { objective: 'Review the original workspace changes and verify that recovery retains the working thread.\nRecord any remaining evidence gaps.',
+      status: 'active' as const, tokensUsed: 12480, tokenBudget: 32000, timeUsedSeconds: 164 }
+    const request = api.sessions.inspectInformation
+    api.sessions.inspectInformation = async control => {
+      const originalControl = session.control
+      if (control.hostId !== originalControl.hostId || control.agentSessionId !== session.id ||
+          control.run.runId !== originalControl.run.runId) return request(control)
+      return { kind: 'information', target: { hostId: session.hostId, agentSessionId: session.id,
+        providerId: session.providerId, runtimeId: 'private-native-goal-owner', expectedRun: originalControl.run }, configuration: null,
+      snapshot: { nativeSessionId, sourceId: 'private-native-goal-source', observedAt: Date.now(),
+        model: { id: 'gpt-5.5', scope: 'next-turn' }, plan: { id: 'team', name: 'Team' },
+        limits: [{ id: 'session', name: '5-hour window', usedPercent: 39 }, { id: 'weekly', name: 'Weekly window', usedPercent: 18 }],
+        nativeGoal: { observedAt, goal: state === 'empty' ? null : goal },
+        issues: state === 'gap' ? [{ field: 'nativeGoal', kind: 'unavailable', code: 'AGENT_NATIVE_GOAL_READ_FAILED',
+          message: 'Reading the original native thread Goal failed.' }] : [] } }
+    }
+    flushSync(() => useAppStore.setState(current => ({ sessions: current.sessions.map(item => item.id === session.id ? {
+      ...session, nativeHandle: { kind: 'provider', providerId: session.providerId, sessionId: nativeSessionId },
+      contextWindowUsage: { usedTokens: 32000, capacityTokens: 192000, observedAt }
+    } : item) })))
+  },
   toolbarFacts() {
     flushSync(() => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === first.id ? {
       ...session, turnUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, observedAt: Date.now(), context: { usedTokens: 58_000, capacityTokens: 100_000 } }

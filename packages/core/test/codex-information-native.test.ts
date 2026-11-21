@@ -70,6 +70,13 @@ it.runIf(qualification)('installed Codex old-capability actor reaches independen
   expect(before.snapshot).toMatchObject({ nativeSessionId: original.nativeId, model: { id: original.initialModel, scope: 'next-turn' } })
   expect(before.snapshot.plan).toBeUndefined()
   expect(before.configuration).toBeNull()
+  expect(before.snapshot.nativeGoal).toMatchObject({ observedAt: expect.any(Number), goal: null })
+  const seed = message(); owner.send({ type: 'seed-paused-goal' })
+  const seeded = await seed
+  expect(seeded).toMatchObject({ type: 'seed-paused-goal', goal: { threadId: original.nativeId, status: 'paused', tokenBudget: 2500 } })
+  const withGoal = await cli(infoArgs)
+  const goal = { objective: seeded.goal.objective, status: 'paused', tokenBudget: 2500, tokensUsed: 0, timeUsedSeconds: 0 }
+  expect(withGoal.snapshot.nativeGoal).toEqual({ observedAt: expect.any(Number), goal })
   const configuration = await cli(['agent', 'configuration', 'inspect', '--host', 'local', '--session', original.input.agentSessionId, '--run', original.input.expectedRun.runId])
   expect(configuration.target).toEqual(before.target)
   expect(configuration.snapshot.options).toEqual([expect.objectContaining({ id: 'model', category: 'model', currentValue: original.initialModel })])
@@ -85,6 +92,11 @@ it.runIf(qualification)('installed Codex old-capability actor reaches independen
   expect(after.target).toEqual(before.target); expect(after.snapshot.nativeSessionId).toBe(original.nativeId)
   expect(after.snapshot.model.id).toBe(original.selectedModel)
   expect(after.configuration).toEqual(receipt.acknowledgement)
+  expect(after.snapshot.nativeGoal).toEqual({ observedAt: expect.any(Number), goal })
+  const clear = message(); owner.send({ type: 'clear-fixture-goal' })
+  expect(await clear).toEqual({ type: 'clear-fixture-goal', cleared: true })
+  const empty = await cli(infoArgs)
+  expect(empty.snapshot.nativeGoal).toEqual({ observedAt: expect.any(Number), goal: null })
   const pending = message(); owner.send({ type: 'stats' }); const stats = await pending
   expect(stats.thread).toMatchObject({ id: original.nativeId, model: original.selectedModel, canAcceptDirectInput: true, status: { type: 'idle' } })
   expect(stats.thread.sessionId).toBe(original.nativeRuntimeSessionId)
@@ -102,6 +114,9 @@ it.runIf(qualification)('installed Codex old-capability actor reaches independen
     expect(setters).toHaveLength(1); expect(setters[0].id).toBe(receipt.nativeOperationId)
     expect(originalRequests.filter(frame => frame.method === 'turn/start')).toEqual([])
     expect(originalRequests.filter(frame => frame.method === 'thread/start')).toHaveLength(1)
+    expect(originalRequests.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(4)
+    expect(originalRequests.filter(frame => frame.method === 'thread/goal/set')).toHaveLength(1)
+    expect(originalRequests.filter(frame => frame.method === 'thread/goal/clear')).toHaveLength(1)
   }
   const closed = await close()
   await rm(root, { recursive: true, force: true })
@@ -110,7 +125,7 @@ it.runIf(qualification)('installed Codex old-capability actor reaches independen
   const proof = { command: original.command, version: original.version, launcher: original.launcher, nativeBinary: original.nativeBinary,
     fingerprintIssues: original.fingerprintIssues, nativeId: original.nativeId, nativeRuntimeSessionId: stats.thread.sessionId,
     nativeProcessId: original.nativePid, actor: original.actor, initialModel: original.initialModel, selectedModel: original.selectedModel,
-    before, configuration, input, receipt, after, stats, cleanup: { ...closed, rootRemoved },
+    before, withGoal, configuration, input, receipt, after, empty, stats, cleanup: { ...closed, rootRemoved },
     nativeRequestCounts: Object.fromEntries([...new Set(originalRequests.map(frame => frame.method))].sort().map(method => [method, originalRequests.filter(frame => frame.method === method).length])) }
   if (process.env.AMX_INFORMATION_NATIVE_EVIDENCE) await writeFile(process.env.AMX_INFORMATION_NATIVE_EVIDENCE, JSON.stringify(proof, null, 2) + '\n')
   console.info('Installed native Codex old-actor proof:', JSON.stringify({ command: proof.command, version: proof.version, launcher: proof.launcher,

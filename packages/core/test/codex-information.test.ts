@@ -25,6 +25,8 @@ async function fixture(options: { observation?: boolean } = {}) {
   closes.push(async () => { for (const socket of server.clients) socket.terminate(); await new Promise<void>(resolve => server.close(() => resolve())) })
   const requests: Array<{ method: string; params: Record<string, unknown> }> = [], authorization: unknown[] = []
   const thread = { id: 'native-original', sessionId: 'runtime-original', canAcceptDirectInput: true as boolean | null, status: { type: 'idle' }, model: 'model-original', modelProvider: 'provider-original' }
+  const goal = { threadId: thread.id, objective: 'Review the original change.\nRecord remaining evidence.', status: 'budgetLimited',
+    tokenBudget: 1000, tokensUsed: 1001, timeUsedSeconds: 62, createdAt: 10, updatedAt: 20 }
   const account = { account: { type: 'chatgpt', planType: 'pro', email: 'private-account@example.invalid' }, userId: 'private-native-user', requiresOpenaiAuth: true, workspaceRouting: null }
   const limits: Record<string, unknown> = { rateLimits: {}, rateLimitsByLimitId: {
     codex: { limitId: 'codex', limitName: 'Original quota', primary: { usedPercent: 23, windowDurationMins: 300, resetsAt: 3600 }, secondary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: null } },
@@ -34,20 +36,26 @@ async function fixture(options: { observation?: boolean } = {}) {
   const controls = { accountError: false, limitsError: false, changedAccount: false, accountReads: 0, setApplied: true, setError: false,
     missingModel: false, pageLoop: false, smallPages: false, changingRuntime: false, reads: 0,
     catalogError: false, modelDuringCatalog: false, providerDuringCatalog: false, barrierError: false,
-    modelAtBarrier: undefined as string | undefined, providerAtBarrier: undefined as string | undefined, barrierReads: 0, providerAtRead: 0 }
+    modelAtBarrier: undefined as string | undefined, providerAtBarrier: undefined as string | undefined, barrierReads: 0, providerAtRead: 0,
+    goalReply: { goal: null } as unknown, goalErrorCode: undefined as number | undefined,
+    onGoalRequest: undefined as (() => void) | undefined, replaceAfterGoal: false }
   server.on('connection', (socket, request) => {
     authorization.push(request.headers.authorization)
     socket.on('message', bytes => {
       const value = JSON.parse(bytes.toString()); requests.push(value)
       if (!Object.hasOwn(value, 'id')) return
       const reply = (result: unknown) => socket.send(JSON.stringify({ jsonrpc: '2.0', id: value.id, result }))
-      const error = () => socket.send(JSON.stringify({ jsonrpc: '2.0', id: value.id, error: { code: -32603, message: 'Private native observation failure' } }))
+      const error = (code = -32603) => socket.send(JSON.stringify({ jsonrpc: '2.0', id: value.id, error: { code, message: 'Private native observation failure' } }))
       switch (value.method) {
         case 'initialize': return reply({})
         case 'thread/read': controls.reads++
           if (controls.providerAtRead === controls.reads) thread.modelProvider = 'late-native-provider'
           return reply({ thread: { ...thread,
-          ...(controls.changingRuntime && controls.reads > 1 ? { sessionId: 'replacement-runtime-session' } : {}) } })
+          ...(controls.changingRuntime && controls.reads > 1 || controls.replaceAfterGoal && controls.reads > 2 ? { sessionId: 'replacement-runtime-session' } : {}) } })
+        case 'thread/goal/get':
+          if (controls.goalErrorCode) return error(controls.goalErrorCode)
+          if (controls.onGoalRequest) return controls.onGoalRequest()
+          return reply(controls.goalReply)
         case 'account/read': controls.accountReads++; return controls.accountError ? error() : reply(controls.changedAccount && controls.accountReads > 1
           ? { ...account, userId: 'another-native-user' } : account)
         case 'account/rateLimits/read': return controls.limitsError ? error() : reply(limits)
@@ -94,7 +102,7 @@ async function fixture(options: { observation?: boolean } = {}) {
   const configuration = () => provider.readConfiguration!(context, 'native-original')
   const set = (revision: string, value = 'model-selected', configuration?: AgentConfigurationSnapshot) => provider.setConfiguration!(context, 'native-original',
     { configId: 'model', value, expectedRevision: revision, requestId: 'original-model-operation', ...(configuration ? { configuration } : {}) })
-  return { provider, context, read, configuration, set, requests, authorization, thread, account, limits, controls, models }
+  return { provider, context, read, configuration, set, requests, authorization, thread, account, limits, controls, models, goal }
 }
 
 it('reads live model, subscription and independent native quota windows on the exact actor', async () => {
@@ -105,12 +113,53 @@ it('reads live model, subscription and independent native quota windows on the e
     { id: 'codex:secondary', name: 'Original quota · 10080 min', usedPercent: 0, windowMinutes: 10080 },
     { id: 'independent:primary', name: 'independent · primary', usedPercent: 105 }
   ])
+  expect(information.nativeGoal).toEqual({ observedAt: expect.any(Number), goal: null })
   expect(parseAgentInformationSnapshot(information)).toEqual(information)
   expect(h.authorization).toEqual(['Bearer private-original-token'])
   expect(JSON.stringify(information)).not.toMatch(/private-account|private-native-user|private-original-token|stale-launch-model/)
   expect(h.requests.find(request => request.method === 'account/read')?.params).toEqual({ refreshToken: false })
   expect(h.requests.find(request => request.method === 'account/rateLimits/read')?.params).toEqual({ excludeResetCreditDetails: true })
   expect(h.requests.some(request => ['thread/start', 'thread/resume', 'turn/start', 'config/value/write'].includes(request.method))).toBe(false)
+})
+
+it('reads the original native Goal and budget without issuing a native write or starting an unrelated thread', async () => {
+  const h = await fixture()
+  h.controls.goalReply = { goal: h.goal }
+  const information = await h.read()
+  expect(information.nativeGoal).toEqual({ observedAt: expect.any(Number), goal: {
+    objective: h.goal.objective, status: 'budgetLimited', tokenBudget: 1000, tokensUsed: 1001, timeUsedSeconds: 62
+  } })
+  expect(parseAgentInformationSnapshot(information)).toEqual(information)
+  expect(h.requests.filter(request => request.method.startsWith('thread/goal/'))).toEqual([
+    expect.objectContaining({ method: 'thread/goal/get', params: { threadId: h.thread.id } })
+  ])
+  expect(h.requests.filter(request => ['thread/start', 'thread/resume', 'turn/start'].includes(request.method))).toEqual([])
+})
+
+it.each(['foreign', 'old-server', 'malformed', 'unavailable', 'late-source-change'] as const)(
+  'a %s goal read keeps the original model and account information and cannot claim no Goal', async scenario => {
+    const h = await fixture()
+    h.controls.goalReply = { goal: h.goal }
+    if (scenario === 'foreign') h.controls.goalReply = { goal: { ...h.goal, threadId: 'foreign-thread' } }
+    if (scenario === 'malformed') h.controls.goalReply = { goal: { ...h.goal, tokensUsed: -1 } }
+    if (scenario === 'old-server') h.controls.goalErrorCode = -32601
+    if (scenario === 'unavailable') h.controls.goalErrorCode = -32600
+    if (scenario === 'late-source-change') h.controls.replaceAfterGoal = true
+    const result = await h.read()
+    expect(result.nativeGoal).toBeUndefined()
+    expect(result).toMatchObject({ model: { id: 'model-original' }, plan: { id: 'pro' }, limits: expect.any(Array) })
+    const kind = scenario === 'old-server' ? 'unsupported' : scenario === 'unavailable' ? 'unavailable' : 'unconfirmed'
+    expect(result.issues).toEqual([expect.objectContaining({ field: 'nativeGoal', kind })])
+  }
+)
+
+it('a cancelled native Goal observation does not erase the already confirmed model and account', async () => {
+  const h = await fixture(), controller = new AbortController()
+  h.controls.onGoalRequest = () => controller.abort()
+  const result = await h.provider.readInformation!({ ...h.context, signal: controller.signal }, h.thread.id)
+  expect(result).toMatchObject({ model: { id: 'model-original' }, plan: { id: 'pro' }, limits: expect.any(Array),
+    issues: [{ field: 'nativeGoal', kind: 'unavailable' }] })
+  expect(result.nativeGoal).toBeUndefined()
 })
 
 it('a quota observation failure preserves the original model and plan', async () => {

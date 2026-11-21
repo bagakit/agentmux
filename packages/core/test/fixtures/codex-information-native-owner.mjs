@@ -37,7 +37,7 @@ await new Promise(resolve => offline.listen(0, '127.0.0.1', resolve))
 const offlineAddress = offline.address()
 const configPath = join(home, 'config.toml')
 await writeFile(configPath, 'model_provider="information_fixture"\n[model_providers.information_fixture]\nname="Private information protocol"\n' +
-  `base_url="http://127.0.0.1:${offlineAddress.port}/v1"\nwire_api="responses"\nrequires_openai_auth=false\nsupports_websockets=false\n`)
+  `base_url="http://127.0.0.1:${offlineAddress.port}/v1"\nwire_api="responses"\nrequires_openai_auth=false\nsupports_websockets=false\n[features]\ngoals=true\n`)
 const originalConfig = await readFile(configPath, 'utf8'), token = randomBytes(32).toString('hex')
 const native = spawn(command, ['app-server', '--listen', 'ws://127.0.0.1:0', '--ws-auth', 'capability-token',
   '--ws-token-sha256', createHash('sha256').update(token).digest('hex')], {
@@ -119,7 +119,14 @@ try {
       configurationObservationDeclared: originalActor.configurationObservation === true } })
   process.on('message', async message => {
     try {
-      if (message?.type === 'stats') {
+      if (message?.type === 'seed-paused-goal') {
+        const reply = await call('thread/goal/set', { threadId: nativeId, objective: 'Review the original private thread.',
+          status: 'paused', tokenBudget: 2500 })
+        process.send?.({ type: 'seed-paused-goal', goal: reply.goal })
+      } else if (message?.type === 'clear-fixture-goal') {
+        const reply = await call('thread/goal/clear', { threadId: nativeId })
+        process.send?.({ type: 'clear-fixture-goal', cleared: reply.cleared })
+      } else if (message?.type === 'stats') {
         // An untouched empty native thread is not materialized; includeTurns is deliberately
         // unavailable before its first user message. Read only the original loaded settings.
         const value = await call('thread/read', { threadId: nativeId, includeTurns: false })

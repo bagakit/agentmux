@@ -85,6 +85,33 @@ it.runIf(qualification)('the compiled configuration CLI changes the original mod
   expect(stats.reads).toBe(0); expect(stats.runtimeWrites).toBe(0)
 })
 
+it.runIf(qualification)('the compiled information CLI distinguishes confirmed native Goal, a retained sample and confirmed absence', async () => {
+  const f = await owner()
+  const args = ['agent', 'information', 'inspect', '--host', 'local', '--session', 'information-original', '--run', 'information-run-original']
+  await f.mode('goal-ready')
+  const original = await f.cli(args)
+  const goal = original.snapshot.nativeGoal
+  expect(goal).toMatchObject({ observedAt: expect.any(Number),
+    goal: { objective: 'Review the original work.\nRecord evidence.', status: 'paused', tokenBudget: null, tokensUsed: 134, timeUsedSeconds: 12 } })
+  await f.mode('goal-gap')
+  const gap = await f.cli(args)
+  expect(gap.snapshot.observedAt).toBeGreaterThan(goal.observedAt)
+  expect(gap.snapshot.nativeGoal).toEqual(goal)
+  expect(gap.snapshot.issues).toEqual([expect.objectContaining({ field: 'nativeGoal', kind: 'unavailable' })])
+  const inspected = await f.cli(['agent', 'inspect', '--session', 'information-original'])
+  expect(inspected.status.session.nativeInformation).toEqual(gap.snapshot)
+  await f.mode('goal-gap-other-source')
+  const otherSource = await f.cli(args)
+  expect(otherSource.snapshot.nativeGoal).toBeUndefined()
+  expect(otherSource.snapshot.issues).toEqual([expect.objectContaining({ field: 'nativeGoal', kind: 'unavailable' })])
+  await f.mode('goal-cleared')
+  const empty = await f.cli(args)
+  expect(empty.snapshot.nativeGoal?.goal).toBeNull()
+  expect(empty.snapshot.issues).toEqual([])
+  const stats = await f.stats()
+  expect(stats).toMatchObject({ reads: 4, configurations: 0, runtimeWrites: 0, writes: [] })
+})
+
 it.runIf(qualification)('a new Core owner reads the same original information and clock from FileStore without rereading or reseeding', async () => {
   // The isolated original Agent process remains alive while the two real Core owners exit/start.
   const native = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000)"],

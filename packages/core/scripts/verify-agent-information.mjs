@@ -44,7 +44,7 @@ async function execute(label, mutation) {
   await writeFile(loadedPath, ''); await writeFile(compiledPath, '')
   const edit = mutation ? informationMutations[mutation] : undefined
   assert.ok(!mutation || edit, 'A real implementation edit must define the mutation: ' + mutation)
-  const compiledEdit = edit && mutation === 'public-information-detached' ? { ...edit, mutation,
+  const compiledEdit = edit && (mutation === 'public-information-detached' || mutation === 'public-native-goal-retention-detached') ? { ...edit, mutation,
     path: edit.path.replace(/^packages\/(core|providers)\/src\//u, '$1/dist/').replace(/\.ts$/u, '.js') } : undefined
   const ownerSubset = mode === 'integration' && (mutation || label === 'restored')
   const selected = ownerSubset ? ['packages/core/test/agent-information-contract.test.ts']
@@ -104,10 +104,12 @@ async function execute(label, mutation) {
 
 const baseline = await execute('baseline')
 process.stdout.write(JSON.stringify({ mode, baseline }) + '\n')
-const mutations = mode === 'contract' ? ['wrong-native-information', 'fake-model-ack', 'public-information-detached']
-  : mode === 'codex' ? ['codex-native-identity', 'codex-fake-ack', 'codex-original-request-id', 'codex-reset-unit', 'codex-duplicate-dispatch']
+const mutations = mode === 'contract' ? ['wrong-native-information', 'fake-model-ack', 'public-information-detached', 'public-native-goal-retention-detached']
+  : mode === 'codex' ? ['codex-native-identity', 'codex-native-goal-thread-unchecked', 'codex-native-goal-late-source-unchecked',
+    'codex-fake-ack', 'codex-original-request-id', 'codex-reset-unit', 'codex-duplicate-dispatch']
   : mode === 'claude' ? ['claude-information-detached', 'claude-information-repeated', 'claude-reset-unit', 'claude-information-not-saved', 'claude-old-sequence', 'claude-gap-ignored']
-  : mode === 'surface' ? ['surface-push-disconnected', 'surface-unknown-ack-applied', 'surface-remote-host-detached']
+  : mode === 'surface' ? ['surface-push-disconnected', 'surface-unknown-ack-applied', 'surface-remote-host-detached',
+    'surface-native-goal-detached', 'surface-native-goal-card-clipped']
   : ['owner-sdk-reference', 'owner-null-retained', 'owner-newer-ack-erased']
 const reds = []
 for (const mutation of mutations) {

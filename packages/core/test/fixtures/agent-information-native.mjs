@@ -23,9 +23,18 @@ export async function informationNativeFixture(core, root, { mode = 'create', pr
       assert.equal(nativeSessionId, nativeId); assert.equal(context.processId, processId)
       context.signal.throwIfAborted(); state.reads++
       if (state.mode === 'unavailable') throw new AgentMuxError('The native account read is unavailable.', 'NATIVE_INFORMATION_UNAVAILABLE')
-      return { nativeSessionId: state.mode === 'wrong-native' ? 'foreign-native' : nativeId, sourceId: 'native-source-original',
-        observedAt: state.observedAt, model: { id: state.current, scope: 'next-turn' }, plan: { id: 'team', name: 'Team' },
-        limits: [{ id: 'weekly', name: 'Weekly', usedPercent: 25, windowMinutes: 10080, resetsAt: fixtureEpoch(8, 81_600) }], issues: [] }
+      const goalRead = state.mode.startsWith('goal-')
+      const observedAt = state.observedAt + (goalRead ? state.reads * 1000 : 0)
+      const nativeGoal = state.mode === 'goal-ready' ? { observedAt, goal: { objective: 'Review the original work.\nRecord evidence.',
+        status: 'paused', tokenBudget: null, tokensUsed: 134, timeUsedSeconds: 12 } }
+        : state.mode === 'goal-cleared' ? { observedAt, goal: null } : undefined
+      return { nativeSessionId: state.mode === 'wrong-native' ? 'foreign-native' : nativeId,
+        sourceId: state.mode === 'goal-gap-other-source' ? 'native-source-other' : 'native-source-original',
+        observedAt, model: { id: state.current, scope: 'next-turn' }, plan: { id: 'team', name: 'Team' },
+        limits: [{ id: 'weekly', name: 'Weekly', usedPercent: 25, windowMinutes: 10080, resetsAt: fixtureEpoch(8, 81_600) }],
+        ...(nativeGoal ? { nativeGoal } : {}),
+        issues: goalRead && !nativeGoal ? [{ field: 'nativeGoal', kind: 'unavailable', code: 'AGENT_NATIVE_GOAL_READ_FAILED',
+          message: 'Reading the original native thread Goal failed.' }] : [] }
     },
     async readConfiguration(context, nativeSessionId) {
       assert.equal(nativeSessionId, nativeId); context.signal.throwIfAborted(); state.configurations++
