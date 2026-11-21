@@ -18,6 +18,8 @@ const mutations = {
   'miss-exact-mention': ['MoteGroupMessageInput.tsx', 'if (completing.current) confirmed.add(completing.current)', 'if (false) confirmed.add("unconfirmed")'],
   'conflate-reports': ['MoteAssignment.tsx', 'reply.replyToMessageId === target.messageId ? [reply.author.moteId]', 'true ? [reply.author.moteId]'],
   'mix-group-progress': ['MoteGroupConversation.tsx', 'replies={byReply.get(message.id)}', 'replies={new Map([...byReply.values()].flatMap(replies => [...replies]))}'],
+  'inline-group-receipt': ['MoteGroupProgress.tsx', 'boundary={receiptViewport} dismissWhenAnchorHidden',
+    'boundary={receiptViewport} container={trigger.current && receiptViewport(trigger.current)} dismissWhenAnchorHidden'],
   'omit-current-profile': ['MoteGroupConversation.tsx', '{own ? renderMessageAvatar({', '{false ? renderMessageAvatar({'],
   'omit-saved-discussion-progress': ['MoteGroupConversation.tsx', 'if (result.discussions?.length) setDiscussions', 'if (false) setDiscussions'],
   'stale-group-identity': ['MoteGroupConversation.tsx', 'if (result.group.revision < known.revision) return known', 'if (result.group.revision < known.revision) return result.group'],
