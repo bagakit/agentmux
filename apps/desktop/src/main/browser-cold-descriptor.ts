@@ -1,6 +1,6 @@
 import type { AgentMuxBrowserTarget } from '@agentmux/core'
 import { parseBrowserSource, projectBrowserTargetTitle } from '@agentmux/core'
-import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
+import type { AgentMuxSpatialGraph, SpatialJson } from '@agentmux/core/spatial-graph'
 import type { CapsuleInspection } from '@agentmux/core/capsule'
 import { cloneBrowserViewport, isBrowserViewport, type BrowserViewport } from '../shared/browser-viewport.js'
 import { browserObjectLink } from '../shared/browser-object-link.js'
@@ -30,14 +30,19 @@ export type BrowserColdDescriptor = {
   warning?: string
 }
 
+const ambiguousBrowserRegion = 'The exact saved Browser Region is unavailable or ambiguous. Keep the original page and retry its connection.'
+
 export function browserColdDescriptor(graph: AgentMuxSpatialGraph | null, id: string): BrowserColdDescriptor {
   if (!graph) throw new Error('Saved Browser ownership is unconfirmed. The original Region is kept; retry its connection.')
   const regions = graph.regions.filter(region => region.kind === 'browser' && region.browserId === id)
-  if (regions.length !== 1) throw new Error('The exact saved Browser Region is unavailable or ambiguous. Keep the original page and retry its connection.')
+  if (regions.length !== 1) throw new Error(ambiguousBrowserRegion)
   const region = regions[0]!
-  const tab = graph.tabs.find(tab => tab.tabId === region.tabId && tab.regionIds.includes(region.regionId))
-  const data = graph.resources['region:' + region.regionId]
-  if (!tab || !data || typeof data !== 'object' || Array.isArray(data) || data.browserId !== id ||
+  const placed = graph.tabs.some(tab => tab.tabId === region.tabId && tab.regionIds.includes(region.regionId))
+  return readColdBrowserDescriptor(id, graph.resources['region:' + region.regionId], placed)
+}
+
+function readColdBrowserDescriptor(id: string, data: SpatialJson | undefined, placed: boolean): BrowserColdDescriptor {
+  if (!placed || !data || typeof data !== 'object' || Array.isArray(data) || data.browserId !== id ||
     typeof data.workspaceId !== 'string' || !data.workspaceId || typeof data.url !== 'string' || !data.url ||
     (data.mode !== undefined && data.mode !== 'normal' && data.mode !== 'private') ||
     (data.profileId !== undefined && data.profileId !== null && typeof data.profileId !== 'string') ||
@@ -98,24 +103,30 @@ export function coldBrowserTargets(graph: AgentMuxSpatialGraph | null, live: rea
   labelOf: (profileId: string) => string | undefined = () => undefined): AgentMuxBrowserTarget[] {
   if (!graph) return []
   const known = new Set(live.map(target => target.id))
-  return graph.regions.flatMap<AgentMuxBrowserTarget>(region => {
+  const occurrences = new Map<string, AgentMuxSpatialGraph['regions'][number] | null>()
+  for (const region of graph.regions) {
     const id = region.browserId
-    if (region.kind !== 'browser' || !id || known.has(id)) return []
-    known.add(id)
+    if (region.kind !== 'browser' || !id || known.has(id)) continue
+    occurrences.set(id, occurrences.has(id) ? null : region)
+  }
+  const members = new Map(graph.tabs.map(tab => [tab.tabId, new Set(tab.regionIds)]))
+  return Array.from(occurrences, ([id, region]): AgentMuxBrowserTarget => {
     try {
-      const saved = browserColdDescriptor(graph, id)
+      if (!region) throw new Error(ambiguousBrowserRegion)
+      const saved = readColdBrowserDescriptor(id, graph.resources['region:' + region.regionId],
+        members.get(region.tabId)?.has(region.regionId) === true)
       const objectLink = browserObjectLink(saved)
       const label = saved.mode === 'normal' && !saved.capsuleId && saved.profileId ? labelOf(saved.profileId) : undefined
-      return [{ id, workspaceId: saved.workspaceId, source: 'embedded' as const, mode: saved.mode,
+      return { id, workspaceId: saved.workspaceId, source: 'embedded', mode: saved.mode,
         ...(label === undefined ? {} : { profile: { id: saved.profileId!, label } }),
         ...(saved.source ? { openedFrom: saved.source } : {}),
-        status: 'unavailable' as const, url: saved.url, ...(objectLink ? { objectLink } : {}), title: projectBrowserTargetTitle(saved.title), capabilities: [],
+        status: 'unavailable', url: saved.url, ...(objectLink ? { objectLink } : {}), title: projectBrowserTargetTitle(saved.title), capabilities: [],
         control: { owner: 'unknown', activeOperationId: null, revision: 0, inputIsolation: 'unconfirmed',
           ...(saved.agent === undefined ? {} : { agent: saved.agent }) },
-        warning: [saved.warning, 'The saved page has no confirmed native owner. Display it or run a Browser operation to restore this same identity.'].filter(Boolean).join(' ') }]
+        warning: [saved.warning, 'The saved page has no confirmed native owner. Display it or run a Browser operation to restore this same identity.'].filter(Boolean).join(' ') }
     } catch (error) {
-      return [{ id, workspaceId: null, source: 'embedded' as const, status: 'unavailable' as const,
-        url: '', title: '', capabilities: [], warning: error instanceof Error ? error.message : String(error) }]
+      return { id, workspaceId: null, source: 'embedded', status: 'unavailable',
+        url: '', title: '', capabilities: [], warning: error instanceof Error ? error.message : String(error) }
     }
   })
 }
