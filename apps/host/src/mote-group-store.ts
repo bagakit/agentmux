@@ -4,7 +4,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdir, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { AgentMuxError, groupRoutedInputDigest, formatAmuxObjectLink, parseMoteGroupMessage, parseMoteGroupSummary, type MoteGroupDelivery,
-  type MoteGroupMember, type MoteGroupMessage, type MoteGroupSettings, type MoteGroupSummary, type HostRouteExecutionAuthorization, type MoteGroupInputClaim } from '@agentmux/core'
+  type MoteGroupMember, type MoteGroupLocalThread, type MoteGroupRemoteThread, type MoteGroupMessage, type MoteGroupSettings,
+  type MoteGroupSummary, type HostRouteExecutionAuthorization, type MoteGroupInputClaim } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { MoteChatPreparedLaunch } from '@agentmux/connectors'
 import type { MoteWorkOccurrence, MoteWorkPublication, ScheduleHistoryQuery, ScheduleHistoryReading } from '@agentmux/core/schedule-rpc'
@@ -344,10 +345,11 @@ export class MoteGroupStore {
     return result ?? groupFailure('The original Mote is not a member of this Group.', 'UNKNOWN_MOTE_GROUP_MEMBER')
   }
 
-  async memberForThread(groupId: string, hostId: string, agentSessionId: string): Promise<GroupMemberRecord> {
+  async memberForThread(groupId: string, thread: MoteGroupLocalThread | MoteGroupRemoteThread): Promise<GroupMemberRecord> {
     const result = await this.read(null, db => {
-      const row = db.prepare(`SELECT data FROM members WHERE group_id=? AND json_type(data,'$.member.reference') IS NULL AND json_extract(data,'$.member.thread.hostId')=?
-        AND json_extract(data,'$.member.thread.agentSessionId')=?`).get(groupId, hostId, agentSessionId)
+      const source = 'runtimeId' in thread ? ['runtimeId', thread.runtimeId] as const : ['hostId', thread.hostId] as const
+      const row = db.prepare(`SELECT data FROM members WHERE group_id=? AND json_extract(data,'$.member.thread.${source[0]}')=?
+        AND json_extract(data,'$.member.thread.agentSessionId')=?`).get(groupId, source[1], thread.agentSessionId)
       return row ? this.memberRecord(db, groupId, row.data) : null
     })
     return result ?? groupFailure('This Agent does not own an original member Thread in this Group.', 'CONTROL_PERMISSION_DENIED')

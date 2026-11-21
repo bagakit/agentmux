@@ -2,8 +2,9 @@ import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  AgentMuxError, durableWriteFile, groupRoutedInputDigest, linkedMoteGroupMemberId, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
-  type AgentInputSubmissionReceipt, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult, type MoteGroupMemberPin
+  AgentMuxError, durableWriteFile, groupRoutedInputDigest, linkedMoteGroupMemberId, moteGroupLinkedThreadIdentity,
+  type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext, type AgentInputSubmissionReceipt, type HostRouteIdentity,
+  type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult, type MoteGroupMemberPin
 } from '@agentmux/core'
 import type { MoteChatPreparedLaunch } from '@agentmux/connectors'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -20,6 +21,8 @@ function publicReceipt(receipt: AgentInputSubmissionReceipt | null): AgentInputS
     ...(continuation === undefined ? {} : { continuation }) }
 }
 
+type MemberSource = { groupAuthority: HostRouteIdentity; member: MoteGroupMemberPin }
+
 /** The original Base owns the private launch and Core input journal. Public Group history stays on its owner. */
 export function createMoteGroupMemberOrigin(options: {
   configurationPath: string
@@ -27,7 +30,7 @@ export function createMoteGroupMemberOrigin(options: {
   agents: HostMoteChatAgents
   runtime(): Pick<AgentMuxHeadlessRuntime, 'ownerIdentity' | 'client'>
 }) {
-  type Launch = { target: MotePreferencesTarget; prepared: MoteChatPreparedLaunch }
+  type Launch = { source?: MemberSource; target: MotePreferencesTarget; prepared: MoteChatPreparedLaunch }
   const preparedInFlight = new Map<string, Promise<MoteGroupMemberOriginResult>>()
 
   async function target(reference: MoteGroupMemberPin['mote']): Promise<MotePreferencesTarget> {
@@ -44,11 +47,12 @@ export function createMoteGroupMemberOrigin(options: {
     }
   }
 
-  return async function call(input: MoteGroupMemberOriginParams, context: AgentMuxRpcCallContext): Promise<MoteGroupMemberOriginResult> {
+  async function call(input: MoteGroupMemberOriginParams, context: AgentMuxRpcCallContext,
+    groupAuthority: HostRouteIdentity): Promise<MoteGroupMemberOriginResult> {
     const runtime = options.runtime()
     const { group, mote } = input.member
     const runtimeId = runtime.ownerIdentity().runtimeId
-    if (mote.runtimeId !== runtimeId || group.runtimeId === runtimeId)
+    if (mote.runtimeId !== runtimeId || group.runtimeId === runtimeId || groupAuthority.runtimeId !== group.runtimeId)
       throw new AgentMuxError('This Base does not own the original linked Group Mote.', 'HOST_ROUTE_TARGET_MISMATCH')
     const assertCurrent = async () => {
       context.signal?.throwIfAborted()
@@ -62,8 +66,7 @@ export function createMoteGroupMemberOrigin(options: {
       return { kind: 'mote', name, reference: mote }
     }
 
-    const agentSessionId = groupStableId('agent', group.runtimeId, group.groupId, mote.spaceId)
-    const createOperationId = groupStableId('create', group.runtimeId, group.groupId, mote.spaceId)
+    const { agentSessionId, createOperationId } = moteGroupLinkedThreadIdentity(input.member)
     async function session(): Promise<Extract<MoteGroupMemberOriginResult, { kind: 'thread' }>> {
       const original = await runtime.client.readAgentSession(agentSessionId)
       if (!original || original.hostId !== 'local' || original.agentSessionId !== agentSessionId || original.creation?.createOperationId !== createOperationId)
@@ -81,13 +84,15 @@ export function createMoteGroupMemberOrigin(options: {
         const launchTarget = { target: original, executionHostId: 'local', agentSessionId, createOperationId }
         let launch = await readLaunch(agentSessionId)
         if (launch && (!sameMotePreferencesTarget(launch.target, original) || launch.prepared.executionHostId !== 'local' ||
-            launch.prepared.input.agentSessionId !== agentSessionId || launch.prepared.input.createOperationId !== createOperationId))
+            launch.prepared.input.agentSessionId !== agentSessionId || launch.prepared.input.createOperationId !== createOperationId ||
+            launch.source && launch.source.groupAuthority.fingerprint !== groupAuthority.fingerprint))
           throw new AgentMuxError('The Base has a different retained Group Thread launch.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
         await options.agents.assertTarget(original)
         await assertCurrent()
-        if (!launch) {
-          const prepared = await options.agents.prepare({ generation: launchTarget, systemContext: renderAmuxProtocol('mote-group', 'thread', { groupId: group.groupId }) })
-          launch = { target: original, prepared }
+        if (!launch || launch.source?.member.generation !== input.member.generation) {
+          const prepared = launch?.prepared ?? await options.agents.prepare({ generation: launchTarget,
+            systemContext: renderAmuxProtocol('mote-group', 'thread', { groupId: group.groupId }) })
+          launch = { source: { groupAuthority, member: input.member }, target: original, prepared }
           await mkdir(options.launchDirectory, { recursive: true, mode: 0o700 })
           await assertCurrent()
           await durableWriteFile(join(options.launchDirectory, agentSessionId + '.json'), JSON.stringify(launch), { mode: 0o600, requireDirectorySync: true })
@@ -131,4 +136,20 @@ export function createMoteGroupMemberOrigin(options: {
     }, authority)
     return { kind: 'input', receipt: publicReceipt(result && 'control' in result ? result : await runtime.client.inspectAgentInput({ key })) }
   }
+
+  /** Only the Core owner of the authenticated original Thread may ask for its Group proof. */
+  async function readThread(input: { groupId: string; agentSessionId: string }): Promise<MemberSource | null> {
+    if (!/^mote-group-agent-[a-f0-9]{64}$/u.test(input.agentSessionId)) return null
+    const launch = await readLaunch(input.agentSessionId)
+    if (!launch?.source) return null
+    const { member } = launch.source
+    const runtime = options.runtime(), agent = await runtime.client.readAgentSession(input.agentSessionId)
+    const original = moteGroupLinkedThreadIdentity(member)
+    if (member.group.groupId !== input.groupId || member.mote.runtimeId !== runtime.ownerIdentity().runtimeId ||
+        original.agentSessionId !== input.agentSessionId || agent?.creation?.createOperationId !== original.createOperationId)
+      throw new AgentMuxError('The authenticated Agent does not own this original linked Group Thread.', 'CONTROL_PERMISSION_DENIED')
+    return launch.source
+  }
+
+  return { call, readThread }
 }

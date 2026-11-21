@@ -216,6 +216,9 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     ? createHostMoteChat({ configurationPath, spatial: spatialState, runtime: originalRuntime }).agents : undefined
   const moteGroupStore = options.store instanceof AgentMuxFileAgentSessionStore
     ? new MoteGroupStore(join(dirname(options.store.path), 'mote-groups.sqlite')) : undefined
+  const moteGroupMemberOrigin = configurationPath && conversationAgents && moteGroupStore
+    ? createMoteGroupMemberOrigin({ configurationPath, launchDirectory: join(dirname(moteGroupStore.path), 'mote-group-member-launches'),
+      agents: conversationAgents, runtime: originalRuntime }) : undefined
   const moteGroups = conversationAgents && moteGroupStore ? createHostMoteGroups({
     store: moteGroupStore,
     agents: conversationAgents,
@@ -255,9 +258,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   const service = {
     spatialState,
     ...(moteGroups ? { moteGroups } : {}),
-    ...(configurationPath && conversationAgents && moteGroupStore ? { moteGroupMemberOrigin: createMoteGroupMemberOrigin({
-      configurationPath, launchDirectory: join(dirname(moteGroupStore.path), 'mote-group-member-launches'), agents: conversationAgents, runtime: originalRuntime
-    }) } : {}),
+    ...(moteGroupMemberOrigin ? { moteGroupMemberOrigin: moteGroupMemberOrigin.call, moteGroupThreadBinding: moteGroupMemberOrigin.readThread } : {}),
     ...(moteDirect ? { moteDirect } : {}),
     ...(workspaceResources ? { spatialFolderDirectory: createHostFolderDirectoryOwner(workspaceResources,spatialState) } : {}),
     ...(configurationPath ? { spatialFolderResource: createHostFolderSpaceResource(configurationPath,workspaceResources) } : {}),

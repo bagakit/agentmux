@@ -1,4 +1,5 @@
-import { linkedMoteGroupMemberId, type HostRouteGateway, type MoteGroupMemberOriginAction, type MoteGroupMemberOriginResult, type MoteGroupInputClaim } from '@agentmux/core'
+import { linkedMoteGroupMemberId, moteGroupReplyInputDigest, type HostRouteGateway, type MoteGroupMemberOriginAction,
+  type MoteGroupMemberOriginResult, type MoteGroupInputClaim } from '@agentmux/core'
 import { encodeAmuxText, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { createHash } from 'node:crypto'
 import { AgentMuxError, mintObjectId, type AgentInputSubmissionReceipt, type AgentMuxClient, type ContinuousProgressLoop,
@@ -250,7 +251,7 @@ export function createHostMoteGroups(options: {
     return thread
   }
 
-  function receiptMatches(receipt: AgentInputSubmissionReceipt, key: GroupInputKey): boolean {
+  function receiptMatches(receipt: Pick<AgentInputSubmissionReceipt, 'key'>, key: GroupInputKey): boolean {
     return receipt.key.kind === 'prompt' && receipt.key.agentSessionId === key.agentSessionId &&
       receipt.key.expectedRun.runId === key.expectedRun.runId && receipt.key.submissionId === key.submissionId
   }
@@ -479,11 +480,24 @@ export function createHostMoteGroups(options: {
     return { ...group, lastMessage, members }
   }
 
+  async function actorMembership(groupId: string, actor: GroupAgent): Promise<GroupMemberRecord> {
+    const { remote, agentSessionId } = actor
+    if (!remote) return await store.memberForThread(groupId, { hostId: actor.hostId, agentSessionId })
+    const membership = await store.memberForThread(groupId, { runtimeId: remote.source.runtimeId, agentSessionId })
+    const member = membership.member.reference, scope = membership.remoteAuthority?.scope
+    const base = scope?.kind === 'mote-group-member' ? scope.adoptedRoute.hops.at(-1)?.target : undefined
+    if (!member || store.kind !== 'group' || groupId !== remote.member.group.groupId || remote.member.group.runtimeId !== options.remote?.runtimeId() ||
+        member.runtimeId !== remote.member.mote.runtimeId || member.spaceId !== remote.member.mote.spaceId ||
+        base?.runtimeId !== remote.source.runtimeId || base?.fingerprint !== remote.source.fingerprint || base?.publicKey !== remote.source.publicKey)
+      return groupFailure('The linked Thread has no exact original Group membership.', 'CONTROL_PERMISSION_DENIED')
+    return membership
+  }
+
   async function addressedSource(actor: GroupAgent, groupId: string, inputOperationId: string) {
     const source = await store.byInput(groupId, inputOperationId)
     if (!source?.record.key || source.record.key.agentSessionId !== actor.agentSessionId)
       return groupFailure('Use an addressed input sent to your own Group Thread.', 'CONTROL_PERMISSION_DENIED')
-    const membership = await store.memberForThread(groupId, actor.hostId, actor.agentSessionId)
+    const membership = await actorMembership(groupId, actor)
     if (membership.member.moteId !== source.record.delivery.moteId)
       return groupFailure('Use an addressed input sent to your own Group Thread.', 'CONTROL_PERMISSION_DENIED')
     return { ...source, key: source.record.key, membership }
@@ -494,6 +508,15 @@ export function createHostMoteGroups(options: {
     if (!actor.sourceRuns.includes(source.key.expectedRun.runId))
       return groupFailure('This input does not belong to the original Group Thread continuity.', 'CONTROL_PERMISSION_DENIED')
     const original = await store.messageById(groupId, source.messageId)
+    if (actor.remote) {
+      const { member, inputReceipt } = actor.remote
+      const generation = source.record.memberGeneration
+      if (!generation || generation !== member.generation || !inputReceipt || !source.record.note || !receiptMatches({ key: inputReceipt.key }, source.key) ||
+          inputReceipt.contentDigest !== moteGroupReplyInputDigest(original.body, source.record.note) ||
+          !await store.routedInputClaim(groupId, source.membership.member.moteId, generation, source.key, false))
+        return groupFailure('The original Base has not confirmed this addressed Group input.', 'MOTE_GROUP_SOURCE_UNCONFIRMED')
+      return original
+    }
     const receipt = await readReceipt(groupId, source.record)
     const fact = receipt?.admission?.admission?.intent?.message ?? receipt?.admission?.launch?.message
     if (!accepted(receipt) || fact?.userContent !== original.body || !source.record.note || fact.systemContext !== source.record.note)
@@ -541,13 +564,14 @@ export function createHostMoteGroups(options: {
   async function edit(method: EditMethod, raw: MoteGroupParamsMap[EditMethod], context: MoteGroupCallContext) {
     const { actor } = context
     const { groupId, operationId, expectedRevision } = raw
-    const digestActor = actor.kind === 'agent' ? { kind: actor.kind, hostId: actor.hostId, agentSessionId: actor.agentSessionId } : actor
+    const digestActor = actor.kind === 'agent' ? { kind: actor.kind, agentSessionId: actor.agentSessionId,
+      ...(actor.remote ? { runtimeId: actor.remote.source.runtimeId } : { hostId: actor.hostId }) } : actor
     const hash = digest({ method, input: raw, actor: digestActor })
     const prior = await store.modified(groupId, operationId, hash)
     if (prior) return { group: prior }
-    const membership = actor.kind === 'agent' ? await store.memberForThread(groupId, actor.hostId, actor.agentSessionId) : undefined
+    const membership = actor.kind === 'agent' ? await actorMembership(groupId, actor) : undefined
     if (membership) {
-      requireActive(membership)
+      requireActive(membership, actor.kind === 'agent' ? actor.remote?.member.generation : undefined)
       if (method !== 'space.mote.group.members.leave' && membership.member.role !== 'admin' ||
           method === 'space.mote.group.update' && (raw as MoteGroupParamsMap[typeof method]).adminMoteIds !== undefined)
         return groupFailure('This Group action requires its current administrator or workspace owner.', 'CONTROL_PERMISSION_DENIED')
@@ -679,8 +703,8 @@ export function createHostMoteGroups(options: {
       if (method === 'space.mote.group.inspect') {
         const input = raw as MoteGroupParamsMap['space.mote.group.inspect']
         const membership = main ? await mainMembership(input.groupId, main.target)
-          : actor.kind === 'agent' ? await store.memberForThread(input.groupId, actor.hostId, actor.agentSessionId) : undefined
-        if (membership) requireActive(membership)
+          : actor.kind === 'agent' ? await actorMembership(input.groupId, actor) : undefined
+        if (membership) requireActive(membership, actor.kind === 'agent' ? actor.remote?.member.generation : undefined)
         const page = await store.inspect(input.groupId, input.beforeSequence ?? Number.MAX_SAFE_INTEGER, input.limit ?? 30, input)
         const stored = input.receiptProjection === 'stored'
         const messages = stored ? page.messages : await Promise.all(page.messages.map(message => readMessage(message, true)))
@@ -750,7 +774,7 @@ export function createHostMoteGroups(options: {
       if (input.memberMoteId !== undefined) {
         if (actor.kind !== 'agent')
           return groupFailure('Publishing as a Group member requires its authenticated Thread.', 'CONTROL_PERMISSION_DENIED')
-        membership = await store.memberForThread(input.groupId, actor.hostId, actor.agentSessionId)
+        membership = await actorMembership(input.groupId, actor)
         if (membership.member.moteId !== input.memberMoteId)
           return groupFailure('The authenticated Thread belongs to another Group member.', 'CONTROL_PERMISSION_DENIED')
         if (input.recipientIds.includes(input.memberMoteId))

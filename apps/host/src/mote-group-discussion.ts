@@ -33,10 +33,12 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
 
   async function discuss(input: Input, actor: Actor, context: MoteGroupCallContext): Promise<MoteGroupDiscussion> {
     const { groupId, messageId: sourceMessageId, recipientMoteId, operationId, body } = input
-    const sender = await store.memberForThread(groupId, actor.hostId, actor.agentSessionId)
+    const hostId = actor.hostId
+    if (!hostId) return groupFailure('Group discussion requires its original peer route.', 'CONTROL_PERMISSION_DENIED')
+    const sender = await store.memberForThread(groupId, { hostId, agentSessionId: actor.agentSessionId })
     const senderMoteId = sender.member.moteId
     const messageId = groupStableId('peer', groupId, operationId)
-    const hash = digest({ input, sender: [actor.hostId, actor.agentSessionId] })
+    const hash = digest({ input, sender: [hostId, actor.agentSessionId] })
     let ref = await store.discussionRef(messageId, hash)
     if (ref) {
       const prior = await read(ref)
@@ -59,14 +61,14 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
         return groupFailure('Select another active member of your original Group.', 'CONTROL_PERMISSION_DENIED')
       await store.messageById(groupId, sourceMessageId)
       const recipient = await store.member(groupId, recipientMoteId)
-      if (recipient.member.state !== 'active' || recipient.member.reference || recipient.member.target.expectedResource.hostId !== actor.hostId)
+      if (recipient.member.state !== 'active' || recipient.member.reference || recipient.member.target.expectedResource.hostId !== hostId)
         return groupFailure('Group discussion requires an active Thread on the same original Core.', 'CONTROL_PERMISSION_DENIED')
       const senderGeneration = groupMemberGeneration(sender), recipientGeneration = groupMemberGeneration(recipient)
       const target = await prepare(groupId, recipientMoteId, recipientGeneration)
       const epoch = await recipientEpoch(target)
-      const threadId = groupStableId('discussion', groupId, sourceMessageId, actor.hostId, ...[actor.agentSessionId, target.agentSessionId].sort())
+      const threadId = groupStableId('discussion', groupId, sourceMessageId, hostId, ...[actor.agentSessionId, target.agentSessionId].sort())
       const proposed = { groupId, messageId, sourceMessageId, senderMoteId, recipientMoteId, senderThreadId: actor.agentSessionId,
-        recipientThreadId: target.agentSessionId, hostId: actor.hostId, threadId, senderGeneration, recipientGeneration,
+        recipientThreadId: target.agentSessionId, hostId, threadId, senderGeneration, recipientGeneration,
         ...(epoch === undefined ? {} : { recipientInputEpoch: epoch }) }
       await context.assertCurrent()
       await assertMembership(proposed)
