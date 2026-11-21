@@ -98,6 +98,8 @@ GUI、Agent 与 CLI 应能发现准确 Topic 及其成员与资料，发起同�
 
 新 Mote 接手 Agent 的首条 AMUX 任务同时引导它读取准确原会话及目标 Mote 文件 Base，整理已确认的职责、决定、开放事项和证据引用，使以后进入 Mote 时能续接工作。沿[原文件加载和维护合同](motes-and-coordination.md#会话入口与原文件记忆)写入并读回，保留用户原文及权限边界。首条任务送达与文件整理完成分别核对。
 
+只有 Club 准备记录时，反馈以已确认的准备进度为准，原 Agent 的 Promotion 继续同次操作。Focus 卡片的提示可独立关闭，关闭偏好跨重启保留，原记录、Mote 与续接入口仍可用。
+
 Mote 资料继续由原内容 owner 保存；Takeover 的来源、准确目标、派生关系、上下文承接和执行回执统一沿[Takeover 合同](session-recovery.md#takeover-的流转性质与派生关系)。晋升不另建同名的会话搬迁或输入机制，不复制全部历史、知识或成员名册。新 Thread 未实际读取时，不把文件或创建成功说成已接手原工作。
 
 ## Takeover 的流转性质
