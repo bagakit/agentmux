@@ -55,7 +55,8 @@ const variants = [
   { name: 'replay-later-input', path: "packages/core/src/agent-session-recovery/continuity-attempt.ts",
     from: "} : {})\n    }, input.expectedRun, capability && capabilityContext ? { snapshot: capability, context: capabilityContext } : undefined)",
     to: "} : receipt.intentOperationId ? { prompt: 'Unexpected replayed input' } : {})\n    }, input.expectedRun, capability && capabilityContext ? { snapshot: capability, context: capabilityContext } : undefined)",
-    target: 'supervises the original automatic intent with immediate exit after a confirmed nonzero recovery exit without replaying its input', expected: 'Unexpected replayed input' },
+    target: 'supervises the original automatic intent with immediate exit after a confirmed nonzero recovery exit without replaying its input',
+    expected: 'to deeply equal', cause: 'Unexpected replayed input' },
   { name: 'lose-native-lifecycle', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
     from: 'if (this.disposed || this.watches.get(id)?.run === run.runId) return', to: 'if (true) return',
     target: 'observes a later exact Native exit even when no terminal consumer is attached', expected: 'to be called 2 times' },
@@ -75,11 +76,13 @@ const variants = [
   { name: 'forget-runtime-cause', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
     from: "message: error instanceof Error ? error.message : String(error), observedAt: now } }, undefined,",
     to: "message: 'Observation unavailable', observedAt: now } }, undefined,",
-    target: 'keeps the exact observer failure cause and healthy Native capability after its bounded observation budget', expected: 'Original exact observer cause' },
+    target: 'keeps the exact observer failure cause and healthy Native capability after its bounded observation budget',
+    expected: 'to match object', cause: 'Original exact observer cause' },
   { name: 'lose-lifecycle-recheck', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
     from: "catch (error) { return await recheckObservation(error, 'lifecycle-unverified') }",
     to: 'catch (error) { throw error }',
-    target: 'rechecks a transient lifecycle read failure during a scheduled recovery retry on same Core', expected: 'lifecycle-unverified' }
+    target: 'rechecks a transient lifecycle read failure during a scheduled recovery retry on same Core',
+    expected: 'to match object', cause: 'lifecycle-unverified' }
 ]
 const receipt = { schema: 'agentmux.session-continuity-supervision-proof.v1', passed: false, sourceStable: false, results: [],
   scope: { actual: 'Private Native Runtime + two exit shapes + FileStore/new Core process/Hosted/public compiled CLI and direct fatal regression owner',
