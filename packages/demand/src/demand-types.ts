@@ -126,6 +126,7 @@ export type Demand = {
   /** Original Goal report retained when a combined result is accepted. */
   acceptedGroundingSource?: DemandGrounding
   acceptedResults?: DemandGrounding[]
+  closures?: import('./goals.js').GoalClosure[]
   createdAt: number
   updatedAt: number
 }

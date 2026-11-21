@@ -123,7 +123,7 @@ export const AGENTMUX_RPC_CONTROL_METHODS = {
   'browser.task.batch': 'browser.task.batch', 'browser.task.batch-stop': 'browser.task.batch-stop',
   'goal.ls': 'demand.list', 'goal.inspect': 'demand.show', 'goal.create': 'demand.create',
   'goal.update': 'demand.update', 'goal.delete': 'demand.delete', 'goal.assign': 'demand.assign',
-  'goal.discuss': 'demand.discuss', 'goal.confirm': 'demand.confirm', 'goal.accept': 'demand.accept',
+  'goal.discuss': 'demand.discuss', 'goal.confirm': 'demand.confirm', 'goal.accept': 'demand.accept', 'goal.close': 'demand.close',
   'goal.patrol.all': 'demand.patrol-all',
   'goal.start': 'demand.start', 'goal.continuation-action': 'demand.continuation-action', 'goal.handoff': 'demand.handoff',
   'goal.link-session': 'demand.link-session', 'goal.link-project': 'demand.link-project',
@@ -205,7 +205,7 @@ type ControlParams<M extends ControlMethod> = M extends 'space.inspect'
       confirmation?: import('./control.js').AgentMuxDemandDecision['confirmation']; wikiVersion?: string;
       decision?: Omit<import('./control.js').AgentMuxDemandDecision, 'recordedAt' | 'sourceSessionId'> }
   : M extends 'goal.focus' ? { goalId: string; runtimeId?: string; namespace?: string; section?: 'plan'; nodeId?: string; bound?: true; input?: 'preserve' | 'target' }
-  : M extends 'goal.activity.append' | 'goal.activity.inspect' ? GoalKeys<BusinessParams<M>> & { operationId: string }
+  : M extends 'goal.activity.append' | 'goal.activity.inspect' | 'goal.close' ? GoalKeys<BusinessParams<M>> & { operationId: string }
   : M extends 'settings.browser-links.forget' ? { input: unknown }
   : M extends 'settings.prompts.inspect' ? { id: string; keyword?: never } | { keyword: string; id?: never }
   : M extends 'settings.executors.inspect' | 'settings.themes.inspect' | 'settings.derived-actions.inspect' ? { id: string }

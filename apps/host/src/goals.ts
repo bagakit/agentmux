@@ -337,6 +337,15 @@ export function createHostGoals(options: {
         { operationId: req.requestId, author, ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }) })
       return { operation: req.operation, demand: await projectGoal(saved.demand), receipt: { demandId: goal.id, confirmedRevision: saved.demand.alignment!.revision, confirmedAt: saved.demand.alignment!.confirmedAt! } }
     }
+    if (req.operation === 'demand.close') {
+      const actor = context.principal
+      if (context.caller || !actor || (actor.kind !== 'user' && actor.kind !== 'device') || !actor.id.trim())
+        throw new AgentMuxError('Goal closure requires an authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
+      await current(context)
+      const saved = await demands.closeGoal(goal.id, { operationId: req.requestId, expectedUpdatedAt: req.expectedUpdatedAt,
+        reason: req.reason, ...(req.activityId ? { activityId: req.activityId } : {}) }, { kind: actor.kind, id: actor.id })
+      return { operation: req.operation, demand: await projectGoal(saved.demand), receipt: { demandId: goal.id, closure: saved.closure } }
+    }
     if (req.operation === 'demand.accept') {
       const actor = context.principal
       if (context.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device' || !actor.id.trim())

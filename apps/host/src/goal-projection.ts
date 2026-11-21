@@ -41,6 +41,7 @@ export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, include
     ...(goal.delegations ? { delegations: goal.delegations } : {}), ...(goal.dispatches ? { dispatches: goal.dispatches } : {}),
     ...(goal.progressUpdates ? { progressUpdates: goal.progressUpdates } : {}), ...(goal.patrols ? { patrols: goal.patrols } : {}), ...result,
     ...(history.length ? { acceptedResults: history } : {}),
+    ...(goal.closures ? { closures: goal.closures } : {}),
     sessionIds: [...goal.sessionIds], ...(goal.contentRefs ? { contentRefs: goal.contentRefs } : {}),
     createdAt: goal.createdAt, updatedAt: goal.updatedAt, source: 'default-topic',
     ...(goal.alignment ? { alignment: goal.alignment } : {}) }

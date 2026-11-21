@@ -39,6 +39,81 @@ export type DemandGrounding = DemandGroundingProposal & {
   unknownDecision?: UnknownGoalResultDecision
 }
 
+export type GoalClosureRequest = {
+  operationId: string
+  expectedUpdatedAt: number
+  reason: string
+  activityId?: string
+}
+
+export type GoalClosure = GoalClosureRequest & {
+  by: { kind: 'user' | 'device'; id: string }
+  recordedAt: number
+  originalAt?: number
+  reopenedAt?: number
+}
+
+export function parseGoalClosureRequest(value: unknown): GoalClosureRequest {
+  const source = record(value, 'Goal closure request', ['operationId', 'expectedUpdatedAt', 'reason'], ['activityId'])
+  return {
+    operationId: closureIdentity(source.operationId, 'Closure operation ID'),
+    expectedUpdatedAt: revision(source.expectedUpdatedAt, 'Expected Goal timestamp'),
+    reason: text(source.reason, 'Closure reason'),
+    ...(source.activityId === undefined ? {} : { activityId: closureIdentity(source.activityId, 'Original activity ID') }),
+  }
+}
+
+export function parseGoalClosure(value: unknown): GoalClosure {
+  const { by, recordedAt, originalAt, reopenedAt, ...request } = record(value, 'Goal closure',
+    ['operationId', 'expectedUpdatedAt', 'reason', 'by', 'recordedAt'], ['activityId', 'originalAt', 'reopenedAt'])
+  const actor = record(by, 'Goal closure author', ['kind', 'id'])
+  if (actor.kind !== 'user' && actor.kind !== 'device') throw new Error('Invalid Goal closure author')
+  const parsed = parseGoalClosureRequest(request)
+  const savedAt = revision(recordedAt, 'Closure timestamp')
+  const original = originalAt === undefined ? undefined : revision(originalAt, 'Original activity timestamp')
+  const reopened = reopenedAt === undefined ? undefined : revision(reopenedAt, 'Reopened timestamp')
+  if (savedAt <= parsed.expectedUpdatedAt || (parsed.activityId === undefined) !== (original === undefined) ||
+    original !== undefined && original > savedAt || reopened !== undefined && reopened <= savedAt) throw new Error('Invalid Goal closure chronology')
+  return { ...parsed, by: { kind: actor.kind, id: closureIdentity(actor.id, 'Closure author ID') }, recordedAt: savedAt,
+    ...(original === undefined ? {} : { originalAt: original }), ...(reopened === undefined ? {} : { reopenedAt: reopened }) }
+}
+
+function closureIdentity(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || /[\0\r\n]/u.test(value)) throw new Error(`${label} must identify the original record`)
+  return value
+}
+
+export function parseGoalClosures(value: unknown): GoalClosure[] {
+  if (!Array.isArray(value)) throw new Error('Goal closures must be an array')
+  const closures = value.map(parseGoalClosure)
+  if (new Set(closures.map(closure => closure.operationId)).size !== closures.length ||
+    closures.slice(0, -1).some(closure => closure.reopenedAt === undefined)) throw new Error('Invalid Goal closure history')
+  return closures
+}
+
+export function currentGoalClosure(closures: readonly GoalClosure[] | undefined): GoalClosure | undefined {
+  const latest = closures?.at(-1)
+  return latest?.reopenedAt === undefined ? latest : undefined
+}
+
+/** One conclusion shared by the board, History, detail, Mote and Mobile. */
+export function goalConclusion(goal: {
+  status: DemandStatus
+  alignment?: DemandAlignment
+  grounding?: DemandGrounding
+  closures?: readonly GoalClosure[]
+}) {
+  if (goal.status === 'cancelled') return { kind: 'cancelled', closed: true } as const
+  const accepted = isCurrentGroundingAccepted(goal.alignment, goal.grounding)
+  if (goal.status !== 'done') return { kind: accepted ? 'accepted-open' : 'open', closed: false } as const
+  const closure = currentGoalClosure(goal.closures)
+  if (closure) return { kind: 'closed', closed: true, closure } as const
+  if (!accepted) return { kind: 'marked-done', closed: false } as const
+  if (goal.grounding?.unknownDecision) return { kind: 'finished-unverified', closed: true } as const
+  const withGaps = goal.grounding?.checks.some(check => check.outcome === 'gap')
+  return { kind: withGaps ? 'finished-with-gaps' : 'finished', closed: true } as const
+}
+
 export function parseUnknownGoalResults(value: unknown): UnknownGoalResult[] {
   if (!Array.isArray(value) || !value.length) throw new Error('Name each unverified criterion and why its evidence cannot be recovered')
   const checks = value.map(item => {

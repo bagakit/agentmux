@@ -45,6 +45,9 @@ export function rpcControlRequest(method: keyof typeof AGENTMUX_RPC_CONTROL_METH
     throw new AgentMuxError('RPC business parameters cannot contain an internal Control envelope.', 'INVALID_CONTROL_REQUEST')
   }
   const operation = AGENTMUX_RPC_CONTROL_METHODS[method]
+  if (method === 'goal.close' && typeof source.operationId !== 'string') {
+    throw new AgentMuxError('Goal closure requires its original explicit operationId.', 'INVALID_CONTROL_REQUEST')
+  }
   if (method === 'goal.patrol.all' && typeof source.operationId !== 'string') {
     throw new AgentMuxError('Global inspection requires its original explicit operationId.', 'INVALID_CONTROL_REQUEST')
   }
@@ -404,7 +407,7 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
         if (request.creationOperationId !== undefined ? goal.creationOrigin?.operationId !== request.creationOperationId : goal.id !== request.demandId) fail()
       }
       break
-    case 'demand.discuss': case 'demand.confirm': case 'demand.accept':
+    case 'demand.discuss': case 'demand.confirm': case 'demand.accept': case 'demand.close':
     case 'demand.activity.read': case 'demand.continuation-action': case 'demand.update': case 'demand.assign': case 'demand.start': case 'demand.handoff':
     case 'demand.delete': case 'demand.link-session': case 'demand.link-project': case 'demand.decision-log':
       if (actual.demand && (actual.demand as Record<string, unknown>).id !== request.demandId ||
@@ -419,6 +422,13 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
           const notice = currentGoalConfirmationNotice(goal)
           if (notice?.supervisorAgentSessionId !== request.continueWith.agentSessionId || notice.recipientHostId !== request.continueWith.hostId) fail()
         }
+      }
+      if (request.operation === 'demand.close') {
+        const goal = actual.demand as AgentMuxDemand
+        const receipt = actual.receipt as { closure: import('@agentmux/demand/goals').GoalClosure }
+        const saved = goal.closures?.find(closure => closure.operationId === request.requestId)
+        if (!saved || !isDeepStrictEqual(receipt.closure, saved) || saved.expectedUpdatedAt !== request.expectedUpdatedAt ||
+            saved.reason !== request.reason.trim() || saved.activityId !== request.activityId) fail()
       }
       if (request.operation === 'demand.accept') {
         const goal = actual.demand as AgentMuxDemand

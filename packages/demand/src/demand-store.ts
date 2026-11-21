@@ -48,7 +48,7 @@ import { assertGoalPlanKeepsRecordedNodes, currentGoalWorkflowDelivery, goalPlan
 import { assertIssuedGoalTicket, freezeGoalTicketDependencies, issueGoalTickets } from './goal-ticket-issuance.js'
 import type { GoalTicketProof, GoalTicketSigner } from './goal-ticket-proof.js'
 import { demandNameContext, parseDemandNameChange } from './demand-name-change.js'
-import { alignmentConfirmationIssue, deriveBoundGoalId, groundingAcceptanceIssue, parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, parseGrounding, parseGroundingProposal, parseUnknownGoalResultDecision, type DemandAlignmentConfirmer, type DemandAlignmentProposal, type DemandGroundingProposal, type UnknownGoalResultDecision } from './goals.js'
+import { alignmentConfirmationIssue, currentGoalClosure, deriveBoundGoalId, goalConclusion, groundingAcceptanceIssue, parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGrounding, parseGroundingProposal, parseUnknownGoalResultDecision, type DemandAlignmentConfirmer, type DemandAlignmentProposal, type DemandGroundingProposal, type GoalClosure, type GoalClosureRequest, type UnknownGoalResultDecision } from './goals.js'
 import { currentGoalGrounding, independentGoalGrounding } from './goal-grounding.js'
 
 const requireNative = createRequire(import.meta.url)
@@ -220,13 +220,16 @@ function parseDemand(value: unknown, label: string): Demand {
     'grounding',
     'acceptedGroundingSource',
     'acceptedResults',
+    'closures',
     'createdAt',
     'updatedAt',
-  ], label, ['tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
+  ], label, ['tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
   if (!isDemandStatus(record.status)) throw new Error(`${label}.status is invalid`)
   if (!isDemandPriority(record.priority)) throw new Error(`${label}.priority is invalid`)
   if (!Array.isArray(record.activities)) throw new Error(`${label}.activities must be an array`)
   if (!Array.isArray(record.decisions)) throw new Error(`${label}.decisions must be an array`)
+  const closures = record.closures === undefined ? undefined : parseGoalClosures(record.closures)
+  if (currentGoalClosure(closures) && record.status !== 'done') throw new Error(`${label} has a current closure outside Done`)
   const tags = record.tags === undefined ? [] : stringArray(record.tags, `${label}.tags`)
   const plannedStartAt = record.plannedStartAt === undefined || record.plannedStartAt === null ? null : timestamp(record.plannedStartAt, `${label}.plannedStartAt`)
   const targetAt = record.targetAt === undefined || record.targetAt === null ? null : timestamp(record.targetAt, `${label}.targetAt`)
@@ -271,6 +274,7 @@ function parseDemand(value: unknown, label: string): Demand {
     ...(record.grounding === undefined ? {} : { grounding: parseGrounding(record.grounding) }),
     ...(record.acceptedGroundingSource === undefined ? {} : { acceptedGroundingSource: parseGrounding(record.acceptedGroundingSource) }),
     ...(record.acceptedResults === undefined ? {} : { acceptedResults: parseAcceptedGoalResults(record.acceptedResults) }),
+    ...(closures === undefined ? {} : { closures }),
     createdAt: timestamp(record.createdAt, `${label}.createdAt`),
     updatedAt: timestamp(record.updatedAt, `${label}.updatedAt`),
   }
@@ -732,7 +736,8 @@ export class DemandStore {
         if (update.expectedScope !== patrol.expectedScope || !patrol.executions.some(ref => sameDemandExecution(ref, update.execution))) this.rejectDelegation('Inspection progress must name this patrol’s exact original execution scope.')
         if (snapshot.demands.some(g => g.progressUpdates?.some(u => u.operationId === update.operationId))) this.rejectDelegation('This inspection progress operation was already used. Keep the original declaration.')
       }
-      const applied = demandPatrolScope(goal, patrol.purpose) === patrol.expectedScope && goal.supervisorSessionId === author.agentSessionId && currentGoalGrounding(goal)?.acceptedAt == null
+      const applied = !goalConclusion(goal).closed && demandPatrolScope(goal, patrol.purpose) === patrol.expectedScope &&
+        goal.supervisorSessionId === author.agentSessionId && currentGoalGrounding(goal)?.acceptedAt == null
       if (applied && report.nextOwner.kind === 'agent' && report.nextOwner.agentSessionId !== goal.supervisorSessionId &&
         !demandExecutionReferences(goal).some(ref => !('target' in ref) && ref.agentSessionId === report.nextOwner.agentSessionId)) this.rejectDelegation('The next responsible Agent must be bound to this original Goal.')
       const now = Date.now()
@@ -754,7 +759,7 @@ export class DemandStore {
         if (report.status !== undefined) goal.status = report.status
       }
       patrol.report = { ...report, authorAgentSessionId: author.agentSessionId, reportingRunId: author.runId, reportedAt: now, applied,
-        reason: applied ? 'Actual PMO inspection was written to this original Goal. Human confirmation and acceptance remain separate.' : 'The frozen responsibility or accepted result changed. This late inspection is retained without replacing current work.' }
+        reason: applied ? 'Actual PMO inspection was written to this original Goal. Human confirmation and acceptance remain separate.' : 'The Goal closed, its frozen responsibility changed, or its result was accepted. This late inspection is retained without replacing current work.' }
       goal.activities.push({ id: mintObjectId(), kind: 'progress', message: report.summary + '\nNext: ' + report.nextOwner.action, actorId: author.agentSessionId, operationId: report.operationId, createdAt: now })
       goal.updatedAt = Math.max(now, goal.updatedAt + 1)
       return goal
@@ -777,6 +782,7 @@ export class DemandStore {
           throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Start operation belongs to another Goal or member. Inspect it without replacing it.')
         return { unchanged: demand }
       }
+      this.requireOpenGoalForNewStart(demand)
       const requestedAt = Date.now(), goalUpdatedAt = demand.updatedAt
       const rejection: DemandDispatchRejection | undefined = !demand.assigneeSessionIds.some(value => demandAgentReferenceKey(value) === demandAgentReferenceKey(request.target))
         ? { kind: 'goal-start-assignee-conflict', goalId: id, operationId: request.operationId, currentUpdatedAt: goalUpdatedAt, target: request.target }
@@ -811,6 +817,7 @@ export class DemandStore {
         if (owner!.id !== id || !runBoundDemandDispatch(original) || !sameDemandDispatchIntent(original, intent)) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original Start operation belongs to another Goal, Session, Run or input. Inspect it without resending.')
         return { unchanged: demand }
       }
+      this.requireOpenGoalForNewStart(demand)
       if (expectedUpdatedAt !== undefined && (!Number.isSafeInteger(expectedUpdatedAt) || expectedUpdatedAt < 0 || demand.updatedAt !== expectedUpdatedAt)) {
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The Goal changed before this new Start was prepared. Read the current Goal and explicitly start that version. The original Agent remains available.', { kind: 'goal-start-version-conflict', goalId: id, operationId: intent.operationId, currentUpdatedAt: demand.updatedAt })
       }
@@ -820,6 +827,11 @@ export class DemandStore {
       demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       return demand
     }, undefined, intent.operationId)
+  }
+
+  private requireOpenGoalForNewStart(demand: Demand): void {
+    if (currentGoalClosure(demand.closures))
+      throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Reopen the closed Goal before starting a new task. Original tasks and Agents remain available.')
   }
 
   async inspectDispatch(id: string, operationId: string): Promise<DemandDispatch | null> {
@@ -1449,7 +1461,11 @@ export class DemandStore {
       }
       if (patch.title !== undefined) demand.title = inputString(patch.title, 'title') ?? demand.title
       if (patch.description !== undefined) demand.description = patch.description
-      if (patch.status !== undefined) demand.status = ensureStatus(patch.status, 'status') ?? demand.status
+      if (patch.status !== undefined) {
+        demand.status = ensureStatus(patch.status, 'status') ?? demand.status
+        const closure = currentGoalClosure(demand.closures)
+        if (closure && demand.status !== 'done') closure.reopenedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      }
       if (patch.priority !== undefined) demand.priority = ensurePriority(patch.priority, 'priority') ?? demand.priority
       if (patch.projectId !== undefined) demand.projectId = patch.projectId
       if (patch.projectName !== undefined) demand.projectName = patch.projectName
@@ -1658,6 +1674,35 @@ export class DemandStore {
       demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       return demand
     })
+  }
+
+  async closeGoal(id: string, input: GoalClosureRequest, by: GoalClosure['by']): Promise<DemandReceipt & { closure: GoalClosure }> {
+    let request: GoalClosureRequest
+    try { request = parseGoalClosureRequest(input) } catch (error) {
+      throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, error instanceof Error ? error.message : String(error), error)
+    }
+    const invalid = (message: string) => new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, message)
+    const receipt = await this.mutate('close', snapshot => {
+      const demand = findDemand(snapshot, id, this.storePath)
+      const original = demand.closures?.find(item => item.operationId === request.operationId)
+      if (original) {
+        if (original.by.kind !== by.kind || original.by.id !== by.id || original.reason !== request.reason ||
+          original.expectedUpdatedAt !== request.expectedUpdatedAt || original.activityId !== request.activityId)
+          throw invalid('Closure operation already belongs to a different request or author.')
+        return { unchanged: demand }
+      }
+      if (demand.updatedAt !== request.expectedUpdatedAt) throw invalid('Goal changed. Inspect its current record before closing it.')
+      if (goalConclusion(demand).closed) throw invalid('This Goal is already closed. Inspect its current conclusion.')
+      const activity = request.activityId === undefined ? undefined : demand.activities.find(item => item.id === request.activityId && item.kind === 'closure')
+      if (request.activityId !== undefined && !activity) throw invalid('Select an original closure activity on this Goal.')
+      const recordedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      const closure = parseGoalClosure({ ...request, by, recordedAt, ...(activity ? { originalAt: activity.createdAt } : {}) })
+      demand.closures = [...(demand.closures ?? []), closure]
+      demand.status = 'done'
+      demand.updatedAt = recordedAt
+      return demand
+    }, undefined, request.operationId)
+    return { ...receipt, closure: receipt.demand.closures!.find(item => item.operationId === request.operationId)! }
   }
 
   async remove(id: string): Promise<{ schema: typeof DEMAND_RECEIPT_SCHEMA; operation: 'remove'; operationId: string; revision: number; demand: Demand }> {
@@ -2086,6 +2131,7 @@ async function enqueue<T>(root: string, fn: () => Promise<T>): Promise<T> {
 }
 
 function rejectProvenanceInput(value: object): void {
+  if (Object.hasOwn(value, 'closures')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Record closure through the authenticated Goal close operation.')
   if (Object.hasOwn(value, 'progressUpdates') || Object.hasOwn(value, 'patrols')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the original responsibility owner records progress and inspection facts')
   if (Object.hasOwn(value, 'delegations')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the actual delegation owner can prepare, link, report or collect original business work.')
   if (Object.hasOwn(value, 'plan')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Revise the Goal plan through its plan revision, and record node verdicts through plan review.')

@@ -1275,6 +1275,13 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
     f => ({ ...numbers(f, { '--revision': 'expectedAlignmentRevision' }), expectedSubmissionId: id(f, '--submission', true),
       acceptGaps: f.booleans.has('--accept-gaps'), ...(f.booleans.has('--finish') ? { finish: true } : {}),
       ...(f.values.has('--close-with-unknown') ? { unknownResults: jsonValue(value(f, '--close-with-unknown', true)!, '--close-with-unknown') } : {}) }), true),
+  goal('close', '--goal ID --expected-updated-at MS --reason TEXT --operation-id OP [--activity ID]',
+    'Close the exact Goal as an authenticated person or device while preserving its report and acceptance state. Inspect the original Goal to recover the closure receipt.',
+    { '--expected-updated-at': 'value', '--reason': 'data', '--activity': 'data' }, f => {
+      value(f, '--operation-id', true)
+      value(f, '--expected-updated-at', true)
+      return { ...numbers(f, { '--expected-updated-at': 'expectedUpdatedAt' }), reason: value(f, '--reason', true), ...fields(f, { '--activity': 'activityId' }) }
+    }, true),
   goal('handoff', '--goal ID [--assignees JSON] [--session ID] [--supervisor SESSION|--supervisor-ref JSON|--clear-supervisor] [--relation-access JSON] [--expected-updated-at MS]', 'Save accurate handoff relations without starting or rebinding an existing Loop.', { '--session': 'data', '--expected-updated-at': 'value', ...RELATION_FLAGS }, f => ({ ...fields(f, { '--session': 'sessionId' }), ...relationFields(f), ...numbers(f, { '--expected-updated-at': 'expectedUpdatedAt' }) }), true),
   command('goal.focus', '--goal ID [--runtime ID --namespace ID] [--section plan] | --link URL', 'Read the original Goal, plan or Ticket while preserving eligible conversation input.', {
     '--goal': 'data', '--runtime': 'data', '--namespace': 'data', '--section': 'value', '--link': 'data', ...OP,

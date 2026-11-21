@@ -503,6 +503,7 @@ export type AgentMuxDemand = {
   alignment?: DemandAlignment
   grounding?: DemandGrounding
   acceptedResults?: DemandGrounding[]
+  closures?: import('@agentmux/demand/goals').GoalClosure[]
 }
 export type AgentMuxDemandDecision = {
   input: string
@@ -553,6 +554,7 @@ export type AgentMuxControlGoalDiscussRequest = RequestBase & { operation: 'dema
 export type AgentMuxControlGoalPatrolAllRequest = RequestBase & { operation: 'demand.patrol-all'; executorId?: string; caller?: { agentSessionId: string; capability?: string } }
 export type AgentMuxControlGoalConfirmRequest = RequestBase & { operation: 'demand.confirm'; demandId: string; expectedRevision: number;
   continueWith?: import('@agentmux/demand/goal-patrol').GoalConfirmationRecipient }
+export type AgentMuxControlGoalCloseRequest = RequestBase & { operation: 'demand.close'; demandId: string } & Omit<import('@agentmux/demand/goals').GoalClosureRequest, 'operationId'>
 export type AgentMuxControlGoalAcceptRequest = RequestBase & { operation: 'demand.accept'; demandId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean; unknownResults?: import('@agentmux/demand/goals').UnknownGoalResult[] }
 export type AgentMuxControlDemandAssignRequest = RequestBase & {
   operation: 'demand.assign'
@@ -796,6 +798,7 @@ export type AgentMuxControlRequest =
   | AgentMuxControlGoalPatrolAllRequest
   | AgentMuxControlGoalConfirmRequest
   | AgentMuxControlGoalAcceptRequest
+  | AgentMuxControlGoalCloseRequest
   | AgentMuxControlDemandActivityAppendRequest
   | AgentMuxControlDemandActivityInspectRequest
   | AgentMuxControlDemandActivityReadRequest
@@ -935,6 +938,7 @@ export type AgentMuxControlResult =
   | { operation: 'demand.update'; demand: AgentMuxDemand; receipt: { demandId: string; updatedAt: number } }
   | { operation: 'demand.discuss'; demand: AgentMuxDemand; receipt: AgentMuxGoalDiscussionReceipt }
   | { operation: 'demand.confirm'; demand: AgentMuxDemand; receipt: { demandId: string; confirmedRevision: number; confirmedAt: number } }
+  | { operation: 'demand.close'; demand: AgentMuxDemand; receipt: { demandId: string; closure: import('@agentmux/demand/goals').GoalClosure } }
   | { operation: 'demand.accept'; demand: AgentMuxDemand; receipt: { demandId: string; alignmentRevision: number; submissionId: string; acceptedAt: number; acceptedWithGaps: boolean } }
   | { operation: 'demand.assign'; demand: AgentMuxDemand; receipt: { demandId: string; assignedAt: number; startRequested: boolean } }
   | { operation: 'demand.start'; demand: AgentMuxDemand; continuation?: ContinuousProgressLoop; receipt: GoalStartReceipt }
@@ -1330,6 +1334,7 @@ const OPERATION_BUDGET: Record<AgentMuxControlRequest['operation'], 'long' | 'sh
   , 'demand.patrol-all': 'long'
   , 'demand.confirm': 'short'
   , 'demand.accept': 'short'
+  , 'demand.close': 'short'
   , 'demand.assign': 'short'
   , 'demand.start': 'long'
   , 'demand.continuation-action': 'long'
