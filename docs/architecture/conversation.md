@@ -258,9 +258,9 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 
 #### 页位置索引
 
-Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](../../packages/core/src/conversation-reader.ts) 的 `HistoryPosition`），只记录实际访问过的页：该页的输入位置（Provider 提供 `replayCursor` 时带上它）、limit、切点，以及原序边界（native 页的 witness、首末记录 ID 与条数，captured 的首末序号与条数）；没有 `replayCursor` 的首页保留原先读到的页快照对象。
+Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](../../packages/core/src/conversation-reader.ts) 的 `HistoryPosition`），只记录实际访问过的页：该页的输入位置（Provider 提供 `replayCursor` 时带上它）、limit、切点和各来源的原序边界。已访问的历史页保存 native 首末记录 ID、条数和原序记录版本摘要，以及 captured 首末序号、条数和原序记录位置摘要。没有 `replayCursor` 的原生首页保留原先读到的页快照对象。
 
-- 沿 navigation 回到已访问的相邻页时，Reader 以原位置与 limit 重读，无游标的首页直接复用保留的快照，再核对原序边界。边界不再一致时这次导航失败，已显示的原记录保留；Reader 不解码游标，也不从最新页全量扫描。
+- 沿 navigation 回到已访问的相邻页时，Reader 以原位置与 limit 重读，无游标的首页直接复用保留的快照。成功读取的来源须核对自己的原序位置与续位，证明失配则保留原窗并报告失败。读取失败的来源保留原索引和明确的 coverage 缺口，另一健康来源的已核记录可先接回。缺失来源仍可沿原位置重试。Reader 不解码 Provider 游标，也不从最新页全量扫描。
 - 不相邻的位置直接拒绝。冻结的历史窗中原记录的版本改变时同样拒绝，不悄悄换成新版本，新版本只经 changes 的切点进入。
 - 由 changes 首次交付的记录另记为 live 段，返回时沿交付它们的原生切点向前重读，取得已接受的版本。
 
