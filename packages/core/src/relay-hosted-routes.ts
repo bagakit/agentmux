@@ -55,6 +55,7 @@ const unavailable = () => new AgentMuxError('No known Relay address currently co
 // Silence only gives another carrier a chance to qualify. It never expires the reader.
 const WORKFACE_PROGRESS_WAIT_MS = 2_000
 const CARRIER_CHECK_MS = 2_000
+const MAX_STANDBY_RECHECK_WAIT_MS = 8_000
 type RelayAddress = ConnectionOffer['relay']
 const sameAddress = (left: RelayAddress, right: RelayAddress) => left.endpoint === right.endpoint && left.useTls === right.useTls
 const addressKey = (relay: RelayAddress) => JSON.stringify([relay.useTls, relay.endpoint])
@@ -142,6 +143,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   const findWorkfaceStandby = async (route: Route, fence: AgentMuxRuntimeFence, signal: AbortSignal) => {
     const candidates = [offer.relay, ...alternates].filter(address => !sameAddress(address, route.address) &&
       !refusedWorkfaceReaders.has(addressKey(address)) && !stalledWorkfaceReaders.has(addressKey(address)))
+    if (candidates.length === 0) return null
     const checking = new AbortController()
     const lifetime = AbortSignal.any([signal, checking.signal, AbortSignal.timeout(CARRIER_CHECK_MS)])
     try {
@@ -167,12 +169,18 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       probing?.abort()
       probing = undefined
     }
-    const checkStandby = async () => {
+    const checkStandby = async (retryDelay: number) => {
       if (!ownsOpening()) return
       const probe = probing = new AbortController()
       const address = await findWorkfaceStandby(route, fence, AbortSignal.any([signal, probe.signal]))
       if (probing === probe) probing = undefined
-      if (!address || probe.signal.aborted || !ownsOpening()) return
+      if (address === null || probe.signal.aborted || !ownsOpening()) return
+      if (address === undefined) {
+        // No standby confirmed this time. Keep the original reader and retry within its lifetime.
+        const nextDelay = Math.min(retryDelay * 2, MAX_STANDBY_RECHECK_WAIT_MS)
+        timer = setTimeout(() => { void checkStandby(nextDelay) }, retryDelay)
+        return
+      }
       stalledWorkfaceReaders.add(addressKey(route.address))
       interrupted = false
       current = { address, takeover: true }
@@ -184,7 +192,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       progress() {
         if (!ownsOpening()) return
         stop()
-        timer = setTimeout(() => { void checkStandby() }, WORKFACE_PROGRESS_WAIT_MS)
+        timer = setTimeout(() => { void checkStandby(WORKFACE_PROGRESS_WAIT_MS) }, WORKFACE_PROGRESS_WAIT_MS)
       },
       stop() {
         signal.removeEventListener('abort', stop)
