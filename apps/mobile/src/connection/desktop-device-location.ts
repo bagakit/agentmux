@@ -41,7 +41,10 @@ Object.assign(window, {
       const fence = { runtimeId: original.runtimeId, ownerInstanceId: original.ownerInstanceId }
       if (readCurrentWorkface) return await readCurrentWorkface(fence, signal)
       const { owner } = await forward('runtime.bootstrap', { consumerId: token, fence, agentSessionIds: [] }, { signal }, fence)
-      return owner.availability === 'connected' && owner.runtimeId === fence.runtimeId && owner.ownerInstanceId === fence.ownerInstanceId
+      // The scoped bootstrap rechecks authority. The current reader owns first-state confirmation.
+      const observation = client.sessionObservation()
+      return observation.state === 'ready' && observation.hasSnapshot &&
+        owner.availability === 'connected' && owner.runtimeId === fence.runtimeId && owner.ownerInstanceId === fence.ownerInstanceId
         ? { runtimeId: owner.runtimeId, relay } : null
     })
   },
