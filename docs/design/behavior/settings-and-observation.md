@@ -307,7 +307,7 @@ Providers 以纵向 Provider 行和固定能力列比较所选 Host，可按名�
 
 Providers 同屏可看所选 Host 的有效 Executor 条目数及按 Provider 的分布，沿 Host Executor 清单区分默认与显式配置，数量不表示 CLI 已安装。Session 概览复用[所选 Host 的只读网络观察](mesh.md#所选-host-的只读网络观察)，分别呈现 Saved、Running saved 与 Retired。每项保留来源、时间与失败范围，Running saved 是 Saved 的子集，不当作单独分区加总。目录和概览沿所选 Host 的路由直接读取；打开、切换 Host 或刷新时取观察，无需轮询历史或启动额外进程。局部失败保留同一 Host 的上一确认值，并标为旧观察。
 
-结构化模式显示 Provider 目录中声明的非终端交互启动选项。目录声明 ACP 适配器且没有显式交互选项时，表中显示 ACP。基础权限交互也来自该目录。模式的实际可用性、原 Executor 配置和原 Session／Run 的能力各按自己的来源确认。
+结构化模式显示 Provider 目录中声明的非终端交互启动选项。目录声明 ACP 适配器且没有显式交互选项时，表中显示 ACP。基础权限交互也来自该目录。 已注册可管理结构化会话的 Provider 在模式项显示相应的权限声明，由 Core 从适配器贡献导出。仅有启动选项或握手探测能力时，目录不推断权限。模式的实际可用性、原 Executor 配置和原 Session／Run 的能力各按自己的来源确认。
 
 ### Browser use 与 Agent 操作呈现
 
