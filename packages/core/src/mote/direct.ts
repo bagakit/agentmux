@@ -1,6 +1,6 @@
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
-import { parseMoteGroupParams, parseMoteGroupResult, type MoteGroupCallContext, type MoteGroupMember, type MoteGroupMessage, type MoteGroupSummary } from './group.js'
+import { parseMoteGroupParams, parseMoteGroupResult, type MoteGroupCallContext, type MoteGroupLocalMember, type MoteGroupMessage, type MoteGroupSummary } from './group.js'
 import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
 import { parseAgentScheduleTiming, type AgentScheduleTiming } from '../agent-schedule.js'
 import { scheduleMatchesCreation, validateScheduleRpcResult, type ScheduleResultMap } from '../public-rpc-schedules.js'
@@ -10,7 +10,7 @@ import { parseMotePrivateImageRead, parseMotePrivateImageResult, parsePrivateIma
 import type { FileUploadIdentity } from '../public-rpc-files.js'
 
 type Page = { beforeSequence?: number; limit?: number }
-export type MoteDirectParticipant = Pick<MoteGroupMember, 'moteId' | 'target' | 'name' | 'thread'>
+export type MoteDirectParticipant = Pick<MoteGroupLocalMember, 'moteId' | 'target' | 'name' | 'thread'>
 export type MoteDirectMessage = Omit<MoteGroupMessage, 'groupId' | 'author' | 'event' | 'privateImages' | 'privatePriority'> & {
   threadId: string
   author: Extract<MoteGroupMessage['author'], { kind: 'mote' }>

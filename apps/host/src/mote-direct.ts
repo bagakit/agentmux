@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { AgentMuxError, moteDirectScheduleSourceMatches, privateImageMetadata, type AgentMuxClient, type AgentMuxMessageReadView, type ContinuousProgressLoop, type MoteDirectCallContext, type MoteDirectMainNotification, type MoteDirectMethod, type MoteDirectMessage, type MoteDirectParamsMap, type MoteDirectPort, type MoteGroupCallContext,
-  type MoteDirectResultMap, type MoteDirectThread, type MoteGroupMessage, type MoteGroupPort, type MoteGroupSummary } from '@agentmux/core'
+  type MoteDirectResultMap, type MoteDirectThread, type MoteGroupLocalMember, type MoteGroupMember, type MoteGroupMessage, type MoteGroupPort, type MoteGroupSummary } from '@agentmux/core'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
@@ -14,17 +14,26 @@ function privateMessage({ groupId, author, event, privateImages, privatePriority
     ...(privatePriority ? { priority: true } : {}) }
 }
 
+function privateMember(member: MoteGroupMember): MoteGroupLocalMember {
+  if (member.reference !== undefined)
+    throw new AgentMuxError('The original private Mote thread, participant or message is invalid.', 'CONTROL_PROTOCOL_ERROR')
+  return member
+}
+
 function privateThread(original: MoteGroupSummary): MoteDirectThread {
   return {
     id: original.id,
-    participants: original.members.map(({ moteId, target, name, thread }) => ({ moteId, target, name, thread })),
+    participants: original.members.map(member => {
+      const { moteId, target, name, thread } = privateMember(member)
+      return { moteId, target, name, thread }
+    }),
     lastMessage: original.lastMessage ? privateMessage(original.lastMessage) : null,
     ...(original.lastAssignment !== undefined ? { lastAssignment: original.lastAssignment } : {})
   }
 }
 
 const belongsTo = (thread: MoteGroupSummary, mote: MotePreferencesTarget) =>
-  thread.members.some(member => sameMotePreferencesTarget(member.target, mote))
+  thread.members.some(member => !member.reference && sameMotePreferencesTarget(member.target, mote))
 
 /** Only this port can address the two-participant conversation ledger. */
 export function createHostMoteDirect(ledger: MoteGroupPort & { start(): void; dispose(): Promise<void> }, owner: {
@@ -56,6 +65,7 @@ export function createHostMoteDirect(ledger: MoteGroupPort & { start(): void; di
     if (original.author.kind !== 'mote' || !original.deliveries.some(delivery => delivery.moteId === reply.author.moteId))
       throw new AgentMuxError('The original assignment and reporter are unconfirmed.', 'CONTROL_PROTOCOL_ERROR')
     const { member } = await owner.store.member(threadId, original.author.moteId)
+    const { target } = privateMember(member)
     const deliver = async () => {
       const existing = await owner.client.readMessage({ messageId })
       if (existing) {
@@ -65,8 +75,8 @@ export function createHostMoteDirect(ledger: MoteGroupPort & { start(): void; di
           throw new AgentMuxError('The original Main notification belongs to another report.', 'CONTROL_PROTOCOL_ERROR')
         return existing
       }
-      const main = await owner.main.readCurrentMoteMain(member.target)
-      if (!matchesMoteMainTarget(main, member.target) || main.current?.hostId !== 'local')
+      const main = await owner.main.readCurrentMoteMain(target)
+      if (!matchesMoteMainTarget(main, target) || main.current?.hostId !== 'local')
         throw new AgentMuxError('The coordinating Mote has no confirmed local Main yet. Its report is saved.', 'CONTROL_UNAVAILABLE')
       const occurrence = await owner.store.scheduledOccurrenceForMessage(original)
       const text = renderAmuxProtocol('mote-task', 'private-report', {
@@ -75,7 +85,7 @@ export function createHostMoteDirect(ledger: MoteGroupPort & { start(): void; di
       return await owner.client.enqueuePublishedMoteReport({ messageId, threadId, assignmentMessageId: original.id, replyMessageId,
         senderSessionId, senderRunId, recipientSessionId: main.current.sessionId, text, createdAt: reply.createdAt }, () => owner.main.assertCurrent(main))
     }
-    const { delivery } = await (owner.main.withRole ? owner.main.withRole(member.target, deliver) : deliver())
+    const { delivery } = await (owner.main.withRole ? owner.main.withRole(target, deliver) : deliver())
     return { messageId,
       status: delivery.state === 'accepted' || delivery.state === 'replied' ? 'accepted'
         : delivery.state === 'failed' || delivery.state === 'cancelled' || delivery.state === 'timed-out' ? 'failed' : 'queued',

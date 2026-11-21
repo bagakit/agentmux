@@ -77,13 +77,14 @@ export async function authorizeMoteConversationMain(main: MoteMainReader | undef
   const original = await main.readCurrentMoteMain(target)
   if (original.status !== 'ready')
     return groupFailure(original.issue ?? 'The original Mote Main is unconfirmed.', 'CONTROL_UNAVAILABLE')
-  if (original.current?.hostId !== actor.hostId || original.current.sessionId !== actor.agentSessionId)
+  const reference = original.current
+  if (!reference || reference.hostId !== actor.hostId || reference.sessionId !== actor.agentSessionId)
     return groupFailure('Use the Mote bound to your authenticated current Main.', 'CONTROL_PERMISSION_DENIED')
   const assertCurrent = async () => {
     await context.assertCurrent()
     await main.assertCurrent(original)
   }
-  return { target, reference: original.current, assertCurrent, commit: <T>(work: () => Promise<T>) => {
+  return { target, reference, assertCurrent, commit: <T>(work: () => Promise<T>) => {
     const apply = async () => { await assertCurrent(); return work() }
     return main.withRole ? main.withRole(target, apply) : apply()
   } }
