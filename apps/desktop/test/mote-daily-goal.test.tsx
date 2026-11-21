@@ -404,7 +404,7 @@ it('Demand Supervisor: shared Continue uses the saved Supervisor instead of firs
   await act(async () => root.render(<GoalContinuationControl demand={goal} />))
   await vi.waitFor(() => expect(container.querySelector('form')).not.toBeNull())
   expect(container.querySelector('[aria-label="Goal continuation Agent"]')).toBeNull()
-  const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === 'Start and continue')!
+  const button = container.querySelector<HTMLInputElement>('[aria-label="Loop"]')!
   expect(button.disabled).toBe(false); await act(async () => button.click())
   await vi.waitFor(() => expect(manager.list()[0]?.initialDelivery?.state).toBe('confirmed'))
   expect(manager.list()[0]).toMatchObject({ agentSessionId: session.agentSessionId, initialDelivery: { condition: { expectedRun: session.run } } })
@@ -421,7 +421,7 @@ it('Demand Supervisor: an unknown start retains one original attempt and locks i
   const goal = useAppStore.getState().demands.goal!
   await act(async () => root.render(<GoalContinuationControl demand={goal} />))
   await vi.waitFor(() => expect(container.querySelector('form')).not.toBeNull())
-  const startButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === 'Start and continue')!
+  const startButton = container.querySelector<HTMLInputElement>('[aria-label="Loop"]')!
   await act(async () => startButton.click())
   await vi.waitFor(() => expect(container.textContent).toContain('Original start receipt is unknown'))
   expect(startButton.disabled).toBe(true)

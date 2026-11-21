@@ -114,7 +114,7 @@ it('the exact retained conversation opens the shared public Reader without start
 })
 
 it('relationship editing and a new Loop use native disclosures while an existing original Loop stays visible and exact', async () => {
-  await mount()
+  await mount({ ...goal(), alignment: { revision: 5, confirmedAt: 1, summary: 'Keep the original scope', criteria: [], openQuestions: [] } })
   expect(team().querySelector<HTMLDetailsElement>('.goal-team__edit')?.open).toBe(false)
   expect(team().querySelector<HTMLDetailsElement>('.goals-continuation__configure')?.open).toBe(false)
   const loop = { loopId: 'original-loop', creationOperationId: 'original-start', revision: 3, hostId: 'original-loop-host', agentSessionId: 'original-loop-agent',
@@ -125,12 +125,13 @@ it('relationship editing and a new Loop use native disclosures while an existing
     throw Error('Original receipt remains unknown')
   })
   await button('Check')
-  expect(team().querySelector('.goals-continuation__configure')).toBeNull()
+  expect(team().querySelector('.goals-continuation__configure summary')?.textContent).toBe('Every 2 min · Loop settings')
   expect(team().querySelector('.goals-continuation__saved')?.closest('details')).toBeNull()
   await button('Check original start')
-  expect(execute.mock.calls.filter(([request]) => request.operation === 'demand.start').map(([request]) => request)).toEqual([
-    { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'original-start', operation: 'demand.start', demandId: goal().id, sessionId: 'original-loop-agent', continuation: { intervalMs: 120000, alignmentRevision: 5 } }
-  ])
+  expect(execute.mock.calls.filter(([request]) => request.operation === 'demand.start')).toEqual([])
+  expect(execute.mock.calls.map(([request]) => request)).toContainEqual(expect.objectContaining({
+    schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', demandId: goal().id, dispatchOperationId: 'original-start'
+  }))
 })
 
 it('a covered Goal does not start its metadata or continuation reads', async () => {

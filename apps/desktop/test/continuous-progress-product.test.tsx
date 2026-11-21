@@ -2,6 +2,7 @@ const { fixtureEpoch: _batchFixtureEpoch } = await vi.hoisted(async () => await 
 const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
+import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
 import { EventEmitter } from 'node:events'
@@ -205,6 +206,25 @@ afterEach(async () => {
   expect(cleanup.filter(r => r.status === 'rejected'), cleanup.flatMap(result => result.status === 'rejected' ? [String(result.reason)] : []).join('\n')).toEqual([])
 })
 const target = () => ({ hostId: session.hostId, agentSessionId: session.agentSessionId, providerId: session.providerId, workspacePath: session.workspacePath })
+
+it('reads the original Goal Loop as a read-only automation in the Supervisor conversation', async () => {
+  const goalId = 'goal-automation-source', original = target()
+  await seedStoredDemand(hostGoals.demands, { id: goalId, title: 'Review original changes', sessionIds: [original.agentSessionId],
+    supervisorSessionId: original.agentSessionId, assigneeSessionIds: [original.agentSessionId] })
+  await hostGoals.demands.proposeAlignment(goalId, { summary: 'Review existing changes.', criteria: [{ id: 'verify', text: 'Verify the work.' }], openQuestions: [] })
+  await hostGoals.demands.confirmAlignment(goalId, 1)
+  const loop = await manager.prepareGoal({ ...original, goalId, alignmentRevision: 1, intervalMs: 60_000,
+    prompt: 'Review original changes', goalInstruction: 'Look at the original evidence.', operationId: 'original-goal-automation' })
+  const selector = `[data-goal-automation="${loop.loopId}"]`
+  await vi.waitFor(() => expect(container.querySelector(selector)).not.toBeNull(), { timeout: 8000 })
+  const card = container.querySelector(selector)!
+  expect(card.querySelector('summary')?.textContent).toContain('Every 1 min')
+  expect(card.querySelector('[data-semantic-icon="object.automation-continuous"]')).not.toBeNull()
+  expect(card.querySelector('pre')?.textContent).toContain('action="continue-loop"')
+  expect(card.textContent).toContain('Look at the original evidence.')
+  expect(card.querySelector('input, textarea, [contenteditable]')).toBeNull()
+  expect((await manager.listGoals(goalId)).map(value => value.loopId)).toEqual([loop.loopId])
+}, 20_000)
 async function create() { return await api.continuousProgress.create({ target: target(), intervalMs: 60_000, prompt: 'continue the assigned work', operationId: 'direct-create-' + mintObjectId() }) }
 async function showProgressForm() {
   const edit = container.querySelector<HTMLButtonElement>('[aria-label="Edit continuous progress"]')

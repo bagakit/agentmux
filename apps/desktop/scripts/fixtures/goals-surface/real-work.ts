@@ -15,21 +15,23 @@ export function goalRealWorkSynthetic(render: () => void) {
     participations: goal.participations ?? [], tags: goal.tags ?? [], activities: goal.activities ?? [], decisions: goal.decisions ?? [],
     plannedStartAt: goal.plannedStartAt ?? null, targetAt: goal.targetAt ?? null,
     parentGoalId: goal.parentDemandId ?? null, phaseIndex: goal.phaseIndex ?? null } as AgentMuxRpcGoal)
+  const initialGoalRead = api.goals.execute
   return {
     observe(nextLoops: ContinuousProgressLoop[] = []) {
       loops = nextLoops
       api.goals.execute = async request => {
         const state = useAppStore.getState()
-        if (request.operation === 'demand.list') return { operation: request.operation, demands: Object.values(state.demands).map(goal => projectHostGoal(record(goal))) }
+        const project = (goal: DemandRecord) => ({ ...projectHostGoal(record(goal)), ...(goal.goalLoop ? { goalLoop: goal.goalLoop } : {}) })
+        if (request.operation === 'demand.list') return { operation: request.operation, demands: Object.values(state.demands).map(project) }
         if (request.operation === 'demand.show') {
           const goal = state.demands[request.demandId]
           if (!goal) throw new Error('No synthetic Goal record for that exact read.')
-          return { operation: request.operation, demand: projectHostGoal(record(goal)), goalContinuations: structuredClone(loops) }
+          return { operation: request.operation, demand: project(goal), goalContinuations: structuredClone(loops.filter(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === goal.id)) }
         }
         throw new Error('Private synthetic save receipt is unavailable. The original draft and operation are kept.')
       }
     },
-    readBoard(input: { inventory: AgentMuxRpcGoal[]; observations: Record<string, DelegationResult> }) {
+    readBoard(input: { inventory: AgentMuxRpcGoal[]; observations: Record<string, DelegationResult>; loops?: ContinuousProgressLoop[] }) {
       const goals = input.inventory.map(goal => ({ ...publicGoalRecord(goal), source: 'default-topic' as const }))
       api.demands.delegation = async (method, params) => {
         const observation = input.observations[params.goalId]
@@ -40,6 +42,16 @@ export function goalRealWorkSynthetic(render: () => void) {
         loading: false, mainSurface: 'board', activeWorkspaceId: null,
         goalFiniteStartIntents: {}, goalDiscussionRequests: {}, goalEditDrafts: {} })
       for (const observation of Object.values(input.observations)) applyGoalDelegationResult(observation)
+      if (input.loops) api.goals.execute = async request => {
+        if (request.operation === 'demand.show') {
+          const goal = useAppStore.getState().demands[request.demandId]
+          const relevant = input.loops!.filter(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === request.demandId)
+          if (goal && relevant.length) return { operation: request.operation,
+            demand: { ...projectHostGoal(record(goal)), ...(goal.goalLoop ? { goalLoop: goal.goalLoop } : {}) },
+            goalContinuations: structuredClone(relevant) }
+        }
+        return initialGoalRead(request)
+      }
       render()
     },
     /** Explicit private product-fixture input; original user Goal replay uses its separate source port. */

@@ -239,9 +239,10 @@ it('the Team keeps the original continuation operation and Agent when the curren
   const check = [...team().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Check original start')!
   expect(check).toBeDefined()
   await act(async () => check.click())
-  expect(control.mock.calls.filter(([request]) => request.operation === 'demand.start').map(([request]) => request)).toEqual([
-    { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'original-start', operation: 'demand.start', demandId: goal().id, sessionId: 'original-supervisor', continuation: { intervalMs: 1800000, alignmentRevision: 7 } }
-  ])
+  expect(control.mock.calls.filter(([request]) => request.operation === 'demand.start')).toEqual([])
+  expect(control.mock.calls.map(([request]) => request)).toContainEqual(expect.objectContaining({
+    schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', demandId: goal().id, dispatchOperationId: 'original-start'
+  }))
   expect(team().textContent).toContain('This loop keeps its original Agent')
   expect(useAppStore.getState().agentComposerDrafts[viewId]).toBe('Keep the original unsent input')
 })

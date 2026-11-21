@@ -41,9 +41,15 @@ function sample() {
       by: { kind: 'user', id: 'owner' }, recordedAt: justClosedAt, expectedUpdatedAt: createdAt }] }
   const archived = { ...retained, id: 'archived-release', title: 'Check the older release record',
     closures: [{ ...retained.closures[0], operationId: 'archived-closeout', originalAt: createdAt }] }
+  const loop = { loopId: 'original-navigation-loop', revision: 1, status: 'active', intervalMs: 1_800_000, nextCheckAt: Date.now() + 1_800_000,
+    hostId: start.hostId, agentSessionId: start.agentSessionId, providerId: 'codex', workspacePath: '/workspace', prompt: 'Keep the navigation history.',
+    goalInstruction: 'Compare the previous reading position before starting new work.', taskSource: { kind: 'goal', goalId: 'navigation', alignmentRevision: 1 },
+    creationOperationId: 'navigation-loop-start', initialDelivery: { operationId: 'navigation-loop-start', state: 'confirmed',
+      prompt: 'Start the original navigation loop.', condition: { expectedRun: { runId: start.runId }, afterSubmissionId: null }, startedAt: createdAt } }
   const inventory = [
     { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done', closureBasis: 'document-closeout' },
-    { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
+    { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start], alignment: review.alignment,
+      supervisorSessionId: start.agentSessionId, assigneeSessionIds: [start.agentSessionId], goalLoop: { loopId: loop.loopId, state: 'running', revision: 1 } },
     needsVerification,
     needsAdvance, advancing,
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
@@ -61,7 +67,7 @@ function sample() {
     supervisor: { agentSessionId: themeStart.agentSessionId, state: 'unknown', reason: 'The original Host binding is unconfirmed.' } }
   observations[advancing.id].patrols = [advanceReceipt]
   observations[advancing.id].patrolObservations = [{ operationId: advanceReceipt.operationId, state: 'delivered', reason: 'Original input accepted.' }]
-  return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: review.id, unverifiedReviewGoal: unverifiedReview.id,
+  return { inventory, observations, loops: [loop], startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: review.id, unverifiedReviewGoal: unverifiedReview.id,
     retainedGoal: retained.id, archivedGoal: archived.id, needsVerification: needsVerification.id, needsAdvance: needsAdvance.id, advancing: advancing.id }
 }
 
@@ -415,6 +421,13 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     await click(q(all))
     await waitFor(q(attention) + '.getAttribute("aria-pressed") === "false"')
     assert.deepEqual(await ids(), visible)
+    if (!snapshot) {
+      const mark = q(goalRow(startGoal) + ' [data-goal-loop-state="running"]')
+      assert.match(await evaluate(mark + '?.textContent'), /Loop · Active/)
+      await evaluate(mark + '.scrollIntoView({block:"nearest",inline:"nearest"})')
+      await paint()
+      await take(width + '-' + theme + '-loop-board', width)
+    }
     await open(startGoal)
     if (inventory.find(goal => goal.id === startGoal)?.plan == null) {
       assert.equal(await evaluate(q('.goal-plan__assignment-toggle') + ' === null'), true)
@@ -423,6 +436,25 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       assert.ok(await evaluate(`Boolean(${q('.goals-detail__overview-heading .goals-detail__discussion svg')})`))
       assert.ok(await evaluate(`${q('.goals-detail__overview-heading h2')}.getBoundingClientRect().width <= 1`))
       await take(width + '-' + theme + '-goal-detail', width)
+    }
+    if (!snapshot) {
+      const toggle = q('[data-goal-supervisor-toggle]')
+      const loopSwitch = q('.goals-continuation [aria-label="Loop"]')
+      if (width === 620) await click(toggle)
+      await waitFor(loopSwitch + '?.checked === true')
+      await evaluate(loopSwitch + '.scrollIntoView({block:"center"})')
+      await paint()
+      await take(width + '-' + theme + '-loop-switch', width)
+      const settings = q('.goals-continuation__configure > summary')
+      await click(settings)
+      await waitFor(q('.goals-continuation__configure') + '?.open')
+      const instruction = q('.goal-loop-fields textarea')
+      await waitFor(instruction + '?.value.includes("Compare the previous reading position")')
+      await evaluate(instruction + '.scrollIntoView({block:"nearest"})')
+      await paint()
+      await take(width + '-' + theme + '-loop-settings', width)
+      await click(settings)
+      if (width === 620) await click(toggle)
     }
     const originalInspection = '.goals-detail__current-work'
     if (await evaluate(q(originalInspection) + '?.textContent === "View original inspection"')) {
@@ -445,13 +477,10 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await waitFor('document.activeElement === ' + q(planning))
       await take(width + '-' + theme + '-supervisor-planning', width)
       if (width === 620) {
-        const progress = '.goal-supervisor-rail__progress > summary'
+        const progress = '.goals-continuation [aria-label="Loop"]'
         await evaluate(q(progress) + '.scrollIntoView({block: "center"})')
         await paint()
-        await click(q(progress))
-        await waitFor('Boolean(' + q('.goal-supervisor-rail__progress[open] .goals-continuation') + ')')
         await take(width + '-' + theme + '-supervisor-progress', width)
-        await click(q(progress))
         await click(q('[data-goal-supervisor-toggle]'))
         await waitFor(q(detail) + '.dataset.goalView === "work"')
       }
