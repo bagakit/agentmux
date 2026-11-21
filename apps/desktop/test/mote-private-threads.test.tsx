@@ -155,6 +155,7 @@ it('reads the original one-to-one Mote conversation from the main discussion', a
 it('keeps read originals when the hosting owner fails, refuses an unknown owner without borrowing local and keeps reading passive', async () => {
   await openPrivate(); const row = app.container.querySelector('[data-mote-chat-generation="original-generation"]')!
   await act(async () => row.closest<HTMLButtonElement>('button')!.click()); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
+  expect([...app.container.querySelectorAll('button')].filter(button => button.textContent === '刷新私聊')).toHaveLength(1)
   failRead = true; await click('刷新私聊')
   await wait(() => expect(app.container.textContent).toContain('Original hosting read unavailable'))
   expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复')
@@ -175,7 +176,7 @@ it('paginates only the original Mote history and does not read unopened Agent co
   const privateReads = vi.mocked(api.conversation.readAgentConversation).mock.calls.filter(([input]) => input.agentSessionId !== defaultAgent.id)
   expect(privateReads.length).toBeGreaterThan(0)
   expect(privateReads.every(([input]) => input.agentSessionId === (selected === 'original-generation' ? core.session.agentSessionId : 'unopened-' + selected!.slice(-1)))).toBe(true)
-  await click('Earlier conversations')
+  await click('更早的私聊')
   await wait(() => expect(app.container.querySelectorAll('[data-mote-chat-generation]')).toHaveLength(5))
   const directHistories = chat.mock.calls.filter(([method, input]) => method === 'space.mote.chat.history' && 'target' in input && (!('conversationKind' in input) || input.conversationKind === undefined))
   expect(directHistories.map(([,input]) => 'target' in input ? input.target : undefined)).toEqual([target, target, target])

@@ -213,7 +213,7 @@ it('real Desktop App Threads searches the same original dispatch records and ret
   await app!.mount(); await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id })); await settleMoteApp()
   const body = app!.panel().querySelector('[data-activity-session="' + current.sessionId + '"]')
   await moteClick(button(app!.panel(), '委派工作'))
-  expect(app!.panel().querySelector('.mote-threads-panel:not([hidden])')).not.toBeNull()
+  expect(app!.panel().querySelector('.mote-threads-panel:not([hidden]) .mote-thread-intro h3')?.textContent).toBe('委派记录')
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
   await search(app!.panel(), '缓存'); expect(shown(app!.panel())).toEqual(['cache'])
   await moteClick(button(app!.panel(), '主对话')); await settleMoteApp()
@@ -225,13 +225,20 @@ it('opens each requested settings destination for the original Mote without ente
   prepareDesktop()
   await app!.mount()
   const recover = vi.mocked(api.moteDialogue.ensureRecovery)
-  for (const [threadDestination, label] of [['handson', 'Handson'], ['group', 'Club'], ['private', '外部交互'], ['main-settings', '空间成员']] as const) {
+  for (const [threadDestination, label, heading] of [
+    ['handson', 'Handson', '项目会话'], ['group', 'Club', 'Club 群聊'], ['private', '外部交互', '外部交互'], ['main-settings', '空间成员', '空间成员']
+  ] as const) {
     await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id, threadDestination }))
     await settleMoteApp()
     const tab = button(app!.panel(), label)
     expect(tab.getAttribute('aria-selected')).toBe('true')
+    expect(app!.panel().querySelector('.mote-threads-panel:not([hidden]) .mote-thread-intro h3')?.textContent).toBe(heading)
   }
   expect(recover).not.toHaveBeenCalled()
+  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id, threadDestination: 'private' }))
+  await settleMoteApp()
+  await moteClick(button(app!.panel(), '返回主对话'))
+  expect(button(app!.panel(), '主对话').getAttribute('aria-selected')).toBe('true')
   expect(app!.send).not.toHaveBeenCalled()
   expect(app!.launch).not.toHaveBeenCalled()
 })
