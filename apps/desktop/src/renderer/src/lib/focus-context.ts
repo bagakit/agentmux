@@ -49,6 +49,7 @@ export type FocusContext = {
   recap: LauncherRecap | null | undefined
   detailIsRecap: boolean
   detailKind?: 'activity' | 'message' | 'service' | 'observation'
+  interruptionOnly?: true
   activitySemantic?: AgentObservation['semantic']
 }
 /** A retained descriptor supplies reading metadata, never a synthetic Session or current Run. */
@@ -265,13 +266,14 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   // the helper's chosen kind and it is nonempty. A newer prompt is a different fact.
   const detailIsRecap = Boolean(detailIsMessage && latest?.matchesRecap)
   const displayState = presentation.state
+  const interruptionOnly = bucket === 'idle' && !session.runUnobserved && session.processState === 'interrupted'
   const retainedRunIds = [...new Set(items.flatMap(item => item.activityState ? [item.activityState.run.runId] : []))]
   return { ...(retainedRunIds.length ? { retainedRunIds } : {}), id: session.id, ...(session.kind === 'agent' && (session.nativeHandle?.sessionId ?? session.nativeSessionId) ? { nativeSessionId: session.nativeHandle?.sessionId ?? session.nativeSessionId } : {}), name, detail, state: displayState, stateLabel, processState: session.processState, runUnobserved: session.runUnobserved === true, bucket, kind: session.kind, providerId: session.providerId,
     ...(session.kind === 'agent' ? { executorId: session.executorId, control: session.control, ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}), ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}) } : {}),
     hostId: session.hostId, topicId, workspace, workspaceId: workspace?.id ?? `${session.hostId}:${session.workspacePath}`, workspaceName: workspace?.name ?? session.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unassigned', workspacePath: session.workspacePath,
     liveAgent: session.kind === 'agent' && session.processState === 'running', actionable: pending || isNeedsYouState(state) || session.kind === 'agent' && state === 'error', lastActivityAt,
     ...(lastHumanInputAt === undefined ? {} : { lastHumanInputAt }),
-    runId: session.control.run.runId, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }), workingEnteredAt: activitySemantic === 'active' && !(session.kind === 'agent' && session.currentActivity) ? workingEntryTime(session) : null, recap, detailIsRecap, ...(detailKind ? { detailKind } : {}),
+    runId: session.control.run.runId, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }), workingEnteredAt: activitySemantic === 'active' && !(session.kind === 'agent' && session.currentActivity) ? workingEntryTime(session) : null, recap, detailIsRecap, ...(detailKind ? { detailKind } : {}), ...(interruptionOnly ? { interruptionOnly: true } : {}),
     ...(activitySemantic === undefined ? {} : { activitySemantic }), ...(nativeSubagents ? { nativeSubagents } : {}) }
 }
 function sameSessionPresentation(a: SessionSnapshot, b: SessionSnapshot, now: number): boolean {
@@ -423,6 +425,7 @@ function createFocusProjectionCache() {
           next.detail = 'Mote identity is not confirmed · ' + next.detail
           next.detailIsRecap = false
           next.detailKind = 'service'
+          delete next.interruptionOnly
         }
         if (next.retainedRunIds && old?.model?.retainedRunIds && sameItems(next.retainedRunIds, old.model.retainedRunIds)) next.retainedRunIds = old.model.retainedRunIds
         const groupKey = JSON.stringify([next.runId, next.hostId, next.workspaceId, next.workspacePath, next.topicId, next.bucket])

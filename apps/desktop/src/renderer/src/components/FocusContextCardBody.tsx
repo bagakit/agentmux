@@ -34,5 +34,5 @@ export const FocusContextCardBody = memo(function FocusContextCardBody({ summary
     const held = agentContextForSession(session, state.timelines[context.id], state.agentNames[context.id], context.workspace, context.topicId)
     return { ...context, recap: held.recap }
   }
-  return <FocusContextRow {...props} context={complete} resolvePreview={props.list ? resolveListPreview : undefined} />
+  return <FocusContextRow {...props} visible={summaryActive} context={complete} resolvePreview={props.list ? resolveListPreview : undefined} />
 })

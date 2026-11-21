@@ -1,6 +1,7 @@
-import { semanticIconComponent, type SemanticIconComponent } from '@agentmux/client-ui/icons'
+import { SemanticIcon, semanticIconComponent, type SemanticIconComponent } from '@agentmux/client-ui/icons'
 import { FocusStateMark } from '@agentmux/client-ui/components/FocusStateMark'
 import { focusStateMarkKind } from '@agentmux/client-ui/focus-state-mark'
+import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
 import type { FocusBucket, FocusContext } from '../lib/focus-context'
 
 const ThemeStatusWorkingIcon = semanticIconComponent('status.working')
@@ -16,6 +17,15 @@ export const FOCUS_BUCKET_PRESENTATION: Record<FocusBucket, { label: string; ico
 }
 
 /** Shapes express the original Focus owner facts; both clients share the rendering. */
-export function FocusContextStateMark({ context }: { context: FocusContext }) {
-  return <FocusStateMark kind={focusStateMarkKind(context)} presenceUnknown={context.runUnobserved} />
+export function FocusContextStateMark({ context, animate = false }: { context: FocusContext; animate?: boolean }) {
+  const kind = focusStateMarkKind(context)
+  return animate && kind === 'working' && context.activitySemantic === 'active'
+    ? <FocusWorkingMark /> : <FocusStateMark kind={kind} presenceUnknown={context.runUnobserved} />
+}
+
+function FocusWorkingMark() {
+  const { ref, visible } = useVisibleWork<HTMLSpanElement>()
+  return <span ref={ref} className="focus-state-mark" data-focus-state-icon="working" aria-hidden="true">
+    <SemanticIcon name="status.working" size={12} strokeWidth={1.8} animation={visible ? 'work' : 'none'} />
+  </span>
 }

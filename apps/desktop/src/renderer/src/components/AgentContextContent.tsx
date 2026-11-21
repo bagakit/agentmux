@@ -12,6 +12,7 @@ import { FocusTopicLabel } from './FocusTopicLabel'
 
 const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 const ThemeObjectConversationIcon = semanticIconComponent('object.conversation')
+const OpenWorkfaceIcon = semanticIconComponent('action.open-external')
 
 function showsActivity(context: FocusContext, presentation: 'row' | 'card'): boolean {
   return context.detailKind === 'service' && !context.detailIsRecap || presentation === 'card' && context.detailKind === 'observation'
@@ -34,28 +35,44 @@ export function AgentContextAvatar({ context, placeholder = false }: { context: 
 }
 
 /** Pure held-fact content. Each surface keeps its own button, navigation and disclosures. */
-export function AgentContextContent({ context, metadata, identity, headingAccessory, device, presentation = 'row', disclosure, topic }: {
+export function AgentContextContent({ context, metadata, identity, headingAccessory, device, presentation = 'row', disclosure, topic, scanCard = false, animate = false }: {
   context: FocusContext; metadata?: ReactNode; identity?: ReactNode; headingAccessory?: ReactNode; device?: ReactNode; presentation?: 'row' | 'card'
   disclosure?: { status: number; summary: number } | undefined
   topic?: FocusTopicHeading | undefined
+  scanCard?: boolean; animate?: boolean
 }) {
   // A retained excerpt describes its original record, even after its known Run
   // was interrupted. The adjacent state and service reason keep that distinct
   // from a current reply or a working Agent.
   const recap = context.bucket !== 'attention' ? context.recap : null
-  const showActivity = showsActivity(context, presentation)
+  const interrupted = scanCard && context.interruptionOnly && !context.access
+  const quietObservation = scanCard && context.detailKind === 'observation' && !context.runUnobserved && !context.access?.issue
+    && context.processState === 'running'
+  const showActivity = !interrupted && !quietObservation && showsActivity(context, presentation)
   const mandatory = mandatoryAgentContextDetails(context, presentation)
   const status = mandatory ? 1 : disclosure?.status ?? 1, summary = mandatory ? 1 : disclosure?.summary ?? 1
   const avatar = identity ?? <AgentContextAvatar context={context} />
+  const mode = context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null
+  const shortStatus = interrupted || !recap && quietObservation
+  const stateHint = interrupted ? `Open session to view recovery options. ${context.detail}` :
+    context.detailKind === 'observation' ? context.detail : context.stateLabel
+  const state = <span className="focus-context__state" style={disclosure ? { opacity: status } : undefined} title={stateHint} aria-hidden={context.detailKind === 'observation' ? undefined : true}>
+    <FocusContextStateMark context={context} animate={scanCard && animate} />
+    <small className={shortStatus ? 'focus-context__state-short' : undefined}>{presentation !== 'card' && context.detailKind === 'observation' ? context.detail : context.stateLabel}</small>
+    {interrupted ? <span className="focus-context__recovery-route"><span>Open session</span><OpenWorkfaceIcon size={11} /></span> : null}
+  </span>
+  const detail = interrupted || quietObservation ? null :
+    presentation !== 'card' && context.detailKind === 'observation' ? context.stateLabel : context.detail
   return <>
     {presentation === 'row' ? avatar : null}
     <span className="focus-context__copy">
       {topic ? <FocusTopicLabel topic={topic} /> : null}
-      <span className="focus-context__identity">{presentation === 'card' ? avatar : null}<strong>{context.name}</strong>{context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}{metadata}{headingAccessory}<span className="focus-context__state" style={disclosure ? { opacity: status } : undefined} title={context.detailKind === 'observation' ? context.detail : context.stateLabel} aria-hidden={context.detailKind === 'observation' ? undefined : true}><FocusContextStateMark context={context} /><small>{presentation !== 'card' && context.detailKind === 'observation' ? context.detail : context.stateLabel}</small></span></span>
+      <span className="focus-context__identity">{presentation === 'card' ? avatar : null}<strong title={scanCard ? context.name : undefined}>{context.name}</strong>{!scanCard ? <>{mode}{metadata}</> : null}{headingAccessory}{!scanCard ? state : null}</span>
       {device}
-      <span className={`focus-context__detail${recap ? ' focus-context__detail--recap' : ''}${showActivity ? ' focus-context__detail--service' : ''}`} style={disclosure ? { opacity: summary } : undefined} aria-hidden={summary === 0 || undefined}>
-        {recap ? <><span className="focus-context__recap" title={`${recap.source} (${recap.origin})`}>{presentation === 'row' ? <ThemeObjectConversationIcon size={10} aria-hidden="true" /> : null}<MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span>{showActivity ? <span className="focus-context__activity">{context.detail}</span> : null}</> : presentation !== 'card' && context.detailKind === 'observation' ? context.stateLabel : context.detail}
-      </span>
+      {recap || detail ? <span className={`focus-context__detail${recap ? ' focus-context__detail--recap' : ''}${showActivity ? ' focus-context__detail--service' : ''}`} style={disclosure ? { opacity: summary } : undefined} aria-hidden={summary === 0 || undefined}>
+        {recap ? <><span className="focus-context__recap" title={`${recap.source} (${recap.origin})`}>{presentation === 'row' ? <ThemeObjectConversationIcon size={10} aria-hidden="true" /> : null}<MarkdownExcerpt content={launcherRecapExcerpt(recap)} /></span>{showActivity ? <span className="focus-context__activity">{context.detail}</span> : null}</> : detail}
+      </span> : null}
+      {scanCard ? <span className="focus-context__scan-meta">{state}{mode}{metadata}</span> : null}
     </span>
   </>
 }

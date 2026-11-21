@@ -11,7 +11,7 @@ export type FocusLaneLayout = {
 type PreviousLayout = Pick<FocusLaneLayout, 'columns' | 'rowByBucket'>
 
 /** Shared comparison/placeholder budget. Real service cards may be taller. */
-export function focusCardTrackHeight(lines: FocusReplyLines = 2): number { return 24 + lines * 14 }
+export function focusCardTrackHeight(lines: FocusReplyLines = 2): number { return 42 + lines * 14 }
 const GROUP_HEADING = 24
 const MIN_CARD_WIDTH = 180
 const MAX_CARD_WIDTH = 320

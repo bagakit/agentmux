@@ -7,6 +7,7 @@ import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control
 import { homeZoneId, type SpaceZoneBindings } from '../../../../shared/space-addresses'
 import type { FocusSettingsValues } from './FocusSettingsPane'
 import { AgentContextContent } from '../AgentContextContent'
+import { FocusCardAge } from '../FocusInteractionAge'
 import { ResolvedAgentAvatar } from '../AgentAvatar'
 import { AgentInputEntry, type InputPresentation } from '../AgentInputEntry'
 import { AgentInformationSummary } from '../AgentInformationDetails'
@@ -130,10 +131,10 @@ export function FocusSettingsPreview({ values, active, scene, onScene, previewRe
   useEffect(() => { if (!enabled) { intent.cancel(); setPeek(false) } }, [enabled, intent.cancel])
   const style = { ...focusSelectionStyle(values), '--focus-reply-lines': values.replyLines, '--focus-card-track-height': `${focusCardTrackHeight(values.replyLines)}px` } as CSSProperties
   const card = (context: FocusContext, interactive = false) => {
-    const content = <AgentContextContent context={context} presentation="card" identity={<ResolvedAgentAvatar label="Example Executor" providerId="codex" size={18} />} />
+    const content = <AgentContextContent context={context} presentation="card" scanCard animate={enabled} metadata={<FocusCardAge activityAt={context.lastActivityAt} />} identity={<ResolvedAgentAvatar label="Example Executor" providerId="codex" size={18} />} />
     if (!interactive) return <button type="button" className={`focus-context focus-context--card${selectedExampleId === context.id ? ' is-selected' : ''}`} data-example-agent={context.id} data-bucket={context.bucket}
-      aria-pressed={selectedExampleId === context.id} onClick={() => setSelectedExampleId(context.id)}>{content}</button>
-    return <button type="button" className="focus-context focus-context--card" tabIndex={interactive ? 0 : -1} data-example-agent={context.id} data-bucket={context.bucket} aria-label={`Example Agent: ${context.name}`} ref={interactive ? cardRef : undefined}
+      data-focus-scan-card aria-pressed={selectedExampleId === context.id} onClick={() => setSelectedExampleId(context.id)}>{content}</button>
+    return <button type="button" className="focus-context focus-context--card" data-focus-scan-card tabIndex={interactive ? 0 : -1} data-example-agent={context.id} data-bucket={context.bucket} aria-label={`Example Agent: ${context.name}`} ref={interactive ? cardRef : undefined}
     onPointerEnter={interactive ? intent.schedule : undefined} onPointerLeave={interactive ? intent.cancel : undefined}
     onFocus={() => { if (interactive && enabled && !returningFocus.current && values.previewTrigger !== 'keyboard') setPeek(true) }} onClick={() => { if (interactive) { intent.cancel(); setPeek(false); setAgentOpen(true) } }} onKeyDown={event => { if (interactive && event.key === 'ArrowDown') { event.preventDefault(); intent.cancel(); openPeek(true) } }}>
     {content}
