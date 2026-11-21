@@ -20,6 +20,19 @@ export const CONVERSATION_DEFAULT_READ_BYTES = 64 * 1024
 export const CONVERSATION_MAX_READ_BYTES = 4 * 1024 * 1024
 export const CONVERSATION_MAX_UNIT_BYTES = 32 * 1024 * 1024
 export const CONVERSATION_MAX_WINDOW_RECORDS = 1200
+export const CONVERSATION_VIEW_UPDATE_PREFIX = 'conversation-view-updates-v1:'
+const RELATIVE_VIEW_PREFIX = 'relative:'
+/** The selected read route advertises relative updates on its accepted view token. */
+export function conversationViewSupportsUpdates(view: string | null | undefined): boolean {
+  return view?.startsWith(CONVERSATION_VIEW_UPDATE_PREFIX) === true
+}
+/** Request a relative representation on this read only. Keep the accepted token for watch and release. */
+export function requestRelativeConversationView(view: string): string {
+  return conversationViewSupportsUpdates(view) ? RELATIVE_VIEW_PREFIX + view : view
+}
+export function originalRelativeConversationView(view: string | undefined): string | undefined {
+  return view?.startsWith(RELATIVE_VIEW_PREFIX) ? view.slice(RELATIVE_VIEW_PREFIX.length) : undefined
+}
 export type ConversationScope = { sources: readonly ConversationSourceRef[] }
 export type ConversationFrontier = ConversationRef & { scope: ConversationScope; cuts: readonly (
   | { kind: 'native'; checkpoint: NativeConversationCheckpoint }
@@ -44,7 +57,7 @@ export type ConversationCheckpointPage = ConversationRef & { sourceHostId: strin
 /** Native position only; captured sources retain their current independent cut. Reading grants no sharing authority. */
 export type ConversationCheckpointInput = ConversationRef & { nativePosition?: 'beginning'; nativeSnapshot?: 'scope' | 'range'; nativeSource?: { providerId: string; nativeSessionId: string } }
 export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' }
-export type ConversationChangesPage = AgentConversationReadPage & { checkpoint: ConversationCheckpoint; more: boolean; nativeRecoveryRange?: { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint } }
+export type ConversationChangesPage = AgentConversationReadPage & { update?: 'unchanged'; checkpoint: ConversationCheckpoint; more: boolean; nativeRecoveryRange?: { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint } }
 export type ConversationWatchInput = ConversationRef & { view?: string }
 export type ConversationViewReleaseInput = ConversationRef & { view: string }
 export type ConversationViewReleaseResult = ConversationRef & { sourceHostId: string; viewId: string; released: boolean }
@@ -87,8 +100,18 @@ export function parseConversationUnitsForPage(values: readonly ConversationUnit[
 }
 
 /** Wire assembly only. Semantic accumulation and replacement belong to the backend Reader. */
-export function consumeConversationWindowPage(page: AgentConversationReadPage, pending?: ConversationWindowAssembly):
+export function consumeConversationWindowPage(page: AgentConversationReadPage, pending?: ConversationWindowAssembly, base?: ConversationWindowSnapshot):
   { kind: 'pending'; pending: ConversationWindowAssembly } | { kind: 'complete'; snapshot: ConversationWindowSnapshot } {
+  if ('update' in page && page.update === 'unchanged') {
+    if (!base || pending || page.items.length || !page.window.complete || !page.window.view || page.nextCursor !== null || page.window.anchor || base.window.anchor ||
+        page.hostId !== base.hostId || page.sourceHostId !== base.sourceHostId || page.agentSessionId !== base.agentSessionId ||
+        page.processDetails !== base.processDetails || page.window.view !== base.window.view || page.window.id !== base.window.id ||
+        page.window.revision !== base.window.revision || page.window.itemCount !== base.window.itemCount ||
+        !same(page.scope, base.scope) || !same(page.window.checkpoint, base.window.checkpoint) || !same(page.order, base.order) ||
+        !same(page.window.navigation, base.window.navigation) || !same(page.window.outside, base.window.outside) || !same(page.coverage, base.coverage))
+      return bad('The unchanged conversation receipt does not match the accepted window.')
+    return { kind: 'complete', snapshot: base }
+  }
   const validated = ownsParsedPage(page)
   const scopeKey = JSON.stringify([page.hostId, page.sourceHostId, page.agentSessionId, page.scope, page.window.anchor, page.processDetails])
   if (pending && (pending.scopeKey !== scopeKey || pending.windowId !== page.window.id || pending.revision !== page.window.revision || pending.itemCount !== page.window.itemCount)) return bad('A window fragment belongs to another original scope or revision.')
@@ -242,6 +265,9 @@ export function parseConversationChangesInput(value: unknown): ConversationChang
   const p = rpcRecord(value, ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'limit', 'cursor', 'maxBytes', 'view', 'processDetails'])
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId })
   const checkpoint = parseConversationCheckpoint(p.checkpoint, ref)
+  const originalView = typeof p.view === 'string' ? originalRelativeConversationView(p.view) : undefined
+  if (originalView !== undefined && (!conversationViewSupportsUpdates(originalView) || p.through !== undefined || p.recover !== undefined))
+    return bad('Relative updates require the advertised accepted view and an ordinary changes read.', 'INVALID_CONTROL_REQUEST')
   return { ...ref, checkpoint, ...(p.recover === undefined ? {} : { recover: parseConversationCheckpoint(p.recover, ref) }), ...(p.through === undefined ? {} : { through: parseConversationCheckpoint(p.through, ref) }), ...options(p) }
 }
 export function parseConversationWatchInput(value: unknown): ConversationWatchInput {
@@ -443,7 +469,7 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
   return { event: { ...event, revision: version }, records }
 }
 function basePage(value: unknown, input: ConversationTimelineReadInput, changes = false, original?: AgentConversationReadPage): AgentConversationReadPage {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'scope', 'coverage', 'order', 'items', 'nextCursor', 'budgetBytes', 'window', 'processDetails', ...(changes ? ['checkpoint', 'more', 'nativeRecoveryRange'] : [])], 'CONTROL_PROTOCOL_ERROR')
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'scope', 'coverage', 'order', 'items', 'nextCursor', 'budgetBytes', 'window', 'processDetails', ...(changes ? ['checkpoint', 'more', 'nativeRecoveryRange', 'update'] : [])], 'CONTROL_PROTOCOL_ERROR')
   if (p.hostId !== input.hostId || p.agentSessionId !== input.agentSessionId || p.budgetBytes !== (input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES) || bytes(value) > Number(p.budgetBytes) || !Array.isArray(p.items) || p.items.length > (input.limit ?? 30)) return bad()
   if (p.processDetails !== input.processDetails) return bad('The process detail representation changed during reading.')
   const accepted = scope(p.scope), source = { hostId: text(p.sourceHostId), agentSessionId: input.agentSessionId }, order = rpcRecord(p.order, ['basis', 'crossSource', 'direction'], 'CONTROL_PROTOCOL_ERROR')
@@ -491,10 +517,13 @@ export function parseConversationReadPage(value: unknown, input: ConversationTim
 function changesPage(value: unknown, input: ConversationChangesInput, original?: AgentConversationReadPage): ConversationChangesPage {
   const result = basePage(value, input, true, original), p = rpcRecord(value), checkpoint = parseConversationCheckpoint(p.checkpoint, input)
   if (input.checkpoint.sourceHostId !== result.sourceHostId || checkpoint.sourceHostId !== result.sourceHostId || !same(result.scope, input.checkpoint.frontier.scope) || !same(result.scope, checkpoint.frontier.scope) || !same(result.window.checkpoint, checkpoint) || typeof p.more !== 'boolean') return bad()
+  if (p.update !== undefined && (p.update !== 'unchanged' || !input.view || originalRelativeConversationView(input.view) !== result.window.view ||
+      !result.window.complete || result.items.length || result.nextCursor !== null || p.more || p.nativeRecoveryRange !== undefined ||
+      !same(checkpoint, input.checkpoint))) return bad('Invalid unchanged conversation receipt.')
   const range = p.nativeRecoveryRange === undefined ? undefined : rpcRecord(p.nativeRecoveryRange, ['from', 'through'], 'CONTROL_PROTOCOL_ERROR')
   const nativeRecoveryRange = range ? { from: parseNativeConversationCheckpoint(range.from), through: parseNativeConversationCheckpoint(range.through) } : undefined
   if (nativeRecoveryRange && [nativeRecoveryRange.from, nativeRecoveryRange.through].some(cut => cut.agentSessionId !== input.agentSessionId || !result.scope.sources.some(source => source.kind === 'native' && source.providerId === cut.source.providerId && source.nativeSessionId === cut.source.nativeSessionId))) return bad()
-  return { ...result, checkpoint, more: p.more, ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) }
+  return { ...result, checkpoint, more: p.more, ...(p.update === 'unchanged' ? { update: 'unchanged' } : {}), ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) }
 }
 export function parseConversationChangesPage(value: unknown, input: ConversationChangesInput): ConversationChangesPage {
   return changesPage(value, input)

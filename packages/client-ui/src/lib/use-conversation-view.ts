@@ -1,7 +1,7 @@
 import { readConversationProcessDetail } from './read-conversation-process-detail.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { consumeConversationWindowPage, projectConversationWindow, conversationSourceKey, conversationRecordId, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly,
+import { consumeConversationWindowPage, projectConversationWindow, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly,
   type ConversationVersionedAnchor, type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
   type ConversationObservationHandle, type ConversationReadOptions, type ConversationRef } from '@agentmux/core/conversation'
 import type { AgentMuxClient } from '@agentmux/core'
@@ -369,7 +369,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}), ...(kind === 'older' && prior?.window.navigation.older ? { cursor: prior.window.navigation.older } : {}),
         ...(kind === 'newer' && prior?.window.navigation.newer ? { cursor: prior.window.navigation.newer } : {}) }
       const change: ConversationChangesInput | null = kind === 'changes' && prior ? {
-        ...ref, ...(prior.processDetails ? { processDetails: prior.processDetails } : {}), checkpoint: prior.window.checkpoint, view: prior.window.view!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES
+        ...ref, ...(prior.processDetails ? { processDetails: prior.processDetails } : {}), checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
       } : null
       // Presentation follows this original request, never a retained frame's
       // source during an unqualified latest selection or a replay-only resume.
@@ -426,6 +426,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
           do {
             const page = change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } : {}) }, { signal: requestSignal })
               : await client.readAgentConversation({ ...request, ...(cursor ? { cursor, limit } : {}) }, { signal: requestSignal })
+            if ('update' in page && page.update === 'unchanged') {
+              if (!isCurrent()) return
+              consumeConversationWindowPage(page, assembly, prior ?? undefined)
+              note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: 0 })
+              setState(value => value.errorOperation === kind ? { ...value, error: null, errorOperation: null } : value)
+              return
+            }
             const nextLease = custody(client, ref, page.window)
             releaseResponse?.(); releaseResponse = nextLease
             if (!isCurrent()) { releaseComplete(); return }
