@@ -16,7 +16,14 @@ api.moteChat.call = async (method, input) => {
   calls.push({ method, input })
   if (method === 'space.mote.chat.inspect') return { configuration: null, operation: null } as never
   if (method === 'space.mote.chat.audience') return { people: [], next: null } as never
-  if (method === 'space.mote.chat.history') return { generations: [], next: null } as never
+  if (method === 'space.mote.chat.history') {
+    const history = input as import('@agentmux/core/mote-chat').MoteChatHistoryInput
+    const application = { domain: 'open.feishu.cn', appId: 'original-feishu-app' }
+    return { generations: history.conversationKind === 'group' ? [{ generationId: 'original-external-thread', target: history.target,
+      application, actor: { application, idType: 'open_id', userId: 'original-member' }, externalConversationId: 'original-platform-room',
+      conversationKind: 'group', conversationName: '产品支持 · 飞书群', phase: 'ready', executionHostId: 'local',
+      agentSessionId: 'mote-neighbor', createOperationId: 'original-external-create', createdAt: Date.now() - 60_000, lastActivityAt: Date.now() }] : [], next: null } as never
+  }
   throw Error('Read-only navigation fixture: ' + method)
 }
 function working() {
