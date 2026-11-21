@@ -5,6 +5,7 @@ import type { MoteGroupMember, MoteGroupSummary } from '@agentmux/core/mote/grou
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { Button } from './Button.js'
 import { Notice } from './Notice.js'
+import { Switch } from '../input/Switch.js'
 import { MoteGroupInvitePicker, type MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
 import type { MoteGroupCall, MoteGroupCandidate } from './MoteGroupConversation.js'
@@ -43,6 +44,7 @@ export type MoteGroupSettingsValue = {
   avatarMoteIds: string[]
   announcement: string
   topic: MotePreferencesTarget | null
+  considerOtherMentions?: boolean
 }
 
 export function MoteGroupSettingsFields({ value, members, topicCandidates, renderMoteAvatar, disabled, onChange }: {
@@ -55,6 +57,12 @@ export function MoteGroupSettingsFields({ value, members, topicCandidates, rende
 }) {
   const unavailableTopic = value.topic && !topicCandidates.some(candidate => candidate.target.spaceId === value.topic?.spaceId)
   return <div className="mote-group-settings__fields">
+    {value.considerOtherMentions !== undefined ? <label className="mote-group__field mote-group-settings__reply-option">
+      <span><span className="mote-group-settings__field-title">被点名的是别人时也按需回复</span>
+        <span className="mote-group-settings__field-hint">被 @ 的成员收到明确请求。其他成员有实质补充时再回复。</span></span>
+      <Switch aria-label="被点名的是别人时也按需回复" checked={value.considerOtherMentions} disabled={disabled}
+        onChange={event => onChange({ ...value, considerOtherMentions: event.target.checked })} />
+    </label> : null}
     {members.length > 0 ? <fieldset disabled={disabled}><legend>群头像</legend>
       <p className="mote-group-settings__field-hint">选择 1–4 位成员，或保留默认群标记。</p>
       <div className="mote-group-settings__faces">
@@ -101,6 +109,8 @@ function changedSettings({ baseline, value }: SettingsEdit): Partial<MoteGroupSe
     ...(JSON.stringify(value.avatarMoteIds) === JSON.stringify(baseline.avatarMoteIds) ? {} : { avatarMoteIds: value.avatarMoteIds }),
     ...(value.announcement.trim() === baseline.announcement ? {} : { announcement: value.announcement }),
     ...(sameTopic ? {} : { topic }),
+    ...(value.considerOtherMentions === undefined || value.considerOtherMentions === baseline.considerOtherMentions ? {} :
+      { considerOtherMentions: value.considerOtherMentions }),
   }
 }
 const activeMember = (member: MoteGroupMember) => member.state === 'active'
@@ -134,7 +144,8 @@ export function MoteGroupDetails({ group, candidates, linkedInvites, topicCandid
   const [busy, setBusy] = useState(false)
   const active = group.members.filter(activeMember)
   const ready = Boolean(group.revision)
-  const current = { avatarMoteIds: group.avatarMoteIds ?? [], announcement: group.announcement?.body ?? '', topic: group.topic ?? null }
+  const current = { avatarMoteIds: group.avatarMoteIds ?? [], announcement: group.announcement?.body ?? '', topic: group.topic ?? null,
+    considerOtherMentions: group.considerOtherMentions ?? false }
   const staleEdit = edit !== null && edit.revision !== group.revision
   const awaitingRevision = conflictRevision !== null && group.revision <= conflictRevision
   const changing = pending !== null || awaitingRevision

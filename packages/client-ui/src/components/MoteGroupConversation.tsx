@@ -15,10 +15,9 @@ import { MoteAssignmentButton } from './MoteAssignment.js'
 import { MoteChatAvatar, MoteGroupAvatar, MoteGroupDetails, MoteGroupMemberAvatar, MoteGroupSettingsFields, type MoteGroupSettingsValue, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import type { MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'
 export { MoteGroupAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
-import { groupDraftBody, groupDraftRecipients, MoteGroupMessageInput, MoteGroupMessageText } from './MoteGroupMessageInput.js'
+import { groupDraftBody, groupDraftMentions, MoteGroupMessageInput, MoteGroupMessageText } from './MoteGroupMessageInput.js'
 import { MoteGroupProgress } from './MoteGroupProgress.js'
 import { AgentMarkdown } from './AgentMarkdown.js'
-import { AnchoredChoice } from './AnchoredChoice.js'
 import { ComposerLayoutToggle, type ComposerToolPhase } from './ComposerLayoutToggle.js'
 import { ConversationLatestButton } from './ConversationLatestButton.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
@@ -301,7 +300,7 @@ function mergeDiscussions(previous: Map<string, MoteGroupDiscussion[]>, entries:
 const noMembers: readonly MoteGroupMember[] = []
 
 const GroupMessageBody = memo(function GroupMessageBody({ message, members }: { message: MoteGroupMessage; members: readonly MoteGroupMember[] }) {
-  const recipients = message.deliveries.map(delivery => delivery.moteId)
+  const recipients = message.participation ? [] : message.deliveries.filter(delivery => !delivery.participation).map(delivery => delivery.moteId)
   const decorate = (body: string) => <MoteGroupMessageText body={body} recipients={recipients} members={members} />
   return message.author.kind === 'mote'
     ? <AgentMarkdown content={message.body} className="mote-group__markdown" decorateText={decorate} />
@@ -319,7 +318,6 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const [moteId, setMoteId] = useState(initialMoteId)
   const [membersOpen, setMembersOpen] = useState(initialMembers ?? false)
   const [memberViewsOpen, setMemberViewsOpen] = useState(false)
-  const [audienceOpen, setAudienceOpen] = useState(false)
   const [toolPhase, setToolPhase] = useState<ComposerToolPhase>('collapsed')
   const memberViewsId = useId()
   const memberViewsButton = useRef<HTMLButtonElement>(null)
@@ -359,9 +357,11 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const member = group?.members.find(item => item.moteId === moteId)
   const activeMembers = useMemo(() => group?.members.filter(item => (item.state ?? 'active') === 'active') ?? noMembers, [group?.members])
   const locked = Boolean(value.operationId)
-  const requested = locked ? value.recipientIds : groupDraftRecipients(value)
+  const mentions = locked ? [] : groupDraftMentions(value)
+  const requested = locked ? value.recipientIds : [...new Set([...value.recipientIds, ...mentions])]
   const unavailableRecipients = locked ? [] : requested.filter(id => !activeMembers.some(member => member.moteId === id))
   const receiverIds = unavailableRecipients.length ? requested.filter(id => !unavailableRecipients.includes(id)) : requested
+  const draftRecipients = locked ? [] : value.recipientIds.filter(id => receiverIds.includes(id) && !mentions.includes(id))
   const publicView = !moteId && !membersOpen
   const readingActive = active && publicView
   const scroll = useConversationReadingPosition(groupId, readingActive, positions?.get(groupId), position => positions?.set(groupId, position))
@@ -568,11 +568,6 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   }
   const body = groupDraftBody(value.body)
   const overLimit = body.length > MOTE_GROUP_MAX_BODY_LENGTH
-  const audienceNames = receiverIds.map(id => roster.get(id)?.name ?? '成员').join('、')
-  const unavailableLabel = unavailableRecipients.length ? `${unavailableRecipients.length} 个点名已失效` : ''
-  const defaultAudience = unavailableLabel || (locked && !value.participation ? '仅发布' : '按需回应')
-  const audienceLabel = receiverIds.length ? [`已点名 ${audienceNames}`, unavailableLabel].filter(Boolean).join(' · ') : defaultAudience
-  const compactAudience = receiverIds.length ? [`已点名 ${receiverIds.length}`, unavailableLabel].filter(Boolean).join(' · ') : defaultAudience
   const boundTopic = group?.topic
   const topicName = boundTopic && topicCandidates.find(candidate => candidate.target.zoneId === boundTopic.zoneId)?.name
   const revealReply = (id: string) => {
@@ -684,32 +679,16 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       {sendIssue || (locked && !sending) ? <Notice tone="warning" density="compact" heading="原发送结果待确认" messageRole="status"
         actions={<Button type="submit" disabled={sending || !body.trim() || overLimit}>核对发送</Button>}>{sendIssue ?? '继续确认同一个发送请求。'}</Notice> : null}
       {draftIssue ? <Notice tone="warning" density="compact" heading="草稿保存待核对" messageRole="status">{draftIssue}</Notice> : null}
+      {unavailableRecipients.length ? <Notice tone="warning" density="compact" messageRole="status"
+        actions={<Button onClick={() => removeRecipients(unavailableRecipients)}>清除失效点名</Button>}>{unavailableRecipients.length} 个点名已失效</Notice> : null}
+      {draftRecipients.length ? <Notice density="compact" actions={<Button onClick={() => removeRecipients(draftRecipients)}>清除受众</Button>}>
+        已保存受众：{draftRecipients.map(id => roster.get(id)?.name).join('、')}</Notice> : null}
       {value.replyToMessageId ? <div className="mote-group__quote-preview"><span>{messages.find(message => message.id === value.replyToMessageId)?.body ?? '回复原消息'}</span>
         <Button type="button" aria-label="取消引用" disabled={locked} onClick={() => { const { replyToMessageId: _, ...rest } = value; edit(rest) }}>取消</Button></div> : null}
       <MoteGroupMessageInput value={value} members={activeMembers} locked={locked} active={active} onEdit={edit} renderAvatar={renderMoteAvatar}
         {...(!locked && !overLimit ? { onSend: () => composer.current?.requestSubmit() } : {})}
         feedback={overLimit ? <small className="composer-feedback" role="status">群消息最多 {MOTE_GROUP_MAX_BODY_LENGTH} 个字符。</small> : null}
-        tools={<div className="composer-tools" data-mode={toolPhase}>
-          <AnchoredChoice open={active && !locked && audienceOpen} onOpenChange={setAudienceOpen} label="本次受众" dismissWhenAnchorHidden
-            surface={{ className: 'mote-group__audience-picker', onKeyDown: event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) event.stopPropagation() } }}
-            trigger={<button type="button" className="composer-tool mote-group__audience" disabled={locked} aria-label="选择参与成员" aria-description={audienceLabel} title={audienceLabel}>
-              <SemanticIcon name="object.team" size={14} />
-              <span className="mote-group__audience-label">{audienceLabel}</span>
-              <span className="mote-group__audience-compact" aria-hidden="true">{compactAudience}</span>
-            </button>}>
-            <div className="mote-group__recipients" role="group" aria-label="本次受众">
-              {activeMembers.map(item => {
-                const selected = receiverIds.includes(item.moteId)
-                return <button type="button" key={item.moteId} aria-pressed={selected} onClick={() => {
-                  if (selected) removeRecipients([item.moteId])
-                  else edit({ ...value, recipientIds: [...value.recipientIds, item.moteId] })
-                }}><MoteGroupMemberAvatar member={item} render={renderMoteAvatar} size="small" /><span>{item.name}</span></button>
-              })}
-            </div>
-            {unavailableRecipients.length ? <Button type="button" onClick={() => { removeRecipients(unavailableRecipients); setAudienceOpen(false) }}>清除失效点名</Button> : null}
-          </AnchoredChoice>
-          <ComposerLayoutToggle phase={toolPhase} onChange={setToolPhase} />
-        </div>} />
+        tools={<div className="composer-tools" data-mode={toolPhase}><ComposerLayoutToggle phase={toolPhase} onChange={setToolPhase} /></div>} />
     </form> : null}
   </section>
 }

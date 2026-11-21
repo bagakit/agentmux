@@ -11,11 +11,10 @@ const completionConfig = { command: null, skill: null, reference: '@', keywords:
 const groupMention = (member: MoteGroupMember) =>
   encodeSemanticReference({ kind: 'mote', token: '', label: '@' + member.name, reference: member.moteId })
 
-export function groupDraftRecipients(value: MoteGroupDraft): string[] {
+export function groupDraftMentions(value: MoteGroupDraft): string[] {
   const confirmed = new Set(Array.isArray(value.selectedMentions) ? value.selectedMentions : [])
-  const addressed = parseComposerDraft(value.body).flatMap(part =>
+  return parseComposerDraft(value.body).flatMap(part =>
     'reference' in part && part.reference.kind === 'mote' && confirmed.has(part.reference.reference) ? [part.reference.reference] : [])
-  return [...new Set([...value.recipientIds, ...addressed])]
 }
 
 export function groupDraftBody(body: string, clearMoteId?: string): string {

@@ -43,7 +43,7 @@ Read the Group section of amux mote --skill. When asked to discuss or compare to
 <amux:mote-group>
 {{original}}
 </amux:mote-group>
-Read the Group section of amux mote --skill. This request went to the Group without individual mentions. If the person asks you to discuss or compare together, actively consult a relevant Group Thread with amux space mote group discuss. Read relevant prior messages, ask a specific question or offer a point worth testing, and use the same Group and message for later exchanges. If you have no useful contribution to an ordinary message, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.
+Read the Group section of amux mote --skill. You were invited to contribute when relevant. If the person addressed someone else, let them lead and add only useful evidence or context. If the person asks you to discuss or compare together, consult a relevant Group Thread with amux space mote group discuss when you can contribute. Read relevant prior messages and use the same Group and message for later exchanges. If you have no useful contribution, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.
 {{quote}}
 ~~~
 

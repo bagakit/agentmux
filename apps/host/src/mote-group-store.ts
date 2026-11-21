@@ -33,7 +33,7 @@ type GroupInvitation = {
 export type GroupMemberRecord = { member: MoteGroupMember; remoteAuthority?: HostRouteExecutionAuthorization; prepared?: MoteChatPreparedLaunch; invitation?: GroupInvitation }
 export type RoutedGroupInputClaim = { proof: MoteGroupInputClaim; authorization: HostRouteExecutionAuthorization }
 type GroupSettingsChange = { avatarMoteIds?: string[]; announcement?: string | null;
-  topic?: MotePreferencesTarget | null; adminMoteIds?: string[] }
+  topic?: MotePreferencesTarget | null; adminMoteIds?: string[]; considerOtherMentions?: boolean }
 type GroupChange = { kind: 'settings'; settings: GroupSettingsChange } | { kind: 'invite'; members: Pick<GroupMemberRecord, 'member' | 'remoteAuthority'>[] }
   | { kind: 'remove'; moteIds: string[] } | { kind: 'leave' }
 type GroupMemberAuthority = { moteId: string; generation: string }
@@ -428,6 +428,7 @@ export class MoteGroupStore {
     const avatarMoteIds = desired.avatarMoteIds ?? settings.avatarMoteIds
     requireActive(avatarMoteIds)
     return { ...settings, avatarMoteIds, topic: desired.topic === undefined ? settings.topic : desired.topic,
+      ...(desired.considerOtherMentions === undefined ? {} : { considerOtherMentions: desired.considerOtherMentions }),
       announcement: desired.announcement === undefined ? settings.announcement : desired.announcement === null ? null
         : { body: desired.announcement, operationId, updatedAt: now } }
   }
@@ -620,16 +621,25 @@ export class MoteGroupStore {
       if (actor) this.assertActive(this.originalMember(db, body.groupId, actor.moteId), actor.generation)
       if (body.replyToMessageId && !db.prepare('SELECT id FROM messages WHERE group_id=? AND id=?').get(body.groupId, body.replyToMessageId))
         return groupFailure('The original reply message belongs to another Group or is unavailable.', 'UNKNOWN_MOTE_GROUP_MESSAGE')
-      const audience = body.participation === 'contextual' ? this.members(db, body.groupId).flatMap(({ member }) =>
-        member.state === 'active' ? [{ moteId: member.moteId, operationId: groupStableId('input', body.groupId, body.id, member.moteId),
-          status: 'pending' as const }] : []) : recipients
-      const selected = audience.flatMap(delivery => {
+      const selected = recipients.flatMap(delivery => {
         const record = this.originalMember(db, body.groupId, delivery.moteId)
         const memberGeneration = groupMemberGeneration(record)
         if (scheduledGenerations && (record.member.state !== 'active' || scheduledGenerations.get(delivery.moteId) !== memberGeneration)) return []
         this.assertActive(record, memberGeneration)
         return [{ delivery, memberGeneration, recoverAt: 0 } satisfies GroupDeliveryRecord]
       })
+      const inviteUnmentioned = this.kind === 'group' && body.author.kind === 'human' && recipients.length > 0 &&
+        this.settings(db, body.groupId).considerOtherMentions === true
+      if (body.participation === 'contextual' || inviteUnmentioned) {
+        const addressed = new Set(recipients.map(delivery => delivery.moteId))
+        for (const record of this.members(db, body.groupId)) {
+          const { moteId, state } = record.member
+          if (state !== 'active' || addressed.has(moteId)) continue
+          selected.push({ memberGeneration: groupMemberGeneration(record), recoverAt: 0,
+            delivery: { moteId, operationId: groupStableId('input', body.groupId, body.id, moteId), status: 'pending',
+              ...(inviteUnmentioned ? { participation: 'contextual' as const } : {}) } })
+        }
+      }
       db.prepare('INSERT INTO messages(id,group_id,operation_id,digest,data) VALUES (?,?,?,?,?)')
         .run(body.id, body.groupId, operationId, digest, JSON.stringify(body))
       if (occurrence) remember(occurrence.scheduleId, occurrence.occurrenceAt, body.id)

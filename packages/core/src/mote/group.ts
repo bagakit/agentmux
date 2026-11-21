@@ -24,6 +24,8 @@ export type MoteGroupDelivery = {
   moteId: string
   operationId: string
   status: 'pending' | 'accepted' | 'failed' | 'unknown'
+  /** An unmentioned member was invited to contribute under the Club's saved policy. */
+  participation?: 'contextual'
   issue?: string
   /** The original Core offered to rejoin a wait or continue its retained handoff. */
   continuation?: 'rejoin-wait' | 'continue-handoff'
@@ -81,6 +83,7 @@ export type MoteGroupSettings = {
   avatarMoteIds: string[]
   announcement: { body: string; updatedAt: number; operationId: string } | null
   topic: MotePreferencesTarget | null
+  considerOtherMentions?: boolean
 }
 export type MoteGroupSummary = MoteGroupSettings & {
   id: string
@@ -102,7 +105,7 @@ export type MoteGroupParamsMap = {
   'space.mote.group.create': { operationId: string; name: string; members: MotePreferencesTarget[];
     avatarMoteIds?: string[]; announcement?: string; topic?: MotePreferencesTarget; adminMoteIds?: string[] } & GroupMainSource
   'space.mote.group.update': GroupEdit & { avatarMoteIds?: string[]; announcement?: string | null;
-    topic?: MotePreferencesTarget | null; adminMoteIds?: string[] }
+    topic?: MotePreferencesTarget | null; adminMoteIds?: string[]; considerOtherMentions?: boolean }
   'space.mote.group.members.add': GroupEdit & { members: (MotePreferencesTarget | LinkedMoteGroupMember)[] }
   'space.mote.group.members.remove': GroupEdit & { memberIds: string[] }
   'space.mote.group.members.leave': GroupEdit
@@ -205,7 +208,7 @@ const requestFields = {
   'space.mote.group.directory': ['beforeSequence', 'limit'],
   'space.mote.group.list': ['moteId', 'beforeSequence', 'limit', 'sourceMote', 'includeLastAssignment', 'receiptProjection'],
   'space.mote.group.create': ['operationId', 'name', 'members', 'avatarMoteIds', 'announcement', 'topic', 'adminMoteIds', 'sourceMote'],
-  'space.mote.group.update': [...groupEdits, 'avatarMoteIds', 'announcement', 'topic', 'adminMoteIds'],
+  'space.mote.group.update': [...groupEdits, 'avatarMoteIds', 'announcement', 'topic', 'adminMoteIds', 'considerOtherMentions'],
   'space.mote.group.members.add': [...groupEdits, 'members'],
   'space.mote.group.members.remove': [...groupEdits, 'memberIds'],
   'space.mote.group.members.leave': groupEdits,
@@ -306,8 +309,10 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
       field('expectedRevision', 'Use group.revision from Group inspect.', () => number(p.expectedRevision, code, 1))
       if (method === 'space.mote.group.update') {
         if (Object.keys(p).every(name => (groupEdits as readonly string[]).includes(name)))
-          throw new AgentMuxError('Group update requires avatarMoteIds, announcement, topic or adminMoteIds.', code)
+          throw new AgentMuxError('Group update requires avatarMoteIds, announcement, topic, adminMoteIds or considerOtherMentions.', code)
         editableSettings(p, true)
+        if (p.considerOtherMentions !== undefined) field('considerOtherMentions', 'Use true or false.',
+          () => { if (typeof p.considerOtherMentions !== 'boolean') invalid(code) })
       }
       if (method === 'space.mote.group.members.add') invitees()
       if (method === 'space.mote.group.members.remove') ids('memberIds', true)
@@ -340,9 +345,10 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
 }
 
 export function parseMoteGroupDelivery(value: unknown): MoteGroupDelivery {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'operationId', 'status', 'issue', 'continuation', 'turn', 'read'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'operationId', 'status', 'issue', 'continuation', 'turn', 'read', 'participation'], code)
   string(p.moteId, code); string(p.operationId, code)
   if (!['pending', 'accepted', 'failed', 'unknown'].includes(String(p.status))) return invalid(code)
+  if (p.participation !== undefined && p.participation !== 'contextual') return invalid(code)
   if (p.issue !== undefined) string(p.issue, code, 4096, true)
   if (p.continuation !== undefined && !(p.status === 'pending' && p.continuation === 'rejoin-wait' ||
       p.status === 'unknown' && p.continuation === 'continue-handoff')) return invalid(code)
@@ -370,6 +376,8 @@ export function parseMoteGroupMessage(value: unknown, scope?: 'group' | 'direct'
     const event = rpcRecord(p.event, ['kind'], code)
     if (event.kind !== 'announcement-updated' || p.replyToMessageId !== undefined || deliveries.length) return invalid(code)
   } else return invalid(code)
+  if ((scope === 'direct' || author.kind !== 'human' || p.participation !== undefined || !deliveries.some(delivery => !delivery.participation)) &&
+      deliveries.some(delivery => delivery.participation)) return invalid(code)
   if (author.kind !== 'system' && p.event !== undefined) return invalid(code)
   unique(deliveries.map(delivery => delivery.moteId), code)
   unique(deliveries.map(delivery => delivery.operationId), code)
@@ -392,7 +400,7 @@ function member(value: unknown): MoteGroupMember {
   return p as MoteGroupMember
 }
 export function parseMoteGroupSummary(value: unknown, scope?: 'group' | 'direct'): MoteGroupSummary {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['id', 'name', 'members', 'lastMessage', 'revision', 'avatarMoteIds', 'announcement', 'topic', 'lastAssignment'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['id', 'name', 'members', 'lastMessage', 'revision', 'avatarMoteIds', 'announcement', 'topic', 'lastAssignment', 'considerOtherMentions'], code)
   string(p.id, code); string(p.name, code, 120)
   number(p.revision, code, 1)
   const members = list(p.members, code, Number.MAX_SAFE_INTEGER, member)
@@ -404,6 +412,7 @@ export function parseMoteGroupSummary(value: unknown, scope?: 'group' | 'direct'
     string(announcement.body, code, MOTE_GROUP_MAX_BODY_LENGTH, true); number(announcement.updatedAt, code, 0); string(announcement.operationId, code)
   }
   if (p.topic !== null) target(p.topic, code)
+  if (p.considerOtherMentions !== undefined && (scope === 'direct' || typeof p.considerOtherMentions !== 'boolean')) return invalid(code)
   if (p.lastAssignment !== undefined && p.lastAssignment !== null) {
     const assignment = rpcRecord(p.lastAssignment, ['messageId', 'createdAt'], code)
     string(assignment.messageId, code); number(assignment.createdAt, code, 0)
@@ -457,6 +466,10 @@ export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value
       method === 'space.mote.group.members.remove' || method === 'space.mote.group.members.leave') {
     const p = rpcRecord(value, ['group'], code), request = input as GroupEdit, group = parseMoteGroupSummary(p.group)
     if (group.id !== request.groupId || group.revision <= request.expectedRevision) return invalid(code)
+    if (method === 'space.mote.group.update') {
+      const requested = (input as MoteGroupParamsMap['space.mote.group.update']).considerOtherMentions
+      if (requested !== undefined && group.considerOtherMentions !== requested) return invalid(code)
+    }
     if (method === 'space.mote.group.members.add') {
       const requested = (input as MoteGroupParamsMap['space.mote.group.members.add']).members
       if (requested.some(item => !group.members.some(original => original.state === 'active' &&
@@ -505,9 +518,10 @@ export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value
     if ('recipientIds' in request) {
       const moteId = request.sourceMote?.spaceId ?? request.memberMoteId
       const authored = moteId ? message.author.kind === 'mote' && message.author.moteId === moteId : message.author.kind === 'human'
+      const addressed = message.deliveries.filter(delivery => !delivery.participation)
       if (!authored || message.replyToMessageId !== request.replyToMessageId || message.participation !== request.participation ||
-          (!request.participation && (message.deliveries.length !== request.recipientIds.length ||
-          message.deliveries.some((entry, index) => entry.moteId !== request.recipientIds[index])))) return invalid(code)
+          (!request.participation && (addressed.length !== request.recipientIds.length ||
+          addressed.some((entry, index) => entry.moteId !== request.recipientIds[index])))) return invalid(code)
     } else if (message.author.kind !== 'mote' || !message.replyToMessageId || message.deliveries.length) return invalid(code)
   }
   return structuredClone(value) as MoteGroupResultMap[M]

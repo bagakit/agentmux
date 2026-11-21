@@ -135,6 +135,7 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
             <div className="mote-group__progress-copy">
               <div className="mote-group__progress-line">
                 <strong>{member.name}</strong>
+                {delivery.participation === 'contextual' ? <small>按需参与</small> : null}
                 {status ? <small>{status}</small> : null}
                 {action ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={phase === 'pending' || phase === 'unknown' ? onObserve : () => onRetry(delivery.moteId)}>{action}</Button> : null}
               </div>

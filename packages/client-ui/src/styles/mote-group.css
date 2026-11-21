@@ -53,17 +53,17 @@
 .mote-group__current-announcement summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mote-group__current-announcement[open] summary span { visibility: hidden; }
 .mote-group__current-announcement p { max-block-size: 18vh; overflow: auto; margin: 6px 0 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.mote-group__views, .mote-group__recipients {
+.mote-group__views {
   display: flex; align-items: center; flex: none; gap: 5px; min-width: 0; overflow-x: auto;
   padding: 0 var(--group-inset) 8px; scrollbar-width: thin;
 }
-.mote-group__views button, .mote-group__recipients button {
+.mote-group__views button {
   display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 12rem; min-height: 32px; padding: 4px 9px; border: 0; border-radius: 8px;
   background: transparent; color: var(--text-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer;
 }
-.mote-group__views button:hover, .mote-group__recipients button:hover { background: var(--surface-2); color: var(--text); }
-.mote-group__views button:is([aria-pressed="true"], [aria-selected="true"]), .mote-group__recipients button[aria-pressed="true"] { background: var(--group-wash, var(--surface-3)); color: var(--text); font-weight: 600; }
-.mote-group__views button:focus-visible, .mote-group__recipients button:focus-visible, .mote-group__quote-action:focus-visible, .mote-group__receipts button:focus-visible {
+.mote-group__views button:hover { background: var(--surface-2); color: var(--text); }
+.mote-group__views button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--group-wash, var(--surface-3)); color: var(--text); font-weight: 600; }
+.mote-group__views button:focus-visible, .mote-group__quote-action:focus-visible, .mote-group__receipts button:focus-visible {
   outline: 2px solid var(--accent, var(--blue)); outline-offset: -2px;
 }
 .mote-group__conversation-views {
@@ -183,18 +183,7 @@
 }
 .mote-group__composer > .composer { min-inline-size: 0; margin: 0; }
 .mote-group__composer .composer-tools { gap: var(--sp-1); }
-.mote-group__audience-label { max-inline-size: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-tools[data-mode='collapsed'] .mote-group__audience-label { display: none; }
-.mote-group__audience-compact { display: none; }
-.composer-tools[data-mode='collapsed'] .mote-group__audience-compact { display: inline; font-variant-numeric: tabular-nums; }
-.mote-group__audience[aria-expanded='true'], .mote-group__progress:hover, .mote-group__progress[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
-.mote-group__audience-picker {
-  max-inline-size: min(320px, var(--choice-available-width, 100vw)); max-block-size: var(--choice-available-height, 100vh);
-  overflow: auto; box-sizing: border-box; padding: var(--sp-2); border-radius: var(--radius);
-  background: var(--surface-2); color: var(--text); box-shadow: var(--elev-3);
-}
-.mote-group__audience-picker .mote-group__recipients { padding: 0; }
-.mote-group__audience-picker .mote-group__recipients button[aria-pressed="true"] { order: -1; }
+.mote-group__progress:hover, .mote-group__progress[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .composer-semantic-token--mote, .mote-group__mention { border-radius: 5px; color: var(--text); background: color-mix(in srgb, var(--accent, var(--blue)) 25%, var(--surface-2)); }
 .mote-group__composer .composer__editor .composer-semantic-token--mote { padding-inline: 3px; text-decoration: none; }
 .mote-group__mention { padding-inline: 3px; font: inherit; }
@@ -299,7 +288,7 @@
   .mote-group__conversation-header .mote-group__identity { flex: 1 0 100%; }
 }
 @media (pointer: coarse) {
-  .mote-group__views button, .mote-group__recipients button, .mote-group__header-actions button { min-height: 40px; }
+  .mote-group__views button, .mote-group__header-actions button { min-height: 40px; }
   .mote-group__quote-action { min-height: 28px; }
 }
 
@@ -353,6 +342,7 @@
 .mote-group-settings__fields > :is(fieldset, .mote-group__field) { box-sizing: border-box; margin: 0; padding: 18px 0; border: 0; min-inline-size: 0; }
 .mote-group-settings__fields > :is(fieldset, .mote-group__field) + :is(fieldset, .mote-group__field) { border-block-start: 1px solid var(--line-soft); }
 .mote-group-settings__fields > .mote-group__field { display: grid; gap: 8px; }
+.mote-group-settings__fields > .mote-group-settings__reply-option { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .mote-group-settings__fields legend, .mote-group-settings__field-title { padding: 0; font-size: 13px; font-weight: 600; }
 .mote-group-settings__field-hint { display: block; margin: 0; color: var(--text-2); font-size: var(--fs-meta, 12px); font-weight: 400; line-height: 1.5; }
 .mote-group-settings__fields > fieldset > .mote-group-settings__field-hint { margin-block: 4px 12px; }

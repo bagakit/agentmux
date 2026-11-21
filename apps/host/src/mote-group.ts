@@ -33,19 +33,20 @@ const currentIssue = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replaceAll('\0', '').slice(0, 4096) || 'The original member delivery is unconfirmed.'
 
 function inputNote(thread: { kind: 'group' | 'direct'; id: string }, operationId: string,
-  quoted: Pick<MoteGroupMessage, 'id' | 'body'> | undefined, message: MoteGroupMessage, memberMoteId: string): string {
+  quoted: Pick<MoteGroupMessage, 'id' | 'body'> | undefined, message: MoteGroupMessage, delivery: MoteGroupDelivery): string {
   const direct = thread.kind === 'direct'
+  const participation = message.participation ?? delivery.participation
   const input = {
     original: JSON.stringify({ [direct ? 'threadId' : 'groupId']: thread.id, inputOperationId: operationId,
       operationId: stable(direct ? 'direct-reply' : 'reply', thread.id, operationId), sender: message.author,
-      ...(!direct ? { messageId: message.id, memberMoteId, ...(message.participation ? { participation: message.participation } : {}) } : {}),
+      ...(!direct ? { messageId: message.id, memberMoteId: delivery.moteId, ...(participation ? { participation } : {}) } : {}),
       ...(direct && message.privateImages ? { messageId: message.id, images: message.privateImages.map(({ operationId, name }) => ({ operationId, name })) } : {}) }),
     quote: quoted ? '\n\n' + renderAmuxProtocol('mote-task', 'thread-quote', {
       original: JSON.stringify({ messageId: quoted.id, body: quoted.body })
     }) : ''
   }
   return direct ? renderAmuxProtocol('mote-task', 'private-input', input)
-    : renderAmuxProtocol('mote-group', message.participation === 'contextual' ? 'contextual' : 'addressed', { ...input, original: encodeAmuxText(input.original) })
+    : renderAmuxProtocol('mote-group', participation === 'contextual' ? 'contextual' : 'addressed', { ...input, original: encodeAmuxText(input.original) })
 }
 
 /** Built-in Group publications are explicit and never mirror a member's private output. */
@@ -464,7 +465,7 @@ export function createHostMoteGroups(options: {
           const session = await memberSession(message.groupId, currentMember, thread)
           const key: GroupInputKey = { kind: 'prompt', agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: record.delivery.operationId }
           const quoted = message.replyToMessageId ? await store.messageById(message.groupId, message.replyToMessageId) : undefined
-          const note = inputNote({ kind: store.kind, id: message.groupId }, key.submissionId, quoted, message, moteId)
+          const note = inputNote({ kind: store.kind, id: message.groupId }, key.submissionId, quoted, message, record.delivery)
           record = { ...record, key, note,
             ...(session.inputEpoch ? { inputEpoch: session.inputEpoch } : {}) }
           await store.saveDelivery(message.id, record)
@@ -629,11 +630,11 @@ export function createHostMoteGroups(options: {
     }
     let change: Parameters<MoteGroupStore['modify']>[4]
     if (method === 'space.mote.group.update') {
-      const { avatarMoteIds, announcement, topic, adminMoteIds } = raw as MoteGroupParamsMap[typeof method]
+      const { avatarMoteIds, announcement, topic, adminMoteIds, considerOtherMentions } = raw as MoteGroupParamsMap[typeof method]
       if (topic) await filesOwner().confirm(topic)
       change = { kind: 'settings', settings: { ...(avatarMoteIds !== undefined ? { avatarMoteIds } : {}),
         ...(announcement !== undefined ? { announcement } : {}), ...(topic !== undefined ? { topic } : {}),
-        ...(adminMoteIds !== undefined ? { adminMoteIds } : {}) } }
+        ...(adminMoteIds !== undefined ? { adminMoteIds } : {}), ...(considerOtherMentions !== undefined ? { considerOtherMentions } : {}) } }
     } else if (method === 'space.mote.group.members.add') {
       const members = await Promise.all((raw as MoteGroupParamsMap[typeof method]).members.map(async item => {
         if (!('reference' in item)) return { member: await memberFromTarget(item) }
