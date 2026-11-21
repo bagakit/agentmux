@@ -134,8 +134,13 @@ describe('AgentMarkdown — pasted image thumbnail', () => {
     const readPastedImage = vi.fn(async () => null)
     await render(TOKEN, readPastedImage)
     expect(container.querySelector('img.md-conversation-image__thumb')).toBeNull()
-    // The verbatim token is still on screen as text.
-    expect(container.textContent).toContain(TOKEN)
+    const trigger = container.querySelector<HTMLButtonElement>('.md-conversation-image__source > button')!
+    const reference = container.querySelector<HTMLElement>('.md-conversation-image__reference')!
+    expect(trigger?.textContent).toBe('paste-1.png')
+    expect(reference.hidden).toBe(true)
+    await act(async () => trigger.click())
+    expect(reference.hidden).toBe(false)
+    expect(reference.textContent).toBe(TOKEN)
   })
 
   it('leaves an ordinary workspace file reference as a file button, not a thumbnail', async () => {

@@ -40,7 +40,7 @@ it('renders a captured image in the Session draft, enlarges it, restores it and 
   expect(dom.draft()).toBe(draft)
   await dom.click('.composer-send')
   expect(send).toHaveBeenCalledExactlyOnceWith('agent-1', draft, expect.any(Function), 'manual', undefined,
-    expect.objectContaining({ inputImages: [], originalSession }))
+    expect.objectContaining({ inputImages: [], originalSession: expect.objectContaining({ id: 'agent-1', control: originalSession?.control }) }))
 })
 
 it('pasted image bytes resolve to the same preview and durable reference', async () => {
@@ -61,7 +61,13 @@ it('keeps the original image reference readable when preview loading fails', asy
   useAppStore.setState({ agentComposerDrafts: { 'agent-1': `before @${path} after` } })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   expect(thumbnail()).toBeNull()
-  expect(dom.container.querySelector('.md-conversation-image__reference')?.textContent).toBe(`@${path}`)
+  const trigger = dom.container.querySelector<HTMLButtonElement>('.composer-image .md-conversation-image__source > button')!
+  const reference = dom.container.querySelector<HTMLElement>('.md-conversation-image__reference')!
+  expect(trigger?.textContent).toBe(path.split('/').at(-1))
+  expect(reference.hidden).toBe(true)
+  await act(async () => trigger.click())
+  expect(reference.hidden).toBe(false)
+  expect(reference.textContent).toBe(`@${path}`)
   expect(dom.container.querySelector('.md-conversation-image__failure')?.textContent).toContain('Image no longer available')
   expect(dom.draft()).toBe(`before @${path} after`)
 })
