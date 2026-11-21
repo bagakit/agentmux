@@ -201,11 +201,32 @@ it('keeps unknown original receipts and complete bodies through read failure wit
   const submit=vi.spyOn(f.client,'submitAgentPrompt'), rejoin=vi.spyOn(f.client,'rejoinAgentInputWaiting')
   await dom.render(<MailboxProbe read={read} />); await flushUntil(() => expect(probe.items).toHaveLength(2))
   const unknown=probe.items.find(item => item.kind==='controlled' && item.intent.key.kind==='prompt')!
-  expect(unknown).toMatchObject({receipt:null,failure:{message:'Only this original observation is unavailable'}})
-  expect(dom.container.textContent).toContain('原输入观察未确认'); expect(dom.container.textContent).not.toContain('输入已确认')
+  expect(unknown).toMatchObject({ receipt: { status: 'unknown', admission: null,
+    admissionFailure: { message: 'Only this original observation is unavailable' } } })
+  expect(unknown.failure).toBeUndefined()
+  const row = [...dom.container.querySelectorAll('[data-input-mailbox-key]')].find(node => node.textContent?.includes('Exact local original input'))!
+  expect(row.querySelector('[data-input-read-failure]')?.getAttribute('data-input-read-failure')).toBe('admission')
+  expect(row.textContent).toContain('发送结果待核实')
+  expect(row.textContent).not.toContain('输入已确认')
   const original=probe.items
   fail=true;await act(async () => {await probe.refresh()})
   expect(probe.items).toEqual(original);expect(dom.container.textContent).toContain('Mailbox transport unavailable')
+  await dom.render(null)
+  fail = false
+  const inspectReceipt = f.client.inspectAgentInput.bind(f.client)
+  vi.spyOn(f.client, 'inspectAgentInput').mockImplementation(async selector => {
+    if ('key' in selector && selector.key.kind === 'prompt' && selector.key.submissionId === 'local-original') {
+      throw new Error('The first receipt is unavailable')
+    }
+    return inspectReceipt(selector)
+  })
+  await dom.render(<MailboxProbe read={read} />)
+  await flushUntil(() => expect(probe.items).toHaveLength(2))
+  const firstRead = [...dom.container.querySelectorAll('[data-input-mailbox-key]')].find(node => node.textContent?.includes('Exact local original input'))!
+  expect(firstRead.querySelector('[data-input-read-failure="record"]')).not.toBeNull()
+  await toggleJournalDisclosure(firstRead.querySelector<HTMLDetailsElement>(':scope > details')!, true)
+  expect(firstRead.querySelector('.message-delivery-failure')?.getAttribute('data-kind')).toBe('unknown')
+  expect(firstRead.querySelector('.message-delivery-failure__heading')?.textContent).toBe('原输入观察未确认')
   expect(submit).not.toHaveBeenCalled();expect(rejoin).not.toHaveBeenCalled();expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
@@ -264,6 +285,23 @@ it('rereads the same original keys after remount without replay or fabricated co
   const details=dom.container.querySelector<HTMLDetailsElement>('[data-input-mailbox-key] > details')!
   await act(async () => {details.open=true;details.dispatchEvent(new Event('toggle'))})
   expect(dom.container.textContent).toContain('Delivered original body');expect(dom.container.querySelector('[aria-label="停止等待"]')).toBeNull()
+  const retained = probe.items[0]
+  const inspect = h.client.inspectAgentPromptSubmission.bind(h.client)
+  let fail = true
+  vi.spyOn(h.client, 'inspectAgentPromptSubmission').mockImplementation(async key => {
+    if (fail && key.kind === 'prompt' && key.submissionId === 'accepted-original') throw new Error('Legacy original receipt read failed')
+    return inspect(key)
+  })
+  await act(async () => { await probe.refresh() })
+  expect(probe.error).toBeNull()
+  expect(probe.items[0]).toBe(retained)
+  expect(probe.failures[0]).toMatchObject({ kind: 'submission', record: null, failure: { message: 'Legacy original receipt read failed' } })
+  expect(dom.container.querySelector('[data-input-read-failure="record"]')?.textContent).toBe('本次读取未确认')
+  expect(dom.container.textContent).toContain('Delivered original body')
+  fail = false
+  await act(async () => { await probe.refresh() })
+  expect(probe.failures).toEqual([])
+  expect(dom.container.querySelector('[data-input-read-failure]')).toBeNull()
   expect(input).not.toHaveBeenCalled();expect(rejoin).not.toHaveBeenCalled();expect(stop).not.toHaveBeenCalled()
 })
 
@@ -272,7 +310,14 @@ it('preserves a prior exact stopped receipt separately from a current original r
   const receipt=await f.client.inspectAgentInput({key});expect(receipt).not.toBeNull()
   await f.client.stopAgentInputWaiting({ref:receipt!.ref,cancelOperationId:'stop-original-wait'})
   const inspect=f.client.inspectAgentPromptSubmission.bind(f.client)
-  let fail=false, changed=false
+  let fail = false, failReceipt = false, changed = false
+  const inspectReceipt = f.client.inspectAgentInput.bind(f.client)
+  vi.spyOn(f.client, 'inspectAgentInput').mockImplementation(async selector => {
+    if (failReceipt && 'key' in selector && selector.key.kind === 'prompt' && selector.key.submissionId === key.submissionId) {
+      throw new Error('The original receipt could not be read')
+    }
+    return inspectReceipt(selector)
+  })
   vi.spyOn(f.client,'inspectAgentPromptSubmission').mockImplementation(async input => {
     if (fail && input.kind==='prompt' && input.submissionId===key.submissionId) throw new Error('Current original observation failed')
     return inspect(input)
@@ -283,15 +328,185 @@ it('preserves a prior exact stopped receipt separately from a current original r
     return page
   }
   await dom.render(<MailboxProbe read={read} />);await flushUntil(() => expect(probe.items).toHaveLength(2))
-  const original=probe.items.find(item => item.kind==='controlled' && item.intent.key.kind==='prompt')!
-  expect(original).toMatchObject({receipt:{status:'stopped'}})
-  fail=true;await act(async () => {await probe.refresh()})
-  expect(probe.items.find(item => item.kind==='controlled' && item.intent.key.kind==='prompt')).toBe(original)
-  expect(probe.failures).toHaveLength(1);expect(probe.failures[0]).toMatchObject({receipt:null,failure:{message:'Current original observation failed'}})
-  expect(dom.container.textContent).toContain('此前已读');expect(dom.container.textContent).toContain('当前观察未确认')
-  const originalItems=probe.items,cut=probe.page!.cut
-  changed=true;await act(async () => {await probe.refresh()})
-  expect(probe.items).toEqual(originalItems);expect(probe.page!.cut).toEqual(cut);expect(dom.container.textContent).toContain('不可变内容身份未确认')
+  const local = () => probe.items.find(item => item.kind === 'controlled' && item.intent.key.kind === 'prompt')
+  const original = local()!
+  const rowFailure = () => dom.container.querySelector('[data-input-read-failure]')?.getAttribute('data-input-read-failure')
+  expect(original).toMatchObject({ receipt: { status: 'stopped' } })
+  fail = true; await act(async () => { await probe.refresh() })
+  expect(local()).toBe(original)
+  expect(probe.failures).toHaveLength(1)
+  expect(probe.failures[0]).toMatchObject({ receipt: { status: 'stopped', ref: receipt!.ref,
+    admissionFailure: { message: 'Current original observation failed' } } })
+  expect(probe.failures[0]!.failure).toBeUndefined()
+  expect(rowFailure()).toBe('admission')
+  expect(dom.container.textContent).toContain('此前已读 · 已停止等待')
+  failReceipt = true; await act(async () => { await probe.refresh() })
+  expect(local()).toBe(original)
+  expect(probe.failures).toHaveLength(1)
+  expect(probe.failures[0]).toMatchObject({ receipt: null, failure: { message: 'The original receipt could not be read' } })
+  expect(rowFailure()).toBe('record')
+  const originalItems = probe.items, cut = probe.page!.cut
+  failReceipt = false; changed = true; await act(async () => { await probe.refresh() })
+  expect(probe.items).toEqual(originalItems); expect(probe.page!.cut).toEqual(cut)
+  expect(dom.container.textContent).toContain('不可变内容身份未确认')
+  fail = false; changed = false; await act(async () => { await probe.refresh() })
+  expect(probe.failures).toEqual([])
+  expect(rowFailure()).toBeUndefined()
+  expect(local()).toMatchObject({ receipt: { ref: receipt!.ref, status: 'stopped' } })
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it.each(['mobile', 'desktop'] as const)('keeps the original receipt beside the current admission read failure in actual %s, then rechecks without sending', async surface => {
+  const f = await inputs()
+  const key = { kind: 'prompt' as const, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: 'local-original' }
+  const original = (await f.client.inspectAgentInput({ key }))!
+  await f.client.stopAgentInputWaiting({ ref: original.ref, cancelOperationId: 'stop-local-before-recheck' })
+  const inspect = f.client.inspectAgentPromptSubmission.bind(f.client)
+  let fail = false
+  let nextGeneration = false
+  const inspectReceipt = f.client.inspectAgentInput.bind(f.client)
+  vi.spyOn(f.client, 'inspectAgentInput').mockImplementation(async selector => {
+    const value = await inspectReceipt(selector)
+    // Private continuation observation using the same public wire shape, after the real same-generation cases.
+    if (!nextGeneration || !value?.admissionFailure || value.key.kind !== 'prompt' || value.key.submissionId !== key.submissionId) return value
+    const ref = { ...value.ref, waitGeneration: value.ref.waitGeneration + 1 }
+    return { ...value, ref, status: 'unknown', control: { ref, at: value.control.at, state: 'dispatch-authorized', gateId: 'next-original-gate' } }
+  })
+  vi.spyOn(f.client, 'inspectAgentPromptSubmission').mockImplementation(async input => {
+    if (fail && input.kind === 'prompt' && input.submissionId === key.submissionId) throw new Error('This admission read failed')
+    return inspect(input)
+  })
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  const stop = vi.spyOn(f.client, 'stopAgentInputWaiting')
+  const rejoin = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  const fill = vi.fn(async () => {})
+  const session = composerSession(f.session.agentSessionId, 'claude')
+  useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: 'A newer draft stays with the editor' } })
+  if (surface === 'mobile') {
+    const service = new AgentMuxHostedRuntimeService(f.client, f.store.path, () => hostedTestOwner(f.client))
+    closes.push(() => service.dispose())
+    const socket = join(f.root, 'mailbox-refresh.sock')
+    const server = new AgentMuxControlServer({ socketPath: socket, coreClients: f.coreClients, hostedRuntime: () => service })
+    await server.start(); closes.push(() => server.stop())
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } }); closes.push(() => rpc.dispose())
+    vi.spyOn(f.client, 'connect').mockRejectedValue(new Error('Declared unavailable Runtime transport'))
+    const client = await connectHostedAgentMux({ rpc, waitForReady: false }); closes.push(async () => client.dispose())
+    const platform = { copyText: async () => true, overlayContainer: () => document.body, bindComposerFocus: () => () => {},
+      renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
+    await dom.render(<MobileMailbox client={client} session={f.session} connected messages={[]} platform={platform}
+      describeSpeaker={() => ({ name: 'Original author' })} refresh={() => {}} historyScope="mobile-original-refresh"
+      readHistory={async () => { throw new Error('The original history is a separate source') }} onHistoryFill={fill} onHistoryCopy={async () => true} />)
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('.mobile-message-tools__trigger')!.click())
+  } else {
+    vi.spyOn(f.client, 'connect').mockRejectedValue(new Error('Declared unavailable Runtime transport'))
+    const controller = new RuntimeController(f.store, async () => f.client); closes.push(() => controller.dispose())
+    controller.commit(await controller.prepare(composerConfig))
+    vi.spyOn(api.sessions, 'inputMailbox').mockImplementation((target, options) => controller.inputMailbox(target, options))
+    await dom.render(<SessionMailbox control={session.control} system={system} queued={[]} />)
+    await open()
+  }
+  const scope = () => (surface === 'mobile' ? document.querySelector('.mobile-message-tools') : dom.container)!
+  const row = () => [...scope().querySelectorAll<HTMLElement>('[data-input-mailbox-key]')]
+    .find(candidate => candidate.textContent?.includes('Exact local original input'))!
+  const byText = (root: Element, tag: string, text: string) => [...root.querySelectorAll<HTMLElement>(tag)].find(node => node.textContent === text)!
+  const refresh = () => act(async () => byText(scope(), 'button', surface === 'mobile' ? '刷新消息' : '刷新发送记录').click())
+  const failureLabel = '本次接纳读取未确认'
+  await flushUntil(() => expect(row()?.textContent).toContain('已停止等待'))
+  const originalRow = row(), identity = originalRow.dataset.inputMailboxKey
+  fail = true
+  await refresh()
+  await flushUntil(() => expect(row()?.textContent).toContain(failureLabel))
+  expect(row()).toBe(originalRow)
+  expect(row().dataset.inputMailboxKey).toBe(identity)
+  if (surface === 'mobile') {
+    const failure = row().querySelector('[data-input-read-failure="admission"]')!
+    const detail = row().querySelector(':scope > details')!
+    expect(failure.closest('details')).toBeNull()
+    expect(failure.compareDocumentPosition(detail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(row().textContent).toContain('此前已读 · 已停止等待')
+    await toggleJournalDisclosure(detail as HTMLDetailsElement, true)
+    expect(row().querySelector('.conversation-message, .log-turn')?.textContent).toContain('Exact local original input')
+    const storedReceipt = byText(row(), 'summary', '原输入身份与回执').nextElementSibling?.textContent
+    expect(JSON.parse(storedReceipt ?? 'null')?.receipt).toMatchObject({ ref: original.ref, status: 'stopped' })
+  } else {
+    await act(async () => row().querySelector<HTMLButtonElement>('.composer-mailbox__row')!.click())
+    const disclosure = scope().querySelector<HTMLDetailsElement>('.composer-mailbox__detail .message-delivery-disclosure')!
+    expect(disclosure.querySelector('summary')?.textContent).toContain(failureLabel)
+    await toggleJournalDisclosure(disclosure, true)
+    expect(disclosure.querySelector('.message-delivery-failure__state')?.textContent).toContain('此前已读')
+    expect(disclosure.querySelector('.message-delivery-failure__state')?.textContent).toContain('停止')
+    expect(disclosure.querySelector('.message-delivery-failure__next')?.textContent).toBe('可刷新核对原记录。')
+    await dom.click('.composer-mailbox__back button')
+  }
+  fail = false
+  await refresh()
+  await flushUntil(() => expect(row()?.textContent).not.toContain(failureLabel))
+  expect(row().textContent).toContain('已停止等待')
+
+  fail = true; nextGeneration = true
+  await refresh()
+  await flushUntil(() => expect(row()?.textContent).toContain(failureLabel))
+  if (surface === 'mobile') {
+    expect(row().textContent).toContain('此前已读 · 已停止等待')
+    expect(row().querySelector('[data-input-read-failure="admission"]')).not.toBeNull()
+    const diagnostic = row().querySelector('[aria-label="诊断摘要"]')!
+    expect(diagnostic.textContent).toContain(`本次接纳读取（等待代次 ${original.ref.waitGeneration + 1}）`)
+    expect(diagnostic.textContent).not.toContain('再次发送')
+  } else {
+    await act(async () => row().querySelector<HTMLButtonElement>('.composer-mailbox__row')!.click())
+    const disclosure = scope().querySelector<HTMLDetailsElement>('.composer-mailbox__detail .message-delivery-disclosure')!
+    await toggleJournalDisclosure(disclosure, true)
+    expect(disclosure.querySelector('.message-delivery-failure__state')?.textContent).toContain('此前已读')
+    expect(disclosure.querySelector('[data-input-wait-action="stop"]')).toBeNull()
+    const technical = disclosure.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+    await toggleJournalDisclosure(technical, true)
+    expect(technical.querySelector('[aria-label="诊断摘要"]')?.textContent).toContain(`本次接纳读取（等待代次 ${original.ref.waitGeneration + 1}）`)
+  }
+  expect(fill).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+  expect(stop).not.toHaveBeenCalled()
+  expect(rejoin).not.toHaveBeenCalled()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  expect(dom.draft(session.id)).toBe('A newer draft stays with the editor')
+})
+
+it('opens current read evidence beside a captured confirmation even when the first journal receipt read fails', async () => {
+  const f = await inputs()
+  const key = { kind: 'prompt' as const, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: 'local-original' }
+  const receipt = (await f.client.inspectAgentInput({ key }))!
+  await f.client.stopAgentInputWaiting({ ref: receipt.ref, cancelOperationId: 'stop-before-first-journal-read' })
+  const timeline = await f.client.sessionTimeline(f.session.agentSessionId)
+  expect(timeline.items).toEqual(expect.arrayContaining([expect.objectContaining({
+    inputRef: key, inputSubmission: expect.objectContaining({ status: 'stopped' })
+  })]))
+  const inspect = f.client.inspectAgentInput.bind(f.client)
+  vi.spyOn(f.client, 'inspectAgentInput').mockImplementation(async selector => {
+    if ('key' in selector && selector.key.kind === 'prompt' && selector.key.submissionId === key.submissionId) {
+      throw new Error('The first journal receipt read failed')
+    }
+    return inspect(selector)
+  })
+  const session = composerSession(f.session.agentSessionId, 'claude')
+  useAppStore.setState({ sessions: [session] })
+  vi.spyOn(api.sessions, 'inputMailbox').mockImplementation((target, options) =>
+    f.client.readAgentInputMailbox({ ...options, agentSessionId: target.agentSessionId }))
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  await dom.render(<SessionMailbox control={session.control} system={system} queued={[]} timeline={timeline} />)
+  await open()
+  await flushUntil(() => expect(dom.container.querySelectorAll('[data-input-mailbox-key]')).toHaveLength(2))
+  const row = [...dom.container.querySelectorAll('[data-input-mailbox-key]')].find(node => node.textContent?.includes('Exact local original input'))!
+  await act(async () => row.querySelector<HTMLButtonElement>('.composer-mailbox__row')!.click())
+  const related = dom.container.querySelector<HTMLDetailsElement>('.input-history__original')!
+  await toggleJournalDisclosure(related, true)
+  const disclosure = related.querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+  expect(disclosure.querySelector('summary')?.textContent).toBe('原输入观察未确认')
+  await toggleJournalDisclosure(disclosure, true)
+  expect(disclosure.querySelector('.message-delivery-failure__state')?.textContent).toContain('此前已读')
+  expect(disclosure.querySelector('.message-delivery-failure')?.getAttribute('data-kind')).toBe('stopped')
+  const technical = disclosure.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  await toggleJournalDisclosure(technical, true)
+  expect(technical.querySelector('[aria-label="诊断摘要"]')?.textContent).toContain('The first journal receipt read failed')
+  expect(submit).not.toHaveBeenCalled()
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 

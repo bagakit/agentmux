@@ -32,6 +32,10 @@ const moteDirectFixture = new URLSearchParams(location.search).get('mote-direct'
 const moteGroupsFresh = (moteGroupsFixture || moteDirectFixture) && localStorage.getItem('mobile-product-fixture-initialized') !== 'true'
 const questionReceiptFixture = new URLSearchParams(location.search).get('question-receipts') === '1'
 const pendingDeliveryFixture = new URLSearchParams(location.search).get('pending-delivery') === '1'
+const mailboxCurrentObservationFixture = new URLSearchParams(location.search).get('mailbox-current-observation') === '1'
+let mailboxAdmissionUnavailable = false
+const mailboxOriginalBody = '先阅读原始样本，再保留这条消息的判断依据。'
+
 type CapturedPrompt = Parameters<AgentMuxHostedClient['submitAgentPrompt']>[0]
 let omitPendingObservation = false
 const pendingDeliveries = new Map<string, { prompt: CapturedPrompt; receipt: AgentInputSubmissionReceipt }>()
@@ -337,11 +341,27 @@ const client = {
           contentParts: [{ kind: 'text' as const, text: 'Native envelope\n\n**检查完成**，原生回报与完整来源保留。', readingRange: { start: 17, end: 'Native envelope\n\n**检查完成**，原生回报与完整来源保留。'.length }, contentEligibility: 'public' as const }] }
       ] : []),
       ...(submittedBySession.get(id) ?? []).map(item => ({ id: item.id, kind: 'user-message' as const, contentParts: [{ kind: 'text' as const, text: item.text }] }))])] } },
-  readAgentInputMailbox: async (input: { agentSessionId: string; maxBytes?: number }) => ({
-    agentSessionId: input.agentSessionId, queueId: 'controlled-original-journal',
-    cut: { incarnation: 'controlled-original-journal', throughSequence: 0 }, budgetBytes: input.maxBytes ?? 128 * 1024,
-    items: [], nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' }
-  }),
+  readAgentInputMailbox: async input => {
+    const items: import('@agentmux/core/agent-input-mailbox').AgentInputMailboxPage['items'] = []
+    if (mailboxCurrentObservationFixture && input.agentSessionId === result.agentSessionId) {
+      record('sdk.readAgentInputMailbox', { input, admissionUnavailable: mailboxAdmissionUnavailable })
+      const key = { kind: 'prompt' as const, agentSessionId: result.agentSessionId, expectedRun: result.run, submissionId: 'mailbox-original-stopped' }
+      const ref = { key, waitGeneration: 2 }
+      const at = _tailRefreshFixtureEpoch(0, 3)
+      const receipt: AgentInputSubmissionReceipt = {
+        key, ref, persistence: 'confirmed', status: 'stopped', observation: 'closed', admission: null,
+        control: { ref, state: 'stopped-before-dispatch', at },
+        ...(mailboxAdmissionUnavailable ? { admissionFailure: { name: 'Error', message: 'Original admission observation unavailable' } } : {})
+      }
+      items.push({ kind: 'item', item: { kind: 'controlled', sequence: 1, recordedAt: at, receipt, intent: {
+        key, execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun: key.expectedRun },
+        source: { kind: 'prompt', prompt: mailboxOriginalBody, authorHuman: true }
+      } } })
+    }
+    return { agentSessionId: input.agentSessionId, queueId: 'controlled-original-journal',
+      cut: { incarnation: 'controlled-original-journal', throughSequence: items.length }, budgetBytes: input.maxBytes ?? 128 * 1024,
+      items, nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' } }
+  },
   readAgentSessionHistory: async (input: AgentSessionHistoryReadInput) => {
     record('sdk.readAgentSessionHistory', input)
     if (input.hostId !== 'local' || !sessions.some(session => session.agentSessionId === input.agentSessionId)) throw Error('Wrong exact original history target')
@@ -573,7 +593,7 @@ const client = {
 } as unknown as AgentMuxHostedClient
 if (!localStorage.getItem('mobile-product-fixture-initialized')) {
   localStorage.setItem('agentmux-mobile-home', densityWorkfacesFixture || exactFirstReadFixture || focusAvailabilityFixture ? 'focus' : 'mote')
-  if (responsiveFixture || densityWorkfacesFixture || composerFixture || exactFirstReadFixture || pendingDeliveryFixture) {
+  if (responsiveFixture || densityWorkfacesFixture || composerFixture || exactFirstReadFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture) {
     await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
     await getDeviceWorkface().confirmHost({ origin: 'http://127.0.0.1', hostId: 'relay-original' })
   } else getDeviceWorkface().confirmHost({ origin: 'http://127.0.0.1', hostId: 'relay-original' })
@@ -584,7 +604,7 @@ if (questionReceiptFixture) await getDeviceWorkface().updatePresentation({ selec
     identity: { name: '资料整理', project: '我的 Mote', mote: { spaceId: 'mote-original' }, context: { spaceId: 'mote-original',
       zoneId: 'zone-mote', tabId: 'tab-mote', regionId: 'region-waiting', workspaceId: 'workspace-mote', displayWorkspaceId: 'workspace-mote',
       groupId: 'group-mote' } } })
-if (exactFirstReadFresh || pendingDeliveryFixture) await getDeviceWorkface().updatePresentation({ selectedSessionId: result.agentSessionId, hostUrl: '', panel: 'conversation' },
+if (exactFirstReadFresh || pendingDeliveryFixture || mailboxCurrentObservationFixture) await getDeviceWorkface().updatePresentation({ selectedSessionId: result.agentSessionId, hostUrl: '', panel: 'conversation' },
   { primary: 'focus', showSession: true, showGoalWork: false, identity: { name: '实验建议', project: '并行项目' }, profile: null })
 if (moteGroupsFresh) {
   const fact = catalog.motePresentation!.find(value => value.spaceId === 'mote-original')!
@@ -942,6 +962,7 @@ function Scene() {
     setUnconfirmedClient: (value: boolean) => { connected = !value; setUnconfirmedClient(value) },
     holdFileUpload: () => { holdFileUpload = true },
     releaseFileUpload: () => { releaseFileUpload?.() },
+    setMailboxAdmissionUnavailable: (unavailable: boolean) => { mailboxAdmissionUnavailable = unavailable },
     appearanceReady: () => Boolean(appearanceSubscriber),
     facts: () => ({ calls, dialogue: moteDialogueCapture?.facts(), record: getDeviceWorkface().snapshot().record, directoryComparisons, directoryFacts: catalog.regions.length + catalog.locations.length + catalog.spaces.length,
       exactFirstRead: exactFirstReadFixture ? { observation: structuredClone(exactDirectory), empty: exactDirectoryEmpty, retryPending: exactDirectoryConnecting !== null } : null,
@@ -953,7 +974,7 @@ function Scene() {
   } })
   if (connectScene) return <MobileApp key={'connect-' + connectScene.state + String(connectScene.paired)} client={null} connection={connectScene} platform={platform}
     connectionPanel={connectScene.paired === false ? undefined : connectScene.state === 'unavailable' ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button">重新检查连接</button></> : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} />
-  const app = <MobileApp key={densityMount} restoreWorkface={restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture} client={unconfirmedClient ? null : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
+  const app = <MobileApp key={densityMount} restoreWorkface={restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture} client={unconfirmedClient ? null : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
   return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}</MobileWebUpdateSafetyProvider> : app
 }
 createRoot(document.getElementById('root')!).render(<Scene />)
