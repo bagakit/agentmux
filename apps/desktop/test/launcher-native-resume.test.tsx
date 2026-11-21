@@ -259,6 +259,73 @@ it('does not restart source reads when equivalent configuration objects or label
  expect(document.body.textContent).toContain('Renamed Codex')
 })
 
+it.each([false, true])('reads only the newly discovered Host when its Executor inventory arrives (local pending=%s)', async localPending => {
+ const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build Host', hostname: 'private.invalid' }
+ const localInput = { hostId: 'local', executorId: 'codex' }
+ const remoteInput = { hostId: remote.id, executorId: 'build' }
+ const inventory: Awaited<ReturnType<typeof api.executors.discover>> = { routeHostId: remote.id, runtimeId: 'catalogue-host', executors: [{
+  executorId: remoteInput.executorId, providerId: 'codex', label: 'Build', command: 'codex',
+  source: 'registered', availability: 'unknown', configRevision: 'a'.repeat(64)
+ }] }
+ let completeInventory!: (value: typeof inventory) => void
+ let completeLocal!: (value: NativeAgentSessionsResult) => void
+ const discover = vi.spyOn(api.executors, 'discover')
+  .mockImplementationOnce(() => new Promise(resolve => { completeInventory = resolve }))
+  .mockResolvedValue(inventory)
+ const list = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => {
+  if (input.hostId === 'local' && localPending) return new Promise(resolve => { completeLocal = resolve })
+  const result = catalog(input)
+  if (input.hostId === remote.id) result.sessions[0]!.title = 'Saved on build Host'
+  return result
+ })
+ vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ seed({ config: { ...config, hosts: [...config.hosts, remote] }, hostExecutorInventories: {} })
+ await act(async () => root.render(<LauncherResumePicker />))
+ await click(button('Resume'))
+ expect(list.mock.calls).toEqual([[localInput]])
+ if (!localPending) expect(document.querySelector('[role="option"]')?.textContent).toContain('Saved original')
+ await act(async () => completeInventory(inventory))
+ expect(list.mock.calls).toEqual([[localInput], [remoteInput]])
+ if (localPending) await act(async () => completeLocal(catalog(localInput)))
+ const choices = [...document.querySelectorAll('[role="option"]')].map(row => row.textContent)
+ expect(choices).toEqual(expect.arrayContaining([expect.stringContaining('Saved original'), expect.stringContaining('Saved on build Host')]))
+
+ list.mockImplementation(async input => catalog(input))
+ await click(document.querySelector('[aria-label="Refresh discovery"]')!)
+ expect(list.mock.calls).toEqual([[localInput], [remoteInput], [localInput], [remoteInput]])
+ expect(discover).toHaveBeenCalledTimes(2)
+})
+
+it('queries only the changed Executor and ignores its superseded response', async () => {
+ const first = { hostId: 'local', executorId: 'codex' }
+ const changed = { hostId: 'local', executorId: 'another' }
+ const another = { ...config.executors.codex!, label: 'Another Executor' }
+ const configured = { ...config, executors: { ...config.executors, another } }
+ let completeOld!: (value: NativeAgentSessionsResult) => void
+ const list = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(input => input.executorId === first.executorId
+  ? Promise.resolve(catalog(input))
+  : new Promise(resolve => { completeOld = resolve }))
+ vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ seed({ config: configured })
+ await open()
+ expect(list.mock.calls).toEqual([[first], [changed]])
+
+ const newer = catalog(changed, 'new-profile')
+ newer.sessions[0]!.source.nativeHandle.sessionId = 'current-profile'
+ newer.sessions[0]!.title = 'Current profile conversation'
+ list.mockResolvedValue(newer)
+ await act(async () => useAppStore.setState({ config: { ...configured,
+  executors: { ...configured.executors, another: { ...another, args: ['--profile', 'new'] } } } }))
+ expect(list.mock.calls).toEqual([[first], [changed], [changed]])
+ const stale = catalog(changed)
+ stale.sessions[0]!.source.nativeHandle.sessionId = 'superseded-profile'
+ stale.sessions[0]!.title = 'Superseded profile conversation'
+ await act(async () => completeOld(stale))
+ const choices = [...document.querySelectorAll('[role="option"]')].map(row => row.textContent)
+ expect(choices).toEqual(expect.arrayContaining([expect.stringContaining('Saved original'), expect.stringContaining('Current profile conversation')]))
+ expect(choices).toHaveLength(2)
+})
+
 it('keeps the original selected conversation when another source completes later with newer entries', async () => {
  let complete!: (value: NativeAgentSessionsResult) => void
  const pending = new Promise<NativeAgentSessionsResult>(resolve => { complete = resolve })
