@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { MOTE_GROUP_MAX_BODY_LENGTH } from './group.js'
+import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDiscussion, type MoteGroupRemoteThread } from './group.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord, rpcString } from '../rpc-data.js'
 import { parseSpaceAuthorityRef, type SpaceAuthorityRef } from '../space-reference.js'
@@ -28,8 +28,14 @@ export function groupRoutedInputDigest(input: MoteGroupRoutedInput): string {
     input.body, input.note, input.inputEpoch ?? null, input.authorHuman ?? null])
 }
 type InputKey = Extract<AgentPromptInputKey, { kind: 'prompt' }>
+export type MoteGroupDiscussionOriginRef = {
+  messageId: string; operationId: string; threadId: string; sourceMessageId: string
+  senderMoteId: string; recipientMoteId: string; recipient: MoteGroupRemoteThread
+  recipientRunId: string; recipientKeyFingerprint: string; bodyDigest: string
+}
 export type MoteGroupMemberOriginAction =
   | { action: 'resolve' | 'prepare' | 'session' }
+  | { action: 'inspect-discussion'; discussion: MoteGroupDiscussionOriginRef }
   | { action: 'inspect-input'; key: InputKey; claim: MoteGroupInputClaim }
   | ({ action: 'submit-input'; claim: MoteGroupInputClaim } & MoteGroupRoutedInput)
   | { action: 'rejoin-input'; ref: AgentInputWaitRef; claim: MoteGroupInputClaim }
@@ -38,6 +44,7 @@ export type MoteGroupMemberOriginResult =
   | { kind: 'mote'; name: string; reference: SpaceAuthorityRef }
   | { kind: 'thread'; agentSessionId: string; run: AgentMuxRunRef; inputEpoch?: string }
   | { kind: 'input'; receipt: AgentInputSubmissionReceipt | null }
+  | { kind: 'discussion'; state: Extract<MoteGroupDiscussion['state'], 'queued' | 'unconfirmed'> }
 
 export function parseMoteGroupMemberPin(value: unknown): MoteGroupMemberPin {
   const entry = rpcRecord(value, ['group', 'mote', 'generation'])
@@ -77,6 +84,22 @@ export function parseMoteGroupMemberOrigin(value: unknown): MoteGroupMemberOrigi
   if (action === 'resolve' || action === 'prepare' || action === 'session') {
     const entry = rpcRecord(value, ['member', 'action'])
     return { member: parseMoteGroupMemberPin(entry.member), action }
+  }
+  if (action === 'inspect-discussion') {
+    const entry = rpcRecord(value, ['member', 'action', 'discussion'])
+    const d = rpcRecord(entry.discussion, ['messageId', 'operationId', 'threadId', 'sourceMessageId', 'senderMoteId', 'recipientMoteId', 'recipient',
+      'recipientRunId', 'recipientKeyFingerprint', 'bodyDigest'])
+    const target = rpcRecord(d.recipient, ['runtimeId', 'agentSessionId'])
+    if (typeof d.bodyDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(d.bodyDigest) ||
+        typeof d.recipientKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(d.recipientKeyFingerprint))
+      throw new AgentMuxError('The original discussion needs its body digest and exact peer key.', 'INVALID_CONTROL_REQUEST')
+    return { member: parseMoteGroupMemberPin(entry.member), action, discussion: {
+      messageId: rpcString(d.messageId, 'Original A2A message'), operationId: rpcString(d.operationId, 'Original A2A operation'),
+      threadId: rpcString(d.threadId, 'Original A2A Thread'), sourceMessageId: rpcString(d.sourceMessageId, 'Public Group message'),
+      senderMoteId: rpcString(d.senderMoteId, 'Original Group sender'), recipientMoteId: rpcString(d.recipientMoteId, 'Original Group peer'),
+      recipient: { runtimeId: rpcString(target.runtimeId, 'Original peer Runtime'), agentSessionId: rpcString(target.agentSessionId, 'Original peer Session') },
+      recipientRunId: rpcString(d.recipientRunId, 'Original peer Run'), recipientKeyFingerprint: d.recipientKeyFingerprint, bodyDigest: d.bodyDigest
+    } }
   }
   if (action === 'inspect-input') {
     const entry = rpcRecord(value, ['member', 'action', 'key', 'claim'])

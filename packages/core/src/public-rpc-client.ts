@@ -1,6 +1,6 @@
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult } from './mote/direct.js'
 import { isMoteGroupMethod, parseMoteGroupParams, parseMoteGroupResult } from './mote/group.js'
-import { MOTE_GROUP_THREAD_CALL, parseMoteGroupThreadRequest } from './mote/group-thread-call.js'
+import { MOTE_GROUP_THREAD_CALL, parseMoteGroupThreadRequest, parseMoteGroupThreadResult } from './mote/group-thread-call.js'
 import { parseAgentExecutionBindingObservation } from './public-rpc-agent-execution.js'
 import { parseFileMutationWatchParams, parseFileMutationWatchOpening, parseFileMutationEffect, type FileMutationWatchOpening } from './public-rpc-file-mutations.js'
 import { agentMuxRpcSshArguments } from './ssh-runtime-target.js'
@@ -198,7 +198,7 @@ function resultBody(method: AgentMuxRpcMethod, value: unknown, params: unknown, 
   if (method === MOTE_GROUP_THREAD_CALL) {
     const raw = rpcRecord(rpcRecord(params).request)
     const request = parseMoteGroupThreadRequest(raw.method, raw.params)
-    return parseMoteGroupResult(request.method, value, request.params)
+    return parseMoteGroupThreadResult(request, value)
   }
   if (Object.hasOwn(AGENTMUX_RPC_CONTROL_METHODS, method)) {
     return parseRpcControlResult(method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS, value, params)

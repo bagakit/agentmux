@@ -1,7 +1,7 @@
 import { deriveObjectId } from '../object-id.js'
 import { parseSpaceAuthorityRef, type SpaceAuthorityRef } from '../space-reference.js'
 import type { MoteGroupMemberPin } from './group-member-origin.js'
-import type { MoteGroupRemoteActorProof } from './group-thread-call.js'
+import type { MoteGroupRemoteActorProof, MoteGroupThreadDiscussionClaim, MoteGroupThreadDiscussionPlan } from './group-thread-call.js'
 import type { HostRouteExecutionAuthorization } from '../host-route.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
@@ -159,6 +159,7 @@ export type MoteGroupCallContext = Partial<MoteScheduleContext> & {
 }
 export interface MoteGroupPort {
   call<M extends MoteGroupMethod>(method: M, input: MoteGroupParamsMap[M], context: MoteGroupCallContext): Promise<MoteGroupResultMap[M]>
+  claimLinkedDiscussion?(input: MoteGroupThreadDiscussionClaim, context: MoteGroupCallContext): Promise<MoteGroupThreadDiscussionPlan>
 }
 
 type Code = 'INVALID_CONTROL_REQUEST' | 'CONTROL_PROTOCOL_ERROR'
