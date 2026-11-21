@@ -13,6 +13,8 @@ Antigravity 新建 Agent 的 **Interaction** 选项提供 **Terminal** 和 **ACP
 
 DeepSeek Harness 使用 `dsh --profile acp` 启动。Kiro CLI 和 Oh My Pi 默认以 Terminal 启动，也可在 **Interaction** 选择 ACP，对应 `kiro-cli acp` 和 `omp --mode acp`。各 Provider 使用原 Executor 的命令、配置和账号环境。[DeepSeek Harness CLI](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) · [Kiro CLI](https://kiro.dev/docs/reference/cli-commands/) · [Oh My Pi CLI](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md)
 
+Grok 默认使用 Terminal。在 **Interaction** 选择 ACP 时，原 Executor 以 `grok agent stdio` 连接，权限请求在当前 Agent 的输入区域处理。已有 Terminal 和 ACP 会话分别沿原通道恢复。可通过前面的公开 probe 核对选定 Executor 的握手，登录仍由 Grok 管理。[Grok CLI](https://docs.x.ai/build/cli/headless-scripting#acp)
+
 注册包装命令时，如果它只接收 Terminal，在 `settings executors register` 的 `config` 中声明 `"terminalOnly": true`。原 Host 的 Executor 发现会回读该限制，只给这个 Executor 保留 Terminal 和仍适用的启动选项。Provider 目录继续列出该 Provider 自身提供的通道。该声明只约束新建 Agent，已保存会话沿原启动配置恢复。
 
 ### 运行与恢复
