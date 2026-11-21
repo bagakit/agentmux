@@ -30,9 +30,12 @@ async function fixture() {
   let config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), hosts: [host] }
   runtime.commit(await runtime.prepare(config)); closes.push(() => runtime.dispose())
   const history = await runtime.observeSessionHistory(control, vi.fn(), config, new AbortController().signal)
-  const save = vi.fn(async (value: AppConfig) => value)
-  const owner = new ConfigOwner({ read: () => config, save: value => saveRuntimeConfig({ runtime, configWriter: { save }, next: value }), publish: value => { config = value } })
-  return { client, candidate, runtime, connector, save, owner, history, config: () => config }
+  let durableConfig = config
+  const save = vi.fn(async (value: AppConfig) => { durableConfig = value; return value })
+  const recoverSaved = vi.fn(async () => durableConfig)
+  const owner = new ConfigOwner({ read: () => config, save: value => saveRuntimeConfig({ runtime, configWriter: { save }, next: value }),
+    recoverSaved, publish: value => { config = value } })
+  return { client, candidate, runtime, connector, save, recoverSaved, owner, history, config: () => config }
 }
 it('the existing GUI configuration edit repairs a bound route without replacing its consumer or reading the failed old route', async () => {
   const f = await fixture(); f.client.connect.mockRejectedValueOnce(new Error('Old route has disappeared'))
@@ -63,6 +66,7 @@ it('stale candidate or wrong identity refuses only this save and keeps the origi
   expect(f.save).not.toHaveBeenCalled(); expect(f.candidate.dispose).toHaveBeenCalledOnce(); expect(f.candidate.activate).not.toHaveBeenCalled()
   f.client.prepareRoute.mockRejectedValueOnce(Object.assign(new Error('Wrong Runtime'), { code: 'RUNTIME_OWNER_MISMATCH' }))
   await expect(f.owner.edit(f.config(), { ...f.config(), hosts: [next] })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  expect(f.recoverSaved).toHaveBeenCalledOnce()
   expect(f.save).not.toHaveBeenCalled(); expect(f.config().hosts).toEqual([host]); expect(f.client.dispose).not.toHaveBeenCalled()
 })
 it('the compiled public CLI discovers, updates and reads the same exact configuration owner', async () => {
