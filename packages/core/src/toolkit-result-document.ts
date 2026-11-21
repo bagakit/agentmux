@@ -10,6 +10,7 @@ export type ToolkitAgentCardReference =
   | { kind: 'run'; hostId: string; runId: string }
 export type ToolkitAgentCard = { reference: ToolkitAgentCardReference; metrics: ToolkitResultItem[] }
 export type ToolkitCapsuleReference = { label: string; capsuleId: string }
+export type ToolkitResultStatusMetric = { label: string; value: number | null; unit?: string }
 /** Inert display data. References never grant capabilities or define identity appearance. */
 export type ToolkitResultDocument = {
   schema: 'agentmux.toolkit.result.v1'; summary: string; items: ToolkitResultItem[]
@@ -17,6 +18,8 @@ export type ToolkitResultDocument = {
   agentCards?: { fields: ToolkitAgentCardField[]; items: ToolkitAgentCard[]; omittedItems: number }
   /** Stable page references. Authenticated provenance belongs to the enclosing execution, never this data. */
   capsules?: ToolkitCapsuleReference[]
+  /** One compact numeric reading from this execution. Null means unavailable. */
+  statusMetric?: ToolkitResultStatusMetric
 }
 const utf8 = new TextEncoder()
 function invalid(): never { throw new AgentMuxError('Toolkit result document is invalid or exceeds its budget.', 'CONTROL_PROTOCOL_ERROR') }
@@ -59,7 +62,7 @@ export function parseToolkitAgentCardReference(value: unknown): ToolkitAgentCard
 }
 /** Browser-safe public parser; typed children have explicit budgets, not generic Settings nesting. */
 export function parseToolkitResultDocument(value: unknown): ToolkitResultDocument {
-  const r = shape(value, ['schema', 'summary', 'items', 'links', 'notice'], ['agentCards', 'capsules'])
+  const r = shape(value, ['schema', 'summary', 'items', 'links', 'notice'], ['agentCards', 'capsules', 'statusMetric'])
   if (r.schema !== 'agentmux.toolkit.result.v1') invalid()
   text(r.summary); text(r.notice); array(r.items, 128, item)
   array(r.links, 16, value => {
@@ -88,6 +91,12 @@ export function parseToolkitResultDocument(value: unknown): ToolkitResultDocumen
       if (!isObjectId(page.capsuleId) || seen.has(page.capsuleId)) invalid()
       seen.add(page.capsuleId)
     })
+  }
+  if (Object.hasOwn(r, 'statusMetric')) {
+    const metric = shape(r.statusMetric, ['label', 'value'], ['unit'])
+    if (typeof metric.label !== 'string' || !metric.label.trim() || metric.label.length > 24 || /[\p{C}\p{Zl}\p{Zp}]/u.test(metric.label)) invalid()
+    if (metric.value !== null && (typeof metric.value !== 'number' || !Number.isFinite(metric.value))) invalid()
+    if (Object.hasOwn(metric, 'unit') && (typeof metric.unit !== 'string' || metric.unit.length > 12 || /[\p{C}\p{Zl}\p{Zp}]/u.test(metric.unit))) invalid()
   }
   if (utf8.encode(JSON.stringify(r)).length > TOOLKIT_RESULT_DOCUMENT_MAX_BYTES) invalid()
   return r as ToolkitResultDocument

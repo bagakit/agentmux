@@ -33,6 +33,7 @@ export type ToolkitDisplayProgram = { script: string; args: string[] }
 export type ToolkitAction = { id: string; label: string; script: string; args: string[] }
 export type ToolkitToolFields = {
   name: string; icon: string; enabled: boolean; statusBar: 'icon' | 'label'
+  showStatusMetric?: boolean
   /** Defaults to true; enabled tools load once at Host startup or activation. */
   autoStart?: boolean
   /** Omitted means a finite JavaScript ESM result; TUI scripts are shell commands. */
@@ -42,6 +43,7 @@ export type ToolkitToolFields = {
 export type ToolkitToolInput = ToolkitToolFields & { id: string }
 export type ToolkitPackageFields = {
   kind: 'package'; packagePath: string; enabled: boolean; statusBar: 'icon' | 'label'
+  showStatusMetric?: boolean
   autoStart?: boolean
   workspacePath: string; args: string[]
 }
@@ -108,9 +110,9 @@ export type ToolkitSnapshot = ToolkitMetricsSnapshot | ToolkitScriptSnapshot | T
 export type ToolkitDescriptor =
   | { kind: 'metrics'; toolId: 'performance'; name: string; readonly: true }
   | { kind: 'script'; toolId: string; name: string; readonly: boolean; revision: string
-      icon: string; enabled: boolean; statusBar: 'icon' | 'label'; autoStart?: boolean; display?: boolean; mode?: 'script' | 'tui' }
+      icon: string; enabled: boolean; statusBar: 'icon' | 'label'; autoStart?: boolean; showStatusMetric?: boolean; display?: boolean; mode?: 'script' | 'tui' }
   | { kind: 'package'; toolId: string; readonly: false; configRevision: string; path: string
-      enabled: boolean; statusBar: 'icon' | 'label'; autoStart?: boolean; name: string | null; icon: string | null
+      enabled: boolean; statusBar: 'icon' | 'label'; autoStart?: boolean; showStatusMetric?: boolean; name: string | null; icon: string | null
       availability: 'available' | 'unavailable'; reason: string | null; display?: boolean }
 export type ToolkitScript = { toolId: string; path: string | null; sha256: string; text: string }
 export const TOOLKIT_OPERATIONS = ['toolkit.list', 'toolkit.get', 'toolkit.script', 'toolkit.run',
@@ -182,7 +184,9 @@ function nullable(v: unknown, check: (v: unknown) => void) { if (v !== null) che
 function runRef(v: unknown) {
   if (v !== null) { const r = record(v, ['hostId', 'runId']); identity(r.hostId); identity(r.runId) }
 }
-const TOOL_FIELDS = ['name', 'icon', 'enabled', 'statusBar', 'workspacePath', 'script', 'args', 'actions', 'display', 'mode', 'autoStart'] as const
+const INLINE_REQUIRED_FIELDS = ['name', 'icon', 'enabled', 'statusBar', 'workspacePath', 'script', 'args'] as const
+const INLINE_OPTIONAL_FIELDS = ['actions', 'display', 'mode', 'autoStart', 'showStatusMetric'] as const
+const TOOL_FIELDS = [...INLINE_REQUIRED_FIELDS, ...INLINE_OPTIONAL_FIELDS] as const
 function field(key: typeof TOOL_FIELDS[number], value: unknown, code: string, allowBlankScript = false) {
   if (key === 'mode') { if (value !== 'script' && value !== 'tui') invalid(code); return }
   if (key === 'display') {
@@ -205,7 +209,7 @@ function field(key: typeof TOOL_FIELDS[number], value: unknown, code: string, al
     }
     return
   }
-  if (key === 'enabled' || key === 'autoStart') { if (typeof value !== 'boolean') invalid(code); return }
+  if (key === 'enabled' || key === 'autoStart' || key === 'showStatusMetric') { if (typeof value !== 'boolean') invalid(code); return }
   if (key === 'statusBar') { if (value !== 'icon' && value !== 'label') invalid(code); return }
   if (key === 'args') {
     if (!Array.isArray(value) || value.length > 32) invalid(code)
@@ -223,16 +227,18 @@ function field(key: typeof TOOL_FIELDS[number], value: unknown, code: string, al
 }
 /** Pure data validation; the host owns paths, icon choices, persistence and revision issuance. */
 export function parseToolkitToolFields(value: unknown, partial = false, code = 'CONTROL_PROTOCOL_ERROR'): ToolkitToolFields | Partial<ToolkitToolFields> {
-  const r = record(value, partial ? [] : TOOL_FIELDS.filter(key => key !== 'actions' && key !== 'display' && key !== 'mode' && key !== 'autoStart'), partial ? TOOL_FIELDS : ['actions', 'display', 'mode', 'autoStart'], code)
+  const r = record(value, partial ? [] : INLINE_REQUIRED_FIELDS, partial ? TOOL_FIELDS : INLINE_OPTIONAL_FIELDS, code)
   if (Buffer.byteLength(JSON.stringify(r)) > TOOLKIT_TOOL_FIELDS_MAX_BYTES) invalid(code)
   for (const key of Object.keys(r)) field(key as typeof TOOL_FIELDS[number], r[key], code, partial || r.mode === 'tui')
   if (r.mode === 'tui' && ((r.actions as ToolkitAction[] | undefined)?.length || r.display != null)) invalid(code)
   return r as ToolkitToolFields | Partial<ToolkitToolFields>
 }
-const PACKAGE_FIELDS = ['kind', 'packagePath', 'enabled', 'statusBar', 'workspacePath', 'args', 'autoStart'] as const
+const PACKAGE_REQUIRED_FIELDS = ['kind', 'packagePath', 'enabled', 'statusBar', 'workspacePath', 'args'] as const
+const PACKAGE_OPTIONAL_FIELDS = ['autoStart', 'showStatusMetric'] as const
+const PACKAGE_FIELDS = [...PACKAGE_REQUIRED_FIELDS, ...PACKAGE_OPTIONAL_FIELDS] as const
 export function parseToolkitPackageFields(value: unknown, partial = false, code = 'CONTROL_PROTOCOL_ERROR', allowMissingWorkspacePath = false): ToolkitPackageFields | Partial<ToolkitPackageFields> | ToolkitPackageCreateFields {
-  const r = record(value, partial ? [] : PACKAGE_FIELDS.filter(key => key !== 'autoStart' && (!allowMissingWorkspacePath || key !== 'workspacePath')),
-    partial ? PACKAGE_FIELDS : allowMissingWorkspacePath ? ['workspacePath', 'autoStart'] : ['autoStart'], code)
+  const r = record(value, partial ? [] : PACKAGE_REQUIRED_FIELDS.filter(key => !allowMissingWorkspacePath || key !== 'workspacePath'),
+    partial ? PACKAGE_FIELDS : allowMissingWorkspacePath ? ['workspacePath', ...PACKAGE_OPTIONAL_FIELDS] : PACKAGE_OPTIONAL_FIELDS, code)
   if (Buffer.byteLength(JSON.stringify(r)) > TOOLKIT_TOOL_FIELDS_MAX_BYTES) invalid(code)
   for (const key of Object.keys(r)) {
     if (key === 'kind') { if (r.kind !== 'package') invalid(code) }
@@ -248,7 +254,7 @@ export function parseToolkitConfigurationFields(value: unknown, partial = false,
     : parseToolkitToolFields(r, partial, code)
 }
 export function parseToolkitPackageConfiguration(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): ToolkitPackageConfiguration {
-  const r = record(value, [...PACKAGE_FIELDS.filter(key => key !== 'autoStart'), 'id', 'revision'], ['autoStart'], code)
+  const r = record(value, [...PACKAGE_REQUIRED_FIELDS, 'id', 'revision'], PACKAGE_OPTIONAL_FIELDS, code)
   if (Buffer.byteLength(JSON.stringify(r)) > TOOLKIT_DEFINITION_MAX_BYTES) invalid(code)
   const { id, revision, ...fields } = r
   identity(id, code); identity(revision, code)
@@ -299,7 +305,7 @@ function packageSource(value: unknown, actions: ToolkitAction[] | undefined, dis
   return r as ToolkitPackageSource
 }
 export function parseToolkitToolDefinition(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): ToolkitToolDefinition {
-  const r = record(value, [...TOOL_FIELDS.filter(key => key !== 'actions' && key !== 'display' && key !== 'mode' && key !== 'autoStart'), 'id', 'revision'], ['actions', 'display', 'mode', 'autoStart', 'package'], code)
+  const r = record(value, [...INLINE_REQUIRED_FIELDS, 'id', 'revision'], [...INLINE_OPTIONAL_FIELDS, 'package'], code)
   if (Buffer.byteLength(JSON.stringify(r)) > TOOLKIT_DEFINITION_MAX_BYTES) invalid(code)
   const { id, revision, package: source, ...fields } = r
   identity(id, code); identity(revision, code)
@@ -448,10 +454,11 @@ export function parseToolkitResult(operation: ToolkitOperation, value: unknown):
     for (const value of r.tools) {
       const source = settingsResourceRecord(value, 'CONTROL_PROTOCOL_ERROR')
       const tool = source.kind === 'package'
-        ? record(source, ['kind', 'toolId', 'name', 'readonly', 'icon', 'enabled', 'statusBar', 'configRevision', 'path', 'availability', 'reason'], ['display', 'autoStart'])
-        : record(source, ['kind', 'toolId', 'name', 'readonly'], ['revision', 'icon', 'enabled', 'statusBar', 'display', 'mode', 'autoStart'])
+        ? record(source, ['kind', 'toolId', 'name', 'readonly', 'icon', 'enabled', 'statusBar', 'configRevision', 'path', 'availability', 'reason'], ['display', 'autoStart', 'showStatusMetric'])
+        : record(source, ['kind', 'toolId', 'name', 'readonly'], ['revision', 'icon', 'enabled', 'statusBar', 'display', 'mode', 'autoStart', 'showStatusMetric'])
       identity(tool.toolId)
       if (Object.hasOwn(tool, 'autoStart')) field('autoStart', tool.autoStart, 'CONTROL_PROTOCOL_ERROR')
+      if (Object.hasOwn(tool, 'showStatusMetric')) field('showStatusMetric', tool.showStatusMetric, 'CONTROL_PROTOCOL_ERROR')
       if (Object.hasOwn(tool, 'display') && typeof tool.display !== 'boolean') invalid()
       if (tool.kind === 'package') nullable(tool.name, value => field('name', value, 'CONTROL_PROTOCOL_ERROR'))
       else field('name', tool.name, 'CONTROL_PROTOCOL_ERROR')
@@ -460,7 +467,7 @@ export function parseToolkitResult(operation: ToolkitOperation, value: unknown):
         if (tool.toolId !== 'performance' || tool.readonly !== true || Object.keys(tool).length !== 4) invalid()
         builtin++
       } else if (tool.kind === 'script') {
-        if (tool.toolId === 'performance' || typeof tool.readonly !== 'boolean' || Object.keys(tool).length !== 8 + (Object.hasOwn(tool, 'display') ? 1 : 0) + (Object.hasOwn(tool, 'mode') ? 1 : 0) + (Object.hasOwn(tool, 'autoStart') ? 1 : 0)) invalid()
+        if (tool.toolId === 'performance' || typeof tool.readonly !== 'boolean' || !['revision', 'icon', 'enabled', 'statusBar'].every(key => Object.hasOwn(tool, key))) invalid()
         identity(tool.revision); field('icon', tool.icon, 'CONTROL_PROTOCOL_ERROR'); field('enabled', tool.enabled, 'CONTROL_PROTOCOL_ERROR'); field('statusBar', tool.statusBar, 'CONTROL_PROTOCOL_ERROR')
         if (Object.hasOwn(tool, 'mode')) field('mode', tool.mode, 'CONTROL_PROTOCOL_ERROR')
         if (tool.mode === 'tui' && tool.display === true) invalid()
