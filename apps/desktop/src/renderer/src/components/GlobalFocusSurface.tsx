@@ -34,7 +34,7 @@ import { useFocusProjectOrder, type FocusProjectOrder } from '../lib/use-focus-p
 import { FocusGroupDiscussion } from './FocusGroupDiscussion'
 import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
 import { focusLaneOrigins, type FocusSourceType } from '../lib/focus-lane-origin'
-import { EMPTY_FOCUS_FILTERS, FOCUS_FILTER_STATES, focusInteractionTime, focusMatchesProject, focusMatchesState, focusMatchesTypes, type FocusFilters as FocusFilterSelection } from '../lib/focus-filters'
+import { EMPTY_FOCUS_FILTERS, FOCUS_FILTER_STATES, focusInteractionTime, focusMatchesProject, focusMatchesState, focusMatchesTypes, type FocusFilters as FocusFilterSelection, type FocusStateFilter } from '../lib/focus-filters'
 import { FocusFilters } from './FocusFilters'
 import { readSurveyItems, surveyItemLocations } from '../lib/survey-exploration-name'
 import { effectiveSurveyOrganization } from '../lib/survey-list'
@@ -424,7 +424,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     return { locations, sources, unplaced, descriptions }
   }, [searchResult, filterContexts, searchCatalog, executionHistory, tabs, config?.workspaces, config?.hosts, layouts])
 
-  const lanesByContext = focusLanesByContext(filterLanes)
+  const lanesByContext = useMemo(() => focusLanesByContext(filterLanes), [filterLanes])
   // The common Region choice is independent of both the project filter and Agent MRU.
   const resourceLaneIds = new Set(currentSurface && currentSurface.kind !== 'agent' && currentSurface.kind !== 'terminal'
     ? filterLanes.filter(lane => lane.workspaceId === currentSurface.workspaceId
@@ -437,11 +437,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       occurrence.display.groupId === currentReference.groupId && occurrence.display.tabId === currentReference.tabId && occurrence.display.regionId === currentReference.regionId)) : []
   const currentLaneId = currentContext ? currentLanes.length === 1 ? currentLanes[0]!.id : null
     : resourceLaneIds.size === 1 ? resourceLaneIds.values().next().value ?? null : null
-  const projectsForRow = (row: typeof executionRows[number]) => [...new Set((lanesByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []).map(focusLaneProjectKey))]
-  const typesForRow = (row: typeof executionRows[number]): readonly FocusSourceType[] => {
-    const lanes = lanesByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []
-    return [...new Set(lanes.flatMap(lane => laneOrigins.get(lane.id)?.contextTypes?.get(focusTopicContextKey(row.hostId, row.id)) ?? ['unknown' as const]))]
-  }
+  const projectsForRow = useCallback((row: typeof executionRows[number]) =>
+    [...new Set((lanesByContext.get(focusTopicContextKey(row.hostId, row.id)) ?? []).map(focusLaneProjectKey))], [lanesByContext])
+  const typesForRow = useCallback((row: typeof executionRows[number]): readonly FocusSourceType[] => {
+    const key = focusTopicContextKey(row.hostId, row.id)
+    const lanes = lanesByContext.get(key) ?? []
+    return [...new Set(lanes.flatMap(lane => laneOrigins.get(lane.id)?.contextTypes?.get(key) ?? ['unknown' as const]))]
+  }, [lanesByContext, laneOrigins])
   const localHosts = useMemo(() => new Set(config?.hosts.filter(host => host.kind === 'local').map(host => host.id)), [config?.hosts])
   const now = Date.now()
   const interactionDuration = filters.interactionMinutes === undefined ? undefined : filters.interactionMinutes * 60_000
@@ -461,8 +463,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const timer = setTimeout(() => invalidateInteractionClock(clock => clock + 1), Math.max(0, nextInteractionExpiry - Date.now()))
     return () => clearTimeout(timer)
   }, [nextInteractionExpiry, visible])
-  const matching = searched.filter(row => (filters.projects.length === 0 || projectsForRow(row).some(key => focusMatchesProject(key, filters.projects))) && focusMatchesTypes(typesForRow(row), filters.types))
-  const matched = matching.filter(row => focusMatchesState(row, filters.states))
+  const matching = filters.projects.length || filters.types.length ? searched.filter(row =>
+    (!filters.projects.length || projectsForRow(row).some(key => focusMatchesProject(key, filters.projects))) &&
+    (!filters.types.length || focusMatchesTypes(typesForRow(row), filters.types))) : searched
+  const matched = filters.states.length ? matching.filter(row => focusMatchesState(row, filters.states)) : matching
   const revealRow = revealedContext?.lane === 'execution' ? revealedContext.context : null
   const executionIds = new Set(executionRows.map(row => focusTopicContextKey(row.hostId, row.id)))
   const matchedExecution = matched.filter(row => executionIds.has(focusTopicContextKey(row.hostId, row.id)))
@@ -506,7 +510,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const currentProjectKeys = new Set(boardLanes.map(focusScanProjectKey))
   const boardHistory = filteredRetainedProjects.filter(item => item.recent || currentProjectKeys.has(item.key))
   const pastProjects = filteredRetainedProjects.filter(item => !item.recent && !currentProjectKeys.has(item.key))
-  const pastProjectCount = filteredRetainedProjects.filter(item => !item.recent && !currentProjectKeys.has(item.key)).length
   const readProjectHistory = useCallback((at: number) => {
     if (at > 0) setHistoryWindowRequest(current => ({ at, sequence: (current?.sequence ?? 0) + 1 }))
   }, [])
@@ -562,18 +565,24 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       ...retainedProjects.map(item => ({ id: item.key, name: item.name, hostId: item.hostId }))].map(item => [item.id, item])).values()]
     const names = new Map<string, number>(), hosts = new Map(config?.hosts.map(host => [host.id, host.label]))
     for (const item of options) names.set(item.name, (names.get(item.name) ?? 0) + 1)
-    return options.map(item => ({ ...item, name: names.get(item.name)! > 1 ? `${item.name} · ${hosts.get(item.hostId) || item.hostId}` : item.name }))
+    return options.map(item => ({ ...item, name: names.get(item.name)! > 1 ? `${item.name} · ${hosts.get(item.hostId) || item.hostId}` : item.name, count: 0 }))
   }, [filterLanes, retainedProjects, config?.hosts])
-  // Facets reuse the same supplied observations, with only their own dimension
-  // excluded. No history reads, owner writes or unrelated-session queries.
-  const projectCounts = new Map<string, number>(), stateCounts = new Map<import('../lib/focus-filters').FocusStateFilter, number>(), typeCounts = new Map<FocusSourceType, number>()
-  for (const row of searched) {
-    const keys = projectsForRow(row), types = typesForRow(row)
-    const projectMatch = filters.projects.length === 0 || keys.some(key => focusMatchesProject(key, filters.projects)), typeMatch = focusMatchesTypes(types, filters.types), stateMatch = focusMatchesState(row, filters.states)
-    if (typeMatch && stateMatch) for (const key of keys) projectCounts.set(key, (projectCounts.get(key) ?? 0) + 1)
-    if (projectMatch && typeMatch) for (const state of FOCUS_FILTER_STATES) if (focusMatchesState(row, [state.id])) stateCounts.set(state.id, (stateCounts.get(state.id) ?? 0) + 1)
-    if (projectMatch && stateMatch) for (const type of types) typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1)
-  }
+  const filterOptions = useMemo(() => {
+    const states = new Map<FocusStateFilter, number>(), types = new Map<FocusSourceType, number>()
+    if (!visible || !inspectingFilters) return { projects: projectOptions, states, types }
+
+    // Each open-menu facet excludes only its own dimension.
+    const projectCounts = new Map<string, number>()
+    for (const row of searched) {
+      const keys = projectsForRow(row), sourceTypes = typesForRow(row)
+      const projectMatch = !filters.projects.length || keys.some(key => focusMatchesProject(key, filters.projects))
+      const typeMatch = focusMatchesTypes(sourceTypes, filters.types), stateMatch = focusMatchesState(row, filters.states)
+      if (typeMatch && stateMatch) for (const key of keys) projectCounts.set(key, (projectCounts.get(key) ?? 0) + 1)
+      if (projectMatch && typeMatch) for (const state of FOCUS_FILTER_STATES) if (focusMatchesState(row, [state.id])) states.set(state.id, (states.get(state.id) ?? 0) + 1)
+      if (projectMatch && stateMatch) for (const type of sourceTypes) types.set(type, (types.get(type) ?? 0) + 1)
+    }
+    return { projects: projectOptions.map(option => ({ ...option, count: projectCounts.get(option.id) ?? 0 })), states, types }
+  }, [visible, inspectingFilters, projectOptions, searched, projectsForRow, typesForRow, filters])
   const [moteChoices, setMoteChoices] = useState<{ id: string; references: WorkbenchProjectionSelection[] } | null>(null)
   const moteChoicesRef = useRef<HTMLDivElement>(null)
   const choiceFocusOrigin = useRef<Element | null>(null)
@@ -674,7 +683,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
               <label className="global-board-search"><ThemeActionSearchIcon size={13} /><TextInput ref={searchRef} aria-label="Search contexts" placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Enter searches case-sensitive text in retained conversations." onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); historySearch.start() } }} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
               {trimmedQuery ? <button type="button" className="focus-search-history-trigger" aria-label="Search retained conversation text" title="Search conversations · Enter" onClick={() => historySearch.start()}><ConversationSearchIcon size={13} /></button> : null}
             </>}
-            options={{ projects: projectOptions.map(option => ({ ...option, count: projectCounts.get(option.id) ?? 0 })), states: stateCounts, types: typeCounts }} />
+            options={filterOptions} />
           <FocusScanActions active={visible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onOpenLocation={onSelectLocation} />
         </div>
       </div>
@@ -712,7 +721,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
               {filtering ? <button type="button" className="focus-project-lanes__clear" onClick={clearLocalFilters}>Clear filters</button> : null}
             </p> : null}
           </div></WorkbenchPresentationContext.Provider>
-          <FocusRetainedProjects projects={pastProjects} total={pastProjectCount} onRead={readProjectHistory} />
+          <FocusRetainedProjects projects={pastProjects} total={pastProjects.length} onRead={readProjectHistory} />
         </div></FocusSavedHistory>
       </div>}
       </div>
