@@ -341,15 +341,15 @@ source keeps the original input and healthy Main available.
 
 ### Rollover and Discussion recovery
 
-Quick preferences can save `conversationRollover:{kind:'keep-current'}` or
-`{kind:'idle',idleMs:...}` through their original MOTE CAS. Missing preserves the current role
-and original recovery. The Host checks only a new explicit Query, using its saved policy
-revision and exact Main input/native idle source; heartbeat, UI time and an unavailable Run
-are not dialogue idle. Before a new input is admitted, a due result has
-`disposition:'rollover-required'` and the original decision. Keep the Query and reuse that
-decision's exact creation operation in original no-input Main setup. Existing pending input
-routes remain on their original Agent. Unknown optional idle/activity facts retain the healthy current path
-and an explicit source issue, without an automatic replacement.
+Quick preferences govern idle rotation. Only `{kind:'idle',idleMs:...}` enables it.
+The Host checks the exact current Main and an explicit new Query. A Main that
+can be restored keeps its original Session. When Core confirms the exact Run
+ended and it has no native recovery source, the next unclaimed Query can
+continue independently of idle rotation. A due result carries
+`disposition:'rollover-required'` and the original decision. Keep that Query
+and reuse the exact creation operation in the existing Main setup. A read,
+heartbeat, offline Host or unknown Start never authorizes a replacement.
+Existing pending inputs keep their original routes.
 
 Changing the saved default Executor ID also rotates on the next new logical Main Query,
 including another Executor of the same Provider. It is independent of idle keep-current;
