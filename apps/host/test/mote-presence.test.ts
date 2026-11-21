@@ -189,6 +189,7 @@ it('a supervision heartbeat freezes the exact original Mote input and shares the
   expect(loop.managedScheduleNote).toContain('Original Zone: ' + f.target.zoneId)
   for (const value of Object.values(f.target.expectedResource)) expect(loop.managedScheduleNote).toContain(value)
   expect(loop.managedScheduleNote).toContain('amux space mote dialogue supervision read --help')
+  expect(loop.managedScheduleNote).toContain('Leave recurring work to its dedicated schedule.')
   const original=await f.f.client.readAgentFuturePromptIntent('main',loop.futureIntentId!)
   expect(original).toMatchObject({operationId:loop.creationOperationId,prompt:loop.prompt,continuitySource:loop.managedSource})
   await f.manager.check(f.advance())

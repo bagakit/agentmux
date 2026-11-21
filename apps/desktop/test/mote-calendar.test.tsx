@@ -284,12 +284,29 @@ describe('Mote calendar original schedule consumer', () => {
       await act(async () => care.click())
       expect(row('fixed-care')).toBeTruthy()
       expect(row('fixed-care')?.textContent).not.toContain('Cancel arrangement')
-      const manage = pane.querySelector<HTMLButtonElement>('[aria-label="Manage automatic care"]')!
+      const plugin = pane.querySelector<HTMLInputElement>('[aria-label="Show ' + definition.title + ' on calendar"]')!
+      await act(async () => { personal.click(); care.click(); plugin.click() })
+      expect([personal, care, plugin].every(input => !input.checked)).toBe(true)
+      await button('Subscriptions')
+      expect(row('original-directory')).toBeNull()
+      await button('Subscriptions')
+      expect(row('plugin-subscription')).toBeNull()
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active={false} />)
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+      await vi.waitFor(() => {
+        expect(row('original-directory')).toBeTruthy()
+        expect(row('fixed-care')).toBeTruthy()
+        expect(row('plugin-subscription')).toBeTruthy()
+      })
+      expect([...dom.container.querySelectorAll<HTMLInputElement>('[aria-label="Subscribed schedules"] input[type=checkbox]')]
+        .map(input => input.checked)).toEqual([true, true, true])
+      expect(fixture!.manager.list().every(record => record.status === 'active')).toBe(true)
+      const manage = dom.container.querySelector<HTMLButtonElement>('[aria-label="Manage automatic care"]')!
       await act(async () => { manage.click() })
       await vi.waitFor(() => expect(document.querySelector('.mote-quick-mode-dialog .mote-quick-mode__heartbeat')).toBeTruthy())
       expect(quickRead).toHaveBeenCalledWith({ kind: 'quick', target: moteTarget, includeChoices: false })
       await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Close automatic care"]')!.click() })
-      expect(pane.contains(manage)).toBe(true)
+      expect(dom.container.querySelector('[aria-label="Subscribed schedules"]')?.contains(manage)).toBe(true)
       expect(api.schedule.pause).not.toHaveBeenCalled()
       expect(api.schedule.resume).not.toHaveBeenCalled()
       expect(api.schedule.cancel).not.toHaveBeenCalled()
