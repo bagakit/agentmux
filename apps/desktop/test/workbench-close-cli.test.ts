@@ -146,6 +146,97 @@ async function fixture(options: { originalSource?: boolean; unplacedAgent?: bool
     apply: (record: Core.SpaceCloseReceipt) => cli('apply', { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: core.spaceCloseDecisions(record.plan) }) }
 }
 
+it.runIf(business).each(['close Main', 'close Source', 'discard removed Source'] as const)('releases native file observation only with its final consumer after %s', async action => {
+  const sourceFirst = action !== 'close Main'
+  const f = await fixture()
+  const [{ createWorkbenchTab, documentKey, fileDocumentKey }, { FileObservationRegistry }, { fileSourceWorkspaceId }] = await Promise.all([
+    import('../src/renderer/src/lib/workbench-tabs.js'), import('../src/main/file-observation-registry.js'),
+    import('../src/renderer/src/lib/file-source-workspace.js')
+  ])
+  const workspace = f.store.getState().config!.workspaces[0]!, path = 'same-name.txt'
+  const local = { kind: 'file' as const, workspaceId: workspace.id, path, regionId: 'main-file' }
+  const sourceResource = { hostId: 'local', workspaceId: 'source-workspace', workspacePath: join(f.root, 'foreign-source') }
+  const sourceDocument = { path, content: 'Independent Source', revision: 'source-revision', readSource: {
+    target: { hostId: 'source-host', expectedRuntimeId: 'original-runtime' },
+    resource: { ...sourceResource, zoneId: 'source-zone', zonePath: sourceResource.workspacePath, path },
+    query: { zoneId: 'source-zone', path, expectedResource: sourceResource }
+  } }
+  const source = { ...local, regionId: 'source-file', documentScope: fileSourceWorkspaceId(workspace.id, sourceDocument.readSource, path) }
+  const localKey = fileDocumentKey(local), sourceKey = fileDocumentKey(source)
+  const tabs = [createWorkbenchTab('local-file-tab', local), createWorkbenchTab('source-file-tab', source)]
+  f.store.setState(state => ({
+    tabs: { ...state.tabs, ...Object.fromEntries(tabs.map(tab => [tab.id, tab])) },
+    layouts: { W: createWorkspaceLayout('G', [...state.layouts.W!.groups[0]!.tabOrder, ...tabs.map(tab => tab.id)]) },
+    documents: { ...state.documents, [sourceKey]: sourceDocument }
+  }))
+  await writeFile(join(f.root, path), 'Original Main file')
+  const observations = new FileObservationRegistry()
+  cleanup.push(() => observations.dispose())
+  const release = vi.fn(async () => {})
+  const observe = vi.spyOn(f.api.files, 'observe').mockImplementation((workspaceId, path, reportUnsupported) =>
+    observations.observe(documentKey(workspaceId, path), async () => release, reportUnsupported))
+  const unobserve = vi.spyOn(f.api.files, 'unobserve').mockImplementation((workspaceId, path) =>
+    observations.unobserve(documentKey(workspaceId, path)))
+  vi.spyOn(f.api.files, 'read').mockImplementation(async (_workspaceId, filePath) => ({
+    status: 'read', document: { path: filePath, content: await readFile(join(f.root, filePath), 'utf8'), revision: 'main-revision' }
+  }))
+  await f.store.getState().attachPersistedFileDocument(workspace.id, path, { tabId: tabs[0]!.id, surface: local })
+  expect(observe).toHaveBeenCalledExactlyOnceWith(workspace.id, path, true)
+  expect(f.store.getState().documents[localKey]?.content).toBe('Original Main file')
+  const close = async (tabId: string) => {
+    const prepared = (await f.rpc.call('space.close.prepare', { operationId: 'observer-close-' + tabId,
+      target: { kind: 'tab-occurrence', displayWorkspaceId: workspace.id, groupId: 'G', tabId }, keepAgentSessions: true })).operation!
+    const applied = await f.rpc.call('space.close.apply', { operationId: prepared.operationId,
+      expectedPlanDigest: prepared.planDigest, decisions: core.spaceCloseDecisions(prepared.plan) })
+    expect(applied.operation).toMatchObject({ outcome: 'applied', clientProjection: { applied: true } })
+    expect(f.store.getState().tabs[tabId]).toBeUndefined()
+  }
+
+  if (action === 'discard removed Source') {
+    f.store.setState(state => ({ documentIssues: { ...state.documentIssues, [sourceKey]: { kind: 'deleted' } } }))
+    await f.store.getState().reloadDocument(tabs[1]!.id, source.regionId)
+    expect(f.store.getState().tabs[tabs[1]!.id]).toBeUndefined()
+    expect(f.store.getState().layouts[workspace.id]!.groups[0]!.tabOrder).not.toContain(tabs[1]!.id)
+  } else await close(tabs[sourceFirst ? 1 : 0]!.id)
+  expect(release).toHaveBeenCalledTimes(sourceFirst ? 0 : 1)
+  expect(f.store.getState().documents[sourceFirst ? localKey : sourceKey]?.content).toBe(sourceFirst ? 'Original Main file' : sourceDocument.content)
+  await close(tabs[sourceFirst ? 0 : 1]!.id)
+  expect(unobserve).toHaveBeenCalledExactlyOnceWith(workspace.id, path)
+  expect(release).toHaveBeenCalledTimes(1)
+  expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+  if (action !== 'discard removed Source') return
+
+  const pendingPath = 'pending-native.txt'
+  await writeFile(join(f.root, pendingPath), 'Pending Main file')
+  let finishRead!: () => void
+  let enteredRead!: () => void
+  const reading = new Promise<void>(resolve => { enteredRead = resolve })
+  const hold = new Promise<void>(resolve => { finishRead = resolve })
+  cleanup.push(async () => finishRead())
+  vi.mocked(f.api.files.read).mockImplementationOnce(async (_workspaceId, filePath) => {
+    enteredRead()
+    await hold
+    return { status: 'read', document: { path: filePath, content: await readFile(join(f.root, filePath), 'utf8'), revision: 'pending-revision' } }
+  })
+  const releaseAux = f.store.getState().observeNoteFile({
+    workspaceId: workspace.id, hostId: workspace.hostId, workspacePath: workspace.path, path: pendingPath, noteId: 'pending-note'
+  }, 'temporary-reader', false)
+  const opening = f.store.getState().openFile(pendingPath, 'G', undefined, workspace.id)
+  await Promise.race([reading, opening])
+  expect(observe).toHaveBeenLastCalledWith(workspace.id, pendingPath, true)
+  releaseAux()
+  expect(unobserve).toHaveBeenCalledTimes(1)
+  finishRead()
+  expect(await opening).toBe(true)
+  expect(f.store.getState().documents[documentKey(workspace.id, pendingPath)]?.content).toBe('Pending Main file')
+  const opened = Object.values(f.store.getState().tabs).find(tab =>
+    Object.values(tab.regions).some(region => region.kind === 'file' && region.workspaceId === workspace.id && region.path === pendingPath))
+  if (!opened) throw new Error('Expected the opened File Region')
+  await close(opened.id)
+  expect(unobserve).toHaveBeenLastCalledWith(workspace.id, pendingPath)
+  expect(release).toHaveBeenCalledTimes(2)
+}, 60_000)
+
 it.runIf(business).each(['placement', 'draft'] as const)('retains a newer %s saved after Renderer close reconciliation', async change => {
   const f = await fixture({ unplacedAgent: true })
   const { addWorkbenchRegion, documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
