@@ -27,6 +27,10 @@ Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早
 
 Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
+Grok 的原生提问在同一个入口处理。Oh My Pi 的选项及自填表单也在这里回答，可在提交前逐题修改，并区分拒绝和取消。使用 `amux agent interaction respond --input FILE` 时，保留原 Session、Run、请求与 operation ID。每一题使用原 `questionId` 加上原 `optionId` 或允许填写的 `text`。AgentMux 支持可核实的单选、布尔和文本形状。
+
+在 Grok 的 ACP 会话中，使用 `amux agent input inspect --input FILE` 读取正在运行的原 prompt 的 `record.admission.native.requestId`。向同一个 Agent 追加输入时，用 `amux agent input submit --input FILE` 的 `native-conversation` 意图填写原 Provider、原会话 ID 和 `expectedTurnId`。该追加只送到原活动回合，Grok 返回排队时才记为已接纳，原回合仍由自己的 prompt 回包确认。
+
 会话提供模型、推理力度或模式等选项时，输入框的 **Session settings** 显示原生当前值和可选项。切换完成以原会话返回的整组配置为准。CLI 可用 `amux agent configuration inspect --host HOST --session SESSION --run RUN` 读取原选项和修订，用 `amux agent configuration set --input FILE` 提交该原 Run 的选择。回执未知时，用 `inspect --operation-id OPERATION` 查询原操作。
 
 图片随原输入提交，只有原 ACP 连接声明支持图片时才投递。当前连接报告上下文用量时，输入框与 Agent 详情显示原生已用量和总容量。恢复同一健康 Run 后能读取它最后的原生样本，新 Run 使用自己的观察。
@@ -35,4 +39,14 @@ Antigravity 的原生单选问题在原 Session 的问答入口作答。回合�
 
 Antigravity 标准配置下，按原 ACP 返回的原生 ID 找到对话文件，沿既有 Conversation 历史读取。自定义原生数据目录缺少已核实的绑定时，历史来源仍待确认。原生提问、分支和压缩须各自验证；ACP 适配声明本身不表示可调用。
 
+Oh My Pi 的 ACP 运行与冷恢复沿原生句柄。磁盘历史仍待确认。原生会话响应不提供当前持久文件的定位符，扩展可以在维持同一个 ACP 句柄时替换或移动磁盘会话。
+
 可用的原生能力取决于选定 Executor 运行的二进制与账号环境。协议定义见 [ACP v1 会话](https://agentclientprotocol.com/protocol/v1/session-setup)、[ACP v1 回合](https://agentclientprotocol.com/protocol/v1/prompt-turn)与 [ACP v1 会话选项](https://agentclientprotocol.com/protocol/v1/session-config-options)。
+
+### Pi 原生 RPC
+
+Pi 的 **Interaction** 提供 **Terminal** 和 **RPC**，默认选择 Terminal。使用 `agent open --launch-options` 时，传入包含 `{"interaction":"rpc"}` 的 JSON 文件。选定 Executor 的命令、参数、工作目录和环境用于运行 `pi --mode rpc`。原生进程健康时，Core 重接原 Run。冷恢复使用已确认落盘的原 `sessionFile`，等待该进程回读同一文件和会话 ID 后继续输入。
+
+扩展的单选、确认、文本输入及编辑器请求在原 Session 的问答界面作答。CLI 沿 `agent inspect` 和 `agent interaction respond --input FILE` 操作同一原生请求，并可取消。`native-rpc-written` 记录向原 RPC 连接写入响应。输入通过 `agent input submit` 取得 Pi 的原生接纳回执，回合状态由后续原生事件报告。
+
+使用 **Session settings** 或 `agent configuration inspect` 查看原模型、推理值及其可用选项。通过 `agent configuration set --input FILE` 提交明确选择，回执以原会话报告的变更后配置为准。相关命令和扩展交互见 [Pi RPC 命令](https://docs.pi.dev/latest/rpc-commands)与 [Pi RPC 扩展交互](https://docs.pi.dev/latest/rpc-extension-ui)。
