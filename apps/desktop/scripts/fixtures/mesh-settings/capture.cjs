@@ -17,6 +17,101 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--cluster-frame') {
+   const until = async test => {
+     for (let i = 0; i < 120; i++) { if (await evaluate(test)) return; await delay(50) }
+     throw Error(test)
+   }
+   const click = async selector => {
+     const element = `document.querySelector(${JSON.stringify(selector)})`
+     await until(`${element}?.checkVisibility()`)
+     await evaluate(`${element}.click()`)
+   }
+   const activePane = "document.querySelector('.settings-content__scroll[data-settings-pane]:not([hidden])')"
+   const metrics = () => evaluate(`(() => {
+     const pane = ${activePane}
+     const body = pane.querySelector('.cluster-workspace').getBoundingClientRect()
+     const title = document.querySelector('.settings-content__title').getBoundingClientRect()
+     const actions = document.querySelector('.settings-content__actions').getBoundingClientRect()
+     const subtitle = document.querySelector('.settings-content__title p')
+     return {
+       viewport: innerWidth, contentWidth: body.width,
+       leftDifference: Math.abs(title.left - body.left), rightDifference: Math.abs(actions.right - body.right),
+       subtitleLines: Math.round(subtitle.clientHeight / parseFloat(getComputedStyle(subtitle).lineHeight)),
+       actionsClear: title.right <= actions.left, horizontalOverflow: pane.scrollWidth - pane.clientWidth
+     }
+   })()`)
+   const navigate = target => click(`.settings-sidebar [data-settings-target="${target}"]`)
+   window.setContentSize(2280, 980)
+   await window.loadURL(url + '?scenario=cluster-settings')
+   await until("document.querySelector('.mesh-explorer__canvas')?.checkVisibility()")
+   await frame('cluster-mesh-ultrawide')
+   receipt.mesh = await metrics()
+   await navigate('network-node')
+   await frame('cluster-node-ultrawide')
+   receipt.node = await metrics()
+   await window.loadURL(url + '?scenario=gateway-join')
+   await click('.cluster-overview-header .primary-button')
+   const code = "document.querySelector('[aria-label=\"Gateway connection code\"]')"
+   await until(`${code}?.checkVisibility()`)
+   await evaluate(`(() => {
+     const field = ${code}
+     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, meshFixture.workflowCode)
+     field.dispatchEvent(new Event('input', {bubbles:true}))
+   })()`)
+   await until("document.querySelector('.mesh-join-form [type=submit]')?.disabled === false")
+   await click('.mesh-join-form [type=submit]')
+   await until("document.querySelector('.mesh-join-result')?.textContent.includes('Gateway connection not yet confirmed')")
+   await click('.mesh-join-check')
+   await until("document.querySelector('.mesh-join-result strong')?.textContent.startsWith('Checked.')")
+   await frame('cluster-quick-join-ultrawide')
+   receipt.quick = await metrics()
+
+   window.setContentSize(530, 668)
+   await window.loadURL(url + '?scenario=cluster-settings')
+   await evaluate("meshFixture.theme('light')")
+   const canvas = "document.querySelector('.mesh-explorer__canvas .react-flow__pane')"
+   const viewport = "document.querySelector('.mesh-explorer__canvas .react-flow__viewport')"
+   await until(`${canvas}?.checkVisibility()`)
+   await evaluate(`${canvas}.scrollIntoView({block:'center'})`)
+   await frame('cluster-mesh-map-narrow')
+   const before = await evaluate(`(() => {
+     const rect = ${canvas}.getBoundingClientRect()
+     const x = Math.round(rect.left + rect.width / 2)
+     const y = Math.round((Math.max(rect.top, ${activePane}.getBoundingClientRect().top) + Math.min(rect.bottom, innerHeight)) / 2)
+     return { x, y, hit: Boolean(document.elementFromPoint(x, y)?.closest('.react-flow__pane')),
+       scroll: ${activePane}.scrollTop, transform: ${viewport}.style.transform }
+   })()`)
+   assert.equal(before.hit, true, 'the wheel hit must be inside the real map pane')
+   window.webContents.debugger.attach('1.3')
+   await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+     type: 'mouseWheel', x: before.x, y: before.y, deltaY: 125, deltaX: 0,
+   })
+   await delay(350)
+   const after = await evaluate(`({scroll: ${activePane}.scrollTop, transform: ${viewport}.style.transform})`)
+   await evaluate(`document.querySelector('[aria-label="Zoom in network"]').click()`)
+   await until(`${viewport}.style.transform !== ${JSON.stringify(after.transform)}`)
+   window.webContents.debugger.detach()
+   receipt.wheel = { pageScrolled: after.scroll > before.scroll, mapStayed: after.transform === before.transform, explicitZoom: true }
+   await evaluate(`${activePane}.scrollTop = ${activePane}.scrollHeight`)
+   await frame('cluster-mesh-machines-narrow')
+   receipt.narrow = await evaluate(`(() => {
+     const pane = ${activePane}
+     const action = Array.from(pane.querySelectorAll('.cluster-machine-manage')).at(-1)
+     const bounds = action.getBoundingClientRect()
+     return { horizontalOverflow: pane.scrollWidth - pane.clientWidth,
+       tailActionVisible: bounds.top >= pane.getBoundingClientRect().top && bounds.bottom <= innerHeight }
+   })()`)
+   for (const [page, layout] of [['Mesh', receipt.mesh], ['Node', receipt.node], ['Quick', receipt.quick]]) {
+     assert.ok(layout.viewport >= 2000 && layout.contentWidth <= 1081, `${page} must use a bounded ultra-wide reading column`)
+     assert.ok(layout.leftDifference <= 2 && layout.rightDifference <= 2 && layout.subtitleLines === 1 && layout.actionsClear,
+       `${page} header must align with the reading column without wrapping or colliding: ${JSON.stringify(layout)}`)
+   }
+   assert.deepEqual(receipt.wheel, { pageScrolled: true, mapStayed: true, explicitZoom: true })
+   assert.deepEqual(receipt.narrow, { horizontalOverflow: 0, tailActionVisible: true })
+   receipt.passed = true
+   return
+ }
  if (scenario === '--cluster-settings') {
    const until = async test => { for (let i = 0; i < 120; i++) { if (await evaluate(test)) return; await delay(50) } throw Error(test) }
    const click = async selector => {

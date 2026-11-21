@@ -12,6 +12,8 @@ Use capture.cjs with the private preview URL, absolute or relative private userD
 
 `--cluster-settings` captures Mesh, its machine section, all four Node panels, and Quick’s landing and journeys. It also checks the 430 px section picker and horizontal overflow, then verifies that reduced motion removes the task entrance animation.
 
+`--cluster-frame` opens Mesh, Node and the configured Quick gateway flow at 2280 px and measures their shared title, Close action and reading column. In short, narrow Mesh, it sends a native wheel event hit-tested on the map, verifies that the page scrolls while the map stays put, and uses the map’s zoom control separately. The last saved machine must be reachable using the same scroll pane. [Cluster presentation contract](../../../../../docs/design/presentation/settings-and-observation.md#remote-execution-设置页).
+
 ## Runtime Settings inputs
 
 Run `node apps/desktop/scripts/verify-settings-inputs-runtime.mjs` from the repository root. It verifies mounted form behavior and two product source mutations, then captures the original Settings panels in private Electron at 1280px dark and 520px light.
