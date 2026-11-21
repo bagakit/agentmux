@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { constants, watch, type FSWatcher } from 'node:fs'
-import { chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, rm, statfs, unlink } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
-import { mintObjectId } from './object-id.js'
+import { isObjectId, mintObjectId } from './object-id.js'
 import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
 
@@ -192,6 +192,7 @@ export class AgentMuxStorageRecovery {
   private latest: RecoveryGeneration | null = null
   private failure: string | null = null
   private maintenanceIssue: string | null = null
+  private stagingIssue: string | null = null
   private retainedVerificationIssue = false
   private disposed = false
   private readonly dirtySources = new Set<string>()
@@ -223,7 +224,7 @@ export class AgentMuxStorageRecovery {
   changed(sourceId?: string): void { for (const id of sourceId ? [sourceId] : this.sources.keys()) this.dirtySources.add(id)
     this.pending = true; if (this.disposed || this.timer || this.capturing) return
     this.timer = setTimeout(() => { this.timer = undefined; void this.capture({ changedOnly: true }).catch(() => {}) }, 30_000); this.timer.unref() }
-  status(): RecoveryStatus { const issue = this.failedSubscriptions.values().next().value ?? this.failure
+  status(): RecoveryStatus { const issue = this.failedSubscriptions.values().next().value ?? this.failure ?? this.stagingIssue
     return { state: this.capturing ? 'capturing' : issue ? 'unavailable' : 'idle', lastGeneration: this.latest, pending: this.pending, issue } }
   async dispose(): Promise<void> { this.disposed = true; if (this.timer) clearTimeout(this.timer)
     for (const subscription of this.subscriptions.values()) try { subscription.stop() } catch (error) { this.failure = issueCode(error) }
@@ -235,21 +236,66 @@ export class AgentMuxStorageRecovery {
     this.pending = false
     const selected = options && this.latest ? new Set(this.dirtySources) : undefined
     this.dirtySources.clear(); this.activeAllSources = selected === undefined
-    const operation = this.withOwnerLock(() => this.captureGeneration(selected))
+    const operation = this.withOwnerLock('write', () => this.captureGeneration(selected))
     this.capturing = operation
-    try { const result = await operation; this.latest = result; this.failure = result.gaps.length ? 'RECOVERY_COVERAGE_INCOMPLETE' : this.maintenanceIssue; return result }
+    try {
+      const result = await operation
+      this.latest = result
+      this.failure = result.gaps.length ? 'RECOVERY_COVERAGE_INCOMPLETE' : this.maintenanceIssue
+      for (const gap of result.gaps) {
+        if (this.sources.has(gap.sourceId) && (gap.code === 'RECOVERY_SPACE_UNAVAILABLE' || gap.code === 'ENOSPC')) this.changed(gap.sourceId)
+      }
+      return result
+    }
     catch (error) { this.failure = issueCode(error); for (const id of selected ?? this.sources.keys()) this.dirtySources.add(id); this.pending = true; throw error }
     finally { this.capturing = undefined; if (this.pending && !this.disposed && !this.timer) {
       this.timer = setTimeout(() => { this.timer = undefined; void this.capture({ changedOnly: true }).catch(() => {}) }, 30_000); this.timer.unref()
     } }
   }
-  private async withOwnerLock<T>(action: () => Promise<T>): Promise<T> {
+  private async withOwnerLock<T>(access: 'read' | 'write', action: () => Promise<T>, importSource?: string): Promise<T> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
     const handle = await open(this.directory + '.owner.lock', 'a+', 0o600)
     try {
       if (!native.tryLock(handle.fd)) throw new AgentMuxError('The original recovery owner is completing maintenance. Inspect or retry the same operation.', 'STORAGE_RECOVERY_BUSY')
+      if (access === 'write') {
+        this.stagingIssue = null
+        try { await this.reclaimAbandonedCaptures(importSource) }
+        catch (error) { this.stagingIssue = issueCode(error) }
+      }
       return await action()
     } finally { await handle.close() }
+  }
+
+  private async captureStagingDirectory(): Promise<string> {
+    const directory = join(this.directory, 'pending')
+    const root = await lstat(directory).catch(error => { if (absent(error)) return null; throw error })
+    if (root && (!root.isDirectory() || (root.mode & 0o077) !== 0))
+      throw new AgentMuxError('The recovery staging directory could not be confirmed.', 'RECOVERY_STAGING_UNCONFIRMED')
+    return directory
+  }
+
+  private async reclaimAbandonedCaptures(importSource?: string): Promise<void> {
+    // Capture and import hold this same kernel lock throughout staging.
+    // Published recovery and admitted restores read objects or their own prepared paths.
+    const staging = await this.captureStagingDirectory()
+    const entries = await readdir(staging, { withFileTypes: true }).catch(error => { if (absent(error)) return []; throw error })
+    const selected = new Set<string>()
+    if (importSource && entries.length) {
+      selected.add(relative(staging, importSource).split(sep)[0]!)
+      const original = await realpath(importSource).catch(error => { if (absent(error)) return null; throw error })
+      if (original) selected.add(relative(await realpath(staging), original).split(sep)[0]!)
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !isObjectId(entry.name) || selected.has(entry.name)) continue
+      const path = join(staging, entry.name)
+      const attributes = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
+      if (attributes?.isDirectory() && (attributes.mode & 0o077) === 0) await this.releaseCaptureStage(path)
+    }
+  }
+
+  private async releaseCaptureStage(path: string): Promise<void> {
+    try { await rm(path, { recursive: true, force: true }) }
+    catch (error) { this.stagingIssue ??= issueCode(error) }
   }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
@@ -262,7 +308,8 @@ export class AgentMuxStorageRecovery {
     this.objectChecks.set(member.sha256, { stamp: stamp(after), bytes: actual.bytes })
   }
   private async captureGeneration(selected?: ReadonlySet<string>): Promise<RecoveryGeneration> {
-    const generationId = mintObjectId(), output = join(this.directory, 'pending', generationId)
+    await requireRecoverySpace(this.directory, 0n)
+    const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
     await mkdir(output, { recursive: true, mode: 0o700 })
     const manifest: RecoveryManifest = { schema: 'agentmux.recovery-generation.v1', generationId, namespace: this.namespace, createdAt: Date.now(), sources: [], gaps: [] }
     for (const [sourceId, code] of this.failedSubscriptions) manifest.gaps.push({ sourceId, code })
@@ -280,25 +327,42 @@ export class AgentMuxStorageRecovery {
           for (const member of retainedSource.members) targets.add(member.target)
           continue
         }
-        const sourceOutput = join(output, recoveryDigest(source.id)); await mkdir(sourceOutput, { mode: 0o700 })
+        const sourceOutput = join(output, recoveryDigest(source.id))
         try {
-          const capture = await source.capture(sourceOutput), members: RecoveryMember[] = []
-          manifest.gaps.push(...capture.gaps)
-          for (const member of capture.members) {
-            if (!isAbsolute(member.target) || relative(sourceOutput, member.file).startsWith('..') || !isAbsolute(member.file)) invalid('A source export escaped its private snapshot.')
-            if (targets.has(member.target)) { manifest.gaps.push({ sourceId: source.id, memberId: member.id, code: 'RECOVERY_OWNER_OVERLAP' }); continue }
-            targets.add(member.target)
-            const key = JSON.stringify([source.id, member.id]), cached = this.memberChecks.get(key)
-            const reused = !!member.revision && cached?.revision === member.revision && cached.target === member.target
-            const hashed = reused ? { sha256: cached.sha256, bytes: cached.bytes } : await hashRecoveryFile(member.file), blob = this.blobPath(hashed.sha256)
-            await mkdir(dirname(blob), { recursive: true, mode: 0o700 })
-            if (!reused) try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
-            await this.verifyObject(hashed)
-            await syncFile(blob)
-            if (member.revision) this.memberChecks.set(key, { revision: member.revision, target: member.target, ...hashed })
-            const { file: _file, ...retained } = member; members.push({ ...retained, ...hashed })
+          await requireRecoverySpace(output, 0n)
+          await mkdir(sourceOutput, { mode: 0o700 })
+          let revision: string
+          const members: RecoveryMember[] = []
+          try {
+            const capture = await source.capture(sourceOutput)
+            revision = capture.revision
+            manifest.gaps.push(...capture.gaps)
+            for (const member of capture.members) {
+              if (!isAbsolute(member.target) || relative(sourceOutput, member.file).startsWith('..') || !isAbsolute(member.file)) invalid('A source export escaped its private snapshot.')
+              if (targets.has(member.target)) { manifest.gaps.push({ sourceId: source.id, memberId: member.id, code: 'RECOVERY_OWNER_OVERLAP' }); continue }
+              targets.add(member.target)
+              const cached = this.memberChecks.get(JSON.stringify([source.id, member.id]))
+              const reused = !!member.revision && cached?.revision === member.revision && cached.target === member.target
+              const hashed = reused ? { sha256: cached.sha256, bytes: cached.bytes } : await hashRecoveryFile(member.file)
+              const blob = this.blobPath(hashed.sha256)
+              await mkdir(dirname(blob), { recursive: true, mode: 0o700 })
+              if (!reused) try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+              const { file: _file, ...retained } = member
+              members.push({ ...retained, ...hashed })
+            }
+          } finally {
+            // The content objects own these bytes now. Release this cut before
+            // opening the next source, and verify objects after the link count changes.
+            await this.releaseCaptureStage(sourceOutput)
           }
-          manifest.sources.push({ id: source.id, revision: capture.revision, capturedAt: Date.now(), members })
+          for (const member of members) {
+            await this.verifyObject(member)
+            await syncFile(this.blobPath(member.sha256))
+            if (member.revision) this.memberChecks.set(JSON.stringify([source.id, member.id]), {
+              revision: member.revision, target: member.target, sha256: member.sha256, bytes: member.bytes
+            })
+          }
+          manifest.sources.push({ id: source.id, revision, capturedAt: Date.now(), members })
         } catch (error) { manifest.gaps.push({ sourceId: source.id, code: issueCode(error) }) }
       }
       // Every member is durable before this immutable generation becomes discoverable.
@@ -309,7 +373,7 @@ export class AgentMuxStorageRecovery {
       this.maintenanceIssue = null
       await this.prune().catch(error => { this.maintenanceIssue = issueCode(error) })
       return verified
-    } finally { await rm(output, { recursive: true, force: true }) }
+    } finally { await this.releaseCaptureStage(output) }
   }
   async readManifest(generationId: string, force = false, selected?: ReadonlySet<string>): Promise<{ manifest: RecoveryManifest; hash: string }> {
     const path = this.manifestPath(generationId), before = await lstat(path, { bigint: true })
@@ -328,12 +392,12 @@ export class AgentMuxStorageRecovery {
   async inspect(generationId: string): Promise<RecoveryGeneration> {
     return await this.describe(generationId, true)
   }
-  async restorePreflight(request: RestorePreflight): Promise<RestoreObservation> { return await this.withOwnerLock(() => this.restoreOperations.preflight(request)) }
-  async restoreApply(operationId: string): Promise<RestoreObservation> { return await this.withOwnerLock(() => this.restoreOperations.apply(operationId)) }
-  async restoreInspect(operationId: string): Promise<RestoreObservation> { return await this.withOwnerLock(() => this.restoreOperations.inspect(operationId)) }
+  async restorePreflight(request: RestorePreflight): Promise<RestoreObservation> { return await this.withOwnerLock('write', () => this.restoreOperations.preflight(request)) }
+  async restoreApply(operationId: string): Promise<RestoreObservation> { return await this.withOwnerLock('write', () => this.restoreOperations.apply(operationId)) }
+  async restoreInspect(operationId: string): Promise<RestoreObservation> { return await this.withOwnerLock('read', () => this.restoreOperations.inspect(operationId)) }
   /** Explicit local-user enrollment of an offline original; never caller-authored record JSON. */
   async importSessionBackup(request: { sourcePath: string; sha256: string }): Promise<RecoveryGeneration> {
-    return await this.withOwnerLock(async () => {
+    return await this.withOwnerLock('write', async () => {
       const actor = this.sources.get('core.sessions'), target = actor?.ownedPaths?.[0]
       if (!target || !isAbsolute(request.sourcePath) || request.sourcePath === target || !/^[a-f0-9]{64}$/u.test(request.sha256)) invalid('Select an exact offline original Session backup and digest.')
       const attrs = await lstat(request.sourcePath)
@@ -341,7 +405,8 @@ export class AgentMuxStorageRecovery {
       for (const suffix of ['-wal', '-journal']) {
         try { if ((await lstat(request.sourcePath + suffix)).size > 0) invalid('The original has a live SQLite companion. Capture through its original owner instead.') } catch (error) { if (!absent(error)) throw error }
       }
-      const generationId = mintObjectId(), output = join(this.directory, 'pending', generationId)
+      await requireRecoverySpace(this.directory, 0n)
+      const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
       await mkdir(output, { recursive: true, mode: 0o700 })
       try {
         const file = join(output, 'original.sqlite'); await snapshotRecoveryFile(request.sourcePath, file)
@@ -363,8 +428,8 @@ export class AgentMuxStorageRecovery {
         await mkdir(dirname(this.manifestPath(generationId)), { recursive: true, mode: 0o700 }); await confirmDirectoryAncestry(this.directory)
         await durableWriteFile(this.manifestPath(generationId), JSON.stringify(manifest) + '\n', { mode: 0o600, requireDirectorySync: true })
         return await this.describe(generationId, true)
-      } finally { await rm(output, { recursive: true, force: true }) }
-    })
+      } finally { await this.releaseCaptureStage(output) }
+    }, request.sourcePath)
   }
   private async describe(generationId: string, force = false, verification: 'members' | 'manifest-only' = 'members'): Promise<RecoveryGeneration> {
     const { manifest, hash } = await this.readManifest(generationId, force, verification === 'manifest-only' ? new Set() : undefined)
