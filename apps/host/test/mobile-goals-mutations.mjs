@@ -3,6 +3,7 @@ const admission = "const admission = await options.spatial.admitAgentOpen({ requ
 const platform = 'const platformContext = await options.agentMuxContext?.(request)'
 const authority = 'context.signal?.throwIfAborted(); await context.assertCurrent?.()'
 export const goalMutations = {
+  'loop-edit-drops-new-instruction': ['apps/host/src/continuous-progress-loop-manager.ts', '{ goalInstruction: definition.instruction }', '{ goalInstruction: loop.goalInstruction }'],
   'progress-activation-authority': ['apps/host/src/continuous-progress-loop-manager.ts', "if (context.caller || !context.principal || !['user','device'].includes(context.principal.kind))", 'if (false)'],
   'discussion-before-admission': ['apps/host/src/spatial-agent-control.ts', platform + '\n    ' + authority + '\n    ' + admission, admission + '\n    ' + platform + '\n    ' + authority],
   'participation-owner': ['apps/host/src/host.ts', 'goalParticipation: goals.participation,', 'goalParticipation: undefined,'],
