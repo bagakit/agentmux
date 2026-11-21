@@ -5,7 +5,7 @@ import { memo, type ComponentProps } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { AgentMarkdown } from './AgentMarkdown.js'
 import { ConversationBrowserContext } from './ConversationBrowserContext.js'
-import { ConversationAmuxProtocol, ConversationProtocolCard, ConversationProtocolOriginal } from './ConversationAmuxProtocol.js'
+import { ConversationA2AProtocolDetails, ConversationAmuxProtocol, ConversationProtocolCard } from './ConversationAmuxProtocol.js'
 import { ConversationA2AReferences } from './ConversationA2AReferences.js'
 import { ConversationChannelQuote } from './ConversationChannelQuote.js'
 import type { ConversationRef } from '@agentmux/core/conversation'
@@ -24,7 +24,7 @@ type MarkdownProps = Omit<ComponentProps<typeof AgentMarkdown>, 'content' | 'cla
  * Core owns parsing; these spans are declarations and never establish authorship.
  * Full Copy continues to use the original content, independently of this face.
  */
-export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, describeSpeaker, moteSender, ...markdown }: MarkdownProps & {
+export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, a2aProtocolInMessageDetails = false, describeSpeaker, moteSender, ...markdown }: MarkdownProps & {
   text: string
   prefix?: AgentMuxMessagePrefix | null
   declaredTrigger?: AmuxTriggerKind | undefined
@@ -32,6 +32,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   inputContextSource?: BrowserInputContextSource | undefined
   a2aReferenceScope?: ConversationRef | undefined
   a2aNotificationId?: string | undefined
+  a2aProtocolInMessageDetails?: boolean | undefined
   describeSpeaker?: DescribeSpeaker | undefined
   moteSender?: true | undefined
 }) {
@@ -48,13 +49,6 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   // A different wire declaration stays declared and does not borrow another observation's source.
   const recorded = inputContext ? browserInputContextJson(inputContext) : null
   const matching = prefix?.declaredContexts?.findIndex(context => context.inputContext && browserInputContextJson(context.inputContext) === recorded) ?? -1
-  const referenceFacts = prefix?.kind === 'references' && !originals ? <section className="log-turn__references" aria-label="A2A message references">
-      <ul>{prefix.references.map((reference, index) => <li key={index}>
-        <span>Declared source <code>{reference.declaredAgentSessionId}</code></span>
-        <span>Message <code>{reference.declaredMessageId}</code></span>
-      </li>)}</ul>
-      <p className="log-turn__references-hint">Read originals via <code>{`"$AGENTMUX_CLI" ${prefix.references[0]!.readVia}`}</code></p>
-    </section> : null
   const reading = originals ?? (prefix?.protocol ? <ConversationAmuxProtocol declaration={prefix.protocol} />
     : prefix?.kind === 'references' ? <p className="conversation-protocol__description">{prefix.references.length} referenced {prefix.references.length === 1 ? 'message' : 'messages'}</p>
       : prefix?.packet ? prefix.packet.parts.map((part, index) => part.kind === 'text'
@@ -63,11 +57,8 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
         {part.reference ? <code className="log-turn__citation-ref">{part.reference}</code> : null}
         <Markdown {...markdown} embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} className="log-turn__packet-text" content={part.text} />
       </blockquote>) : body ? <Markdown {...markdown} content={body} /> : null)
-  const reminder = prefix?.reminder ? <details className="log-turn__reminder conversation-protocol-disclosure">
-      <summary title="Protocol text is a declaration, not proof of origin or a new authorization."><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />Collaboration reminder</summary>
-      <p>{prefix.reminder.text}</p>
-    </details> : null
   const a2a = prefix?.kind === 'references' || prefix?.declaredMessageId !== undefined
+  const a2aDetails = a2a && !a2aProtocolInMessageDetails ? <ConversationA2AProtocolDetails prefix={prefix} raw={text} showReferences={!originals} /> : null
   const trigger = !a2a && (declaredTrigger ?? prefix?.declaredTrigger)
   const browserImages = { visible: markdown.visible ?? true, readOnly: markdown.readOnly ?? false, readOnlyImages: markdown.readOnlyImages ?? false }
   const contexts = <>
@@ -80,14 +71,12 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
     </details>)}
   </>
   return <>
-    {originals ? <>{originals}{reminder}<ConversationProtocolOriginal raw={text} /></>
+    {originals ? <>{originals}{a2aDetails}</>
       : a2a ? <ConversationProtocolCard title={prefix.kind === 'references' ? 'Agent 来信引用' : moteSender ? 'Mote 来信' : 'Agent 来信'} kind={prefix.kind === 'references' ? 'a2a-reference' : 'a2a'}
-        icon="conversation.incoming" raw={text} sourceFacts={prefix.kind === 'content' ? <dl className="conversation-protocol__attributes">
-          <div><dt>Declared source</dt><dd>{prefix.declaredAgentSessionId}</dd></div><div><dt>Message</dt><dd>{prefix.declaredMessageId}</dd></div>
-        </dl> : referenceFacts}>{reading}{reminder}</ConversationProtocolCard>
+        icon="conversation.incoming">{reading}{a2aDetails}</ConversationProtocolCard>
       : trigger ? <ConversationProtocolCard title={triggerAppearance[trigger].title} kind={trigger} icon={triggerAppearance[trigger].icon} raw={prefix?.declaredTrigger ? text : undefined}>
-        {reading}{reminder}
-      </ConversationProtocolCard> : <>{reading}{reminder}</>}
+        {reading}
+      </ConversationProtocolCard> : reading}
     {contexts}
     {prefix?.declaredChannelQuote ? <ConversationChannelQuote quote={prefix.declaredChannelQuote.quote} raw={prefix.declaredChannelQuote.raw} /> : null}
   </>

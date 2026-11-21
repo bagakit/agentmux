@@ -1,16 +1,20 @@
 import type { AgentSessionUserMessage, AgentSessionUserMessageSource } from '@agentmux/core'
+import { createPortal } from 'react-dom'
 import { SemanticIcon } from '../theme/icons.js'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode, type RefObject } from 'react'
 import type { ConversationSenderDetails, ConversationSpeaker, DescribeSpeaker } from '../lib/conversation-speaker.js'
 import { useClientUiPlatform } from '../platform.js'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
 
 /** Opening this disclosure never changes the message's author. */
-export function ConversationInputDetails({ messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, children }: {
+export function ConversationInputDetails({ messageId, source, publicContent, executionHostId, speaker, declaredAgentSessionId, sourceDeclaration, describeSpeaker, recordedIdentity = false, revealSourceKey, protocolDetails, panelHost, children }: {
   recordedIdentity?: boolean
   /** An exact original contribution was located inside this disclosure. */
   revealSourceKey?: string | undefined
   children?: ReactNode
+  protocolDetails?: ReactNode
+  /** Optional in-flow host after this same message's body. The Info control continues to own the disclosure. */
+  panelHost?: RefObject<HTMLDivElement | null>
   messageId: string
   source?: AgentSessionUserMessageSource | undefined
   publicContent?: AgentSessionUserMessage['publicContent'] | undefined
@@ -37,7 +41,7 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
   useEffect(() => {
     if (revealSourceKey) setOpened(previous => previous?.identity === identity ? previous : readDetails())
   }, [identity, revealSourceKey])
-  if (!source && !senderId && !children && !recordedIdentity) return null
+  if (!source && !senderId && !children && !protocolDetails && !recordedIdentity) return null
 
   function toggle(): void {
     if (open) { setOpened(null); return }
@@ -46,10 +50,8 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
   const details = open ? opened.details : undefined
   const channelRead = open && speaker?.external ? describeSpeaker?.(speaker) : undefined
   const channel = channelRead?.channelProfile
-  return <div className="conversation-input-details">
-    <button type="button" className="conversation-input-details__toggle" title="Message details" aria-label="Message details"
-      aria-expanded={open} aria-controls={contentId} onClick={toggle}><SemanticIcon name="status.info" size={14} aria-hidden="true" /></button>
-    {open ? <section id={contentId} className="conversation-input-details__body" aria-label="Message details">
+  const panel = open ? <section id={contentId} className="conversation-input-details__body" data-amux-protocol={protocolDetails ? true : undefined} aria-label="Message details">
+      {protocolDetails}
       {source ? <dl className="conversation-input-details__facts">
         <dt>Source</dt><dd>{source.kind === 'native' ? `Provider native input · ${source.providerId}` : 'AgentMux recorded message'}</dd>
         <dt>Record</dt><dd><code>{source.kind === 'native' ? source.recordId : source.submissionId}</code></dd>
@@ -92,6 +94,10 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
         </> : <p>No current sender metadata for this exact session.</p>}
         {declared ? <p className="conversation-input-details__notice">The message header is a source declaration. This lookup does not authenticate its author.</p> : null}
       </div> : null}
-    </section> : null}
+  </section> : null
+  return <div className="conversation-input-details">
+    <button type="button" className="conversation-input-details__toggle" title="Message details" aria-label="Message details"
+      aria-expanded={open} aria-controls={contentId} onClick={toggle}><SemanticIcon name="status.info" size={14} aria-hidden="true" /></button>
+    {panel && panelHost?.current ? createPortal(panel, panelHost.current) : panel}
   </div>
 }

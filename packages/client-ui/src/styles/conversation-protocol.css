@@ -67,7 +67,45 @@
 }
 .log-turn__declared-context { margin-block-start: var(--sp-2); }
 .log-turn__declared-context + .log-turn__declared-context { margin-block-start: 0; }
-.log-turn__reminder > p { margin: var(--sp-1) 0; max-width: 72ch; color: var(--text-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-a2a-protocol-disclosure,
+.conversation-input-details__body[data-amux-protocol] {
+  --amux-detail-radius: var(--radius);
+  --amux-detail-inset: var(--sp-3);
+  --amux-original-radius: max(0px, calc(var(--amux-detail-radius) - var(--amux-detail-inset)));
+}
+.conversation-a2a-protocol-disclosure > .conversation-a2a-protocol-details {
+  margin-block-start: var(--sp-2);
+  padding: var(--amux-detail-inset);
+  border-radius: var(--amux-detail-radius);
+  background: var(--surface-0);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.conversation-a2a-protocol-details {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.conversation-a2a-protocol-details :is(h4, dl, p) { margin: 0; }
+.conversation-a2a-protocol-details h4 { color: var(--text-2); font-size: var(--fs-micro); font-weight: 600; }
+.conversation-a2a-protocol-details .conversation-a2a-protocol-details__title { color: var(--text); font-size: var(--fs-meta); }
+.conversation-a2a-protocol-details .conversation-protocol__attributes > div { display: contents; }
+.conversation-a2a-protocol-details .conversation-protocol__attributes { grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--sp-4); }
+.conversation-a2a-protocol-details > .log-turn__reminder { min-width: 0; }
+.conversation-a2a-protocol-details > .log-turn__reminder p { margin-block-start: var(--sp-2); max-width: 72ch; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.conversation-a2a-protocol-details > .conversation-protocol__original { padding-block-start: var(--sp-1); border-block-start: 1px solid var(--line-soft); }
+.conversation-a2a-protocol-details > .conversation-protocol__original > pre {
+  max-block-size: 18rem;
+  overflow: auto;
+  border-radius: var(--amux-original-radius);
+  background: var(--surface-1);
+}
+@keyframes amux-details-reveal {
+  from { opacity: 0; translate: 0 -2px; }
+  to { opacity: 1; translate: none; }
+}
 
 @media (hover: hover) {
   .conversation-protocol-disclosure > summary:hover { background: var(--surface-2); color: var(--text); }
@@ -76,6 +114,7 @@
   .conversation-protocol-disclosure > summary { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .conversation-input-details__body[data-amux-protocol] { animation: amux-details-reveal var(--dur-enter, 180ms) var(--ease-enter, ease-out); }
   .conversation-protocol-disclosure > summary { transition: background-color var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease; }
   .conversation-protocol-disclosure__chevron { transition: transform var(--dur-enter, 180ms) var(--ease-enter, ease-out); }
 

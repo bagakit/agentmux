@@ -1,5 +1,5 @@
 import { AMUX_PROTOCOL_DEFINITIONS } from '@agentmux/core/amux-protocol'
-import type { AmuxProtocolDeclaration } from '@agentmux/core/agent-message-render'
+import type { AgentMuxMessagePrefix, AmuxProtocolDeclaration } from '@agentmux/core/agent-message-render'
 import type { ReactNode, ComponentProps } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
@@ -31,6 +31,37 @@ export function ConversationProtocolOriginal({ raw, label = 'Original protocol',
   return <details className="conversation-protocol__original conversation-protocol-disclosure">
     <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />{label}</summary>
     {children}<pre>{raw}</pre>
+  </details>
+}
+
+/** The notification and sender owners supply the prefix. This view only presents its declarations. */
+export function ConversationA2AProtocolDetails({ prefix, raw, inMessageDetails = false, showReferences = true }: {
+  prefix: AgentMuxMessagePrefix
+  raw: string
+  inMessageDetails?: boolean
+  showReferences?: boolean
+}) {
+  const inspector = <section className="conversation-a2a-protocol-details" aria-label="AMUX protocol details">
+    {inMessageDetails ? <h4 className="conversation-a2a-protocol-details__title">AMUX protocol</h4> : null}
+    {prefix.kind === 'content' ? <dl className="conversation-protocol__attributes">
+      <div><dt>Declared source</dt><dd><code>{prefix.declaredAgentSessionId}</code></dd></div>
+      <div><dt>Message</dt><dd><code>{prefix.declaredMessageId}</code></dd></div>
+    </dl> : showReferences ? <section className="log-turn__references" aria-label="A2A message references">
+      <ul>{prefix.references.map((reference, index) => <li key={index}>
+        <span>Declared source <code>{reference.declaredAgentSessionId}</code></span>
+        <span>Message <code>{reference.declaredMessageId}</code></span>
+      </li>)}</ul>
+      <p className="log-turn__references-hint">Read originals via <code>{`"$AGENTMUX_CLI" ${prefix.references[0]!.readVia}`}</code></p>
+    </section> : null}
+    {prefix.reminder ? <section className="log-turn__reminder">
+      <h4>Collaboration reminder</h4>
+      <p>{prefix.reminder.text}</p>
+    </section> : null}
+    <ConversationProtocolOriginal raw={raw} />
+  </section>
+  return inMessageDetails ? inspector : <details className="conversation-protocol-disclosure conversation-a2a-protocol-disclosure">
+    <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />Protocol details</summary>
+    {inspector}
   </details>
 }
 
