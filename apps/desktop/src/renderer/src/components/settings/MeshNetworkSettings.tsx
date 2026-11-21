@@ -64,7 +64,7 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
   const pairingField = useRef<HTMLInputElement>(null)
   const edits = useAppStore(state => state.meshSettingsDrafts)
   const current = useRef(settings); current.current = settings
-  const networkReading = useRef(false)
+  const networkReading = useRef<{ scope: string; signal: AbortSignal | undefined; promise: Promise<boolean> } | undefined>(undefined)
   const readEpoch = useRef(0), reader = useRef<AbortController | undefined>(undefined), visible = useRef(active)
   useLayoutEffect(() => { visible.current = active; return () => { visible.current = false } }, [active])
   const destination = target ? { target } : {}
@@ -80,15 +80,28 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
   async function copy(text: string) {
     try { await api.ui.writeClipboardText(text); setCopyFeedback('Copied') } catch (cause) { setCopyFeedback(message(cause)) }
   }
-  const inspectNetwork = useCallback(async (signal?: AbortSignal) => {
-    if (networkReading.current) return
-    networkReading.current = true
-    try {
-      const original = current.current?.owner
-      const result = await api.mesh.call('mesh.inspect', destination, { ...(signal ? { signal } : {}), ...(original ? { expectedOwner: original } : {}), ...(separateRuntimeId ? { separateRuntimeId } : {}) })
-      if (!signal?.aborted && (!current.current || result.owner.runtimeId === current.current.owner.runtimeId && result.owner.ownerInstanceId === current.current.owner.ownerInstanceId)) { setSnapshot(result); setNetworkIssue('') }
-    } catch (cause) { if (!signal?.aborted) setNetworkIssue(message(cause)) }
-    finally { networkReading.current = false }
+  const inspectNetwork = useCallback((signal?: AbortSignal) => {
+    const original = current.current?.owner
+    const scope = JSON.stringify([target, separateRuntimeId, original])
+    const inFlight = networkReading.current
+    if (inFlight?.scope === scope && !inFlight.signal?.aborted) return inFlight.promise
+    const isCurrent = () => !signal?.aborted && visible.current && networkReading.current?.promise === promise
+    const promise: Promise<boolean> = Promise.resolve().then(async () => {
+      try {
+        const result = await api.mesh.call('mesh.inspect', destination, { ...(signal ? { signal } : {}), ...(original ? { expectedOwner: original } : {}), ...(separateRuntimeId ? { separateRuntimeId } : {}) })
+        if (!isCurrent() || current.current && !configValuesEqual(result.owner, current.current.owner)) return false
+        setSnapshot(result)
+        setNetworkIssue('')
+        return true
+      } catch (cause) {
+        if (isCurrent()) setNetworkIssue(message(cause))
+        return false
+      } finally {
+        if (networkReading.current?.promise === promise) networkReading.current = undefined
+      }
+    })
+    networkReading.current = { scope, signal, promise }
+    return promise
   }, [target?.hostId, target?.expectedRuntimeId, separateRuntimeId])
 
   async function inspect(operationId?: string) {
@@ -223,7 +236,7 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
 
   if (join) return <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
     issue={issue} draftIssue={editIssue} notice={notice} reading={reading} saving={saving} pending={pending}
-    onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCopy={copy} copyFeedback={copyFeedback}
+    onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCheckConnection={inspectNetwork} onCopy={copy} copyFeedback={copyFeedback}
     onAccess={onAccess} onManage={onManage} onDone={onDone} onCheckSave={() => { if (pending) void inspect(pending.operationId) }}
     identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={() => void prepareIdentity()}
     preparingIdentity={preparingIdentity} identitySetupIssue={identitySetupIssue}

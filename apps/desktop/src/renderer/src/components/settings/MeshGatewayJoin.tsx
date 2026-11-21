@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { TextInput } from '@agentmux/client-ui/input'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -26,6 +26,7 @@ type Props = {
   pending: MeshSettingsDraft['pending']
   onConnect(form: MeshForm, code: string): void
   onCheck(): void
+  onCheckConnection(signal: AbortSignal): Promise<boolean>
   onCheckSave(): void
   onCopy(code: string): void
   copyFeedback: string
@@ -41,14 +42,37 @@ type Props = {
 }
 
 export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peerCode, issue, draftIssue, notice, reading, saving, pending,
-  onConnect, onCheck, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
+  onConnect, onCheck, onCheckConnection, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
   const authored = useAppStore(state => state.meshGatewayCode)
   const [confirmIdentity, setConfirmIdentity] = useState<'import' | 'new'>()
   const [clipboardIssue, setClipboardIssue] = useState('')
   const [pasting, setPasting] = useState(false)
+  const [connectionCheck, setConnectionCheck] = useState<'checking' | 'checked' | 'unavailable'>()
+  const connectionReader = useRef<AbortController | undefined>(undefined)
   const field = useRef<HTMLInputElement>(null)
+  const codeLabelId = useId()
   const code = pending?.gatewayCode ?? authored
   const trimmed = code.trim()
+  useLayoutEffect(() => {
+    setConnectionCheck(undefined)
+    return () => {
+      connectionReader.current?.abort()
+      connectionReader.current = undefined
+    }
+  }, [active, trimmed, settings?.owner.runtimeId, settings?.owner.ownerInstanceId, settings?.revision])
+
+  async function checkConnection() {
+    if (connectionReader.current) return
+    const controller = new AbortController()
+    connectionReader.current = controller
+    setConnectionCheck('checking')
+    try {
+      const observed = await onCheckConnection(controller.signal)
+      if (!controller.signal.aborted) setConnectionCheck(observed ? 'checked' : 'unavailable')
+    } finally {
+      if (connectionReader.current === controller) connectionReader.current = undefined
+    }
+  }
   function change(value: string) {
     setClipboardIssue('')
     setAuthoredWorkbench({ meshGatewayCode: value })
@@ -99,6 +123,8 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   const staticGateway = snapshot?.source === 'static'
   const needsNetworkCheck = Boolean(settings && !snapshot && !configured)
   const checking = reading || identityRecovery.restoring
+  const checkingConnection = connectionCheck === 'checking'
+  const checkUnavailable = Boolean(networkIssue || connectionCheck === 'unavailable')
   const submit = !configured && !saving && !pending && !reading && !draftIssue && !staticGateway && !needsNetworkCheck && !identityIssue && connectForm
   const canEnterCode = !identityIssue && !pending && !saving
   const canPaste = canEnterCode && !pasting
@@ -108,8 +134,9 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   const step = identityIssue || !settings ? 0 : configured || saving || pending ? 3 : gateway ? 2 : 1
   const phase = connected ? 'connected' : preparingIdentity || identityRecovery.restoring ? 'identity' : saving || applying && configured ? 'connecting'
     : identityIssue || !settings ? 'attention' : configured ? 'waiting' : gateway ? 'review' : 'ready'
-  const codeField = <label className="mesh-form-field mesh-join-code" data-settings-field="mesh-join"><span>Gateway connection code</span>
-    <TextInput ref={field} aria-label="Gateway connection code" placeholder="amux-mesh:…" spellCheck={false}
+  const codeField = <label className="mesh-form-field mesh-join-code" data-settings-field="mesh-join">
+    {!configured ? <span>Gateway connection code</span> : null}
+    <TextInput ref={field} aria-label="Gateway connection code" aria-labelledby={configured ? codeLabelId : undefined} placeholder="amux-mesh:…" spellCheck={false}
       value={code} onChange={event => change(event.target.value)} disabled={!canEnterCode} aria-invalid={Boolean(codeIssue || reviewIssue)} /></label>
 
   return <div className="mesh-network-settings mesh-gateway-join" data-mesh-settings>
@@ -166,28 +193,32 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
       </div> : null}
       {!identityIssue && (codeIssue || reviewIssue || clipboardIssue) ? <p className="settings-inline-error" role="alert">{codeIssue || reviewIssue || clipboardIssue}</p> : null}
       {!gateway && canEnterCode ? <>
-        <Button type="submit" variant="primary" disabled={!canPaste}>{pasting ? 'Reading clipboard…' : 'Paste gateway code'}</Button>
+        <Button type="submit" variant="primary" disabled={!canPaste}><span className="mesh-join-action-label">{pasting ? 'Reading clipboard…' : 'Paste gateway code'}</span></Button>
         <details><summary>Where do I get a code?</summary><p>Ask the operator to copy the saved gateway connection code from Mesh → Relay settings.</p>
           {onManage ? <Button type="button" onClick={onManage}>Open gateway settings</Button> : null}</details>
       </> : null}
-      {submit ? <Button type="submit" variant="primary">Connect</Button> : null}
+      {submit ? <Button type="submit" variant="primary"><span className="mesh-join-action-label">Connect</span></Button> : null}
       {pending || saving ? <div className="mesh-join-result" role="status">
         <strong>{saving ? 'Saving connection…' : reading ? 'Checking the original save…' : pending?.gatewayCode ? 'This connection’s save is unconfirmed' : 'An earlier Mesh save is unconfirmed'}</strong>
         {!saving && pending ? <><p>Check the original save to continue with the correct network settings.</p>
           <Button type="button" variant="primary" onClick={onCheckSave} disabled={reading}>Check original save</Button></> : null}
       </div> : !identityIssue && configured ? <div className="mesh-join-result" role="status">
-        <strong>{connected ? 'Connected to gateway' : networkIssue ? 'Connection check unavailable' : applyIssue ? 'Gateway settings could not be applied' : applying ? 'Applying your gateway settings…' : 'Gateway connection not yet confirmed'}</strong>
+        <strong>{connected ? 'Connected to gateway' : checkUnavailable ? 'Connection check unavailable' : applyIssue ? 'Gateway settings could not be applied' : applying ? 'Applying your gateway settings…' : connectionCheck === 'checked' ? 'Checked. Gateway connection is still unconfirmed' : 'Gateway connection not yet confirmed'}</strong>
         {connected ? <p>Open a device with its access link, or return to the Mesh map.</p>
-          : <p>{networkIssue ? 'The last saved connection is kept. Check again to see its current state.' : applyIssue ? 'Review the saved gateway settings or check the current state.' : applying ? 'Your settings were saved. The Mac is still preparing the connection.' : 'If the gateway operator hasn’t approved this Mac yet, send them this Mac’s connection code. AgentMux checks again while this page is open.'}</p>}
+          : <p>{checkUnavailable ? 'The last saved connection is kept. Check again to see its current state.' : applyIssue ? 'Review the saved gateway settings or check the current state.' : applying ? 'Your settings were saved. The Mac is still preparing the connection.' : 'If the gateway operator hasn’t approved this Mac yet, send them this Mac’s connection code. AgentMux checks again while this page is open.'}</p>}
         <div className="mesh-recovery-actions">
-          {connected && onDone ? <Button type="button" variant="primary" onClick={onDone}>Done</Button> : <Button type="button" variant="primary" onClick={onCheck} disabled={reading}>Check connection</Button>}
-          {peerCode && !connected && !applyIssue ? <Button type="button" onClick={() => onCopy(peerCode)}>Copy this Mac’s connection code</Button> : null}
+          {connected && onDone ? <Button type="button" variant="primary" onClick={onDone}><span className="mesh-join-action-label">Done</span></Button> :
+            <Button type="button" variant="primary" className="mesh-join-check" onClick={() => void checkConnection()}
+              aria-busy={checkingConnection || undefined} aria-disabled={checkingConnection || undefined}>
+              <span className="mesh-join-action-label">{checkingConnection ? <><SemanticIcon name="status.loading" animation="spin" size={14} aria-hidden="true" />Checking…</> : 'Check connection'}</span>
+            </Button>}
+          {peerCode && !connected && !applyIssue ? <Button type="button" onClick={() => onCopy(peerCode)}><span className="mesh-join-action-label">Copy this Mac’s connection code</span></Button> : null}
           {applyIssue && onManage ? <Button type="button" onClick={onManage}>Review gateway settings</Button> : null}
           {connected && onAccess ? <Button type="button" onClick={onAccess}>Open a device</Button> : null}
         </div>
-        {applyIssue ? <details><summary>Technical details</summary>{applyIssue}</details> : null}
+        {networkIssue || applyIssue ? <details><summary>Technical details</summary>{networkIssue || applyIssue}</details> : null}
       </div> : null}
-      {configured ? <details className="mesh-join-code-disclosure"><summary>Gateway connection code</summary>{codeField}</details> : null}
+      {configured ? <details className="mesh-join-code-disclosure"><summary id={codeLabelId}>Gateway connection code</summary>{codeField}</details> : null}
       {!identityIssue && !settings ? <div className="mesh-join-result" role="status">
         <strong>{issue ? 'This Mac’s Mesh settings couldn’t be read' : 'Reading this Mac’s Mesh settings…'}</strong>
         {issue ? <><Button type="button" onClick={onCheck} disabled={checking}>Read settings again</Button><details><summary>Technical details</summary>{issue}</details></> : null}

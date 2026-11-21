@@ -145,6 +145,12 @@
 .mesh-join-code-disclosure .mesh-join-code { margin-top: var(--sp-2); }
 .mesh-join-result { display: grid; gap: var(--sp-2); padding-block: var(--sp-2); font-size: var(--fs-body); overflow-wrap: anywhere; }
 .mesh-join-result p { margin: 0; color: var(--text-2); line-height: 1.5; }
+.mesh-join-action-label { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); }
+.mesh-join-check { min-inline-size: 11.5em; }
+@media (prefers-reduced-motion: no-preference) {
+  .mesh-join-action-label { transition: scale var(--dur-fast) var(--ease-enter); }
+  .mesh-join-form .agent-button:active:not(:disabled):not([aria-disabled='true']) > .mesh-join-action-label { scale: .97; }
+}
 .mesh-join-footer { border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); }
 
 /* The stage follows acknowledged facts. All of the signal motion is decorative and finite. */
