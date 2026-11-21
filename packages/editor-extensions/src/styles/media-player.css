@@ -205,6 +205,15 @@
   .media-player--audio .media-player__card { padding: var(--sp-5); }
   .media-player--audio .media-player__volume { display: none; }
 }
+@media not all and (any-pointer: coarse) {
+  @container (max-width: 269px) {
+    .media-player--video .media-player__bar { flex-wrap: wrap; row-gap: 0; padding-inline: var(--sp-2); }
+    .media-player--video .media-player__timeline { order: -1; flex: 0 0 100%; min-width: 0; padding-inline: 0; }
+    .media-player--video .media-player__bar > :is(.media-player__time, .media-player__live) { flex: 1; min-width: 0; }
+    .media-player--video .media-player__spacer { display: none; }
+    .media-player--video .media-player__start { display: none; }
+  }
+}
 @media (any-pointer: coarse) {
   .media-player__stage[data-fitted][data-controls-beyond-picture] { width: 100%; height: 100%; }
   .media-player__stage[data-controls-beyond-picture] .media-player__start { display: none; }
