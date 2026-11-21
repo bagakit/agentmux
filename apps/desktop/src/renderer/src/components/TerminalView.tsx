@@ -440,30 +440,30 @@ function TerminalViewOwner({
   useLayoutEffect(clearLinkPreview, [fontSize])
   const openHttpLink = useAppStore((state) => state.openHttpLink)
   const reportError = useAppStore((state) => state.reportError)
-  const terminalConfig = useAppStore((state) => state.config)
   const regionCaretFocus = useAppStore((state) =>
     !sessionSource && regionCaretFocusTargets(state.regionCaretFocus, linkOrigin?.regionId) ? state.regionCaretFocus : null)
   const clearRegionCaretFocus = useAppStore((state) => state.clearRegionCaretFocus)
-  const selectFileContext = useMemo(() => sessionSource ? () => UNCONFIRMED_SOURCE_FILES : createSessionProjectFileContextSelector(session.id,
+  const selectFileContext = useMemo(() => sessionSource ? null : createSessionProjectFileContextSelector(session.id,
     { ...displayOrigin, workspaceId: displayOrigin?.workspaceId ?? '', sessionId: session.id }, currentCoreSpatialGraph),
   [sessionSource, session.id, displayOrigin?.workspaceId, displayOrigin?.tabGroupId, displayOrigin?.tabId, displayOrigin?.regionId])
-  const fileContext = useAppStore(selectFileContext)
-  const fileContextRef = useRef(fileContext)
-  fileContextRef.current = fileContext
-  // Parse against the original physical directory, then translate to the File owner's
-  // logical address. Conversation and Terminal share the same confirmed directory facts.
-  const activeWorkspaceRoot = useMemo(() => sessionSource ? session.workspacePath
-    : fileContext.workspaceRoot || workspaceRootForPath(terminalConfig ?? null, session) || '',
-  [sessionSource, fileContext.workspaceRoot, terminalConfig, session.kind, session.hostId, session.workspacePath])
-  const activeWorkspaceRootRef = useRef(activeWorkspaceRoot)
-  activeWorkspaceRootRef.current = activeWorkspaceRoot
+  useLayoutEffect(() => {
+    if (!selectFileContext) return
+    selectFileContext.observeAssociation(useAppStore.getState())
+    return useAppStore.subscribe(selectFileContext.observeAssociation)
+  }, [selectFileContext])
+  const fileContextSelectorRef = useRef(selectFileContext)
+  fileContextSelectorRef.current = selectFileContext
+  const fileSessionRef = useRef(session)
+  fileSessionRef.current = session
+  const readFileContext = () => fileContextSelectorRef.current?.(useAppStore.getState()) ?? UNCONFIRMED_SOURCE_FILES
   const localFileSource = useRef(false)
   localFileSource.current = !sessionSource && session.hostId === 'local' && session.control.hostId === 'local'
-  const linkScope = (): TerminalLinkScope => {
-    const context = fileContextRef.current
+  const linkScope = (context = readFileContext()): TerminalLinkScope => {
+    const { config } = useAppStore.getState(), current = fileSessionRef.current
+    const workspaceRoot = sessionSource ? current.workspacePath : context.workspaceRoot || workspaceRootForPath(config, current) || ''
     const workspaces = localFileSource.current && linkOriginRef.current && context.placement?.resource.hostId === 'local'
-      ? useAppStore.getState().config?.workspaces : undefined
-    return { workspaceRoot: activeWorkspaceRootRef.current, homeDir: context.homeDir,
+      ? config?.workspaces : undefined
+    return { workspaceRoot, homeDir: context.homeDir,
       ...(workspaces ? { registeredWorkspaces: terminalLocalWorkspaceIndex(workspaces) } : {}) }
   }
   function registeredFileContext(file: TerminalPathLink, origin: OpenHttpLinkOrigin): SessionProjectFileContext {
@@ -738,7 +738,7 @@ function TerminalViewOwner({
     function activateFileLink(match: TerminalPathLink, context: SessionProjectFileContext): void {
       const displayOrigin = displayOriginRef.current
       if (!displayOrigin || !linkOriginRef.current) return
-      if (context !== fileContextRef.current) {
+      if (context !== readFileContext()) {
         reportError(new Error('The original file resource changed. Choose the link again to confirm its target.'))
         return
       }
@@ -859,7 +859,10 @@ function TerminalViewOwner({
     // bounded provider below recovers one-cell declarations the native scan misses.
     terminal.options.linkHandler = {
       allowNonHttpProtocols: true,
-      activate: (event, uri) => activateLink(event, resolveTerminalDeclaredLink(uri, linkScope()), fileContextRef.current),
+      activate: (event, uri) => {
+        const context = readFileContext()
+        activateLink(event, resolveTerminalDeclaredLink(uri, linkScope(context)), context)
+      },
       hover: (event, uri) => hoverLink(event, resolveTerminalDeclaredLink(uri, linkScope())),
       leave: clearLinkPreview
     }
@@ -948,8 +951,8 @@ function TerminalViewOwner({
     // used by the context menu, without reading the filesystem or original history.
     const links = terminal.registerLinkProvider({
       provideLinks: (row, callback) => {
-        const context = fileContextRef.current
-        const matches = terminalLinksAtRow(terminal, row, linkScope()).filter(({ target }) => target.kind !== 'file' || linkOriginRef.current)
+        const context = readFileContext()
+        const matches = terminalLinksAtRow(terminal, row, linkScope(context)).filter(({ target }) => target.kind !== 'file' || linkOriginRef.current)
         callback(matches.length ? matches.map(({ target, range }) => ({
           range,
           text: target.kind === 'file' ? terminalFileLabel(target.file) : target.kind === 'unsupported' ? target.uri : target.url,
@@ -2272,11 +2275,11 @@ function TerminalViewOwner({
   }
 
   function pathMenuActions(link: TerminalPathLink | null) {
-    const context = fileContextRef.current
+    const context = readFileContext()
     const workspaceId = link?.workspace?.id ?? context.workspaceId ?? context.project?.workspaceId
     if (!workspaceId || !linkOriginRef.current) return []
     const runAction = (action: () => Promise<void>) => {
-      if (context !== fileContextRef.current) {
+      if (context !== readFileContext()) {
         reportError(new Error('The original file resource changed. Choose the link again to confirm its target.'))
         return
       }
@@ -2459,7 +2462,7 @@ function TerminalViewOwner({
               } else {
                 setPathActions(null)
               }
-              linkPressRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey, fileContext: fileContextRef.current }
+              linkPressRef.current = { x: event.clientX, y: event.clientY, altKey: event.altKey, fileContext: readFileContext() }
               terminalRef.current?.focus()
             }}
           />

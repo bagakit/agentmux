@@ -50,7 +50,7 @@ export function sessionFileResourcePath(context: SessionProjectFileContext, path
 const NO_GOALS: readonly string[] = []
 
 /** One Pane's current parsing scope. It makes no claim about earlier messages' origins. */
-export function createSessionProjectFileContextSelector(sessionId: string, origin: OpenHttpLinkOrigin, readGraph: () => AgentMuxSpatialGraph | null): (state: Facts) => SessionProjectFileContext {
+export function createSessionProjectFileContextSelector(sessionId: string, origin: OpenHttpLinkOrigin, readGraph: () => AgentMuxSpatialGraph | null) {
   let seenGoal = false
   let previous: SessionProjectFileContext | undefined
   let previousKey = ''
@@ -61,12 +61,16 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
   let originalSpace: FileOpenPlacement['space'] | undefined
   let topicDirectory: { root: string; prefix: string } | undefined
   let relatedInputs: readonly unknown[] | undefined
-  return (state) => {
-    const session = sessionPresentationById(state.sessions).get(sessionId), graph = readGraph()
+  function goalIdsFor(session: SessionSnapshot | undefined, graph: AgentMuxSpatialGraph | null) {
     const ids = session?.kind === 'agent' ? goalDiscussionGoalsForRecipient(graph, {
       ...(origin.tabId ? { tabId: origin.tabId } : {}), ...(origin.regionId ? { regionId: origin.regionId } : {}),
       hostId: session.control.hostId, agentSessionId: session.control.agentSessionId }) : NO_GOALS
     seenGoal ||= ids.length > 0
+    return ids
+  }
+  function select(state: Facts): SessionProjectFileContext {
+    const session = sessionPresentationById(state.sessions).get(sessionId), graph = readGraph()
+    const ids = goalIdsFor(session, graph)
     const goalId = ids.length === 1 ? ids[0] : undefined
     const goal = goalId ? state.demands[goalId] : undefined
     const navigationTabs = workbenchNavigationTabs(state.tabs)
@@ -165,17 +169,18 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
     const kind = seenGoal ? issue ? 'unconfirmed' : project ? 'goal' : 'unassigned' : issue ? 'unconfirmed' : 'session'
     const root = kind === 'goal' ? project!.path : kind === 'session' && session
       ? binding?.workspacePath ?? topicDirectory?.root ?? workspaceRootForPath(state.config, session) ?? '' : ''
+    const workspaceId = kind === 'session' ? resourceWorkspace?.id : undefined
     const pathPrefix = kind === 'session' ? topicDirectory?.prefix : undefined
     const hostId = kind === 'goal' ? project!.hostId : binding ? boundResource?.address?.hostId : session?.hostId
     const hosts = state.config?.hosts.filter(host => host.id === hostId) ?? []
     const homeDir = hosts.length === 1 && hosts[0]?.kind === 'local' ? state.localHome : ''
-    const key = JSON.stringify([kind, goalId, goal?.projectId, project, root, pathPrefix, homeDir, issue,
+    const key = JSON.stringify([kind, workspaceId, goalId, goal?.projectId, project, root, pathPrefix, homeDir, issue,
       session?.id, session?.hostId, session?.workspacePath, occurrence, sessionPlacement])
     if (previous && key === previousKey) return previous
     previousKey = key
     previous = {
       kind, workspaceRoot: root, homeDir,
-      ...(kind === 'session' && resourceWorkspace ? { workspaceId: resourceWorkspace.id } : {}),
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
       ...(pathPrefix ? { pathPrefix } : {}),
       ...(goalId ? { goalId } : {}),
       ...(kind === 'goal' ? { project: project!, placement: {
@@ -189,4 +194,14 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
     }
     return previous
   }
+  return Object.assign(select, {
+    observeAssociation(state: Facts): void {
+      const session = sessionPresentationById(state.sessions).get(sessionId)
+      if (session?.kind === 'agent') goalIdsFor(session, readGraph())
+      // Event-driven consumers keep the last semantic result, not the old topology inputs.
+      relatedInputs = undefined
+      metadataInputs = undefined
+      projectConfig = undefined
+    }
+  })
 }
