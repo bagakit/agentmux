@@ -109,7 +109,7 @@
 .media-player__preview[data-frame] { --media-preview-half: max(calc(var(--media-preview-width) / 2), calc(var(--media-bubble-ch, 4) * .5ch + var(--sp-3))); }
 /* A frame over a small picture would cover the start disc; the disc gives way while a frame shows. */
 .media-player:has(.media-player__preview[data-frame]) .media-player__start { opacity: 0; pointer-events: none; }
-.media-player__preview-frame { width: var(--media-preview-width); aspect-ratio: var(--media-preview-ratio); overflow: hidden; border-radius: var(--radius-md);
+.media-player__preview-frame { width: var(--media-preview-width); aspect-ratio: var(--media-preview-ratio); overflow: hidden; border-radius: var(--radius);
   background: #000000; box-shadow: var(--elev-2), 0 0 0 1px color-mix(in oklab, #ffffff 18%, transparent); transition: opacity var(--dur-fast) ease; }
 .media-player__preview:not([data-frame]) > .media-player__preview-frame { position: absolute; bottom: 0; visibility: hidden; opacity: 0; }
 .media-player__preview-frame > video { width: 100%; height: 100%; display: block; object-fit: cover; }
