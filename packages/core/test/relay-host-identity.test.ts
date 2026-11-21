@@ -481,6 +481,47 @@ it.each(['silent', 'disconnected'] as const)('the Desktop workface opens on the 
   expect(f.rawInput).not.toHaveBeenCalled()
 })
 
+it('the Desktop workface keeps the same opening when a standby recovers after a reader disconnects', async () => {
+  const f = await desktopWorkfaceFixture()
+  const header = held()
+  f.cleanup(() => header.resolve())
+  let primaryProbe: number | undefined
+  let disconnected = false
+  let standbyReads = 0
+  f.reply(async (frame, connection, send) => {
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (request?.frame.method === 'runtime.bootstrap' && !disconnected) primaryProbe ??= connection
+    if (!disconnected && refusesAt('opening reply', frame, request?.frame.method)) {
+      disconnected = true
+      f.pathSockets(0).at(-1)!.close(4001, 'The primary reader disconnected during opening')
+      await header.promise
+      return
+    }
+    if (disconnected && request?.frame.method === 'runtime.bootstrap') {
+      expect(request.frame.params).toMatchObject({ fence: f.fence, agentSessionIds: [] })
+      if (connection === primaryProbe || ++standbyReads === 1) {
+        await send({ jsonrpc: '2.0', id: frame.id, error: { code: -32000,
+          message: 'This carrier is temporarily unavailable', data: { code: 'CONTROL_UNAVAILABLE' },
+        } } as typeof frame)
+        return
+      }
+    }
+    await send(frame)
+  })
+  const controller = new AbortController()
+  f.cleanup(() => controller.abort())
+  const opened = await f.open(AbortSignal.any([controller.signal, AbortSignal.timeout(9_000)]))
+  f.cleanup(() => opened.client.dispose())
+  expect(disconnected).toBe(true)
+  expect(standbyReads).toBe(2)
+  expect(opened.link).toBe(f.paths[1]!.link)
+  expect(await opened.readCurrentWorkface(f.fence, controller.signal)).toEqual({ relay: f.paths[1]!.offer.relay, runtimeId: f.fence.runtimeId })
+  expect(f.watches()).toHaveLength(2)
+  expect(new Set(f.watches().map(request => request.frame.params?.consumerId)).size).toBe(1)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  expect(f.rawInput).not.toHaveBeenCalled()
+})
+
 it('the Desktop workface can return to an approved reader that stalled earlier', async () => {
   const f = await desktopWorkfaceFixture()
   const firstStates = held()
