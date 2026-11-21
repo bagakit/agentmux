@@ -9,13 +9,13 @@ import { SemanticIcon } from '../theme/semantic-icon.js'
 import type { Placement } from '@floating-ui/dom'
 
 const milestones = {
-  pending: ['等待接收', '原会话尚未确认接收'],
-  continuation: ['待接续', '原消息已保存，可继续投递'],
+  pending: ['等待接收', ''],
+  continuation: ['待接续', ''],
   accepted: ['已送达', '读取待确认'],
   read: ['已读', ''],
-  failed: ['投递失败', '可重试这次投递'],
-  unknown: ['投递待核对', '可查看原投递回执'],
-  working: ['处理中', '该成员正在处理这条消息'],
+  failed: ['投递失败', ''],
+  unknown: ['投递待核对', ''],
+  working: ['处理中', ''],
   ended: ['本轮已结束', '暂未公开回复'],
   interrupted: ['本轮已中断', '暂未公开回复'],
   turnFailed: ['本轮未完成', '成员处理时出错'],
@@ -128,19 +128,21 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
         <ul className="mote-group__receipts">{list.map(delivery => {
           const member = peer(delivery.moteId)
           const reply = replies?.get(delivery.moteId)
-          const detail = delivery.issue || fallback
+          const status = delivery.status === 'accepted' && phase !== 'read' && phase !== 'accepted'
+            ? delivery.read ? '已读' : '读取待确认' : fallback
           return <li key={delivery.operationId}>
             <MoteGroupMemberAvatar member={member} render={renderAvatar} size="small" />
             <div className="mote-group__progress-copy">
-              <strong>{member.name}</strong>
-              {delivery.status === 'accepted' && phase !== 'read' && phase !== 'accepted' ?
-                <small>{delivery.read ? '已送达 · 已读' : '已送达 · 读取待确认'}</small> : null}
+              <div className="mote-group__progress-line">
+                <strong>{member.name}</strong>
+                {status ? <small>{status}</small> : null}
+                {action ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={phase === 'pending' || phase === 'unknown' ? onObserve : () => onRetry(delivery.moteId)}>{action}</Button> : null}
+              </div>
               {reply ? <GroupReplyPreview reply={reply} onOpenReply={messageId => {
                 restoreFocus.current = false
                 setOpen(false)
                 onOpenReply(messageId)
-              }} /> : detail ? <small>{detail}</small> : null}
-              {action ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={phase === 'pending' || phase === 'unknown' ? onObserve : () => onRetry(delivery.moteId)}>{action}</Button> : null}
+              }} /> : delivery.issue ? <small>{delivery.issue}</small> : null}
             </div>
           </li>
         })}</ul>
@@ -150,7 +152,7 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
       const sender = peer(entry.senderMoteId), recipient = peer(entry.recipientMoteId)
       return <li key={entry.messageId} data-status={entry.state === 'queued' ? 'pending' : entry.state}>
         <MoteGroupMemberAvatar member={sender} render={renderAvatar} size="small" />
-        <span className="mote-group__progress-copy">
+        <span className="mote-group__progress-copy mote-group__progress-line">
           <strong>{sender.name} → {recipient.name}</strong>
           <small className="mote-group__milestone"><i aria-hidden="true" />{discussionState[entry.state]}</small>
         </span>
