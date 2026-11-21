@@ -1,24 +1,22 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { AgentMuxControlServer, fileUploadRevision } from '@agentmux/core'
+import { AgentMuxControlServer, type ExecutionHost } from '@agentmux/core'
 import { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
 import { newNoteDocument, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { WorkspaceFiles } from '../src/main/workspace-files'
 import { NotebookObservationOwner } from '../../host/src/notebook-observation-owner'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
 
 it('derives saved Recall occurrences from original files through the shipping Notebook CLI', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'amx-recall-cli-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-recall-cli-')))
   const workspace = { id: 'notes', hostId: 'local', path: root, name: 'Notes', kind: 'folder' as const }
   const catalogPath = join(root, 'catalog.json')
   const store = new AgentMuxNotebookStore(catalogPath)
   const newOwner = () => new NotebookObservationOwner({ workspace: id => id === workspace.id ? workspace : undefined,
-    files: { async read(_, path) {
-      const content = await readFile(join(root, path), 'utf8')
-      return { status: 'read', document: { path, content, revision: fileUploadRevision(new TextEncoder().encode(content)) } }
-    } } })
+    files: new WorkspaceFiles(() => ({ kind: 'local' }) as ExecutionHost) })
   const newServer = (notebookStore: AgentMuxNotebookStore) => new AgentMuxControlServer({
     socketPath: join(root, 'control.sock'), coreClients: () => [], notebookStore, notebookObservation: newOwner()
   })
@@ -44,12 +42,20 @@ it('derives saved Recall occurrences from original files through the shipping No
     expect((await graph()).recallCards).toEqual([{ source: { noteId: note.noteId, blockId: 'capture-block' }, card }])
 
     const title = note.content.content![0]!
-    note.content.content = [recallCardNoteBlock(card, 'capture-block', { containerId: 'original-card-container', blocks: [
+    const native = recallCardNoteBlock(card, 'capture-block', [
       { type: 'heading', attrs: { blockId: 'section', level: 3 }, content: [{ type: 'text', text: 'Recorded details' }] },
       { type: 'bulletList', content: [{ type: 'listItem', attrs: { blockId: 'entry' },
         content: [{ type: 'paragraph', attrs: { blockId: 'entry-text' }, content: [{ type: 'text', text: 'Keep one original anchor.' }] }] }] },
       { type: 'codeBlock', attrs: { blockId: 'example', language: 'text' }, content: [{ type: 'text', text: 'original source bytes' }] }
-    ] })]
+    ])
+    const [, ...contents] = native.content!
+    const source = contents.pop()!
+    note.content.content = [{ type: 'blockquote', attrs: { blockId: 'original-card-container' }, content: [
+      { type: 'paragraph', attrs: { blockId: 'capture-block' }, content: [
+        { type: 'text', text: card.title }, { type: 'hardBreak' }, ...source.content!
+      ] },
+      ...contents
+    ] }]
     const grouped = serializeNoteDocument(note)
     const reopened = readNoteDocument(grouped)
     expect(reopened.status === 'valid' && recallCardBlocks(reopened.note.content)[0]?.body?.map(block => block.type))
@@ -58,6 +64,9 @@ it('derives saved Recall occurrences from original files through the shipping No
     const observed = await graph()
     expect(observed.recallCards).toEqual([{ source: { noteId: note.noteId, blockId: 'capture-block' }, card }])
     expect(JSON.stringify(observed)).not.toContain('original source bytes')
+    const search = await runCompiledObjectCli(['notebook', 'scan', '--workspace', workspace.id, '--path', '.', '--query', 'original source bytes'], env)
+    expect(search.code, search.stderr + search.stdout).toBe(0)
+    expect(JSON.parse(search.stdout).result.search.hits).toEqual([expect.objectContaining({ noteId: note.noteId, blockId: 'capture-block' })])
 
     note.content.content = [title]
     note.content.content![0]!.content = [
@@ -92,5 +101,59 @@ it('derives saved Recall occurrences from original files through the shipping No
     noSource.note.content.content![0]!.content![0]!.content = [{ type: 'text', text: card.title }]
     await writeFile(join(root, path), serializeNoteDocument(noSource.note))
     expect((await graph()).recallCards).toBeUndefined()
+  } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
+})
+
+it('finds and connects hand-written cards from new file revisions through the original public CLI', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-recall-cli-')))
+  const workspace = { id: 'notes', hostId: 'local', path: root, name: 'Notes', kind: 'folder' as const }
+  const store = new AgentMuxNotebookStore(join(root, 'catalog.json'))
+  const owner = new NotebookObservationOwner({ workspace: id => id === workspace.id ? workspace : undefined,
+    files: new WorkspaceFiles(() => ({ kind: 'local' }) as ExecutionHost) })
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], notebookStore: store, notebookObservation: owner })
+  const manualNote = (id: string, title: string, body: string) =>
+    ['---', 'schema: agentmux.note.md.v1', 'note-id: "' + id + '"', 'title: "' + title + '"', '---', '', body, ''].join('\n')
+  const evidence = manualNote('experiment', 'Experiment',
+    'Intro.\n\n:::card{#result}\n\n## Findings\n\nFresh evidence here.\n\nA second line of evidence.\n\n:::\n\nOutside the card.')
+  const reference = manualNote('report', 'Report',
+    ':::card{#discussion}\n\nRead [[Experiment #^result]].\n\n:::')
+  try {
+    await writeFile(join(root, 'experiment.note.md'), evidence)
+    await writeFile(join(root, 'report.note.md'), reference)
+    await server.start()
+    const env = objectCliEnvironment(root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path })
+    const cli = async (args: string[]) => {
+      const result = await runCompiledObjectCli(['notebook', ...args], env)
+      expect(result.code, result.stderr + result.stdout).toBe(0)
+      return JSON.parse(result.stdout).result
+    }
+    const scan = (query: string) => cli(['scan', '--workspace', workspace.id, '--path', '.', '--query', query])
+    const before = await scan('evidence')
+    expect(before.pages.find((page: { noteId: string }) => page.noteId === 'experiment')?.blocks)
+      .toEqual([expect.objectContaining({ blockId: 'result', type: 'noteCard' })])
+    expect(before.search.hits).toEqual([expect.objectContaining({ noteId: 'experiment', blockId: 'result', excerpt: 'Fresh evidence here.' })])
+    expect(before.search.total).toBe(1)
+    const connection = { source: { noteId: 'report', blockId: 'discussion' },
+      target: { kind: 'block', noteId: 'experiment', blockId: 'result' }, occurrence: expect.objectContaining({ kind: 'text' }), resolution: 'resolved' }
+    expect(before.references).toEqual([expect.objectContaining(connection)])
+    expect((await store.read()).pages).toEqual({})
+
+    for (const [noteId, title] of [['experiment', 'Experiment'], ['report', 'Report']] as const) {
+      await store.apply({ operationId: 'register-' + noteId, expectedRevision: (await store.read()).revision,
+        change: { kind: 'register', noteId, title, resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: root, path: noteId + '.note.md' } } },
+      { kind: 'user', id: 'reader' })
+    }
+    expect((await cli(['graph', '--note', 'report'])).references).toEqual([expect.objectContaining(connection)])
+    expect((await cli(['graph', '--note', 'experiment'])).references).toEqual([expect.objectContaining(connection)])
+    expect((await cli(['resolve', '--link', '[[Experiment #^result]]'])).result)
+      .toEqual({ status: 'resolved', target: { noteId: 'experiment', blockId: 'result' } })
+
+    const changed = evidence.replace('Fresh evidence here.', 'Updated finding after editing in Source.')
+    await writeFile(join(root, 'experiment.note.md'), changed)
+    const after = await scan('Updated finding')
+    expect(after.search.hits).toEqual([expect.objectContaining({ noteId: 'experiment', blockId: 'result', excerpt: 'Updated finding after editing in Source.' })])
+    expect(after.search.hits[0]!.revision).not.toBe(before.search.hits[0]!.revision)
+    expect((await cli(['graph', '--note', 'experiment'])).references).toEqual([expect.objectContaining(connection)])
+    expect(await readFile(join(root, 'experiment.note.md'), 'utf8')).toBe(changed)
   } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
 })

@@ -42,3 +42,25 @@ describe('canonical Note content schema', () => {
     expect(JSON.stringify(note)).toBe(original)
   })
 })
+
+it('round-trips a hand-written Recall card with ordinary surrounding Markdown and literal fences', () => {
+  const raw = [
+    '---', 'schema: agentmux.note.md.v1', 'note-id: "example"', '---', '',
+    'Before the card.', '', ':::card{#method}', '', '## Method', '',
+    'A paragraph.', '', '- A list', '', '```text', ':::', ':::card{#literal}', '```', '',
+    ':::', '', 'After the card.', ''
+  ].join('\n')
+  const result = readNoteDocument(raw)
+  if (result.status !== 'valid') throw new Error(result.message)
+  expect(result.note.content.content?.map(block => block.type)).toEqual(['paragraph', 'noteCard', 'paragraph'])
+  const card = result.note.content.content![1]!
+  expect(card.attrs?.blockId).toBe('method')
+  expect(card.content?.map(block => block.type)).toEqual(['heading', 'paragraph', 'bulletList', 'codeBlock'])
+  const written = serializeNoteDocument(result.note)
+  expect(written).toContain(':::card{#method}')
+  expect(written).toContain('```text\n:::\n:::card{#literal}\n```')
+  const readAgain = readNoteDocument(written)
+  expect(readAgain.status === 'valid' && serializeNoteDocument(readAgain.note)).toBe(written)
+  expect(readNoteDocument(raw + '\n:::card{#method}\n\nDuplicate.\n\n:::\n'))
+    .toMatchObject({ status: 'invalid', message: expect.stringMatching(/duplicated/u) })
+})
