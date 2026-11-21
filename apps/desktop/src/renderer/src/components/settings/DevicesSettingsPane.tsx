@@ -41,7 +41,8 @@ export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPane
       onAddDevice={() => { setAdding(!adding); setRelayLink(false) }}
       addDeviceContent={adding ? <div className="cluster-add-device-options">
         <div className="cluster-actions" role="group" aria-label="Connection method">
-          <Button type="button" data-mesh-add="relay" aria-pressed={relayLink} aria-expanded={relayLink} onClick={() => setRelayLink(!relayLink)}>Relay access link</Button>
+          <Button type="button" data-mesh-add="relay" className={relayLink ? 'small-button--active' : undefined}
+            aria-pressed={relayLink} aria-expanded={relayLink} onClick={() => setRelayLink(!relayLink)}>Relay access link</Button>
           <Button type="button" data-mesh-add="ssh" onClick={() => onNavigate('network-node', 'add-ssh')}>SSH</Button>
           <Button type="button" data-mesh-add="tailcat" onClick={() => onNavigate('network-node', 'add-tailcat')}>Tailcat</Button>
         </div>

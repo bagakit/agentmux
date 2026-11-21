@@ -1,5 +1,5 @@
 .cluster-machines {
-  --device-columns: minmax(180px, 2fr) repeat(3, minmax(58px, 1fr)) minmax(106px, 1.3fr) 18px 106px;
+  --device-columns: minmax(180px, 2fr) repeat(3, minmax(58px, 1fr)) minmax(106px, 1.3fr) 18px 126px;
   min-width: 0;
   container-type: inline-size;
   padding-bottom: var(--sp-4);
@@ -56,21 +56,12 @@
   padding: 10px 14px;
   border-bottom: 1px solid var(--line-soft);
 }
-.cluster-machines-toolbar, .cluster-machines-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; min-width: 0; }
-.cluster-machines-toolbar button {
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--text-2);
-  padding: 5px 9px;
-  min-height: 30px;
-  font-size: var(--fs-meta);
-  font-weight: 550;
-  cursor: pointer;
+.cluster-machines-toolbar {
+  --segmented-min-height: 28px;
+  --segmented-inline-padding: 10px;
+  flex: 0 1 360px;
 }
-.cluster-machines-toolbar button:hover { color: var(--text); background: var(--surface-2); }
-.cluster-machines-toolbar button[aria-pressed=true] { background: var(--surface-2); color: var(--text); border-color: var(--line-strong); }
-.cluster-machines-actions { gap: 8px; }
+.cluster-machines-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .cluster-machines-actions .ui-search-field { width: 168px; }
 .cluster-machines-actions input { min-height: 30px; font-size: var(--fs-meta); }
 
@@ -152,7 +143,7 @@
 .cluster-machine-chevron { justify-self: center; color: var(--text-3); transition: transform 150ms ease, color 150ms ease; }
 .cluster-machine-disclosure[aria-expanded=true] .cluster-machine-chevron { transform: rotate(90deg); color: var(--green); }
 .cluster-machine-action { display: flex; align-items: center; justify-content: end; min-width: 0; }
-.cluster-machine-manage { width: 100%; white-space: nowrap; }
+.cluster-machine-action > .small-button.cluster-machine-manage { width: 100%; white-space: nowrap; }
 .cluster-machine .cluster-machine-error {
   margin: 0 14px 12px;
   padding: 8px 10px;
@@ -207,7 +198,7 @@
   .cluster-machines-column-headings { display: none; }
   .cluster-machine-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0; }
   .cluster-machine-disclosure { grid-column: 1 / -1; grid-row: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; }
-  .cluster-machine-identity { grid-column: 1 / -1; grid-row: 1; padding-inline-end: 121px; min-height: 33px; }
+  .cluster-machine-identity { grid-column: 1 / -1; grid-row: 1; padding-inline-end: 128px; min-height: 33px; }
   .cluster-machine-action { grid-column: 2; grid-row: 1; align-items: start; margin-inline-end: 24px; margin-block-start: 10px; z-index: 1; }
   .cluster-machine-chevron { grid-column: 3; grid-row: 1; justify-self: end; }
   .cluster-machine-meter { grid-row: 2; gap: 4px; align-content: start; }

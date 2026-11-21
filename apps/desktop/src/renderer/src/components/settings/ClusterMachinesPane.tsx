@@ -5,6 +5,7 @@ import devicesArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-re
 import type { NodeResourceSample } from '@agentmux/core/node-publishing'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { RemoteViewTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
@@ -23,6 +24,12 @@ const when = (at: number) => new Date(at).toLocaleTimeString()
 const uptime = (n: number) => n >= 86400 ? `${Math.floor(n / 86400)}d ${Math.floor(n % 86400 / 3600)}h` : `${Math.floor(n / 3600)}h ${Math.floor(n % 3600 / 60)}m`
 const noRelayEdges: readonly HostRouteEdge[] = []
 const noDevices: readonly SavedDevice[] = []
+const deviceStatusFilters = [
+  { value: 'all', label: 'All devices' },
+  { value: 'observed', label: 'With samples' },
+  { value: 'attention', label: 'Needs attention' },
+] as const
+type DeviceStatusFilter = typeof deviceStatusFilters[number]['value']
 function Measurement({ id, label, ratio, value }: { id: string; label: string; ratio: number | undefined; value: string }) {
   return <span id={id} className="cluster-machine-meter" data-observed={ratio !== undefined}>
     <span className="cluster-machine-meter__label">{label}</span><strong>{value}</strong>
@@ -45,7 +52,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   const [rows, setRows] = useState<Record<string, Row>>({}), latest = useRef(rows); latest.current = rows
   const request = useRef<(hostId?: string) => void>(() => {})
   const [expandedId, setExpandedId] = useState<string>()
-  const [query, setQuery] = useState(''), [filter, setFilter] = useState<'all' | 'observed' | 'attention'>('all')
+  const [query, setQuery] = useState(''), [filter, setFilter] = useState<DeviceStatusFilter>('all')
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
   const section = useRef<HTMLElement>(null)
   const [reading, setReading] = useState(false)
@@ -182,10 +189,8 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
     {relayIssue ? <details className="cluster-machines-route-issue field-hint"><summary>Saved Relay routes could not be read.</summary>{relayIssue}</details> : null}
     <div className="cluster-machines-directory">
       <div className="cluster-machines-tools">
-        <div className="cluster-machines-toolbar" role="group" aria-label="Machine status filter">
-          {(['all', 'observed', 'attention'] as const).map(value => <button type="button" key={value} aria-pressed={filter === value}
-            onClick={() => setFilter(value)}>{value === 'all' ? 'All devices' : value === 'observed' ? 'With samples' : 'Needs attention'}</button>)}
-        </div>
+        <SegmentedControl className="cluster-machines-toolbar" aria-label="Machine status filter"
+          options={deviceStatusFilters} value={filter} onValueChange={setFilter} />
         <div className="cluster-machines-actions">
           <SearchInput aria-label="Filter saved devices" clearLabel="Clear device search" value={query} onValueChange={setQuery} placeholder="Find a device" />
           <Button disabled={reading} onClick={() => { onRefreshRoutes?.(); request.current() }}>{reading ? 'Reading resources…' : 'Refresh resources'}</Button>

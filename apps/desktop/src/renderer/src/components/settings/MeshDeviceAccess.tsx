@@ -5,6 +5,7 @@ import meshArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay
 import { readMeshDeviceLink, readPinnedMeshDeviceLink } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { checkpointMeshDeviceLinks, setAuthoredWorkbench, useAppStore } from '../../store'
+import './mesh-settings.css'
 
 export function MeshDeviceAccess({ embedded = false }: { embedded?: boolean }) {
   const links = useAppStore(state => state.meshDeviceLinks)
