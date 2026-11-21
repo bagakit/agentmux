@@ -66,7 +66,7 @@ function FocusCollectionHeadingIcon({ lane, icons, resourceMenus }: { lane: Focu
 }
 
 
-export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, interactionTimes }: {
+export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, interactionTimes }: {
   interactionTimes?: ReadonlyMap<string, number> | undefined
   quietLanes?: ReadonlySet<string>; protectedLanes?: ReadonlySet<string>; forceExpanded?: boolean; revealedLaneIds?: ReadonlySet<string>
   /** Only a real resource consumer opts in; Settings examples remain static. */
@@ -76,6 +76,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
   origins?: ReadonlyMap<string, FocusLaneOrigin>
   visible?: boolean
   rowsRef?: Ref<HTMLDivElement>
+  rowsOverlay?: ReactNode
   lanes: readonly FocusScanLane[]; selectedProjectKey: string
   currentLaneId?: string | null | undefined
   revealRequestId?: string | undefined
@@ -181,6 +182,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
         void saveProjectChange(orderFailure.change, current)
       }}>Retry using current settings</Button></div> : null}
     <div className="focus-project-lanes__rows" ref={rowsRef}>
+      {rowsOverlay}
       {leading}
       {/* History-only projects keep the same keyed frame and history child as live projects. */}
       {[...frames.map(frame => {

@@ -279,7 +279,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
             {list ? <FocusTaskListContent context={context} interactionAt={interactionAt} placeholder
-              creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy"><strong>{context.name}</strong><FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} />{interactionAt ? <FocusInteractionAge at={interactionAt} /> : null}{context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}<span className="focus-context__detail">{context.stateLabel}</span></span>}
+              creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy"><strong>{context.name}</strong>{interactionAt ? <FocusInteractionAge at={interactionAt} /> : null}{context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}<span className="focus-context__detail">{context.stateLabel}</span></span>}
           </button>}
       {branch?.childCount && onToggleCreation ? <button type="button" className="focus-creation-disclosure"
         aria-expanded={branch.expanded} aria-label={`${branch.expanded ? 'Collapse' : 'Expand'} agents created by ${context.name}`}
@@ -290,7 +290,8 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
           onClick={() => onOpenRelated(child)}><strong>{child.name}</strong><small>{label ?? FOCUS_BUCKET_PRESENTATION[child.bucket].label}</small></button>)}
       </div> : null}
       {topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}
-      {list || !full ? <FocusZoneFooter zone={topic} card={!list} /> : null}
+      {list || !full ? <FocusZoneFooter zone={topic} card={!list}
+        metadata={!list ? <FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /> : undefined} /> : null}
     </FocusCardSlot></Fragment>
   })}</div>
 }

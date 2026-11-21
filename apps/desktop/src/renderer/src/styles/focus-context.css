@@ -93,7 +93,7 @@
 .focus-project-lanes { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .focus-project-board { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .focus-project-board__live { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.focus-project-lanes__rows { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.focus-project-lanes__rows { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .focus-project-lanes__row { display: grid; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--line-soft); }
 .focus-project-lanes__row[data-focus-source='topic'] { background: color-mix(in srgb, var(--text-3) 5%, transparent); }
 .focus-project-lanes__row[data-focus-source='mote'] { background: color-mix(in srgb, var(--purple) 5%, transparent); }
@@ -515,16 +515,16 @@
 
 .focus-project-board__live { position: relative; }
 .focus-creation-marks { display: inline-flex; align-items: center; align-self: center; flex: none; gap: 4px; }
-.focus-context__copy > .focus-creation-marks { align-self: flex-start; }
+[data-focus-card-footer] > .focus-creation-marks { margin-inline-start: auto; }
 .focus-creation-mark { display: inline-flex; flex: none; color: var(--text-2); }
 .focus-creation-connections {
   position: absolute;
-  inset: 0;
+  inset: 0 auto auto 0;
   z-index: 2;
-  width: 100%;
-  height: 100%;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
   pointer-events: none;
-  clip-path: var(--focus-creation-clip, inset(0));
   color: color-mix(in srgb, var(--green) 86%, var(--text));
 }
 .focus-creation-edge { outline: none; }

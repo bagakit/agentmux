@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusAgentCreations } from '../lib/focus-agent-creations'
 import { focusCardLinkPath } from '../lib/focus-card-link-path'
@@ -19,8 +19,8 @@ export function FocusCreationMarks({ createdBy, createdAgents }: {
 }) {
   if (!createdBy && !createdAgents) return null
   return <span className="focus-creation-marks" aria-hidden="true">
-    {createdBy ? <span className="focus-creation-mark" title={createdBy}><CreatedByIcon size={12} strokeWidth={2} /></span> : null}
-    {createdAgents ? <span className="focus-creation-mark" title={createdAgents}><CreatedOthersIcon size={12} strokeWidth={2} /></span> : null}
+    {createdAgents ? <span className="focus-creation-mark" data-focus-creation-port="outgoing" title={createdAgents}><CreatedOthersIcon size={12} strokeWidth={2} /></span> : null}
+    {createdBy ? <span className="focus-creation-mark" data-focus-creation-port="incoming" title={createdBy}><CreatedByIcon size={12} strokeWidth={2} /></span> : null}
   </span>
 }
 
@@ -34,10 +34,9 @@ function CreationConnectionHint({ edge, x, y, placement }: Omit<ConnectionPrevie
 }
 
 /** Read visible cards and their text bounds while a selected relationship can be drawn. */
-export function FocusCreationConnections({ selected, creation, scrollRef }: {
+export function FocusCreationConnections({ selected, creation }: {
   selected: string
   creation: FocusAgentCreations
-  scrollRef: RefObject<HTMLDivElement | null>
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const arrow = useId()
@@ -46,7 +45,7 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
   const [pointer, setPointer] = useState<ConnectionPreview | null>(null)
   const [keyboard, setKeyboard] = useState<ConnectionPreview | null>(null)
   useLayoutEffect(() => {
-    const layer = svg.current, port = scrollRef.current
+    const layer = svg.current, port = layer?.parentElement
     if (!layer || !port) return
     const window = port.ownerDocument.defaultView!
     const parent = creation.parents.get(selected)
@@ -64,8 +63,9 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
       if (!port || !layer || !window) return
       frame = 0
       const origin = layer.getBoundingClientRect(), bounds = port.getBoundingClientRect()
-      const view = new window.DOMRect(bounds.left, bounds.top, port.clientWidth, port.clientHeight)
-      layer.style.setProperty('--focus-creation-clip', `inset(${view.top - origin.top}px ${origin.right - view.right}px ${origin.bottom - view.bottom}px ${view.left - origin.left}px)`)
+      // A thin overlay scrollbar covers the gutter without reducing clientWidth.
+      const overlayInset = port.scrollHeight > port.clientHeight && port.offsetWidth === port.clientWidth ? 7 : 0
+      const view = new window.DOMRect(bounds.left, bounds.top, port.clientWidth - overlayInset, port.clientHeight)
       const boxes = new Map<Element, DOMRect>()
       const box = (node: Element) => {
         const previous = boxes.get(node)
@@ -74,15 +74,21 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
         boxes.set(node, bounds)
         return bounds
       }
-      const endpoint = (key: string) => (nodes.get(key) ?? []).map(box).filter(rect => intersecting(rect, view))
+      const endpoint = (key: string, direction: 'incoming' | 'outgoing') => (nodes.get(key) ?? []).flatMap(node => {
+        const rect = box(node)
+        const mark = node.querySelector(`[data-focus-card-footer] [data-focus-creation-port="${direction}"]`)
+        if (!mark || !intersecting(rect, view)) return []
+        const badge = box(mark)
+        return intersecting(badge, view) ? [{ rect, badge, lastMark: !mark.nextElementSibling }] : []
+      })
       const visible = pairs.flatMap(pair => {
-        const from = endpoint(pair.from), to = endpoint(pair.to)
+        const from = endpoint(pair.from, 'outgoing'), to = endpoint(pair.to, 'incoming')
         return from.length === 1 && to.length === 1 ? [{ pair, from: from[0]!, to: to[0]! }] : []
       })
       const obstacles: DOMRect[] = []
       const content: DOMRect[] = []
       if (visible.length) for (const lane of port.children) {
-        if (!intersecting(box(lane), view)) continue
+        if (lane === layer || !intersecting(box(lane), view)) continue
         if (lane.matches(linkObstacles)) obstacles.push(box(lane))
         for (const element of lane.querySelectorAll(linkObstacles)) {
           const bounds = box(element)
@@ -94,7 +100,9 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
         }
       }
       const next = visible.flatMap(({ pair, from, to }) => {
-        const path = focusCardLinkPath(from, to, origin, view, obstacles, content)
+        const path = focusCardLinkPath(from.rect, to.rect, origin, view, obstacles, content, {
+          outgoing: from.badge, incoming: to.badge, outgoingAtRight: from.lastMark
+        })
         return path ? [{ ...pair, path }] : []
       })
       setPaths(previous => previous.length === next.length &&
@@ -123,7 +131,9 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
       schedule()
     }
     const selectedKeys = new Set(pairs.flatMap(pair => [pair.from, pair.to]))
-    const mutations = new window.MutationObserver(changes => {
+    const mutations = new window.MutationObserver(records => {
+      const changes = records.filter(change => !layer.contains(change.target))
+      if (!changes.length) return
       const targetsChanged = changes.some(change => {
         if (change.type === 'attributes') return change.attributeName === 'hidden' || change.attributeName === 'data-collapsed'
         return [...change.addedNodes, ...change.removedNodes].some(node => {
@@ -144,10 +154,10 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
       observe?.disconnect()
       mutations.disconnect()
     }
-  }, [creation, selected, scrollRef])
+  }, [creation, selected])
 
   useLayoutEffect(() => {
-    const port = scrollRef.current, layer = svg.current
+    const layer = svg.current, port = layer?.parentElement
     setPointer(null)
     setKeyboard(null)
     if (!port || !layer || !paths.length) return
@@ -181,7 +191,7 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
       port.removeEventListener('pointerleave', leave)
       port.removeEventListener('scroll', leave)
     }
-  }, [paths, scrollRef])
+  }, [paths])
 
   const preview = pointer ?? keyboard
   const active = preview && paths[preview.index]
