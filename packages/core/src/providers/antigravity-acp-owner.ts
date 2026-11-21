@@ -13,6 +13,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exitCode = await acpActor.run({ ...plan, args: invocation.args }, {
       acceptsV1VersionTwo: acceptsAntigravityV1VersionTwo,
       isQuestionToolCall: isAntigravityQuestionToolCall,
+      observePostTurnActivity: true,
       locateTranscript: sessionId => antigravityAcpTranscriptPath(homedir(), plan.args, sessionId)
     })
   } catch { process.exitCode = 1 }

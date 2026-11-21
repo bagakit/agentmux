@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { chmod } from 'node:fs/promises'
 import { createConnection, createServer } from 'node:net'
 import { isAbsolute } from 'node:path'
-import { JSONRPCErrorException } from 'json-rpc-2.0'
+import { JSONRPCErrorException, type JSONRPCResponse } from 'json-rpc-2.0'
 import { acpRecord, initializeAcp, launchAcp, type AcpWireServices } from './acp-process.js'
 import { readAcpHandshake, type AcpV1VersionTwo } from './acp-probe.js'
 import { parseAcpConfiguration, readAcpContextWindow, readAcpInteraction, readAcpUpdate } from './acp-events.js'
@@ -41,7 +41,7 @@ type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAcpInteracti
 type EventEnvelope = { event: ActorEvent; observedAt: number }
 type Permission = {
   nativeId: string | number
-  turnId: string
+  turnId?: string
   dispatch?: Promise<void>
   record: EventEnvelope & { event: Extract<ActorEvent, { type: 'permission' | 'question' }> }
 }
@@ -52,6 +52,7 @@ type AcpActorOptions = {
   locateTranscript?: (sessionId: string) => string | undefined
   acceptsV1VersionTwo?: AcpV1VersionTwo
   isQuestionToolCall?: (id: string) => boolean
+  observePostTurnActivity?: true
 }
 type AcpActorSnapshot = { state: 'initializing' } |
   { state: 'ready'; sessionId: string; promptImages: boolean; transcriptPath?: string; activePromptId?: string } |
@@ -65,6 +66,7 @@ const socketPath = (token: string) => `/tmp/amxa-${createHash('sha256').update(t
 type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled'
 type TurnResult = { state: 'stopped'; stopReason: StopReason } | { state: 'refused' } | { state: 'unconfirmed' }
 const stopReasons = new Set<unknown>(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'])
+const observationItems = 200
 type ActorTurn = {
   requestId: string
   written: Promise<void>
@@ -187,6 +189,7 @@ export function createAcpActor(services: AcpWireServices & {
     let turn: ActorTurn | undefined
     const watches = new Set<(record: EventEnvelope) => void>()
     const observations = new Map<string, EventEnvelope & { bytes: number }>()
+    const toolActivityIds = options.observePostTurnActivity ? new Map<string, string>() : undefined
     const pending = new Map<string, Permission>()
     const settledPermissions = new Map<string, EventEnvelope>()
     let observationBytes = 0
@@ -201,7 +204,7 @@ export function createAcpActor(services: AcpWireServices & {
       if (record.bytes > 120 * 1024) { recordGap(); return }
       observationBytes += record.bytes - (observations.get(key)?.bytes ?? 0)
       observations.set(key, record)
-      while (observations.size > 200 || observationBytes > 2 * 1024 * 1024) {
+      while (observations.size > observationItems || observationBytes > 2 * 1024 * 1024) {
         const [first, removed] = observations.entries().next().value!
         observations.delete(first)
         observationBytes -= removed.bytes
@@ -258,37 +261,48 @@ export function createAcpActor(services: AcpWireServices & {
           return true
         }
       }
-      if (!turn || turn.result) return false
+      if (!turn || turn.result && !options.observePostTurnActivity) return false
+      const postTurn = turn.result !== undefined
       if (method === 'session/request_permission' && id !== undefined && id !== null) {
         if ([...pending.values()].some(item => item.nativeId === id)) return true
         const event = readAcpInteraction(params, snapshot.sessionId, randomUUID(), options.isQuestionToolCall)
         if (!event) return false
         if (Buffer.byteLength(JSON.stringify(event)) > 120 * 1024) return false
-        const item = { nativeId: id, turnId: turn.requestId, record: { event, observedAt: Date.now() } }
+        const item: Permission = { nativeId: id, ...(postTurn ? {} : { turnId: turn.requestId }), record: { event, observedAt: Date.now() } }
         pending.set(event.requestId, item)
-        if (turn.cancel) void answer(item, { outcome: 'cancelled' }).catch(() => {})
+        if (!postTurn && turn.cancel) void answer(item, { outcome: 'cancelled' }).catch(() => {})
         else for (const watch of watches) watch(item.record)
         return true
       }
       if (method !== 'session/update' || id !== undefined) return false
       const update = readAcpUpdate(params, snapshot.sessionId)
       if (!update) return true
-      observeStatus('working')
       if (update.kind === 'tool-activity') {
         const event = update.event
-        const activityId = JSON.stringify([turn.requestId, event.activityId])
-        const previous = observations.get(activityId)?.event
-        if (event.operation === 'append') stream(activityId, { ...event, activityId })
-        else if (previous?.type === 'activity' && previous.operation === 'append') stream(activityId,
-          { ...previous, ...event, operation: 'append', activityId })
+        const scopedId = JSON.stringify([turn.requestId, event.activityId])
+        if (event.operation === 'append') {
+          stream(scopedId, { ...event, activityId: scopedId })
+          if (toolActivityIds && observations.has(scopedId)) {
+            toolActivityIds.delete(event.activityId)
+            toolActivityIds.set(event.activityId, scopedId)
+            if (toolActivityIds.size > observationItems) toolActivityIds.delete(toolActivityIds.keys().next().value!)
+          }
+        } else {
+          const activityId = toolActivityIds?.get(event.activityId) ?? scopedId
+          const previous = observations.get(activityId)?.event
+          if (previous?.type === 'activity' && previous.operation === 'append') stream(activityId,
+            { ...previous, ...event, operation: 'append', activityId })
+        }
+        if (!postTurn) observeStatus('working')
       } else {
-        const activityId = JSON.stringify([turn.requestId, 'assistant', update.messageId ?? null])
+        if (!postTurn) observeStatus('working')
+        const activityId = JSON.stringify([turn.requestId, postTurn ? 'background-assistant' : 'assistant', update.messageId ?? null])
         const previous = observations.get(activityId)?.event
         const content = (previous?.type === 'activity' && previous.operation === 'append' ? previous.content ?? '' : '') + update.text
         if (!turn.incompleteItems.has(activityId)) {
           if (Buffer.byteLength(content) > 96 * 1024) { turn.incompleteItems.add(activityId); recordGap() }
           else {
-            turn.assistantItems.add(activityId)
+            if (!postTurn) turn.assistantItems.add(activityId)
             stream(activityId, { type: 'activity', operation: 'append', activityId, kind: 'assistant_message', title: 'Assistant', status: 'streaming', content })
           }
         }
@@ -324,7 +338,7 @@ export function createAcpActor(services: AcpWireServices & {
       if (command.method === 'permission.respond') {
         const permission = pending.get(requestId)
         const decision = acpRecord(command.decision)
-        if (!permission || permission.dispatch || turn?.requestId !== permission.turnId ||
+        if (!permission || permission.dispatch || (permission.turnId !== undefined && turn?.requestId !== permission.turnId) ||
             !(decision?.outcome === 'cancelled' || decision?.outcome === 'selected' && typeof decision.optionId === 'string' &&
               permission.record.event.options.some(option => option.id === decision.optionId))) return { state: 'not-applied' }
         await answer(permission, decision as PermissionOutcome)
@@ -356,15 +370,11 @@ export function createAcpActor(services: AcpWireServices & {
       const prompt = [{ type: 'text', text: command.prompt }, ...images.map(image => ({
         type: 'image', data: image.dataBase64, mimeType: image.mimeType
       }))]
-      const dispatch = native.dispatchWithId(requestId, 'session/prompt', { sessionId, prompt })
-      const completion = dispatch.response.then((response): TurnResult => {
-        if (response.error) return { state: 'refused' }
-        const reason = acpRecord(response.result)?.stopReason
-        return stopReasons.has(reason) ? { state: 'stopped', stopReason: reason as StopReason } : { state: 'unconfirmed' }
-      }, (): TurnResult => ({ state: 'unconfirmed' }))
-      const next: ActorTurn = { requestId, written: dispatch.written, completion, assistantItems: new Set(), incompleteItems: new Set() }
-      turn = next
-      void completion.then(result => {
+      const settle = (response?: JSONRPCResponse): TurnResult => {
+        if (next.result) return next.result
+        const reason = acpRecord(response?.result)?.stopReason
+        const result: TurnResult = response?.error ? { state: 'refused' }
+          : stopReasons.has(reason) ? { state: 'stopped', stopReason: reason as StopReason } : { state: 'unconfirmed' }
         next.result = result
         if (result.state === 'stopped') {
           for (const key of next.assistantItems) {
@@ -375,7 +385,12 @@ export function createAcpActor(services: AcpWireServices & {
           }
           observeStatus(result.stopReason === 'end_turn' ? 'done' : 'waiting', result.stopReason)
         } else observeStatus('error', result.state === 'refused' ? 'The ACP prompt was refused.' : 'ACP prompt completion is unconfirmed.')
-      })
+        return result
+      }
+      const dispatch = native.dispatchWithId(requestId, 'session/prompt', { sessionId, prompt }, settle)
+      const completion = dispatch.response.then(() => settle(), () => settle())
+      const next: ActorTurn = { requestId, written: dispatch.written, completion, assistantItems: new Set(), incompleteItems: new Set() }
+      turn = next
       await next.written
       return { state: 'accepted', requestId }
     }

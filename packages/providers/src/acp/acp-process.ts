@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { createJSONRPCErrorResponse, JSONRPCClient, type JSONRPCID } from 'json-rpc-2.0'
+import { createJSONRPCErrorResponse, JSONRPCClient, type JSONRPCID, type JSONRPCResponse } from 'json-rpc-2.0'
 export type AcpProbeFailureReason = 'spawn-failed' | 'transport-closed' | 'response-timeout' |
   'invalid-response' | 'incompatible-protocol' | 'rpc-error'
 
@@ -57,6 +57,16 @@ export function launchAcp({ observeRead, AgentMuxRpcLines, isRpcId, rpcEncode }:
     return sending
   })
   const frames = new AgentMuxRpcLines()
+  const responseObservers = new Map<string, (response: JSONRPCResponse) => void>()
+  const receive = (response: JSONRPCResponse) => {
+    // Deliver the matching response before another frame in this stdout chunk.
+    if (typeof response.id === 'string') {
+      const observer = responseObservers.get(response.id)
+      responseObservers.delete(response.id)
+      observer?.(response)
+    }
+    client.receive(response)
+  }
   child.stdout.on('data', (chunk: Buffer) => {
     if (transport.signal.aborted) return
     try {
@@ -73,14 +83,14 @@ export function launchAcp({ observeRead, AgentMuxRpcLines, isRpcId, rpcEncode }:
         if (!Object.hasOwn(message, 'id') || !isRpcId(message.id) || Object.hasOwn(message, 'result') === Object.hasOwn(message, 'error')) {
           throw new AcpTransportFailure('invalid-response')
         }
-        if (Object.hasOwn(message, 'result')) client.receive({ jsonrpc: '2.0', id: message.id, result: message.result })
+        if (Object.hasOwn(message, 'result')) receive({ jsonrpc: '2.0', id: message.id, result: message.result })
         else {
           const error = acpRecord(message.error)
           if (typeof error?.code !== 'number' || !Number.isSafeInteger(error.code) || typeof error.message !== 'string') {
             throw new AcpTransportFailure('invalid-response')
           }
           // Error bodies can contain account details or credentials.
-          client.receive(createJSONRPCErrorResponse(message.id, error.code, 'The original ACP request was refused.'))
+          receive(createJSONRPCErrorResponse(message.id, error.code, 'The original ACP request was refused.'))
         }
       })
     } catch { failure('invalid-response') }
@@ -98,12 +108,14 @@ export function launchAcp({ observeRead, AgentMuxRpcLines, isRpcId, rpcEncode }:
     transport.signal.throwIfAborted()
     return observeRead(Promise.resolve(client.requestAdvanced({ jsonrpc: '2.0', id, method, params }, undefined)), transport.signal)
   }
-  const dispatchWithId = (id: string, method: string, params: Record<string, unknown>) => {
+  const dispatchWithId = (id: string, method: string, params: Record<string, unknown>, onResponse: (response: JSONRPCResponse) => void) => {
     transport.signal.throwIfAborted()
     let receipt!: WriteReceipt
     const written = new Promise<void>((resolve, reject) => { receipt = { resolve, reject } })
-    const response = client.requestAdvanced({ jsonrpc: '2.0', id, method, params }, receipt)
-    return { written: observeRead(written, transport.signal), response: observeRead(Promise.resolve(response), transport.signal) }
+    responseObservers.set(id, onResponse)
+    const response = observeRead(Promise.resolve(client.requestAdvanced({ jsonrpc: '2.0', id, method, params }, receipt)), transport.signal)
+      .finally(() => responseObservers.delete(id))
+    return { written: observeRead(written, transport.signal), response }
   }
   const cancel = async (sessionId: string): Promise<void> => {
     transport.signal.throwIfAborted()
