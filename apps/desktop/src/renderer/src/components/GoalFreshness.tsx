@@ -18,10 +18,10 @@ export function GoalFreshnessStamp({ freshness, id }: { freshness: GoalFreshness
   </span>
 }
 
-export function GoalFreshnessBanner({ freshness }: { freshness: GoalFreshness }) {
+export function GoalFreshnessBanner({ freshness, muted }: { freshness: GoalFreshness; muted?: boolean }) {
   const { basis, stage, threshold } = freshness
   const thresholdLabel = threshold.stage === 'history' ? 'History' : GOAL_FRESHNESS_LABELS[threshold.stage]
-  return <section className="goal-freshness-banner" data-goal-freshness={stage} aria-label="Goal freshness">
+  return <section className="goal-freshness-banner" data-goal-freshness={stage} data-goal-age-muted={muted || undefined} aria-label="Goal freshness">
     <div className="goal-freshness-banner__stage"><span>Freshness</span><strong>{basis.kind !== 'created' && stage !== 'history' ? 'Retained' : GOAL_FRESHNESS_LABELS[stage]}</strong></div>
     <dl>
       <div><dt>{basisLabels[basis.kind]}</dt><dd><FreshnessTime at={basis.at} exact /></dd></div>

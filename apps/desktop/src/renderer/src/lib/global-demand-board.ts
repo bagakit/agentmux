@@ -99,22 +99,31 @@ export function projectDemands(
 
 export type GoalBoardColumn = { id: DemandStatus | 'needs-closeout'; label: string; goals: DemandProjection[] }
 
+/** An open handoff remains closeout work while its new work round is in progress. */
+export function goalNeedsCloseout(goal: Pick<DemandRecord, 'status' | 'alignment' | 'grounding' | 'closures' | 'closeoutHandoff'>): boolean {
+  return goal.status === 'done' ? !goalConclusion(goal).closed : goal.status === 'in_progress' && goal.closeoutHandoff !== undefined
+}
+
 export function goalBoardColumns(demands: readonly DemandProjection[], filter: DemandStatus | 'all'): GoalBoardColumn[] {
   const byStatus = new Map<DemandStatus, DemandProjection[]>()
+  const closeout: DemandProjection[] = []
   for (const demand of demands) {
+    if (filter !== 'all' && demand.status !== filter) continue
+    if (goalNeedsCloseout(demand)) {
+      closeout.push(demand)
+      continue
+    }
     const group = byStatus.get(demand.status)
     if (group) group.push(demand)
     else byStatus.set(demand.status, [demand])
   }
   const statuses = filter === 'all' ? DEMAND_STATUS_IDS : [filter]
-  return statuses.flatMap((status): GoalBoardColumn[] => {
-    const goals = byStatus.get(status) ?? []
-    if (status !== 'done') return [{ id: status, label: DEMAND_STATUS_LABELS[status], goals }]
-    const pending: DemandProjection[] = [], finished: DemandProjection[] = []
-    for (const goal of goals) (goalConclusion(goal).closed ? finished : pending).push(goal)
-    return [
-      ...(pending.length ? [{ id: 'needs-closeout' as const, label: 'Needs closeout', goals: pending }] : []),
-      { id: 'done', label: 'Finished', goals: finished },
-    ]
-  })
+  const columns: GoalBoardColumn[] = statuses.map(status => ({
+    id: status, label: status === 'done' ? 'Finished' : DEMAND_STATUS_LABELS[status], goals: byStatus.get(status) ?? []
+  }))
+  if (closeout.length) {
+    const finished = columns.findIndex(column => column.id === 'done')
+    columns.splice(finished === -1 ? columns.length : finished, 0, { id: 'needs-closeout', label: 'Needs closeout', goals: closeout })
+  }
+  return columns
 }

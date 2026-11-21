@@ -13,7 +13,7 @@ import { currentDemandIndex, currentDemandKey } from '../lib/goal-current-work'
 import { goalNextStepFact, type GoalNextStepSource, type GoalStage } from '../lib/goal-presentation'
 import type { GoalFreshness } from '../lib/goal-freshness'
 import { GOAL_GROUP_LABELS, GoalStageMark, type GoalGroup } from '../lib/goal-groups'
-import type { DemandProjection, GoalBoardColumn } from '../lib/global-demand-board'
+import { goalNeedsCloseout, type DemandProjection, type GoalBoardColumn } from '../lib/global-demand-board'
 import { useAppStore } from '../store'
 import { GoalResponsibilitySummary } from './GoalResponsibilitySummary'
 import { GoalPlanRing } from './GoalPlanGraph'
@@ -113,7 +113,10 @@ export function GoalRow({ demand, closeoutAction, freshness, selected, selectedS
   const select = () => { if (anchor.current) onSelect(anchor.current, review ? 'results' : undefined) }
   const original = board && !acknowledgementFailed ? boardExecution(fact.source) : undefined
   const responsibility = original && demand.responsibility?.executions.find(row => sameDemandExecution(original, row.execution))
-  const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`} data-demand-id={demand.id} data-demand-status={demand.status} data-goal-row-stage={stage} data-goal-freshness={freshness?.stage} {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={descriptions} aria-label={review ? `Review results for ${demand.title}. ${nextStep}` : `Open goal ${demand.title}. ${nextStep}`} onClick={select} onKeyDown={(event) => {
+  const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`}
+    data-demand-id={demand.id} data-demand-status={demand.status} data-goal-row-stage={stage}
+    data-goal-freshness={freshness?.stage} data-goal-age-muted={demand.status === 'done' || goalNeedsCloseout(demand) ? true : undefined}
+    {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={descriptions} aria-label={review ? `Review results for ${demand.title}. ${nextStep}` : `Open goal ${demand.title}. ${nextStep}`} onClick={select} onKeyDown={(event) => {
     if (event.target !== event.currentTarget) return
     if (board && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
       event.preventDefault()

@@ -25,6 +25,7 @@ export type GoalNextStepSource =
   | ({ kind: 'start'; operationId: string; runId?: string } & ({ hostId?: string; agentSessionId: string; agentReference?: never } | { agentReference: DemandSpaceMemberReference; hostId?: never; agentSessionId?: never }))
   | { kind: 'delegation'; operationId: string; sourceMessageId: string; hostId: string; agentSessionId: string; runId: string; replyMessageId?: string }
   | { kind: 'patrol'; operationId: string }
+  | { kind: 'closeout'; operationId: string }
   | { kind: 'plan' }
   | { kind: 'goal' }
 export type GoalNextStepFact = { stage: GoalStage; text: string; source: GoalNextStepSource; mark?: 'unknown' }
@@ -69,6 +70,9 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   const definitionSource: GoalNextStepSource = { kind: 'definition', revision: alignment?.revision ?? null }
   const conclusion = goalConclusion(demand)
   const handoff = demand.closeoutHandoff
+  const handoffVerification: GoalNextStepFact | undefined = handoff?.delivery === 'confirmed'
+    ? { stage: 'agents', text: 'Awaiting Mote verification', source: { kind: 'closeout', operationId: handoff.operationId } }
+    : undefined
   if (conclusion.kind === 'cancelled') return { stage: 'finished', text: 'Cancelled', source: { kind: 'goal' } }
   if (conclusion.kind === 'closed') return { stage: 'finished', text: 'Closed', source: grounding ? resultSource : { kind: 'goal' } }
   if (conclusion.kind === 'finished-unverified') return { stage: 'finished', mark: 'unknown', text: 'Closed with unverified results', source: resultSource }
@@ -77,10 +81,9 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   }
   if (conclusion.kind === 'accepted-open') return { stage: 'agents',
     text: grounding?.checks.some(check => check.outcome === 'gap') ? 'Accepted with gaps · Goal open' : 'Accepted · Goal open', source: resultSource }
-  if (handoff?.delivery === 'unconfirmed') return { stage: 'attention', text: 'Mote handoff unconfirmed', source: { kind: 'goal' } }
-  if (conclusion.kind === 'marked-done') return handoff
-    ? { stage: 'agents', text: 'Mote to verify and finish', source: resultSource }
-    : { stage: 'attention', text: grounding ? 'Marked done · Result not accepted' : 'Marked done · No verification report', source: resultSource }
+  if (handoff?.delivery === 'unconfirmed') return { stage: 'attention', text: 'Mote handoff unconfirmed', source: { kind: 'closeout', operationId: handoff.operationId } }
+  if (conclusion.kind === 'marked-done') return handoffVerification ??
+    { stage: 'attention', text: grounding ? 'Marked done · Result not accepted' : 'Marked done · No verification report', source: resultSource }
   if (demand.status !== 'done') {
     if (retained?.phase === 'selecting-access') return { stage: 'attention', text: 'Choose task connections · No task submitted', source: { kind: 'goal' } }
     if (retainedGoalInputHere(retainedInput, demand.id) && !retained) return { stage: 'unknown', text: 'Original task input unreadable · Retained', source: { kind: 'goal' } }
@@ -118,12 +121,11 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
     const start = currentStart
     if (start) return { stage: START_STAGE[start.state], text: start.next, source: { kind: 'start', operationId: start.start.operationId, ...('target' in start.start ? { agentReference: start.start.target } : { hostId: start.start.hostId, agentSessionId: start.start.agentSessionId }), ...(start.start.runId === undefined ? {} : { runId: start.start.runId }) } }
   }
-  if (!alignment) return handoff ? { stage: 'agents', text: 'Mote to check the original Goal', source: definitionSource }
-    : { stage: 'define', text: 'Goal needs an outline', source: definitionSource }
+  if (!alignment) return handoffVerification ?? { stage: 'define', text: 'Goal needs an outline', source: definitionSource }
   if (alignmentConfirmationIssue(alignment)) return { stage: 'define', text: alignment.openQuestions.length ? 'Decision needed' : 'Success criteria needed', source: definitionSource }
-  if (alignment.confirmedAt === null) return demand.supervisorSessionId || handoff
+  if (alignment.confirmedAt === null) return demand.supervisorSessionId
     ? { stage: 'agents', text: 'Supervisor can confirm the goal', source: definitionSource }
-    : { stage: 'you', text: 'Goal ready for confirmation', source: definitionSource }
+    : handoffVerification ?? { stage: 'you', text: 'Goal ready for confirmation', source: definitionSource }
   const { planState } = demand
   if (planState && demand.status !== 'blocked' && !planReview) {
     const ready = goalReadyTickets(planState)
@@ -139,8 +141,8 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
         source: { kind: 'plan' } }
     }
   }
-  if (!grounding) return { stage: 'agents',
-    text: handoff ? 'Mote to verify and finish' : planReview === 'awaiting-report' ? 'Plan complete · Awaiting result report' : 'Goal agreed · No result report', source: { kind: 'goal' } }
+  if (!grounding) return handoffVerification ?? { stage: 'agents',
+    text: planReview === 'awaiting-report' ? 'Plan complete · Awaiting result report' : 'Goal agreed · No result report', source: { kind: 'goal' } }
   if (grounding.alignmentRevision !== alignment.revision) return { stage: 'attention', text: 'Results need updating', source: resultSource }
   const gapsAllowed = planReview ? planReview === 'awaiting-acceptance' : groundingAcceptanceIssue(alignment, grounding, true) === null
   const hasGaps = grounding.checks.some(check => check.outcome === 'gap')

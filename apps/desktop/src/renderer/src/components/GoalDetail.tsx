@@ -9,7 +9,7 @@ import * as Menu from './DropdownMenu'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '../store'
-import type { DemandProjection } from '../lib/global-demand-board'
+import { goalNeedsCloseout, type DemandProjection } from '../lib/global-demand-board'
 import { ComposerTextarea } from '@agentmux/client-ui/input'
 import { GoalCommonProperties, GoalProperties } from './GoalProperties'
 import { GoalWorkArea } from './GoalWorkArea'
@@ -367,7 +367,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
           {closeoutAction}
-          {freshness ? <GoalFreshnessBanner freshness={freshness} /> : null}
+          {freshness ? <GoalFreshnessBanner freshness={freshness} muted={goalNeedsCloseout(demand)} /> : null}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}
