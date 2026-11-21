@@ -45,7 +45,8 @@ async function fixture(ids = ['caller', 'peer-a', 'peer-b']) {
 
 it.each([{ ids: [] }, { ids: ['caller', 'peer-a', 'peer-b'] }])('reads the original namespace and discovers $ids before the Hosted bootstrap opens', async ({ ids }) => {
   const h = await fixture(ids)
-  expect(() => h.hosted.agentMessageQueuePath()).toThrow('The semantic Host identity is not confirmed.')
+  const incompleteCatalog = expect.objectContaining({ code: 'HOSTED_SESSION_OBSERVATION_UNCONFIRMED' })
+  expect(() => h.hosted.agentMessageQueuePath()).toThrow(incompleteCatalog)
   await expect(h.hosted.readAgentMessageQueuePath()).resolves.toBe(h.client.agentMessageQueuePath())
   expect(h.reads).toHaveBeenCalledTimes(1)
   expect(h.connect).not.toHaveBeenCalled(); expect(h.connectRuntime).not.toHaveBeenCalled()
@@ -53,7 +54,7 @@ it.each([{ ids: [] }, { ids: ['caller', 'peer-a', 'peer-b'] }])('reads the origi
   const page = await h.rpc.call('agent.ls', parsed.params)
   expect(page.sessions.map(entry => entry.session.agentSessionId)).toEqual(ids)
   expect(page.errors).toEqual([]); expect(page.nextCursor).toBeNull()
-  expect(() => h.hosted.agentMessageQueuePath()).toThrow('The semantic Host identity is not confirmed.')
+  expect(() => h.hosted.agentMessageQueuePath()).toThrow(incompleteCatalog)
   expect(h.inner.kernel.input).not.toHaveBeenCalled(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
