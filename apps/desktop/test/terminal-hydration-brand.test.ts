@@ -43,7 +43,7 @@ describe('Terminal Restoring uses the shared full-page surface', () => {
     expect(styles.length).toBeGreaterThan(0)
     expect(styles).not.toContain('full-page-loading-drift')
     expect(styles).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.full-page-loading__art\s*\{\s*transform: none; transition: none;/)
-    expect(loadingComponent).toContain("{scope === 'app' ? <div className=\"full-page-loading__atmosphere\"")
+    expect(loadingComponent).toContain("{scope === 'app' ? <AppLaunchArt /> : null}")
     expect(loadingComponent).toContain('aria-live="polite"')
     expect(loadingComponent).toContain('aria-busy={busy}')
   })

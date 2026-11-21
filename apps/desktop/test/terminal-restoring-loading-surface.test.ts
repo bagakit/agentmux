@@ -36,7 +36,8 @@ describe('terminal restoring full-page contract', () => {
   })
 
   it('keeps durable and terminal behavior outside the presentation component', () => {
-    expect(component).not.toContain('api.')
+    const desktopCalls = Array.from(component.matchAll(/\bapi\.(\w+\.\w+)/g), match => match[1])
+    expect(desktopCalls).toEqual(['ui.initialTheme'])
     expect(component).not.toContain('useAppStore')
     expect(terminal).toContain('replayGap')
     expect(terminal).toContain('ServiceWindowNotice')

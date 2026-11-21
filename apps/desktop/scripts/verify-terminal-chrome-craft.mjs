@@ -28,7 +28,7 @@ const mutations=connectorNeutral?[
   {label:'parked-is-busy',file:'components/FullPageLoadingSurface.tsx',expected:/Parked and failed states are not busy/,
     change:source=>replaceOne(source,"const busy = phase === 'loading' || phase === 'recovering'",'const busy = true')},
   {label:'region-hero-returned',file:'components/FullPageLoadingSurface.tsx',expected:/Region recovery has no brand hero/,
-    change:source=>replaceOne(source,"{scope === 'app' ? <div className=\"full-page-loading__atmosphere\"","{true ? <div className=\"full-page-loading__atmosphere\"")},
+    change:source=>replaceOne(source,"{scope === 'app' ? <AppLaunchArt /> : null}",'{<AppLaunchArt />}')},
   {label:'pointer-moves-content',file:'components/FullPageLoadingSurface.tsx',expected:/Mouse interaction never moves startup content/,
     change:source=>replaceOne(source,"surface.style.setProperty('--startup-focus-x',", "surface.querySelector('.full-page-loading__stage').style.transform = 'translateX(8px)'; surface.style.setProperty('--startup-focus-x',")},
   {label:'region-depth-flattened',file:'styles/full-page-loading.css',expected:/Region has quiet local lighting/,

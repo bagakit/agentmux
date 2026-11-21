@@ -10,10 +10,10 @@ import { settingsCatalog } from '../../../src/renderer/src/components/settings/s
 import { invalidateConnectorTarget } from '../../../src/renderer/src/lib/connector-room-intent'
 import { groupTarget, type ConnectionDiagnosis, type RoomBinding } from '@agentmux/core/connections'
 import { readConnectorService } from '../../../src/renderer/src/lib/connector-service-observation'
-import { mountThemeRuntime } from '@agentmux/client-ui/theme'
+import { updateThemeSelection, type AppAppearanceId } from '@agentmux/client-ui/theme'
 
 const connectorGeometry = new URLSearchParams(location.search).has('connector-geometry')
-if (connectorGeometry) mountThemeRuntime(window, useAppStore.getState().config!.appearance)
+if (connectorGeometry) updateThemeSelection(useAppStore.getState().config!.appearance)
 const connectorReads: string[] = []
 let hostingUnavailable = false
 let connectorMode: 'unbound' | 'linked' | 'paused' | 'off' = 'unbound'
@@ -96,10 +96,10 @@ Object.assign(window, { terminalChrome: {
     if (!record) throw Error('The original native xterm is absent')
     return { selection: record.terminal.getSelection(), buffer: record.terminal.buffer.active.type }
   },
-  show(phase: FullPageLoadingPhase | 'connecting', scope: 'app' | 'region', theme = 'dark') {
+  show(phase: FullPageLoadingPhase | 'connecting', scope: 'app' | 'region', theme: AppAppearanceId = 'dark') {
     const terminalRecovery = phase === 'recovering' && scope === 'region'
     const session = useAppStore.getState().sessions.find(s => s.id === original.sessionId)!
-    document.documentElement.dataset.appearance = theme
+    updateThemeSelection({ appAppearance: theme })
     document.getElementById('root')!.style.display = 'none'
     element.hidden = false
     flushSync(() => root.render(phase === 'connecting' ? <SessionConnectingSurface phase="restore" surfaceKind="agent"
@@ -120,7 +120,7 @@ Object.assign(window, { terminalChrome: {
     const session = useAppStore.getState().sessions.find(s => s.id === original.sessionId)!
     return { label: session.label, runId: session.control.run.runId }
   },
-  workbench() { element.hidden = true; document.getElementById('root')!.style.display = 'flex'; document.documentElement.dataset.appearance = 'dark' },
+  workbench() { element.hidden = true; document.getElementById('root')!.style.display = 'flex'; updateThemeSelection({ appAppearance: 'dark' }) },
   async alternate() {
     const session = useAppStore.getState().sessions.find(s => s.id === original.sessionId)!
     await api.sessions.write(session.control, '\x1b[?1049h\x1b[HLive full-screen application\r\nagent > ')

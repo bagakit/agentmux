@@ -97,8 +97,9 @@ it.each(['unknown', 'missing'] as const)('keeps the exact fresh Terminal Region 
   expect(result).toMatchObject({ createOperationId: key, controlFailure: { disposition: 'unknown' } })
   expect(useAppStore.getState().tabs[launcher.id]).toBe(pendingTab)
   expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(['neighbor'])
-  expect(useAppStore.getState().errorNoticeContext).toMatchObject({ kind: 'indeterminate', lifecycle: { step: 'launch', regionId: 'region', tabId: launcher.id } })
-  expect(useAppStore.getState().error).toContain(key)
+  const notices = useAppStore.getState().notificationEvents.filter(event => event.message.includes(key))
+  expect(notices).toHaveLength(1)
+  expect(notices[0]?.context).toMatchObject({ kind: 'indeterminate', lifecycle: { step: 'launch', regionId: 'region', tabId: launcher.id } })
   await dom.render(<SessionPane sessionId={pendingSurface.sessionId} surfaceKind="terminal" visible interactiveResize={false}
     linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'pane', tabId: launcher.id, regionId: 'region' }} />)
   expect(document.body.textContent).toContain('Terminal creation is unconfirmed')
@@ -136,7 +137,9 @@ it.each(['launcher', 'control'] as const)('captures the exact %s request before 
     const submitted = launch.mock.calls[0]![0]
     expect(submitted.prompt).toBe(prompt)
     const id = submitted.agentSessionId!
-    expect(useAppStore.getState().pendingAgentLaunches[id]?.request).toEqual({ executorId: 'reviewer', hostId: 'local', workspacePath: _hygiene_fixturePath("repo"), prompt })
+    expect(submitted.createOperationId).toEqual(expect.any(String))
+    expect(useAppStore.getState().pendingAgentLaunches[id]?.request).toMatchObject({ executorId: 'reviewer', hostId: 'local', workspacePath: _hygiene_fixturePath("repo"), prompt,
+      createOperationId: submitted.createOperationId })
     await dom.render(pane(id))
     await act(async () => useAppStore.setState({ agentComposerDrafts: { [id]: 'not submitted' } }))
     expect(dom.container.querySelector('pre')?.textContent).toBe(prompt)
@@ -225,8 +228,8 @@ it('uses only the matching recovery candidate identity, never a neighbor or edit
     label: 'Saved agent', createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 2), capabilities: session.capabilities, run: session.control.run
   }], agentComposerDrafts: { pending: 'not the original request' } }))
   await dom.render(pane())
-  expect(dom.container.textContent).toContain('Restoring your session')
-  expect(dom.container.querySelector('.full-page-loading__detail')?.textContent).toBe('Reconnecting to the saved session.')
+  expect(dom.container.textContent).toContain('Connecting to this session')
+  expect(dom.container.querySelector('.full-page-loading__detail')?.textContent).toBe('Waiting for this session to reconnect.')
   expect(dom.container.textContent).toContain('Code reviewer')
   expect(dom.container.querySelector('pre')).toBeNull()
   await dom.render(pane('other-unknown'))
@@ -289,7 +292,10 @@ it('keeps both state stages full-Region and gives Terminal recovery the shared s
   const styles = readFileSync(join(import.meta.dirname, '../src/renderer/src/styles/full-page-loading.css'), 'utf8')
   expect(styles.length).toBeGreaterThan(0)
   expect(styles).toContain('.full-page-loading--region')
-  expect(styles).not.toMatch(/animation:\s*[^;]+\binfinite\b/)
+  const regionRules = Array.from(styles.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+    .filter(([, selector]) => selector!.includes('.full-page-loading--region'))
+  expect(regionRules.length).toBeGreaterThan(0)
+  expect(regionRules.map(([, , declarations]) => declarations).join('\n')).not.toMatch(/animation:\s*[^;]+\binfinite\b/)
   expect(styles).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?animation:\s*none/)
   expect(styles).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.full-page-loading__art\s*\{\s*transform: none; transition: none;/)
 })

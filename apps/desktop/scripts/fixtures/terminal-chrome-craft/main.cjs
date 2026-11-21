@@ -243,8 +243,8 @@ async function recoveryScenes() {
     if(scope==='app')await wait("document.querySelector('#loading-root img')?.complete")
     // A native disclosure retains its open state across viewport/theme changes.
     // Start each comparison collapsed through the actual control, not a DOM rewrite.
-    if(await evaluate("Boolean(document.querySelector('#loading-root .full-page-loading__details')?.open)"))
-      await pointer("document.querySelector('#loading-root .full-page-loading__details summary')")
+    if(await evaluate("Boolean(document.querySelector('#loading-root .surface-state__details')?.open)"))
+      await pointer("document.querySelector('#loading-root .surface-state__details summary')")
     // Measure pointer invariants after the intentional finite entry has finished.
     await settle()
     const facts=await loadingFacts();assert.equal(facts.appearance,theme);assert.equal(facts.colorScheme,theme)
@@ -275,7 +275,7 @@ async function recoveryScenes() {
     }
     await frame('recovery-'+width+'-'+phase+'-'+theme+(reduced?'-reduced':''),width)
     if(scope==='region'&&phase==='recovering'){
-      const details="document.querySelector('#loading-root .full-page-loading__details')"
+      const details="document.querySelector('#loading-root .surface-state__details')"
       await pointer(details+'.querySelector("summary")')
       const retained=await evaluate(details+'.innerText')
       const identity=await evaluate('terminalChrome.identity()')
@@ -292,8 +292,8 @@ async function recoveryScenes() {
   for(const key of ['tab','layout','drafts'])assert.deepEqual(after[key],before[key],'Real SessionPane retains original '+key)
   assert.equal(await evaluate(surface+'.querySelector(\'[data-loading-phase="parked"]\').getAttribute("aria-busy")'),'false')
   assert.equal(await evaluate(surface+".querySelector('[data-loading-phase=parked] img')!==null"),false)
-  await pointer(surface+".querySelector('.full-page-loading__details summary')")
-  const detail=await evaluate(surface+".querySelector('.full-page-loading__details').innerText")
+  await pointer(surface+".querySelector('.surface-state__details summary')")
+  const detail=await evaluate(surface+".querySelector('.surface-state__details').innerText")
   assert.ok(detail.includes('Retained Run')&&detail.includes(before.sessions[0].control.run.runId),'Original retained identity is available on demand')
   await frame('recovery-actual-session-pane',640);report.parkedCaller={passed:true,before,after,detail}
 }

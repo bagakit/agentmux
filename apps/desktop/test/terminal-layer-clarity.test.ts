@@ -20,7 +20,7 @@ describe('terminal content and input layers', () => {
     expect(sessionPane).toContain('sessionId={session.id}')
     const identity = readFileSync(join(renderer, 'components', 'AgentRegionHeader.tsx'), 'utf8')
     expect(identity).toContain('className="agent-region-header"')
-    expect(identity).toContain('Session ${sessionId}')
+    expect(identity).toContain("${sessionKind === 'agent' ? 'Session' : 'Terminal'} ${sessionId}")
   })
 
   it('pins the geometry and separation rules that prevent terminal output from colliding with the composer', () => {
@@ -33,13 +33,17 @@ describe('terminal content and input layers', () => {
   })
 
   it('does not couple the shared terminal layer to a provider name or branded terminal copy', () => {
-    const terminalStart = sessionPane.indexOf('<div className="agent-terminal-stage">')
-    const activityStart = sessionPane.indexOf('<ActivityView')
+    const terminalStart = sessionPane.indexOf('<div className="agent-terminal-stage">', sessionPane.indexOf('<div ref={bodyRef}'))
+    const activityStart = sessionPane.indexOf('{presentedActivity}', terminalStart)
     const inputStart = sessionPane.indexOf('<div\n          className="agent-input-stack"')
     expect(terminalStart).toBeGreaterThan(-1)
     expect(activityStart).toBeGreaterThan(terminalStart)
     expect(inputStart).toBeGreaterThan(activityStart)
-    const renderedLayer = `${sessionPane.slice(terminalStart, activityStart)}\n${sessionPane.slice(inputStart)}\n${terminalCss}\n${agentCss}`
+    const terminalLayer = sessionPane.slice(terminalStart, activityStart)
+    const inputLayer = sessionPane.slice(inputStart)
+    expect(terminalLayer).toContain('<TerminalView')
+    expect(inputLayer).toContain('<PaneAgentComposer')
+    const renderedLayer = `${terminalLayer}\n${inputLayer}\n${terminalCss}\n${agentCss}`
     expect(renderedLayer).not.toMatch(/\b(?:codex|claude|trae|hermes)\b/i)
   })
 })
