@@ -49,7 +49,7 @@ function fullQuote(repetitions = 2500): string {
   return wire
 }
 
-async function fixture(mode: 'ordinary' | 'queue' | 'managed-create') {
+async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = mode === 'managed-create' ? '0.171.0' : '0.165.0') {
   const native = true, queue = mode === 'queue', managedCreate = mode === 'managed-create'
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-current-codex-')))
   cleanups.push(() => rm(root, { recursive: true }))
@@ -64,7 +64,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create') {
   const entry = join(root, 'managed-entry.mjs')
   const nativeCommand = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
   if (native) {
-    expect((await runner.runProcess(nativeCommand, ['--version'], { timeoutMs: 5000 })).stdout.trim()).toBe(managedCreate ? 'codex-cli 0.171.0' : 'codex-cli 0.165.0')
+    expect((await runner.runProcess(nativeCommand, ['--version'], { timeoutMs: 5000 })).stdout.trim()).toBe('codex-cli ' + release)
     const helper = join(root, 'native-process-proof')
     expect(await runner.runProcess('cc', ['-Wall', '-Wextra', '-Werror', fileURLToPath(new URL('../native/native-socket-peer.c', import.meta.url)), '-lproc', '-o', helper], { timeoutMs: 10_000 }))
       .toMatchObject({ exitCode: 0, stderr: '' })
@@ -214,6 +214,17 @@ it.runIf(process.platform === 'darwin')('Codex 0.171 adopts the original startup
     expect(status?.session.terminalFrontend).toMatchObject({ run: h.session.run, initialization: { phase: 'ready',
       native: { state: 'confirmed', sessionId: h.initial.session.nativeHandle!.sessionId } } })
     expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_INITIAL_ORIGINAL'))).toHaveLength(1)
+  } finally { await h.close() }
+})
+
+it.runIf(process.platform === 'darwin')('Codex 0.172 rejoins the original managed native thread after resume', async () => {
+  const h = await fixture('managed-create', '0.172.0')
+  try {
+    const resumed = await h.resumeOriginal()
+    expect(resumed.run.runId).not.toBe(h.initial.run.runId)
+    expect(resumed.session.nativeHandle?.sessionId).toBe(h.initial.session.nativeHandle?.sessionId)
+    expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_INITIAL_ORIGINAL'))).toHaveLength(1)
+    expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_RESUMED_ORIGINAL'))).toHaveLength(1)
   } finally { await h.close() }
 })
 
