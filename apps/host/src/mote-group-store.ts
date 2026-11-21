@@ -21,6 +21,8 @@ export type GroupDeliveryRecord = {
   inputEpoch?: string
   memberGeneration?: string
   recoverAt?: number | null
+  /** The original Core journal already held this input; a missing read only permits reconciliation. */
+  coreInputObserved?: true
 }
 type GroupInvitation = {
   operationId: string
@@ -64,7 +66,8 @@ const recoveryAt = (data: string) => `CASE WHEN json_type(${data},'$.recoverAt')
     (json_extract(${data},'$.delivery.status')='failed' AND json_type(${data},'$.key') IS NULL))
   THEN 0 ELSE json_extract(${data},'$.recoverAt') END`
 const recoverAt = recoveryAt('data')
-const parkedDelivery = `json_type(data,'$.recoverAt')='null' AND json_extract(data,'$.delivery.status')='pending'`
+const parkedDelivery = `json_type(data,'$.recoverAt')='null' AND json_type(data,'$.key')='object'
+  AND json_extract(data,'$.delivery.status') IN ('pending','unknown')`
 function mergeMemberThread(current: MoteGroupMember, bound: MoteGroupMember | undefined): MoteGroupMember {
   if (current.reference) {
     if (bound && !isDeepStrictEqual(bound.reference, current.reference))
@@ -116,7 +119,8 @@ export class MoteGroupStore {
         CREATE TABLE IF NOT EXISTS group_invitations (operation_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, mote_id TEXT NOT NULL, data TEXT NOT NULL,
           FOREIGN KEY(group_id,mote_id) REFERENCES members(group_id,mote_id));
         CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries ((${recoverAt}),message_id,mote_id) WHERE (${recoverAt}) IS NOT NULL;
-        CREATE INDEX IF NOT EXISTS deliveries_parked ON deliveries (message_id,mote_id) WHERE ${parkedDelivery};
+        CREATE INDEX IF NOT EXISTS deliveries_parked_receipts ON deliveries (message_id,mote_id) WHERE ${parkedDelivery};
+        DROP INDEX IF EXISTS deliveries_parked;
         CREATE INDEX IF NOT EXISTS messages_by_reply ON messages(group_id,json_extract(data,'$.replyToMessageId'),sequence)
           WHERE json_extract(data,'$.replyToMessageId') IS NOT NULL;
         CREATE INDEX IF NOT EXISTS messages_by_mote_author ON messages(group_id,json_extract(data,'$.author.moteId'),sequence);
@@ -682,7 +686,10 @@ export class MoteGroupStore {
 
   async rearmParkedDeliveries(): Promise<void> {
     if (!await this.read(false, db => Boolean(db.prepare(`SELECT 1 FROM deliveries WHERE ${parkedDelivery} LIMIT 1`).get()))) return
-    await this.write(db => { db.prepare(`UPDATE deliveries SET data=json_set(data,'$.recoverAt',0) WHERE ${parkedDelivery}`).run() })
+    await this.write(db => {
+      db.prepare(`UPDATE deliveries SET data=CASE WHEN json_extract(data,'$.delivery.status')='pending'
+        THEN json_set(data,'$.recoverAt',0,'$.coreInputObserved',json('true')) ELSE json_set(data,'$.recoverAt',0) END WHERE ${parkedDelivery}`).run()
+    })
   }
 
   async byInput(groupId: string, operationId: string): Promise<{ messageId: string; record: GroupDeliveryRecord } | null> {

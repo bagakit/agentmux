@@ -276,6 +276,11 @@ export function createHostMoteGroups(options: {
     return { ...identity, status: 'unknown', issue: 'The original input receipt is unconfirmed. Continue checking this member only.' }
   }
 
+  function nextReceiptObservation(receipt: AgentInputSubmissionReceipt, linked: boolean): number | null {
+    return receipt.persistence !== 'confirmed' || linked && receipt.status === 'waiting' && receipt.observation === 'owned'
+      ? Date.now() + recoveryDelay : null
+  }
+
   async function readReceipt(groupId: string, record: GroupDeliveryRecord, observe = false): Promise<AgentInputSubmissionReceipt | null> {
     const { key } = record
     if (!key) return null
@@ -409,20 +414,34 @@ export function createHostMoteGroups(options: {
         requireActive(membership, generation)
         if (record.key) {
           if (mode === 'manual' && membership.member.thread) await advanceInvitation(message.groupId, moteId, generation, membership.member.thread)
-          const receipt = await readReceipt(message.groupId, record)
+          const observation = await readReceipt(message.groupId, record).then(receipt => ({ receipt }), error => ({ error }))
+          if ('error' in observation) {
+            const delivery = { ...record.delivery, issue: currentIssue(observation.error) }
+            await store.saveDelivery(message.id, { ...record, delivery, recoverAt: Date.now() + recoveryDelay })
+            return delivery
+          }
+          const { receipt } = observation
           if (receipt) {
             const retryManual = mode === 'manual' && (receipt.status === 'not-applied' || receipt.status === 'stopped' || receipt.continuation !== undefined)
             const rejoinRecovery = mode === 'recovery' && receipt.status === 'waiting' &&
               receipt.control.state === 'enabled' && receipt.continuation === 'rejoin-wait'
+            let currentReceipt = receipt
             if (receipt.persistence === 'confirmed' && (retryManual || rejoinRecovery)) {
               requireActive(await store.member(message.groupId, moteId), generation)
               const joined = await memberClient(message.groupId, membership).rejoinAgentInputWaiting({ ref: receipt.ref,
                 ...(rejoinRecovery ? { scope: 'wake-only' as const } : {}) }, inputAuthority(message.groupId, moteId, generation))
               if (!receiptMatches(joined, record.key)) return groupFailure('The original Group input continuation returned another receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
-              record = { ...record, delivery: project(record.delivery, joined) }
-            } else record = { ...record, delivery: project(record.delivery, receipt) }
-            await store.saveDelivery(message.id, { ...record, recoverAt: remote && record.delivery.status === 'pending' ? Date.now() + recoveryDelay : null })
-            return record.delivery
+              currentReceipt = joined
+            }
+            const delivery = project(record.delivery, currentReceipt)
+            await store.saveDelivery(message.id, { ...record, delivery, coreInputObserved: true, recoverAt: nextReceiptObservation(currentReceipt, remote) })
+            return delivery
+          }
+          // A prior possibly effectful attempt is never replaced by the absence of a receipt today.
+          if (record.coreInputObserved || record.recoverAt === null || record.delivery.status === 'unknown') {
+            const delivery = project(record.delivery, null)
+            await store.saveDelivery(message.id, { ...record, delivery, recoverAt: null })
+            return delivery
           }
           // The pre-submit checkpoint can only be resumed using the frozen key.
           if (mode === 'initial') return project(record.delivery, null)
@@ -454,13 +473,14 @@ export function createHostMoteGroups(options: {
         const receipt = result && 'control' in result ? result : await readReceipt(message.groupId, record)
         if (receipt && !receiptMatches(receipt, key)) return groupFailure('The Group received a foreign Core receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
         record = { ...record, delivery: project(record.delivery, receipt) }
-        await store.saveDelivery(message.id, { ...record, recoverAt: remote && record.delivery.status !== 'accepted' ? Date.now() + recoveryDelay : null })
+        await store.saveDelivery(message.id, { ...record, ...(receipt ? { coreInputObserved: true } : {}),
+          recoverAt: receipt ? nextReceiptObservation(receipt, remote) : Date.now() + recoveryDelay })
         return record.delivery
       } catch (error) {
         const status = !record.key || error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' ? 'failed' : 'unknown'
         const delivery = { ...record.delivery, status, issue: currentIssue(error) } satisfies MoteGroupDelivery
         await store.saveDelivery(message.id, { ...record, delivery,
-          recoverAt: (reconciling || stillMember && (remote || !record.key)) ? Date.now() + recoveryDelay : null })
+          recoverAt: (reconciling || stillMember && (status === 'unknown' || remote || !record.key)) ? Date.now() + recoveryDelay : null })
         return delivery
       }
     })
