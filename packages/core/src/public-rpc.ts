@@ -360,8 +360,8 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'agent.conversation.landmark.ls': import('./conversation-landmarks.js').ConversationLandmarkQuery
   'agent.conversation.landmark.apply': import('./conversation-landmarks.js').ConversationLandmarkWrite
   'agent.history': import('./session-history-reader.js').AgentSessionHistoryReadInput
-  'agent.reopen': Parameters<AgentMuxClient['reopenAgent']>[0]
-  'agent.reopen.check': Parameters<AgentMuxClient['reconcileAgentReopen']>[0]
+  'agent.reopen': Parameters<AgentMuxClient['reopenAgent']>[0] & { hostId?: string }
+  'agent.reopen.check': Parameters<AgentMuxClient['reconcileAgentReopen']>[0] & { hostId?: string }
   'agent.role.ls': { workspacePath?: string }
   'agent.role.register': { role: string; providerId?: string }
   'agent.role.resolve': { role: string; workspacePath?: string }

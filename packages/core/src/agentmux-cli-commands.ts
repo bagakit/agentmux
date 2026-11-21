@@ -441,9 +441,9 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
     f => parseAgentDiscoveryFilters({ ...fields(f, { '--session': 'agentSessionId', '--executor': 'executorId', '--provider': 'providerId', '--status': 'status', '--semantic': 'semantic', '--readiness': 'readiness', '--cursor': 'cursor' }),
       ...numbers(f, { '--activity-since': 'activitySince', '--since': 'since', '--limit': 'limit' }) }) as Record<string, unknown>,
     'status is process state; semantic and readiness are separate authoritative axes. activity-since uses a recorded typed activity event, while since uses metadata updatedAt. lastActivity preserves event kind/source/time and never proves current work. Default includes retired descriptors and unavailable Session facts. limit bounds candidate observations (default 100, maximum 1000); a filtered empty page may still have nextCursor. Follow that original cursor with the same filters to finish discovery. New identities before the cursor position are seen by refreshing the first page. Reading neither starts nor restores Agents.'),
-  command('agent.reopen', '--session ID --retired-at MS [--launch-json JSON] [--operation-id ID]',
+  command('agent.reopen', '--session ID --retired-at MS [--host ID] [--launch-json JSON] [--operation-id ID]',
     'Explicitly continue the same retired native conversation without sending a prompt.',
-    { '--session': 'data', '--retired-at': 'value', '--launch-json': 'data', ...OP }, f => {
+    { '--session': 'data', '--host': 'data', '--retired-at': 'value', '--launch-json': 'data', ...OP }, f => {
       if (!f.values.has('--retired-at')) invalid('--retired-at is required.')
       let launch: Record<string, unknown> = {}
       if (f.values.has('--launch-json')) {
@@ -451,14 +451,14 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
         if (!launch || typeof launch !== 'object' || Array.isArray(launch) ||
           Object.keys(launch).some(key => !['args', 'env', 'commandOverride', 'launchOptions', 'cols', 'rows'].includes(key))) invalid('--launch-json requires current launch configuration only.')
       }
-      return { ...launch, ...operation(f), agentSessionId: id(f, '--session', true), ...numbers(f, { '--retired-at': 'expectedRetiredAt' }) }
-    }),
-  command('agent.reopen.check', '--session ID --retired-at MS --operation-id ID',
+      return { ...launch, ...operation(f), agentSessionId: id(f, '--session', true), ...fields(f, { '--host': 'hostId' }), ...numbers(f, { '--retired-at': 'expectedRetiredAt' }) }
+    }, 'Use routeHostId from agent ls with --host and keep it with the operation ID for receipt checks.'),
+  command('agent.reopen.check', '--session ID --retired-at MS --operation-id ID [--host ID]',
     'Confirm the original continue operation without starting or stopping a Run.',
-    { '--session': 'data', '--retired-at': 'value', ...OP }, f => {
+    { '--session': 'data', '--host': 'data', '--retired-at': 'value', ...OP }, f => {
       if (!f.values.has('--operation-id') || !f.values.has('--retired-at')) invalid('--operation-id and --retired-at are required.')
-      return { agentSessionId: id(f, '--session', true), operationId: value(f, '--operation-id', true)!, ...numbers(f, { '--retired-at': 'expectedRetiredAt' }) }
-    }),
+      return { agentSessionId: id(f, '--session', true), operationId: value(f, '--operation-id', true)!, ...fields(f, { '--host': 'hostId' }), ...numbers(f, { '--retired-at': 'expectedRetiredAt' }) }
+    }, 'Use the same original Host, Session, retirement time, and operation ID.'),
   command('agent.continuity.control', '--input FILE|-', 'Continue or cancel one exact durable recovery intent.',
     { '--input': 'data' }, async f => parseAgentContinuityControlInput(await readControlJsonInput(value(f, '--input', true)!, 'Recovery control')),
     'JSON requires complete agentSessionId, intentOperationId, expectedRun, operationId and action. continue requires positive additionalAttempts; cancel forbids that field. Cancel prevents unclaimed attempts without stopping an admitted or healthy Run. Keep the exact full packet and operationId after an unknown receipt; repeat it to read the original result, including after retirement. Continue only reopens a paused intent and never replays prior input.'),

@@ -568,7 +568,7 @@ const NATIVE_FIELDS = {
   'agent.history.record.inspect': ['hostId', 'agentSessionId', 'operationId'],
   'agent.history.record.delete': ['hostId', 'agentSessionId', 'operationId', 'expectedRetiredAt', 'expectedRetirementRevision', 'continue'],
   'agent.history': ['hostId', 'agentSessionId', 'source', 'limit', 'cursor', 'maxBytes', 'kind', 'query', 'scanLimit'],
-  'agent.reopen': ['agentSessionId', 'expectedRetiredAt', 'operationId', 'args', 'env', 'commandOverride', 'launchOptions', 'cols', 'rows'], 'agent.reopen.check': ['agentSessionId', 'expectedRetiredAt', 'operationId'], 'agent.role.ls': ['workspacePath'],
+  'agent.reopen': ['hostId', 'agentSessionId', 'expectedRetiredAt', 'operationId', 'args', 'env', 'commandOverride', 'launchOptions', 'cols', 'rows'], 'agent.reopen.check': ['hostId', 'agentSessionId', 'expectedRetiredAt', 'operationId'], 'agent.role.ls': ['workspacePath'],
   'agent.role.register': ['role', 'providerId'], 'agent.role.resolve': ['role', 'workspacePath'],
   'agent.input.changes': ['hostId', 'agentSessionId', 'limit', 'cursor', 'after'],
   'agent.input.epoch': ['hostId'],
@@ -2639,9 +2639,11 @@ export class AgentMuxRpcService {
         !['user', 'device'].includes(context.principal.kind) || !context.principal.id) {
         throw new AgentMuxError('Continuing a retired conversation requires a transport-approved user or device.', 'CONTROL_PERMISSION_DENIED')
       }
-      const input = rpcRecord(params, method === 'agent.reopen' ? NATIVE_FIELDS['agent.reopen'] : NATIVE_FIELDS['agent.reopen.check']), agentSessionId = rpcString(input.agentSessionId, 'Exact retired Session ID')
+      const { hostId: route, ...input } = rpcRecord(params, NATIVE_FIELDS[method])
+      const agentSessionId = rpcString(input.agentSessionId, 'Exact retired Session ID')
       if (agentSessionId === 'self') throw new AgentMuxError('Continue requires the exact retired Session ID.', 'INVALID_CONTROL_REQUEST')
-      const clients = await this.clients()
+      const hostId = route === undefined ? undefined : rpcString(route, 'Exact Host ID')
+      const clients = (await this.clients(hostId, { signal: context.signal })).filter(entry => hostId === undefined || entry.hostId === hostId)
       const owners = await Promise.all(clients.map(async entry => ({ ...entry,
         sources: await entry.client.sessionHistorySources({ agentSessionId, ...(context.signal ? { signal: context.signal } : {}) }) })))
       const matches = owners.filter(entry => entry.sources.some(source => source.agentSessionId === agentSessionId &&
