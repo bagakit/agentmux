@@ -83,7 +83,7 @@ async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
       call: (method, params, context) => server.callRpc(method, params, context),
       subscribe: (method, params, emit, context) => server.subscribeRpc(method, params, emit, context) })
     groups = createHostMoteGroups({ store, agents, client: () => client,
-      remote: { runtimeId: () => runtimeId, call: (params, admission, assertCurrent) => gateway.callMoteGroupMember(params, admission, assertCurrent) } })
+      remote: { runtimeId: () => runtimeId, call: (params, admission, assertCurrent, signal) => gateway.callMoteGroupMember(params, admission, assertCurrent, signal) } })
     const groupOrigin = createMoteGroupMemberOrigin({ configurationPath, agents, launchDirectory: join(f.root, 'member-launches'),
       runtime: () => ({ client, ownerIdentity: () => ({ runtimeId, ownerInstanceId, protocolVersion: 2,
         processId: process.pid, availability: 'connected', ctxmux: client.runtimeIdentity() }) }) })
@@ -136,6 +136,63 @@ async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
 
 const delivered = (node: Awaited<ReturnType<typeof owner>>, groupId: string, messageId: string, memberId: string) =>
   node.store.delivery(groupId, messageId, memberId).then(record => record?.delivery.status === 'accepted' ? 'accepted' : JSON.stringify(record?.delivery))
+
+it('keeps local input and public history available during a slow linked origin', async () => {
+  let base!: Awaited<ReturnType<typeof owner>>
+  let slow = false, release!: () => void
+  const resumed = new Promise<void>(resolve => { release = resolve })
+  const paused = new Set<string>(), cancelled = new Set<string>()
+  const source = await owner('source', () => {
+    const transport = core.hostRouteTransport(base.rpc)
+    return { ...transport, async call(method, params, signal) {
+      const action = String(params.call.params.action)
+      if (slow && ['prepare', 'inspect-input'].includes(action)) {
+        paused.add(action)
+        const abort = () => cancelled.add(action)
+        signal.addEventListener('abort', abort, { once: true })
+        try { await resumed; signal.throwIfAborted() }
+        finally { signal.removeEventListener('abort', abort) }
+      }
+      return await transport.call(method, params, signal)
+    } }
+  })
+  base = await owner('linked', () => { throw Error('There is no alternate Base.') })
+  const route = { source: source.identity, hops: [{ edgeId: 'linked-edge', target: base.identity }] }
+  await source.policy('adopt', { routes: [{ id: 'linked-route', route }], grants: [] })
+  await base.policy('grant', { routes: [], grants: [{ id: 'original-user', destination: base.identity, delegator: source.identity,
+    actor: { source: source.identity, kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') }, scopes: [core.MOTE_GROUP_MEMBER_ORIGIN] }] })
+  const { group } = await source.rpc.call('space.mote.group.create', { operationId: 'group', name: 'Shared Group', members: [source.target] })
+  const reference = { runtimeId: base.identity.runtimeId, spaceId: base.target.spaceId }
+  const memberId = core.linkedMoteGroupMemberId(reference)
+  await source.rpc.call('space.mote.group.members.add', { groupId: group.id, operationId: 'invite', expectedRevision: group.revision,
+    members: [{ reference, routeId: 'linked-route' }] })
+  const send = (operationId: string, recipientId: string) => source.rpc.call('space.mote.group.send', {
+    groupId: group.id, operationId, body: operationId, recipientIds: [recipientId], receiptProjection: 'stored' })
+  const { message: first } = await send('Original linked input', memberId)
+  await expect.poll(() => delivered(source, group.id, first.id, memberId), { timeout: 12_000 }).toBe('accepted')
+  slow = true
+  try {
+    const { message: later } = await send('Second linked input', memberId)
+    await expect.poll(() => paused.has('prepare'), { timeout: 5000 }).toBe(true)
+    const { message: local } = await send('Independent local input', source.target.spaceId)
+    const inspect = () => source.rpc.call('space.mote.group.inspect', { groupId: group.id })
+    let observed: Awaited<ReturnType<typeof inspect>> | undefined
+    void inspect().then(result => { observed = result }, () => {})
+    await expect.poll(async () => {
+      const record = await source.store.delivery(group.id, local.id, source.target.spaceId)
+      return record?.key ? (await source.client.inspectAgentInput({ key: record.key }))?.status : undefined
+    }, { timeout: 6000 }).toBe('admitted')
+    expect(source.sends.mock.calls.filter(([body]) => body.includes('Independent local input'))).toHaveLength(1)
+    await expect.poll(() => observed?.messages.find(message => message.id === first.id)?.deliveries[0]?.status,
+      { timeout: 5000 }).toBe('accepted')
+    expect(cancelled.has('inspect-input')).toBe(true)
+    expect(base.sends.mock.calls.some(([body]) => body.includes('Second linked input'))).toBe(false)
+    slow = false
+    release()
+    await expect.poll(() => delivered(source, group.id, later.id, memberId), { timeout: 12_000 }).toBe('accepted')
+    expect(base.sends.mock.calls.filter(([body]) => body.includes('Second linked input'))).toHaveLength(1)
+  } finally { release() }
+})
 
 it('recovers an original mixed group input across an unavailable Base and keeps the original claim after re-invitation', async () => {
   let available = true, loseReceipt = false, alterSignature = false

@@ -6,6 +6,10 @@ const variants = {
     "if (operationId !== key.submissionId || input.action === 'submit-input'", "if (input.action === 'submit-input'"],
   'forget-original-receipt': ['apps/host/src/mote-group.ts',
     'if (!stillMember && remote && record.key) {', 'if (false && !stillMember && remote && record.key) {'],
+  'share-recovery-lane': ['apps/host/src/mote-group.ts',
+    "options.remote ? [recoveryLane('local'), recoveryLane('linked')] : [recoveryLane()]", '[recoveryLane()]'],
+  'wait-for-slow-observation': ['apps/host/src/mote-group.ts',
+    'if (observe && member.reference) {', 'if (false && observe && member.reference) {'],
 } as const
 const variant = process.env.AMUX_MIXED_GROUP_MUTANT as keyof typeof variants | undefined
 if (variant && !Object.hasOwn(variants, variant)) throw Error('Unknown Group member mutation ' + variant)
