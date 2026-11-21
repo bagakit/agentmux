@@ -52,6 +52,7 @@ export function agentContinuityDetail(decision?: DesktopContinuityOperation): st
   if (!decision) return 'The original Session is kept. Core will check its exact Run before restoring; you can send your next request or use Resume.'
   switch (decision.reason) {
     case 'runtime-unverified': return 'The original Run is unverified. Keep this Session and check the original Host again.'
+    case 'lifecycle-unverified': return 'Core could not confirm the original recovery preparation. Your Session is kept while Core rechecks.'
     case 'active-manual': return 'Automatic recovery of interrupted work is disabled. Use Resume or send your next request.'
     case 'active-delay': return 'Interrupted work is waiting for the configured recovery delay. You can restore it now.'
     case 'idle-window-expired': return 'The confirmed idle window has expired. Your next request or Resume restores this Session.'

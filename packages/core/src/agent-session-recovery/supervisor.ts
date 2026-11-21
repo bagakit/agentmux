@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
 import { AgentMuxError } from '../errors.js'
-import type { AgentMuxAgentContinuityInput, AgentMuxAgentContinuityResult, AgentMuxContinuityOperation, AgentMuxContinuitySupervision } from './continuity-contract.js'
+import { isInitialContinuityObservationReason, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult, type AgentMuxContinuityOperation, type AgentMuxContinuitySupervision } from './continuity-contract.js'
 import { agentContinuityRetryBaseDelay, agentSessionHoldsNativeEvidence } from './continuity-policy.js'
 import type { AgentMuxLifecycleReservation } from '../agent-session-store.js'
 import type { AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
@@ -36,7 +36,7 @@ const operationInput = (op: AgentMuxContinuityOperation): AgentMuxAgentContinuit
 function isPausedStartupObservation(op: AgentMuxContinuityOperation): boolean {
   const { supervision } = op
   return op.trigger === 'startup' && op.kind === 'pending' &&
-    (op.reason === 'runtime-unverified' || op.reason === 'provider-unverified') &&
+    isInitialContinuityObservationReason(op.reason) &&
     op.nextActionAt === undefined && supervision?.phase === 'paused' && supervision.attemptCount === 0 &&
     supervision.activeAttemptOperationId === op.operationId && !supervision.cancellation &&
     !op.action && !op.intentOperationId && !op.standingIntent && !op.newRun &&

@@ -18,7 +18,7 @@ import { sameNativeHandle, sameRun } from '../agent-session-identity.js'
 import { AgentMuxError, storageCapacityFailure } from '../errors.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
-import { normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
+import { isInitialContinuityObservationReason, normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
 import { decideAgentSessionContinuity, agentContinuityAdmission, agentSessionHasNoNativeConversation } from './continuity-policy.js'
 import type { AgentCapabilitySnapshot, AgentMuxRun, AgentMuxStoredAgentSession } from '../types.js'
 import { safeId, terminalEnvironment } from '../agent-runtime-helpers.js'
@@ -93,19 +93,20 @@ export async function performAgentContinuity(
     }
   }
   let reservation: Awaited<ReturnType<typeof ports.sessions.store.readLifecycleReservation>> = null
-  let reservationObservationUnknown = false
+  let reservationObservationFailure: { error: unknown } | undefined
   if (current && sameRun(current.run, input.expectedRun)) {
     try { reservation = await ports.sessions.store.readLifecycleReservation(input.agentSessionId) }
     catch (error) {
-      reservationObservationUnknown = true
+      reservationObservationFailure = { error }
       ports.events.publisher.publish({ type: 'agent-error', agentSessionId: input.agentSessionId, code: 'AGENT_LIFECYCLE_OBSERVATION_UNCONFIRMED',
         message: `The original lifecycle could not be observed: ${error instanceof Error ? error.message : String(error)}. The original Session and existing capabilities are retained; check this exact Run and retry the original lifecycle observation.`,
         evidence: { source: 'agentmux', run: input.expectedRun, observedAt: Date.now() } })
     }
   }
-  if (startupObservation && (reservation || reservationObservationUnknown)) {
+  if (startupObservation && (reservation || reservationObservationFailure)) {
     const original = startupObservation.receipt
-    return { kind: 'pending', agentSessionId: original.agentSessionId, previousRun: original.previousRun, reason: 'operation-unconfirmed',
+    return { kind: 'pending', agentSessionId: original.agentSessionId, previousRun: original.previousRun,
+      reason: reservationObservationFailure ? 'lifecycle-unverified' : 'operation-unconfirmed',
       evidence: original.evidence as import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence,
       continuity: structuredClone(original) }
   }
@@ -148,7 +149,7 @@ export async function performAgentContinuity(
     return { kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun },
       reason: 'operation-unconfirmed', evidence, continuity }
   }
-  const lifecycleConfirmedClear = !reservation && !reservationObservationUnknown
+  const lifecycleConfirmedClear = !reservation && !reservationObservationFailure
   const pointed = current?.continuity && current.continuityOperations?.[current.continuity.operationId]
   let reevaluatedPolicy = current && pointed && lifecycleConfirmedClear && supervisor.unadmittedPolicyDecision(current, input, pointed)
     ? structuredClone(pointed) : undefined
@@ -168,7 +169,7 @@ export async function performAgentContinuity(
   let completedRuntimeIntent: { rootId: string; activeId: string } | undefined
   let retainedRun: Awaited<ReturnType<typeof ports.runtime.kernel.status>> | undefined
   if (current && retained?.kind === 'resumed' && retained.newRun && sameRun(retained.newRun, current.run) &&
-    input.trigger === 'startup' && !reservation && !reservationObservationUnknown) {
+    input.trigger === 'startup' && lifecycleConfirmedClear) {
     try {
       retainedRun = await ports.runtime.kernel.status(current.run.runId)
       ports.runtime.assertAgentRun(current, retainedRun)
@@ -230,7 +231,7 @@ export async function performAgentContinuity(
   if (current?.continuity && !current.continuity.action && !current.continuityOperations?.[input.operationId] &&
     input.trigger && !['manual', 'input'].includes(input.trigger) &&
     (current.continuity.kind === 'starting' || ['active-delay', 'operation-unconfirmed'].includes(current.continuity.reason) ||
-      ['runtime-unverified', 'provider-unverified'].includes(current.continuity.reason) && current.continuity.nextActionAt !== undefined) &&
+      isInitialContinuityObservationReason(current.continuity.reason) && current.continuity.nextActionAt !== undefined) &&
     sameRun(current.continuity.previousRun, input.expectedRun)) {
     input = { ...input, operationId: current.continuity.operationId }
   }
@@ -292,6 +293,7 @@ export async function performAgentContinuity(
     if (capacity) receipt.storageCapacity = capacity
     if (code) receipt.errorCode = code
   }
+  if (prior?.reason === 'lifecycle-unverified' && !reservationObservationFailure) clearFailure()
   if (!prior && standing && current) {
     const original = await ports.sessions.store.readFuturePromptIntent(input.agentSessionId, standing.intentId)
     assertStanding(original, current)
@@ -366,7 +368,7 @@ export async function performAgentContinuity(
     receipt.reason = reason ?? ('reason' in result ? result.reason : result.kind)
     receipt.evidence = result.evidence.kind === 'provider-native' ? result.evidence.previousRun : result.evidence
     if (result.kind === 'conflict' && receipt.launchInput?.state === 'prepared' &&
-        (!prior || prior.kind === 'pending' && ['runtime-unverified', 'provider-unverified'].includes(prior.reason))) {
+        (!prior || prior.kind === 'pending' && isInitialContinuityObservationReason(prior.reason))) {
       // This intent never attempted Start. A different operation's lease/Run
       // cannot claim that it carried this input; unknown starts stay unknown.
       receipt.launchInput.state = 'not-applied'
@@ -805,7 +807,11 @@ export async function performAgentContinuity(
     recordFailure(failure)
   }
   if (decision.kind !== 'resume') return record(decision)
-  if (reservationObservationUnknown) return pending('operation-unconfirmed', evidence)
+  if (reservationObservationFailure) {
+    recordFailure(reservationObservationFailure.error)
+    if (prior) receipt.rechecks++
+    return pending('lifecycle-unverified', evidence, receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined)
+  }
   if (receipt.supervision?.phase === 'settled' && receipt.supervision.attemptCount === 0) throw new AgentMuxError(
     'The original attachment intent is complete. A new recovery needs its own explicit operation.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
     { disposition: 'not_applied', confirmedInputBytes: null })
