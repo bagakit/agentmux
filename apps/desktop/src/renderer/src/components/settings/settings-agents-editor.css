@@ -75,14 +75,15 @@
   border-collapse: separate;
   border-spacing: 0;
 }
-.provider-comparison__col-provider { width: 16.5%; }
-.provider-comparison__col-executors { width: 12%; }
-.provider-comparison__col-conversation { width: 13.5%; }
-.provider-comparison__col-permissions { width: 11%; }
-.provider-comparison__col-recovery { width: 12%; }
-.provider-comparison__col-hooks { width: 12.5%; }
-.provider-comparison__col-acp { width: 10.5%; }
-.provider-comparison__col-launch { width: 12%; }
+.provider-comparison__col-provider { width: 15.5%; }
+.provider-comparison__col-executors { width: 10.5%; }
+.provider-comparison__col-conversation { width: 12%; }
+.provider-comparison__col-follow-ups { width: 10%; }
+.provider-comparison__col-permissions { width: 10%; }
+.provider-comparison__col-recovery { width: 11%; }
+.provider-comparison__col-hooks { width: 11.5%; }
+.provider-comparison__col-acp { width: 8%; }
+.provider-comparison__col-launch { width: 11.5%; }
 .provider-comparison__viewport :is(th, td) {
   min-width: 0;
   padding: var(--sp-3) var(--sp-3);

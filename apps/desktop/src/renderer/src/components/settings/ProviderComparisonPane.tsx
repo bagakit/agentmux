@@ -33,6 +33,8 @@ const hookSetup: Record<Extract<AgentCatalogEntry['hookStrategy'], { kind: 'nati
 
 const comparisons: ReadonlyArray<{ id: string; title: string; value(entry: AgentCatalogEntry): Fact }> = [
   { id: 'conversation', title: 'Conversation', value: entry => timeline[entry.capabilities.timeline] },
+  { id: 'follow-ups', title: 'Follow-ups', value: entry => entry.capabilities.followUpPrompts === 'assistant-reply'
+    ? { label: 'Supported', icon: 'status.selected', tone: 'positive' } : noneDeclared },
   { id: 'permissions', title: 'Permissions', value: entry => permissions[entry.capabilities.permission] },
   { id: 'recovery', title: 'Session recovery', value: entry => entry.capabilities.providerResume ? { label: 'Native resume', icon: 'object.session-recovery' } : noneDeclared },
   { id: 'hooks', title: 'Hook setup', value: entry => entry.hookStrategy.kind === 'native' ? hookSetup[entry.hookStrategy.installation] : noneDeclared },
@@ -165,7 +167,7 @@ export function ProviderComparisonPane({ hosts, active, destination, onExecutors
               {visibleEntries.length === entries.length ? entries.length : `${visibleEntries.length} of ${entries.length}`} {entries.length === 1 ? 'provider' : 'providers'}
             </span> : null}
           </div>
-          <p>Base capabilities declared by this Host.</p>
+          <p>Base capabilities declared by this Host. Follow-ups appear in Message Tools when a reply includes them.</p>
         </div>
         {selectedCount || maintenanceControl ? <div className="provider-comparison__matrix-actions">
           {selectedCount ? <button ref={selectedFilter} className={`small-button${selectedOnly ? ' small-button--active' : ''}`} type="button"

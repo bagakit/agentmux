@@ -23,7 +23,7 @@ export const agentsSettingsModule = {
   description: 'Providers, CLI availability and launch configurations.',
   subpages: [{ field: 'providers', title: 'Providers' }, { field: 'executors', title: 'Executors' }],
   searchTargets: [
-    { id: 'providers', title: 'Provider capabilities and Hooks', keywords: 'compare history streaming permissions resume adapter check update hook configuration workspace scope', kind: 'info' },
+    { id: 'providers', title: 'Provider capabilities and Hooks', keywords: 'compare history streaming follow-up suggestions permissions resume adapter check update hook configuration workspace scope', kind: 'info' },
     { id: 'host-executors', title: 'Host Executors', keywords: 'register command configuration availability', kind: 'info' }
   ],
   icon: ThemeObjectAgentIcon,
