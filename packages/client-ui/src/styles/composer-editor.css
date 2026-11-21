@@ -57,11 +57,24 @@
 .composer-tool--danger:hover:not(:disabled) { color: var(--red); }
 .composer-session-controls { display: inline-flex; align-items: center; flex-shrink: 0; }
 .composer__mailbox-slot { display: flex; align-items: center; flex: none; }
-.composer-send { display: inline-flex; align-items: center; justify-content: center; min-width: var(--sp-7); padding: 0 var(--sp-2); border: 0; border-radius: var(--radius-sm); color: var(--surface-0); background: var(--green-text); cursor: pointer; }
-.composer-send:hover:not(:disabled) { filter: brightness(1.1); }
+.composer-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sp-7);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--surface-0);
+  background: var(--green-text);
+  cursor: pointer;
+}
+.composer-send:hover:not(.composer-send--working, :disabled) { filter: brightness(1.1); }
+.composer-send:active:not(:disabled) { box-shadow: inset 0 1px 2px var(--scrim-1); }
 .composer-send:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -2px; }
-.composer-send:disabled { color: var(--text-3); background: var(--surface-2); cursor: default; }
-.composer-send--working:not(:disabled) { color: var(--text); background: var(--surface-3); }
+.composer-send:disabled { color: var(--text-3); background: transparent; cursor: default; }
+.composer-send--working:not(:disabled) { color: var(--text-2); background: var(--wash-2); }
+.composer-send--working:hover:not(:disabled) { color: var(--text); background: var(--surface-3); }
 .composer-session-controls .composer__identity { padding-inline: 0; }
 .composer-session-controls .agent-avatar { background: transparent; box-shadow: none; }
 .composer-session-controls .agent-avatar:is(:hover, [aria-expanded='true']) { background: var(--surface-3); }
