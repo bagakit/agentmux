@@ -7,6 +7,8 @@ import { expect, vi } from 'vitest'
 import { AgentMuxClient } from '../../src/client.js'
 import { AgentProviderRegistry } from '../../src/agent-provider.js'
 import { AgentMuxFileAgentSessionStore } from '../../src/agent-session-store.js'
+import { AgentMuxCreationAuthority } from '../../src/agent-creation-authority.js'
+import { AgentMuxHostExecutorOwner } from '../../src/executor-owner.js'
 import { AgentMuxControlServer } from '../../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../src/public-rpc-client.js'
 import { connectHostedAgentMux } from '../../src/hosted-client.js'
@@ -24,7 +26,7 @@ export async function until<T>(read: () => T | Promise<T>, accept: (value: T) =>
 async function end(child: ChildProcess): Promise<void> {
   if (child.exitCode === null && child.signalCode === null) { const done = once(child, 'exit'); child.kill('SIGTERM'); await done }
 }
-export async function executableNativeFixture(shape: 'configured-path' | 'workspace-relative') {
+export async function executableNativeFixture(shape: 'configured-path' | 'workspace-relative', inventoryEnvironment?: NodeJS.ProcessEnv) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'exctx-'))), runtime = join(root, 'r'), state = join(root, 's')
   await Promise.all([mkdir(runtime), mkdir(state), mkdir(join(root, 'bin')), mkdir(join(root, 'receipts'))])
   const daemon = spawn(resolve(import.meta.dirname, '../../vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'),
@@ -64,7 +66,11 @@ setInterval(()=>{},1000)
       return { handle: { kind: 'provider' as const, providerId: base.id, sessionId: value.nativeId }, assertCurrent }
     }
   }
-  const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(join(root, 'sessions.json')), providers: [provider] })
+  const runtimeId = 'original-execution-host'
+  const executorOwner = new AgentMuxHostExecutorOwner({ path: join(root, 'host-executors.json'), runtimeId,
+    catalog: () => [provider.catalog], environment: () => inventoryEnvironment ?? process.env })
+  const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(join(root, 'sessions.json')), providers: [provider],
+    ...(inventoryEnvironment ? { hostExecutorOwner: executorOwner, creationAuthority: new AgentMuxCreationAuthority({ stateDirectory: state, runtimeId }) } : {}) })
   cleanups.unshift(async () => {
     try { for (const session of client.agentSessions()) if ((await client.statusAgent(session.agentSessionId)).run.state === 'running') await client.stopAgent(session.agentSessionId, session.run) }
     finally { await client.dispose() }
@@ -89,6 +95,6 @@ setInterval(()=>{},1000)
     cleanups.unshift(async () => { await value.dispose(); await rpc.dispose(); await server.stop(); await service.dispose() })
     return value
   }
-  return { root, client, executable, command, env, receipt, exit, hosted }
+  return { root, client, executable, command, env, receipt, exit, hosted, executorOwner }
 }
 

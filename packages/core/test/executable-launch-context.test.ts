@@ -1,5 +1,5 @@
-import { chmod } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { terminalEnvironment } from '../src/client.js'
 import { composeAgentResumePrompt } from '../src/agent-outbound-message.js'
@@ -21,6 +21,47 @@ vi.mock('node:fs/promises', async original => {
 afterEach(async () => { faults.clear(); await cleanupExecutableNativeFixtures(); vi.restoreAllMocks() })
 
 describe('the executable owner uses the actual invocation context', () => {
+  it('uses the checked PATH on the original Host through creation and public continuity', async () => {
+    const inventory = { PATH: '' }
+    const f = await executableNativeFixture('configured-path', inventory), caller = await f.hosted()
+    const otherBin = join(f.root, 'other-bin'), other = join(otherBin, f.command)
+    await mkdir(otherBin)
+    const source = await readFile(f.executable, 'utf8')
+    await writeFile(other, source.replace('marker:process.env.CONTEXT_MARKER', 'marker:"other-installation"'), { mode: 0o700 })
+    inventory.PATH = otherBin
+    const expectedPath = [dirname(f.executable), otherBin, process.env.PATH].filter(Boolean).join(delimiter)
+    vi.stubEnv('PATH', expectedPath)
+    const { PATH: _path, ...env } = f.env
+    const registered = await f.executorOwner.configure({ executorId: 'original-executor', config: {
+      label: 'Original Executor', providerId: 'claude', command: f.command, args: [], env, injectAgentMuxGuide: false
+    } })
+    expect((await f.executorOwner.list({ executorId: 'original-executor', refresh: true })).executors[0]?.executable).toBe(other)
+    const { session: original } = await f.client.createHostAgentWithDelivery({
+      agentSessionId: 'original-host-session', createOperationId: 'original-host-create', executorId: 'original-executor',
+      executorRevision: registered.executor.configRevision, workspacePath: f.root, prompt: 'Original question'
+    })
+    const first = await f.receipt(original)
+    expect(first).toMatchObject({ marker: 'configured-path', sid: original.agentSessionId })
+    await until(() => f.client.agentSession(original.agentSessionId), value => Boolean(value.nativeHandle))
+    const nativeHandle = f.client.agentSession(original.agentSessionId).nativeHandle
+    await f.exit(original)
+    const provider = f.client.providers.get('claude')
+    const prepare = provider.prepareManagedLaunch
+    provider.prepareManagedLaunch = async (plan, operationId, context) => {
+      vi.stubEnv('PATH', [otherBin, expectedPath].join(delimiter))
+      return prepare ? await prepare(plan, operationId, context) : { plan }
+    }
+    const resumed = await caller.ensureAgentContinuity({ agentSessionId: original.agentSessionId, expectedRun: original.run,
+      operationId: 'original-host-resume', trigger: 'manual' })
+    expect(resumed.kind).toBe('resumed')
+    const current = f.client.agentSession(original.agentSessionId)
+    expect(current.run).not.toEqual(original.run)
+    expect(current.nativeHandle).toEqual(nativeHandle)
+    const second = await f.receipt(current)
+    expect(second).toMatchObject({ marker: 'configured-path', sid: first.sid, nativeId: first.nativeId })
+    expect(second.args).toContain(first.nativeId)
+  }, 45_000)
+
   it.each(['configured-path', 'workspace-relative'] as const)('%s reaches real Native create, direct resume and continuity', async shape => {
     const f = await executableNativeFixture(shape), caller = await f.hosted(), originalPath = process.env.PATH, originalCwd = process.cwd()
     expect(await caller.probeExecutorAvailability('claude', f.command, { workspacePath: f.root, env: terminalEnvironment(f.env) })).toMatchObject({ availability: 'available' })
@@ -28,7 +69,7 @@ describe('the executable owner uses the actual invocation context', () => {
       commandOverride: f.command, env: f.env, injectAgentMuxGuide: false, prompt: 'original task' })
     const first = await f.receipt(created)
     expect(first).toMatchObject({ cwd: f.root, marker: shape, sid: created.agentSessionId })
-    expect(first.args).toContain('original task')
+    expect(first.args).toEqual(expect.arrayContaining([expect.stringMatching(/\n\noriginal task$/u)]))
     await until(() => f.client.agentSession(created.agentSessionId), value => Boolean(value.nativeHandle))
     await f.exit(created)
     const pendingResume = caller.resumeAgent({ agentSessionId: created.agentSessionId, operationId: 'context-direct-resume',
@@ -118,13 +159,14 @@ describe('the executable owner uses the actual invocation context', () => {
     expect(new Set([created.run.runId, resumed.run.runId, current.run.runId]).size).toBe(3)
     expect(new Set([first.pid, second.pid, third.pid]).size).toBe(3)
     const originalResumeKeys = ['unconfirmed-direct', 'unconfirmed-continuity'].map(id => agentLifecycleOperationIdentity('resume', created.agentSessionId, id))
+    const originalCreateKey = agentLifecycleOperationIdentity('create', created.agentSessionId, created.creation!.createOperationId)
+    expect(preparedStart.mock.calls.map(([, key]) => key)).toEqual([originalCreateKey, ...originalResumeKeys])
     const resumedDispatches = preparedStart.mock.calls.filter(([, key]) => originalResumeKeys.includes(key))
-    expect(resumedDispatches.map(([, key]) => key)).toEqual(originalResumeKeys)
     for (const [spec] of resumedDispatches) {
       expect(spec).toMatchObject({ cwd: f.root, env: { CONTEXT_MARKER: 'configured-path', AGENTMUX_AGENT_SESSION_ID: created.agentSessionId } })
       expect(spec.args).toContain(first.nativeId)
     }
-    expect(start).toHaveBeenCalledTimes(1) // The initial create; both exact resume dispatches are verified above.
+    expect(start).not.toHaveBeenCalled()
     expect(await caller.probeAgent('claude', f.command, { workspacePath: f.root, env: f.env })).toMatchObject({ installed: false })
     faults.clear()
     expect(await caller.probeExecutorAvailability('claude', f.command, { workspacePath: f.root, env: f.env })).toMatchObject({ availability: 'available' })
