@@ -12,6 +12,7 @@ const variants: Record<string, {file?:string; from:string; to:string}> = {
   'drop-live-conversation': {from:'conversations.get(event.readerId)?.(event.observation)',to:'undefined'},
   'drop-status-refresh': {file:'apps/desktop/src/main/space-member-surface.ts',from:" || event.type === 'agent-status'",to:''},
   'drop-coalesced-update': {file:'apps/desktop/src/main/space-member-surface.ts',from:'if (reading) { readAgain = true; return }',to:'if (reading) return'},
+  'require-provider-for-terminal': {file:'packages/core/src/client.ts',from:'const provider = this.providers.find(session.providerId)',to:'const provider = this.providers.get(session.providerId)'},
 }
 if (mutation && !variants[mutation]) throw Error('Unknown member workface mutation')
 export default { ...base, cacheDir: resolve(root, '.tmp/source-member-workface-' + (mutation ?? 'candidate')),

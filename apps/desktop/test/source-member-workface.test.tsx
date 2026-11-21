@@ -14,7 +14,7 @@ import * as readingPublication from '../src/renderer/src/lib/reading-diagnostic-
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
-import { spaceMountKey } from '../src/shared/space-mount'
+import { spaceMountKey, type SpaceMountMemberEvent } from '../src/shared/space-mount'
 import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 
@@ -86,16 +86,20 @@ async function fixture(suffix = 'a') {
   const writes = vi.spyOn(f.d.core, 'writeAgent').mockRejectedValue(Error('This observation must not send input'))
   const prompt = vi.spyOn(f.d.core, 'submitAgentPrompt').mockRejectedValue(Error('This observation must not send a prompt'))
   const main = spaceMountTransport(cleanup, [{ id: 'source-carrier-' + suffix, carrier: { forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc) } }], structuredClone(DEFAULT_CONFIG))
-  vi.spyOn(api.spaceMounts, 'member').mockImplementation(main.api.member)
+  const observeMember = vi.fn<(event: SpaceMountMemberEvent) => void>()
+  vi.spyOn(api.spaceMounts, 'member').mockImplementation((input, receive, signal) => main.api.member(input, event => {
+    observeMember(event)
+    receive(event)
+  }, signal))
   const target = { hostId: 'source-carrier-' + suffix, target: { reference: f.reference, regionId: admitted.address.regionId, runtimeId: f.d.owner.runtimeId, agentSessionId: sid, expectedRun: original.run } }
   const key = spaceMountKey(f.reference), tabId = admitted.address.tabId!; const zoneId = admitted.address.zoneId!
   useAppStore.getState().mountSpace({ hostId: target.hostId, reference: f.reference, zoneId, workspaceId: 'original-b-project' })
   useAppStore.getState().setAgentComposerDraft(originalSourceInputOwnerKey(target.target.runtimeId, sid), 'Private draft remains unsent ' + suffix)
   const view = (visible = true, interactiveResize = false) => <DesktopClientUiProvider><SpaceMemberWorkface target={target} visible={visible} active={visible} interactiveResize={interactiveResize} sourceTabId={tabId} /></DesktopClientUiProvider>
-  return { ...f, sid, original, subject, attach, release, resize, writes, prompt, main, target, key, tabId, view }
+  return { ...f, sid, original, subject, attach, release, resize, writes, prompt, main, target, key, tabId, view, observeMember }
 }
 async function click(label: string) {
-  const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === label)
+  const button = Array.from(container.querySelectorAll('button')).find(b => (b.getAttribute('aria-label') ?? b.textContent) === label)
   expect(button, label).toBeDefined(); await act(async () => button!.click())
 }
 
@@ -176,7 +180,7 @@ it('settles the actual original member viewport, suspends only during drag and r
   await act(async () => root.render(f.view()))
   await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(f.original.run, 117, 31))
   expect(paint.terminals).toHaveLength(1)
-  expect(container.textContent).toContain('Agent activity has not been observed yet')
+  expect(container.textContent).toContain('Agent observation unconfirmed')
   await new Promise(done => setTimeout(done, 100))
   const count = f.resize.mock.calls.length
   await act(async () => root.render(f.view(true, true)))
@@ -210,7 +214,7 @@ it('the common ActivityView reads actual original conversation through Main/Prel
   await vi.waitFor(() => expect(f.resize).toHaveBeenCalled())
   const originalSurface = await vi.mocked(api.spaceMounts.member).mock.results[0]!.value
   const calls = vi.spyOn(originalSurface, 'call')
-  await click('Conversation')
+  await click('Show Activity')
   await vi.waitFor(async () => { await act(async () => {}); expect(container.textContent).toContain('Actual Source conversation, original D answer.') })
   await vi.waitFor(() => expect(calls.mock.calls.some(([method, input]) => method === 'conversationWatch' && Boolean((input as {view?:string}).view))).toBe(true))
   await calls.mock.results[calls.mock.calls.findIndex(([method, input]) => method === 'conversationWatch' && Boolean((input as {view?:string}).view))]!.value
@@ -236,8 +240,9 @@ it('the common ActivityView reads actual original conversation through Main/Prel
   await ingestion.persistAndPublishTimeline({ type: 'append', agentSessionId: f.sid, item: { id: 'live-original-message', agentSessionId: f.sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Live original result', content: 'Live original answer reaches the common Reader.', createdAt: Date.now(), updatedAt: Date.now() } }, { source: 'native-hook', run: f.original.run, observedAt: Date.now() }, 'local')
   await vi.waitFor(async () => { await act(async () => {}); expect(originalRead.mock.calls.length + changesRead.mock.calls.length).toBeGreaterThan(readsBeforeLive); expect(container.textContent).toContain('Live original answer reaches the common Reader.'); expect(diagnostics.mock.calls.some(([record]) => record.scope.agentSessionId === f.sid && record.events.some(event => event.phase === 'invalidation-received'))).toBe(true) })
   expect(container.querySelector('[role="textbox"]')?.textContent).toContain('Private draft remains unsent conversation')
-  await click('Terminal')
-  await vi.waitFor(() => expect(container.querySelector('.activity-feed')).toBeNull())
+  await click('Show Terminal')
+  await vi.waitFor(() => expect(container.querySelector('[data-agent-surface-mode="terminal"]')).not.toBeNull())
+  expect(container.querySelector('.activity-feed')?.closest('[hidden]')).not.toBeNull()
   expect(paint.terminals).toHaveLength(1)
   expect(useAppStore.getState().sessions).toBe(sessions); expect(f.prompt).not.toHaveBeenCalled(); expect(f.writes).not.toHaveBeenCalled()
 })
@@ -248,9 +253,9 @@ it('a failed conversation read preserves the original Terminal, draft and input 
   const local = vi.spyOn(api.conversation, 'readAgentConversation').mockRejectedValue(Error('No local fallback'))
   await act(async () => root.render(f.view()))
   await vi.waitFor(() => expect(f.resize).toHaveBeenCalled())
-  await click('Conversation')
+  await click('Show Activity')
   await vi.waitFor(() => expect(container.textContent).toContain('Original conversation temporarily unavailable'))
-  await click('Terminal')
+  await click('Show Terminal')
   expect(container.querySelector('.mounted-space-agent__terminal')?.hasAttribute('hidden')).toBe(false)
   expect(container.querySelector('.composer-send')).not.toBeNull()
   expect(container.querySelector('[role="textbox"]')?.textContent).toContain('Private draft remains unsent read-failed')
@@ -369,8 +374,12 @@ it('a typed original status event refreshes the private snapshot using the same 
   // Controlled original Hook persistence + protocol event, consumed over actual Source/RPC/Main.
   await core.registry.put({ ...f.original, updatedAt: observedAt, semanticStatus: { state: 'working', source: 'native-hook', observedAt } }, f.original.run)
   await act(async () => core.publisher.publish({ type: 'agent-status', agentSessionId: f.sid, state: 'working', evidence: { source: 'native-hook', run: f.original.run, observedAt } }))
-  await vi.waitFor(() => expect(container.querySelector('.mounted-space-agent__heading')?.textContent).toContain('Working'))
-  expect(container.textContent).not.toContain('Agent activity has not been observed yet')
+  await vi.waitFor(() => {
+    expect(f.observeMember).toHaveBeenCalledWith(expect.objectContaining({ type: 'session',
+      session: expect.objectContaining({ semanticStatus: expect.objectContaining({ state: 'working', observedAt }) }) }))
+    expect(container.textContent).not.toContain('Agent observation unconfirmed')
+  })
+  expect(api.spaceMounts.member).toHaveBeenCalledOnce()
   expect(paint.terminals).toHaveLength(1); expect(useAppStore.getState().sessions).toBe(sessions)
   expect(f.writes).not.toHaveBeenCalled(); expect(f.prompt).not.toHaveBeenCalled()
 })
@@ -415,7 +424,11 @@ it('updates received during an in-flight original snapshot read are coalesced in
   await status('working', at); await vi.waitFor(() => expect(release).toBeDefined())
   await status('done', at + 1)
   await act(async () => release!())
-  await vi.waitFor(() => expect(container.querySelector('.mounted-space-agent__heading')?.textContent).toContain('Idle'))
+  await vi.waitFor(() => {
+    expect(f.observeMember).toHaveBeenCalledWith(expect.objectContaining({ type: 'session',
+      session: expect.objectContaining({ semanticStatus: expect.objectContaining({ state: 'done', observedAt: at + 1 }) }) }))
+    expect(container.textContent).not.toContain('Agent observation unconfirmed')
+  })
   expect(f.writes).not.toHaveBeenCalled(); expect(f.prompt).not.toHaveBeenCalled(); expect(paint.terminals).toHaveLength(1)
 })
 
@@ -519,7 +532,7 @@ it('keeps the original attached nonempty terminal when supplemental metadata and
     return Array.from({ length: buffer.length }, (_, index) => buffer.getLine(index)?.translateToString()).join('\n').includes('Original attachment survives')
   }), JSON.stringify({ text: container.textContent, results, attached: received.mock.calls.length, terminals: paint.terminals.map(t => ({ length: t.buffer.active.length, text: Array.from({length:t.buffer.active.length},(_,i)=>t.buffer.active.getLine(i)?.translateToString()).join('\n') })) })).toBe(true), { timeout: 8000 })
   expect(received).toHaveBeenCalledTimes(1)
-  expect(container.textContent).toContain('Agent observation unconfirmed')
+  await vi.waitFor(() => expect(container.textContent).toContain('Agent observation unconfirmed'))
   const details = container.querySelector('details')
   if (details) await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
   expect(container.textContent).toContain('unavailable')
@@ -557,7 +570,7 @@ it('keeps raw original replay and attachment available when the Provider declara
   expect(attachment.run).toMatchObject({ runId: f.run.runId, pid: f.run.pid, state: 'running' })
   expect(attachment).not.toHaveProperty('agent')
   await act(async () => root.render(f.view()))
-  await vi.waitFor(() => expect(paint.terminals.some(terminal => Array.from({ length: terminal.buffer.active.length }, (_, i) => terminal.buffer.active.getLine(i)?.translateToString()).join('\n').includes('Retained original bytes'))).toBe(true))
+  await vi.waitFor(() => expect(paint.terminals.some(terminal => Array.from({ length: terminal.buffer.active.length }, (_, i) => terminal.buffer.active.getLine(i)?.translateToString()).join('\n').includes('Retained original bytes')), container.textContent ?? '').toBe(true))
   await vi.waitFor(() => expect(container.textContent).toContain('Agent observation unconfirmed'))
 })
 
