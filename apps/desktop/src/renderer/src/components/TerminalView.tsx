@@ -152,7 +152,7 @@ type TerminalLinkRequest = OpenDestinationRequest & { terminalGeneration: number
 type TerminalLinkPreviewContent =
   | { kind: 'http'; url: string }
   | { kind: 'object'; url: string }
-  | { kind: 'file'; label: string; system: boolean }
+  | { kind: 'file'; label: string; system: 'local' | 'unavailable' | false }
 type TerminalLinkPreview = TerminalLinkPreviewContent & { placement: 'top' | 'bottom' }
 
 function terminalPathAtPointer(
@@ -850,7 +850,13 @@ function TerminalViewOwner({
       if (target.kind === 'file') {
         const { file } = target
         const label = terminalFileLabel(file) + (file.line === undefined ? '' : ':' + file.line + (file.column === undefined ? '' : ':' + file.column))
-        showLinkPreview(event, { kind: 'file', label, system: isSystemArtifactPath(file.path) })
+        let system: 'local' | 'unavailable' | false = false
+        if (isSystemArtifactPath(file.path)) {
+          const context = readFileContext()
+          const workspaceId = context.workspaceId ?? context.project?.workspaceId
+          system = !sessionSource && workspaceId !== undefined && context.placement?.resource.hostId === 'local' ? 'local' : 'unavailable'
+        }
+        showLinkPreview(event, { kind: 'file', label, system })
       } else {
         showLinkPreview(event, target)
       }
@@ -2495,9 +2501,10 @@ function TerminalViewOwner({
                 {linkPreview.kind === 'file' ? linkPreview.label : linkPreview.url}
               </span>
               <span className="terminal-link-preview__hint">
-                {linkPreview.kind === 'object' ? 'Click to open in AgentMux' : linkPreview.kind === 'http'
-                  ? `Click to choose · ${isMac ? '⌘' : 'Ctrl'}+click: system`
-                  : linkPreview.system ? 'Click to open with system' : 'Click to open file'}
+                {linkPreview.kind === 'object' ? 'AgentMux link · Click to open in AgentMux' : linkPreview.kind === 'http'
+                  ? `Web link · Click to choose · ${isMac ? '⌘' : 'Ctrl'}+click: system`
+                  : `Workspace file · ${linkPreview.system === 'local' ? 'Click to open with system'
+                    : linkPreview.system === 'unavailable' ? 'Local opening unavailable' : 'Click to open file'}`}
               </span>
             </div>
           ) : null}
