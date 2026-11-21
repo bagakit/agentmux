@@ -375,6 +375,8 @@ Space 左侧 Folders 即使确认没有原图，也要从自动字母牌看出�
 
 - Scratch 使用同一工具槽，内容按明确的对象范围提供。Category 的二级 Topic 目录在选中具体 Topic 后仍保该分类范围；Topics／Knowledge 功能及右侧 Chat 导航见本节下文。明确 Topics 总览与 Mote 保各自对象范围，不能只因它们使用 Scratch 就统一挂上全局 Files + Topics。Topic 来自文件系统，不从打开的 Tab 反推；文件树沿同一公共能力和准确资源根。
 
+- Mobile Topics 目录的非空查询覆盖原目录可发现的分类及具体 Topic，无需先展开分类。以分类 Space ID 和 Topic 已确认的归属组成结果，点击具体结果沿原导航一次进入准确 Topic 和已有工作面。分类或目录读取未完整时保留已确认内容，包括首次全目录查询前从原分类读到的 Topic。查询和工作面共用同一 RPC 来源、同一原 Topic 最近一次成功确认的标题和摘要。失败占位仍表达本次读取错误和覆盖缺口，点击结果保留原工作面。分类列表在空查询时也说明加载和读取缺口，重查保留原分类、选择和工作面。读取中、部分／未知和确认无匹配分别表达。清除查询回到原分类浏览。查询、读取及回执不会改变当前选择、已有草稿和运行。
+
 - **一个 Topic 容纳多个 Agent，不是一 Agent 一 Topic**。同一 Topic 里的参与者关系在磁盘侧以 collaborators 表达（Scratch 文件系统是唯一真相），不另建 UI 侧的 Topic Registry；Topic 之间的切换归 Topic 面板，不靠 Tab 的开合暗中改绑。因此 `topicId` **绝不由 `tabId` 派生**——把当前 Tab 的 id 当作 topicId 会让每开一个 Tab 就凭空多出一个 Topic，与"一 Topic 多 Agent"直接矛盾；目标 Topic 由启动意图显式携带，缺失时不绑定任何 Topic 而非发明一个。
 
 - Topic 条目的目录动作只在内置 Explorer 中展开、选中并滚动到对应目录，不调用 Finder 或其他系统文件管理器。
