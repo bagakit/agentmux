@@ -26,11 +26,13 @@ export function MobilePosturePicker({ control, disabled, onSet }: {
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="mobile-posture-menu" side="top" align="start" sideOffset={6} collisionPadding={8}
           onPointerEnter={event => event.preventDefault()}>
-          {control.modes.map(mode => <DropdownMenu.Item key={mode.id} className="mobile-posture-menu__item"
-            data-tier={mode.tier ?? 'safe'} textValue={mode.label} onSelect={() => onSet(mode.id)}>
-            <strong>{mode.label}</strong>
-            {mode.description ? <small>{mode.description}</small> : null}
-          </DropdownMenu.Item>)}
+          <DropdownMenu.Group className="mobile-posture-menu__options">
+            {control.modes.map(mode => <DropdownMenu.Item key={mode.id} className="mobile-posture-menu__item"
+              data-tier={mode.tier ?? 'safe'} textValue={mode.label} onSelect={() => onSet(mode.id)}>
+              <strong>{mode.label}</strong>
+              {mode.description ? <small>{mode.description}</small> : null}
+            </DropdownMenu.Item>)}
+          </DropdownMenu.Group>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

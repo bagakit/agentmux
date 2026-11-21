@@ -81,7 +81,28 @@
 .mobile-posture-picker, .mobile-command-picker { position: relative; display: inline-flex; align-items: center; }
 .mobile-posture-menu { z-index: var(--layer-popover); min-width: 180px; max-width: min(86vw, 280px); display: grid; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: var(--mobile-radius); background: var(--surface-1); box-shadow: var(--elev-2); }
 .mobile-posture-menu[data-state] { min-width: min(180px, var(--radix-dropdown-menu-content-available-width)); max-width: min(86vw, 280px, var(--radix-dropdown-menu-content-available-width)); max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; outline: none; }
+.mobile-posture-menu[role='menu'] {
+  --posture-menu-inset: 4px;
+  --posture-menu-border: 1px;
+  --posture-menu-end-radius: max(0px, calc(var(--mobile-radius) - var(--posture-menu-inset) - var(--posture-menu-border)));
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--posture-menu-inset);
+  border-width: var(--posture-menu-border);
+  overflow: hidden;
+}
+.mobile-posture-menu__options {
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mobile-posture-menu__options::-webkit-scrollbar { width: 6px; }
+.mobile-posture-menu__options::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--neutral-2); }
 .mobile-posture-menu__item { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: var(--mobile-radius-sm); background: transparent; color: var(--text); text-align: left; font-size: var(--fs-meta); }
+.mobile-posture-menu__options > .mobile-posture-menu__item:first-child { border-start-start-radius: var(--posture-menu-end-radius); border-start-end-radius: var(--posture-menu-end-radius); }
+.mobile-posture-menu__options > .mobile-posture-menu__item:last-child { border-end-start-radius: var(--posture-menu-end-radius); border-end-end-radius: var(--posture-menu-end-radius); }
 .mobile-posture-menu__item[data-highlighted] { background: var(--surface-2); }
 .mobile-posture-menu__item:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .mobile-posture-menu__item strong { font-weight: 550; }
