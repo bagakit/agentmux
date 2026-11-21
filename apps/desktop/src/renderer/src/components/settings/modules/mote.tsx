@@ -5,13 +5,13 @@ import { MoteDirectorySettingsPane, moteDirectoryViewLabel, type MoteDirectoryDi
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
 
-const ClubIcon = semanticIconComponent('object.club')
+const MoteIcon = semanticIconComponent('object.mote')
 
 
 export const moteSettingsModule = {
-  id: 'mote', archetype: 'preference', group: 'mote', title: 'Clubs', icon: ClubIcon,
+  id: 'mote', archetype: 'preference', group: 'mote', title: 'Motes', icon: MoteIcon,
   description: 'Directory view and your collaborators’ profiles.',
-  keywords: 'mote club collaborator collaborators profile roles soul avatar directory list view size',
+  keywords: 'mote collaborator collaborators profile roles soul avatar directory list view size',
   savedSummary: config => `${moteDirectoryViewLabel(config.moteDirectoryView)} · ${config.moteDirectoryAvatarSize ?? MOTE_DIRECTORY_AVATAR_SIZE_DEFAULT}px · Profiles and SOUL`,
   Pane({ config, onClose }) {
     async function saveView(value: MoteDirectoryDisplay, expected: MoteDirectoryDisplay): Promise<void> {
