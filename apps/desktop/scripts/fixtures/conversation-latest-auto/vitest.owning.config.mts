@@ -27,6 +27,7 @@ const viewMutations = new Map<string, [string, string]>([
  ['watch-before-confirmed-page', ['if (discoverCurrent && prior) {', 'if (discoverCurrent && !prior) currentSource = openCurrentSource()\n          if (discoverCurrent && prior) {']],
  ['skip-explicit-current-discovery', ['if (discoverCurrent && prior) {', 'if (false && discoverCurrent && prior) {']],
  ['yield-backfill-on-watch-catchup', ['current.attempt?.background && current.invalidations > sampledInvalidations &&', 'current.attempt?.background &&']],
+ ['drop-prepared-watch-catchup', ['// The same physical-page checkpoint closes the read→watch interval.\n        current.dirty = true', '// Inverse: the accepted watch drops its prepared catch-up.']],
  ['ignore-evidenced-backfill-append', ['current.attempt?.background && current.invalidations > sampledInvalidations &&', 'current.attempt?.background && false &&']],
 ])
 export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' },

@@ -292,6 +292,7 @@ it.each(['watch catch-up', 'original append'] as const)('keeps the original auto
   return handle
  })
  const inspect = vi.mocked(api.conversation.readAgentConversation), originalInspect = inspect.getMockImplementation()!
+ const changes = vi.mocked(api.conversation.readConversationChanges)
  inspect.mockImplementation(async (...args) => {
   const page = await originalInspect(...args)
   if (args[0].preserveCurrent && !earlierReady) { earlierReady = true; earlierSignal = args[1]?.signal; await earlierHeld }
@@ -311,6 +312,7 @@ it.each(['watch catch-up', 'original append'] as const)('keeps the original auto
   await waitReading(() => expect(sample()?.watch).toMatchObject({ bound: true, windowId: accepted.id }))
   expect(earlierSignal?.aborted, 'A prepared watch catch-up must not cancel the already issued Earlier read').toBe(false)
   expect(freshReads()).toHaveLength(1)
+  expect(changes).not.toHaveBeenCalled()
   expect(sample()?.accepted?.id).toBe(accepted.id)
   expect(last.isConnected).toBe(true)
   if (trigger === 'original append') {
@@ -323,9 +325,14 @@ it.each(['watch catch-up', 'original append'] as const)('keeps the original auto
    await act(async () => releaseEarlier())
    await flush()
    expect(sample()?.accepted?.id).toBe(next)
+   expect(ids().at(-1)).toBe('original-150')
   } else {
    await act(async () => releaseEarlier())
-   await waitReading(() => expect(ids()[0]).toBe('original-0'))
+   await waitReading(() => {
+    expect(ids()[0]).toBe('original-0')
+    expect(changes).toHaveBeenCalledTimes(1)
+    expect(sample()).toMatchObject({ dirty: false, inFlight: false })
+   })
    expect(ids()).toHaveLength(150)
    expect(sample()?.accepted?.id).toBe(accepted.id)
    expect(last.isConnected).toBe(true)
