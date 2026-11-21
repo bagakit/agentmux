@@ -135,7 +135,7 @@
   border-radius: 50%; background: currentColor; animation: mote-group-pending 1200ms ease-in-out 3;
 }
 .mote-group__progress-summary [data-status="working"], .mote-group__progress-summary [data-status="reported"] { color: var(--accent-text, var(--text)); }
-.mote-group__progress-summary :is([data-status="failed"], [data-status="unknown"], [data-status="turnFailed"]) { color: var(--amber-text, var(--text)); }
+.mote-group__progress-summary :is([data-status="failed"], [data-status="continuation"], [data-status="unknown"], [data-status="turnFailed"]) { color: var(--amber-text, var(--text)); }
 .mote-group__latest {
   display: flex; justify-content: end; flex: none; inline-size: min(calc(100% - 2 * var(--group-inset)), var(--group-reading-width));
   align-self: center; margin-block-end: 4px;
@@ -147,11 +147,12 @@
 .mote-group__progress-copy > span { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; row-gap: 1px; }
 .mote-group__progress-copy strong { color: var(--text); font-weight: 600; }
 .mote-group__progress-copy small, .mote-group__progress-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; font: inherit; }
+.mote-group__progress-copy .mote-group__delivery-issue { white-space: normal; overflow-wrap: anywhere; }
 .mote-group__milestone { display: inline-flex; gap: 4px; align-items: center; color: var(--text-3); font-size: 11px; white-space: nowrap; animation: mote-group-milestone-in 180ms ease-out both; }
 .mote-group__milestone i { inline-size: 5px; block-size: 5px; border-radius: 50%; background: currentColor; }
 .mote-group__receipts li:is([data-status="pending"], [data-status="working"]) i { animation: mote-group-pending 1200ms ease-in-out 3; }
 .mote-group__receipts li[data-status="reported"] .mote-group__milestone { color: var(--text-3); }
-.mote-group__receipts li:is([data-status="failed"], [data-status="unknown"]) .mote-group__milestone { color: var(--amber-text, var(--text)); }
+.mote-group__receipts li:is([data-status="failed"], [data-status="continuation"], [data-status="unknown"]) .mote-group__milestone { color: var(--amber-text, var(--text)); }
 @keyframes mote-group-milestone-in { from { opacity: .55; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes mote-group-pending { 50% { opacity: .48; transform: scale(.82); } }
 @media (prefers-reduced-motion: reduce) {

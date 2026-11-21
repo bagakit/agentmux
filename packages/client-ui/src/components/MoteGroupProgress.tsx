@@ -5,6 +5,7 @@ import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSe
 
 const milestones = {
   pending: ['等待接收', '原会话尚未确认接收'],
+  continuation: ['待接续', '原消息已保存，可继续投递'],
   accepted: ['已接收', '等待成员回报'],
   failed: ['投递失败', '可重试这次投递'],
   unknown: ['投递待核对', '可查看原投递回执'],
@@ -20,6 +21,7 @@ function milestone(delivery: MoteGroupMessage['deliveries'][number], replied: bo
   if (delivery.turn === 'working' || delivery.turn === 'interrupted') return delivery.turn
   if (delivery.turn === 'failed') return 'turnFailed'
   if (delivery.turn === 'completed' || delivery.turn === 'idle') return 'ended'
+  if (delivery.status === 'pending' && delivery.continuation) return 'continuation'
   return delivery.status
 }
 
@@ -42,7 +44,7 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
   const states = deliveries.map(delivery => ({ delivery, phase: milestone(delivery, Boolean(replies?.get(delivery.moteId))) }))
   const counts = new Map<keyof typeof milestones, number>()
   for (const { phase } of states) counts.set(phase, (counts.get(phase) ?? 0) + 1)
-  const phases = ['failed', 'unknown', 'turnFailed', 'interrupted', 'working', 'reported', 'ended', 'accepted', 'pending'] as const
+  const phases = ['failed', 'continuation', 'unknown', 'turnFailed', 'interrupted', 'working', 'reported', 'ended', 'accepted', 'pending'] as const
   const exchanges = [...new Map(discussions.map(entry => [JSON.stringify([entry.senderMoteId, entry.recipientMoteId]), entry])).values()]
   const latest = discussions.at(-1)
   const peer = (id: string) => members.get(id) ?? { moteId: id, name: id }
@@ -68,10 +70,12 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
       <div className="mote-group__progress-copy">
         <span><strong>{name}</strong><span className="mote-group__milestone" key={phase}><i aria-hidden="true" />{title}</span></span>
         {reply ? <GroupReplyPreview reply={reply} onOpenReply={onOpenReply} />
-          : <small>{contextual && phase === 'accepted' ? '可以按需回应' : fallback}</small>}
+          : <small className={delivery.issue ? 'mote-group__delivery-issue' : undefined}>
+            {delivery.issue ?? (contextual && phase === 'accepted' ? '可以按需回应' : fallback)}
+          </small>}
       </div>
-      {phase === 'failed' || phase === 'unknown' ? <button type="button" disabled={retrying} onClick={() => onRetry(delivery.moteId)}>
-        {phase === 'failed' ? '重试' : '核对'}
+      {phase === 'failed' || phase === 'unknown' || phase === 'continuation' ? <button type="button" disabled={retrying} onClick={() => onRetry(delivery.moteId)}>
+        {phase === 'failed' ? '重试' : phase === 'continuation' ? '继续投递' : '核对'}
       </button> : null}
     </li>
     })}</ul> : null}

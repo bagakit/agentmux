@@ -265,13 +265,15 @@ export function createHostMoteGroups(options: {
   }
 
   function project(delivery: MoteGroupDelivery, receipt: AgentInputSubmissionReceipt | null): MoteGroupDelivery {
-    const { issue: _, ...identity } = delivery
+    const { issue: _, continuation: _continuation, ...identity } = delivery
     if (accepted(receipt)) return { ...identity, status: 'accepted' }
     if (receipt?.persistence === 'confirmed' && (receipt.status === 'not-applied' || receipt.status === 'stopped'))
       return { ...identity, status: 'failed', issue: 'This original input was not applied. Retry only this member.' }
     if (receipt?.persistence === 'confirmed' && receipt.status === 'waiting') {
-      if (receipt.observation === 'rejoin-needed') return { ...identity, status: 'failed', issue: 'The original input is saved and needs its waiting operation rejoined.' }
-      return { ...identity, status: 'pending' }
+      const waiting = receipt.control.waiting
+      const issue = waiting && 'failure' in waiting ? waiting.failure?.message : undefined
+      return { ...identity, status: 'pending', ...(receipt.continuation ? { continuation: receipt.continuation } : {}),
+        ...(issue ? { issue: issue.slice(0, 4096) } : {}) }
     }
     return { ...identity, status: 'unknown', issue: 'The original input receipt is unconfirmed. Continue checking this member only.' }
   }
