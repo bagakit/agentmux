@@ -1,6 +1,6 @@
-import { effectiveSurveyOrganization, surveyOrganizationZoneIds } from './survey-list'
+import { effectiveSurveyOrganization } from './survey-list'
 import { surveyPinnedReferences, type SurveyPinReadRecovery } from './survey-pins'
-import { surveyExplorationName } from './survey-exploration-name'
+import { readSurveyItems, surveyItemLocations } from './survey-exploration-name'
 import type { SurveyZoneSelection } from './survey-workface'
 import { isSurveyPage, surveyPageOwner, type SurveySelection } from './survey-page-references'
 import type { WorkbenchTab } from './workbench-tabs'
@@ -141,12 +141,6 @@ export function readSurveyPresentation(state: {
   surveyZoneSelection: SurveySelection | null
   tabs: Record<string, WorkbenchTab>
 }, catalog: AgentMuxSpaceCatalog): NonNullable<AgentMuxSpaceCatalog['survey']> {
-  const zones = new Set(catalog.zones.map(zone => zone.zoneId))
-  const tabsByZone = new Map<string, WorkbenchTab[]>()
-  for (const tab of catalog.tabs) {
-    const original = state.tabs[tab.tabId]
-    if (original && tab.zoneId !== null) { if (!tabsByZone.has(tab.zoneId)) tabsByZone.set(tab.zoneId, []); tabsByZone.get(tab.zoneId)!.push(original) }
-  }
   const organization = effectiveSurveyOrganization(state.surveyOrganization, state.surveyCollectedZones)
   return {
     organization,
@@ -164,11 +158,7 @@ export function readSurveyPresentation(state: {
         ...(!owner ? { issue: 'The original Browser is not confirmed in this exact Region. Its reference is kept.' } : {})
       }
     }),
-    items: surveyOrganizationZoneIds(organization).map(zoneId => {
-      const tabs = tabsByZone.get(zoneId) ?? []
-      return { zoneId, name: surveyExplorationName(state.surveyExplorationNames[zoneId], tabs),
-        ...(!zones.has(zoneId) ? { issue: '研究工作面暂未确认，原引用保留。' } : {}) }
-    }),
+    items: readSurveyItems(surveyItemLocations(organization, catalog), state.tabs, state.surveyExplorationNames),
     selection: isSurveyPage(state.surveyZoneSelection) ? {
       kind: 'page',
       regionId: state.surveyZoneSelection.regionId,

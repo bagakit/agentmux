@@ -9,7 +9,6 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { FocusContext } from '../lib/focus-context'
-import type { WorkbenchTab } from '../lib/workbench-tabs'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { formatTabAddress } from '../lib/agent-address'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -50,19 +49,20 @@ function FocusTabMenuContent({ name, actions, Label, Item }: {
 }
 
 
-export function FocusToolbar({ active = true, children, layoutRows, selectedId, selected, tab, reference, onReview, onCloseWorkspace, regionOnly, onToggleRegion, onOpenCollaboration }: {
-  active?: boolean; children: ReactNode; layoutRows?: RefObject<HTMLDivElement | null>; selectedId: string | null; selected: FocusContext | undefined; tab: WorkbenchTab | null; reference?: WorkbenchProjectionSelection | undefined; onReview(): void; onCloseWorkspace(): void; regionOnly?: boolean | undefined; onToggleRegion?: (() => void) | undefined; onOpenCollaboration?: (() => void) | undefined
+export function FocusToolbar({ active = true, children, layoutRows, selectedId, selected, tabId, reference, onReview, onCloseWorkspace, regionOnly, onToggleRegion, onOpenCollaboration }: {
+  active?: boolean; children: ReactNode; layoutRows?: RefObject<HTMLDivElement | null>; selectedId: string | null; selected: FocusContext | undefined; tabId: string | null; reference?: WorkbenchProjectionSelection | undefined; onReview(): void; onCloseWorkspace(): void; regionOnly?: boolean | undefined; onToggleRegion?: (() => void) | undefined; onOpenCollaboration?: (() => void) | undefined
 }) {
   return <header className="focus-toolbar">
     <TopRowLeadingChrome /><FocusViewSwitch layoutRows={layoutRows} active={active} />
     <div className="focus-toolbar__filters">{children}</div>
     {onOpenCollaboration ? <IconButton type="button" aria-label="Locate Agent in map" title="Locate in map" onClick={onOpenCollaboration}><ThemeObjectCollaborationIcon size={15} /></IconButton> : null}
-    {(tab || selectedId) ? <FocusToolbarContext active={active} key={JSON.stringify([selectedId, tab?.id])} selectedId={selectedId} selected={selected} tab={tab} reference={reference} onReview={onReview} onCloseWorkspace={onCloseWorkspace} regionOnly={regionOnly} onToggleRegion={onToggleRegion} /> : null}
+    {(tabId || selectedId) ? <FocusToolbarContext active={active} key={JSON.stringify([selectedId, tabId])} selectedId={selectedId} selected={selected} tabId={tabId} reference={reference} onReview={onReview} onCloseWorkspace={onCloseWorkspace} regionOnly={regionOnly} onToggleRegion={onToggleRegion} /> : null}
   </header>
 }
-function FocusToolbarContext({ active, selectedId, selected, tab, reference, onReview, onCloseWorkspace, regionOnly, onToggleRegion }: {
-  active: boolean; selectedId: string | null; selected: FocusContext | undefined; tab: WorkbenchTab | null; reference?: WorkbenchProjectionSelection | undefined; onReview(): void; onCloseWorkspace(): void; regionOnly?: boolean | undefined; onToggleRegion?: (() => void) | undefined
+function FocusToolbarContext({ active, selectedId, selected, tabId, reference, onReview, onCloseWorkspace, regionOnly, onToggleRegion }: {
+  active: boolean; selectedId: string | null; selected: FocusContext | undefined; tabId: string | null; reference?: WorkbenchProjectionSelection | undefined; onReview(): void; onCloseWorkspace(): void; regionOnly?: boolean | undefined; onToggleRegion?: (() => void) | undefined
 }) {
+  const tab = useAppStore(state => tabId ? state.tabs[tabId] : undefined)
   const renameTab = useAppStore(state => state.renameTab)
   const sessions = useWorkbenchTabSessions(tab ?? undefined)
   const sessionNameMetadata = useWorkbenchTabNameMetadata(tab ?? undefined)

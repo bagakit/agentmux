@@ -36,7 +36,8 @@ import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
 import { focusLaneOrigins, type FocusSourceType } from '../lib/focus-lane-origin'
 import { EMPTY_FOCUS_FILTERS, FOCUS_FILTER_STATES, focusInteractionTime, focusMatchesProject, focusMatchesState, focusMatchesTypes, type FocusFilters as FocusFilterSelection } from '../lib/focus-filters'
 import { FocusFilters } from './FocusFilters'
-import { readSurveyPresentation } from '../lib/mobile-presentation'
+import { readSurveyItems, surveyItemLocations } from '../lib/survey-exploration-name'
+import { effectiveSurveyOrganization } from '../lib/survey-list'
 import { focusCardTrackHeight, type FocusLaneMetrics } from '../lib/focus-lane-layout'
 import { resolveFocusReplyLines, resolveFocusTopicPresentation } from '../../../shared/focus-preferences'
 import { focusSelectionStyle } from '../lib/focus-selection-style'
@@ -57,7 +58,7 @@ import { executionFocusSessionId, focusLaneForSession } from '../lib/agent-focus
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { sameWorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { agentSessionPresentationIndex, sessionPresentationById } from '../lib/session-presentation'
-import { sourceRegionProjectionReference, topicIdForSession, workspaceForSession, type WorkbenchTab } from '../lib/workbench-tabs'
+import { sourceRegionProjectionReference, topicIdForSession, workspaceForSession } from '../lib/workbench-tabs'
 import { useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
@@ -78,14 +79,14 @@ const ConversationSearchIcon = semanticIconComponent('object.conversation')
 const ThemeObjectTeamIcon = semanticIconComponent('object.team')
 
 
-function FocusLocationChoice({ reference, tab, workspaceName, groupIndex, regionIndex, onSelect }: {
+function FocusLocationChoice({ reference, workspaceName, groupIndex, onSelect }: {
   reference: WorkbenchProjectionSelection
-  tab: WorkbenchTab | undefined
   workspaceName: string
   groupIndex: number
-  regionIndex: number
   onSelect: () => void
 }) {
+  const tab = useAppStore(state => state.tabs[reference.tabId])
+  const regionIndex = tab ? regionIds(tab.layout.root).indexOf(reference.regionId) : -1
   const sessions = useWorkbenchTabSessions(tab)
   const sessionNameMetadata = useWorkbenchTabNameMetadata(tab)
   const names = useWorkbenchTabRecord('agentNames', tab)
@@ -150,19 +151,24 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const choice = state.workbenchSpaceSelection, tab = choice?.tabId ? state.tabs[choice.tabId] : undefined
     return tab?.source ? spaceMountKey(tab.source.reference) : tab ? null : originalSourceEntryForSelection(state)?.key ?? null
   })
-  const sourceChoice = useAppStore(state => state.workbenchSpaceSelection), tabs = useAppStore(state => state.tabs)
+  const sourceChoice = useAppStore(state => state.workbenchSpaceSelection)
+  const tabs = useAppStore(state => workbenchNavigationTabs(state.tabs))
+  const sourceRegion = useAppStore(state => {
+    const choice = state.workbenchSpaceSelection
+    return choice?.tabId && choice.regionId ? sourceRegionProjectionReference(state.tabs[choice.tabId]?.regions[choice.regionId]) : undefined
+  })
   const sourceSelection = useMemo(() => {
     if (!selectedSourceKey || !sourceChoice?.tabId || !sourceChoice.regionId) return null
-    const tab = tabs[sourceChoice.tabId], region = tab?.regions[sourceChoice.regionId], source = tab?.source, regionSource = sourceRegionProjectionReference(region)
-    if (!source || !regionSource || spaceMountKey(source.reference) !== selectedSourceKey) return null
-    const selected = { tabId: source.tabId, regionId: regionSource.regionId }
+    const source = tabs[sourceChoice.tabId]?.source
+    if (!source || !sourceRegion || spaceMountKey(source.reference) !== selectedSourceKey) return null
+    const selected = { tabId: source.tabId, regionId: sourceRegion.regionId }
     for (const context of executionRows) {
       const access = context.access ?? sourceFacts.aliases.get(focusContextIdentityKey(context.hostId, context.id))
       const location = access?.locations.find(location => spaceMountKey(location.source.reference) === selectedSourceKey && location.tabId === selected.tabId && location.regionId === selected.regionId)
       if (access && location) return { context, access, location }
     }
     return null
-  }, [selectedSourceKey, sourceChoice, tabs, executionRows, sourceFacts.aliases])
+  }, [selectedSourceKey, sourceChoice, sourceRegion, tabs, executionRows, sourceFacts.aliases])
   const goalLinksSelector = useMemo(createFocusGoalLinksSelector, [])
   const goalLinks = useAppStore(state => goalLinksSelector(state, visible))
   const moteIdentity = useAppStore(useShallow(state => {
@@ -344,13 +350,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const filterContexts = useMemo(() => [...executionRows, ...coordinationContexts], [executionRows, coordinationContexts])
   const scanInteraction = useRef(false)
   const navigationCatalog = useAppStore(workbenchSelectionCatalog)
-  const identityTabs = workbenchNavigationTabs(tabs)
   const identitySelector = useMemo(createFocusContextIdentitySelector, [])
   const locationsKnown = useAppStore(agentRegionLocationsKnown)
   const originalGraph = useAppStore(currentCoreSpatialGraph)
   const lastIdentities = useRef<ReturnType<typeof identitySelector>>(new Map())
   const contextIdentities = useMemo(() => {
-    if (visible) lastIdentities.current = identitySelector(navigationCatalog, identityTabs, filterContexts, config, layouts, agentRegionExecution, locationsKnown, originalGraph)
+    if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, filterContexts, config, layouts, agentRegionExecution, locationsKnown, originalGraph)
     if (!sourceFacts.identities.size) return lastIdentities.current
     const merged = new Map(lastIdentities.current)
     for (const [key, identity] of sourceFacts.identities) {
@@ -361,16 +366,22 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         locations: { status: unique.length ? 'confirmed' : identity.locations.status, occurrences: unique } })
     }
     return merged
-  }, [sourceFacts.identities, visible, identitySelector, navigationCatalog, identityTabs, filterContexts, config?.executors, config?.appearance.agentAvatars, config?.workspaces, layouts, locationsKnown, originalGraph])
+  }, [sourceFacts.identities, visible, identitySelector, navigationCatalog, tabs, filterContexts, config?.executors, config?.appearance.agentAvatars, config?.workspaces, layouts, locationsKnown, originalGraph])
   const allLanes = useMemo(() => deriveFocusProjectLanes(laneContexts, config, facts, contextIdentities, Date.now(), topicSnapshots), [laneContexts, config, facts, topicSnapshots, contextIdentities])
   observedProjectLanes.current = allLanes
   const coordinationLanes = useMemo(() => deriveFocusProjectLanes(coordinationContexts, config, undefined, contextIdentities, Date.now(), topicSnapshots), [coordinationContexts, config, topicSnapshots, contextIdentities])
   const filterLanes = useMemo(() => [...allLanes, ...coordinationLanes], [allLanes, coordinationLanes])
-  const survey = useAppStore(useShallow(state => ({ surveyCollectedZones: state.surveyCollectedZones, surveyOrganization: state.surveyOrganization, surveyExplorationNames: state.surveyExplorationNames })))
+  const collectedZones = useAppStore(state => state.surveyCollectedZones)
+  const surveyOrganization = useAppStore(state => state.surveyOrganization)
+  const surveyNames = useAppStore(state => state.surveyExplorationNames)
+  const surveyLocations = useMemo(() => surveyItemLocations(effectiveSurveyOrganization(surveyOrganization, collectedZones), navigationCatalog),
+    [surveyOrganization, collectedZones, navigationCatalog])
+  const surveyTabIds = useMemo(() => surveyLocations.flatMap(location => location.tabIds), [surveyLocations])
+  const surveyTabs = useAppStore(useShallow(state => Object.fromEntries(surveyTabIds.map(id => [id, state.tabs[id]]))))
+  const surveyItems = useMemo(() => readSurveyItems(surveyLocations, surveyTabs, surveyNames), [surveyLocations, surveyTabs, surveyNames])
   const originContent = useAppStore(useShallow(state => ({ bindings: state.spaceZoneBindings, categories: state.topicCategories })))
-  const surveyItems = useMemo(() => readSurveyPresentation({ ...survey, surveyPageReferences: [], surveyZoneSelection: null, tabs }, navigationCatalog).items, [survey, tabs, navigationCatalog])
-  const laneMembership = JSON.stringify(filterLanes.map(lane => [lane.id, lane.hostId, lane.workspaceId, lane.projectWorkspaceId, lane.topicId, lane.objectKind, lane.contextRefs]))
-  const laneOrigins = useMemo(() => focusLaneOrigins(filterLanes, navigationCatalog, surveyItems, originContent, contextIdentities), [laneMembership, navigationCatalog, tabs, surveyItems, originContent, contextIdentities])
+  const laneMembership = useMemo(() => JSON.stringify(filterLanes.map(lane => [lane.id, lane.hostId, lane.workspaceId, lane.projectWorkspaceId, lane.topicId, lane.objectKind, lane.contextRefs])), [filterLanes])
+  const laneOrigins = useMemo(() => focusLaneOrigins(filterLanes, navigationCatalog, surveyItems, originContent, contextIdentities), [laneMembership, navigationCatalog, surveyItems, originContent, contextIdentities])
   const retainedProjects = useMemo(() => deriveRetainedFocusProjects(executionHistory, allLanes, {
     timelines, sources: catalogue.sources, sourcesAvailable: catalogue.available
   }), [executionHistory, allLanes, timelines, catalogue.sources, catalogue.available])
@@ -643,18 +654,17 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {moteChoices ? <div ref={moteChoicesRef} className="focus-location-choices" role="group" aria-label="Choose original Mote location">
         <p>{moteChoices.references.length ? 'Choose the exact original Mote location.' : 'No original Mote location is confirmed. The context and current work are kept.'}</p>
         {moteChoices.references.map(reference => {
-          const layout = layouts[reference.displayWorkspaceId], tab = tabs[reference.tabId]
-          return <FocusLocationChoice key={JSON.stringify(reference)} reference={reference} tab={tab}
+          const layout = layouts[reference.displayWorkspaceId]
+          return <FocusLocationChoice key={JSON.stringify(reference)} reference={reference}
             workspaceName={config?.workspaces.find(workspace => workspace.id === reference.displayWorkspaceId)?.name ?? reference.displayWorkspaceId}
             groupIndex={layout ? groupIds(layout.root).indexOf(reference.groupId) : -1}
-            regionIndex={tab ? regionIds(tab.layout.root).indexOf(reference.regionId) : -1}
             onSelect={() => openMoteContext(moteChoices.id, reference)} />
         })}
         <Button type="button" onClick={dismissMoteChoices}>Dismiss location choices</Button>
       </div> : null}
   </> : undefined
   return <SpaceSourceReaders><section className={`global-board-surface global-focus-surface ${showWorkspace ? 'global-board-surface--session-open' : ''}`} aria-label="Focus" data-desktop-focus-view="list" data-task-layout={taskLayout} data-focus-reply-lines={replyLines} data-focus-topic-presentation={topicPresentation} hidden={!surfaceVisible} inert={!visible} aria-hidden={!surfaceVisible} style={{ ...focusSelectionStyle(config?.focus), display: surfaceVisible ? undefined : 'none', '--focus-workspace-width': `calc(${workspaceRatio * 100}% - 6px)`, '--focus-reply-lines': replyLines, '--focus-card-track-height': `${focusCardTrackHeight(replyLines)}px` } as CSSProperties}>
-    <FocusToolbar layoutRows={boardRowsRef} onOpenCollaboration={!sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={visible} selectedId={sourceSelection?.context.id ?? shownSessionId} selected={selected} tab={sourceSelection ? null : selectedTab} reference={projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={projection || sourceSelection ? onToggleRegion : undefined}>
+    <FocusToolbar layoutRows={boardRowsRef} onOpenCollaboration={!sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={visible} selectedId={sourceSelection?.context.id ?? shownSessionId} selected={selected} tabId={sourceSelection ? null : selectedTab?.id ?? null} reference={projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={projection || sourceSelection ? onToggleRegion : undefined}>
       <div className="focus-filters">
         <div className="global-board-toolbar__controls">
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={visible} onClear={clearLocalFilters} onHistory={() => historySearch.start()} historyAvailable={Boolean(trimmedQuery)}
@@ -754,12 +764,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             } }} actions={placeless ? <Button type="button" data-focus-open-placeless=""
               onClick={() => openPlaceless(placeless.id)}>Open in a new Tab</Button> : null} />
             {presentation?.references.length ? <div className="focus-location-choices" aria-label="Choose Focus location">{presentation.references.map(reference => {
-              const layout = layouts[reference.displayWorkspaceId], tab = tabs[reference.tabId]
+              const layout = layouts[reference.displayWorkspaceId]
               const groupIndex = layout ? groupIds(layout.root).indexOf(reference.groupId) : -1
-              const regionIndex = tab ? regionIds(tab.layout.root).indexOf(reference.regionId) : -1
-              return <FocusLocationChoice key={JSON.stringify(reference)} reference={reference} tab={tab}
+              return <FocusLocationChoice key={JSON.stringify(reference)} reference={reference}
                 workspaceName={config?.workspaces.find(workspace => workspace.id === reference.displayWorkspaceId)?.name ?? 'Original Space'}
-                groupIndex={groupIndex} regionIndex={regionIndex}
+                groupIndex={groupIndex}
                 onSelect={() => onSelectLocation ? onSelectLocation(reference) : selectedId ? focusExecutionSession(selectedId, reference) : undefined} />
             })}</div> : null}
           </div>
