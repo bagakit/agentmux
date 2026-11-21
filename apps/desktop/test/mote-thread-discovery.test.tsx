@@ -221,6 +221,21 @@ it('real Desktop App Threads searches the same original dispatch records and ret
   expect(app!.send).not.toHaveBeenCalled(); expect(app!.launch).not.toHaveBeenCalled(); expect(app!.stop).not.toHaveBeenCalled()
 })
 
+it('opens each requested settings destination for the original Mote without entering Main', async () => {
+  prepareDesktop()
+  await app!.mount()
+  const recover = vi.mocked(api.moteDialogue.ensureRecovery)
+  for (const [threadDestination, label] of [['handson', 'Handson'], ['group', 'Club'], ['private', '外部交互'], ['main-settings', '空间成员']] as const) {
+    await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id, threadDestination }))
+    await settleMoteApp()
+    const tab = button(app!.panel(), label)
+    expect(tab.getAttribute('aria-selected')).toBe('true')
+  }
+  expect(recover).not.toHaveBeenCalled()
+  expect(app!.send).not.toHaveBeenCalled()
+  expect(app!.launch).not.toHaveBeenCalled()
+})
+
 it('actual Desktop dialogue consumer embeds the exact Main related work without replacing its current body', async () => {
   const read = prepareDesktop(), reference = { displayWorkspaceId: current.displayWorkspaceId, groupId: current.groupId, tabId: current.tabId, regionId: current.regionId }
   await act(async () => root.render(<MoteWorkface workspaceId={scratchWorkspace.id} topicId={moteTopics[0]!.id} floating visible recoverOnOpen={false} reference={reference}>

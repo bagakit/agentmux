@@ -38,8 +38,13 @@ it('opens the four Threads paths from the actual Mote settings navigation and li
   const workface = pane!.querySelector<HTMLButtonElement>('[data-settings-field="mote-thread-workface"] button')
   expect(workface?.textContent).toBe('Open Motes')
   await act(async () => workface!.click())
-  expect(close).toHaveBeenCalledOnce()
-  expect(open).toHaveBeenCalledOnce()
+  for (const [section, threadDestination] of [['internal', 'main-settings'], ['club', 'group'], ['external', 'private'], ['handson', 'handson']] as const) {
+    const action = pane!.querySelector<HTMLButtonElement>(`[data-settings-field="mote-thread-${section}"] button`)!
+    await act(async () => action.click())
+    expect(open).toHaveBeenLastCalledWith({ threadDestination })
+  }
+  expect(close).toHaveBeenCalledTimes(5)
+  expect(open).toHaveBeenCalledTimes(5)
   expect(save).not.toHaveBeenCalled()
   expect(useAppStore.getState().sessions).toEqual([original])
   expect(useAppStore.getState().agentComposerDrafts[original.id]).toBe('Original project draft')
