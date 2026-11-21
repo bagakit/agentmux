@@ -189,24 +189,37 @@ it.each(['mobile', 'workface'] as const)('the %s client skips the wrong Runtime 
     consumerId: restoredWatch.frame.params?.consumerId, originalRun: 'run-caller', unknownReplayCount: 0 })
 })
 
-it('the workface opens on an approved carrier if the first refuses its original event reader after preflight', async () => {
+const workfaceRefusal = { code: 'CONTROL_PERMISSION_DENIED', message: 'Workface event access was refused' }
+type OpeningPhase = 'opening reply' | 'first event'
+type OpeningFrame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: unknown }
+function refuseWorkfaceReader(frame: OpeningFrame, phase: OpeningPhase) {
+  return phase === 'first event'
+    ? { ...frame, params: { ...frame.params, event: { type: 'error', error: workfaceRefusal } } }
+    : { jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: workfaceRefusal.message, data: { code: workfaceRefusal.code } } }
+}
+const refusesAt = (phase: OpeningPhase, frame: OpeningFrame, requestMethod?: string) =>
+  phase === 'first event'
+    ? frame.method === 'system.subscription.event' && frame.params?.method === 'runtime.events' && frame.params.sequence === 1
+    : requestMethod === 'runtime.events' && Boolean(frame.result)
+
+it.each(['opening reply', 'first event'] as const)('the workface opens on an approved carrier if the first refuses its original event reader (%s)', async phase => {
   const f = await actualRelayOwner()
   await f.rpc.call('device.hello', { name: 'paired workface observation' })
   const { owner } = await f.local.call('runtime.owner.identity', {})
   const { offer } = f.options
   const alternate = { endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:'), useTls: false }
   let denied = 0
+  const allowRefusal = held()
   f.reply(async (frame, connection, send) => {
     const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
-    if (request?.frame.method === 'runtime.events' && frame.result && !denied) {
+    if (!denied && refusesAt(phase, frame, request?.frame.method)) {
       denied++
-      await send({ jsonrpc: '2.0', id: frame.id, error: {
-        code: -32000, message: 'Workface event access was refused', data: { code: 'CONTROL_PERMISSION_DENIED' },
-      } })
+      await allowRefusal.promise
+      await send(refuseWorkfaceReader(frame, phase))
     } else await send(frame)
   })
   const controller = new AbortController()
-  const opened = await openRelayHostedWorkface({
+  const opening = openRelayHostedWorkface({
     ...f.options, offer: { ...offer, alternateRelays: [alternate] }, expectedRuntimeId: owner.runtimeId,
     signal: controller.signal, createWebSocket: address => {
       const url = new URL(address)
@@ -214,6 +227,9 @@ it('the workface opens on an approved carrier if the first refuses its original 
       return new WebSocket(url)
     },
   })
+  try { await expect.poll(() => denied).toBe(1) }
+  finally { allowRefusal.resolve() }
+  const opened = await opening
   f.cleanup(async () => { await opened.client.dispose(); controller.abort() })
   expect(denied).toBe(1)
   expect(opened.relay).toEqual(alternate)
@@ -225,7 +241,7 @@ it('the workface opens on an approved carrier if the first refuses its original 
   expect(f.requests.filter(request => request.frame.method === 'device.hello')).toHaveLength(1)
 })
 
-it('the workface reconnect skips a carrier that refuses its original event reader after preflight', async () => {
+it.each(['opening reply', 'first event'] as const)('the workface reconnect skips a carrier that refuses its original event reader (%s)', async phase => {
   const f = await actualRelayOwner()
   await f.rpc.call('device.hello', { name: 'paired workface observation' })
   const { owner } = await f.local.call('runtime.owner.identity', {})
@@ -257,12 +273,10 @@ it('the workface reconnect skips a carrier that refuses its original event reade
   const allowRefusal = held()
   f.reply(async (frame, connection, send) => {
     const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
-    if (request?.frame.method === 'runtime.events' && frame.result && dialled.includes(refusing!.endpoint) && !dialled.includes(eligible!.endpoint)) {
+    if (refusesAt(phase, frame, request?.frame.method) && dialled.includes(refusing!.endpoint) && !dialled.includes(eligible!.endpoint)) {
       denied++
       await allowRefusal.promise
-      await send({ jsonrpc: '2.0', id: frame.id, error: {
-        code: -32000, message: 'Workface event access was refused', data: { code: 'CONTROL_PERMISSION_DENIED' },
-      } } as typeof frame)
+      await send(refuseWorkfaceReader(frame, phase))
     } else await send(frame)
   })
   lost = true
@@ -270,6 +284,7 @@ it('the workface reconnect skips a carrier that refuses its original event reade
 
   try {
     await expect.poll(() => denied).toBeGreaterThan(0)
+    expect(client.sessionObservation().state).toBe('unavailable')
     await expect(readCurrentWorkface(fence, controller.signal)).resolves.toBeNull()
   } finally { allowRefusal.resolve() }
   await expect.poll(() => dialled.includes(eligible!.endpoint), {

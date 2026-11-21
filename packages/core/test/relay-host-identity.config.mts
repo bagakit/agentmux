@@ -19,6 +19,10 @@ const variants = {
   'ignore-reader-refusal': { path: 'packages/core/src/relay-hosted-routes.ts',
     from: 'refusedWorkfaceReaders.add(addressKey(route.address))',
     to: 'refusedWorkfaceReaders.delete(addressKey(route.address))', pattern: 'refuses its original event reader' },
+  'confirm-header-only': { path: 'packages/core/src/relay-hosted.ts',
+    from: 'admitted = true; clearTimeout(deadline)',
+    to: 'admitted = true; clearTimeout(deadline); void openingReader.then(reader => reader.confirmWorkface?.())',
+    pattern: 'refuses its original event reader.*first event' },
   'skip-description-host': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'description.serverId !== offer.serverId || ', to: '', pattern: 'saved route with a foreign description' }
 } as const
 if (mutation && !(mutation in variants)) throw Error('Unknown hello subject mutant')
