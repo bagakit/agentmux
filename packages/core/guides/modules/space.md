@@ -333,6 +333,9 @@ editing. First read exact display Workspace, Group, Tab and Region IDs from spac
 `space close prepare --input FILE|-` accepts an exact target and caller-owned operation ID:
 `{"operationId":"original-close","target":{"kind":"tab-occurrence","displayWorkspaceId":"WORKSPACE","groupId":"GROUP","tabId":"TAB"},"keepAgentSessions":false}`.
 For one Region, use `kind:"region"` plus its `regionId`; it never expands to a whole Tab.
+To close a saved local Tab with no placement, inspect its original Tab and Workspace, then
+use `{"kind":"unplaced-tab","workspaceId":"WORKSPACE","tabId":"TAB"}` as the target.
+The owner checks that the Tab has no real placement when preparing and applying this plan.
 Preparation durably freezes references, draft witnesses and the exact proposed resources,
 without stopping anything or copying document bodies. `keepAgentSessions:true` sends no
 new Agent Stop; it does not cancel or refute an earlier Stop. Raw terminals and Browser
