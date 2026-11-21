@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -21,7 +21,7 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'first-state-stall'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'first-state-stall', 'live-continuity'].includes(scope), 'Unknown Remote View proof scope')
 const scoped = Boolean(scope)
 let failed
 try {
@@ -54,7 +54,7 @@ try {
 
   await build({ entryPoints: [join(root, 'apps/desktop/src/preload/remote-view.ts')], bundle: true, platform: 'node', format: 'cjs',
     external: ['electron'], outfile: join(work, 'preload/remote-view.cjs') })
-  const device = await mobileWebFixture({ nativeRecord: true, firstStateStallTest: scope === 'first-state-stall' })
+  const device = await mobileWebFixture({ nativeRecord: true, firstStateStallTest: scope === 'first-state-stall', liveContinuityTest: scope === 'live-continuity' })
   cleanups.push(device.close)
   const gateway = await headlessFixture({ cli: true })
   cleanups.push(gateway.cleanup)
@@ -107,6 +107,12 @@ try {
   const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url, device.native.socketPath, JSON.stringify(device.info.offer), device.native.env.AGENTMUX_STATE_DIRECTORY],
     { env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
   cleanups.push(() => { if (probe.exitCode === null && probe.signalCode === null) probe.kill() })
+  async function pauseGateway() {
+    const paused = await configure(ingress, advertised, { role: 'disabled', listen: undefined, advertisedIngress: [] }, 'pause-original-ingress')
+    await until(() => ingress.call('mesh.inspect', {}), value => value.activeRevision === paused.revision && value.gateway.state !== 'listening',
+      'Original Gateway listener withdrawn')
+    return paused
+  }
   const exited = once(probe, 'exit')
   const approved = once(probe, 'message').then(async ([message]) => {
     assert.match(message.publicKey, /^[a-zA-Z0-9+/]{43}=$/)
@@ -115,6 +121,55 @@ try {
       'Original device approval active')
     console.log('Original endpoint approved the device key')
     const { owner } = await source.call('runtime.owner.identity', {})
+    if (scope === 'live-continuity') {
+      const ready = once(probe, 'message')
+      probe.send({ approved: true, runtimeId: owner.runtimeId })
+      assert.deepEqual((await ready)[0], { terminalReady: true })
+      const directory = device.native.env.AGENTMUX_STATE_DIRECTORY
+      const feed = join(directory, 'remote-view-output-phase')
+      const pause = once(probe, 'message')
+      await writeFile(feed, 'before')
+      probe.send({ outputRunning: true })
+      assert.deepEqual((await pause)[0], { pauseGateway: true })
+      const recovered = once(probe, 'message')
+      await pauseGateway()
+      const before = await device.client.readRunReplay(device.session.run, 0, 'raw')
+      assert.equal(before.gap, null)
+      const marker = Buffer.from('remote-view-output-before-1')
+      const firstMarker = Buffer.concat(before.replay.map(event => Buffer.from(event.dataBytes))).indexOf(marker)
+      assert.ok(firstMarker >= 0, 'original Native output must contain the first visible marker')
+      // Stop the original ingress before the Native producer emits its distinct new bytes.
+      await writeFile(feed, 'after')
+      probe.send({ gatewayPaused: true })
+      const { continuity } = (await recovered)[0]
+      assert.ok(Number.isInteger(continuity.windowId))
+      assert.equal(continuity.sameTerminal && continuity.draftRetained && continuity.freshOutput, true)
+      await writeFile(feed, '')
+      const observations = (await readFile(join(directory, 'remote-view-attachment-cursors.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+      const [originalRead, ...restoredReads] = observations.filter(read => read.target.agentSessionId === device.session.agentSessionId)
+      assert.ok(originalRead && restoredReads.length > 0, 'the real terminal must reopen its reader')
+      assert.equal(originalRead.afterByte, 0)
+      const restored = restoredReads.at(-1)
+      assert.equal(restored.consumerId, originalRead.consumerId)
+      assert.equal(restored.afterByte > 0 && restored.afterByte >= firstMarker + marker.length, true,
+        'the original Hosted terminal must resume from the bytes already rendered')
+      assert.ok(restored.afterByte <= before.run.latestOutputBytes)
+      assert.equal(restored.target.runId, device.session.run.runId)
+      assert.equal(restored.view, 'terminal')
+      assert.deepEqual(restored.fence, { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId })
+      const current = await source.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: device.session.agentSessionId } })
+      assert.equal(current.status.run.runId, device.session.run.runId)
+      assert.equal(current.status.run.state, 'running')
+      const after = await device.client.readRunReplay(device.session.run, before.run.latestOutputBytes, 'raw')
+      assert.ok(after.run.latestOutputBytes > before.run.latestOutputBytes)
+      console.log('Remote View retained its original window, draft, terminal and cursor after a live carrier cut', JSON.stringify({
+        ...continuity, runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId,
+        agentSessionId: device.session.agentSessionId, runId: device.session.run.runId,
+        consumerId: restored.consumerId, resumedAfterByte: restored.afterByte, latestOutputBytes: after.run.latestOutputBytes,
+      }))
+      probe.send({ validated: true })
+      return
+    }
     if (scoped) { probe.send({ approved: true, runtimeId: owner.runtimeId }); return }
     const submission = once(probe, 'message')
     probe.send({ approved: true, runtimeId: owner.runtimeId })
@@ -125,9 +180,7 @@ try {
     const pause = once(probe, 'message')
     probe.send({ submitted: true })
     assert.deepEqual((await pause)[0], { pauseGateway: true })
-    const paused = await configure(ingress, advertised, { role: 'disabled', listen: undefined, advertisedIngress: [] }, 'pause-original-ingress')
-    await until(() => ingress.call('mesh.inspect', {}), value => value.activeRevision === paused.revision && value.gateway.state !== 'listening',
-      'Original Gateway listener withdrawn')
+    const paused = await pauseGateway()
     const resume = once(probe, 'message')
     probe.send({ gatewayPaused: true })
     assert.deepEqual((await resume)[0], { resumeGateway: true })
@@ -138,6 +191,22 @@ try {
     probe.send({ gatewayRestored: true })
   })
   await Promise.race([approved, exited.then(() => { throw Error('Device window exited before finishing its fixture checkpoints') })])
+    .catch(async error => {
+      if (scope === 'live-continuity') {
+        try {
+          const directory = device.native.env.AGENTMUX_STATE_DIRECTORY
+          const cursors = await readFile(join(directory, 'remote-view-attachment-cursors.jsonl'), 'utf8').catch(() => '')
+          const output = await device.client.readRunReplay(device.session.run, 0, 'raw')
+          console.error('Original terminal observations at failure', JSON.stringify({
+            cursorRequests: cursors.trim().split('\n').filter(Boolean).map(JSON.parse),
+            nativeOutput: output.run.latestOutputBytes,
+            gap: output.gap,
+            nativeOutputAfterCut: output.replay.some(event => event.data.includes('remote-view-output-after-')),
+          }))
+        } catch (cause) { console.error('Original terminal diagnostic unavailable:', cause.message) }
+      }
+      throw error
+    })
   const [exitCode] = await exited
   if (scope === 'first-state-stall') {
     const { owner } = await source.call('runtime.owner.identity', {})

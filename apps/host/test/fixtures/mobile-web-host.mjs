@@ -90,6 +90,20 @@ if (process.env.REMOTE_VIEW_FIRST_STATE_TEST === '1') {
     } }
   }
 }
+if (process.env.REMOTE_VIEW_CONTINUITY_TEST === '1') {
+  const open = host.server.openAuthenticatedFrames.bind(host.server)
+  host.server.openAuthenticatedFrames = options => {
+    const frames = open(options)
+    return { ...frames, receive: async frame => {
+      if (frame.method === 'runtime.attachment-watch') {
+        const { consumerId, fence, target, afterByte, view } = frame.params
+        appendFileSync(join(root, 'remote-view-attachment-cursors.jsonl'),
+          JSON.stringify({ consumerId, fence, target, afterByte, view }) + '\n', { mode: 0o600 })
+      }
+      return await frames.receive(frame)
+    } }
+  }
+}
 const { owner } = await host.hosted.call('runtime.owner.identity', {})
 // These are this test's freshly generated public offer facts; no user device is consulted.
 const publicKey = JSON.parse(await readFile(join(root, 'agentmux-relay-keypair.json'), 'utf8')).publicKeyB64

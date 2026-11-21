@@ -66,6 +66,54 @@ async function exercise() {
     const partition = window.webContents.session
     const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
     assert.deepEqual(ids(), [window.id])
+    if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'live-continuity') {
+      window.destroy()
+      const expectedRuntimeId = qualifications.runtimeId
+      const receipt = await openRemoteView({}, { expectedRuntimeId, deviceLinks: [url, directLink] }, join(work, 'mobile'))
+      assert.deepEqual(receipt, { runtimeId: expectedRuntimeId, link: url })
+      window = existingMeshDeviceWindow(url)
+      const originalId = window.id
+      await waitFor("document.body.innerText.includes('Original device agent')", 'original Agent in the default Remote View')
+      await clickText('Original device agent')
+      const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+      const draft = 'Unsent draft through the live carrier cut'
+      const hasDraft = `Object.keys(localStorage).some(key => localStorage.getItem(key).includes(${JSON.stringify(draft)}))`
+      await waitFor(`Boolean(${editor})`, 'original composer')
+      await ev(`(${editor}.focus(), document.execCommand('insertText', false, ${JSON.stringify(draft)}))`)
+      await waitFor(hasDraft, 'saved original draft before the carrier cut')
+      await ev("document.querySelector('[aria-label=\"查看终端\"]').click()")
+      const terminal = "document.querySelector('.xterm')"
+      const content = "document.querySelector('.xterm-rows')?.textContent"
+      const waitForOutput = (phase, description) => waitFor(`(() => {
+        document.querySelector('[aria-label="最新输出"]')?.click()
+        return ${content}?.includes('remote-view-output-' + ${JSON.stringify(phase)} + '-')
+      })()`, description).catch(async error => {
+        await ev("document.querySelector('[aria-label=\"终端阅读与状态\"]')?.click()")
+        throw Error(error.message + '\nTerminal rows: ' + await ev(`${content}?.slice(-1100)`) +
+          '\nReading status: ' + await ev("document.querySelector('.mobile-terminal-reading')?.innerText ?? document.body.innerText.slice(-850)"))
+      })
+      await waitFor(`Boolean(${terminal})`, 'original terminal canvas')
+      await ev(`(window.continuityTerminal = ${terminal}, true)`)
+      const output = once(process, 'message')
+      process.send({ terminalReady: true })
+      assert.deepEqual((await output)[0], { outputRunning: true })
+      await waitForOutput('before', 'live output on the original terminal')
+
+      const paused = once(process, 'message')
+      process.send({ pauseGateway: true })
+      assert.deepEqual((await paused)[0], { gatewayPaused: true })
+      assert.equal(await ev(hasDraft), true, 'the original draft survives the carrier cut')
+      await waitFor(liveWorkface(directOffer.relay.endpoint), 'approved alternate carrier in the original window')
+      await waitForOutput('after', 'fresh native PTY output in the original terminal')
+      assert.deepEqual(ids(), [originalId])
+      assert.equal(await ev(`window.continuityTerminal === ${terminal}`), true, 'the original terminal canvas survives carrier recovery')
+      await ev("document.querySelector('[aria-label=\"查看对话\"]').click()")
+      await waitFor(`${editor}?.innerText === ${JSON.stringify(draft)}`, 'original unsent draft after carrier recovery')
+      const validated = once(process, 'message')
+      process.send({ continuity: { windowId: originalId, sameTerminal: true, draftRetained: true, freshOutput: true } })
+      assert.deepEqual((await validated)[0], { validated: true })
+      return
+    }
     if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'first-state-stall') {
       const command = join(stateDirectory, 'workface-stall-command')
       window.destroy()

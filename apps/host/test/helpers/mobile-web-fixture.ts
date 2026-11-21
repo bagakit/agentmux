@@ -30,7 +30,7 @@ async function ready(child: ChildProcess) {
     child.once('exit', code => { clearTimeout(timeout); reject(Error('Private Main exited ' + code + ': ' + errors)) })
   })
 }
-export async function mobileWebFixture(options: { nativeRecord?: boolean; initialBuildId?: string; meshHoldOperationId?: string; firstStateStallTest?: boolean; outboundRelayTest?: {
+export async function mobileWebFixture(options: { nativeRecord?: boolean; initialBuildId?: string; meshHoldOperationId?: string; firstStateStallTest?: boolean; liveContinuityTest?: boolean; outboundRelayTest?: {
   relay: { endpoint: string; useTls: boolean }; publisherToken: string; allowedClientKeys: readonly string[]; holdOperationId?: string
 } } = {}) {
   const ownerKey = 'AGENTMUX_TEST_OWNER_ENTRY', previous = process.env[ownerKey]
@@ -43,6 +43,8 @@ export async function mobileWebFixture(options: { nativeRecord?: boolean; initia
   if (options.meshHoldOperationId !== undefined) process.env[meshHoldKey] = options.meshHoldOperationId
   const stallKey = 'REMOTE_VIEW_FIRST_STATE_TEST', previousStall = process.env[stallKey]
   if (options.firstStateStallTest) process.env[stallKey] = '1'
+  const continuityKey = 'REMOTE_VIEW_CONTINUITY_TEST', previousContinuity = process.env[continuityKey]
+  if (options.liveContinuityTest) process.env[continuityKey] = '1'
   const loader = resolve(import.meta.dirname, '../mobile-web-node-loader.mjs')
   let native: Awaited<ReturnType<typeof headlessFixture>>
   try { native = await headlessFixture({ ownerNodeArgs: ['--experimental-transform-types', '--import', loader] }) }
@@ -51,6 +53,7 @@ export async function mobileWebFixture(options: { nativeRecord?: boolean; initia
     if (previousBuild === undefined) delete process.env[buildKey]; else process.env[buildKey] = previousBuild
     if (previousMeshHold === undefined) delete process.env[meshHoldKey]; else process.env[meshHoldKey] = previousMeshHold
     if (previousStall === undefined) delete process.env[stallKey]; else process.env[stallKey] = previousStall
+    if (previousContinuity === undefined) delete process.env[continuityKey]; else process.env[continuityKey] = previousContinuity
     if (previousOutbound === undefined) delete process.env[outboundKey]; else process.env[outboundKey] = previousOutbound
   }
   const info = JSON.parse(await readFile(join(native.env.AGENTMUX_STATE_DIRECTORY!, 'mobile-test-owner.json'), 'utf8'))
@@ -75,8 +78,18 @@ export async function mobileWebFixture(options: { nativeRecord?: boolean; initia
     const client = await native.client()
     const capture = join(native.root, 'actual-managed-env.json'), command = join(native.root, 'managed.mjs')
     const original = resolve(import.meta.dirname, '../../../../packages/core/test/fixtures/fake-codex-cli.mjs')
+    const outputFeed = join(native.env.AGENTMUX_STATE_DIRECTORY!, 'remote-view-output-phase')
+    const feed = options.liveContinuityTest ? `
+      if (!process.argv.includes('--version')) {
+        let sequence = 0;
+        setInterval(() => {
+          const phase = existsSync(${JSON.stringify(outputFeed)}) ? readFileSync(${JSON.stringify(outputFeed)}, 'utf8').trim() : '';
+          if (phase === 'before' || phase === 'after') process.stdout.write('\\r\\nremote-view-output-' + phase + '-' + ++sequence + '\\r\\n');
+        }, 100).unref();
+      }
+    ` : ''
     await writeFile(command, '#!' + process.execPath + '\n' +
-      'import {writeFileSync} from "node:fs"; if (!process.argv.includes("--version")) writeFileSync(' + JSON.stringify(capture) + ',JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([key])=>key.startsWith("AGENTMUX_")))),{mode:0o600}); await import(' + JSON.stringify(original) + ');\n', { mode: 0o700 })
+      'import {existsSync,readFileSync,writeFileSync} from "node:fs"; if (!process.argv.includes("--version")) writeFileSync(' + JSON.stringify(capture) + ',JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([key])=>key.startsWith("AGENTMUX_")))),{mode:0o600}); ' + feed + 'await import(' + JSON.stringify(original) + ');\n', { mode: 0o700 })
     const session = await client.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: native.root,
       injectAgentMuxGuide: false, createOperationId: 'mobile-web-private-author', commandOverride: command,
       env: { AGENTMUX_FAKE_READY_MODE: 'before', ...(options.nativeRecord ? { AGENTMUX_FAKE_NATIVE_RECORD: '1', AGENTMUX_FAKE_NATIVE_CONTEXT: 'Original mobile conversation context' } : {}) } })
