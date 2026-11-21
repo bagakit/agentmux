@@ -69,7 +69,7 @@ Browser 包按能力提供 package exports。Desktop 和无窗口宿主依赖公
 
 ## Mote 的 Handson Thread
 
-Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](../../apps/host/src/mote-handson.ts)。Mote 的原 [DialogueStore](../../packages/core/src/mote/dialogue-store.ts) 先保存明确的 Project、显示 Group、操作及归属，沿同一索引提供 Mote 列表和项目 Agent 的逆向入口。`agent.open` 仍负责原创建身份、首条输入及空间绑定；两侧导航读取该回执对应的同一个 AgentSession。只读检查按原创建身份观察已留存事实，明确继续才保存尚未确认的关系。同一操作 ID 保留原选择，即使观察或 Thread 关联失败也能从原项目工作面使用已确认的 Session。产品范围见 [Handson 的项目关系与接续](../design/behavior/motes-and-coordination.md#handson-的项目关系与接续)。
+Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](../../apps/host/src/mote-handson.ts)。Mote 的原 [DialogueStore](../../packages/core/src/mote/dialogue-store.ts) 先保存明确的 Project、显示 Group、操作及归属，沿同一索引提供 Mote 列表和项目 Agent 的逆向入口。`agent.open` 仍负责原创建身份、首条输入及空间绑定；两侧导航读取该回执对应的同一个 AgentSession。只读检查按原创建身份观察已留存事实，明确继续才保存尚未确认的关系。同一操作 ID 保留原选择，即使观察或 Thread 关联失败也能从原项目工作面使用已确认的 Session。确认未受理的操作保留独立的终态，可按原 ID 读取，项目 Thread 目录只返回已受理的关系。产品范围见 [Handson 的项目关系与接续](../design/behavior/motes-and-coordination.md#handson-的项目关系与接续)。
 
 ## Goal 工作流
 
