@@ -1,5 +1,8 @@
 import { hasFileDocumentConsumer } from './file-document-consumers'
 import { api } from './api'
+import type { AppState } from '../store'
+import { mainFileReaderMatches } from './file-source-workspace'
+import { fileViewReadSource } from './file-view-path'
 import { isScratchWorkspaceId, type AppConfig } from '../../../shared/contracts'
 import { scratchTopicIdFromDirectoryName } from '@agentmux/host/mote-model'
 import { isPathWithinSubtree } from './workspace-paths'
@@ -29,9 +32,8 @@ import {
  *   - `openFileRefs` / `disposeClosedFileOwners` / `disposeObserversForRemovedWorkspaces`：按当前打开的
  *     文件面枚举，回收不再被任何 Tab 引用（或所在 Workspace 已被删除）的 observer 子进程。
  *
- * 它们成为一个模块而不是散落在 store 里，是因为：这一簇全部位于 persist 闭包之前、且没有一个进入
- * `partialize`——即它们是纯进程内的运行期簿记，不随 store 快照持久化，也不依赖 store 的任何内部状态
- * （只经 `useAppStore`/`api` 这类外部句柄触达），因此可以整簇独立于 store 而存在。
+ * 这些簿记只活在进程内。关闭动作从原工作面和 File 绑定快照计算监听是否还有消费者，
+ * Main 继续持有实际监听句柄。
  */
 
 const fileDocumentLifetimes = new Map<string, number>()
@@ -72,52 +74,93 @@ export function isScratchTopicDocument(surface: FileWorkbenchSurface): boolean {
     scratchTopicIdFromDirectoryName(directoryName ?? '') !== null
 }
 
-function openFileRefs(tabs: Readonly<Record<string, WorkbenchTab>>): Map<string, FileWorkbenchSurface> {
-  return new Map(Object.values(tabs).flatMap((tab) => workbenchSurfaces(tab).flatMap((surface) => (
-    surface.kind === 'file' ? [[fileDocumentKey(surface), surface] as const] : []
-  ))))
+type FileObservationState = Pick<AppState, 'tabs' | 'documents' | 'sourceFilesInputs' | 'config'>
+
+// A read may acquire the shared Main observation before it has a visible document.
+const pendingFileObservations = new Map<string, Map<string, symbol>>()
+
+function endPendingObservation(nativeKey: string, documentKey: string, claim?: symbol): boolean {
+  const readers = pendingFileObservations.get(nativeKey)
+  if (!readers || claim && readers.get(documentKey) !== claim) return false
+  const removed = readers.delete(documentKey)
+  if (!readers.size) pendingFileObservations.delete(nativeKey)
+  return removed
 }
 
-export async function disposeClosedFileOwners(
-  previousTabs: Readonly<Record<string, WorkbenchTab>>,
-  nextTabs: Readonly<Record<string, WorkbenchTab>>
-): Promise<void> {
-  const previous = openFileRefs(previousTabs)
-  const next = openFileRefs(nextTabs)
-  const liveNativeReaders = new Set([...next.values()].map(surface => documentKey(surface.workspaceId, surface.path)))
-  await Promise.all([...previous].flatMap(([key, surface]) => {
-    if (next.has(key) || hasFileDocumentConsumer(key)) return []
-    advanceDocumentLifetime(key)
-    if (liveNativeReaders.has(documentKey(surface.workspaceId, surface.path))) return []
-    return [api.files.unobserve(surface.workspaceId, surface.path)]
-  }))
-}
-
-/**
- * Dispose the file observers of every open file surface whose Workspace no longer exists in `config`.
- *
- * Removing a Workspace (deleting a project, or deleting a host and with it every Workspace on it) runs
- * through `adoptedConfig`, which answers only "which Workspace is active now" — it never touches
- * `tabs`. So the removed Workspace's file Tabs stay in `state.tabs`, unreachable (the active Workspace
- * moved away) but still holding a live Main-side observer each. Every observer is a subprocess, and
- * Main frees it only when `WorkspaceFiles` disposes at app quit — the accumulation reported as a
- * file-observer subprocess leak. Persistence already drops these surfaces on the next restart
- * (`persistedSurfaceSurvives` requires the Workspace to still be configured), so the only thing that
- * outlives the removal within a session is the subprocess; this closes that gap.
- *
- * The unobserve is fire-and-forget for the same reason `disposeClosedFileOwners` does not await inside
- * a `set`: the caller's `set` must stay synchronous, and a failed unobserve has no recovery here.
- */
-export function disposeObserversForRemovedWorkspaces(
-  tabs: Readonly<Record<string, WorkbenchTab>>,
-  config: AppConfig
-): void {
-  const liveWorkspaceIds = new Set(config.workspaces.map((workspace) => workspace.id))
-  for (const [key, surface] of openFileRefs(tabs)) {
-    if (liveWorkspaceIds.has(surface.workspaceId)) continue
-    advanceDocumentLifetime(key)
-    void api.files.unobserve(surface.workspaceId, surface.path).catch(() => undefined)
+export function beginFileObservation(workspaceId: string, path: string, key: string) {
+  const nativeKey = documentKey(workspaceId, path)
+  const claim = Symbol()
+  const readers = pendingFileObservations.get(nativeKey) ?? new Map<string, symbol>()
+  readers.set(key, claim)
+  pendingFileObservations.set(nativeKey, readers)
+  return {
+    observation: (async () => await api.files.observe(workspaceId, path, true))(),
+    finish(state?: FileObservationState) {
+      if (!endPendingObservation(nativeKey, key, claim) || !state) return
+      if (!hasNativeFileObservationConsumer(state, nativeKey, key)) return api.files.unobserve(workspaceId, path)
+    }
   }
+}
+
+function openFileRefs(state: FileObservationState, nativeKey?: string) {
+  const workspaces = new Map(state.config?.workspaces.map(workspace => [workspace.id, workspace]))
+  const refs = new Map<string, { surface: FileWorkbenchSurface; native: boolean }>()
+  for (const tab of Object.values(state.tabs)) for (const surface of workbenchSurfaces(tab)) {
+    if (surface.kind !== 'file' || nativeKey && documentKey(surface.workspaceId, surface.path) !== nativeKey) continue
+    const key = fileDocumentKey(surface)
+    if (refs.get(key)?.native) continue
+    const workspace = workspaces.get(surface.workspaceId)
+    const source = fileViewReadSource(state, tab.id, surface)
+    const native = Boolean(workspace && mainFileReaderMatches(surface.workspaceId, workspace, surface.path, source, surface.documentScope))
+    refs.set(key, { surface, native })
+  }
+  return refs
+}
+
+function hasNativeFileObservationConsumer(state: FileObservationState, nativeKey: string, except?: string): boolean {
+  if (pendingFileObservations.has(nativeKey) || hasFileDocumentConsumer(nativeKey)) return true
+  return [...openFileRefs(state, nativeKey)].some(([key, ref]) => key !== except && ref.native)
+}
+
+export function fileObservationConsumers(state: FileObservationState, workspaceId: string, path: string) {
+  const key = documentKey(workspaceId, path)
+  const refs = openFileRefs(state, key)
+  return {
+    document: refs.has(key) || fileOpenRequests.has(key),
+    native: pendingFileObservations.has(key) || [...refs.values()].some(ref => ref.native)
+  }
+}
+
+export async function disposeClosedFileOwners(previous: FileObservationState, next: FileObservationState): Promise<void> {
+  const nextRefs = openFileRefs(next)
+  const liveNativeReaders = new Set<string>()
+  for (const { surface, native } of nextRefs.values()) {
+    if (native) liveNativeReaders.add(documentKey(surface.workspaceId, surface.path))
+  }
+  const releases = new Map<string, FileWorkbenchSurface>()
+  for (const [key, { surface, native }] of openFileRefs(previous)) {
+    if (nextRefs.has(key) || hasFileDocumentConsumer(key)) continue
+    advanceDocumentLifetime(key)
+    const nativeKey = documentKey(surface.workspaceId, surface.path)
+    const pending = endPendingObservation(nativeKey, key)
+    if ((native || pending) && !liveNativeReaders.has(nativeKey) && !hasFileDocumentConsumer(nativeKey)) releases.set(nativeKey, surface)
+  }
+  await Promise.all([...releases].flatMap(([key, surface]) => pendingFileObservations.has(key)
+    ? [] : [api.files.unobserve(surface.workspaceId, surface.path)]))
+}
+
+/** Removed Workspaces can leave File Regions open. Release their original Main observation once per resource. */
+export function disposeObserversForRemovedWorkspaces(state: FileObservationState, config: AppConfig): void {
+  const live = new Set(config.workspaces.map(workspace => workspace.id))
+  const releases = new Map<string, FileWorkbenchSurface>()
+  for (const [key, { surface, native }] of openFileRefs(state)) {
+    if (live.has(surface.workspaceId)) continue
+    advanceDocumentLifetime(key)
+    const nativeKey = documentKey(surface.workspaceId, surface.path)
+    const pending = endPendingObservation(nativeKey, key)
+    if (native || pending) releases.set(nativeKey, surface)
+  }
+  for (const { workspaceId, path } of releases.values()) void api.files.unobserve(workspaceId, path).catch(() => undefined)
 }
 
 export async function withWorkspaceFileMutation<T>(

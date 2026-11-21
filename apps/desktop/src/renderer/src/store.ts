@@ -413,8 +413,10 @@ import { workspaceFileFormat, workspaceFilePreviewFormat } from '@agentmux/edito
 import { noteDirectorySourceKey, type NoteDirectoryRead } from './lib/note-directory-sources'
 import {
   advanceDocumentLifetime,
+  beginFileObservation,
   disposeClosedFileOwners,
   disposeObserversForRemovedWorkspaces,
+  fileObservationConsumers,
   documentLifetime,
   fileInvalidationSequences,
   fileOpenRequests,
@@ -3048,6 +3050,7 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
   }
   const originalResource = { hostId: original.hostId, path: original.path }
   const displayWorkspace = fileSourceDisplayWorkspaceId(workspaceId)
+  const nativeKey = documentKey(displayWorkspace, path)
   const mainWorkspace = displayWorkspace === workspaceId ? originalResource : state.config?.workspaces.find(item => item.id === displayWorkspace)
   const sshTarget = retainedSshFileTarget(state, key) ?? explicitSshTarget
   const sshProblem = originalSshFileProblem(state, workspaceId, path, view)
@@ -3067,24 +3070,21 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
   }
   if (!resourceCurrent()) return
   const openedLifetime = advanceDocumentLifetime(key)
-  let observationRequested = false
+  let observing: ReturnType<typeof beginFileObservation> | undefined
   const ownsRequest = () => documentLifetime(key) === openedLifetime && fileOpenRequests.get(key) === request
   const admitted = () => ownsRequest() && resourceCurrent() && !useAppStore.getState().documents[key]
-  const releaseObservation = async () => {
-    // Close/new lifetime already owns disposal. Never dispatch an old unobserve to a new reader.
-    if (!ownsRequest() || !observationRequested) return
-    observationRequested = false
-    await api.files.unobserve(displayWorkspace, path)
-  }
+  const releaseObservation = async () => { await observing?.finish(useAppStore.getState()) }
   const request: Promise<boolean> = Promise.resolve().then(async () => {
     try {
       // Invalidation during this read must refresh the attached revision once it has an owner.
-      const invalidationSequence = fileInvalidationSequences.get(key) ?? 0
+      const invalidationSequence = fileInvalidationSequences.get(key)
+      const nativeSequence = fileInvalidationSequences.get(nativeKey)
       if (!admitted()) return false
       const retainedSource = originalFileReadSource(useAppStore.getState(), workspaceId, path, view)
-      observationRequested = Boolean(mainWorkspace && !isOriginalSourceFileWorkspace(workspaceId) && mainFileReaderMatches(displayWorkspace, mainWorkspace, path, retainedSource))
-      const observation = observationRequested ? await api.files.observe(displayWorkspace, path, true) : undefined
-      if (observation?.status === 'unsupported') observationRequested = false
+      if (mainWorkspace && !isOriginalSourceFileWorkspace(workspaceId) && mainFileReaderMatches(displayWorkspace, mainWorkspace, path, retainedSource, view?.surface.documentScope))
+        observing = beginFileObservation(displayWorkspace, path, key)
+      const observation = observing ? await observing.observation : undefined
+      if (observation?.status === 'unsupported') observing?.finish()
       if (!admitted()) { await releaseObservation(); return false }
       const result = await readWorkspaceFileDocument(workspaceId, path, retainedSource, undefined, sshTarget, view)
       if (!admitted()) { await releaseObservation(); return false }
@@ -3111,17 +3111,25 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
               : { kind: 'read-error', code: result.code, message: result.message, ...originalSsh }))
         return false
       }
-      const document = observation?.status === 'unsupported' && mainFileReaderMatches(displayWorkspace, mainWorkspace, path, result.document.readSource)
+      const native = mainFileReaderMatches(displayWorkspace, mainWorkspace, path, result.document.readSource, view?.surface.documentScope)
+      if (!native) {
+        await releaseObservation().catch(error => useAppStore.getState().reportError(error))
+        if (!admitted()) return false
+      }
+      const document = observation?.status === 'unsupported' && native
         ? { ...result.document, manualObservation: { hostId: originalResource.hostId, workspacePath: originalResource.path, ...(!result.document.readSource ? originalSsh : {}) } }
         : result.document
       useAppStore.setState(state => ({
         ...reduceDocumentAttached(state, workspaceId, path, document),
         ...rememberSshFileTarget(state, key, document.readSource ? undefined : sshTarget)
       }))
+      if (useAppStore.getState().documents[key] !== document) return false
       // The attached document now owns observation; refresh takes the same in-flight slot.
+      observing?.finish()
       releaseResource()
       if (fileOpenRequests.get(key) === request) fileOpenRequests.delete(key)
-      if ((fileInvalidationSequences.get(key) ?? 0) !== invalidationSequence) {
+      if (fileInvalidationSequences.get(key) !== invalidationSequence ||
+          native && fileInvalidationSequences.get(nativeKey) !== nativeSequence) {
         await refreshFileDocument(workspaceId, path, openedLifetime)
       }
       return true
@@ -3136,6 +3144,7 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
       useAppStore.getState().reportError(error)
       return false
     } finally {
+      await releaseObservation().catch(error => useAppStore.getState().reportError(error))
       releaseResource()
       if (fileOpenRequests.get(key) === request) fileOpenRequests.delete(key)
     }
@@ -8048,7 +8057,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const next = await api.config.get()
         // 同活动位：扇出今天只加不减，所以这句是无操作。但「只加不减」是会过期的理由——统一在
         // 这个出口撤掉被移除 workspace 的观察者，下一个人在此加 filter 时不会漏掉子进程（#559）。
-        disposeObserversForRemovedWorkspaces(get().tabs, next)
+        disposeObserversForRemovedWorkspaces(get(), next)
         set((state) => adoptedConfig(state.activeWorkspaceId, next))
         // A partial failure is neither swallowed nor promoted to total failure: the lanes that did
         // launch stay launched, and the ones that did not are named through the existing error surface.
@@ -8137,8 +8146,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const next = await api.config.get()
       // 胜者写在候选第二位：活动位指着的还在（比如某条 lane 因为脏树被留下）就不动它，被删掉了才
       // 落到胜者身上。落到胜者而不是通用兜底，是因为「留下这一个」这句话本身就说明了该看哪儿。
-      // 输家的记录连同它们的文件 Tab 一起被撤，那些 Tab 攥着的 Main 侧观察者也要在这里释放（#559）。
-      disposeObserversForRemovedWorkspaces(get().tabs, next)
       get().setConfig(next, input.keepWorkspaceId)
       // A lane refused because it still holds uncommitted work is reported, never silently dropped —
       // losing a bake-off is not a reason to discard someone's work. 分档措辞在 `retentionReport`
@@ -8161,9 +8168,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     // `removed` 带回来的 config 就是权威的那一份，不再另外 get() 一次：多一次往返就多一个能与这次
     // 移除结果不一致的窗口。`retained` 什么都没删，所以什么都不写——它是保护生效了，不是一次变更。
     if (outcome.status === 'removed' || outcome.status === 'closed') {
-      // The removed worktree's file Tabs still hold Main-side observers; drop them at the same seam
-      // that reseats the active Workspace (see disposeObserversForRemovedWorkspaces / #559).
-      disposeObserversForRemovedWorkspaces(get().tabs, outcome.config)
       get().setConfig(outcome.config)
     }
     // 抛不抛由调用方决定：单条移除的 `retained` 要在对话框里重问，压成 null 会把 git 的理由吃掉。
@@ -9943,7 +9947,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (placement || unplacedSave?.diskDurability === 'confirmed' && projection.applied) {
       pruneEditorRegionState(get().tabs)
-      await disposeClosedFileOwners(previousTabs, get().tabs).catch(error => get().reportError(error))
+      await disposeClosedFileOwners(original, get()).catch(error => get().reportError(error))
       if (collectionChanged) void saveSurveyPreferences()
     }
     const [client, spatial] = await Promise.all([save('client'), unplacedSave ?? save('spatial')])
@@ -11300,19 +11304,21 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (!request) {
           const openedLifetime = advanceDocumentLifetime(key)
           const ownsRead = () => documentLifetime(key) === openedLifetime && fileOpenRequests.get(key) === request
-          let observationRequested = false
-          const releaseObservation = async () => { if (ownsRead() && observationRequested) await api.files.unobserve(workspaceId, path) }
+          let observing: ReturnType<typeof beginFileObservation> | undefined
+          const releaseObservation = async () => { await observing?.finish(get()) }
           request = Promise.resolve().then(async () => {
             try {
               if (!ownsRead() || !resourceCurrent()) return false
-              const invalidationSequence = fileInvalidationSequences.get(key) ?? 0
-              observationRequested = !differentMainResource
-              const observation = observationRequested ? await api.files.observe(workspaceId, path, true) : undefined
-              if (observation?.status === 'unsupported') observationRequested = false
+              const invalidationSequence = fileInvalidationSequences.get(key)
+              const nativeKey = documentKey(workspaceId, path)
+              const nativeSequence = fileInvalidationSequences.get(nativeKey)
+              if (!differentMainResource) observing = beginFileObservation(workspaceId, path, key)
+              const observation = observing ? await observing.observation : undefined
+              if (observation?.status === 'unsupported') observing?.finish()
               if (!ownsRead() || !resourceCurrent()) return false
               const read = await readWorkspaceFileDocument(documentWorkspace, path, explicitSource, fileView || explicitSource ? undefined : candidate, sshTarget, fileView)
-              const result = read.status === 'read' && observation?.status === 'unsupported' && originalResource &&
-                mainFileReaderMatches(workspaceId, originalResource, path, read.document.readSource)
+              const native = read.status === 'read' && mainFileReaderMatches(workspaceId, originalResource, path, read.document.readSource, placement?.documentScope)
+              const result = read.status === 'read' && observation?.status === 'unsupported' && originalResource && native
                 ? { ...read, document: { ...read.document, manualObservation: { hostId: originalResource.hostId, workspacePath: originalResource.path, ...(!read.document.readSource ? originalSsh : {}) } } }
                 : read
               if (!ownsRead() || !resourceCurrent()) return false
@@ -11370,9 +11376,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 }
               })
               rememberPlacement()
-              if (result.status === 'binary' || format && !format.sourceEditable) await releaseObservation()
+              if (native && get().documents[key]) observing?.finish()
+              else await releaseObservation().catch(error => get().reportError(error))
               if (fileOpenRequests.get(key) === request) fileOpenRequests.delete(key)
-              if ((fileInvalidationSequences.get(key) ?? 0) !== invalidationSequence) {
+              if (fileInvalidationSequences.get(key) !== invalidationSequence ||
+                  native && fileInvalidationSequences.get(nativeKey) !== nativeSequence) {
                 await refreshFileDocument(documentWorkspace, path, openedLifetime)
               }
               return true
@@ -11382,7 +11390,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               get().reportError(error)
               return false
             } finally {
-              if (resourceRebound && documentLifetime(key) === openedLifetime) await releaseObservation()
+              await releaseObservation().catch(error => get().reportError(error))
               if (fileOpenRequests.get(key) === request) fileOpenRequests.delete(key)
             }
           })
@@ -12382,10 +12390,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return () => {
       release()
       const state = get()
-      if (hasFileDocumentConsumer(key) || Object.values(state.tabs).some(tab => workbenchSurfaces(tab).some(surface => surface.kind === 'file' && fileDocumentKey(surface) === key))) return
-      // A retained dirty draft remains in the original document projection, but a
-      // hidden draft does not need a live filesystem observer or its child process.
-      void api.files.unobserve(target.workspaceId, target.path)
+      if (hasFileDocumentConsumer(key)) return
+      const consumers = fileObservationConsumers(state, target.workspaceId, target.path)
+      if (consumers.document) return
+      if (!consumers.native) void api.files.unobserve(target.workspaceId, target.path)
       if (state.dirtyDocuments[key] || hasRecoverableFileBuffer(state.documents[key], state.documentIssues[key]) || state.documents[key]?.noteEditing?.share || state.documents[key]?.noteEditing?.shareUndo) return
       advanceDocumentLifetime(key)
       set(current => reconcileWorkbenchFileProjection(current, { tabs: current.tabs, layouts: current.layouts }))
@@ -12576,9 +12584,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // The user's acceptance is captured in this synchronous transaction;
       // an active composition has input that is not yet in its buffer witness.
       if (hasNoteComposition(key) || get().savingDocuments[key]) return
-      advanceDocumentLifetime(key)
+      const before = get()
       set((state) => reduceFileDelete(state, fileDocumentWorkspace(surface), surface.path))
-      await api.files.unobserve(fileDocumentWorkspace(surface), surface.path)
+      await disposeClosedFileOwners(before, get())
       return
     }
     await get().refreshDocument(fileDocumentWorkspace(surface), surface.path)
@@ -15623,7 +15631,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     // 活动位不是唯一指进 config 的东西：被删 workspace 的文件 Tab 还在 `state.tabs` 里，每个都攥着
     // 一个 Main 侧观察者子进程。撤活动位让它们不可达却不释放那些子进程，于是它们一直活到 app 退出
     // （#559 的子进程泄漏）。在同一处把它们撤掉——与「谁负责在记录消失时收尾」是同一个决定。
-    disposeObserversForRemovedWorkspaces(get().tabs, config)
+    disposeObserversForRemovedWorkspaces(get(), config)
     for (const workspace of config.workspaces) if (workspace.closeout) coreSpatialPersistence?.closeWorkspace(workspace.id)
     set((state) => ({
       ...adoptedConfig(state.activeWorkspaceId, config, preferredWorkspaceId),

@@ -8,8 +8,8 @@ const prefix = 'file-source-workspace:'
 
 /** The Desktop's native reader only accepts its own Workspace-relative resource. */
 export function mainFileReaderMatches(workspaceId: string, workspace: { hostId: string; path: string } | undefined, path: string,
-  source: Pick<SourceFileReadLocation, 'target' | 'resource'> | undefined): boolean {
-  if (!source) return true
+  source: Pick<SourceFileReadLocation, 'target' | 'resource'> | undefined, documentScope?: string): boolean {
+  if (!source) return !documentScope
   const { resource, target } = source
   return workspace?.hostId === target.hostId && workspace.hostId === resource.hostId && workspace.path === resource.workspacePath &&
     workspaceId === resource.workspaceId && path === (resource.path === '.' ? '' : resource.path)

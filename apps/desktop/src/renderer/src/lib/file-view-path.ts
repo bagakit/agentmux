@@ -11,7 +11,7 @@ import { fileViewSourcePointer } from './file-source-workspace'
 type ReadSource = FileDocument['readSource']
 type ViewState = Pick<AppState, 'documents' | 'sourceFilesInputs' | 'config' | 'scratchTopicSnapshots' | 'reportError'>
 
-export function fileViewReadSource(state: ViewState, tabId: string, view: FileWorkbenchSurface): ReadSource {
+export function fileViewReadSource(state: Pick<ViewState, 'documents' | 'sourceFilesInputs'>, tabId: string, view: FileWorkbenchSurface): ReadSource {
   const source = state.documents[fileDocumentKey(view)]?.readSource
   if (source) return source
   return fileViewSourcePointer(state.sourceFilesInputs, tabId, view)?.source
