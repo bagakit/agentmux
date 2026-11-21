@@ -115,6 +115,8 @@ async function mountInputReview() {
   }) as never
   useAppStore.setState({ config: { ...config, hosts }, providerCatalog: await api.providers.list() })
   if (state === 'mesh-device-directory') {
+    const identity = { runtimeId: settings.owner.runtimeId, publicKey: 'fixture-route-key', fingerprint: 'fixture-route-fingerprint' }
+    api.hostRoutes.call = async () => ({ identity, actor: { source: identity, kind: 'user', id: 'visual-review' }, observedAt: Date.now(), edges: [] }) as never
     const relay = { v: 2 as const, serverId: 'review-remote-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'gateway.example', useTls: true } }
     const url = connectionLinkUrl('https://gateway.example', relay)
     useAppStore.setState(current => ({ config: { ...current.config!, hosts: [...hosts,

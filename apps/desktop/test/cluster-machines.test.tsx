@@ -86,7 +86,7 @@ it('exact Machines field navigation wins over a Host hint, and unrelated renders
  await act(async () => useAppStore.setState({config:{...config,hosts:hosts.map(h=>({...h,label:h.label+' updated'}))}}))
  expect(dom.container.querySelector('[data-resource-editor="farm"] [data-host-panel="projects"]')?.getAttribute('aria-current')).toBe('page')
  await dom.click('.settings-sidebar [data-settings-target="hosts"]')
- expect(dom.container.querySelector('[data-settings-field="mesh-paths"]')?.closest('[hidden]')).toBeNull()
+ await settle(() => dom.container.querySelector('[data-settings-field="mesh-paths"]')?.closest('[hidden]') === null)
  request = { ...request }
  await render()
  expect(dom.container.querySelector('[data-settings-field="mesh-machines"]')?.closest('[hidden]')).toBeNull()
@@ -100,12 +100,12 @@ it('the production SettingsPanel reveals and focuses the actual Machines discove
  instrument(); useAppStore.setState({config:{...composerConfig,hosts}})
  await dom.render(<SettingsPanel onClose={vi.fn()} initialSection="hosts" navigationRequest={{section:'hosts',field:'mesh-machines'}} />)
  await settle(()=>Boolean(dom.container.querySelector('[data-settings-field="mesh-machines"]')))
- expect(dom.container.querySelector('.settings-sidebar [data-settings-target="hosts"]')?.getAttribute('aria-current')).toBe('page')
+ expect(dom.container.querySelector('.settings-sidebar [data-settings-target="devices"]')?.getAttribute('aria-current')).toBe('page')
  expect(dom.container.textContent).not.toContain('This setting is not shown')
  expect(dom.container.querySelector('[data-settings-field="mesh-machines"]')?.closest('[hidden]')).toBeNull()
 })
 
-it('the Settings overview reads saved Relay edges and keeps the original Host row after a direct read fails', async () => {
+it('the Devices page reads saved Relay edges and keeps the original Host row after a direct read fails', async () => {
   useAppStore.setState({ config: { ...composerConfig, hosts } })
   const f = instrument()
   f.owner.mockImplementation(async target => {
@@ -123,7 +123,7 @@ it('the Settings overview reads saved Relay edges and keeps the original Host ro
     identity, actor: { source: identity, kind: 'user', id: 'owner' }, observedAt: 1,
     edges: [{ edgeId: 'farm-relay', kind: 'relay', label: 'Same farm over Relay', runtimeId: 'farm-runtime' }]
   })
-  await dom.render(<SettingsPanel onClose={vi.fn()} initialSection="hosts" />)
+  await dom.render(<SettingsPanel onClose={vi.fn()} initialSection="devices" />)
   await settle(() => dom.container.querySelector('[data-cluster-host="farm"]')?.textContent?.includes('Relay connected') ?? false)
   expect(edges).toHaveBeenCalledWith({ hostId: 'local' }, 'route.edges', {}, expect.any(AbortSignal))
   expect(f.call).toHaveBeenCalledWith('node.resources', { relayEdgeId: 'farm-relay', expectedRuntimeId: 'farm-runtime' }, expect.any(AbortSignal))
@@ -138,7 +138,7 @@ it('an unbound same-name Host stays separate from a saved Relay route', async ()
     if (method === 'node.resources' && 'relayEdgeId' in input) return { node: node('farm'), policyRevision: 'policy-original', status: 'withheld' } as never
     throw Error('Unexpected Machine resource read')
   })
-  await dom.render(<ClusterMachinesPane active reachableRelay hosts={[{ id: 'farm', kind: 'ssh', label: 'Same name', hostname: 'farm.internal' }]}
+  await dom.render(<ClusterMachinesPane active hosts={[{ id: 'farm', kind: 'ssh', label: 'Same name', hostname: 'farm.internal' }]}
     relayEdges={[{ kind: 'relay', edgeId: 'saved-relay', runtimeId: 'farm-runtime', label: 'Same name' }]} />)
   await settle(() => dom.container.textContent?.includes('Not shared') ?? false)
   expect(dom.container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
@@ -146,10 +146,10 @@ it('an unbound same-name Host stays separate from a saved Relay route', async ()
   expect(f.call).toHaveBeenCalledWith('node.resources', { relayEdgeId: 'saved-relay', expectedRuntimeId: 'farm-runtime' }, expect.any(AbortSignal))
 })
 
-it('a discovered endpoint with no saved connection explains the missing access without starting reads', async () => {
+it('an empty device directory explains the missing connections without starting reads', async () => {
   const f = instrument()
-  await dom.render(<ClusterMachinesPane hosts={[]} active reachableRelay />)
-  expect(dom.container.textContent).toContain('Add a device access link to open a device through the gateway.')
+  await dom.render(<ClusterMachinesPane hosts={[]} active />)
+  expect(dom.container.textContent).toContain('No saved connections yet.')
   expect(f.call).not.toHaveBeenCalled()
   expect(f.owner).not.toHaveBeenCalled()
 })
@@ -185,7 +185,7 @@ it('adopting a Relay edge cancels only that machine read and leaves the local sa
   } finally { release() }
 })
 
-it('opens the Mesh home without sampling machines below the viewport', async () => {
+it('waits for the device directory to enter the viewport before sampling', async () => {
   const reads = instrument()
   let visible: (() => void) | undefined
   const disconnect = vi.fn()

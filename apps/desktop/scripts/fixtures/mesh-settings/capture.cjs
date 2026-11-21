@@ -19,6 +19,10 @@ app.whenReady().then(async()=>{try{
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
  if (scenario === '--mesh-device-directory') {
    await window.loadURL(url + '?scenario=mesh-device-directory')
+   for (let i = 0; i < 120 && !await evaluate("document.querySelector('.mesh-devices-action')?.checkVisibility()"); i++) await delay(50)
+   assert.equal(await evaluate("document.querySelectorAll('.cluster-machine').length"), 0)
+   await frame('mesh-network-wide')
+   await evaluate("document.querySelector('.mesh-devices-action').click()")
    for (let i = 0; i < 120 && !await evaluate("document.querySelectorAll('.cluster-machine').length === 4"); i++) await delay(50)
    assert.equal(await evaluate("document.querySelectorAll('.cluster-machine').length"), 4)
    await frame('mesh-devices-wide')
@@ -31,7 +35,7 @@ app.whenReady().then(async()=>{try{
    window.setContentSize(530, 810)
    await evaluate("meshFixture.theme('light')")
    await frame('mesh-devices-narrow')
-   await evaluate("document.querySelector('[aria-label=\"Cluster machine resources\"] header button:nth-of-type(2)').click()")
+   await evaluate("Array.from(document.querySelectorAll('.cluster-machines-heading button')).find(button => button.textContent === 'Share this device').click()")
    await frame('mesh-device-share-narrow')
    receipt.passed = true
    return
@@ -66,6 +70,9 @@ app.whenReady().then(async()=>{try{
    await until("document.querySelector('.mesh-explorer__canvas')?.checkVisibility()")
    await frame('cluster-mesh-ultrawide')
    receipt.mesh = await metrics()
+   await navigate('devices')
+   await frame('cluster-devices-ultrawide')
+   receipt.devices = await metrics()
    await navigate('network-node')
    await frame('cluster-node-ultrawide')
    receipt.node = await metrics()
@@ -84,6 +91,8 @@ app.whenReady().then(async()=>{try{
    await click('.mesh-join-check')
    await until("document.querySelector('.mesh-join-result strong')?.textContent.startsWith('Checked.')")
    await frame('cluster-quick-join-ultrawide')
+   await navigate('remote-execution')
+   await until("document.querySelector('[data-quick-view=home]')?.checkVisibility()")
    receipt.quick = await metrics()
 
    window.setContentSize(530, 668)
@@ -112,8 +121,10 @@ app.whenReady().then(async()=>{try{
    await until(`${viewport}.style.transform !== ${JSON.stringify(after.transform)}`)
    window.webContents.debugger.detach()
    receipt.wheel = { pageScrolled: after.scroll > before.scroll, mapStayed: after.transform === before.transform, explicitZoom: true }
+   await click('.mesh-devices-action')
+   await until("document.querySelector('.cluster-machine-manage')?.checkVisibility()")
    await evaluate(`${activePane}.scrollTop = ${activePane}.scrollHeight`)
-   await frame('cluster-mesh-machines-narrow')
+   await frame('cluster-devices-narrow')
    receipt.narrow = await evaluate(`(() => {
      const pane = ${activePane}
      const action = Array.from(pane.querySelectorAll('.cluster-machine-manage')).at(-1)
@@ -121,7 +132,7 @@ app.whenReady().then(async()=>{try{
      return { horizontalOverflow: pane.scrollWidth - pane.clientWidth,
        tailActionVisible: bounds.top >= pane.getBoundingClientRect().top && bounds.bottom <= innerHeight }
    })()`)
-   for (const [page, layout] of [['Mesh', receipt.mesh], ['Node', receipt.node], ['Quick', receipt.quick]]) {
+   for (const [page, layout] of [['Mesh', receipt.mesh], ['Devices', receipt.devices], ['Node', receipt.node], ['Quick', receipt.quick]]) {
      assert.ok(layout.viewport >= 2000 && layout.contentWidth <= 1081, `${page} must use a bounded ultra-wide reading column`)
      assert.ok(layout.leftDifference <= 2 && layout.rightDifference <= 2 && layout.subtitleLines === 1 && layout.actionsClear,
        `${page} header must align with the reading column without wrapping or colliding: ${JSON.stringify(layout)}`)
@@ -143,8 +154,9 @@ app.whenReady().then(async()=>{try{
    await window.loadURL(url + '?scenario=cluster-settings')
    await until("document.querySelector('.mesh-explorer__canvas')?.checkVisibility()")
    await frame('cluster-mesh-dark')
-   await evaluate('document.querySelector(".cluster-machines").scrollIntoView({block:"end"})')
-   await frame('cluster-mesh-machines-dark')
+   await click(page('devices'))
+   await until("document.querySelector('.cluster-machines')?.checkVisibility()")
+   await frame('cluster-devices-dark')
    await click(page('network-node'))
    await until("document.querySelector('.network-node-section [aria-label]')?.checkVisibility()")
    await frame('cluster-node-identity-dark')

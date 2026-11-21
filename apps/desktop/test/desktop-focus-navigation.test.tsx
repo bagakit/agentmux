@@ -1379,7 +1379,7 @@ describe('Settings semantic navigation', () => {
     const first = await readSettings()
     expect(first.overlays.settingsPage).toMatchObject({ sectionId: null, visible: false })
     expect(first.overlays.settingsPage!.sectionIds.length).toBeGreaterThan(10)
-    expect(first.overlays.settingsPage!.sectionIds).toEqual(expect.arrayContaining(['overview', 'appearance', 'profile']))
+    expect(first.overlays.settingsPage!.sectionIds).toEqual(expect.arrayContaining(['overview', 'appearance', 'profile', 'hosts', 'devices']))
     const directory = await mkdtemp(join(tmpdir(), 'settings-navigation-consumer-'))
     const cli = join(directory, 'amux.mjs')
     const require = createRequire(import.meta.url), core = dirname(require.resolve('../../../packages/core/package.json'))
@@ -1404,6 +1404,11 @@ describe('Settings semantic navigation', () => {
       child.once('close', code => { clearTimeout(deadline); try { resolve({ code, stderr, body: JSON.parse(stdout || stderr) }) } catch (error) { reject(error) } })
     })
     try {
+      const devices = await invoke('app', 'focus', '--settings-section', 'devices')
+      expect(devices.code).toBe(0)
+      expect(devices.body).toMatchObject({ ok: true, result: { overlays: { settingsPage: { sectionId: 'devices', visible: true } } } })
+      expect(container.querySelector('[data-settings-pane="devices"] [data-settings-field="mesh-machines"]')?.closest('[hidden]')).toBeNull()
+      expect(container.querySelector('[data-cluster-page="mesh"]')).toBeNull()
       const response = await invoke('app', 'focus', '--settings-section', 'appearance')
       expect(response.stderr).toBe('')
       expect(response.body).toMatchObject({ ok: true, operation: 'app.focus', result: {
@@ -1447,7 +1452,7 @@ describe('Settings semantic navigation', () => {
       expect(document.activeElement).toBe(outside)
       const mixed = await invoke('app', 'focus', '--settings-section', 'profile', '--surface', 'space')
       expect(mixed.body).toMatchObject({ ok: false, error: { code: 'INVALID_CLI_ARGUMENT' } })
-      expect(requests).toEqual(['focus', 'inspect.client', 'focus', 'focus'])
+      expect(requests).toEqual(['focus', 'focus', 'inspect.client', 'focus', 'focus'])
       for (const operation of lifecycle) expect(operation).not.toHaveBeenCalled()
     } finally { await client.dispose(); await server.stop(); await rm(directory, { recursive: true }) }
   })
