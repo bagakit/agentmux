@@ -2184,7 +2184,8 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     const key = this.promptRecordKey(expected), current = this.promptAdmissions.get(expected.agentSessionId)?.get(key)
     if (!samePromptReceiptClaim(current, expected)) throw new AgentMuxError('The original Native receipt changed.', 'STALE_AGENT_SESSION')
     assertPromptRecordWrite(current, next, true); assertPromptSettlement(current, next)
-    const latest = this.sessions.get(expected.agentSessionId), projected = promptAdmissionRecord(latest)
+    const latest = isDeepStrictEqual(current.admission, next.admission) ? undefined : this.sessions.get(expected.agentSessionId)
+    const projected = promptAdmissionRecord(latest)
     this.saveMemoryPromptAdmission(structuredClone(next))
     if (next.admission && ['native', 'launch'].includes(next.admission.transport ?? 'pty') && latest && projected && this.promptRecordKey(projected) === key) {
       this.sessions.set(latest.agentSessionId, { ...latest, promptCompletionAdmission: structuredClone(next.admission!),
@@ -3412,7 +3413,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       const original = this.promptAdmission(this.db, expected.agentSessionId, expected.run, id)
       if (!samePromptReceiptClaim(original, expected)) throw new AgentMuxError('The original Native receipt changed.', 'STALE_AGENT_SESSION')
       assertPromptRecordWrite(original, next, true); assertPromptSettlement(original, next)
-      const latest = this.sessionMetadata(this.db, expected.agentSessionId), projected = promptAdmissionRecord(latest)
+      const latest = isDeepStrictEqual(original.admission, next.admission) ? undefined : this.sessionMetadata(this.db, expected.agentSessionId)
+      const projected = promptAdmissionRecord(latest)
       if (next.admission && ['native', 'launch'].includes(next.admission.transport ?? 'pty') && latest && projected && projected.run.runId === expected.run.runId && promptRecordId(projected) === promptRecordId(expected)) {
         this.saveSession(this.db, { ...latest, promptCompletionAdmission: structuredClone(next.admission!),
           updatedAt: Math.max(latest.updatedAt, Date.now()) }, false, true)

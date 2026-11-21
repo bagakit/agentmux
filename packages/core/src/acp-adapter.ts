@@ -37,6 +37,7 @@ export type AgentMuxAcpBinding = {
 export type AgentMuxAcpBridgeCallbacks = {
   /** Interaction IDs are Core-qualified; native IDs remain only on the original binding. */
   onEvent(agentSessionId: string, event: AgentMuxAcpEvent, evidence: AgentMuxEvidence, signal: AbortSignal): void | Promise<void>
+  onPromptEnd?(agentSessionId: string, event: Extract<AgentMuxAcpEvent, { type: 'prompt-ended' }>, evidence: AgentMuxEvidence): void | Promise<void>
   onNativeHandle(agentSessionId: string, handle: AgentNativeSessionHandle, evidence: AgentMuxEvidence, signal: AbortSignal): void | Promise<void>
   onInteraction(request: AgentMuxInteractionRequest, signal: AbortSignal): void | Promise<void>
   onInteractionSettled(request: AgentMuxInteractionRequest): void | Promise<void>
@@ -126,6 +127,10 @@ export class AgentMuxAcpBridge {
     try {
       const unsubscribe = binding.onEvent((event, originalObservedAt) => {
         const observedAt = managed ? originalObservedAt : undefined
+        if (event.type === 'prompt-ended') {
+          if (managed && this.bindings.get(agentSessionId) === bound) this.enqueueEvent(agentSessionId, bound, event, observedAt)
+          return
+        }
         if (bound.pendingEvents) {
           assertBoundedEvent(event)
           bound.pendingEvents.push({ event, ...(observedAt === undefined ? {} : { observedAt }) })
@@ -286,7 +291,16 @@ export class AgentMuxAcpBridge {
     event: AgentMuxAcpEvent,
     observedAt?: number
   ): void {
-    const accepted = bound.eventTail.catch(() => {}).then(async () => await this.accept(agentSessionId, bound, event, observedAt))
+    const tail = bound.eventTail.catch(() => {})
+    let accepted: Promise<void>
+    if (event.type === 'prompt-ended') {
+      // Receipt evidence already arrived on this binding. Detaching only ends live observation.
+      const evidence = this.evidence(bound, observedAt)
+      accepted = tail.then(async () => {
+        assertBoundedEvent(event)
+        await this.callbacks.onPromptEnd?.(agentSessionId, event, evidence)
+      })
+    } else accepted = tail.then(() => this.accept(agentSessionId, bound, event, observedAt))
     bound.eventTail = accepted.catch(error => this.callbacks.onError(agentSessionId, error, this.evidence(bound)))
     // The required error callback owns diagnostics; a failed callback is retained
     // on eventTail for explicit unbind, without poisoning later observations.

@@ -1,10 +1,15 @@
-import { base64urlnopad } from '@scure/base'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { base64urlnopad, hex } from '@scure/base'
 import { validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
 
 /** Source identity shared by native input planning and original-claim adoption. */
 export function nativeInputSourceId(source: { providerId: string; nativeSessionId: string }): string {
   return JSON.stringify([source.providerId, source.nativeSessionId])
 }
+
+export const acpPromptEndRecordId = (requestId: string): string => `acp-prompt-end:${requestId}`
+export const acpPromptRequestId = (clientCorrelation: string): string =>
+  `acp-prompt-${hex.encode(sha256(new TextEncoder().encode(clientCorrelation)))}`
 
 /** Frozen in the original claim before dispatch. Correlation is never an idempotency key or acceptance. */
 export function createNativeInputCorrelation(key: AgentPromptInputKey): string {

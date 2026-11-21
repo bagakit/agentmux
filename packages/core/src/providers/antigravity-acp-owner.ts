@@ -14,6 +14,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       acceptsV1VersionTwo: acceptsAntigravityV1VersionTwo,
       isQuestionToolCall: isAntigravityQuestionToolCall,
       observePostTurnActivity: true,
+      observePromptEnds: true,
       locateTranscript: sessionId => antigravityAcpTranscriptPath(homedir(), plan.args, sessionId)
     })
   } catch { process.exitCode = 1 }

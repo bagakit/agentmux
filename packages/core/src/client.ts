@@ -29,7 +29,7 @@ import { parseConversationSnapshotInput, type ConversationSnapshotInput, type Co
 import { parseAgentSessionUsageInput, SESSION_USAGE_UNMEASURED, type AgentSessionUsageInput, type AgentSessionUsagePage } from './agent-session-usage.js'
 import { parseAgentSessionRecordInput, deletedAgentSessionRecord,
   type AgentSessionRecordInput, type AgentSessionRecordDeleteInput, type AgentSessionRecordInspection, type AgentSessionRecordDeletionReceipt } from './agent-session-record.js'
-import { setImmediate as yieldRecordWriter } from 'node:timers/promises'
+import { setImmediate as yieldRecordWriter, setTimeout as delay } from 'node:timers/promises'
 import { bindAgentInputClaimStore, withAgentInputClaimLease } from './agent-input-claim-lease.js'
 import { parseHostEnvironment, parseHostEnvironmentSelector, parseSelectedHostEnvironment,
   type AgentMuxHostEnvironment, type AgentMuxHostEnvironmentSelector, type AgentMuxSelectedHostEnvironment } from './host-environment.js'
@@ -104,7 +104,7 @@ import {
   AgentMuxAcpBridge,
   type AgentMuxAcpBinding
 } from './acp-adapter.js'
-import type { AgentMuxEvidence } from './types.js'
+import type { AgentMuxAcpEvent, AgentMuxEvidence } from './types.js'
 import { normalizeNativeSessionId, normalizeNativeTranscriptPath, matchesProviderNativeSessionTarget } from './agent-native-locator.js'
 import { captureAgentNativeSessionIdentity } from './agent-native-session-capture.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
@@ -187,7 +187,7 @@ import { advanceDelivery, type AgentThread } from './agent-message.js'
 import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import { observeMessageJournal } from './agent-message-observer.js'
-import { nativeInputSourceId } from './native-input-correlation.js'
+import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
 import { parseScheduledPromptHistoryRequest, type ScheduledPromptHistoryRequest, type ScheduledPromptHistory } from './scheduled-prompt-history.js';
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
@@ -1569,6 +1569,7 @@ export class AgentMuxClient {
     this.ownedWorkspaceRoots = options.ownedWorkspaceRoots ?? (async () => [])
     this.acp = new AgentMuxAcpBridge(
       {
+        onPromptEnd: (...args) => this.recordAcpPromptEnd(...args),
         onEvent: async (agentSessionId, event, evidence, signal) => {
           signal.throwIfAborted()
           const session = this.registry.get(agentSessionId)
@@ -7821,6 +7822,41 @@ export class AgentMuxClient {
       ...(source.inputContextCaptureProof ? { inputContextCaptureProof: source.inputContextCaptureProof } : {}) } : {}
   }
 
+  /** Retain a matched ACP reply on its original input, independently of the sender's ACK. */
+  private async recordAcpPromptEnd(agentSessionId: string, event: Extract<AgentMuxAcpEvent, { type: 'prompt-ended' }>,
+    evidence: AgentMuxEvidence): Promise<void> {
+    const { requestId, clientCorrelation, endReason } = event, { run } = evidence
+    if (evidence.source !== 'acp' || !run || typeof clientCorrelation !== 'string' ||
+        endReason !== 'failed' && endReason !== 'interrupted') return
+    const key = nativeInputCorrelationKey(clientCorrelation)
+    if (!key || key.agentSessionId !== agentSessionId || !sameRun(key.expectedRun, run) || acpPromptRequestId(clientCorrelation) !== requestId) return
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const original = await this.store.readPromptAdmission(agentSessionId, run, agentPromptInputId(key)), claim = original?.admission
+        if (!original || claim?.transport !== 'native' || claim.native.outcome === 'not-applied' || finalPromptNativeResult(original.nativeResult)) return
+        const plan = claim.native.plan, source = original.nativeSource
+        if (plan.operation !== 'submit' || plan.clientCorrelation !== clientCorrelation || !isDeepStrictEqual(claim.inputKey, key) ||
+            !source || source.actorId !== evidence.acpBindingId || source.nativeHandle.kind !== 'provider' ||
+            source.nativeHandle.sessionId !== evidence.acpSessionId) return
+        await this.store.settlePromptAdmission(original, { ...original, nativeResult: {
+          state: endReason, run, promptSubmissionId: claim.submissionId!, sourceId: plan.sourceId, nativeSessionId: source.nativeHandle.sessionId,
+          nativeTurnId: requestId, recordId: acpPromptEndRecordId(requestId), observedAt: evidence.observedAt,
+          correlation: { kind: 'native-request-end', clientCorrelation }
+        } })
+        return
+      } catch (error) {
+        // Both an independently settled ACK and a temporary store failure can be reconciled by rereading the same claim.
+        const retryDelay = error instanceof AgentMuxError && error.code === 'STALE_AGENT_SESSION' ? 0 : inputStorageRetryDelay(error, attempt)
+        if (attempt === 2 || retryDelay === undefined) {
+          this.publisher.publish({ type: 'agent-error', agentSessionId, code: 'AGENT_NATIVE_RESULT_UNCONFIRMED',
+            message: 'The original ACP reply could not be retained. The input and Agent remain available. ' + String(error), evidence })
+          return
+        }
+        if (retryDelay) await delay(retryDelay)
+      }
+    }
+  }
+
   /** Read the original Session owner's exact claim; this never prepares or dispatches input. */
   async inspectAgentPromptSubmission(key: AgentPromptInputKey): Promise<import('./types.js').AgentPromptSubmissionRecord | null> {
     return await this.withSessionRecordRead(validateAgentPromptInputKey(key).agentSessionId, async () => {
@@ -10218,7 +10254,7 @@ export class AgentMuxClient {
       if (!managed.interrupt || run.state.type !== 'running' || run.pid === null || session.nativeHandle?.kind !== 'provider' ||
           session.nativeHandle.providerId !== provider.id) throw new AgentMuxError(
         'The original structured interrupt target could not be confirmed.', unconfirmed)
-      let expectedRequestId: string | undefined
+      let expectedRequestId: string | undefined, clientCorrelation: string | undefined
       if (options) {
         const promptId = safeId(options.promptOperationId, 'Original prompt operation id')
         const record = await this.store.readPromptAdmission(agentSessionId, expectedRun, promptId)
@@ -10230,9 +10266,16 @@ export class AgentMuxClient {
           'The original structured prompt receipt could not be confirmed for this exact Run.', unconfirmed,
           undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
         expectedRequestId = original.native.requestId
+        clientCorrelation = original.native.plan.clientCorrelation
       }
-      await managed.interrupt({ nativeActor: actor, processId: run.pid, workspacePath: session.workspacePath,
+      const interrupted = await managed.interrupt({ nativeActor: actor, processId: run.pid, workspacePath: session.workspacePath,
         signal: AbortSignal.timeout(5_000) }, session.nativeHandle.sessionId, expectedRequestId)
+      if (interrupted?.kind === 'acp-prompt-cancelled' && interrupted.requestId === expectedRequestId && clientCorrelation) {
+        await this.recordAcpPromptEnd(agentSessionId,
+          { type: 'prompt-ended', requestId: interrupted.requestId, clientCorrelation, endReason: 'interrupted' },
+          { source: 'acp', run: expectedRun, observedAt: interrupted.observedAt, acpBindingId: actor.actorId,
+            acpSessionId: session.nativeHandle.sessionId, acpAdapterId: provider.id })
+      }
       return
     }
     if (options) throw new AgentMuxError('The original Run cannot confirm protocol prompt cancellation.', 'AGENT_NATIVE_INPUT_UNAVAILABLE',

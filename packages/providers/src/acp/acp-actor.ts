@@ -25,7 +25,7 @@ type ActorRequest = { method: 'session.inspect' } |
   { method: 'session.watch'; sessionId: string } |
   { method: 'permission.respond'; sessionId: string; requestId: string; decision: PermissionOutcome } |
   { method: 'question.respond'; sessionId: string; requestId: string; decision: AcpQuestionDecision } |
-  { method: 'prompt.start'; sessionId: string; requestId: string; prompt: string; images?: readonly PromptImage[] } |
+  { method: 'prompt.start'; sessionId: string; requestId: string; clientCorrelation?: string; prompt: string; images?: readonly PromptImage[] } |
   { method: 'prompt.steer'; sessionId: string; requestId: string; expectedTurnId: string; prompt: string; images?: readonly PromptImage[] } |
   { method: 'prompt.cancel'; sessionId: string; requestId: string }
 
@@ -38,6 +38,7 @@ type NativeQuestionEvent = { type: 'question'; requestId: string; nativeToolCall
 type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAcpInteraction>> | NativeQuestionEvent |
   { type: 'configuration'; snapshot: AgentConfigurationSnapshot } |
   { type: 'context-window'; context: NonNullable<ReturnType<typeof readAcpContextWindow>> } |
+  { type: 'prompt-ended'; requestId: string; clientCorrelation: string; endReason: 'failed' | 'interrupted' } |
   { type: 'permission-settled' | 'question-settled'; requestId: string } | { type: 'observation-gap' } |
   { type: 'status'; state: 'working' | 'done' | 'waiting' | 'error'; detail?: string }
 type EventEnvelope = { event: ActorEvent; observedAt: number }
@@ -61,6 +62,7 @@ type AcpActorOptions = {
     receive(result: unknown): 'admitted' | 'not-applied' | 'unconfirmed'
   }
   observePostTurnActivity?: true
+  observePromptEnds?: true
 }
 type AcpActorSnapshot = { state: 'initializing' } |
   { state: 'ready'; sessionId: string; promptImages: boolean; transcriptPath?: string; activePromptId?: string } |
@@ -162,6 +164,7 @@ export function createAcpActor(services: AcpWireServices & {
     if (result.state !== 'stopped' || result.stopReason !== 'cancelled' || result.requestId !== command.requestId) {
       throw new AgentMuxError('The original ACP turn did not confirm cancellation. Its Session and Run are retained.', 'AGENT_ACP_CANCEL_UNCONFIRMED')
     }
+    return { kind: 'acp-prompt-cancelled' as const, requestId: command.requestId, observedAt: Date.now() }
   }
 
   async function runAcpActor(plan: AcpActorPlan, options: AcpActorOptions = {}): Promise<number> {
@@ -177,6 +180,7 @@ export function createAcpActor(services: AcpWireServices & {
     const pending = new Map<string, PendingInteraction>()
     const nativeRequests = new Set<string | number>()
     const settledInteractions = new Map<string, EventEnvelope>()
+    const promptEnds = options.observePromptEnds ? new Map<string, EventEnvelope>() : undefined
     let observationBytes = 0
     let observationGap: EventEnvelope | undefined
     const recordGap = (): void => {
@@ -401,12 +405,24 @@ export function createAcpActor(services: AcpWireServices & {
       }
       if (turn && (!turn.result || turn.result.state === 'unconfirmed') || pending.size) return { state: 'busy' }
       const prompt = [{ type: 'text', text: command.prompt }, ...imageBlocks]
+      const { clientCorrelation } = command
       const settle = (response?: JSONRPCResponse): TurnResult => {
         if (next.result) return next.result
         const reason = acpRecord(response?.result)?.stopReason
         const result: TurnResult = response?.error ? { state: 'refused', rpcCode: response.error.code }
           : stopReasons.has(reason) ? { state: 'stopped', stopReason: reason as StopReason } : { state: 'unconfirmed' }
         next.result = result
+        if (promptEnds && typeof clientCorrelation === 'string' && clientCorrelation.length <= 8192 &&
+            result.state === 'stopped' && (result.stopReason === 'refusal' || result.stopReason === 'cancelled')) {
+          const record: EventEnvelope = { event: { type: 'prompt-ended', requestId, clientCorrelation,
+            endReason: result.stopReason === 'cancelled' ? 'interrupted' : 'failed' }, observedAt: Date.now() }
+          promptEnds.set(requestId, record)
+          if (promptEnds.size > observationItems) {
+            promptEnds.delete(promptEnds.keys().next().value!)
+            recordGap()
+          }
+          for (const watch of watches) watch(record)
+        }
         if (result.state !== 'unconfirmed') {
           const finished = result.state === 'refused' || result.stopReason === 'refusal' ? 'failed' : 'complete'
           for (const key of next.assistantItems) {
@@ -438,6 +454,7 @@ export function createAcpActor(services: AcpWireServices & {
         watches.add(send)
         for (const record of observations.values()) send(record)
         for (const record of settledInteractions.values()) send(record)
+        if (promptEnds) for (const record of promptEnds.values()) send(record)
         for (const item of pending.values()) send(item.record)
         if (observationGap) send(observationGap)
         if (status) send(status)

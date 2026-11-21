@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -7,6 +7,7 @@ import { ACP_ACTOR_ID, ACP_ACTOR_LIFECYCLE, ACP_ACTOR_TOKEN } from '@agentmux/pr
 import { acpActor, acpFraming } from './acp-owner.js'
 import { AgentMuxError } from '../errors.js'
 import { mintObjectId } from '../object-id.js'
+import { acpPromptRequestId } from '../native-input-correlation.js'
 import type { AgentProviderDefinition, AgentProviderManagedStructured } from '../agent-provider.js'
 
 export function withManagedAcp(definition: AgentProviderDefinition, options: {
@@ -81,11 +82,11 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
           async send(prompt, { clientCorrelation, ...frozen }, images) {
             if (!isDeepStrictEqual(frozen, plan) || !clientCorrelation) throw new AgentMuxError(
               'The prepared ACP request does not match the original input claim.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
-            const requestId = `acp-prompt-${createHash('sha256').update(clientCorrelation).digest('hex')}`
+            const requestId = acpPromptRequestId(clientCorrelation)
             if (plan.operation === 'steer') return await acpActor.steerPrompt(identity, token, {
               sessionId: plan.threadId, requestId, expectedTurnId: plan.expectedTurnId, prompt, ...(images ? { images } : {})
             }, signal)
-            return await acpActor.submitPrompt(identity, token, { sessionId: plan.threadId, requestId, prompt, ...(images ? { images } : {}) }, signal)
+            return await acpActor.submitPrompt(identity, token, { sessionId: plan.threadId, requestId, clientCorrelation, prompt, ...(images ? { images } : {}) }, signal)
           }
         }
       },
@@ -98,7 +99,7 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
         const requestId = expectedRequestId ?? snapshot.activePromptId
         if (requestId === undefined) throw new AgentMuxError('The original ACP session has no active prompt.',
           'AGENT_ACP_TURN_NOT_ACTIVE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-        await acpActor.cancelPrompt(identity, token, { sessionId: nativeSessionId, requestId }, signal)
+        return await acpActor.cancelPrompt(identity, token, { sessionId: nativeSessionId, requestId }, signal)
       },
       async attach({ nativeActor, processId, signal, waitForReady }) {
         const { actorId, lifecycleOperationId, token } = nativeActor

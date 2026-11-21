@@ -11,7 +11,7 @@ import { normalizeMessageChannel } from './message-origin.js'
 import { parseFocusTaskReference } from './focus-control.js'
 import { normalizeOperationDevice } from './operation-device.js'
 import { dequal } from 'dequal'
-import { nativeInputCorrelationKey } from './native-input-correlation.js'
+import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey } from './native-input-correlation.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { base64urlnopad } from '@scure/base'
 import type { AgentMuxRunRef, AgentMuxStoredAgentSession, AgentPromptInputPlan, AgentPromptSubmissionRecord, AgentTerminalInputPhaseState, AgentTerminalPromptReadinessSource } from './types.js'
@@ -141,27 +141,35 @@ export function parsePromptSubmissionRecord(value: unknown): AgentPromptSubmissi
   }
   if (r.nativeResult !== undefined) {
     const result = record(r.nativeResult, 'original native result'), state = result.state
-    const invalid = () => { throw new AgentMuxError('The native result does not belong to this original input.', 'INVALID_AGENT_SESSION_STORE') }
+    function invalid(): never { throw new AgentMuxError('The native result does not belong to this original input.', 'INVALID_AGENT_SESSION_STORE') }
     if (state === 'unknown' || state === 'unsupported') {
       if (Object.keys(result).some(key => !['state', 'reason'].includes(key)) ||
           (state === 'unsupported' ? result.reason !== 'uncorrelated-carrier' :
             !['not-recorded', 'native-input-unconfirmed', 'native-outcome-unconfirmed'].includes(String(result.reason)))) invalid()
       parsed.nativeResult = result as NonNullable<AgentPromptSubmissionRecord['nativeResult']>
     } else {
-      const claim = parsed.admission, plan = claim?.transport === 'native' ? claim.native.plan : undefined
+      const claim = parsed.admission
+      if (claim?.transport !== 'native' || !parsed.nativeSource) invalid()
+      const { native } = claim, plan = native.plan
+      if (!plan.clientCorrelation) invalid()
       const correlation = record(result.correlation, 'native result correlation')
-      if (!['completed', 'failed', 'interrupted'].includes(String(state)) || Object.keys(result).some(key =>
+      if (state !== 'completed' && state !== 'failed' && state !== 'interrupted' || Object.keys(result).some(key =>
           !['state', 'run', 'promptSubmissionId', 'sourceId', 'nativeSessionId', 'nativeTurnId', 'recordId', 'observedAt', 'nativeObservedAt', 'sequence', 'correlation'].includes(key)) ||
-          claim?.transport !== 'native' || claim.native.outcome !== 'admitted' || !claim.acknowledged || !plan?.clientCorrelation || !parsed.nativeSource ||
           !dequal(nativeInputCorrelationKey(plan.clientCorrelation), inputKey) || !dequal(claim.intent?.plan, plan) ||
           result.promptSubmissionId !== claim.submissionId || runRef(result.run).runId !== run.runId ||
           result.sourceId !== plan.sourceId || result.nativeSessionId !== plan.threadId ||
           correlation.clientCorrelation !== plan.clientCorrelation || !dequal(Object.keys(correlation).sort(),
-            (correlation.kind === 'native-ack' ? ['kind', 'clientCorrelation'] : ['kind', 'clientCorrelation', 'queuedSubmissionId', 'nativeRecordId']).sort()) ||
-          (correlation.kind === 'native-ack' ? claim.native.turnId !== result.nativeTurnId :
-            correlation.kind !== 'native-adoption' || !claim.native.queuedSubmissionId || correlation.queuedSubmissionId !== claim.native.queuedSubmissionId ||
+            (correlation.kind === 'native-adoption' ? ['kind', 'clientCorrelation', 'queuedSubmissionId', 'nativeRecordId'] : ['kind', 'clientCorrelation']).sort())) invalid()
+      if (correlation.kind === 'native-request-end') {
+        const requestId = acpPromptRequestId(plan.clientCorrelation)
+        if (native.outcome === 'not-applied' || plan.operation !== 'submit' || state === 'completed' ||
+            result.nativeTurnId !== requestId || result.recordId !== acpPromptEndRecordId(requestId) ||
+            native.requestId !== undefined && native.requestId !== requestId) invalid()
+      } else if (native.outcome !== 'admitted' || !claim.acknowledged ||
+          (correlation.kind === 'native-ack' ? native.turnId !== result.nativeTurnId :
+            correlation.kind !== 'native-adoption' || !native.queuedSubmissionId || correlation.queuedSubmissionId !== native.queuedSubmissionId ||
             typeof correlation.nativeRecordId !== 'string' || !correlation.nativeRecordId)) invalid()
-      parsed.nativeResult = { state: state as 'completed' | 'failed' | 'interrupted', run,
+      parsed.nativeResult = { state, run,
         promptSubmissionId: string(result.promptSubmissionId, 'native result input'),
         sourceId: string(result.sourceId, 'native result source'), nativeSessionId: string(result.nativeSessionId, 'native result conversation'),
         nativeTurnId: string(result.nativeTurnId, 'native result turn'), recordId: string(result.recordId, 'native result record'),

@@ -228,7 +228,8 @@ export type AgentProviderManagedStructured = {
   selects(choices: LaunchOptionSelection | undefined): boolean
   attach(context: AgentProviderNativeInputContext & { waitForReady?: true }): Promise<import('./acp-adapter.js').AgentMuxAcpBinding>
   prepareInput?(context: AgentProviderNativeInputContext, plan: AgentNativePromptInputPlan, input: { hasImages: boolean }): Promise<AgentProviderPreparedNativeInput>
-  interrupt?(context: AgentProviderNativeInputContext, nativeSessionId: string, expectedRequestId?: string): Promise<void>
+  interrupt?(context: AgentProviderNativeInputContext, nativeSessionId: string, expectedRequestId?: string):
+    Promise<void | { kind: 'acp-prompt-cancelled'; requestId: string; observedAt: number }>
 }
 
 export type AgentProvider = {

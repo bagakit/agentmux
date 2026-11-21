@@ -1331,6 +1331,7 @@ export type AgentPromptNativeResult =
       sourceId: string; nativeSessionId: string; nativeTurnId: string; recordId: string;
       observedAt: number; nativeObservedAt?: number; sequence?: number;
       correlation: { kind: 'native-ack'; clientCorrelation: string } |
+        { kind: 'native-request-end'; clientCorrelation: string } |
         { kind: 'native-adoption'; clientCorrelation: string; queuedSubmissionId: string; nativeRecordId: string } }
 
 export type AgentPromptSubmissionRecord = {
@@ -1845,6 +1846,7 @@ export type AgentMuxPendingInteraction = {
 }
 
 export type AgentMuxAcpEvent =
+  | { type: 'prompt-ended'; requestId: string; clientCorrelation: string; endReason: 'failed' | 'interrupted' }
   | {
       type: 'status'
       state: AgentSemanticState
