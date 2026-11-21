@@ -236,14 +236,14 @@ export function ActivityView({
     readAhead.cancel()
     followRef.current = { ...followRef.current, following: false }
     if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
-    if (readingWindow.held || readingWindow.error || readingWindow.automaticReadError || readingWindow.previousSource) readingWindow.readEarlier()
+    if (!readingWindow.canReadDirection('earlier')) readingWindow.readEarlier()
     else readAhead.request('earlier', true)
   }
   function readNewerRecords(): void {
     readAhead.cancel()
     followRef.current = { ...followRef.current, following: false }
     if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
-    if (readingWindow.held || readingWindow.error || readingWindow.automaticReadError || readingWindow.previousSource) readingWindow.readNewer()
+    if (!readingWindow.canReadDirection('newer')) readingWindow.readNewer()
     else readAhead.request('newer', true)
   }
   const handleReadingKey = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -304,17 +304,14 @@ export function ActivityView({
   const readAhead = useConversationReadAhead({
     identity: JSON.stringify([sessionId, conversationReading?.identity, conversationReading?.reference.hostId, nativeHistoryPage?.source]),
     active: readingActive,
-    stopped: Boolean(readingWindow.held || readingWindow.error || readingWindow.automaticReadError || readingWindow.previousSource),
     loading: readingWindow.loading,
     frame: readingWindow.snapshot,
+    canRead: readingWindow.canReadDirection,
     nearEdge: direction => Boolean(feedEl && feedEl.clientHeight > 0 && readingEdgeIsNear(direction, feedEl, 0, 3)),
     read: direction => {
       if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
       followRef.current = { ...followRef.current, following: false }
-      if (direction === 'earlier') return readingWindow.prepareEarlier()
-      if (!readingWindow.hasNewer) return false
-      readingWindow.readNewer()
-      return true
+      return readingWindow.prepareDirection(direction)
     }
   })
   useLayoutEffect(() => {
@@ -517,10 +514,9 @@ export function ActivityView({
     requestReadingEdge(Math.sign(delta), el, delta)
   }
   const requestReadingEdge = (direction: number, el: HTMLElement, delta = 0): void => {
-    if (!conversationReading?.enabled) return
-    if (!direction) return
+    if (!readingActive || !direction) return
     const edge = direction < 0 ? 'earlier' : 'newer'
-    if (!readingEdgeIsNear(edge, el, delta)) {
+    if (!readingWindow.canReadDirection(edge) || !readingEdgeIsNear(edge, el, delta)) {
       readAhead.cancel(); return
     }
     // The actual input already qualified its projected edge. Only subsequent
@@ -528,13 +524,16 @@ export function ActivityView({
     readAhead.request(edge, true)
   }
   function readingEdgeIsNear(direction: 'earlier' | 'newer', el: HTMLElement, delta = 0, screens = 2): boolean {
-    const distance = Math.max(80, el.clientHeight * screens)
-    const nextTop = Math.max(0, el.scrollTop + delta)
-    const boundary = earlierRef.current
-    const boundaryTop = boundary ? el.scrollTop + boundary.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0
-    if (direction === 'earlier') return nextTop <= boundaryTop + distance
+    const { clientHeight, scrollTop } = el
+    const distance = Math.max(80, clientHeight * screens)
+    const nextTop = Math.max(0, scrollTop + delta)
+    if (direction === 'earlier') {
+      const boundary = earlierRef.current
+      const boundaryTop = boundary ? scrollTop + boundary.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0
+      return nextTop <= boundaryTop + distance
+    }
     const tail = readingHeight(el)
-    return tail - el.scrollTop >= 0 && tail - el.clientHeight - nextTop <= distance
+    return tail - scrollTop >= 0 && tail - clientHeight - nextTop <= distance
   }
 
   // 用户主动往上滚才脱离；内容变长不算——两者都会让"离底部的距离"变大，能区分它们的证据是

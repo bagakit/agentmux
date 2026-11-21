@@ -26,6 +26,7 @@ export type ConversationReading = {
   consumer?: { runId?: string; regionId?: string; presentationId?: string; visible: boolean; activityShown: boolean; viewMode: string }
 }
 export type ConversationReadingIntent = 'current' | 'record' | 'seed' | 'earlier' | 'newer' | 'coverage' | 'live'
+type ReadingDirection = 'earlier' | 'newer'
 export { conversationReadingAnchor, restoreConversationAnchor } from '@agentmux/client-ui/conversation-reading-anchor'
 
 function handleSource(handle: AgentNativeSourceFacts['nativeHandle']): AgentSessionHistorySource | undefined {
@@ -52,6 +53,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const bindingKey = reading?.nativeSourceFacts ? nativeSourceKey(reading.nativeSourceFacts) : ''
   const acceptedBinding = useRef({ key, bindingKey })
   const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })
+  const stalledDirection = useRef<Partial<Record<ReadingDirection, { id: string; revision: number }>>>({})
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true, {
     ...(reading ? { identity: reading.identity } : {}),
@@ -83,10 +85,13 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const currentSource = handleSource(reading?.nativeSourceFacts?.nativeHandle)
   const previousSource = Boolean(page && currentSource && !matchesSource(page.source, currentSource))
   const bindingChanged = acceptedBinding.current.key === key && acceptedBinding.current.bindingKey !== bindingKey
-  const navigate = (operation: ConversationViewOperation) => {
+  const markNavigation = (operation: ConversationViewOperation) => {
     intent.current = operation === 'older' ? 'earlier' : operation === 'newer' ? 'newer' : operation === 'latest' ? 'current' : 'live'
     if (operation === 'older' && !boundary.current) boundary.current = nativeMetadata[0]?.id ?? null
     if (operation === 'latest') boundary.current = null
+  }
+  const navigate = (operation: ConversationViewOperation) => {
+    markNavigation(operation)
     return operation === 'older' ? view.earlier() : operation === 'newer' ? view.newer() : operation === 'changes' ? view.changes() : view.refresh()
   }
   useEffect(() => { boundary.current = null; intent.current = 'seed'; admissionIntent.current = 'seed' }, [key])
@@ -116,10 +121,41 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     intent.current = 'current'; boundary.current = null; coverageDemand.current.remaining = 0
     if (source) void view.selectSource(source); else void view.refresh()
   }
-  const coverageFull = intent.current === 'coverage' && view.errorOperation === 'older' &&
-    (view.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL'
+  const readErrorCode = view.errorOperation ? (view.error as (Error & { code?: string }) | null)?.code : undefined
+  const coverageFull = view.errorOperation === 'older' && readErrorCode === 'AGENT_CONVERSATION_WINDOW_FULL'
   // A full window is the normal end of background coverage, not a read failure.
   const automaticReadError = intent.current === 'coverage' && view.errorOperation === 'older' && !coverageFull ? view.error : null
+  const acceptedViewExpired = view.errorOperation !== 'latest' && view.errorOperation !== 'reopen' && readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED'
+  const canReadDirection = (direction: ReadingDirection): boolean => {
+    const operation = direction === 'earlier' ? 'older' : 'newer'
+    const window = view.snapshot?.window
+    const stalled = stalledDirection.current[direction]
+    return Boolean(reading?.enabled && !view.held && !bindingChanged && window?.navigation[operation] &&
+      (stalled?.id !== window.id || stalled?.revision !== window.revision) &&
+      !acceptedViewExpired && (view.errorOperation !== operation || coverageFull))
+  }
+  const prepareDirection = (direction: ReadingDirection): Promise<ConversationWindowSnapshot | null> | null => {
+    const original = view.snapshot
+    if (!original || view.loading || !canReadDirection(direction)) return null
+    const operation = direction === 'earlier' ? 'older' : 'newer'
+    const pending = view.readDirection(operation, original)
+    if (!pending) return null
+    coverageDemand.current.remaining = 0
+    markNavigation(operation)
+    return pending.then(receipt => {
+      if (!receipt?.snapshot) return null
+      const accepted = receipt.snapshot
+      if (accepted === original || accepted.window.id !== original.window.id) return null
+      if (!receipt.error) return accepted
+      // A source failure may accompany a successful read from another source.
+      // A new view revision alone does not prove that any earlier row arrived.
+      if ((receipt.error as Error & { code?: string }).code !== 'AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE') return null
+      const loaded = new Set(original.units.flatMap(unit => unit.records.map(record => record.id)))
+      if (accepted.units.some(unit => unit.records.some(record => !loaded.has(record.id)))) return accepted
+      stalledDirection.current[direction] = { id: accepted.window.id, revision: accepted.window.revision }
+      return null
+    })
+  }
   const error = (automaticReadError || coverageFull ? null : view.error?.message) ?? view.observationError?.message ?? (bindingChanged ? 'Native source changed. The original window is retained; explicitly open Current source or Previous source.' : null)
   const currentOutside = Boolean(view.snapshot?.window.navigation.newer || view.newerAvailable || view.held)
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
@@ -135,16 +171,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       recordedAt: previousRecord?.completedAt ?? previousRecord?.startedAt } : null,
     currentOutside, newerOutside: currentOutside, hasNewer: view.hasNewer, hasMore: view.hasMore,
     readEarlier: () => { coverageDemand.current.remaining = 0; void navigate('older') }, readNewer: () => { coverageDemand.current.remaining = 0; void navigate('newer') },
-    prepareEarlier: () => {
-      if (!reading?.enabled || view.loading || view.held || view.error || !view.hasMore) return false
-      coverageDemand.current.remaining = 0
-      intent.current = 'earlier'
-      if (!boundary.current) boundary.current = nativeMetadata[0]?.id ?? null
-      // Actual directional reading may slide the Core window. Presentation
-      // admission still protects the visible original, selection and return path.
-      void view.earlier(100)
-      return true
-    },
+    canReadDirection, prepareDirection,
     retryLabel: expiredHistorical ? 'Read current records' : 'Retry',
     retry: () => {
       if (expiredHistorical) {

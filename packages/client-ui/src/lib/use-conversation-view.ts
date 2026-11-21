@@ -625,6 +625,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
     return { snapshot: current.snapshot, error: pending && attempt ? attempt.error : committed.current.state.error ?? committed.current.state.sourceError,
       historical: current.historical }
   }, [])
+  const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot) => {
+    const current = owner.current
+    if (!current || current.snapshot !== displayed || current.held) return null
+    const initiated = operation.current(direction)
+    // A read with no cursor returns immediately without replacing the pending operation.
+    return current.inFlight === initiated ? settle() : null
+  }, [settle])
   const changes = useCallback(() => operation.current('changes'), [])
   /** Instantaneous pointers to this mounted consumer; no read, retry or copied frame store. */
   const inspect = useCallback(() => {
@@ -664,5 +671,5 @@ export function useConversationView(client: ConversationViewClient | null, refer
     current.note(event); current.flush('progress')
   }, [])
   const reading = useMemo(() => snapshot ? projectConversationWindow(snapshot) : null, [snapshot])
-  return { ...state, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && state.loading, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, refresh, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
+  return { ...state, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && state.loading, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
 }
