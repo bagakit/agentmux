@@ -37,7 +37,9 @@ async function filter(value: string) {
 it('compares the selected Host and hands off the exact Provider even when another Host replies late', async () => {
   let resolveLocal!: (value: AgentMuxRpcResult<'agent.provider.ls'>) => void
   const local = new Promise<AgentMuxRpcResult<'agent.provider.ls'>>(resolve => { resolveLocal = resolve })
-  const remote = catalog('remote', entry('grok', 'Remote Grok', 'complete-events', 'observe'), entry('antigravity', 'Antigravity', 'streaming', 'respond'))
+  const grok = entry('grok', 'Remote Grok', 'complete-events', 'observe')
+  const remote = catalog('remote', { ...grok, capabilities: { ...grok.capabilities, followUpPrompts: 'assistant-reply' } },
+    entry('antigravity', 'Antigravity', 'streaming', 'respond'))
   const read = vi.spyOn(api.providers, 'forHost').mockImplementation(hostId => hostId === 'local' ? local : Promise.resolve(remote))
   vi.spyOn(api.executors, 'discover').mockRejectedValue(new Error('Executor inventory unavailable'))
   const open = vi.fn()
@@ -50,8 +52,11 @@ it('compares the selected Host and hands off the exact Provider even when anothe
   await act(async () => resolveLocal(catalog('local', entry('grok', 'Local Grok', 'unavailable', 'none'))))
   expect(read.mock.calls).toEqual([['local'], ['remote']])
   expect(rows()).toEqual(['grok', 'antigravity'])
-  const first = dom.container.querySelector('tbody tr[data-provider-id="grok"]')!
-  const second = dom.container.querySelector('tbody tr[data-provider-id="antigravity"]')!
+  const first = dom.container.querySelector<HTMLTableRowElement>('tbody tr[data-provider-id="grok"]')!
+  const second = dom.container.querySelector<HTMLTableRowElement>('tbody tr[data-provider-id="antigravity"]')!
+  const followUps = [...dom.container.querySelectorAll('th[scope="col"]')].findIndex(header => header.textContent === 'Follow-ups')
+  expect(first.cells[followUps]?.querySelector('.provider-comparison__fact')?.textContent).toBe('Supported')
+  expect(second.cells[followUps]?.querySelector('.provider-comparison__fact')?.textContent).toBe('None declared')
   expect(first.querySelector('th[scope="row"]')?.textContent).toBe('Remote Grokgrok')
   expect(first.querySelector('[data-semantic-icon="object.activity"]')?.parentElement?.textContent).toBe('Recorded events')
   expect(first.querySelector('[data-semantic-icon="status.permission"]')?.parentElement?.textContent).toBe('Observe')
