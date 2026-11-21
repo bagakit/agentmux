@@ -42,8 +42,10 @@ it('existing connection events carry the exact current channel cut, while unrela
   const sent: RuntimeEvent[] = []
   const sender = Object.assign(new EventEmitter(), { id: 777, isDestroyed: () => false, send: (_channel: string, event: RuntimeEvent) => sent.push(event) })
   const detach = controller.attach(sender as never)
+  controller.setTerminalEventDemand(sender as never, 'remote', 'original-run', true)
   source.emit({ type: 'terminal-output', run: { runId: 'original-run' }, data: 'continued output', startByte: 0, endByte: 16 } as AgentMuxClientEvent)
   expect(source.client.remoteTransportObservation).not.toHaveBeenCalled()
+  expect(sent[0]).toMatchObject({ hostId: 'remote', event: { type: 'terminal-output' } })
   expect(sent[0]).not.toHaveProperty('hostTransport')
   source.update({ ...observation('tailcat'), state: 'disconnected' })
   source.emit({ type: 'connection-state', state: 'lost', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: 1_020 } })
