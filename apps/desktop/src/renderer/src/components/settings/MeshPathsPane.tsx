@@ -13,13 +13,14 @@ import { useAppStore } from '../../store'
 import './mesh-paths.css'
 
 /** The mesh-paths discovery address opens the continuous Mesh overview, never a second network owner. */
-export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onGateway, onDevice }: {
+export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onGateway, onDevice, onReachableRelayChange }: {
   active: boolean
   hosts: readonly HostConfig[]
   locations?: MeshMapLocations | undefined
   separateRuntimeId?: string | undefined
   onGateway: () => void
   onDevice: (hostId: string) => void
+  onReachableRelayChange?: (reachable: boolean) => void
 }) {
   const [editingLocation, editLocation] = useState<MapAnnotationTarget>()
   const peerLocations = useAppStore(state => state.config?.meshNetworkMapLocations)
@@ -44,13 +45,18 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
       if (controller.signal.aborted) return
       if (source.current && source.current.owner.runtimeId !== next.owner.runtimeId) throw Error('Another Core answered this network read. The original network view is retained.')
       source.current = next; setSnapshot(next); setIssue('')
-    }).catch(cause => { if (!controller.signal.aborted) setIssue(cause instanceof Error ? cause.message : String(cause)) })
+      onReachableRelayChange?.(next.network?.routes.some(route => route.hops > 0) ?? false)
+    }).catch(cause => {
+      if (controller.signal.aborted) return
+      onReachableRelayChange?.(false)
+      setIssue(cause instanceof Error ? cause.message : String(cause))
+    })
       .finally(() => { if (!controller.signal.aborted) setBusy(false) })
     void api.mesh.call('settings.mesh.inspect', {}, options).then(next => {
       if (!controller.signal.aborted) { setSettings(next); setSettingsIssue('') }
     }).catch(cause => { if (!controller.signal.aborted) setSettingsIssue(cause instanceof Error ? cause.message : String(cause)) })
     return () => { controller.abort(); setBusy(false) }
-  }, [active, visible, revision, separateRuntimeId])
+  }, [active, visible, revision, separateRuntimeId, onReachableRelayChange])
   const [geographicVisible, setGeographicVisible] = useState(true)
   const observedLocations = useMeshDeviceLocations(hosts, active && visible && geographicVisible, revision,
     !meshLocationValue(locations, 'local'), snapshot?.network?.networkId)

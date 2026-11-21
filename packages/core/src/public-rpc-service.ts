@@ -2235,6 +2235,18 @@ export class AgentMuxRpcService {
       const nodeMethod: NodePublishingMethod = method
       const input = parseNodePublishingParams(nodeMethod, params)
       const caller = await this.authenticated(context)
+      if (nodeMethod === 'node.resources' && 'relayEdgeId' in input) {
+        const route = { relayEdgeId: input.relayEdgeId, expectedRuntimeId: input.expectedRuntimeId }
+        if (caller || context.routeDelegation || context.transport !== 'unix' || context.principal?.kind !== 'user')
+          throw new AgentMuxError('Reading through a saved Relay edge requires the local user transport.', 'HOST_ROUTE_ACTOR_REQUIRED')
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+        const result = this.ports.callOriginalCore
+          ? await this.ports.callOriginalCore('local', 'node.resources', route, context)
+          : await this.ports.hostRoutes?.relayNodeResources(route, context)
+        if (result === undefined) throw new AgentMuxError('The original saved Relay route owner is unavailable.', 'CONTROL_UNAVAILABLE')
+        return parseNodePublishingResult('node.resources', result, route) as AgentMuxRpcResult<M>
+      }
       const ownerMethod = nodeMethod.startsWith('settings.node.')
       const operatorPolicy = nodeMethod === 'settings.node.inspect' || nodeMethod === 'settings.node.configure'
       if (ownerMethod && (caller && (!operatorPolicy || caller.hostId !== 'local') || context.principal?.kind !== 'user' || !context.principal.id.trim() || context.routeDelegation)) {

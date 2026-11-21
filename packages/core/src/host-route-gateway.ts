@@ -11,6 +11,7 @@ import { parseHostRouteConfiguration, parseHostRouteCall, parseHostRouteEnvelope
   type HostRouteObservationScope, type HostRouteExecutionAuthorization, type HostRouteStatement, type HostRouteParams, type HostRouteObservation, type HostRouteIdentity, type HostRouteStreamInitial, type HostRouteConfiguration, type HostRouteEdge, type HostRouteEdges, type HostRouteEdgeInspection,
   type HostRouteChoices, type HostRouteExecutors, type HostRouteAgentTarget, type HostRouteDefinition, type HostRelayEdge } from './host-route.js'
 import { hostRouteTransport } from './host-route-rpc.js'
+import type { NodeRelayResourceRoute } from './node-publishing.js'
 import { connectAgentMuxRpc, type AgentMuxRpcClient } from './public-rpc-client.js'
 import { hostRouteOperation, executionRouteScope, memberRouteOperation, memberNameRouteOperation, assertExecutionChild } from './host-route-execution.js'
 import { parseSpaceMemberParams } from './space-member-codec.js'
@@ -136,8 +137,7 @@ export class HostRouteGateway {
       process.emitWarning(`Releasing Relay edge ${edgeId} is unconfirmed: ${error instanceof Error ? error.message : String(error)}`)
     })
   }
-  private async transport(edgeId: string, relay: boolean, expectedTarget?: HostRouteIdentity): Promise<HostRouteTransport> {
-    if (!relay) return await this.options.edge(edgeId)
+  private async relayClient(edgeId: string, expectedTarget?: HostRouteIdentity) {
     const binding = this.policy.relayEdges.get(edgeId)
     if (!binding || this.disposed) denied('This exact saved Relay edge is unavailable. Keep its original route and operation.', 'HOST_ROUTE_EDGE_UNAVAILABLE')
     if (expectedTarget && !isDeepStrictEqual(binding.target, expectedTarget)) denied('The saved Relay edge pins another original target.', 'HOST_ROUTE_TARGET_MISMATCH')
@@ -148,12 +148,40 @@ export class HostRouteGateway {
     }
     const client = await lease.client.catch(error => { if (this.relayClients.get(edgeId) === lease) this.relayClients.delete(edgeId); throw error })
     if (this.relayClients.get(edgeId) !== lease) denied('This Relay edge changed while opening. Keep its original operation.', 'HOST_ROUTE_EDGE_UNAVAILABLE')
-    const port = hostRouteTransport(client)
-    return { ...port, identity: async signal => {
-      const target = await port.identity(signal)
+    return { client, identity: async (signal?: AbortSignal) => {
+      const target = await client.call('route.identity', {}, signal ? { signal } : {})
       if (!isDeepStrictEqual(binding.target, target)) denied('The Relay endpoint answers for another original Core.', 'HOST_ROUTE_TARGET_MISMATCH')
       return target
     } }
+  }
+  private async transport(edgeId: string, relay: boolean, expectedTarget?: HostRouteIdentity): Promise<HostRouteTransport> {
+    if (!relay) return await this.options.edge(edgeId)
+    const { client, identity } = await this.relayClient(edgeId, expectedTarget)
+    return { ...hostRouteTransport(client), identity }
+  }
+  /** Borrow the configured device carrier only for this original Node's published resources. */
+  async relayNodeResources(input: NodeRelayResourceRoute, context: AgentMuxRpcCallContext) {
+    const principal = this.originalUser(context)
+    if (principal.kind !== 'user' || context.transport !== 'unix')
+      denied('Reading through a saved Relay edge requires the local user transport.', 'HOST_ROUTE_ACTOR_REQUIRED')
+    await this.state()
+    const binding = this.policy.relayEdges.get(input.relayEdgeId)
+    if (!binding) denied('This exact saved Relay edge is unavailable.', 'HOST_ROUTE_EDGE_UNAVAILABLE')
+    if (binding.target.runtimeId !== input.expectedRuntimeId)
+      denied('The saved Relay edge pins another original Runtime.', 'HOST_ROUTE_TARGET_MISMATCH')
+    const reader = this.activeContext(context, () => {
+      if (!isDeepStrictEqual(this.policy.relayEdges.get(input.relayEdgeId), binding))
+        denied('The saved Relay edge changed during the resource read.', 'HOST_ROUTE_EDGE_UNAVAILABLE')
+    })
+    try {
+      await reader.current()
+      const { client, identity } = await this.relayClient(input.relayEdgeId, binding.target)
+      await identity(reader.signal)
+      await reader.current()
+      const result = await client.call('node.resources', { hostId: 'local', expectedRuntimeId: input.expectedRuntimeId }, { signal: reader.signal })
+      await reader.current()
+      return result
+    } finally { reader.dispose() }
   }
   async identity(): Promise<HostRouteIdentity> { return await this.options.authority.identity() }
   private async discovery(context: AgentMuxRpcCallContext) {

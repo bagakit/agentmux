@@ -16,18 +16,19 @@ const summaries: Record<NodePublishingMethod, string> = {
 };
 const inputs: Record<NodePublishingMethod, string> = {
     'settings.node.inspect': '{operationId?,target?:{hostId,expectedRuntimeId}}', 'settings.node.configure': '{target?:{hostId,expectedRuntimeId},expectedRevision,operationId,policy:{alias,shareResources,allowedPaths,deniedPaths,defaultPath,mapLocation?:{coordinates,label,estimatePublicEgress}}}',
-    'settings.node.resources': '{}', 'node.inspect': '{hostId,expectedRuntimeId?}', 'node.location': '{hostId,expectedRuntimeId?}', 'node.resources': '{hostId,expectedRuntimeId?}',
+    'settings.node.resources': '{}', 'node.inspect': '{hostId,expectedRuntimeId?}', 'node.location': '{hostId,expectedRuntimeId?}', 'node.resources': '{hostId,expectedRuntimeId?} or {relayEdgeId,expectedRuntimeId}',
     'node.files.list': '{hostId,expectedRuntimeId?,root:{runtimeId,rootId,policyRevision},path,offset?,limit?,expectedRevision?}',
     'node.files.read': '{hostId,expectedRuntimeId?,root:{runtimeId,rootId,policyRevision},path,offset?,maxBytes?,expectedRevision?}',
     'node.resolve': '{hostId,expectedRuntimeId?,alias?}'
 };
 export const NODE_PUBLISHING_CLI_COMMANDS: readonly AgentMuxCliCommand[] = (Object.keys(NODE_PUBLISHING_METHODS) as NodePublishingMethod[]).map(method => {
     const route = method === 'node.location' || method === 'node.inspect' || method === 'node.resources' || method === 'node.resolve';
+    const relayResource = method === 'node.resources';
     const operatorPolicy = method === 'settings.node.inspect' || method === 'settings.node.configure';
     const optional = method === 'settings.node.inspect' || method === 'settings.node.resources';
-    return { method, usage: operatorPolicy ? '[--host ID --expected-runtime ID] ' + (optional ? '[--input <FILE|->]' : '--input <FILE|->') : route ? '[--host ID] [--expected-runtime ID]' + (method === 'node.resolve' ? ' [--alias LABEL]' : '') : optional ? '[--input <FILE|->]' : '--input <FILE|->', summary: summaries[method],
-        flags: operatorPolicy ? { '--host': 'value', '--expected-runtime': 'value', '--input': 'data' } : route ? { '--host': 'value', '--expected-runtime': 'value', ...(method === 'node.resolve' ? { '--alias': 'data' as const } : {}) } : { '--input': 'data' },
-        details: `JSON input: ${inputs[method]}. Node publication is not an OS sandbox or owner grant. Paths are literal; published references contain no private absolute path. Keep the original root/policy/file revision when paging. After an unknown policy save inspect the same operationId; never replay it. Read amux node --skill.`,
+    return { method, usage: operatorPolicy ? '[--host ID --expected-runtime ID] ' + (optional ? '[--input <FILE|->]' : '--input <FILE|->') : relayResource ? '([--host ID] [--expected-runtime ID] | --relay-edge ID --expected-runtime ID)' : route ? '[--host ID] [--expected-runtime ID]' + (method === 'node.resolve' ? ' [--alias LABEL]' : '') : optional ? '[--input <FILE|->]' : '--input <FILE|->', summary: summaries[method],
+        flags: operatorPolicy ? { '--host': 'value', '--expected-runtime': 'value', '--input': 'data' } : route ? { '--host': 'value', '--expected-runtime': 'value', ...(relayResource ? { '--relay-edge': 'value' as const } : {}), ...(method === 'node.resolve' ? { '--alias': 'data' as const } : {}) } : { '--input': 'data' },
+        details: `JSON input: ${inputs[method]}. ${relayResource ? 'Discover saved Relay edges with route edges. The local user may read the target’s published resources through one exact saved edge. ' : ''}Node publication is not an OS sandbox or owner grant. Paths are literal; published references contain no private absolute path. Keep the original root/policy/file revision when paging. After an unknown policy save inspect the same operationId; never replay it. Read amux node --skill.`,
         parse: async (args: readonly string[]) => {
       args = expandCliOptionAssignments(args)
             let value: unknown;
@@ -44,15 +45,15 @@ export const NODE_PUBLISHING_CLI_COMMANDS: readonly AgentMuxCliCommand[] = (Obje
                 value = flags.has('--host') ? { ...original, target: { hostId: flags.get('--host'), expectedRuntimeId: flags.get('--expected-runtime') } } : original;
             }
             else if (route) {
-                const result: Record<string, unknown> = { hostId: 'local' }, seen = new Set<string>();
+                const result: Record<string, unknown> = {}, seen = new Set<string>();
                 for (let i = 0; i < args.length; i += 2) {
                     const flag = args[i]!, v = args[i + 1];
-                    if (seen.has(flag) || v === undefined || !['--host', '--expected-runtime', ...(method === 'node.resolve' ? ['--alias'] : [])].includes(flag))
+                    if (seen.has(flag) || v === undefined || !['--host', '--expected-runtime', ...(relayResource ? ['--relay-edge'] : []), ...(method === 'node.resolve' ? ['--alias'] : [])].includes(flag))
                         throw new AgentMuxError('Use the exact registered Node options once with literal values.', 'INVALID_CLI_ARGUMENT');
                     seen.add(flag);
-                    result[flag === '--host' ? 'hostId' : flag === '--alias' ? 'alias' : 'expectedRuntimeId'] = v;
+                    result[flag === '--host' ? 'hostId' : flag === '--alias' ? 'alias' : flag === '--relay-edge' ? 'relayEdgeId' : 'expectedRuntimeId'] = v;
                 }
-                value = result;
+                value = 'relayEdgeId' in result ? result : { hostId: 'local', ...result };
             }
             else if (!args.length && optional)
                 value = {};

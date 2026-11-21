@@ -18,7 +18,7 @@ export function parseDesktopHostRouteTarget(value: unknown, method: DesktopHostR
   const input = value as Record<string, unknown>
   if (Object.keys(input).some(key => !['hostId', 'expectedRuntimeId', 'via'].includes(key))) invalid()
   const hostId = id(input.hostId), expectedRuntimeId = input.expectedRuntimeId === undefined ? undefined : id(input.expectedRuntimeId)
-  const selectsLocalOwner = method === 'route.choices' && hostId === 'local'
+  const selectsLocalOwner = hostId === 'local' && (method === 'route.choices' || method === 'route.edges')
   if (expectedRuntimeId === undefined && (input.via !== undefined || !selectsLocalOwner && method !== 'route.identity')) invalid()
   if (input.via === undefined) return { hostId, ...(expectedRuntimeId === undefined ? {} : { expectedRuntimeId }) }
   if (expectedRuntimeId === undefined) invalid()

@@ -155,6 +155,7 @@ export type NodeRoute = {
     hostId: string;
     expectedRuntimeId?: string;
 };
+export type NodeRelayResourceRoute = { relayEdgeId: string; expectedRuntimeId: string };
 export type NodeFileTarget = NodeRoute & {
     root: NodeRootReference;
     path: string;
@@ -184,7 +185,7 @@ export type NodePublishingParams = {
     'settings.node.resources': Record<string, never>;
     'node.location': NodeRoute;
     'node.inspect': NodeRoute;
-    'node.resources': NodeRoute;
+    'node.resources': NodeRoute | NodeRelayResourceRoute;
     'node.files.list': NodeFileTarget & {
         offset?: number;
         limit?: number;
@@ -260,6 +261,10 @@ export function parseNodePublishingParams<M extends NodePublishingMethod>(method
     if (method === 'settings.node.resources') {
         rpcRecord(value, []);
         return {} as NodePublishingParams[M];
+    }
+    if (method === 'node.resources' && Object.hasOwn(rpcRecord(value), 'relayEdgeId')) {
+        const p = rpcRecord(value, ['relayEdgeId', 'expectedRuntimeId']);
+        return { relayEdgeId: rpcString(p.relayEdgeId, 'Exact saved Relay edge'), expectedRuntimeId: rpcString(p.expectedRuntimeId, 'Expected original Node Runtime') } as NodePublishingParams[M];
     }
     const p = rpcRecord(value, ['hostId', 'expectedRuntimeId', ...(method === 'node.resolve' ? ['alias'] : []), ...(method.startsWith('node.files.') ? ['root', 'path', ...(method === 'node.files.list' ? ['offset', 'limit', 'expectedRevision'] : ['offset', 'maxBytes', 'expectedRevision'])] : [])]);
     const result: Record<string, unknown> = { hostId: rpcString(p.hostId, 'Exact Node route') };
