@@ -1,5 +1,5 @@
 import { surfaceNavigationVisibility, type SurfaceNavigationInput } from './surface-navigation-visibility'
-import { documentKey, type WorkbenchSurface, type WorkbenchTab } from './workbench-tabs'
+import { documentKey, type WorkbenchSurface, type WorkbenchTab, fileDocumentKey } from './workbench-tabs'
 import { assertUnreachableSurface } from './workbench-surface-kinds'
 import type { SurfaceMemoryCandidate } from './surface-memory-budget'
 
@@ -31,7 +31,7 @@ function reclaimableResource(
         ownerPresent: true, canRebuild: true, protected: false
       }
     case 'file': {
-      const key = documentKey(surface.workspaceId, surface.path)
+      const key = fileDocumentKey(surface)
       const documentPresent = Object.hasOwn(input.documents, key)
       return {
         kind: 'monaco',

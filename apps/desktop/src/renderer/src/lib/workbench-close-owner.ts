@@ -1,7 +1,7 @@
 import { AgentMuxError } from '@agentmux/core/control'
 import { spaceCloseDigest, type SpaceClosePrepare, type SpaceCloseProjection, type SpaceCloseReceipt } from '@agentmux/core/space-close'
 import type { AppState } from '../store'
-import { documentKey, removeWorkbenchRegion, workbenchSurfaces } from './workbench-tabs'
+import { documentKey, removeWorkbenchRegion, workbenchSurfaces, fileDocumentKey } from './workbench-tabs'
 import { planWorkbenchViewClose, workbenchRegionCloseTarget, reconcileWorkbenchViewClose, workbenchViewCloseStillApproved,
   browserAgentBinding, closingWorkbenchReservations, type WorkbenchViewClosePlan, type WorkbenchViewCloseSurfaceOwner } from './workbench-view-close'
 import { documentLifetime, fileSaveTails } from './file-document-bookkeeping'
@@ -88,7 +88,7 @@ export function captureWorkbenchClose(state: State, input: SpaceClosePrepare): S
     const outside = new Set<string>()
     if (documents.size) for (const tab of Object.values(state.tabs)) for (const surface of workbenchSurfaces(tab)) {
       if (surface.kind !== 'file' || tab.id === plan.tabId && closingRegions.has(surface.regionId)) continue
-      const key = documentKey(surface.workspaceId, surface.path)
+      const key = fileDocumentKey(surface)
       if (documents.has(key)) outside.add(key)
     }
     const workspaces = new Map(state.config?.workspaces.map(w => [w.id, w]) ?? [])

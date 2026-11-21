@@ -20,7 +20,7 @@ import { noteBlockSelectionKey } from '../lib/note-block-selection'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { surveyInitialZoneSelection, surveySelectReference } from '../lib/survey-workface'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
-import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
 import { useAppStore } from '../store'
 import { NoteFileView } from './NoteFileView'
 import { noteReadingStyle } from '../lib/note-reading-style'
@@ -40,7 +40,7 @@ const SourceScopeIcon = semanticIconComponent('status.unknown')
 /** Rich presentation on the original File surface and its original update/save/reveal owner. */
 export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId: string; surface: FileWorkbenchSurface; visible?: boolean }) {
   const ownerDocument = useWorkbenchDocument()
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const presentationId = useId(), occurrence = `${surface.regionId}/${presentationId}`
   const presentation = useWorkbenchBrowserPresentation()
   // A passive visible preview reads the original content without claiming input.

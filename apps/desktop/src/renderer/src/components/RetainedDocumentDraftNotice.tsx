@@ -1,6 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
 import { useAppStore } from '../store'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
@@ -55,7 +55,7 @@ export function RetainedDocumentDrafts({ tabId, surface, active, observation, in
   tabId: string; surface: FileWorkbenchSurface; active: boolean
   observation: ReturnType<typeof useNoteConversionObservation>; inPanel?: boolean
 }) {
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const retainedDrafts = useAppStore(state => state.retainedDocumentDrafts[key])
   const conversion = useAppStore(state => state.documents[key]?.noteConversion)
   const count = retainedDrafts?.length ?? 0

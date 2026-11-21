@@ -7,7 +7,7 @@ import type { FileWorkbenchState } from './file-workbench-state'
 import { effectiveFileRegionMode, fileSupportsInlinePreview, publicFileRegionMode, storedFileRegionMode, type EditorRegionMode } from './file-region-presentation'
 import { scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control'
-import { documentKey } from './workbench-tabs'
+import { documentKey, fileDocumentKey } from './workbench-tabs'
 import { awaitDesktopPresentation, captureDesktopInput, desktopInputPreserved } from './desktop-presentation'
 
 export type WorkfaceFileViewPorts = {
@@ -36,7 +36,7 @@ export async function executeWorkfaceFileView(ports: WorkfaceFileViewPorts,
   if (owners.length !== 1) return refuse('REGION_NOT_OPEN', 'The exact original Region entity is missing or ambiguous.')
   const tab = owners[0]!, surface = tab.regions[id]!
   if (surface.kind !== 'file') return refuse('SPACE_REGION_KIND', 'This command changes only a File Region presentation.')
-  const key = documentKey(surface.workspaceId, surface.path), format = workspaceFileFormat(surface.path)
+  const key = fileDocumentKey(surface), format = workspaceFileFormat(surface.path)
   const topicWorkspace = state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
   const topics = scratchTopicsForWorkspace(state.scratchTopicSnapshots, topicWorkspace) ?? []
   const catalog = spatialCatalog(state, topics)

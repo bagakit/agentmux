@@ -18,7 +18,7 @@ import { bindingById, monacoKeybindingFor } from '../lib/shortcut-registry'
 import { regionCaretFocusTargets } from '../lib/region-focus'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { desktopElementVisible } from '../lib/desktop-presentation'
-import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
 import { useAppStore } from '../store'
 import { cancelFileRegionFormat, formatFileRegion, registerFileRegionFormatter } from '../lib/file-formats/format-file-region'
 import { monacoFormatAdapter } from '../lib/file-formats/monaco-format-adapter'
@@ -39,7 +39,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
   viewState: RefObject<FileEditorViewState | null>
 }) {
   const hostDocument = useWorkbenchDocument()
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const document = useAppStore(state => state.documents[key])
   const revealTarget = useAppStore(state => state.documentRevealTargets[key])
   const update = useAppStore(state => state.updateDocument)
@@ -146,7 +146,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
     if (!binding) throw new Error('editor.save is missing from the shortcut registry; save would have no key')
     editor.addCommand(monacoKeybindingFor(binding, monaco), () => {
       const state = useAppStore.getState()
-      const currentKey = documentKey(surface.workspaceId, surface.path)
+      const currentKey = fileDocumentKey(surface)
       const action = editorSaveAction({
         dirty: Boolean(state.dirtyDocuments[currentKey]),
         saving: Boolean(state.savingDocuments[currentKey]),
@@ -212,7 +212,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
         ...(action.precondition ? { precondition: action.precondition } : {}),
         run: (ed) => {
           const state = useAppStore.getState()
-          const currentKey = documentKey(surface.workspaceId, surface.path)
+          const currentKey = fileDocumentKey(surface)
           const doc = state.documents[currentKey]
           if (!doc) return
           const workspace = state.config?.workspaces.find((item) => item.id === surface.workspaceId)

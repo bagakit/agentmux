@@ -9,7 +9,7 @@ import type { AppConfig, WorkspaceRecord, FileDocument } from '../../../shared/c
 import type { SourceAgentLocation, SpaceMountRecord, SpaceMountView } from '../../../shared/space-mount'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { mountedSpaceInput, mountedSpaceInputs, mountedSpaceRegions, mountedSpaceTarget, editMountedSpaceInput, type MountedSpaceInput } from './space-mount-view'
-import { documentKey, sourceRegionProjectionReference, type WorkbenchTab, type FileWorkbenchSurface } from './workbench-tabs'
+import { documentKey, sourceRegionProjectionReference, type WorkbenchTab, type FileWorkbenchSurface, fileDocumentKey } from './workbench-tabs'
 import type { LauncherSourceExecution } from './launcher-source'
 import type { OrdinaryMemberReference, OrdinarySpaceMember } from './ordinary-space-member'
 
@@ -127,8 +127,8 @@ export function reconcileOriginalSourceProjection<T extends OriginalSpaceSelecti
   // input. Keep that original workface until its existing document owner settles it.
   const retained = Object.values(state.tabs).filter(tab => tab.source && spaceMountKey(tab.source.reference) === key &&
     tab.source.zoneId === target.zoneId && tab.source.workspaceId === target.workspaceId && (state.closingWorkbenchViews?.[tab.id] ||
-      Object.values(tab.regions).some(surface => surface.kind === 'file' && (state.dirtyDocuments?.[documentKey(surface.workspaceId, surface.path)] ||
-        state.documentIssues?.[documentKey(surface.workspaceId, surface.path)] && state.documents?.[documentKey(surface.workspaceId, surface.path)]))))
+      Object.values(tab.regions).some(surface => surface.kind === 'file' && (state.dirtyDocuments?.[fileDocumentKey(surface)] ||
+        state.documentIssues?.[fileDocumentKey(surface)] && state.documents?.[fileDocumentKey(surface)]))))
   if (!currentLayout && savedView?.tabLayouts[legacyLauncherId(target)] && !retainedLaunchers.length) {
     const tabId = 'new-work:' + target.zoneId, source = sourceAddress(target, tabId), regionId = 'new-work'
     retainedLaunchers.push({ id: launcherId, workspaceId, titleRegionId: originalSourceRegionProjectionId(target, regionId),

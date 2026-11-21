@@ -17,7 +17,7 @@ import { detectLanguage } from '../lib/language-detect'
 import { FilePathLabel } from './FilePathLabel'
 import { useNoteFileName } from '../lib/note-source-name'
 import { useMonacoTheme } from '../hooks/useMonacoTheme'
-import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
 import { originalSshFileProblem, useAppStore } from '../store'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { EditorReleasedState } from './EditorReleasedState'
@@ -100,7 +100,7 @@ export function EditorPane({
   previewReadsSavedFile?: boolean
   extraActions?: ReactNode
 }) {
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const previewLabel = previewReadsSavedFile ? 'Preview saved file' : 'Preview current content'
   const noteName = useNoteFileName(surface.workspaceId, surface.path)
   const note = workspaceFileFormat(surface.path).sourcePreview === 'note'

@@ -5,7 +5,7 @@ import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import type { ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
-import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 import { NoteVersionHistory } from './NoteVersionHistory'
 import { NoteConflictReview } from './NoteConflictReview'
@@ -19,7 +19,7 @@ type Observation = ReturnType<typeof useNoteConversionObservation>
 export function NoteRecoverySummary({ surface, observation, onView }: {
   surface: FileWorkbenchSurface; observation: Observation; onView(element: HTMLElement): void
 }) {
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const doc = useAppStore(state => state.documents[key])
   const issue = useAppStore(state => state.documentIssues[key])
   const drafts = useAppStore(state => state.retainedDocumentDrafts[key])
@@ -45,7 +45,7 @@ export function NoteRecoveryDrawer({ tabId, surface, active, section, onSection,
   onSection(section: NoteRecoverySection): void; expanded: boolean; onExpand(): void
   onCloseAutoFocus(event: Event): void; observation: Observation; children: ReactNode
 }) {
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const doc = useAppStore(state => state.documents[key])
   const drafts = useAppStore(state => state.retainedDocumentDrafts[key])
   const issue = useAppStore(state => state.documentIssues[key])

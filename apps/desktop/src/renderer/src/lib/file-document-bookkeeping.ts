@@ -8,7 +8,8 @@ import {
   titleWorkbenchSurface,
   workbenchSurfaces,
   type FileWorkbenchSurface,
-  type WorkbenchTab
+  type WorkbenchTab,
+  fileDocumentKey
 } from './workbench-tabs'
 
 /**
@@ -73,7 +74,7 @@ export function isScratchTopicDocument(surface: FileWorkbenchSurface): boolean {
 
 function openFileRefs(tabs: Readonly<Record<string, WorkbenchTab>>): Map<string, FileWorkbenchSurface> {
   return new Map(Object.values(tabs).flatMap((tab) => workbenchSurfaces(tab).flatMap((surface) => (
-    surface.kind === 'file' ? [[documentKey(surface.workspaceId, surface.path), surface] as const] : []
+    surface.kind === 'file' ? [[fileDocumentKey(surface), surface] as const] : []
   ))))
 }
 

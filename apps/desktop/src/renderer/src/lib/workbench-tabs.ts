@@ -66,6 +66,8 @@ export type FileWorkbenchSurface = {
   kind: 'file'
   workspaceId: string
   path: string
+  /** Private document ownership, independent of the durable Workspace address. */
+  documentScope?: string
 }
 
 export type GitWorkbenchSurface = {
@@ -429,6 +431,14 @@ export const fileViewPointerKey = (tabId: string, regionId: string) => tabId + '
 
 export function documentKey(workspaceId: string, path: string): string {
   return `${workspaceId}\0${path}`
+}
+
+export function fileDocumentWorkspace(surface: Pick<FileWorkbenchSurface, 'workspaceId' | 'documentScope'>): string {
+  return surface.documentScope ?? surface.workspaceId
+}
+
+export function fileDocumentKey(surface: Pick<FileWorkbenchSurface, 'workspaceId' | 'documentScope' | 'path'>): string {
+  return documentKey(fileDocumentWorkspace(surface), surface.path)
 }
 
 export function workspaceForSession(config: AppConfig | null, session: Pick<SessionSnapshot, 'hostId' | 'workspacePath'>, topics?: readonly import('@agentmux/host/mote-model').ScratchTopicSnapshot[] | null) {

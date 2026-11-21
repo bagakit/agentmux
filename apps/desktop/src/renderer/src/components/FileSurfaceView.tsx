@@ -3,7 +3,7 @@ import { RovingToolbar, RovingToolbarButton } from '@agentmux/client-ui/componen
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { WORKSPACE_FILE_MAX_BYTES } from '@agentmux/host/workspace-file-bytes'
 import { workspaceFileFormat } from '@agentmux/editor-extensions/catalog'
-import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
 import { joinWorkspacePath } from '../lib/workspace-paths'
 import { effectiveFileRegionMode } from '../lib/file-region-presentation'
 import { fileNavigationSelection, originalSshFileProblem, useAppStore, currentCoreSpatialGraph } from '../store'
@@ -29,7 +29,7 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
 }) {
   const presentation = useWorkbenchBrowserPresentation()
   const reference = presentation.reference?.tabId === tabId ? { ...presentation.reference, regionId: surface.regionId } : undefined
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const doc = useAppStore(state => state.documents[key])
   const sshProblem = useAppStore(state => originalSshFileProblem(state, surface.workspaceId, surface.path))
   const binary = useAppStore(state => state.documentIssues[key]?.kind === 'binary')

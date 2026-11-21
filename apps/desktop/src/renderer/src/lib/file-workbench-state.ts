@@ -18,7 +18,8 @@ import {
   titleWorkbenchSurface,
   workbenchSurfaces,
   type FileWorkbenchSurface,
-  type WorkbenchTab
+  type WorkbenchTab,
+  fileDocumentKey
 } from './workbench-tabs'
 import { isPathWithinSubtree, remapPathWithinSubtree } from './workspace-paths'
 import {
@@ -616,7 +617,7 @@ export function reconcileWorkbenchFileProjection(
   const savingDocuments = { ...state.savingDocuments }
   const openDocumentKeys = new Set(Object.values(topology.tabs).flatMap((tab) => (
     workbenchSurfaces(tab).flatMap((surface) => (
-      surface.kind === 'file' ? [documentKey(surface.workspaceId, surface.path)] : []
+      surface.kind === 'file' ? [fileDocumentKey(surface)] : []
     ))
   )))
   for (const key of fileDocumentConsumerKeys()) openDocumentKeys.add(key)
@@ -628,7 +629,7 @@ export function reconcileWorkbenchFileProjection(
   if (state.tabs !== topology.tabs) for (const tab of Object.values(state.tabs)) {
     if (topology.tabs[tab.id] === tab) continue
     for (const surface of workbenchSurfaces(tab)) if (surface.kind === 'file') {
-      const key = documentKey(surface.workspaceId, surface.path)
+      const key = fileDocumentKey(surface)
       if (!openDocumentKeys.has(key)) removedDocumentKeys.add(key)
     }
   }

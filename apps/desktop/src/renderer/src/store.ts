@@ -495,7 +495,8 @@ import {
   type LauncherWorkbenchSurface,
   type TerminalWorkbenchSurface,
   type WorkbenchSurface,
-  type WorkbenchTab
+  type WorkbenchTab,
+  fileDocumentKey
 } from './lib/workbench-tabs'
 import { assertUnreachableSurface, isAgentOrLauncherSurface, isSessionSurface, surfaceCloseObligations } from './lib/workbench-surface-kinds'
 import { resolveSpatialCommit } from './lib/control-spatial-commit'
@@ -2563,7 +2564,7 @@ function updateNoteInput(tabId: string, content: string, editorBeforeContent: st
   updateNoteFileInput({ workspaceId: surface.workspaceId, path: surface.path }, content, editorBeforeContent)
 }
 function updateNoteFileInput(surface: { workspaceId: string; path: string }, content: string, editorBeforeContent: string): void {
-  const state = useAppStore.getState(), key = documentKey(surface.workspaceId, surface.path), document = state.documents[key]
+  const state = useAppStore.getState(), key = fileDocumentKey(surface), document = state.documents[key]
   if (!document || content === document.content) return
   const pending = document.noteEditing?.input, workspace = state.config?.workspaces.find(item => item.id === surface.workspaceId)
   if (!pending && editorBeforeContent === document.content) { setAuthoredWorkbench(current => reduceFileDocumentContent(current, surface.workspaceId, surface.path, content)); return }
@@ -2597,7 +2598,7 @@ function readNoteHistoryTarget(tabId: string, regionId: string, noteId: string, 
 async function readNoteHistoryTarget(tabId: string, regionId: string, noteId: string, allowDeleted = false): Promise<NoteHistoryInspection> {
   const state = useAppStore.getState(), tab = state.tabs[tabId], surface = tab?.regions[regionId]
   if (surface?.kind !== 'file') throw Error('The original Note file occurrence is unavailable.')
-  const key = documentKey(surface.workspaceId, surface.path), lifetime = documentLifetime(key)
+  const key = fileDocumentKey(surface), lifetime = documentLifetime(key)
   const binding = state.documents[key]?.readSource
   if (binding) {
     const original = structuredClone(binding), observed = (await api.sourceFiles.call(original.target, 'file.read', original.query)).result
@@ -3409,7 +3410,7 @@ async function applyNoteShareResult(key: string, original: NoteShareAttempt, res
 async function enqueueNoteShareSave(tabId: string, regionId?: string, explicit?: NoteFileTarget, overwrite = false, ancestors: ReadonlySet<string> = new Set(), explicitRead?: import('@agentmux/core/files').FileReadParams): Promise<boolean> {
   const initial = useAppStore.getState(), surface = explicit ?? fileSurface(initial.tabs[tabId], regionId)
   if (!surface) return false
-  const key = documentKey(surface.workspaceId, surface.path), retained = originalNoteShareAttempt(key)
+  const key = fileDocumentKey(surface), retained = originalNoteShareAttempt(key)
   if (initial.documents[key]?.readSource) {
     noteShareNamespaceIssue(key)
     useAppStore.setState(state => reduceDocumentWriteError(state, surface.workspaceId, surface.path, 'NOTE_SHARED_NAMESPACE_UNCONFIRMED',
@@ -3571,7 +3572,7 @@ async function enqueueFileSave(
   const initialTab = useAppStore.getState().tabs[tabId]
   const initialSurface = target ?? originalSourceFileSurface(useAppStore.getState(), tabId, regionId) ?? fileSurface(initialTab, regionId)
   if (!initialSurface || initialSurface.workspaceId === undefined || initialSurface.path === undefined) return
-  const key = documentKey(initialSurface.workspaceId, initialSurface.path)
+  const key = fileDocumentKey(initialSurface)
   // An older Main sharing request keeps its own complete recovery packet. It cannot
   // occupy the current Source text-save slot or become that Source's receipt.
   useAppStore.setState(state => {
@@ -3599,7 +3600,7 @@ async function enqueueFileSave(
     const tab = state.tabs[tabId]
     const surface = target ?? originalSourceFileSurface(state, tabId, regionId) ?? fileSurface(tab, regionId)
     if (!surface || surface.workspaceId === undefined || surface.path === undefined) return
-    const currentKey = documentKey(surface.workspaceId, surface.path)
+    const currentKey = fileDocumentKey(surface)
     const configuredResource = originalSpaceWorkspace(state, surface.workspaceId, currentCoreSpatialGraph())
     const targetHeader = readNoteMarkdownHeader(state.documents[currentKey]?.content ?? '')
     if (target && (configuredResource?.hostId !== target.hostId || configuredResource.path !== target.workspacePath || targetHeader.status !== 'valid' || targetHeader.noteId !== target.noteId)) {
@@ -3772,7 +3773,7 @@ async function enqueueNoteHistoryAction(tabId: string, regionId: string, selecti
   const operation = Promise.all([previous.catch(() => {}), mutation.catch(() => {})]).then(async () => withAdmittedFileSaves([key], async () => {
     await drainNoteInput(initial.workspaceId, initial.path)
     const state = useAppStore.getState(), surface = fileSurface(state.tabs[tabId], regionId)
-    if (!surface || documentKey(surface.workspaceId, surface.path) !== key || documentLifetime(key) !== lifetime) throw Error('The original history target changed. No action was sent.')
+    if (!surface || fileDocumentKey(surface) !== key || documentLifetime(key) !== lifetime) throw Error('The original history target changed. No action was sent.')
     if (state.documents[key]?.noteEditing?.attempt || state.documents[key]?.noteEditing?.share || state.documents[key]?.noteEditing?.shareUndo) throw Error('The original Note request still needs reconciliation. Its operation and draft are retained; check that same request first.')
     if (state.documents[key]?.readSource && !selected.target.source) throw Error('Original Main history is read-only in this Source workface. Its original owner and packet are retained; no Source action was sent.')
     const observed = await readNoteHistoryTarget(tabId, regionId, selected.target.noteId)
@@ -5083,7 +5084,7 @@ function fileViewOccurrences(tabs: AppState['tabs']): readonly FileViewOccurrenc
   if (tabs === fileOccurrenceTabs) return fileOccurrences
   fileOccurrenceTabs = tabs
   fileOccurrences = Object.values(tabs).flatMap(tab => workbenchSurfaces(tab).flatMap(surface => surface.kind === 'file' ?
-    [{ pointerKey: fileViewPointerKey(tab.id, surface.regionId), key: documentKey(surface.workspaceId, surface.path), workspaceId: surface.workspaceId, path: surface.path }] : []))
+    [{ pointerKey: fileViewPointerKey(tab.id, surface.regionId), key: fileDocumentKey(surface), workspaceId: surface.workspaceId, path: surface.path }] : []))
   return fileOccurrences
 }
 let previousPersistedInputs: ReturnType<typeof selectPersistedInputs> | null = null
@@ -7010,7 +7011,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const layout = state.layouts[reference.displayWorkspaceId]
     if (!presentation.tabHostId || region?.kind !== 'file' || !layout ||
       !groupIds(layout.root).includes(reference.groupId) || !findGroup(layout, reference.groupId)?.tabOrder.includes(reference.tabId)) return
-    const document = state.documents[documentKey(region.workspaceId, region.path)]
+    const document = state.documents[fileDocumentKey(region)]
     const read = document ? parseNoteFile(document) : null
     if (!document || read?.status !== 'valid' || read.note.noteId !== target.noteId ||
       !noteKnowledge([{ location: { workspaceId: region.workspaceId, path: region.path }, document }]).sources[0]?.blocks.has(target.blockId)) return
@@ -9819,7 +9820,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const original = get(), previousTabs = original.tabs, previousTab = previousTabs[target.tabId]
     const originalFiles = !placement && previousTab ? workbenchSurfaces(previousTab).flatMap(surface => {
       if (surface.kind !== 'file') return []
-      const key = documentKey(surface.workspaceId, surface.path)
+      const key = fileDocumentKey(surface)
       return [{ key, document: original.documents[key], generation: original.documentGenerations[key] }]
     }) : []
     let removedTab: WorkbenchTab | undefined, removedTabOrder: readonly string[] = [], collectionChanged = false
@@ -12220,7 +12221,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async adoptNoteCurrentDocument(tabId, regionId) {
     const state = get(), surface = fileSurface(state.tabs[tabId], regionId)
     if (!surface) return
-    const key = documentKey(surface.workspaceId, surface.path), lifetime = documentLifetime(key), original = state.documents[key]
+    const key = fileDocumentKey(surface), lifetime = documentLifetime(key), original = state.documents[key]
     if (!original?.noteEditing?.attempt) return
     const noteId = original.noteEditing.attempt.noteId
     const resource = watchWorkspaceFileResource(surface.workspaceId, { hostId: original.noteEditing.attempt.resource.hostId, path: original.noteEditing.attempt.resource.workspacePath })
@@ -12244,7 +12245,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     setAuthoredWorkbench(state => {
       const surface = fileSurface(state.tabs[tabId], regionId)
       if (!surface) return state
-      const key = documentKey(surface.workspaceId, surface.path), document = state.documents[key]
+      const key = fileDocumentKey(surface), document = state.documents[key]
       const resource = state.config?.workspaces.find(item => item.id === surface.workspaceId)
       if (!document || document.content !== incoming || displayed === incoming || resource?.hostId !== expected.hostId || resource.path !== expected.path) return state
       const shown = readNoteMarkdownHeader(displayed), target = readNoteMarkdownHeader(incoming)
@@ -12260,7 +12261,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async retryNoteInput(tabId, regionId) {
     const surface = fileSurface(get().tabs[tabId], regionId)
     if (!surface) return
-    const key = documentKey(surface.workspaceId, surface.path), input = get().documents[key]?.noteEditing?.input
+    const key = fileDocumentKey(surface), input = get().documents[key]?.noteEditing?.input
     if (!input) return
     set(state => ({ documents: { ...state.documents, [key]: { ...state.documents[key]!, noteEditing: { ...state.documents[key]!.noteEditing, input: { ...input, phase: 'mapping' as const } } } } }))
     await drainNoteInput(surface.workspaceId, surface.path)
@@ -12272,7 +12273,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return () => {
       release()
       const state = get()
-      if (hasFileDocumentConsumer(key) || Object.values(state.tabs).some(tab => workbenchSurfaces(tab).some(surface => surface.kind === 'file' && documentKey(surface.workspaceId, surface.path) === key))) return
+      if (hasFileDocumentConsumer(key) || Object.values(state.tabs).some(tab => workbenchSurfaces(tab).some(surface => surface.kind === 'file' && fileDocumentKey(surface) === key))) return
       // A retained dirty draft remains in the original document projection, but a
       // hidden draft does not need a live filesystem observer or its child process.
       void api.files.unobserve(target.workspaceId, target.path)
@@ -12305,7 +12306,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async saveNoteFile(target) {
     await enqueueFileSave('', false, undefined, target)
     const key = documentKey(target.workspaceId, target.path), state = get()
-    if (!hasFileDocumentConsumer(key) && !state.dirtyDocuments[key] && !hasRecoverableFileBuffer(state.documents[key], state.documentIssues[key]) && !state.documents[key]?.noteEditing?.share && !state.documents[key]?.noteEditing?.shareUndo && !Object.values(state.tabs).some(tab => workbenchSurfaces(tab).some(surface => surface.kind === 'file' && documentKey(surface.workspaceId, surface.path) === key))) {
+    if (!hasFileDocumentConsumer(key) && !state.dirtyDocuments[key] && !hasRecoverableFileBuffer(state.documents[key], state.documentIssues[key]) && !state.documents[key]?.noteEditing?.share && !state.documents[key]?.noteEditing?.shareUndo && !Object.values(state.tabs).some(tab => workbenchSurfaces(tab).some(surface => surface.kind === 'file' && fileDocumentKey(surface) === key))) {
       advanceDocumentLifetime(key)
       set(current => reconcileWorkbenchFileProjection(current, { tabs: current.tabs, layouts: current.layouts }))
     }
@@ -12371,7 +12372,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       const next = reduceDocumentContent(state, tabId, content, regionId), surface = fileSurface(state.tabs[tabId], regionId)
       if (!surface) return next
-      const key = documentKey(surface.workspaceId, surface.path), previous = state.documents[key]
+      const key = fileDocumentKey(surface), previous = state.documents[key]
       if (!previous?.noteEditing?.input || previous.content === content) return next
       return { ...next, documents: { ...next.documents, [key]: { ...next.documents[key]!, noteEditing: { ...next.documents[key]!.noteEditing, input: undefined } } },
         retainedDocumentDrafts: { ...state.retainedDocumentDrafts, [key]: [...state.retainedDocumentDrafts[key] ?? [], previous] } }
@@ -12388,7 +12389,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     setAuthoredWorkbench(state => {
       const surface = fileSurface(state.tabs[tabId], regionId)
       if (!surface) return state
-      const key = documentKey(surface.workspaceId, surface.path)
+      const key = fileDocumentKey(surface)
       const document = state.documents[key], drafts = state.retainedDocumentDrafts[key]
       if (!document || !drafts?.length) return state
       const index = requested ? drafts.indexOf(requested) : 0
@@ -12408,7 +12409,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async reloadDocument(tabId, regionId) {
     const surface = fileSurface(get().tabs[tabId], regionId)
     if (!surface) return
-    const key = documentKey(surface.workspaceId, surface.path)
+    const key = fileDocumentKey(surface)
     const issue = get().documentIssues[key]
     if (issue?.kind === 'changed' && get().documents[key]?.noteEditing?.input?.phase === 'conflict') {
       const lifetime = documentLifetime(key)

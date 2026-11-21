@@ -4,7 +4,7 @@ import { fileActionLocation } from '../../../shared/source-files'
 import { fileViewHost, fileViewReadSource } from '../lib/file-view-path'
 import { api } from '../lib/api'
 import { revealInFileManagerLabel } from '../lib/host-platform'
-import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
 import { useAppStore } from '../store'
 import { useWorkspaceResource } from '../hooks/useWorkspaceResource'
 
@@ -30,7 +30,7 @@ const MediaPlayer = lazy(async () => ({ default: (await import('@agentmux/editor
 
 export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary, onShowSource, hasUnsavedSource }: { tabId: string; surface: FileWorkbenchSurface; visible?: boolean; onRetryBinary?: () => void; onShowSource?: () => void; hasUnsavedSource?: boolean }) {
   const [bookAttempt, setBookAttempt] = useState(0)
-  const key = documentKey(surface.workspaceId, surface.path)
+  const key = fileDocumentKey(surface)
   const binary = useAppStore(state => state.documentIssues[key]?.kind === 'binary' ? state.documentIssues[key] : null)
   const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
   const location = fileActionLocation(surface.workspaceId, surface.path, source)

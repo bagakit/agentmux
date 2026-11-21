@@ -117,7 +117,8 @@ import {
   titleWorkbenchSurface,
   workbenchSurfaces,
   type WorkbenchSurface,
-  type WorkbenchTab
+  type WorkbenchTab,
+  fileDocumentKey
 } from '../lib/workbench-tabs'
 import { assertUnreachableSurface, isSessionSurface } from '../lib/workbench-surface-kinds'
 import {
@@ -273,7 +274,7 @@ function SortableWorkbenchTab({
   const unplacedGroup = projection?.entity.kind === 'zone' && group.id === workbenchZoneUnplacedGroupId(projection.entity.zoneId)
   const dirty =
     surface.kind === 'file'
-      ? Boolean(dirtyDocuments[documentKey(surface.workspaceId, surface.path)])
+      ? Boolean(dirtyDocuments[fileDocumentKey(surface)])
       : false
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: tab.id,

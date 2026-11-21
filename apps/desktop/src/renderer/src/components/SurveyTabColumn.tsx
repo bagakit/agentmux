@@ -4,7 +4,7 @@ import type { SurveyCompositionSelectionControl, SurveyContentDrag, SurveyTabDro
 import { surveyContentKey, useSurveyContentDrag } from '../lib/survey-composition-drag'
 import { workReferenceHostId } from '../lib/agent-work-mode'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { documentKey, titleWorkbenchSurface, workbenchSurfaces, type WorkbenchTab } from '../lib/workbench-tabs'
+import { documentKey, titleWorkbenchSurface, workbenchSurfaces, type WorkbenchTab, fileDocumentKey } from '../lib/workbench-tabs'
 import { surveyBrowserControl } from '../lib/survey-workface'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
 import { useWorkbenchTabNameMetadata, useWorkbenchTabRecord, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
@@ -37,7 +37,7 @@ export function SurveyTabColumn({ tab, zoneId, order, selected, onSelect, onClos
   const timelines = useWorkbenchTabRecord('timelines', tab)
   const config = useAppStore(state => state.config)
   const surface = titleWorkbenchSurface(tab)
-  const document = useAppStore(state => surface.kind === 'file' ? state.documents[documentKey(surface.workspaceId, surface.path)] : undefined)
+  const document = useAppStore(state => surface.kind === 'file' ? state.documents[fileDocumentKey(surface)] : undefined)
   const noteName = useNoteFileName(surface.kind === 'file' ? surface.workspaceId : undefined, surface.kind === 'file' ? surface.path : undefined)
   const title = workbenchTabDisplayName(tab, sessions, names, timelines, metadata, noteName)
   const agentFacts = tabMarkAgentFactsFor(sessions, config?.executors, config?.appearance.agentAvatars, config ? workReferenceHostId(config.hosts) : null)
