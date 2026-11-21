@@ -73,11 +73,49 @@ it('retries an unchanged accepted view on the Desktop path, retaining selected D
 
   await act(async () => { await appendFile(f.path, jsonl([original('later', 'A later original continues the same native cut.')])) })
   await wait(() => expect(host.querySelector('[data-native-record-id="later"]')?.textContent ?? '').toContain('A later original'))
+  expect(responses[1]!.update).toEqual({ kind: 'relative', base: { id: responses[0]!.window.id, revision: responses[0]!.window.revision } })
+  expect(responses[1]!.items.filter(entry => entry.kind === 'base')).toEqual([{ kind: 'base', from: 0, count: 1 }])
   expect(originalNode()).toBe(selected)
   expect(getSelection()!.getRangeAt(0)).toBe(range)
   expect(requests.mock.calls[2]![0]).toEqual(requests.mock.calls[1]![0])
   const projected = projectWindow.mock.calls.map(([snapshot]) => snapshot)
   expect(projected.length).toBeGreaterThanOrEqual(2)
   expect(projected.length, 'Admission and presentation must share the same original projection').toBe(new Set(projected).size)
+  expect(f.controls.every(control => !control.mock.calls.length)).toBe(true)
+})
+
+it('shows real adjacent earlier records from a relative frame while keeping the accepted head nodes', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 105 }, (_, index) =>
+    original('adjacent-' + index, 'Original adjacent message ' + index))))
+  closes.push(f.close)
+  const bridge = await desktopConversationReadBridge(f, closes)
+  const pages: Awaited<ReturnType<typeof bridge.readAgentConversation>>[] = []
+  vi.mocked(api.conversation.readAgentConversation).mockImplementation(async (...args) => {
+    const page = await bridge.readAgentConversation(...args)
+    pages.push(page)
+    return page
+  })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createClientUiRoot(host)
+  closes.push(async () => { await act(async () => root.unmount()); host.remove() })
+  const control = { hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }
+  await act(async () => root.render(<ActivityView {...activityReadingProps({ control, workspaceRoot: f.root })} />))
+  const node = (index: number) => host.querySelector(`[data-native-record-id="adjacent-${index}"]`)
+  const earlier = () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Earlier')
+  await wait(() => { expect(node(104)).not.toBeNull(); expect(earlier()?.disabled).toBe(false) })
+  const head = node(104)!
+  expect(node(0)).toBeNull()
+  await act(async () => { earlier()!.click() })
+  await wait(() => expect(node(0)?.textContent ?? '').toContain('Original adjacent message 0'))
+  expect(node(104)).toBe(head)
+  const relative = pages.filter(page => typeof page.update === 'object')
+  expect(relative).toHaveLength(1)
+  expect(relative[0]!.items.filter(entry => entry.kind === 'base')).toEqual([{ kind: 'base', from: 0, count: 100 }])
+  expect(relative[0]!.items.filter(entry => entry.kind === 'item')).toHaveLength(5)
+  expect(relative[0]!.window.checkpoint).toEqual(pages[0]!.window.checkpoint)
   expect(f.controls.every(control => !control.mock.calls.length)).toBe(true)
 })

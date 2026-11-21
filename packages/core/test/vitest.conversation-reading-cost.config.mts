@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, '../../..')
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-reading-cost', resolve: { alias: { ...conversationSourceAliases, '@agentmux/core/conversation': resolve(root, 'packages/core/src/conversation.ts') } }, plugins: [...original.plugins ?? [], {
   name: 'actual-conversation-work-counters', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (!['packages/core/src/conversation-reader.ts','packages/conversation/src/conversation-stream.ts'].includes(path)) return
+    if (!['packages/core/src/conversation-reader.ts','packages/core/src/conversation-changes.ts','packages/conversation/src/conversation-stream.ts'].includes(path)) return
     let code = source
     const counter = (field: string) => `const probe = Reflect.get(globalThis, '__amuxConversationCost'); if (probe) probe.${field}++;`
     if (path.endsWith('conversation-reader.ts')) {
@@ -28,12 +28,22 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
       if (source.split(target).length !== 2) throw Error('Missing unique actual revision owner')
       code = source.replace(target, target + '\n  ' + counter('revisionCalls'))
     }
+    if (path.endsWith('conversation-changes.ts')) {
+      const target = 'const size = bytes(unit)'
+      if (code.split(target).length !== 2) throw Error('Missing unique consumer unit measurement')
+      code = code.replace(target, 'const size = observedAssemblyBytes(unit)') +
+        '\nfunction observedAssemblyBytes(unit: ConversationUnit) { ' + counter('assemblyMeasurements') + ' return bytes(unit) }'
+    }
     const mutation = process.env.AGENTMUX_READING_COST_MUTATION
     const edits: Record<string, [string,string,string]> = {
       'repeat-navigation': ['packages/core/src/conversation-reader.ts', 'const navigation = snapshot.navigation', 'const navigation = historyNavigation(snapshot.rows, snapshot.history)'],
-      'restore-unused-locators': ['packages/core/src/conversation-reader.ts', 'const batch: Batch = { ...loaded.batch, index: 0, offset: 0, digests: [] }', "const batch: Batch = { ...loaded.batch, records: loaded.rows.map(r => ({ id: r.id, reference: r.reference!, revision: r.revision, order: r.order, source: r.original.kind })), index: 0, offset: 0, digests: [] }"],
+      'restore-unused-locators': ['packages/core/src/conversation-reader.ts', 'const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }', "const batch: Batch = { ...loaded.batch, records: loaded.rows.map(r => ({ id: r.id, reference: r.reference!, revision: r.revision, order: r.order, source: r.original.kind })), index: 0, offset: 0 }"],
       'repeat-unchanged-body': ['packages/core/src/conversation-reader.ts', 'if (relativeView && state.viewRevision === view.revision', 'if (false && relativeView && state.viewRevision === view.revision'],
-      'remeasure-retained-bodies': ['packages/core/src/conversation-reader.ts', 'if (retained !== undefined) return retained', 'if (false && retained !== undefined) return retained']
+      'remeasure-retained-bodies': ['packages/core/src/conversation-reader.ts', 'if (retained !== undefined) return retained', 'if (false && retained !== undefined) return retained'],
+      'replace-relative-window': ['packages/core/src/conversation-reader.ts', 'if (relative) snapshot.relative = relative', 'void relative'],
+      'misstate-relative-base': ['packages/core/src/conversation-reader.ts', 'base: { id: viewId, revision: previous.revision }', "base: { id: viewId + '-wrong', revision: previous.revision }"],
+      'drop-relative-continuation': ['packages/core/src/conversation-reader.ts', "const wireCursor = (cursor: Cursor) => ranges && mode === 'inspect'", "const wireCursor = (cursor: Cursor) => false && ranges && mode === 'inspect'"],
+      'remeasure-reused-wire-units': ['packages/core/src/conversation-changes.ts', 'append(unit, unitSizes.get(unit)!)', 'append(unit, observedAssemblyBytes(unit))']
     }
     const selected = mutation === 'legacy-all' ? [edits['repeat-navigation']!, edits['restore-unused-locators']!] :
       mutation === 'pin-unchanged-receipt' ? [

@@ -101,7 +101,7 @@ it('public inspect and changes preserve Unicode fragments after an already accep
   expect(next.snapshot.window.id).toBe(first.snapshot.window.id)
   expect(next.snapshot.window.revision).toBeGreaterThan(first.snapshot.window.revision)
   expectLinearPages('changes-fragments', next.pages, nextCost)
-  expect(nextCost.fragmentDigests).toBe(2)
+  expect(nextCost.fragmentDigests, 'The same accepted original fragment must retain its verified digest in another wire frame').toBe(1)
   expect(f.controls.every(control => !control.mock.calls.length)).toBe(true)
 })
 

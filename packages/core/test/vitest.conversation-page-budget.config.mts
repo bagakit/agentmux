@@ -13,7 +13,7 @@ const mutations: Record<string, [string, string]> = {
     'for (const unit of units) observedFragmentHash(observedFragmentBuffer(unit));\n    const budgetBytes = input.maxBytes'],
   'reserialize-fragment-trials': ['headerBytes + 4 * Math.ceil(length / 3)',
     "entryBytes({ ...fragment, dataBase64: buffer.subarray(offset, offset + length).toString('base64') })"],
-  'rehash-fragment-replay': ['batch.digests[index] ??= hash(buffer)', 'hash(buffer)']
+  'rehash-fragment-replay': ['wireDigests.get(unit) ?? hash(buffer)', 'hash(buffer)']
 }
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-budget', plugins: [...original.plugins ?? [], {
   name: 'original-reader-page-budget-work', enforce: 'pre', transform(source, id) {
@@ -52,7 +52,7 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-b
       const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
       if (probe) {
         if (entry.kind === 'item') probe.wholeMeasurements++
-        else if (entry.dataBase64.length) probe.fragmentPayloadMeasurements++
+        else if (entry.kind === 'fragment' && entry.dataBase64.length) probe.fragmentPayloadMeasurements++
       }
       return Buffer.byteLength(JSON.stringify(entry))
     }

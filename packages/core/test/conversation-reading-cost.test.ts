@@ -13,8 +13,8 @@ import type { AgentTimelineItem } from '../src/types.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 const samples: unknown[] = []
-type Probe = { navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number }
-const probe = (): Probe => ({ navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0, bodyMeasurements: 0 })
+type Probe = { navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number; assemblyMeasurements: number }
+const probe = (): Probe => ({ navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0, bodyMeasurements: 0, assemblyMeasurements: 0 })
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close()
   vi.restoreAllMocks(); Reflect.deleteProperty(globalThis, '__amuxConversationCost')
@@ -22,7 +22,7 @@ afterEach(async () => {
 })
 const native = (id: string, body = id) => ({ type: 'user', uuid: id, sessionId: 'native-main', message: { role: 'user', content: body } })
 const captured = (sid: string, id: string): AgentTimelineItem => ({ id, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content: id, createdAt: _followupFixtureEpoch(0, 0, 1), updatedAt: _followupFixtureEpoch(0, 0, 1) })
-async function fixture(total: number, unrelated: number) {
+async function fixture(total: number, unrelated: number, sourcePages = 8) {
   const half = total / 2, f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: half }, (_, i) => native('native-' + i))))
   closes.push(f.close)
   for (let index = 0; index < half; index++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: captured(f.session.agentSessionId, 'captured-' + index) })
@@ -33,7 +33,7 @@ async function fixture(total: number, unrelated: number) {
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
   let snapshot: ConversationWindowSnapshot | undefined, cursor: string | undefined
-  for (let sourcePage = 0; sourcePage < 8; sourcePage++) {
+  for (let sourcePage = 0; sourcePage < sourcePages; sourcePage++) {
     let assembly: ConversationWindowAssembly | undefined
     for (let fragment = 0; fragment < 200; fragment++) {
       const page = await rpc.call('agent.conversation.inspect', { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : {}) })
@@ -45,7 +45,7 @@ async function fixture(total: number, unrelated: number) {
     if (!snapshot!.window.navigation.older) break
     cursor = snapshot!.window.navigation.older
   }
-  expect(snapshot!.units.flatMap(unit => unit.records)).toHaveLength(total)
+  expect(snapshot!.units.flatMap(unit => unit.records)).toHaveLength(Math.min(total, sourcePages * 200))
   return { ...f, rpc, ref, snapshot: snapshot! }
 }
 it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as const)('a %i-record public window with %i unrelated Sessions reuses the accepted body and reads a later append', async (total, unrelated) => {
@@ -84,18 +84,31 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   const provider = f.client.providers.get('claude')
   const pageRead = vi.spyOn(provider, 'readSessionHistoryPage'), changes = vi.spyOn(provider, 'readConversationChanges'), capturedRead = vi.spyOn(f.store, 'readCapturedHistory'), targets = vi.spyOn(f.store, 'readHistorySource'), all = vi.spyOn(f.store, 'load')
   await appendFile(f.path, jsonl([native('related-native-delta', 'Original delta body '.repeat(6000))]))
-  const started = performance.now(); let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined, accepted: ConversationWindowSnapshot | undefined, bytes = 0, pages = 0
+  const started = performance.now()
+  let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined, accepted: ConversationWindowSnapshot | undefined
+  let bytes = 0, pages = 0, reused = 0, originalEntries = 0
   for (let fragment = 0; fragment < 200; fragment++) {
     const page = await f.rpc.call('agent.conversation.changes', { ...input, ...(cursor ? { cursor } : {}) })
-    expect(page.update, 'The next read of the same cut must discover a newly appended original').toBeUndefined()
+    expect(page.update, 'The next read of the same cut must discover a newly appended original and retain the exact base').toEqual({
+      kind: 'relative', base: { id: f.snapshot.window.id, revision: f.snapshot.window.revision }
+    })
+    for (const entry of page.items) {
+      if (entry.kind === 'base') reused += entry.count
+      else originalEntries++
+    }
     bytes += Buffer.byteLength(JSON.stringify(page)); pages++
-    const result = consumeConversationWindowPage(page, assembly)
+    const result = consumeConversationWindowPage(page, assembly, f.snapshot)
     if (result.kind === 'complete') { accepted = result.snapshot; break }
     assembly = result.pending; expect(page.nextCursor).toBeTruthy(); cursor = page.nextCursor!
   }
   const elapsedMs = performance.now() - started
-  expect(accepted).toBeTruthy(); expect(pages).toBeGreaterThan(1)
-  samples.push({ total, unrelated, unchangedReceiptBytes: receipts, unchangedWork, retainedAfter: accepted!.units.flatMap(unit => unit.records).length, wirePages: pages, wireBytes: bytes, elapsedMs,
+  expect(accepted).toBeTruthy()
+  expect(pages).toBeGreaterThan(1)
+  expect(pages).toBeLessThanOrEqual(5)
+  expect(bytes).toBeLessThan(235 * 1024)
+  expect(reused).toBe(Math.min(total, CONVERSATION_MAX_WINDOW_RECORDS - 1))
+  expect(originalEntries).toBeLessThanOrEqual(4)
+  samples.push({ total, unrelated, unchangedReceiptBytes: receipts, unchangedWork, retainedAfter: accepted!.units.flatMap(unit => unit.records).length, wirePages: pages, wireBytes: bytes, reused, originalEntries, elapsedMs,
     ...cost, sourceCalls: { nativePage: pageRead.mock.calls.length, nativeChanges: changes.mock.calls.length, captured: capturedRead.mock.calls.length }, metadataTargets: [...new Set(targets.mock.calls.map(call => call[0]))], enumerations: all.mock.calls.length })
   const originalRecords = new Map(f.snapshot.units.flatMap(unit => unit.records).map(record => [record.id, record]))
   const afterRecords = accepted!.units.flatMap(unit => unit.records)
@@ -104,12 +117,15 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   expect(delta).toBeTruthy()
   expect(delta.original.kind === 'native' && delta.original.item.contentParts).toEqual([{ kind: 'text', text: 'Original delta body '.repeat(6000), contentEligibility: 'unconfirmed' }])
   for (const record of afterRecords) if (record !== delta) expect(record).toEqual(originalRecords.get(record.id))
+  const originalUnits = new Map(f.snapshot.units.map(unit => [unit.event.id, unit]))
+  expect(accepted!.units.filter(unit => unit === originalUnits.get(unit.event.id))).toHaveLength(reused)
   expect(accepted!.window.id).toBe(f.snapshot.window.id); expect(accepted!.scope).toEqual(f.snapshot.scope)
   expect(pageRead).not.toHaveBeenCalled(); expect(changes).toHaveBeenCalledTimes(1); expect(capturedRead).toHaveBeenCalledTimes(2)
   expect(targets.mock.calls.every(call => call[0] === f.session.agentSessionId)).toBe(true); expect(all).not.toHaveBeenCalled()
   expect(cost.navigationCalls, 'An immutable Snapshot needs one adjacency derivation across all wire fragments').toBe(1)
   expect(cost.locatorRecords, 'Discarded Batch locator copies are not consumed by the public frame').toBe(0)
   expect(cost.bodyMeasurements, 'Only the appended row and its new semantic unit need original body sizes').toBe(2)
+  expect(cost.assemblyMeasurements, 'The consumer must measure only the new complete unit').toBe(1)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
   const replayed = await f.rpc.call('agent.conversation.changes', { ...input, cursor: replay })
   expect(replayed).toMatchObject({ update: 'unchanged', items: [], checkpoint: input.checkpoint,
@@ -118,6 +134,44 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   expect(() => consumeConversationWindowPage(replayed, undefined, accepted)).toThrow()
   await expect(f.rpc.call('agent.conversation.changes', { ...input, view: f.snapshot.window.view!, cursor: replay })).rejects.toThrow()
   await expect(f.rpc.call('agent.conversation.changes', { ...input, agentSessionId: 'other-session', cursor: replay })).rejects.toThrow()
+})
+
+it('uses a signed relative older cursor and can reopen the same accepted result in complete mode', async () => {
+  const f = await fixture(224, 0, 1)
+  const older = f.snapshot.window.navigation.older
+  expect(older).toBeTruthy()
+  const input = { ...f.ref, cursor: requestRelativeConversationView(older!), preserveCurrent: true, limit: 100, maxBytes: 32 * 1024 }
+  const first = await f.rpc.call('agent.conversation.inspect', input)
+  expect(first.update).toEqual({ kind: 'relative', base: { id: f.snapshot.window.id, revision: f.snapshot.window.revision } })
+  expect(first.items.some(entry => entry.kind === 'base')).toBe(true)
+  expect(() => consumeConversationWindowPage(first)).toThrow()
+  const replay = await f.rpc.call('agent.conversation.inspect', { ...input, cursor: first.window.replay, maxBytes: 24 * 1024 })
+  expect(replay.update).toEqual(first.update)
+  expect(replay.window.revision).toBe(first.window.revision)
+  let page = first, assembled = consumeConversationWindowPage(page, undefined, f.snapshot)
+  for (let step = 0; step < 20 && assembled.kind === 'pending'; step++) {
+    expect(page.nextCursor).toBeTruthy()
+    page = await f.rpc.call('agent.conversation.inspect', { ...input, cursor: page.nextCursor! })
+    assembled = consumeConversationWindowPage(page, assembled.pending, f.snapshot)
+  }
+  if (assembled.kind !== 'complete') throw Error('Relative older frame did not complete')
+  const accepted = assembled.snapshot
+  expect(accepted.units).toHaveLength(224)
+  const before = new Set(f.snapshot.units)
+  expect(accepted.units.filter(unit => before.has(unit))).toHaveLength(200)
+  expect(accepted.window.checkpoint).toEqual(f.snapshot.window.checkpoint)
+  const open = { ...f.ref, view: accepted.window.view!, limit: 100, maxBytes: 1024 * 1024 }
+  let full = await f.rpc.call('agent.conversation.inspect', open)
+  expect(full.update).toBeUndefined()
+  let recovered = consumeConversationWindowPage(full)
+  for (let step = 0; step < 20 && recovered.kind === 'pending'; step++) {
+    full = await f.rpc.call('agent.conversation.inspect', { ...f.ref, limit: 100, maxBytes: 1024 * 1024, cursor: full.nextCursor! })
+    expect(full.update).toBeUndefined()
+    recovered = consumeConversationWindowPage(full, recovered.pending)
+  }
+  if (recovered.kind !== 'complete') throw Error('Full recovery frame did not complete')
+  expect(recovered.snapshot.units).toEqual(accepted.units)
+  expect(recovered.snapshot.window.revision).toBe(accepted.window.revision)
 })
 
 it('keeps a captured-only original readable across a Hosted connection and a later real captured append', async () => {
@@ -147,8 +201,8 @@ it('keeps a captured-only original readable across a Hosted connection and a lat
   expect(consumeConversationWindowPage(receipt, undefined, base)).toEqual({ kind: 'complete', snapshot: base })
   await append('later-captured')
   const changed = await hosted.readConversationChanges(input)
-  expect(changed.update).toBeUndefined()
-  const snapshot = consumeConversationWindowPage(changed)
+  expect(changed.update).toMatchObject({ kind: 'relative' })
+  const snapshot = consumeConversationWindowPage(changed, undefined, base)
   expect(snapshot.kind === 'complete' && snapshot.snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))).toEqual(['later-captured', 'original-captured'])
   const legacy = await hosted.readConversationChanges({ ...ref, view: changed.window.view!, checkpoint: changed.checkpoint })
   expect(legacy.update).toBeUndefined()
@@ -156,7 +210,7 @@ it('keeps a captured-only original readable across a Hosted connection and a lat
   await f.store.applyTimelineMutation({ type: 'update', agentSessionId: ref.agentSessionId, itemId: 'original-captured',
     updatedAt: _followupFixtureEpoch(0, 0, 2), content: 'Original captured identity at its later revision' })
   const revised = await hosted.readConversationChanges({ ...ref, view: requestRelativeConversationView(legacy.window.view!), checkpoint: legacy.checkpoint })
-  expect(revised.update).toBeUndefined()
+  expect(revised.update).toMatchObject({ kind: 'relative' })
   expect(revised.items).toContainEqual(expect.objectContaining({ kind: 'item', item: expect.objectContaining({ records: [
     expect.objectContaining({ original: expect.objectContaining({ item: expect.objectContaining({ id: 'original-captured', content: 'Original captured identity at its later revision' }) }) })
   ] }) }))
@@ -169,4 +223,19 @@ it('keeps a captured-only original readable across a Hosted connection and a lat
   expect(output.code, output.stderr || output.stdout).toBe(0)
   expect(JSON.parse(output.stdout).result).toMatchObject({ checkpoint: cut, items: [], more: false })
   expect(JSON.parse(output.stdout).result.update).toBeUndefined()
+  const opening = await cli.run(['agent', 'conversation', 'inspect', '--input', '-'], JSON.stringify(ref))
+  expect(opening.code, opening.stderr || opening.stdout).toBe(0)
+  const cliBase = consumeConversationWindowPage(JSON.parse(opening.stdout).result)
+  if (cliBase.kind !== 'complete') throw Error('Compiled CLI original window did not complete')
+  await append('compiled-cli-append')
+  const relative = await cli.run(['agent', 'conversation', 'changes', '--input', '-'], JSON.stringify({
+    ...ref, view: requestRelativeConversationView(cliBase.snapshot.window.view!), checkpoint: cliBase.snapshot.window.checkpoint
+  }))
+  expect(relative.code, relative.stderr || relative.stdout).toBe(0)
+  const response = JSON.parse(relative.stdout).result
+  expect(response.update).toMatchObject({ kind: 'relative' })
+  expect(response.items).toContainEqual({ kind: 'base', from: 0, count: 2 })
+  const fromCli = consumeConversationWindowPage(response, undefined, cliBase.snapshot)
+  expect(fromCli.kind === 'complete' && fromCli.snapshot.units.flatMap(unit => unit.records).map(record => record.original.item.id))
+    .toContain('compiled-cli-append')
 })
