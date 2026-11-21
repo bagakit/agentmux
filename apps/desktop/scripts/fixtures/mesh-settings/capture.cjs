@@ -270,10 +270,11 @@ app.whenReady().then(async()=>{try{
    const page = target => `.settings-sidebar [data-settings-target="${target}"]`
    const task = field => `[data-quick-task="${field}"]`
    const tab = field => `[role="tab"][aria-controls$="-${field}"]`
+   const back = () => click('[aria-label="Back to All Quick tasks"]')
    await window.loadURL(url + '?scenario=cluster-settings')
    await until("document.querySelector('.mesh-explorer__canvas')?.checkVisibility()")
    await frame('cluster-mesh-dark')
-   await click(page('devices'))
+   await click('.mesh-devices-action')
    await until("document.querySelector('.cluster-machines')?.checkVisibility()")
    await frame('cluster-devices-dark')
    await click(page('network-node'))
@@ -295,20 +296,33 @@ app.whenReady().then(async()=>{try{
    })()`)
    receipt.enterMotion = await motion('mesh-share', task('mesh-share'))
    assert.ok(receipt.enterMotion.includes('cluster-arrive'))
+   const sharePanel = "document.querySelector('[data-quick-view=mesh-share] .cluster-panel:not([hidden])')"
+   receipt.entryFrame = await evaluate(`(() => {
+     const panel = ${sharePanel}
+     const animations = panel.getAnimations({ subtree: true })
+     for (const animation of animations) {
+       animation.pause()
+       animation.currentTime = 50
+     }
+     return { elapsedMs: 50, opacity: Number(getComputedStyle(panel).opacity) }
+   })()`)
+   assert.ok(receipt.entryFrame.opacity > 0 && receipt.entryFrame.opacity < 1)
+   await frame('cluster-quick-share-transition')
+   await evaluate(`for (const animation of ${sharePanel}.getAnimations({ subtree: true })) animation.finish()`)
    await frame('cluster-quick-share-dark')
-   await click('.cluster-journey-nav button')
+   await back()
    await click(task('prepare'))
    await frame('cluster-quick-start-dark')
-   await click('.cluster-journey-nav button')
+   await back()
    await click(task('bindings'))
    await frame('cluster-quick-continue-dark')
-   await click('.cluster-journey-nav button')
+   await back()
    await click(task('mesh-access-work'))
    await frame('cluster-quick-open-dark')
-   await click('.cluster-journey-nav button')
+   await back()
    await click(task('mesh-join'))
    await frame('cluster-quick-join-dark')
-   await click('.cluster-journey-nav button')
+   await back()
    window.setContentSize(430, 844)
    await evaluate('meshFixture.theme("light")')
    await frame('cluster-quick-light-narrow')
@@ -317,7 +331,7 @@ app.whenReady().then(async()=>{try{
    receipt.reducedMotion = await motion('mesh-share', task('mesh-share'))
    assert.deepEqual(receipt.reducedMotion, [])
    await frame('cluster-quick-share-light-narrow')
-   await click('.cluster-journey-nav button')
+   await back()
    await evaluate("(() => { const picker = document.querySelector('.settings-section-picker'); picker.focus(); picker.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})); })()")
    await click('.settings-section-menu [data-settings-target="network-node"]')
    await click(tab('incoming'))
@@ -328,6 +342,10 @@ app.whenReady().then(async()=>{try{
    await frame('cluster-mesh-light-narrow')
    receipt.overflow = await evaluate('Array.from(document.querySelectorAll("[data-settings-pane]")).filter(el=>el.checkVisibility()).map(el=>el.scrollWidth-el.clientWidth)')
    assert.deepEqual(receipt.overflow, [0])
+   window.setContentSize(1280, 980)
+   await window.loadURL(url + '?scenario=initial')
+   await until("document.querySelector('[data-cluster-page=mesh]')?.textContent.includes('Mesh Relay is off on this Core')")
+   await frame('cluster-mesh-relay-disabled-dark')
    receipt.passed = true
    return
  }
