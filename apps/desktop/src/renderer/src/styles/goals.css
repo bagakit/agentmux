@@ -504,10 +504,11 @@
 .goals-collection .goals-row:is([data-goal-freshness='aging'], [data-goal-freshness='stale']):not(.goals-row--selected) { background: var(--goal-age-wash); }
 .goals-collection .goals-row:is([data-goal-freshness='aging'], [data-goal-freshness='stale']):hover { background: color-mix(in srgb, var(--goal-age-wash) 66%, var(--surface-2)); }
 .goal-freshness-mark { color: var(--goal-age-ink); font-weight: 600; }
+.goals-board-column .goals-row__footer:has(.goal-freshness-mark) { column-gap: var(--sp-5); }
 .goal-freshness-banner { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: 0 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius); background: var(--goal-age-wash); color: var(--text-2); font-size: var(--fs-meta); }
 .goal-freshness-banner strong { color: var(--goal-age-ink); font-weight: 600; }
 .goals-history { display: grid; gap: var(--sp-2); padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--line-soft); }
 .goals-history > header { display: flex; align-items: baseline; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); }
 .goals-history h2 { margin: 0; color: var(--text-2); font-size: var(--fs-body); }
-.goals-history > .goals-row { background: var(--surface-1); border-radius: var(--radius); }
+.goals-history > .goals-row { padding-block: var(--sp-2); background: var(--surface-1); border-radius: var(--radius); }
 .goals-history > button { justify-self: start; }

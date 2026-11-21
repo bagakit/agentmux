@@ -82,7 +82,8 @@ function BoardNextOwner({ row, demand }: { row: GoalResponsibilityRow; demand: D
 /** One Goal reading unit shared by the list and board. */
 export function GoalRow({ demand, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: () => void; compact?: boolean }) {
   const teamDescriptionId = useId(), freshnessId = useId()
-  const freshnessStage = freshness?.stage === 'fresh' ? undefined : freshness?.stage
+  const inHistory = freshness?.stage === 'history'
+  const freshnessStage = freshness?.stage === 'aging' || freshness?.stage === 'stale' ? freshness.stage : undefined
   const descriptions = [demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined, freshnessStage ? freshnessId : undefined].filter(Boolean).join(' ') || undefined
   const anchor = useRef<HTMLDivElement>(null)
   const [copiedLink, setCopiedLink] = useState<string>()
@@ -123,7 +124,7 @@ export function GoalRow({ demand, freshness, selected, selectedSessionId, acknow
     <div className="goals-row__copy">
       <strong title={demand.title}>{demand.title}</strong>
       <span className="goals-row__next">{nextStep}</span>
-      {board ? <GoalPlanThumbnail demand={demand} /> : null}
+      {board && !inHistory ? <GoalPlanThumbnail demand={demand} /> : null}
       <div className="goals-row__footer">
         <div className="goals-row__facts">
           {freshnessStage ? <span id={freshnessId} className="goal-freshness-mark">{GOAL_FRESHNESS_LABELS[freshnessStage]}</span> : null}
