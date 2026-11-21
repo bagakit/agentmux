@@ -62,11 +62,13 @@ function addTodaysDaily() {
   useNotebookLibrary.setState({ state: { ...catalog, pages: { ...catalog.pages, [daily.noteId]: savedDaily } } })
   const readDaily = { ...saved, path: movedPath,
     content: serializeNoteDocument(newNoteDocument('Original daily body', daily.noteId, 'daily-block')) }
+  vi.mocked(api.notebooks.content).mockResolvedValue({ noteId: daily.noteId, resource: savedDaily.resource,
+    status: 'read', actualNoteId: daily.noteId, revision: readDaily.revision, blockIds: ['daily-block'], content: readDaily.content })
   vi.mocked(api.files.read).mockImplementation(async (_, target) => ({ status: 'read', document: target === movedPath ? readDaily : saved }))
   return savedDaily
 }
 
-it('opens the registered Daily from unselected Recall without graph reads or writes', async () => {
+it('reads the registered Daily and opens its relocated original only on explicit edit', async () => {
   const daily = addTodaysDaily()
   const original = useAppStore.getState().openFile
   const openFile = vi.fn(async () => true)
@@ -74,6 +76,12 @@ it('opens the registered Daily from unselected Recall without graph reads or wri
   useAppStore.setState({ recallNotebookId: DEFAULT_NOTEBOOK_ID, openFile })
   try {
     await dom.render(<GlobalRecallSurface catalog={null} projection={null} selection={null} />)
+    await vi.waitFor(() => expect(dom.container.querySelector('.recall-daily-day .note-embedded-content')?.textContent).toBe('Original daily body'))
+    expect(api.notebooks.content).toHaveBeenCalledWith(daily.noteId, expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(useAppStore.getState().recallNoteId).toBeNull()
+    expect(api.files.read).not.toHaveBeenCalled()
+    expect(openFile).not.toHaveBeenCalled()
+    await dom.click('.recall-daily-heading button')
     await vi.waitFor(() => expect(openFile).toHaveBeenCalled())
     expect(useAppStore.getState().recallNoteId).toBe(daily.noteId)
     expect(api.files.read).toHaveBeenCalledWith(workspace.id, daily.resource.path)
@@ -94,6 +102,10 @@ it('keeps a retained Note when the Daily is available', async () => {
   await dom.render(<GlobalRecallSurface catalog={null} projection={null} selection={null} />)
   expect(useAppStore.getState().recallNoteId).toBe(noteId)
   expect(api.files.read).not.toHaveBeenCalled()
+  expect(useAppStore.getState().documents[docKey]).toEqual(draft)
+  await dom.click('.recall-daily-tab')
+  await vi.waitFor(() => expect(dom.container.querySelector('.recall-daily-stream .note-embedded-content')).not.toBeNull())
+  expect(useAppStore.getState().recallNoteId).toBe(noteId)
   expect(useAppStore.getState().documents[docKey]).toEqual(draft)
 })
 

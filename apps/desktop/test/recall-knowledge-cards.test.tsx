@@ -81,6 +81,23 @@ function originalConversation(parts: AgentSessionHistoryItem['contentParts']) {
   installConversationReading(conversation)
   return conversation
 }
+function journalGeometry() {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('recall-daily-day') ? 220 : 440
+  })
+}
+function registerTestDaily(offset: number, content: string) {
+  const old = new Date(date)
+  old.setDate(date.getDate() + offset)
+  const daily = recallDailyAddress(old)
+  const note = newNoteDocument(content, daily.noteId, 'journal-body', daily.title)
+  files.set(daily.path, serializeNoteDocument(note))
+  catalog = applyNotebookChange(catalog, { expectedRevision: catalog.revision, operationId: daily.noteId,
+    change: { kind: 'register', notebookId: DEFAULT_NOTEBOOK_ID, noteId: daily.noteId, title: daily.title,
+      resource: resource(daily.path), workface } }, actor, old.getTime())
+  return { ...daily, note }
+}
 async function display(node: ReactNode) {
   if (!root) {
     container = document.createElement('div')
@@ -92,7 +109,7 @@ async function display(node: ReactNode) {
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   files.clear()
   files.set(path, body)
   catalog = emptyNotebookState()
@@ -361,6 +378,101 @@ it('keeps the directory usable until the user creates today’s Daily, then capt
     expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   } finally {
     await display(null)
+    workbench.useAppStore.setState(original)
+  }
+})
+
+it('reads today then existing older Dailies on scroll and edits the selected original without writing while reading', async () => {
+  vi.setSystemTime(date)
+  journalGeometry()
+  const today = registerTestDaily(0, 'Today’s introduction.')
+  today.note.content.content!.push(recallCardNoteBlock(card, 'daily-card', { containerId: 'daily-card-body',
+    blocks: [{ type: 'paragraph', attrs: { blockId: 'daily-card-paragraph' }, content: [{ type: 'text', text: 'The entire saved reading point.' }] }] }))
+  files.set(today.path, serializeNoteDocument(today.note))
+  const newer = registerTestDaily(-2, 'Recent journal entry.')
+  registerTestDaily(-4, 'An earlier entry.')
+  registerTestDaily(-5, 'Another earlier entry.')
+  const oldest = registerTestDaily(-8, 'The oldest entry.')
+  const archived = registerTestDaily(-3, 'Archived journal text.')
+  catalog = applyNotebookChange(catalog, { expectedRevision: catalog.revision, operationId: 'archive-daily',
+    change: { kind: 'archive', noteId: archived.noteId } }, actor, date.getTime())
+  const future = registerTestDaily(1, 'Unrelated future Daily.')
+  useNotebookLibrary.setState({ state: catalog })
+  const original = workbench.useAppStore.getState()
+  const openFile = vi.fn(async () => true)
+  const content = vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  vi.spyOn(api.files, 'read').mockImplementation(async (_, requested) => read(requested))
+  workbench.useAppStore.setState({
+    loading: false, mainSurface: 'recall', recallNotebookId: null, recallNoteId: null, recallZoneSelection: null,
+    notebookRecoveries: [], openFile, layouts: {}, prepareWorkbenchLayout: () => createWorkspaceLayout('notes-group', [])
+  })
+  try {
+    await display(<GlobalRecallSurface catalog={null} projection={null} selection={null} />)
+    const journal = container!.querySelector<HTMLElement>('.recall-daily-stream')!
+    expect(journal).not.toBeNull()
+    const visibleDates = () => [...journal.querySelectorAll<HTMLTimeElement>('time')].map(time => time.dateTime)
+    expect(visibleDates().slice(0, 2)).toEqual([today.day, newer.day])
+    expect(journal.querySelector('.note-recall-card [data-block-id="daily-card-paragraph"]')?.textContent).toBe('The entire saved reading point.')
+    expect(journal.querySelector('.note-recall-origin')?.textContent).toBe('Original message')
+    expect(journal.querySelectorAll('[contenteditable="true"]')).toHaveLength(0)
+    expect(content.mock.calls.map(([noteId]) => noteId)).not.toContain(oldest.noteId)
+    expect(openFile).not.toHaveBeenCalled()
+
+    await act(async () => { journal.scrollTop = 660; journal.dispatchEvent(new Event('scroll')) })
+    await vi.waitFor(() => expect(journal.textContent).toContain('The oldest entry.'))
+    expect(visibleDates().at(-1)).toBe(oldest.day)
+    expect(content.mock.calls.map(([noteId]) => noteId)).not.toContain(future.noteId)
+    expect(content.mock.calls.map(([noteId]) => noteId)).not.toContain(archived.noteId)
+    const edit = journal.querySelector<HTMLButtonElement>(`article:has(time[datetime="${oldest.day}"]) button`)!
+    await act(async () => edit.click())
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalled())
+    expect(openFile.mock.calls[0]).toEqual(expect.arrayContaining([oldest.path, workspace.id]))
+    expect(workbench.useAppStore.getState().recallNoteId).toBe(oldest.noteId)
+    expect(api.files.writePublic).not.toHaveBeenCalled()
+    expect(api.files.createPublic).not.toHaveBeenCalled()
+  } finally {
+    await display(null)
+    vi.useRealTimers()
+    workbench.useAppStore.setState(original)
+  }
+})
+
+it('reads older Dailies when today is absent and retries an unavailable original in place', async () => {
+  vi.setSystemTime(date)
+  journalGeometry()
+  const original = workbench.useAppStore.getState()
+  const openFile = vi.fn(async () => true)
+  const target = { noteId: 'selected-note', blockId: 'source-block' }
+  const content = vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+    .mockRejectedValueOnce(new Error('The Daily could not be read.'))
+  vi.spyOn(api.files, 'read').mockImplementation(async (_, requested) => read(requested))
+  workbench.useAppStore.setState({
+    loading: false, mainSurface: 'recall', recallNotebookId: null, recallNoteId: null, recallZoneSelection: null,
+    notebookRecoveries: [], openFile, layouts: {}, prepareWorkbenchLayout: () => createWorkspaceLayout('notes-group', [])
+  })
+  try {
+    await display(<GlobalRecallSurface catalog={null} projection={null} selection={null} />)
+    expect(container!.querySelector('.recall-daily-stream')).toBeNull()
+    const earlier = registerTestDaily(-1, 'The saved original date.')
+    earlier.note.content.content!.push({ type: 'blockReference', attrs: { blockId: 'daily-reference',
+      referenceId: 'daily-reference-link', mode: 'reference', target } })
+    files.set(earlier.path, serializeNoteDocument(earlier.note))
+    await act(async () => useNotebookLibrary.setState({ state: catalog }))
+    const journal = container!.querySelector('.recall-daily-stream')!
+    expect(journal.querySelector('.recall-daily-heading')?.textContent).toContain('Today')
+    expect(journal.textContent).toContain('Create today’s Daily')
+    expect(journal.textContent).toContain('The Daily could not be read.')
+    const retry = [...journal.querySelectorAll('button')].find(button => button.textContent === 'Retry Daily')!
+    await act(async () => retry.click())
+    expect(journal.textContent).toContain('The saved original date.')
+    expect(content.mock.calls.map(([noteId]) => noteId)).toEqual([earlier.noteId, earlier.noteId])
+    const originalBlock = [...journal.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Open original block')!
+    await act(async () => originalBlock.click())
+    await vi.waitFor(() => expect(openFile.mock.calls[0]).toEqual(expect.arrayContaining([path, { line: 1, noteBlock: target }])))
+    expect(api.files.createPublic).not.toHaveBeenCalled()
+  } finally {
+    await display(null)
+    vi.useRealTimers()
     workbench.useAppStore.setState(original)
   }
 })
