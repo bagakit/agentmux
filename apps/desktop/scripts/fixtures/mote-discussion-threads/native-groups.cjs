@@ -113,7 +113,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    await click(publicTab)
    win.setContentSize(1180, 850); await theme(false)
    const publicOnly = panel + '.querySelector("[data-group-message-id=public-only] .mote-group__progress")'
-   await until(publicOnly + '?.innerText.includes("设计搭档")', 'Private discussion appears even when this public message had no delivery')
+   await until(publicOnly + '?.getAttribute("aria-label").includes("设计搭档")', 'Private discussion appears even when this public message had no delivery')
    await win.webContents.debugger.attach('1.3')
    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
    await openReceipt(publicOnly)
@@ -178,21 +178,20 @@ const groupRow = rail('协作体验研究').slice(3)
  await openMemberViews()
  assert.equal(await read('getComputedStyle(' + groupViews + ').borderBottomWidth'), '0px')
  await capture('group-member-navigation-wide-dark', panel, false)
- const progress = receipt + '?.querySelector(".mote-group__receipts")'
+ const progress = receipt + '?.querySelector(".mote-group__receipt-columns")'
  await until(panel + '.querySelector("[data-group-message-id=public-reply] li")?.innerText.includes("群聊和私聊")', 'The shared renderer formats a structured reply')
  const progressDetails = panel + '.querySelector("[data-group-message-id=initial] .mote-group__progress")'
  await until(progressDetails + '?.getAttribute("aria-expanded")==="false"', 'Delivery detail stays collapsed by default')
- await until(progressDetails + '?.querySelector("[data-status=read]")?.textContent==="1 位成员已读"', 'The ring has a text equivalent for the confirmed read')
- const ring = progressDetails + '.querySelector(".mote-group__receipt-ring")'
- assert.equal(await read(ring + '?.style.getPropertyValue("--receipt-read")'), '50%')
- assert.ok(await read('getComputedStyle(' + ring + ').backgroundImage.startsWith("conic-gradient")'), 'The native renderer paints the receipt ring')
- assert.ok(await read(`(() => {
-   const summary = ${progressDetails}.querySelector('.mote-group__progress-summary')
-   const exchange = summary.querySelector('.mote-group__exchange-summary')
-   return exchange.textContent === '讨论已通知' && exchange.getBoundingClientRect().right <= summary.getBoundingClientRect().right + 1
- })()`), 'The combined summary keeps the short discussion state visible')
- await until(progressDetails + '?.textContent.includes("1 位成员已回报")', 'Summary identifies the member unit for a reported Mote')
- await until(progressDetails + '?.textContent.includes("1 位成员等待接收")', 'Summary identifies the member unit for a pending Mote')
+ await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员已读")', 'The pie has a text equivalent for the confirmed read')
+ const pie = progressDetails + '.querySelector(".mote-group__receipt-pie")'
+ assert.equal(await read(pie + '?.style.getPropertyValue("--receipt-read")'), '50%')
+ assert.ok(await read('getComputedStyle(' + pie + ').backgroundImage.startsWith("conic-gradient")'), 'The native renderer paints the receipt pie')
+ assert.deepEqual(await read(`(() => {const trigger=${progressDetails}, pie=${pie}, size=pie.getBoundingClientRect()
+   return { side: trigger.previousElementSibling.classList.contains('mote-group__bubble'), width: size.width, height: size.height, text: trigger.textContent }
+ })()`), { side: true, width: 13, height: 13, text: '' })
+ await until(progressDetails + '?.getAttribute("aria-label").includes("研究搭档 → 设计搭档 已通知")', 'The trigger describes the latest discussion')
+ await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员已回报")', 'The trigger describes the reported Mote')
+ await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员等待接收")', 'The trigger describes the pending Mote')
  assert.equal(await read(panel + '.querySelector("[data-group-message-id=public-reply]")?.getAttribute("data-long-form")'), 'true')
  assert.equal(await read('getComputedStyle(' + panel + '.querySelector("[data-group-message-id=public-reply] .mote-group__bubble")).backgroundImage'), 'none')
  assert.equal(await read('getComputedStyle(' + panel + '.querySelector("[data-group-message-id=public-reply] .mote-group__bubble")).backgroundColor'), 'rgba(0, 0, 0, 0)')
@@ -205,7 +204,6 @@ const groupRow = rail('协作体验研究').slice(3)
  assert.ok(railText.includes('状态待确认') && !railText.includes('Unconfirmed'), 'The retained Mote rail uses consistent Chinese status copy')
  assert.equal(await read('!!' + panel + '.querySelector(".mote-chooser__preview[title^=\\"最近确认消息 · \\"]")'), true, 'The retained Mote rail also localizes its unknown-state tooltip')
  assert.equal(await read(panel + '.querySelector(".mote-chooser__preview[title^=\\"最近确认消息 · \\"]")?.getAttribute("title")'), '最近确认消息 · 我会留在这里接住新的方向。实现与校验正在原成员讨论里推进；需要你选择的事项可以从团队入口查看。')
- assert.equal(await read('getComputedStyle(' + panel + '.querySelector(".mote-group__exchange-summary"), "::before").content'), 'none')
  const layout = `(() => { const root=${panel}, timeline=root.querySelector('.mote-group__timeline')
    const geometry = selector => root.querySelector(selector).getBoundingClientRect().toJSON()
    return { height: timeline.scrollHeight, offset: timeline.scrollTop, source: geometry('[data-group-message-id=initial]'),
@@ -218,12 +216,24 @@ const groupRow = rail('协作体验研究').slice(3)
  assert.deepEqual(await read(layout), closedLayout, 'Opening a receipt preserves timeline, messages, and composer geometry')
  assert.equal(await read(panel + '.querySelector(".mote-group__timeline").contains(' + receipt + ')'), false)
  await until(progress + '?.querySelector("[data-status=reported]")?.innerText.includes("看过了")', 'Progress includes the exact original reply')
+ assert.deepEqual(await read(`(() => {const columns=[...${progress}.querySelectorAll('.mote-group__receipt-column')]
+   return { phases: columns.map(column => column.dataset.status), wide: columns.length > 1 && columns.every(column => column.offsetTop === columns[0].offsetTop) }
+ })()`), { phases: ['reported', 'pending'], wide: true })
+ await until(progress + '?.querySelector("[data-status=pending] button")?.textContent === "核对投递"', 'Ordinary waiting offers an original receipt check')
  assert.equal(await read(progress + '?.querySelector(".mote-group__progress-preview")?.textContent'), '看过了。公开讨论可以先集中在两个可验证的动作。')
  await read('(() => { const marker=' + progress + '.querySelector("[data-status=pending] i"); marker.style.animationName="none"; void marker.offsetWidth; marker.style.removeProperty("animation-name") })()')
  await until(progress + '?.querySelector("[data-status=pending]")?.querySelector("i").getAnimations().length > 0', 'Pending marker animates')
  await read('(() => { const animation=' + progress + '.querySelector("[data-status=pending] i").getAnimations()[0]; animation.pause(); animation.currentTime=600; window.groupReceiptPulse=animation })()')
  await capture('01-group-public-wide-dark', panel, false)
  await read('window.groupReceiptPulse.play(); delete window.groupReceiptPulse')
+ const receiptCalls = 'window.moteNativeGroupsCapture.calls'
+ const beforeCheck = await read(receiptCalls + '.length')
+ await click('js:' + progress + '.querySelector("[data-status=pending] button")')
+ const manualCalls = await read(receiptCalls + '.slice(' + beforeCheck + ')')
+ assert.deepEqual(manualCalls.filter(call => call.input?.messageId === 'initial'), [
+   { method: 'space.mote.group.inspect', input: { groupId: 'visual-mote-group', messageId: 'initial' } }
+ ], 'Checking waiting reads the original message and cannot resume delivery')
+ assert.ok(manualCalls.every(call => call.method !== 'space.mote.group.retry' && call.method !== 'space.mote.group.send'))
  await win.webContents.debugger.attach('1.3')
  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
  await until('getComputedStyle(' + progress + '.querySelector("[data-status=pending] i")).animationName === "none"', 'Reduced motion preserves the pending status without its pulse')
@@ -243,6 +253,12 @@ const groupRow = rail('协作体验研究').slice(3)
  await openReceipt(recovery)
  await until(receipt + '.querySelector("[data-status=continuation] button")?.textContent === "继续投递"', 'Original waiting delivery stays actionable')
  await until(receipt + '.querySelector("[data-status=accepted]")?.innerText.includes("读取待确认")', 'A delivered member remains unconfirmed for reading')
+ assert.ok(await read(`(() => {const overlay=${receipt}, delivered=overlay.querySelector('[data-status=accepted] .mote-group__progress-line'),
+   waiting=overlay.querySelector('[data-status=continuation] .mote-group__progress-line'), middle=node=>{const r=node.getBoundingClientRect(); return r.top+r.height/2}
+   return parseFloat(getComputedStyle(overlay).paddingTop) === 8 &&
+     Math.abs(middle(delivered.querySelector('strong'))-middle(delivered.querySelector('small'))) < 1 &&
+     Math.abs(middle(waiting.querySelector('strong'))-middle(waiting.querySelector('button'))) < 1
+ })()`), 'Short status and retry fit on the member row with only outer padding')
  assert.equal(await read(receipt + '.querySelector("[data-size=small]").getBoundingClientRect().width'), 20)
  await capture('group-saved-wait-wide-dark')
  win.setContentSize(720, 700)

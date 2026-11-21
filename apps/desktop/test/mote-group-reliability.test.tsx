@@ -64,12 +64,12 @@ it('reads an older public message’s private progress by its exact source', asy
   await act(async () => root.render(<MoteGroupConversation groupId={room.id} call={rpc as MoteGroupCall}
     candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   const disclosure = container.querySelector<HTMLButtonElement>('[data-group-message-id="older-original"] .mote-group__progress')!
-  expect(disclosure.textContent).toContain('Original member → Peer')
-  expect(disclosure.textContent).toContain('待核对')
+  expect(disclosure.getAttribute('aria-label')).toContain('Original member → Peer')
+  expect(disclosure.getAttribute('aria-label')).toContain('待核对')
   await act(async () => disclosure.click())
   expect(rpc).toHaveBeenCalledWith('space.mote.group.inspect', { groupId: room.id, messageId: original.id })
   expect(container.querySelector('.mote-group__receipt-popover [aria-label="群内讨论进展"]')?.textContent).toContain('已通知')
-  expect(disclosure.textContent).not.toContain('待核对')
+  expect(disclosure.getAttribute('aria-label')).not.toContain('待核对')
 })
 
 it('selects an exact active recipient from a typed group mention and sends by keyboard', async () => {
@@ -189,18 +189,21 @@ it('uses the precise original reply and shows each member’s delivery milestone
   const timeline = container.querySelector<HTMLElement>('.mote-group__timeline')!
   const before = [timeline.scrollTop, timeline.scrollHeight, timeline.childElementCount]
   expect(disclosure.getAttribute('aria-expanded')).toBe('false')
-  expect(disclosure.textContent).toContain('1 位成员已回报')
-  expect(disclosure.textContent).toContain('1 位成员等待接收')
+  expect(disclosure.getAttribute('aria-label')).toContain('1 位成员已回报')
+  expect(disclosure.getAttribute('aria-label')).toContain('1 位成员等待接收')
+  expect(disclosure.textContent).toBe('')
+  expect(disclosure.parentElement?.querySelector('.mote-group__bubble')).toBeTruthy()
   expect(container.querySelector('.mote-group__receipt-popover')).toBeNull()
   await act(async () => disclosure.click())
   const progress = container.querySelector('.mote-group__receipt-popover [aria-label="投递进展"]')!
+  expect([...progress.querySelectorAll('h4')].map(title => title.textContent)).toEqual(['1 已回报', '1 等待接收'])
   expect(timeline.contains(progress)).toBe(false)
   expect([timeline.scrollTop, timeline.scrollHeight, timeline.childElementCount]).toEqual(before)
   expect(container.querySelector('[data-group-message-id="known-reply"]')?.getAttribute('data-long-form')).toBe('true')
   expect(container.querySelector('[data-group-message-id="unrelated"]')?.hasAttribute('data-long-form')).toBe(false)
   expect(container.querySelector('[data-group-message-id="known-reply"] li code')?.textContent).toBe('evidence')
   expect(progress.querySelector('[data-status="reported"]')?.textContent).toContain('Original result')
-  expect(progress.querySelector('[data-status="pending"]')?.textContent).toContain('原会话尚未确认接收')
+  expect(progress.querySelector('[data-status="pending"] .mote-group__progress-line button')?.textContent).toBe('核对投递')
   expect(progress.textContent).not.toContain('正在送往群内会话')
   expect(progress.textContent).not.toContain('Unrelated result')
   await act(async () => progress.querySelector('button')!.click())
@@ -232,25 +235,34 @@ it('opens Group Topic files by group identity with relative paths and rejects a 
   expect(container.textContent).not.toContain('Another Topic content')
 })
 
-it('continues a saved member wait from its visible reason and the original message', async () => {
+it.each([
+  [{ status: 'pending' }, 'pending', '等待接收', '核对投递'],
+  [{ status: 'pending', continuation: 'rejoin-wait' }, 'continuation', '待接续', '继续投递'],
+  [{ status: 'unknown', continuation: 'continue-handoff' }, 'continuation', '待接续', '继续投递'],
+] as const)('uses the original message for the visible saved member action %j', async (state, phase, title, label) => {
   const { root, container } = mount(), member = group.members[0]!
-  const delivery = { moteId: member.moteId, operationId: 'original-operation', status: 'pending', continuation: 'rejoin-wait',
-    issue: '原生文件已分离，请先核对原会话。' } as const
+  const delivery = { ...state, moteId: member.moteId, operationId: 'original-operation',
+    issue: '原会话暂不可接收。消息已保留。' } as const
   const message: MoteGroupMessage = { id: 'waiting-publication', groupId: group.id, sequence: 1, createdAt: 1, body: 'Original question',
     author: { kind: 'human', id: 'viewer' }, deliveries: [delivery] }
-  const call = vi.fn(async (method: string) => method === 'space.mote.group.retry'
+  const call = vi.fn(async (method: string, _input: { messageId?: string }) => method === 'space.mote.group.retry'
     ? { delivery: { moteId: member.moteId, operationId: delivery.operationId, status: 'accepted' } }
     : { group, messages: [message], nextBeforeSequence: null, viewerId: 'viewer' })
   await act(async () => root.render(<MoteGroupConversation call={call as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   const trigger = container.querySelector<HTMLButtonElement>('[data-group-message-id="waiting-publication"] .mote-group__progress')!
-  expect(trigger.textContent).toContain('1 位成员待接续')
+  expect(trigger.getAttribute('aria-label')).toContain('1 位成员' + title)
   await act(async () => trigger.click())
-  const row = container.querySelector('.mote-group__receipt-popover [aria-label="投递进展"] [data-status="continuation"]')!
+  const row = container.querySelector(`.mote-group__receipt-popover [aria-label="投递进展"] [data-status="${phase}"]`)!
   expect(row.querySelector('small')?.textContent).toContain(delivery.issue)
   const action = row.querySelector('button')!
-  expect(action.textContent).toBe('继续投递')
+  expect(action.textContent).toBe(label)
+  call.mockClear()
   await act(async () => action.click())
-  expect(call).toHaveBeenCalledWith('space.mote.group.retry', { groupId: group.id, messageId: message.id, memberId: member.moteId })
+  const original = { groupId: group.id, messageId: message.id }
+  const actions = call.mock.calls.filter(([method, input]) => method !== 'space.mote.group.inspect' || input?.messageId)
+  expect(actions).toEqual(phase === 'pending'
+    ? [['space.mote.group.inspect', original]]
+    : [['space.mote.group.retry', { ...original, memberId: member.moteId }]])
 })
 
 it('shows the exact group assignment and its reported recipient after unrelated messages', async () => {
@@ -315,13 +327,13 @@ it('keeps fresh stored messages and original recipient milestones independent of
   const call = vi.fn(async (_method, input) => input.receiptProjection === 'stored' ? response(history) : live.promise)
   await act(async () => root.render(<MoteGroupConversation call={call as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
-  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.textContent).toBe('1 位成员已送达')
+  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.getAttribute('aria-label')).toContain('1 位成员已送达')
   history = [start, follow]
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
   expect(call.mock.calls.filter(([, input]) => input.receiptProjection !== 'stored')).toHaveLength(1)
   await act(async () => { live.resolve(response([{ ...start, deliveries: [{ ...delivery, turn: 'completed', read: true }] }])) })
-  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress [data-status=read]')?.textContent).toBe('1 位成员已读')
+  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.getAttribute('aria-label')).toContain('1 位成员已读')
   expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
 })
 
