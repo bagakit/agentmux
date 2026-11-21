@@ -10,7 +10,6 @@ import { setAuthoredWorkbench, useAppStore, updateMeshSettingsDraft } from '../.
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { meshConfiguration, meshDraftForRuntime, meshForm, meshPeerCode, meshPeerFormPatch, type MeshForm, type MeshSettingsDraft } from '../../lib/mesh-settings-draft'
 import { SettingsSaveBar } from './SettingsSaveBar'
-import { MeshNetworkMap } from './MeshNetworkMap'
 import { MeshAccessLinks } from './MeshAccessLinks'
 import { MeshOperatorTarget } from './MeshOperatorTarget'
 import { MeshPeerPairing } from './MeshPeerPairing'
@@ -35,7 +34,7 @@ function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSetting
   return retained({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
 }
 
-type EditorProps = { active: boolean; onConnections?: () => void; showTopology?: boolean; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
+type EditorProps = { active: boolean; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
 
 export function MeshNetworkSettings(props: EditorProps) {
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId) ?? undefined
@@ -54,7 +53,7 @@ export function MeshNetworkSettings(props: EditorProps) {
   }</MeshOperatorTarget>
 }
 
-function MeshNetworkEditor({ active, onConnections, showTopology = true, join, onAccess, onManage, onDone, onJoin, onShare, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
+function MeshNetworkEditor({ active, onConnections, join, onAccess, onManage, onDone, onJoin, onShare, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
   const [settings, setSettings] = useState<MeshNetworkSettings>(), [networkSnapshot, setSnapshot] = useState<MeshNetworkInspection>()
   const [issue, setIssue] = useState(''), [networkIssue, setNetworkIssue] = useState(''), [notice, setNotice] = useState('')
   const linkSection = useRef<HTMLDivElement>(null)
@@ -218,7 +217,6 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
     void save({ form: { ...latest, ...patch }, peerApproval: code })
   }
   const peerCode = settings && settings.configuration.role !== 'disabled' ? meshPeerCode(settings) : null
-  const hasTopology = Boolean(network && (network.peers.length || network.records.length || network.routes.length))
   const identityRecovery = useLocalRuntimeRecovery(active && !target && !separateRuntimeId && !settings, () => { void inspect() })
   const refresh = () => { if (!settings && !target && !separateRuntimeId) identityRecovery.refresh(); void inspect() }
   async function prepareIdentity() {
@@ -280,7 +278,6 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
     </section> : null}
     {snapshot ? <div className="mesh-network-status" role="status"><strong>{networkIssue ? 'Last confirmed · ' : ''}{snapshot.source === 'static' ? 'Startup configuration active' : snapshot.apply.state === 'active' ? 'Mesh active' : snapshot.apply.state === 'disabled' ? 'Mesh disabled' : snapshot.apply.state === 'starting' ? 'Applying settings…' : 'Mesh apply unavailable'}</strong>{network ? <span>{network.peers.filter(peer => peer.state === 'connected').length} authenticated peer{network.peers.filter(peer => peer.state === 'connected').length === 1 ? '' : 's'} · {network.routes.length} known route{network.routes.length === 1 ? '' : 's'}</span> : null}{snapshot.gateway.state === 'listening' ? <span>Listening on {snapshot.gateway.listener?.host}:{snapshot.gateway.listener?.port}</span> : null}{snapshot.apply.issue ? <span className="settings-inline-error">{snapshot.apply.issue.message}</span> : null}{snapshot.activeRevision && snapshot.desiredRevision !== snapshot.activeRevision ? <span>Saved settings differ from the active network.</span> : null}</div> : null}
     {networkIssue && (settings || snapshot) ? <div className="mesh-network-note" role="status"><strong>Network observation unavailable.</strong><p>{snapshot ? 'The last confirmed view is retained. Refresh to check again.' : 'Current connections haven’t been confirmed. Refresh to check again.'}</p><details className="mesh-advanced"><summary>Technical details</summary><p>{networkIssue}</p></details></div> : null}
-    {showTopology ? <>{hasTopology ? <MeshNetworkMap snapshot={snapshot} /> : null}</> : null}
     {form && saved ? <>
       {snapshot?.source === 'static' ? <p className="mesh-network-note">A startup gateway configuration is active. Saving these complete Mesh settings replaces that configuration and its publisher admissions; the original file is kept.</p> : null}
       {editIssue ? <p role="alert" className="settings-inline-error">{editIssue}</p> : <section className="mesh-network-section">

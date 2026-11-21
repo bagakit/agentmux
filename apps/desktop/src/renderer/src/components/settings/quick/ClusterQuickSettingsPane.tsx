@@ -108,12 +108,12 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
       <Button type="button" onClick={() => go('mesh-join')}>Need a gateway? Open connection guide</Button>
     </section> : null}
     <div hidden={!work} inert={!work} className="cluster-panel cluster-task-content">
-      {work ? <header className="cluster-landing cluster-landing--compact" data-settings-field={field === 'guide' ? 'guide' : undefined}>
+      {work ? <header className="cluster-landing cluster-landing--compact">
         <img src={workArt} width="1100" height="619" alt="" draggable={false} />
         <div>{displayedTask ? null : <h3>{taskTitle}</h3>}
           <p>{task?.description ?? (field === 'routes' ? 'Manage direct and delegated access between known devices.' : 'Choose the project and the Agent device before opening Launcher.')}</p></div>
       </header> : null}
-      {work || workRequest && workFields.has(workRequest.field ?? '') ? <RemoteExecutionSettingsPane {...props} embedded
+      {work || workRequest && workFields.has(workRequest.field ?? '') ? <RemoteExecutionSettingsPane {...props}
         active={active && work} navigationRequest={work ? navigationRequest : workRequest} /> : null}
     </div>
   </div>

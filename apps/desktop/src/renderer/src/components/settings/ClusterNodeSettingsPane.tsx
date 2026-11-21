@@ -78,7 +78,7 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
         {shown || visited.has(value) ? {
           publishing: <NetworkNodeSettingsPane {...props} active={active && shown} navigationRequest={publicationRequest} />,
           'mesh-configuration': <div data-settings-field="mesh-separate-gateway">
-            <MeshNetworkSettings active={active && shown} showTopology={false} operatorRequest={gatewayRequest}
+            <MeshNetworkSettings active={active && shown} operatorRequest={gatewayRequest}
               onConnections={() => onNavigate('network-node', 'mesh-devices')}
               onJoin={() => onNavigate('remote-execution', 'mesh-join')}
               onShare={() => onNavigate('remote-execution', 'mesh-share')} />
