@@ -358,7 +358,7 @@ it('rejects an unrepresentable update prompt before changing the original loop',
   expect(parseAgentProgressParams('agent.progress.create', { target, intervalMs: 60_000, prompt: 'x'.repeat(65537), operationId: 'create' }).prompt).toHaveLength(65537)
 })
 
-it.each(['change', 'restart', 'manual'] as const)('only authorized Goal wait can re-arm the original loop (%s)', async route => {
+it.each(['change', 'restart', 'manual', 'closed while offline'] as const)('only authorized Goal wait can re-arm the original loop (%s)', async route => {
   const { openDemandStore } = await import('@agentmux/demand')
   const dir = await mkdtemp(join(tmpdir(), 'goal-park-'))
   const store = new ContinuousProgressLoopStore(join(dir, 'loops.json')), demands = openDemandStore({ root: join(dir, 'goals') })
@@ -387,7 +387,17 @@ it.each(['change', 'restart', 'manual'] as const)('only authorized Goal wait can
     await manager.initialGoalInput(target, original.loopId, 'original-loop', 'confirm')
     publish({ ...goal, plan })
     await vi.waitFor(async () => expect((await store.load())[0]).toMatchObject({ loopId: original.loopId, status: 'paused', pause: { reason: 'goal-wait' } }))
-    if (route === 'manual') await manager.pause(original.loopId)
+    if (route === 'manual' || route === 'closed while offline') await manager.pause(original.loopId)
+    if (route === 'closed while offline') {
+      await manager.stop()
+      publish({ ...goal, workRound: 1 })
+      manager = open()
+      const next = await manager.prepareGoal({ ...target, goalId, alignmentRevision: 1, prompt: goal.title, operationId: 'new-round', intervalMs: 10 })
+      expect(next.taskSource).toMatchObject({ kind: 'goal', workRound: 1 })
+      expect(manager.inspectLoop(original.loopId)?.status).toBe('stopped')
+      expect(send).not.toHaveBeenCalled()
+      return
+    }
     if (route === 'restart') await manager.stop()
     publish({ ...goal, plan: { ...plan, revision: 2, nodes: [retired, appended] } })
     if (route === 'restart') { manager = open(); await manager.start() }

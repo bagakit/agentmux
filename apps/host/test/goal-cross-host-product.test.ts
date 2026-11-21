@@ -349,6 +349,7 @@ it.each(['active original Supervisor', 'retired original Supervisor', 'active or
   const desktopAdmitted = new Set<string>(), desktopReconciled = new Set<string>()
   const drafts: Record<string, string> = {}
   const owners = mounted ? ['worker', 'work-region'] : ['worker']
+  let editLayoutDuringCloseout = false, layoutEdited = false
   const desktop = new AgentMuxControlServer({ socketPath: join(directory, 'absent-desktop.sock'),
     coreClients: () => [{ hostId: 'local', client: host.client() }], execute: async request => {
       if (request.operation !== 'message.pending.ls' || request.closeoutRunId !== workerRun || request.agentSessionId !== 'worker') throw new Error('Unexpected private Desktop request')
@@ -364,6 +365,17 @@ it.each(['active original Supervisor', 'retired original Supervisor', 'active or
         const saved = await host.call('successor', ['message', 'read', '--message-id', 'input-saved-after-core-check'])
         expect(saved.message).toMatchObject({ envelope: { recipientSessionId: 'worker', recipientRunId: 'run-worker' }, delivery: { state: 'queued' } })
         expect(host.native.stop).not.toHaveBeenCalled()
+      }
+      if (editLayoutDuringCloseout && !layoutEdited && !closeout) {
+        const current = (await spatial.read())!
+        const { graph } = current
+        await spatial.commit({ expectedRevision: current.revision, graph: { ...graph,
+          tabs: [...graph.tabs, { tabId: 'another-tab', zoneId: 'zone', workspaceId: 'original-project', name: 'Another tab', regionIds: ['another-region'] }],
+          regions: [...graph.regions, { tabId: 'another-tab', regionId: 'another-region', kind: 'launcher', agentSessionId: null, runId: null, execution: null }],
+          layouts: { ...graph.layouts, 'original-project': createWorkspaceLayout('group', ['work-tab', 'another-tab']) },
+          tabLayouts: { ...graph.tabLayouts, 'another-tab': createWorkbenchViewLayout('another-region') },
+        } })
+        layoutEdited = true
       }
       const state = desktopRunInputOccupation({ known, owners, drafts, notes: {}, pending })
       if (closeout?.action === 'admit' && state === 'clear') {
@@ -525,7 +537,9 @@ it.each(['active original Supervisor', 'retired original Supervisor', 'active or
   const incorrect = await host.cli('worker', closeout('different-run', 'closeout-wrong-run'))
   expect(incorrect.code).toBe(1)
   expect(host.native.stop).not.toHaveBeenCalled()
+  editLayoutDuringCloseout = scenario === 'active original Supervisor'
   const stopped = await host.call('worker', args)
+  if (editLayoutDuringCloseout) expect(layoutEdited).toBe(true)
   expect(stopped).toMatchObject({ state: 'stopped', receipt: { operationId: 'closeout-stop', agentSessionId: 'worker', expectedRun: { runId: workerRun } } })
   if (scenario === 'Desktop draft after admission') {
     expect(drafts[owners.at(-1)!]).toBe('new mounted draft after Desktop admission')
