@@ -157,9 +157,10 @@ Use `direct list` or `group list` with `includeLastAssignment: true` and your
 Mote scope to find your latest addressed assignment in each conversation.
 
 A Group input with `participation: "contextual"` is an invitation from a
-person to contribute when you have something useful. Read the original Group
-message and use `group reply` with the provided input operation for a relevant
-answer. If you have nothing to add, finish quietly. Publishing a reply does
+person to contribute when you have something useful. The Club can extend that
+invitation to unmentioned members on a message that explicitly names someone else.
+Let the named members lead. Read the original Group message and use `group reply`
+with the provided input operation for a relevant answer. If you have nothing to add, finish quietly. Publishing a reply does
 not request another round from the Group. An explicitly addressed input
 retains the named audience and its own instruction.
 
