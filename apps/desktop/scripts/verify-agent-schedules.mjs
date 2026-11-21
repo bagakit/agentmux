@@ -44,7 +44,7 @@ async function tests(label, filter, mutationEnv = {}) {
   return { exitCode: result.exitCode, failed: report.numFailedTests, passed: report.numPassedTests, assertions: report.testResults.flatMap(file => file.assertionResults.filter(test => test.status === 'failed')) }
 }
 const sourceFiles = ['packages/core/src/types.ts','packages/core/src/client.ts','packages/core/src/prompt-submission.ts','packages/core/src/agent-session-store.ts','packages/core/src/hosted-client-contract.ts','packages/core/src/hosted-client.ts','packages/core/src/hosted-runtime-service.ts','packages/core/src/headless-runtime.ts','packages/core/src/public-rpc-client.ts','packages/core/src/public-rpc-server.ts','packages/core/src/continuous-progress.ts','packages/core/src/continuous-progress-scheduler.ts','packages/core/src/agent-schedule.ts','packages/core/src/public-rpc-schedules.ts','packages/core/src/schedule-cli.ts','packages/core/src/public-rpc.ts','packages/core/src/public-rpc-service.ts','packages/core/src/rpc-native-codec.ts','packages/core/src/agentmux-cli-commands.ts','packages/core/src/index.ts','packages/core/src/schedule-calendar.ts','apps/host/src/continuous-progress-loop-manager.ts','apps/host/src/continuous-progress-loop-store.ts','apps/host/src/continuous-progress-delivery.ts','apps/host/src/goal-runtime.ts','apps/host/src/goals.ts','apps/host/src/host.ts','apps/desktop/src/main/runtime-controller.ts','apps/desktop/src/main/desktop-host.ts','apps/desktop/src/main/index.ts','apps/desktop/src/main/ipc.ts','apps/desktop/src/main/ipc-sender-trust.ts','apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx','apps/desktop/src/renderer/src/lib/api.ts','apps/desktop/src/preload/index.ts','apps/desktop/src/shared/contracts.ts']
-if (subscriptionTask) sourceFiles.push('packages/core/src/agent-plugin.ts', 'packages/core/src/agent-schedule-plugin.ts', 'packages/core/protocols/schedule-input.amux.prompt.md', 'apps/host/src/schedule-plugins.ts')
+if (subscriptionTask) sourceFiles.push('packages/core/src/agent-plugin.ts', 'packages/core/src/agent-schedule-plugin.ts', 'packages/core/protocols/schedule-input.amux.prompt.md', 'packages/official-schedules/catalog.json', 'packages/official-schedules/official-schedules.amux.prompt.md', 'apps/host/src/schedule-plugins.ts')
 if (resultTask) sourceFiles.push('packages/core/src/schedule-result.ts', 'packages/core/src/scheduled-prompt-history.ts', 'apps/host/src/scheduled-input-source.ts')
 if (moteThreadTask) sourceFiles.push('apps/host/src/mote-schedule-threads.ts', 'apps/host/src/spatial-agent-control.ts', 'packages/core/src/mote/scheduled-work.ts')
 const sourceBindings = await Promise.all(sourceFiles.map(async path => ({ path, sha256: sha(await readFile(join(root,path))) })))
@@ -100,12 +100,17 @@ if (moteThreadTask) subscriptionMutations.push({
   filter: 'recovers their original Thread', name: 'mote-dedicated-thread-identity'
 })
 if (officialTask) subscriptionMutations.push({
-  file: 'packages/core/src/agent-plugin.ts', from: "id: 'weekly-work-review'", to: "id: 'another-official-review'",
+  file: 'packages/core/src/agent-plugin.ts', from: 'const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution)',
+  to: "const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution).map(plugin => ({ ...plugin, schedules: plugin.schedules.filter(item => item.id !== 'weekly-work-review') }))",
   filter: 'exact offered definition snapshot', name: 'official-weekly-definition-identity'
 })
 if (resourcesTask) subscriptionMutations.push({
-  file: 'packages/core/src/agent-plugin.ts', from: "getAmuxProtocolTemplate('schedule-input', 'goal-progress-review')",
-  to: "getAmuxProtocolTemplate('schedule-input', 'daily-work-plan')",
+  file: 'apps/host/src/continuous-progress-loop-manager.ts', from: "if (entry.management === 'mote-heartbeat')",
+  to: 'if (false)', filter: 'manages official automatic care through its original Mote', name: 'duplicate-managed-heartbeat'
+})
+if (resourcesTask) subscriptionMutations.push({
+  file: 'packages/core/src/agent-plugin.ts', from: 'return { ...official, providers: BUILT_IN_AGENT_PROVIDERS }',
+  to: "return { ...official, providers: BUILT_IN_AGENT_PROVIDERS, schedules: official.schedules.map(item => item.id === 'goal-progress-review' ? { ...item, prompt: 'Review a limited list' } : item) }",
   filter: 'uses complete Goal coverage', name: 'official-goal-progress-coverage'
 })
 if (resourcesTask) subscriptionMutations.push({
@@ -252,8 +257,13 @@ try {
     assert.deepEqual(issues, [])
     assert.deepEqual(definitions.filter(entry => entry.source === 'official').map(entry => [entry.title, entry.category]), [
       ['DreamingRSI', 'general'], ['Daily work plan', 'general'], ['Weekly work review', 'general'],
-      ['Commitment follow-up', 'general'], ['Goal progress check', 'agentmux']
+      ['Commitment follow-up', 'general'], ['Goal progress check', 'agentmux'], ['Automatic care (Heartbeat)', 'agentmux']
     ])
+    const heartbeat = definitions.find(entry => entry.management === 'mote-heartbeat')
+    assert(heartbeat && heartbeat.source === 'official')
+    const managed = await cli(baseEnv, 'subscribe', { target: a.target, definition: heartbeat.reference, operationId: 'private-heartbeat-duplicate' }, true)
+    assert.equal(managed.error.code, 'SCHEDULE_MANAGED_SOURCE')
+    assert.equal((await cli(baseEnv, 'inspect', { operationId: 'private-heartbeat-duplicate' })).result.schedule, null)
     const dreaming = definitions.find(entry => entry.title === 'DreamingRSI')
     const thirdParty = definitions.find(entry => entry.reference.pluginId === 'example.review')
     assert(dreaming && thirdParty && thirdParty.source === 'third-party')

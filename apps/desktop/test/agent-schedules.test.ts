@@ -202,7 +202,7 @@ describe('original schedule owner', () => {
     const catalog = await h.manager.call('schedule.catalog', {})
     expect(catalog.definitions.filter(entry => entry.source === 'official').map(({ title, reference }) => [reference.scheduleId, title])).toEqual([
       ['dreaming-rsi', 'DreamingRSI'], ['daily-work-plan', 'Daily work plan'], ['weekly-work-review', 'Weekly work review'],
-      ['commitment-review', 'Commitment follow-up'], ['goal-progress-review', 'Goal progress check']
+      ['commitment-review', 'Commitment follow-up'], ['goal-progress-review', 'Goal progress check'], ['mote-heartbeat', 'Automatic care (Heartbeat)']
     ])
     const entry = catalog.definitions.find(item => item.reference.pluginId === 'example.review')!
     expect(entry).not.toHaveProperty('prompt')
@@ -226,6 +226,24 @@ describe('original schedule owner', () => {
     })
   })
 
+  it('manages official automatic care through its original Mote', async () => {
+    const h = await owner()
+    h.manager.setMoteScheduleThreads({ resource: async () => ({ path: target.workspacePath, executors: () => [] }),
+      dispatch: async () => { throw new Error('Reading or rejecting a managed entry starts no Thread') }, reportingInput: async () => null, readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null }) })
+    const entry = (await h.manager.call('schedule.catalog', {})).definitions.find(item => item.management === 'mote-heartbeat')!
+    expect(entry).toMatchObject({ source: 'official', category: 'agentmux', defaultTiming: { everyMs: 1_800_000 } })
+    const direct = await h.manager.call('schedule.subscribe', { target, definition: entry.reference, operationId: 'duplicate-heartbeat' })
+      .then(() => 'accepted', error => error.code)
+    expect(direct).toBe('SCHEDULE_MANAGED_SOURCE')
+    const mote = { spaceId: 'mote', zoneId: 'mote-home', expectedResource: { hostId: target.hostId, workspacePath: target.workspacePath, workspaceId: 'workspace' } }
+    await expect(h.manager.call('schedule.subscribe', { mote: { target: mote }, definition: entry.reference, operationId: 'duplicate-mote-heartbeat' }, { principal: { kind: 'user', id: 'person' } }))
+      .rejects.toMatchObject({ code: 'SCHEDULE_MANAGED_SOURCE' })
+    expect(h.manager.list()).toEqual([])
+    expect(() => createDefaultAgentMuxPluginRegistry([{ id: 'example.spoof', version: '1', schedules: [
+      { id: 'care', title: 'Care', description: 'Care', prompt: 'Work.', defaultTiming: { everyMs: 60_000 }, management: 'mote-heartbeat' }
+    ] }])).toThrow('Managed schedules require the official catalog source')
+  })
+
   it('uses complete Goal coverage in the official progress check', () => {
     const registry = createDefaultAgentMuxPluginRegistry()
     const entry = registry.scheduleCatalog().find(item => item.reference.scheduleId === 'goal-progress-review')!
@@ -237,7 +255,7 @@ describe('original schedule owner', () => {
     dirs.push(directory)
     const config = join(directory, 'schedule-plugins.json')
     const plugin = { id: 'example.remote', version: '1', schedules: [
-      { id: 'sample', title: 'Sample', description: 'Review the sample.', defaultTiming: { everyMs: 60_000 }, prompt: 'Original.', category: 'general' }
+      { id: 'sample', title: 'Sample', description: 'Review the sample.', defaultTiming: { everyMs: 60_000 }, prompt: 'Original.', category: 'general', version: '1.1.0' }
     ] }
     await writeFile(config, JSON.stringify([{ url: 'https://catalog.example.test/release' }]))
     const fetchCatalog = vi.fn()
@@ -248,7 +266,7 @@ describe('original schedule owner', () => {
       const first = await readSchedulePlugins(directory)
       const catalog = first.registry.scheduleCatalog()
       expect(first.issues).toEqual([])
-      expect(catalog.find(entry => entry.reference.pluginId === plugin.id)).toMatchObject({ category: 'general', source: 'third-party' })
+      expect(catalog.find(entry => entry.reference.pluginId === plugin.id)).toMatchObject({ category: 'general', source: 'third-party', reference: { version: '1.1.0' } })
       const offline = await readSchedulePlugins(directory)
       expect(offline.registry.scheduleCatalog()).toEqual(catalog)
       expect(offline.issues).toEqual([expect.stringContaining('last confirmed definitions')])
