@@ -257,7 +257,7 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 - 原生协议须接到真实产品调用；内容顺序、主会话身份、恢复、长对话阅读和资源边界分别验证。
 - 输入类能力（如 Message Tool）的交付证据覆盖真实宿主调用、关键实现变异变红、浏览器交互及草稿恢复；已归档的状态不能代替当前候选的验证。
 - Composer 布局改动的进程重启验证复用有来源标识的 macOS 产品包。两次私有 Desktop 进程共享原私有 Runtime 与工作面，以真实编辑器、未发送草稿、原空间绑定和原 Run 核对恢复。调用方法与证据边界见 [Composer 产品包重启验证](../guides/composer-workface-restart.md)。
-- Browser 协作普通重启的生产变异在干净独立 worktree 内运行。锁定依赖安装后，执行 `node apps/desktop/scripts/verify-browser-collaboration-recovery.mjs --output "$BROWSER_PROOF_EVIDENCE"`，由正式 Desktop 构建产出该候选。验证保留正常重启、草稿和原输入身份两个变异、恢复原产物后的重启回执；变异文件只存在于该 worktree 的输出目录。
+- Browser 协作普通重启的生产变异在干净独立 worktree 内运行。锁定依赖安装后，执行 `node apps/desktop/scripts/verify-browser-collaboration-recovery.mjs --output "$BROWSER_PROOF_EVIDENCE"`，由正式 Desktop 构建与 App 运行载荷入口产出该候选。验证保留正常重启、草稿和原输入身份两个变异、恢复原产物后的重启回执；变异文件只存在于本轮私有运行载荷。
 - 已交付的优化须在并行集成与实际安装后仍可用。体验退化时，结论区分四种情况：实现被改回、实现还在但当前产物没包含、当前运行副本没用上、尚未确认。历史提交或当前源码还在，都不能证明用户正在用的界面保留了这项优化。
 
 
