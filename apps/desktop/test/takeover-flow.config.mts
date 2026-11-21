@@ -18,6 +18,8 @@ const mutations = {
   'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true'],
   'promotion-default-dropped': ['components/SessionTakeoverSurface.tsx', 'clubExecutors.find(executor => executor.id === source.executorId)?.id ??', ''],
   'promotion-card-stays-visible': ['lib/agent-operation.ts', 'operation.takeoverSource.clubPreparation?.operationId === operation.operationId', 'false'],
+  'promotion-eager-main-dispatch': ['mote/main-setup.ts', 'if (!record.takeover) await beforeWrite()', 'await beforeWrite()'],
+  'promotion-repeat-unknown-main': ['components/SessionTakeoverSurface.tsx', "(!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE')", 'true'],
   'promotion-cancel-leaves-main-write': ['spatial-state.ts', 'takeoverCancellationRecord(current.graph, record.requestId)) throw new AgentMuxError(', 'false) throw new AgentMuxError('],
   'promotion-main-dropped': ['public-rpc-service.ts', 'await this.settleTakeoverMain(produced, true, operationContext, request.moteMain)', 'produced'],
   'promotion-file-task-dropped': ['agent-takeover-context.ts', "mote ? takeover + '\\n\\n' + renderAmuxProtocol('mote-promotion', 'initialize', { space: mote.spaceId, zone: mote.zoneId }) : takeover", 'takeover']

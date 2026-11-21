@@ -4,16 +4,19 @@ import { webcrypto } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { act } from 'react'
-import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { createTakeoverOwnerFixture } from '../../../packages/core/test/helpers/takeover-owner'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { AgentMuxNotesStorage } from '../../../packages/core/src/notes-storage'
 import { MoteDialogueStore } from '../../../packages/core/src/mote/dialogue-store'
 import { spatialCatalog as coreSpatialCatalog } from '../../../packages/core/src/spatial-graph'
+import { moteMainBindingInput, spatialAgentOpenRecord } from '../../../packages/core/src/spatial-agent-open-contract'
+import { moteQuickBaseline } from '../../../packages/core/src/mote/preferences'
 import { createHostContent } from '../../host/src/content-owner'
 import { createHostMoteDialogue, createHostMoteMainReader } from '../../host/src/mote-dialogue'
 import { HostMoteQuickPreferences } from '../../host/src/mote-quick-preferences'
+import { OrdinaryWorkspaceFiles } from '../../host/src/ordinary-files'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { api } from '../src/renderer/src/lib/api'
@@ -38,13 +41,16 @@ import type { AgentOperationFeedback as Operation } from '../src/renderer/src/li
 const dom = composerDOM(), cleanup: Array<() => unknown | Promise<unknown>> = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource
 let preferences: HostMoteQuickPreferences
+let beforeFilesWrite: (() => Promise<void>) | undefined
 let original: ReturnType<typeof composerSession>
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  beforeFilesWrite = undefined
   f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client, spatial, configurationPath }) {
-    const files = createHostContent({ configurationPath, spatial, storage: new AgentMuxNotesStorage(join(root, 'notes-location.json'), join(root, 'notes')) }).files!
+    const files = createHostContent({ configurationPath, spatial, files: new OrdinaryWorkspaceFiles({ beforeWrite: async () => { await beforeFilesWrite?.() } }),
+      storage: new AgentMuxNotesStorage(join(root, 'notes-location.json'), join(root, 'notes')) }).files!
     const main = createHostMoteMainReader({ configurationPath, spatial, files })
     const dialogue = createHostMoteDialogue({ main, spatial, store: new MoteDialogueStore(join(root, 'dialogue.sqlite')), clientForHost: () => client })
     preferences = new HostMoteQuickPreferences({ main, files, prepareMainSource: dialogue.prepareMainSource, recordMainSource: dialogue.recordMainSource,
@@ -129,18 +135,40 @@ async function makeClub(topicId = 'launcher:' + mintObjectId()) {
   return { contents, scratch, topic }
 }
 
-it.each(['confirmed', 'interrupted', 'cancelled'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
+it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-write-reply', 'cancelled', 'cancel-at-writer'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
   const config = useAppStore.getState().config!
   const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: f.root, name: 'Clubs' }
   useAppStore.setState({ config: { ...config, workspaces: [config.workspaces[0]!, scratch] } })
   vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(null)
   vi.spyOn(api.scratch, 'ensureMote').mockImplementation(async (_workspace, topicId) => (await makeClub(topicId)).topic)
   vi.spyOn(storeModule, 'checkpointSpatialWorkbench').mockResolvedValue(undefined)
-  if (mode !== 'confirmed') {
+  let save: MockInstance<HostMoteQuickPreferences['save']> | undefined
+  if (mode === 'interrupted' || mode === 'cancelled') {
     vi.mocked(api.motePreferences.read).mockImplementationOnce(async input => {
       const baseline = await f.rpc.call('space.mote.preferences.read', input)
       vi.spyOn(preferences, 'read').mockRejectedValueOnce(Error('Original Main settings read interrupted after start'))
       return baseline
+    })
+  }
+  if (mode === 'before-writer') {
+    save = vi.spyOn(preferences, 'save')
+    beforeFilesWrite = async () => { beforeFilesWrite = undefined; throw new Error('The save did not reach the Files CAS') }
+  }
+  if (mode === 'cancel-at-writer') beforeFilesWrite = async () => {
+    beforeFilesWrite = undefined
+    const request = retained().takeoverSource.coreRequest!
+    const result = await f.rpc.call('agent.takeover.cancel', { expectedRuntimeId: f.owner.runtimeId, operationId: 'cancel-at-files-intake', request })
+    expect(result).toMatchObject({ cancellationAdmission: 'observed', outcome: 'created' })
+  }
+  if (mode === 'unknown-write') save = vi.spyOn(preferences, 'save').mockImplementationOnce(async (_input, context) => {
+    await context?.beforeWrite?.()
+    throw new Error('The original Files response is unknown')
+  })
+  if (mode === 'lost-write-reply') {
+    const originalSave = preferences.save.bind(preferences)
+    save = vi.spyOn(preferences, 'save').mockImplementationOnce(async (...args) => {
+      expect((await originalSave(...args)).status).toBe('saved')
+      throw new Error('Lost reply from the original Files write')
     })
   }
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
@@ -152,28 +180,63 @@ it.each(['confirmed', 'interrupted', 'cancelled'] as const)('one new Club confir
     await vi.waitFor(() => expect(retained().report?.issues).toContainEqual(expect.objectContaining({ step: 'mote-main' })))
     const operation = retained(), request = operation.takeoverSource.coreRequest!
     expect(f.started).toHaveLength(1)
-    expect((await f.rpc.call('space.inspect', { target: { operationId: operation.operationId } })).request?.report).toMatchObject({
-      outcome: 'partial', agent: { agentSessionId: operation.report!.agent!.agentSessionId } })
     const setup = { target: request.moteMain!.target, creation: { hostId: 'local', operationId: request.operationId } }
-    expect(await f.rpc.call('space.mote.dialogue.setup.inspect', setup)).toMatchObject({ initialTakeover: true, binding: 'unconfirmed' })
-    expect((await f.rpc.call('space.mote.dialogue.read', { target: setup.target })).main.current).toBeNull()
-    if (mode === 'cancelled') {
-      const cancellation = { expectedRuntimeId: f.owner.runtimeId, operationId: 'cancel-prepared-promotion', request }
-      const inputPath = join(f.root, 'cancel-promotion.json')
-      await writeFile(inputPath, JSON.stringify(cancellation))
-      const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'agent', 'takeover', 'cancel', '--input', inputPath], objectCliEnvironment(f.root))
-      expect(cli.code, cli.stderr || cli.stdout).toBe(0)
-      expect(JSON.parse(cli.stdout).result).toMatchObject({ cancellationAdmission: 'observed', outcome: 'created', diskDurability: 'confirmed' })
-      const resumed = await f.rpc.call('space.mote.dialogue.setup.advance', setup)
-      expect(resumed).toMatchObject({ initialTakeover: true, binding: 'unconfirmed', issue: expect.stringContaining('cancelled before the Main binding') })
+    const observed = await f.rpc.call('space.mote.dialogue.setup.inspect', setup)
+    expect(observed).toMatchObject({ initialTakeover: true, binding: mode === 'lost-write-reply' ? 'confirmed' : 'unconfirmed' })
+    expect((await f.rpc.call('space.inspect', { target: { operationId: operation.operationId } })).request?.report).toMatchObject({
+      outcome: mode === 'lost-write-reply' ? 'opened' : 'partial', agent: { agentSessionId: operation.report!.agent!.agentSessionId } })
+    if (mode === 'cancel-at-writer') {
+      expect(observed.bindingNext).toBe('settings')
       expect((await f.rpc.call('space.mote.dialogue.read', { target: setup.target })).main.current).toBeNull()
-      expect(await f.client.readAgentSession(operation.report!.agent!.agentSessionId)).toMatchObject({ creation: { createOperationId: request.operationId } })
-      expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
       expect(f.started).toHaveLength(1)
+      expect(operation.report?.issues).toContainEqual(expect.objectContaining({ code: 'MOTE_PROMOTION_MAIN_REVIEW_SETTINGS' }))
       return
     }
-    await stageButton('Continue original Takeover')
-    expect(vi.mocked(api.spatial.openAgent).mock.lastCall?.[0]).toEqual(request)
+    if (mode === 'lost-write-reply' || mode === 'unknown-write') {
+      expect(observed.bindingNext).toBe(mode === 'unknown-write' ? 'inspect' : undefined)
+      expect(document.body.textContent).not.toContain('Continue original Takeover')
+      await stageButton('Check Main binding')
+      if (mode === 'unknown-write') {
+        expect(await f.rpc.call('space.mote.dialogue.setup.advance', setup)).toMatchObject({ binding: 'unconfirmed', bindingNext: 'inspect' })
+        expect((await f.rpc.call('space.mote.dialogue.read', { target: setup.target })).main.current).toBeNull()
+        expect(save).toHaveBeenCalledOnce()
+        expect(f.started).toHaveLength(1)
+        return
+      }
+    } else {
+      expect(observed.bindingNext).toBe('advance')
+      expect((await f.rpc.call('space.mote.dialogue.read', { target: setup.target })).main.current).toBeNull()
+      if (mode === 'cancelled') {
+        const cancellation = { expectedRuntimeId: f.owner.runtimeId, operationId: 'cancel-prepared-promotion', request }
+        const inputPath = join(f.root, 'cancel-promotion.json')
+        await writeFile(inputPath, JSON.stringify(cancellation))
+        const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'agent', 'takeover', 'cancel', '--input', inputPath], objectCliEnvironment(f.root))
+        expect(cli.code, cli.stderr || cli.stdout).toBe(0)
+        expect(JSON.parse(cli.stdout).result).toMatchObject({ cancellationAdmission: 'observed', outcome: 'created', diskDurability: 'confirmed' })
+        const resumed = await f.rpc.call('space.mote.dialogue.setup.advance', setup)
+        expect(resumed).toMatchObject({ initialTakeover: true, binding: 'unconfirmed', bindingNext: 'settings', issue: expect.stringContaining('cancelled before the Main binding') })
+        const record = spatialAgentOpenRecord((await f.spatial.read())!.graph, request.operationId)!
+        const baseline = moteQuickBaseline(await f.rpc.call('space.mote.preferences.read', { kind: 'quick', target: setup.target }))!
+        const direct = await f.rpc.call('space.mote.preferences.save', moteMainBindingInput(record, baseline))
+        expect(direct).toMatchObject({ status: 'refused-before-write', message: expect.stringContaining('cancelled before the Main binding') })
+        expect((await f.rpc.call('space.mote.dialogue.read', { target: setup.target })).main.current).toBeNull()
+        expect(await f.client.readAgentSession(operation.report!.agent!.agentSessionId)).toMatchObject({ creation: { createOperationId: request.operationId } })
+        expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+        expect(f.started).toHaveLength(1)
+        return
+      }
+      if (mode === 'before-writer') {
+        const inputPath = join(f.root, 'inspect-promotion.json')
+        await writeFile(inputPath, JSON.stringify(setup))
+        const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'space', 'mote', 'dialogue', 'setup', 'inspect', '--input', inputPath], objectCliEnvironment(f.root))
+        expect(cli.code, cli.stderr || cli.stdout).toBe(0)
+        expect(JSON.parse(cli.stdout).result).toMatchObject({ bindingNext: 'advance', operationId: request.operationId })
+        expect(save).toHaveBeenCalledOnce()
+      }
+      await stageButton('Continue original Takeover')
+      expect(vi.mocked(api.spatial.openAgent).mock.lastCall?.[0]).toEqual(request)
+      if (mode === 'before-writer') expect(save).toHaveBeenCalledTimes(2)
+    }
   }
   await vi.waitFor(() => expect(retained().phase, document.querySelector('.session-takeover__issue')?.textContent ?? JSON.stringify(retained())).toBe('succeeded'))
   expect(api.scratch.ensureMote).toHaveBeenCalledOnce()
@@ -183,7 +246,11 @@ it.each(['confirmed', 'interrupted', 'cancelled'] as const)('one new Club confir
   const main = await f.rpc.call('space.mote.dialogue.read', { target: request.moteMain!.target })
   expect(main.main.current).toMatchObject({ sessionId: result.agent!.agentSessionId, tabId: result.to!.tabId, regionId: result.to!.regionId })
   const setup = await f.rpc.call('space.mote.dialogue.setup.inspect', { target: request.moteMain!.target, creation: { hostId: 'local', operationId: request.operationId } })
-  expect(setup).toMatchObject({ initialTakeover: true, binding: 'confirmed', bindingReceipt: { status: 'saved' }, record: { requestId: request.operationId } })
+  expect(setup).toMatchObject({ initialTakeover: true, binding: 'confirmed', record: { requestId: request.operationId } })
+  if (mode === 'lost-write-reply') {
+    expect(setup.bindingObserved).toMatchObject({ kind: 'preferences' })
+    expect(save).toHaveBeenCalledOnce()
+  } else expect(setup.bindingReceipt?.status).toBe('saved')
   expect(setup.record).not.toHaveProperty('takeoverContent')
   expect(setup.record).not.toHaveProperty('takeoverSourceAgentMuxNote')
   expect(await readFile(join(f.directory, 'MOTE.md'), 'utf8')).toContain('executorId: codex')
