@@ -1,4 +1,5 @@
-import { GOAL_FRESHNESS_LABELS, type GoalFreshness } from '../lib/goal-freshness'
+import type { GoalFreshness } from '../lib/goal-freshness'
+import { GoalFreshnessBanner } from './GoalFreshness'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import dialogueArtworkUrl from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
@@ -341,10 +342,7 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
-          {freshness && freshness.stage !== 'fresh' ? <p className="goal-freshness-banner" data-goal-freshness={freshness.stage}>
-            <strong>{GOAL_FRESHNESS_LABELS[freshness.stage]}</strong>
-            <span>{freshness.stage === 'history' ? 'This finished goal is in History.' : freshness.finished ? 'Based on the last saved change.' : freshness.stage === 'stale' ? 'Open past its freshness window.' : 'Approaching its stale threshold.'}</span>
-          </p> : null}
+          {freshness ? <GoalFreshnessBanner freshness={freshness} /> : null}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}

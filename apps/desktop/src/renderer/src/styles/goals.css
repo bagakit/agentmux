@@ -498,15 +498,22 @@
   .goals-board, .goals-list { animation: none; }
 }
 
+[data-goal-freshness='fresh'] { --goal-age-ink: var(--green-text); --goal-age-wash: var(--surface-1); }
 [data-goal-freshness='aging'] { --goal-age-ink: var(--amber-text); --goal-age-wash: color-mix(in srgb, var(--amber) 9%, var(--surface-1)); }
 [data-goal-freshness='stale'] { --goal-age-ink: var(--red-text); --goal-age-wash: color-mix(in srgb, var(--red) 12%, var(--surface-1)); }
 [data-goal-freshness='history'] { --goal-age-ink: var(--text-2); --goal-age-wash: var(--surface-1); }
 .goals-collection .goals-row:is([data-goal-freshness='aging'], [data-goal-freshness='stale']):not(.goals-row--selected) { background: var(--goal-age-wash); }
 .goals-collection .goals-row:is([data-goal-freshness='aging'], [data-goal-freshness='stale']):hover { background: color-mix(in srgb, var(--goal-age-wash) 66%, var(--surface-2)); }
-.goal-freshness-mark { color: var(--goal-age-ink); font-weight: 600; }
-.goals-board-column .goals-row__footer:has(.goal-freshness-mark) { column-gap: var(--sp-5); }
-.goal-freshness-banner { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: 0 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius); background: var(--goal-age-wash); color: var(--text-2); font-size: var(--fs-meta); }
-.goal-freshness-banner strong { color: var(--goal-age-ink); font-weight: 600; }
+.goal-freshness-stamp { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); color: var(--text-2); }
+.goal-freshness-stamp strong, .goal-freshness-banner strong { color: var(--goal-age-ink); font-weight: 600; }
+.goal-freshness-stamp strong + span { padding-inline-start: var(--sp-2); border-inline-start: 1px solid var(--line); }
+.goal-freshness-stamp time, .goal-freshness-banner time { font-variant-numeric: tabular-nums; }
+.goal-freshness-stamp time { color: color-mix(in srgb, var(--goal-age-ink) 65%, var(--text)); font-weight: 500; }
+.goals-board-column .goals-row__footer:has(.goal-freshness-stamp) { column-gap: var(--sp-5); }
+.goal-freshness-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-6); margin-block-end: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius); border-inline-start: 2px solid var(--goal-age-ink); background: var(--goal-age-wash); color: var(--text-2); font-size: var(--fs-meta); }
+.goal-freshness-banner__stage, .goal-freshness-banner dl, .goal-freshness-banner dl > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); }
+.goal-freshness-banner dl { margin: 0; gap: var(--sp-1) var(--sp-4); }
+.goal-freshness-banner dd { margin: 0; color: var(--text); }
 .goals-history { display: grid; gap: var(--sp-2); padding: var(--sp-4) var(--sp-5); border-top: 1px solid var(--line-soft); }
 .goals-history > header { display: flex; align-items: baseline; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); }
 .goals-history h2 { margin: 0; color: var(--text-2); font-size: var(--fs-body); }

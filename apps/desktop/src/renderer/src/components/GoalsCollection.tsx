@@ -11,13 +11,14 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { currentDemandIndex, currentDemandKey } from '../lib/goal-current-work'
 import { goalNextStepFact, type GoalNextStepSource, type GoalStage } from '../lib/goal-presentation'
-import { GOAL_FRESHNESS_LABELS, type GoalFreshness } from '../lib/goal-freshness'
+import type { GoalFreshness } from '../lib/goal-freshness'
 import { GOAL_GROUP_LABELS, GoalStageMark, type GoalGroup } from '../lib/goal-groups'
 import { DEMAND_STATUS_LABELS, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
 import { useAppStore } from '../store'
 import { GoalResponsibilitySummary } from './GoalResponsibilitySummary'
 import { GoalPlanRing } from './GoalPlanGraph'
 import { GoalPlanThumbnail } from './GoalPlanThumbnail'
+import { GoalFreshnessStamp } from './GoalFreshness'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { GoalAgentGroup } from './GoalAgentGroup'
@@ -83,8 +84,7 @@ function BoardNextOwner({ row, demand }: { row: GoalResponsibilityRow; demand: D
 export function GoalRow({ demand, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: () => void; compact?: boolean }) {
   const teamDescriptionId = useId(), freshnessId = useId()
   const inHistory = freshness?.stage === 'history'
-  const freshnessStage = freshness?.stage === 'aging' || freshness?.stage === 'stale' ? freshness.stage : undefined
-  const descriptions = [demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined, freshnessStage ? freshnessId : undefined].filter(Boolean).join(' ') || undefined
+  const descriptions = [freshness ? freshnessId : undefined, demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined].filter(Boolean).join(' ') || undefined
   const anchor = useRef<HTMLDivElement>(null)
   const [copiedLink, setCopiedLink] = useState<string>()
   const link = demand.address?.goalUrl
@@ -127,7 +127,7 @@ export function GoalRow({ demand, freshness, selected, selectedSessionId, acknow
       {board && !inHistory ? <GoalPlanThumbnail demand={demand} /> : null}
       <div className="goals-row__footer">
         <div className="goals-row__facts">
-          {freshnessStage ? <span id={freshnessId} className="goal-freshness-mark">{GOAL_FRESHNESS_LABELS[freshnessStage]}</span> : null}
+          {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} /> : null}
           {responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           <GoalPlanRing demand={demand} />
           {demand.projectName ? <span className="goals-row__project" title={demand.projectName}>{demand.projectName}</span> : null}
