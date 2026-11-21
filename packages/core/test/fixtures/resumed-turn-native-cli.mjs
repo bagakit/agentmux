@@ -34,8 +34,9 @@ if (args.includes('app-server')) {
       const thread = { id: nativeId, sessionId: 'original-private-session-tree', canAcceptDirectInput: true,
         status: { type: resumed ? 'idle' : 'active' }, turns: [] }
       if (message.method === 'initialize') return reply({})
+      if (message.method === 'account/read') return reply({ account: null, requiresOpenaiAuth: false })
       if (message.method === 'thread/read') return reply({ thread })
-      if (message.method === 'thread/resume') return reply({ thread, cwd: process.cwd(), model: message.params.model,
+      if (message.method === 'thread/start' || message.method === 'thread/resume') return reply({ thread, cwd: process.cwd(), model: message.params.model,
         approvalPolicy: message.params.approvalPolicy,
         sandbox: { type: message.params.sandbox === 'read-only' ? 'readOnly' : message.params.sandbox === 'workspace-write' ? 'workspaceWrite' : 'dangerFullAccess' } })
       if (message.method === 'thread/turns/list') {

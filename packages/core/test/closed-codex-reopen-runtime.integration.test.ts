@@ -38,8 +38,7 @@ it.runIf(process.platform === 'darwin')('public Hosted reopen restores the retir
   const before = await client.statusAgent(original.agentSessionId)
   scope.trackRun(original.run.runId, before.run.pid)
   expect(before.run.state).toBe('running')
-  const historyOptions = { commandOverride: command, env }
-  const historyBefore = await client.sessionHistoryPage(original.agentSessionId, historyOptions)
+  const historyBefore = await client.sessionHistoryPage(original.agentSessionId)
   expect(historyBefore.items.length).toBeGreaterThan(0)
   expect(historyBefore.source).toEqual({ providerId: 'codex', nativeSessionId: saved.nativeHandle.sessionId })
   const transcriptBefore = await readFile(saved.nativeHandle.transcriptPath)
@@ -56,7 +55,7 @@ it.runIf(process.platform === 'darwin')('public Hosted reopen restores the retir
   const ended = await client.runtimeSubject({ kind: 'terminal-run', runId: original.run.runId })
   expect(ended.run.runId).toBe(original.run.runId)
   expect(['exited', 'interrupted']).toContain(ended.run.state)
-  expect((await client.sessionHistoryPage(original.agentSessionId, historyOptions)).items).toEqual(historyBefore.items)
+  expect((await client.sessionHistoryPage(original.agentSessionId)).items).toEqual(historyBefore.items)
 
   const nextOwner = await scope.restartOwner()
   expect(nextOwner.processId).not.toBe(firstOwner.processId)
@@ -70,7 +69,7 @@ it.runIf(process.platform === 'darwin')('public Hosted reopen restores the retir
   expect((await client.runtimeSubject({ kind: 'terminal-run', runId: original.run.runId })).run.state).toBe(ended.run.state)
 
   const reopened = await client.reopenAgent({ agentSessionId: original.agentSessionId, expectedRetiredAt: retired.retiredAt,
-    operationId: 'private-closed-codex-reopen', commandOverride: command, env })
+    operationId: 'private-closed-codex-reopen' })
   scope.trackRun(reopened.run.runId)
   expect(reopened.run.runId).not.toBe(original.run.runId)
   expect(reopened).toMatchObject({ agentSessionId: original.agentSessionId, providerId: 'codex', executorId: 'codex',
@@ -93,7 +92,7 @@ it.runIf(process.platform === 'darwin')('public Hosted reopen restores the retir
   expect(restored.session).toMatchObject({ agentSessionId: original.agentSessionId, run: reopened.run,
     workspacePath: scope.root, nativeHandle: saved.nativeHandle, retiredRuns: [original.run], reopenedFrom: reopened.reopenedFrom })
   expect(restored.run).toMatchObject({ runId: reopened.run.runId, pid: running.run.pid, state: 'running' })
-  const historyAfter = await client.sessionHistoryPage(original.agentSessionId, historyOptions)
+  const historyAfter = await client.sessionHistoryPage(original.agentSessionId)
   expect(historyAfter.source).toEqual(historyBefore.source)
   expect(historyAfter.items).toEqual(historyBefore.items)
   expect(await readFile(saved.nativeHandle.transcriptPath)).toEqual(transcriptBefore)

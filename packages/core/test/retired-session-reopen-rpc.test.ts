@@ -5,26 +5,31 @@ import { promisify } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
-import { AgentMuxRpcService } from '../src/public-rpc-service.js'
+import { AgentMuxRpcService, type AgentMuxRpcCoreClient } from '../src/public-rpc-service.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import type { AgentMuxRuntimeOwnerIdentity } from '../src/hosted-client-contract.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { retiredReopenFixture } from './fixtures/retired-reopen.js'
 const close: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of close.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
-async function endpoint(transport: 'unix' | 'http', provider: 'claude' | 'codex' = 'claude') {
+async function endpoint(transport: 'unix' | 'http', provider: 'claude' | 'codex' = 'claude', withUnrelatedHost = false) {
   const f = await retiredReopenFixture(provider); close.push(f.close)
   const identity: AgentMuxRuntimeOwnerIdentity = { runtimeId: 'private-reopen-runtime', ownerInstanceId: 'private-reopen-owner',
     protocolVersion: 2, processId: process.pid, ctxmux: f.client.runtimeIdentity(), availability: 'connected' }
   const hosted = new AgentMuxHostedRuntimeService(f.client, f.storePath, () => identity); close.push(() => hosted.dispose())
+  const unrelatedRead = vi.fn(async () => { throw new Error('Unrelated Host is unavailable') })
   const owner = new AgentMuxControlServer({ socketPath: join(f.root, 'public.sock'),
-    coreClients: () => [{ hostId: 'local', client: f.client }], hostedRuntime: () => hosted,
+    coreClients: hostId => [
+      ...(hostId === undefined || hostId === 'local' ? [{ hostId: 'local', client: f.client }] : []),
+      ...(withUnrelatedHost && (hostId === undefined || hostId === 'unrelated')
+        ? [{ hostId: 'unrelated', client: { sessionHistorySources: unrelatedRead } as unknown as AgentMuxRpcCoreClient['client'] }] : [])
+    ], hostedRuntime: () => hosted,
     ...(transport === 'http' ? { http: { host: '127.0.0.1', port: 0, token: 'private-reopen' } } : {}) })
   close.push(() => owner.stop()); await owner.start()
   const rpc = await connectAgentMuxRpc({ endpoint: transport === 'unix'
     ? { transport, path: join(f.root, 'public.sock') }
     : { transport, url: `http://127.0.0.1:${owner.httpAddress!.port}/`, token: 'private-reopen' } })
-  close.push(() => rpc.dispose()); return { ...f, owner, rpc }
+  close.push(() => rpc.dispose()); return { ...f, owner, rpc, unrelatedRead }
 }
 it.each(['unix', 'http'] as const)('typed agent.reopen over real %s returns the same native identity and original retirement facts', async transport => {
   const f = await endpoint(transport), result = await f.rpc.call('agent.reopen', f.input)
@@ -42,12 +47,17 @@ it.each(['unix', 'http'] as const)('the actual Hosted %s consumer delegates expl
   expect(f.starts).toHaveLength(1); expect(f.stops).toEqual([]); expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 it.each(['claude', 'codex'] as const)('the real CLI parser and execution use the same public RPC owner for retired %s', async provider => {
-  const f = await endpoint('unix', provider)
-  const { stdout } = await promisify(execFile)(process.execPath, [resolve('packages/core/bin/amux'), '--endpoint', `unix:${join(f.root, 'public.sock')}`,
-    'agent', 'reopen', '--session', f.old.agentSessionId, '--retired-at', String(f.retired.observedAt), '--operation-id', 'cli-explicit-continue'],
-    { env: { ...process.env }, timeout: 10_000 })
-  const response = JSON.parse(stdout)
-  expect(response).toMatchObject({ ok: true, result: { session: { agentSessionId: f.old.agentSessionId, run: { runId: 'new-run-1' } } } })
+  const f = await endpoint('unix', provider, true)
+  await expect(f.rpc.call('agent.reopen', { ...f.input, hostId: 'wrong-route' })).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  expect(f.starts).toEqual([])
+  for (const action of [['reopen'], ['reopen', 'check']]) {
+    const { stdout } = await promisify(execFile)(process.execPath, [resolve('packages/core/bin/amux'), '--endpoint', `unix:${join(f.root, 'public.sock')}`,
+      'agent', ...action, '--host', 'local', '--session', f.old.agentSessionId, '--retired-at', String(f.retired.observedAt), '--operation-id', 'cli-explicit-continue'],
+      { env: { ...process.env }, timeout: 10_000 })
+    const response = JSON.parse(stdout)
+    expect(response).toMatchObject({ ok: true, result: { session: { agentSessionId: f.old.agentSessionId, run: { runId: 'new-run-1' } } } })
+  }
+  expect(f.unrelatedRead).not.toHaveBeenCalled()
   expect(f.starts).toHaveLength(1); expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 it('managed Agent and unapproved calls cannot mint user reopen authority', async () => {
