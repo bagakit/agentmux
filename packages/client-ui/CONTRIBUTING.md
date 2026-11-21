@@ -16,6 +16,8 @@ Write every document and example with fictional identifiers, event order and por
 
 Start from a real consumer. Locate its current owner and look for another surface solving the same task. A single native control can stay a single file. Keep field primitives with the existing `input/` entry. Group components, styles and examples around a shared behavior when consumers need to find them together. A desktop popover and a phone sheet can implement the same pattern. A menu for executing commands and a searchable text field need different keyboard behavior even when their panels look alike.
 
+When current surfaces share an interaction, migrate them to the same owner and remove the superseded implementation. Share the control's interaction and state vocabulary while each host supplies its layout, authoritative records and actions. Use the real task and its recovery paths to decide which variations belong in the library.
+
 Keep the dependency direction visible in both code and types. The application imports the library and adapts its records into values and callbacks. A basic control or a portable pattern must be exercisable with a neutral host and plain input. Check its transitive imports for application stores, app routes, business services and product-only types. Put any such wiring in the consuming adapter. Domain-specific entries declare their own dependencies.
 
 ## Describe the change

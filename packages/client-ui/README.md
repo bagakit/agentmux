@@ -82,6 +82,8 @@ Imports in the table use the prefix `@agentmux/client-ui/`. The package manifest
 
 Use the named entry for the control or capability you need. The `components/` entries render UI, and `input` owns native field primitives. Import component CSS or the shared stylesheet. Hosts supply their theme, overlay container and actions.
 
+For an original delivery record, use `MessageDeliveryDisclosure` from `components/MessageDeliveryFailure`. It uses native disclosure navigation and mounts the explanation when opened. A text summary gets the compact status treatment. A host can supply the summary content and its layout classes for a record with a message preview. Use `preserveOnClose` when the opened detail has ongoing work to keep. The disclosure leaves original actions and receipts with the caller.
+
 ## Platform adapter
 
 Agent views that need platform services import `ClientUiProvider` and `ClientUiPlatform` from `@agentmux/client-ui/platform`. The adapter supplies clipboard error reporting, an overlay target, editor focus registration and identity rendering. File opening, HTTP navigation, pasted-image IO, send, queue, interrupt and permission responses are typed callbacks. A host can supply a rendered avatar through `DescribeSpeaker`.
