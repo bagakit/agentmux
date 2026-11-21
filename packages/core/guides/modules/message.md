@@ -69,8 +69,10 @@ A connector’s waiting or delivered marker is a transport fact, not your comple
 
 Pending message edit, send, stop, archive and restore require a transport-authenticated user or
 device; a managed Agent cannot operate a person's pending message. message pending stop ends
-only this item's preparation backoff (preparationWait.state stopped, with changed); it never
-recalls written input or stops the Agent, and repeating it returns changed:false. With no active
+only this item's original wait. For a first-save backoff, inspect storageWait (waiting or
+stopped). A preparation backoff uses preparationWait.state, and an accepted Core input uses
+its inputWait stop receipt. Stop does not recall written input or stop the Agent. Repeating
+the same Stop returns changed:false while its stopped facts remain available. With no active
 backoff, a missing item or an item already being submitted, that stop is refused and the
 message, Session and terminal are kept. While the Agent has a pending question or permission
 request, pending send of a never-delivered item writes nothing and does not answer that request:
