@@ -9,6 +9,7 @@ import { AgentProviderRegistry } from '../../src/agent-provider.js'
 import { AgentMuxFileAgentSessionStore, loadAgentSessions } from '../../src/agent-session-store.js'
 import { consumeConversationWindowPage } from '../../src/conversation.js'
 import type { CtxmuxRunAdapter } from '../../src/ctxmux-run-adapter.js'
+import { connectAgentMuxRpc } from '../../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../../src/public-rpc-server.js'
 import type { AgentMuxStoredAgentSession, AgentProviderNativeSessionDiscoveryContext, AgentSessionHistoryObservation } from '../../src/types.js'
 import { projectConversationRecords, projectConversationWindow } from '../../../client-ui/src/lib/conversation-records.js'
@@ -82,6 +83,11 @@ it('discovers the confirmed entrance PID presence and rejects its later physical
   const f = await fixture(), h = await holder(f.root)
   const native = await provider().discoverNativeSession!(h.context)
   expect(native?.handle).toEqual({ kind: 'provider', providerId: 'antigravity', sessionId: NATIVE, transcriptPath: f.path })
+  const foreignProfile = join(f.root, 'other-profile', 'brain', NATIVE, '.system_generated', 'logs', 'transcript_full.jsonl')
+  const withForeignHint = await provider().discoverNativeSession!({ ...h.context, nativeHandle: {
+    kind: 'provider', providerId: 'antigravity', sessionId: NATIVE, transcriptPath: foreignProfile
+  } })
+  expect(withForeignHint?.handle).toEqual(native?.handle)
   await native!.assertCurrent()
   await rename(h.paths[0]!, h.paths[0]! + '.old'); await writeFile(h.paths[0]!, '')
   await expect(native!.assertCurrent()).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' })
@@ -129,12 +135,26 @@ it('compact append through an already-open writer invalidates public history and
   observed.dispose(); observed.dispose(); expect(await readFile(f.storePath)).toEqual(f.before)
 })
 
-it('the real CLI reads a retained full transcript through native history and unified conversation', async () => {
+it('the current public watch and real CLI preserve the retained full transcript of an active AGY Run', async () => {
   const f = await fixture([user(0, 'Question in the full transcript'), assistant(1, 'Complete answer')], 'full')
+  const h = await holder(f.root)
   await writeFile(f.path, jsonl([user(0, 'Compact question'), assistant(1, 'Compact answer')]))
+  const stored = (await loadAgentSessions(f.store))[0]!
+  await f.store.compareAndSwap(stored, { ...stored,
+    updatedAt: 2,
+    nativeBinding: { source: 'native-hook', run: stored.run, observedAt: 1 },
+    observedNativeHandle: { kind: 'provider', providerId: 'antigravity', sessionId: NATIVE, transcriptPath: f.path },
+    nativeSourceObservation: { state: 'changed', reason: 'current-main-differs', run: stored.run, observedAt: 2 }
+  })
+  await (Reflect.get(f.client, 'registry') as { load(hostId: string): Promise<void> }).load('local')
+  Reflect.set(f.client, 'connected', true); vi.spyOn(f.kernel, 'isConnected').mockReturnValue(true)
+  vi.spyOn(f.kernel, 'status').mockResolvedValue({ runId: f.session.run.runId, state: { type: 'running' }, pid: h.child.pid!,
+    workspacePath: f.root } as Awaited<ReturnType<CtxmuxRunAdapter['status']>>)
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
   await server.start()
   cleanups.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanups.push(() => rpc.dispose())
   const cli = async (args: string[], stdin?: string) => {
     const result = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'agent', ...args], objectCliEnvironment(f.root), stdin)
     expect(result.code, result.stderr).toBe(0)
@@ -151,6 +171,15 @@ it('the real CLI reads a retained full transcript through native history and uni
     contentParts: [{ kind: 'text', text: 'Question in the full transcript' }] } }])
   expect(older.nextCursor).toBeNull()
 
+  const ref = { hostId: 'local', agentSessionId: SID }
+  const open = vi.fn()
+  const current = await rpc.subscribe('agent.conversation.watch', ref, { onInitial: open, onEvent() {} })
+  cleanups.push(() => current.dispose())
+  expect((await f.store.readMetadata(SID))?.observedNativeHandle).toBeUndefined()
+  expect((await f.store.readMetadata(SID))?.nativeSourceObservation).toBeUndefined()
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({
+    coverage: expect.arrayContaining([expect.objectContaining({ source: { kind: 'native', ...SOURCE }, gaps: [] })])
+  }))
   const page = await cli(['conversation', 'inspect', ...target])
   expect(page.coverage).toContainEqual(expect.objectContaining({
     source: { kind: 'native', ...SOURCE }, gaps: []
@@ -162,7 +191,14 @@ it('the real CLI reads a retained full transcript through native history and uni
     ['user-message', 'Question in the full transcript'], ['assistant-message', 'Complete answer']
   ])
 
+  const onEvent = vi.fn()
+  const bound = await rpc.subscribe('agent.conversation.watch', { ...ref, view: page.window.view }, { onInitial() {}, onEvent })
+  cleanups.push(() => bound.dispose())
+  await current.dispose()
   await appendFile(f.full, jsonl([assistant(2, 'Appended full answer')]))
+  await vi.waitFor(() => expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'snapshot', data: expect.objectContaining({ kind: 'invalidated', source: { kind: 'native', ...SOURCE } })
+  })))
   const changes = await cli(['conversation', 'changes', '--input', '-'], JSON.stringify({
     hostId: 'local', agentSessionId: SID, checkpoint: page.window.checkpoint, view: page.window.view
   }))
@@ -174,7 +210,7 @@ it('the real CLI reads a retained full transcript through native history and uni
   ])
   await cli(['conversation', 'release', ...target, '--view', changes.window.view])
   expect(await f.store.readMetadata(SID)).toMatchObject({ nativeHandle: f.session.nativeHandle, run: f.session.run })
-}, 20_000)
+}, 25_000)
 
 it('observes the bound full transcript even without a compact sibling', async () => {
   const f = await fixture(undefined, 'full'), events: AgentSessionHistoryObservation[] = []

@@ -56,6 +56,27 @@ async function harness() {
 }
 
 describe('Antigravity actual built public Hook ingress', () => {
+  it.each(['transcript.jsonl', 'transcript_full.jsonl'])('keeps the original %s when an authenticated Hook reports its companion', async filename => {
+    const h = await harness()
+    const logs = dirname(h.common.transcriptPath)
+    const retained = join(logs, filename)
+    const companion = join(logs, filename === 'transcript.jsonl' ? 'transcript_full.jsonl' : 'transcript.jsonl')
+    const foreign = join(h.root, 'foreign-profile', nativeId, '.system_generated', 'logs', basename(companion))
+    const result = await h.run('same-transcript-pair', [
+      { eventName: 'PreInvocation', payload: { ...h.common, transcriptPath: retained } },
+      { eventName: 'PreToolUse', payload: { ...h.common, transcriptPath: companion, toolCall: { name: 'ask_permission', args: {} } } },
+      { eventName: 'PostInvocation', payload: { ...h.common, transcriptPath: foreign } },
+      { eventName: 'PostInvocation', payload: { ...h.common, conversationId: '00000000-0000-4000-8000-000000000902', transcriptPath: companion } }
+    ])
+    expect(result.statuses).toEqual([204, 204, 204, 204])
+    expect(result.contexts.map((event: { semanticState: string }) => event.semanticState)).toEqual(['working', 'waiting', 'unknown', 'unknown'])
+    expect(result.stored[0]).toMatchObject({
+      nativeHandle: { kind: 'provider', providerId: 'antigravity', sessionId: nativeId, transcriptPath: retained },
+      semanticStatus: { state: 'waiting' },
+      run: h.session.run
+    })
+  }, 30_000)
+
   for (const [label, payload] of [
     ['native-error', { terminationReason: 'error', error: 'PRIVATE_NATIVE_FAILURE', fullyIdle: true }],
     ['background-running', { terminationReason: 'model_stop', fullyIdle: false }],
