@@ -147,19 +147,27 @@ describe('execution bridge original Runtime continuation', () => {
     } finally { await bridge.close() }
   })
 
-  it('forwards the original frame through the public recoverable Input and saves its exact receipt', async () => {
-    const f = port('front', request), e = port('exec', '')
+  it.each([false, true])('forwards the original frame with only the required byte joins (fragmented=%s)', async fragmented => {
+    const f = port('front', request, fragmented ? { replayChunkBytes: 7 } : {}), e = port('exec', '')
     let saved = state()
     const bridge = new AgentExecutionBridge({ state: saved, ports: { frontend: f.api, executor: e.api },
       persist: async next => { saved = structuredClone(next) }, onFrame: async () => {}, onError: error => { throw error } })
-    await bridge.start()
-    expect(e.writes).toHaveLength(1)
-    expect(e.targets).toEqual(['exec'])
-    expect(inputText(e.writes[0]!.data)).toBe(request)
-    expect(saved.frontend.outputByte).toBe(Buffer.byteLength(request))
-    expect(saved.executor.inputByte).toBe(Buffer.byteLength(request))
-    expect(saved.pending).toBeUndefined()
-    await bridge.close()
+    const bytes = Buffer.byteLength(request)
+    const concat = vi.spyOn(Buffer, 'concat')
+    try {
+      await bridge.start()
+      expect(e.writes).toHaveLength(1)
+      expect(e.targets).toEqual(['exec'])
+      expect(inputText(e.writes[0]!.data)).toBe(request)
+      expect(saved.frontend.outputByte).toBe(bytes)
+      expect(saved.executor.inputByte).toBe(bytes)
+      expect(saved.pending).toBeUndefined()
+      expect(concat.mock.results.filter(result => result.type === 'return' && Buffer.isBuffer(result.value) &&
+        (result.value.toString() === request || result.value.toString() === request.slice(0, -1)))).toHaveLength(fragmented ? 1 : 0)
+    } finally {
+      concat.mockRestore()
+      await bridge.close()
+    }
   })
   it('rejoins the same native Input operation after a lost acknowledgement, never creates a second effect', async () => {
     const f = port('front', request), e = port('exec', '')
