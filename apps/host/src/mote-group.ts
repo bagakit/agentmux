@@ -269,9 +269,13 @@ export function createHostMoteGroups(options: {
     if (accepted(receipt)) return { ...identity, status: 'accepted' }
     if (receipt?.persistence === 'confirmed' && (receipt.status === 'not-applied' || receipt.status === 'stopped'))
       return { ...identity, status: 'failed', issue: 'This original input was not applied. Retry only this member.' }
+    if (receipt?.persistence === 'confirmed' && receipt.status === 'unknown' && receipt.continuation === 'continue-handoff')
+      return { ...identity, status: 'unknown', continuation: receipt.continuation }
     if (receipt?.persistence === 'confirmed' && receipt.status === 'waiting') {
       const waiting = receipt.control.waiting
-      const issue = waiting && 'failure' in waiting ? waiting.failure?.message : undefined
+      const issue = waiting?.reason === 'session-resume-needed'
+        ? '原会话暂不可接收。消息已保留，等待原会话恢复。'
+        : waiting && 'failure' in waiting ? waiting.failure?.message : undefined
       return { ...identity, status: 'pending', ...(receipt.continuation ? { continuation: receipt.continuation } : {}),
         ...(issue ? { issue: issue.slice(0, 4096) } : {}) }
     }
@@ -418,7 +422,6 @@ export function createHostMoteGroups(options: {
         }
         requireActive(membership, generation)
         if (record.key) {
-          if (mode === 'manual' && membership.member.thread) await advanceInvitation(message.groupId, moteId, generation, membership.member.thread)
           const observation = await readReceipt(message.groupId, record).then(receipt => ({ receipt }), error => ({ error }))
           if ('error' in observation) {
             const delivery = { ...record.delivery, issue: currentIssue(observation.error) }

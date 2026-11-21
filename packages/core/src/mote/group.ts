@@ -25,7 +25,7 @@ export type MoteGroupDelivery = {
   operationId: string
   status: 'pending' | 'accepted' | 'failed' | 'unknown'
   issue?: string
-  /** The original Core retained a waiting input and offered an exact continuation. */
+  /** The original Core offered to rejoin a wait or continue its retained handoff. */
   continuation?: 'rejoin-wait' | 'continue-handoff'
   /** Exact native turn evidence, independent of public replies. */
   turn?: 'working' | 'idle' | 'completed' | 'failed' | 'interrupted'
@@ -344,7 +344,8 @@ export function parseMoteGroupDelivery(value: unknown): MoteGroupDelivery {
   string(p.moteId, code); string(p.operationId, code)
   if (!['pending', 'accepted', 'failed', 'unknown'].includes(String(p.status))) return invalid(code)
   if (p.issue !== undefined) string(p.issue, code, 4096, true)
-  if (p.continuation !== undefined && (p.status !== 'pending' || !['rejoin-wait', 'continue-handoff'].includes(String(p.continuation)))) return invalid(code)
+  if (p.continuation !== undefined && !(p.status === 'pending' && p.continuation === 'rejoin-wait' ||
+      p.status === 'unknown' && p.continuation === 'continue-handoff')) return invalid(code)
   if (p.turn !== undefined && (p.status !== 'accepted' || !['working', 'idle', 'completed', 'failed', 'interrupted'].includes(String(p.turn)))) return invalid(code)
   if (p.read !== undefined && (p.status !== 'accepted' || p.read !== true)) return invalid(code)
   return p as MoteGroupDelivery
