@@ -140,13 +140,14 @@ export function MoteRailTime({ at, id }: { at: number; id?: string }) {
   </time>
 }
 
-export function DesktopMoteGroupRow({ group, selected, avatars, renderMoteAvatar, open, container }: {
+export function DesktopMoteGroupRow({ group, selected, avatars, renderMoteAvatar, open, container, inboxActions }: {
   group: MoteGroupSummary
   selected: boolean
   avatars: boolean
   renderMoteAvatar: RenderMoteGroupAvatar
   open(groupId: string, members: boolean, trigger: HTMLButtonElement): void
   container(): HTMLElement | null
+  inboxActions?: React.ReactNode
 }) {
   const invoker = useRef<HTMLButtonElement | null>(null)
   const showDetails = useRef(false)
@@ -194,6 +195,7 @@ export function DesktopMoteGroupRow({ group, selected, avatars, renderMoteAvatar
         <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
           void copyTextToClipboard(formatAmuxObjectLink({ kind: 'mote-group', groupId: group.id }), useAppStore.getState().reportError)
         }}><SemanticIcon name="object.link" size={14} /><span>复制群链接</span></ContextMenu.Item>
+        {inboxActions ? <><ContextMenu.Separator className="tab-context-menu__separator" />{inboxActions}</> : null}
       </ContextMenu.Content>
     </DocumentOverlayPortal>
   </ContextMenu.Root>

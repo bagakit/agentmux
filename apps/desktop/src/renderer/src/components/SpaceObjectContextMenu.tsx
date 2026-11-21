@@ -68,10 +68,11 @@ export function useSpaceObjectActionsMenu() {
 }
 
 /** A real object menu for Space Motes/Topics; registered Folder menus reuse the same entry. */
-export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuOpen, moteArchive, moteActions, container }: {
+export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuOpen, moteArchive, moteActions, extraActions, container }: {
   target: SpaceIconTarget | null; onChangeIcon?(target: SpaceIconTarget): void; children: ReactNode; onMenuOpen?(): void
   moteArchive?: { archived: boolean; disabled?: boolean; reason?: string; onChange(): Promise<boolean>; returnFocus?(): HTMLElement | null }
-  moteActions?: { pinned: boolean; onTogglePin(): void; onEdit(): void; onRename?(): void; onNewDiscussion?(): void; onMaterials?(): void; onOpenSpace?(): void }
+  moteActions?: { pinned?: boolean; onTogglePin?(): void; onEdit(): void; onRename?(): void; onNewDiscussion?(): void; onMaterials?(): void; onOpenSpace?(): void } | undefined
+  extraActions?: ReactNode
   container?: () => HTMLElement | null
 }) {
   const menu = useSpaceObjectMenu()
@@ -102,11 +103,12 @@ export function SpaceObjectContextMenu({ target, onChangeIcon, children, onMenuO
           {moteActions.onNewDiscussion ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onNewDiscussion!)}><ThemeActionCreateDiscussionIcon size={14} /><span>New discussion</span></ContextMenu.Item> : null}
           {moteActions.onMaterials ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onMaterials!)}><ThemeObjectNoteIcon size={14} /><span>Open materials</span></ContextMenu.Item> : null}
           {moteActions.onOpenSpace ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => menu.changeIcon(moteActions.onOpenSpace!)}><ThemeLayoutExpandIcon size={14} /><span>Open in Space</span></ContextMenu.Item> : null}
-          <ContextMenu.Separator className="tab-context-menu__separator" />
-          <ContextMenu.Item className="tab-context-menu__item" onSelect={moteActions.onTogglePin}>
+          {moteActions.onTogglePin ? <><ContextMenu.Separator className="tab-context-menu__separator" />
+            <ContextMenu.Item className="tab-context-menu__item" onSelect={moteActions.onTogglePin}>
             <ThemeActionPinIcon size={14} /><span>{moteActions.pinned ? 'Unpin Mote' : 'Pin Mote'}</span>
-          </ContextMenu.Item>
+          </ContextMenu.Item></> : null}
         </> : null}
+        {extraActions ? <>{moteActions || target ? <ContextMenu.Separator className="tab-context-menu__separator" /> : null}{extraActions}</> : null}
         {moteArchive ? <ContextMenu.Item className="tab-context-menu__item" disabled={moteArchive.disabled ?? false}
           {...(moteArchive.reason ? { title: moteArchive.reason } : {})} onSelect={() => {
             const original = menu.triggerProps.ref.current

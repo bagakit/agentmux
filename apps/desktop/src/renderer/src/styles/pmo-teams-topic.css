@@ -6,6 +6,24 @@
 .pmo-teams-topic-floating:popover-open { display: flex; flex-direction: row; }
 .mote-chooser { display: flex; flex-direction: column; flex: 0 0 216px; gap: var(--sp-2); min-width: 0; min-height: 0; padding: var(--sp-2); border-right: 1px solid var(--line); background: var(--surface-2); }
 .mote-chooser__choices { display: flex; flex-direction: column; flex: 1; gap: var(--sp-1); min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.mote-chooser__item { flex: none; min-width: 0; }
+.mote-chooser__item[hidden] { display: none; }
+.mote-chooser__section-heading { margin: var(--sp-2) 0 0; min-width: 0; color: var(--text-3); font-size: var(--fs-meta); font-weight: 550; }
+.mote-chooser__section-heading:first-child { margin-top: 0; }
+.mote-chooser__section-label, .mote-chooser__section-toggle { display: flex; align-items: center; gap: var(--sp-1); min-height: 28px; padding: 3px 7px; }
+.mote-chooser__section-toggle { inline-size: 100%; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer; }
+.mote-chooser__section-toggle:is(:hover, :focus-visible) { background: var(--surface-3); color: var(--text); }
+.mote-chooser__section-toggle:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.mote-chooser__section-toggle > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mote-chooser__section-toggle > small { color: var(--text-3); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
+.mote-chooser__section-toggle > svg { flex: none; transition: rotate var(--dur-fast) var(--ease-enter); }
+.mote-chooser__section-toggle[aria-expanded="false"] > svg { rotate: -90deg; }
+.pmo-teams-topic-floating[data-mote-navigation="avatars"] .mote-chooser__section-label,
+.pmo-teams-topic-floating[data-mote-navigation="avatars"] .mote-chooser__section-toggle { justify-content: center; }
+.pmo-teams-topic-floating[data-mote-navigation="avatars"] :is(.mote-chooser__section-label, .mote-chooser__section-toggle) > span,
+.pmo-teams-topic-floating[data-mote-navigation="avatars"] .mote-chooser__section-toggle > small { display: none; }
+.pmo-teams-topic-floating[data-mote-navigation="avatars"] [data-mote-inbox-section="ungrouped"] { display: none; }
+@media (prefers-reduced-motion: reduce) { .mote-chooser__section-toggle > svg { transition: none; } }
 .mote-chooser__row { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 2px; min-width: 0; flex: none; border-radius: var(--radius); }
 .mote-chooser__row:has(.mote-chooser__choice[aria-pressed="true"]) { background: var(--surface-3); }
 .mote-chooser__row:hover { background: color-mix(in srgb, var(--surface-3) 85%, var(--surface-2)); }
@@ -117,3 +135,12 @@
 .mote-chooser__group-selection { width: 13px; height: 5px; border-radius: 6px; background: var(--text-3); }
 .mote-chooser__choice[aria-pressed="true"] .mote-chooser__group-selection { background: var(--text); }
 .mote-chooser__group-more { align-self: center; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mote-inbox-organizer { width: min(360px, calc(100vw - 32px)); }
+.mote-inbox-organizer__groups { display: grid; gap: var(--sp-1); max-height: min(260px, 40vh); overflow: auto; margin: 0; padding: 0; list-style: none; }
+.mote-inbox-organizer__groups:empty { display: none; }
+.mote-inbox-organizer__groups > li { display: flex; align-items: center; gap: var(--sp-1); min-height: 35px; padding-inline: var(--sp-1); }
+.mote-inbox-organizer__groups > li > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.mote-inbox-organizer__group-choice { width: 100%; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; }
+.mote-inbox-organizer__group-choice[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+.mote-inbox-organizer__editor { display: grid; gap: var(--sp-2); }
+.mote-inbox-organizer footer { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }

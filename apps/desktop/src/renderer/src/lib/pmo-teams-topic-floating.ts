@@ -15,6 +15,7 @@ import { subscribeWorkbenchTabRemoved } from './workbench-tab-removal'
 import { scratchTopicKind, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 import { showMoteConversation } from './mote-conversation-mode'
 import { desktopUserFragments } from './desktop-user-state'
+import { emptyMoteInboxGroups, parseMoteInboxGroups, type MoteInboxGroups } from './mote-inbox-organization'
 
 export const PMO_FLOATING_TAB_SLOT_PREFIX = 'mote-floating-tab-slot'
 
@@ -55,6 +56,7 @@ export type PmoTeamsTopicFloatingState = {
   /** Navigation presentation only; unrelated to an Agent's explicit view mode. */
   groupSelection?: { groupId: string; moteId?: string | undefined; members?: boolean | undefined } | undefined
   railMode?: 'cards' | 'avatars' | undefined
+  inboxGroups?: MoteInboxGroups | undefined
   size?: PmoTeamsTopicFloatingSize | undefined
   /** Focus Chat recipient: absent follows floating; null retains an unconfirmed saved choice. */
   focusChatTopicId?: string | null | undefined
@@ -73,7 +75,8 @@ function validReference(value: unknown): value is WorkbenchProjectionSelection {
 
 const CLOSED: PmoTeamsTopicFloatingState = { open: false, preview: false }
 let state: PmoTeamsTopicFloatingState | undefined
-const unreadPreferences: Partial<PmoTeamsTopicFloatingState>[] = []
+type FloatingPreferenceEdit = (current: PmoTeamsTopicFloatingState) => Partial<PmoTeamsTopicFloatingState>
+const unreadPreferences: FloatingPreferenceEdit[] = []
 let conversationEntrySequence = 0
 function nextConversationEntry(): number { return ++conversationEntrySequence }
 /** Read the original mounted owner without initializing, opening or retargeting it. */
@@ -103,6 +106,7 @@ function readState(): PmoTeamsTopicFloatingState {
         ...(typeof value.groupSelection.moteId === 'string' && value.groupSelection.moteId ? { moteId: value.groupSelection.moteId } : {})
       } } : {}),
       ...(value.railMode === 'cards' || value.railMode === 'avatars' ? { railMode: value.railMode } : {}),
+      inboxGroups: parseMoteInboxGroups(value.inboxGroups),
       ...(validSize(value.size) ? { size: value.size } : {}),
       ...(invalidChoice ? { focusChatTopicId: null, preferenceIssue: 'The saved Chat recipient is unconfirmed. Select a Mote to confirm the recipient.' } : typeof value.focusChatTopicId === 'string' ? { focusChatTopicId: value.focusChatTopicId.trim() } : {}) }
   } catch { return { ...CLOSED, focusChatTopicId: null, preferenceIssue: 'Mote preferences could not be read. Select a Mote to confirm the Chat recipient; reload the app to retry the saved choice and size.' } }
@@ -113,17 +117,19 @@ function snapshot(): PmoTeamsTopicFloatingState {
 }
 function cancelClose(): void { clearTimeout(closeTimer); closeTimer = undefined }
 function update(next: Partial<PmoTeamsTopicFloatingState>, persist = true): void {
-  if (persist && !desktopUserFragments.ready('moteFloating')) unreadPreferences.push(next)
+  if (persist && !desktopUserFragments.ready('moteFloating')) unreadPreferences.push(() => next)
   const current = snapshot()
   const explicitChoice = Object.hasOwn(next, 'focusChatTopicId') && Boolean(next.focusChatTopicId?.trim())
-  const retryPreference = Boolean(current.preferenceIssue && (explicitChoice || Object.hasOwn(next, 'size')))
+  const editPreference = Object.hasOwn(next, 'inboxGroups')
+  const retryPreference = Boolean(current.preferenceIssue && (explicitChoice || Object.hasOwn(next, 'size') || editPreference))
   const retargeted = (Object.hasOwn(next, 'targetTopicId') && next.targetTopicId !== current.targetTopicId) ||
     (Object.hasOwn(next, 'targetTabId') && next.targetTabId !== current.targetTabId) ||
     (Object.hasOwn(next, 'reference') && JSON.stringify(next.reference) !== JSON.stringify(current.reference))
   const resolved = { ...current, ...(retargeted && !Object.hasOwn(next, 'reference') ? { reference: undefined } : {}),
     ...(retargeted && !Object.hasOwn(next, 'targetAgent') ? { targetAgent: undefined } : {}), ...next }
   const groupChanged = JSON.stringify(resolved.groupSelection) !== JSON.stringify(current.groupSelection)
-  if (!groupChanged && resolved.open === current.open && resolved.preview === current.preview &&
+  const inboxChanged = resolved.inboxGroups !== current.inboxGroups
+  if (!groupChanged && !inboxChanged && resolved.open === current.open && resolved.preview === current.preview &&
     resolved.targetTopicId === current.targetTopicId && resolved.targetTabId === current.targetTabId &&
     JSON.stringify(resolved.reference) === JSON.stringify(current.reference) && JSON.stringify(resolved.targetAgent) === JSON.stringify(current.targetAgent) &&
     JSON.stringify(resolved.agentTarget) === JSON.stringify(current.agentTarget) && resolved.entryMessage === current.entryMessage &&
@@ -131,22 +137,35 @@ function update(next: Partial<PmoTeamsTopicFloatingState>, persist = true): void
     resolved.railMode === current.railMode && sameSize(resolved.size, current.size) && resolved.focusChatTopicId === current.focusChatTopicId &&
     resolved.preferenceIssue === current.preferenceIssue && resolved.conversationEntry === current.conversationEntry && resolved.conversationIntent === current.conversationIntent && resolved.threadsEntry === current.threadsEntry && !retryPreference) return
   state = resolved
-  if (persist && (groupChanged || resolved.open !== current.open || JSON.stringify(resolved.agentTarget) !== JSON.stringify(current.agentTarget) || resolved.targetTopicId !== current.targetTopicId || resolved.targetTabId !== current.targetTabId || JSON.stringify(resolved.reference) !== JSON.stringify(current.reference) || JSON.stringify(resolved.targetAgent) !== JSON.stringify(current.targetAgent) || resolved.railMode !== current.railMode || !sameSize(resolved.size, current.size) || resolved.focusChatTopicId !== current.focusChatTopicId || retryPreference)) {
+  if (persist && (groupChanged || inboxChanged || resolved.open !== current.open || JSON.stringify(resolved.agentTarget) !== JSON.stringify(current.agentTarget) || resolved.targetTopicId !== current.targetTopicId || resolved.targetTabId !== current.targetTabId || JSON.stringify(resolved.reference) !== JSON.stringify(current.reference) || JSON.stringify(resolved.targetAgent) !== JSON.stringify(current.targetAgent) || resolved.railMode !== current.railMode || !sameSize(resolved.size, current.size) || resolved.focusChatTopicId !== current.focusChatTopicId || retryPreference)) {
     try { desktopUserFragments.write('moteFloating', JSON.stringify({ open: resolved.open, agentTarget: resolved.agentTarget,
-      targetTopicId: resolved.targetTopicId, targetTabId: resolved.targetTabId, targetAgent: resolved.targetAgent, reference: resolved.reference, groupSelection: resolved.groupSelection, railMode: resolved.railMode, size: resolved.size, focusChatTopicId: resolved.focusChatTopicId }))
+      targetTopicId: resolved.targetTopicId, targetTabId: resolved.targetTabId, targetAgent: resolved.targetAgent, reference: resolved.reference, groupSelection: resolved.groupSelection, railMode: resolved.railMode, size: resolved.size, focusChatTopicId: resolved.focusChatTopicId,
+      inboxGroups: resolved.inboxGroups }))
       state = { ...resolved, preferenceIssue: undefined }
-    } catch { state = { ...resolved, preferenceIssue: 'Mote preferences could not be saved. This window keeps your choice and size; select the Mote or resize again to retry.' } }
+    } catch { state = { ...resolved, preferenceIssue: 'Mote preferences could not be saved. This window keeps the current choices; change a preference to retry.' } }
   }
   for (const listener of listeners) listener()
+}
+/** Rebase list edits onto the original preferences if the user document was still loading. */
+export function updateMoteFloatingPreference(edit: FloatingPreferenceEdit): void {
+  if (desktopUserFragments.ready('moteFloating')) update(edit(snapshot()))
+  else {
+    unreadPreferences.push(edit)
+    update(edit(snapshot()), false)
+  }
+}
+export function editMoteInboxGroups(edit: (groups: MoteInboxGroups) => MoteInboxGroups): void {
+  updateMoteFloatingPreference(current => ({ inboxGroups: edit(current.inboxGroups ?? emptyMoteInboxGroups) }))
 }
 export async function initializeMoteFloatingPreferences(): Promise<void> {
   await desktopUserFragments.load('moteFloating', raw => {
     if (raw === null) return
     const value = JSON.parse(raw)
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Original Mote preferences are invalid. Their bytes are retained.')
+    parseMoteInboxGroups(value.inboxGroups)
   })
   state = readState()
-  for (const patch of unreadPreferences.splice(0)) update(patch)
+  for (const edit of unreadPreferences.splice(0)) update(edit(snapshot()))
   for (const listener of listeners) listener()
 }
 export const moteFloatingUnreadEditsPending = () => unreadPreferences.length > 0
