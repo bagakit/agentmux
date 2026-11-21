@@ -40,7 +40,7 @@ import { createAgentMuxDeviceAccess, createDeviceAdministration } from '@agentmu
 import { networkInterfaces } from 'node:os'
 import { startLocalRelay } from '@agentmux/relay/local'
 import { startRelayTransport, type RelayTransportController, type RelayLogger } from '@agentmux/relay/server'
-import { connectionLinkUrl, CONNECTION_METADATA_PATH, type ConnectionOffer } from '@agentmux/relay/offer'
+import { connectionLinkUrl, CONNECTION_METADATA_PATH, CONNECTION_ROUTE_HEADER, MAX_ALTERNATE_RELAYS, type ConnectionOffer } from '@agentmux/relay/offer'
 import { createInterfacePortLabels, defaultRouteInterface, mobileLinkCandidates } from './mobile-link-candidates.js'
 import { exportPublicKey } from '@agentmux/relay/e2ee'
 import { attachAgentMuxRpcRelaySocket } from '@agentmux/core/relay-publisher'
@@ -334,8 +334,9 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
         if (closing) return
         await observeOptional(mobileAssets.initialize(options.mobileBuildDirectory!))
         if (closing) return
+        const endpointFor = (address: string) => new URL(`http://${address}:${local!.port}/`).host
         const linkFor = (address: string) => {
-          const endpoint = new URL(`http://${address}:${local!.port}/`).host
+          const endpoint = endpointFor(address)
           const offer: ConnectionOffer = { v: 2, serverId: owner.hostId, daemonPublicKeyB64: exportPublicKey(keyPair.publicKey), relay: { endpoint, useTls: false } }
           return { offer, url: connectionLinkUrl(`http://${endpoint}/`, offer) }
         }
@@ -347,10 +348,24 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
           if (request.method !== 'GET') { response.writeHead(405, { Allow: 'GET' }); response.end(); return }
           try {
             const target = new URL('http://' + request.headers.host)
-            const current = Object.values(networkInterfaces()).flat().some(value => value?.family === 'IPv4' && value.address === target.hostname)
+            const interfaces = networkInterfaces()
+            const current = Object.values(interfaces).flat().some(value => value?.family === 'IPv4' && value.address === target.hostname)
             if (!local || path.search || Number(target.port || 80) !== local!.port || target.username || target.password || target.pathname !== '/' || target.search || target.hash || !current) throw new Error('Original listener address is unavailable')
             const { offer } = linkFor(target.hostname)
-            response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify(offer))
+            if (request.headers[CONNECTION_ROUTE_HEADER] === '1') {
+              const gateway = outbound?.route()
+              const alternateRelays: NonNullable<ConnectionOffer['alternateRelays']> = []
+              if (gateway && (gateway.useTls || gateway.endpoint !== offer.relay.endpoint)) alternateRelays.push(gateway)
+              for (const { address } of mobileLinkCandidates(interfaces, null)) {
+                if (alternateRelays.length === MAX_ALTERNATE_RELAYS) break
+                const endpoint = endpointFor(address)
+                if (endpoint === offer.relay.endpoint || (endpoint === gateway?.endpoint && !gateway.useTls)) continue
+                alternateRelays.push({ endpoint, useTls: false })
+              }
+              if (alternateRelays.length) offer.alternateRelays = alternateRelays
+            }
+            response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+            response.end(JSON.stringify(offer))
           } catch { response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' }); response.end('Original mobile connection description is unavailable.') }
         } })
         const localListener = await observeOptional(localOpening.then(async value => {

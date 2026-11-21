@@ -75,6 +75,12 @@ export function createOutboundRelayAccess(options: {
   return {
     start,
     accessState,
+    route() {
+      if (!offer) return undefined
+      const { endpoint, useTls } = offer.relay
+      const address = new URL(`${useTls ? 'wss' : 'ws'}://${endpoint}`).host
+      return address.length <= 255 ? { endpoint: address, useTls } : undefined
+    },
     async link() {
       await started
       if (closed) throw new AgentMuxError(state.message, 'RELAY_STOPPED')

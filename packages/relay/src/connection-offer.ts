@@ -9,21 +9,41 @@ export function isLocalNetworkHost(host: string): boolean {
     (parts[0] === 127 || parts[0] === 10 || parts[0] === 192 && parts[1] === 168 ||
       parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31 || parts[0] === 169 && parts[1] === 254)
 }
-export type ConnectionOffer = { v: 2; serverId: string; daemonPublicKeyB64: string; relay: { endpoint: string; useTls: boolean } }
+export const MAX_ALTERNATE_RELAYS = 3
+type RelayAddress = { endpoint: string; useTls: boolean }
+export type ConnectionOffer = { v: 2; serverId: string; daemonPublicKeyB64: string; relay: RelayAddress; alternateRelays?: RelayAddress[] }
 export type ConnectionPin = { daemonPublicKeyB64: string }
 export type ConnectionLink = { kind: 'offer'; offer: ConnectionOffer } | { kind: 'pin'; pin: ConnectionPin }
 export const CONNECTION_METADATA_PATH = '/.well-known/agentmux/connection'
-export function parseConnectionOffer(value: unknown): ConnectionOffer {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid connection offer.')
-  const p = value as Record<string, unknown>, relay = p.relay as Record<string, unknown> | undefined
-  if (Object.keys(p).some(k => !['v', 'serverId', 'daemonPublicKeyB64', 'relay'].includes(k)) || p.v !== 2 ||
-    typeof p.serverId !== 'string' || !/^[A-Za-z0-9_-]{8,160}$/.test(p.serverId) ||
-    typeof p.daemonPublicKeyB64 !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(p.daemonPublicKeyB64) ||
-    !relay || typeof relay !== 'object' || Array.isArray(relay) || Object.keys(relay).some(k => !['endpoint','useTls'].includes(k)) ||
-    typeof relay.endpoint !== 'string' || typeof relay.useTls !== 'boolean') throw new Error('Invalid connection offer.')
+export const CONNECTION_ROUTE_HEADER = 'agentmux-relay-routes'
+
+function parseRelayAddress(value: unknown): URL {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Relay address.')
+  const relay = value as Record<string, unknown>
+  if (Object.keys(relay).some(k => !['endpoint', 'useTls'].includes(k)) ||
+      typeof relay.endpoint !== 'string' || typeof relay.useTls !== 'boolean') throw new Error('Invalid Relay address.')
   const url = new URL(`${relay.useTls ? 'wss' : 'ws'}://${relay.endpoint}`)
   if (!relay.useTls && !isLocalNetworkHost(url.hostname)) throw new Error('Unencrypted Relay transport is restricted to the local network.')
   if (url.username || url.password || url.pathname !== '/' || url.hash || url.search) throw new Error('Invalid Relay address.')
+  return url
+}
+
+export function parseConnectionOffer(value: unknown): ConnectionOffer {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid connection offer.')
+  const p = value as Record<string, unknown>
+  if (Object.keys(p).some(k => !['v', 'serverId', 'daemonPublicKeyB64', 'relay', 'alternateRelays'].includes(k)) || p.v !== 2 ||
+    typeof p.serverId !== 'string' || !/^[A-Za-z0-9_-]{8,160}$/.test(p.serverId) ||
+    typeof p.daemonPublicKeyB64 !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(p.daemonPublicKeyB64)) throw new Error('Invalid connection offer.')
+  const primary = parseRelayAddress(p.relay)
+  if (p.alternateRelays !== undefined) {
+    if (!Array.isArray(p.alternateRelays) || p.alternateRelays.length > MAX_ALTERNATE_RELAYS) throw new Error('Invalid alternate Relay addresses.')
+    const seen = new Set([primary.origin])
+    for (const relay of p.alternateRelays) {
+      const address = parseRelayAddress(relay)
+      if (relay.endpoint.length > 255 || relay.endpoint !== address.host || seen.has(address.origin)) throw new Error('Invalid alternate Relay address.')
+      seen.add(address.origin)
+    }
+  }
   return p as ConnectionOffer
 }
 
@@ -132,7 +152,8 @@ export function connectionLinkUrl(appUrl: string, offer: ConnectionOffer): strin
 export async function readPinnedConnectionOffer(appUrl: string, pin: ConnectionPin, signal?: AbortSignal): Promise<ConnectionOffer> {
   const page = new URL(appUrl)
   if (page.protocol !== 'https:' && !(page.protocol === 'http:' && isLocalNetworkHost(page.hostname)) || page.username || page.password) throw new Error('Invalid pinned connection address.')
-  const response = await fetch(new URL(CONNECTION_METADATA_PATH, page.origin), { cache: 'no-store', credentials: 'same-origin', redirect: 'error', ...(signal ? { signal } : {}) })
+  const response = await fetch(new URL(CONNECTION_METADATA_PATH, page.origin), { cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+    headers: { [CONNECTION_ROUTE_HEADER]: '1' }, ...(signal ? { signal } : {}) })
   if (!response.ok || new URL(response.url).origin !== page.origin) throw new Error('The original Host connection description is unavailable.')
   const offer = parseConnectionOffer(await response.json())
   if (offer.daemonPublicKeyB64 !== pin.daemonPublicKeyB64 || offer.relay.endpoint !== page.host || offer.relay.useTls !== (page.protocol === 'https:')) throw new Error('The connection description does not match the original key pin and address.')

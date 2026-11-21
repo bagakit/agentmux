@@ -12,6 +12,7 @@ import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { randomClientRequestId } from './client-request-id.js'
 import { parseAgentMuxRpcDeviceResult } from './public-rpc-device.js'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
+import { createHostedRelayRoutes } from './relay-hosted-routes.js'
 
 type RuntimeSubscription = Parameters<AgentMuxHostedRpcPort['subscribe']>
 type OutputSubscription = Parameters<AgentMuxHostedOutputRpcPort['subscribe']>
@@ -27,11 +28,15 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   private readonly pending = new Set<() => void>()
   private closed = false
   private readonly relay: AgentMuxRpcRelayClient
+  private readonly routes?: ReturnType<typeof createHostedRelayRoutes>
   private readonly hostId: string
   constructor(options: AgentMuxRpcRelayOptions) {
-    this.hostId = parseConnectionOffer(options.offer).serverId
-    this.relay = createAgentMuxRpcRelayClient(options)
+    const offer = parseConnectionOffer(options.offer)
+    this.hostId = offer.serverId
+    if (offer.alternateRelays?.length) this.routes = createHostedRelayRoutes({ ...options, offer })
+    this.relay = this.routes ?? createAgentMuxRpcRelayClient(options)
   }
+  pinRuntime(runtimeId: string): void { this.routes?.pinRuntime(runtimeId) }
   async hello(name: string): Promise<void> {
     const { value } = await this.exchange('device.hello', { name })
     const result = parseAgentMuxRpcDeviceResult('device.hello', value, { name })
@@ -198,7 +203,8 @@ export async function connectRelayHostedClient<P extends AgentMuxHostedSessionPr
       if (errors.length === 1) throw errors[0]
       if (errors.length) throw new AggregateError(errors, 'Hosted client release reported errors.')
     }
-    if (options.waitForReady === false) await client.readRuntimeOwnerIdentity({ signal: options.signal })
+    const owner = options.waitForReady === false ? await client.readRuntimeOwnerIdentity({ signal: options.signal }) : client.runtimeOwnerIdentity()
+    if (owner) rpc.pinRuntime(owner.runtimeId)
     if (options.signal.aborted) { await client.dispose(); throw cancelled() }
     return client
   } catch (error) {
