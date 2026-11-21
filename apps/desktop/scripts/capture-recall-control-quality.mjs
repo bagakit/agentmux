@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, relative } from 'node:path'
 import { build } from 'vite'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
+import { radixOverlayAliases } from '../../../packages/client-ui/scripts/radix-overlay-aliases.ts'
 const root=resolve(import.meta.dirname,'../../..'), fixture=join(root,'apps/desktop/scripts/fixtures/recall-control-quality')
 const workfaces=process.argv[3]==='--workfaces'
 const pageActions=process.argv[3]==='--page-actions'
@@ -26,7 +27,7 @@ try {
   if(workfaces)owned.push('apps/desktop/src/renderer/src/styles/focus.css','apps/desktop/src/renderer/src/styles/launcher.css','apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx','apps/desktop/src/renderer/src/components/LaunchOptionControls.tsx')
   receipt.owned=Object.fromEntries(await Promise.all(owned.map(async file=>[file,hash(await readFile(join(root,file)))])))
   const mutations=[]
-  await build({configFile:false,root:fixture,base:'./',logLevel:'error',esbuild:{jsx:'automatic'},worker:{format:'es'},define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},
+  await build({configFile:false,root:fixture,base:'./',logLevel:'error',esbuild:{jsx:'automatic'},worker:{format:'es'},resolve:{alias:radixOverlayAliases},define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},
     css:mutation?{postcss:{plugins:[{postcssPlugin:'remove-original-focus-stacking',OnceExit(css){css.walkAtRules('container',rule=>{if(rule.params==='focus-workface (max-width: 560px)'){mutations.push({file:rule.source?.input.file,before:hash(rule.toString())});rule.remove()}})}}]}}:undefined,
     plugins:[{name:'original-recall-product-inputs',enforce:'pre',async transform(_code,id){const file=id.split('?')[0];if(file.startsWith(root+'/')&&!file.includes('/node_modules/')&&/\.(?:[cm]?[jt]sx?|css)$/.test(file))inputs[relative(root,file)]=hash(await readFile(file))}}],build:{target:'esnext',minify:false,outDir:compiled,emptyOutDir:true}})
   for(const name of ['App.tsx','GlobalRecallSurface.tsx','NotebookViews.tsx','NotebookSelector.tsx','SurfaceModeSwitch.tsx']) assert.ok(Object.keys(inputs).some(file=>file.endsWith('/'+name)),'Original consumer '+name)

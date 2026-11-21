@@ -6,7 +6,8 @@ import { api } from '../../../src/renderer/src/lib/api'
 import { changeNotebook } from '../../../src/renderer/src/lib/notebook-library'
 import { prepareNotebookWorkface } from '../../../src/renderer/src/lib/recall-notebooks'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
-import { newNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import type { FileDeleteParams, FileReadParams } from '@agentmux/core/files'
 import '../../../src/renderer/src/styles/index.css'
 import { fixturePath } from '../../lib/fixture-values.mjs'
 
@@ -34,10 +35,48 @@ for (const [index, title] of titles.entries()) {
 }
 const readFile = api.files.read
 api.files.read = async (id, path) => files.has(path) ? { status: 'read', document: { path, content: files.get(path)!, revision: 'fixture-original' } } : readFile(id, path)
+
+// Only the file transport stalls. The menu, exact resource admission and
+// retained-request inspection still run in the original Desktop App.
+const exerciseDelete = () => {
+  const page = catalog.pages['quality-note-0']!, revision = 'sha256:' + 'a'.repeat(64)
+  const reply = Promise.withResolvers<void>()
+  const entry = { device: '1', inode: '2', size: '92', ctimeNs: '1', mtimeNs: '1', birthtimeNs: '1' }
+  const directory = { ...entry, inode: '1' }
+  const descriptor = (query: FileReadParams) => ({ ...page.resource, zoneId: query.zoneId, zonePath: workspace.path })
+  const readPublic = api.files.readPublic, callSpaces = api.spaceMounts.call, callFiles = api.sourceFiles.call
+  const calls = { deletes: 0, inspections: 0 }
+  let admitted: FileDeleteParams
+  api.files.readPublic = async query => query.path === page.resource.path ? {
+    resource: descriptor(query), result: { status: 'read', document: { path: page.resource.path, revision,
+      content: serializeNoteDocument(newNoteDocument('Original body', page.noteId, 'quality-block-0', page.title)) } }
+  } : readPublic(query)
+  api.spaceMounts.call = ((method, input, signal) => method === 'resources'
+    ? Promise.resolve({ runtimeId: 'quality-runtime' }) : callSpaces(method, input, signal)) as typeof callSpaces
+  api.sourceFiles.call = (async (target, method, params, signal) => {
+    const result = { action: 'delete', phase: 'deleted', filesystem: 'deleted', durability: 'confirmed',
+      deletedWitness: entry, noteHistory: { status: 'recorded' } }
+    if (method === 'file.delete') {
+      calls.deletes++; admitted = params as FileDeleteParams
+      await reply.promise
+      return { carrierCurrent: true, result: { operationId: admitted.operationId, resource: admitted.expectedResource, result } }
+    }
+    if (method === 'file.mutation.inspect') {
+      calls.inspections++
+      if (!admitted || !('operationId' in params) || admitted.operationId !== params.operationId) throw new Error('Wrong original deletion request')
+      return { carrierCurrent: true, result: { operationId: admitted.operationId, resource: admitted.expectedResource, result: { ...result, original: admitted } } }
+    }
+    if (method === 'file.stat') return { carrierCurrent: true, result: { resource: descriptor(params as FileReadParams),
+      result: { status: 'observed', observation: { root: directory, parent: directory, entry: { kind: 'file', witness: entry }, revision: { status: 'observed', revision } } } } }
+    return callFiles(target, method, params, signal)
+  }) as typeof callFiles
+  return { finish: () => reply.resolve(), calls }
+}
 const root = createClientUiRoot(document.getElementById('root')!)
 root.render(<App />)
 Object.assign(window, { recallQuality: {
   ready: true,
+  exerciseDelete,
   archiveExample: () => changeNotebook({ kind: 'archive', noteId: 'quality-note-5' }),
   theme: (appAppearance: 'dark' | 'light') => flushSync(() => useAppStore.setState(state => ({ config: { ...state.config!, appearance: { ...state.config!.appearance, appAppearance } } }))),
   notice: () => flushSync(() => useAppStore.setState({ workbenchSaveWarning: 'The storage folder is temporarily unavailable.' })),
