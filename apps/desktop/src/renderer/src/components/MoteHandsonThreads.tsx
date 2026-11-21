@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import type { MoteHandsonThread } from '@agentmux/core/mote-dialogue'
+import { sameHandsonAgent, type MoteHandsonThread } from '@agentmux/core/mote-dialogue'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -38,6 +38,8 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
   const readGeneration = useRef(0), selectedFromLink = useRef<string | undefined>(undefined)
   const write = useRef<string | null>(null)
   const live = useRef(false)
+  const spaces = useAppStore(state => workbenchSelectionCatalog(state).spaces)
+  const projectNames = useMemo(() => new Map(spaces.filter(space => space.kind === 'folder').map(space => [space.spaceId, space.name])), [spaces])
   const selected = records.find(record => record.operationId === selection)
   useEffect(() => { live.current = true; return () => { live.current = false; ++readGeneration.current } }, [])
 
@@ -107,7 +109,8 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
         {selected ? <Button type="button" onClick={() => void copyMoteAddress({ spaceId: target.spaceId, eventId: handsonEvent(selected.operationId) }, useAppStore.getState().reportError)}>复制链接</Button> : null}
       </header>
       {selected ? <article className="mote-handson-thread" data-mote-work-thread={handsonEvent(selected.operationId)}>
-        <HandsonThreadDetail key={selected.operationId} thread={selected} active={active} heading={heading} onOpenProject={onOpenProject} />
+        <HandsonThreadDetail key={selected.operationId} thread={selected} project={projectNames.get(selected.project.spaceId) ?? '原项目'}
+          active={active} heading={heading} onOpenProject={onOpenProject} />
         {selected.state !== 'ready' || selected.issue || issue || continuationIssue ? <div className="mote-handson-thread__service" role="status">
           <span>{continuationIssue || issue || selected.issue || '原请求已记录。可核对或继续同一次操作。'}</span>
           <div><Button type="button" disabled={reading} onClick={() => { setContinuationIssue(''); void read({ operationId: selected.operationId }) }}>核对原请求</Button>
@@ -121,7 +124,8 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
       </header>
       {issue ? <p className="mote-conversation__issue" role="status">{issue}<Button type="button" disabled={reading} onClick={() => void read()}>重读</Button></p> : null}
       {records.length ? <ul className="mote-handson-threads__list">{records.map(item => <li key={item.operationId}>
-        <HandsonThreadRow thread={item} onOpen={() => { setContinuationIssue(''); setSelection(item.operationId) }} />
+        <HandsonThreadRow thread={item} project={projectNames.get(item.project.spaceId) ?? '原项目'}
+          onOpen={() => { setContinuationIssue(''); setSelection(item.operationId) }} />
       </li>)}</ul> : null}
       {next !== null ? <Button type="button" disabled={reading} onClick={() => void read({ before: next })}>更多 Handson Threads</Button> : null}
     </>}
@@ -129,8 +133,7 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
   </section>
 }
 
-function HandsonThreadRow({ thread, onOpen }: { thread: MoteHandsonThread; onOpen(): void }) {
-  const project = useAppStore(state => state.config?.workspaces.find(item => item.id === thread.project.displayWorkspaceId)?.name ?? '原项目')
+function HandsonThreadRow({ thread, project, onOpen }: { thread: MoteHandsonThread; project: string; onOpen(): void }) {
   const agent = useAppStore(state => {
     const session = handsonSession(state, thread.agent)
     return session ? state.agentNames[session.id] ?? session.label : null
@@ -145,15 +148,14 @@ function HandsonThreadRow({ thread, onOpen }: { thread: MoteHandsonThread; onOpe
 function handsonSession(state: ReturnType<typeof useAppStore.getState>, agent: MoteHandsonThread['agent']) {
   if (!agent) return null
   return agentSessionPresentationIndex(state.sessions).get(agent.agentSessionId)?.find(session =>
-    session.control.hostId === agent.hostId && session.control.agentSessionId === agent.agentSessionId) ?? null
+    sameHandsonAgent(session.control, agent)) ?? null
 }
 
-function HandsonThreadDetail({ thread, active, heading, onOpenProject }: {
-  thread: MoteHandsonThread; active: boolean; heading: RefObject<HTMLHeadingElement | null>
+function HandsonThreadDetail({ thread, project, active, heading, onOpenProject }: {
+  thread: MoteHandsonThread; project: string; active: boolean; heading: RefObject<HTMLHeadingElement | null>
   onOpenProject(reference: WorkbenchProjectionSelection): boolean
 }) {
   const agent = thread.agent
-  const project = useAppStore(state => state.config?.workspaces.find(item => item.id === thread.project.displayWorkspaceId)?.name ?? '原项目')
   const catalog = useAppStore(workbenchSelectionCatalog)
   const knownSessionId = useAppStore(state => handsonSession(state, agent)?.id ?? null)
   const projection = useMemo(() => {

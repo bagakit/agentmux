@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
-import type { MoteHandsonThread } from '@agentmux/core/mote-dialogue'
+import { sameHandsonAgent, type MoteHandsonThread } from '@agentmux/core/mote-dialogue'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { handsonEvent } from '../lib/mote-handson'
@@ -25,7 +25,7 @@ export function AgentHandsonOrigins({ hostId, agentSessionId, active, beforeOpen
     try {
       const value = await api.moteDialogue.handson.origins({ agent: { hostId, agentSessionId }, ...(before === undefined ? {} : { before }), limit: 12 })
       if (epoch !== generation.current) return
-      if (value.threads.some(thread => thread.agent?.hostId !== hostId || thread.agent.agentSessionId !== agentSessionId))
+      if (value.threads.some(thread => !thread.agent || !sameHandsonAgent(thread.agent, { hostId, agentSessionId })))
         throw new Error('The original Agent did not confirm these Thread references.')
       setRecords(previous => before === undefined ? value.threads : [...previous, ...value.threads])
       setNext(value.next)

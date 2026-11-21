@@ -1,4 +1,4 @@
-import type { MoteHandsonOpen, MoteHandsonThread } from '@agentmux/core/mote-dialogue'
+import { sameHandsonAgent, type MoteHandsonOpen, type MoteHandsonThread } from '@agentmux/core/mote-dialogue'
 import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from './workbench-projection'
 import { workbenchSelectionCatalog } from './desktop-focus-navigation'
 import { sessionPresentationById } from './session-presentation'
@@ -43,18 +43,20 @@ export function handsonProjectChoices(state: ProjectFacts) {
 
 /** Pick only the exact original Agent and the explicitly linked Project/Zone. */
 export function handsonProjectLocations(state: AppState, thread: MoteHandsonThread, catalog = workbenchSelectionCatalog(state)): WorkbenchProjectionSelection[] {
-  if (!thread.agent) return []
+  const { agent, project } = thread
+  if (!agent) return []
   const sessions = sessionPresentationById(state.sessions)
   const regions = new Map(catalog.regions.map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
   const references = new Map<string, WorkbenchProjectionSelection>()
   for (const location of catalog.locations) {
-    if (location.spaceId !== thread.project.spaceId) continue
+    if (location.spaceId !== project.spaceId || location.zoneId !== project.zoneId) continue
     const region = regions.get(JSON.stringify([location.tabId, location.regionId]))
-    if (region?.kind !== 'agent' || region.agentSessionId !== thread.agent.agentSessionId) continue
+    if (region?.kind !== 'agent') continue
     const surface = state.tabs[location.tabId]?.regions[location.regionId]
     const session = surface?.kind === 'agent' ? sessions.get(surface.sessionId) : undefined
-    const confirmed = session?.kind === 'agent' && session.control.hostId === thread.agent.hostId && session.control.agentSessionId === thread.agent.agentSessionId
-    if (session && !confirmed || (region.execution ? region.execution.hostId !== thread.agent.hostId : !confirmed)) continue
+    const retained = region.execution && region.execution.hostId === agent.hostId && region.agentSessionId === agent.agentSessionId
+    // The structural catalog can carry a Desktop projection ID before the execution binding is observed.
+    if (region.execution && !retained || (session ? session.kind !== 'agent' || !sameHandsonAgent(session.control, agent) : !retained)) continue
     const reference = { displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId, tabId: location.tabId, regionId: location.regionId }
     references.set(JSON.stringify(reference), reference)
   }
