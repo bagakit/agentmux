@@ -11,6 +11,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { floatingMoteDefaultSelection, requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { moteTopics, defaultTab, neighborTab, neighborAgent, defaultAgent, executionAgent, scratchWorkspace, quietMoteId, quietTab } from './fixtures/mote-workface'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -85,6 +86,7 @@ describe('original Mote quick preferences', () => {
     expect(buttons.length).toBeGreaterThan(0)
     const pin = app.container.querySelector<HTMLElement>('[aria-label="Main Agent"]')
     expect(pin).not.toBeNull()
+    expect(buttons[0]?.contains(pin)).toBe(true)
     await moteClick(pin!.closest<HTMLElement>('[role="button"]')!)
     await settleMoteApp()
     expect(useAppStore.getState().tabs[neighborTab.id]).toBeDefined()
@@ -94,17 +96,37 @@ describe('original Mote quick preferences', () => {
 })
 
 describe('[survey-delivery-close] one original Tab close owner', () => {
+  let closeOwner: Awaited<ReturnType<typeof connectWorkbenchCloseApiOwner>>
+  beforeEach(async () => { closeOwner = await connectWorkbenchCloseApiOwner() })
+  afterEach(async () => { await closeOwner.dispose() })
+
+  // Main journals the plan and Renderer applies the real projection. The DOM
+  // fixture has no durable Desktop/Core checkpoint, so assert its applied view
+  // separately from the close receipt's durability.
+  async function closeRetainingAgent(workspaceId: string, groupId: string, tabId: string) {
+    const state = useAppStore.getState()
+    const order = () => useAppStore.getState().layouts[workspaceId]?.groups.find(group => group.id === groupId)?.tabOrder ?? []
+    expect(order()).toContain(tabId)
+    expect(state.checkTabClose(workspaceId, groupId, tabId)).toBe(true)
+    await act(async () => { await state.closeTab(workspaceId, groupId, tabId, { keepAgentSessions: true }) })
+    expect(order()).not.toContain(tabId)
+  }
+
   async function surveyCloseMain() {
     const state = useAppStore.getState(), catalog = spatialCatalog(state, moteTopics)
     const zoneId = catalog.tabs.find(tab => tab.tabId === neighborTab.id)!.zoneId!
     expect(state.setSurveyZoneCollected(zoneId, true)).toBe(true)
     await app.mount()
     await moteClick(app.container.querySelector<HTMLElement>('[aria-label="Survey: browse and explore"]')!)
-    const row = [...app.container.querySelectorAll<HTMLElement>('[data-survey-zone-id]')].find(row => row.dataset.surveyZoneId === zoneId)!
-    expect(row).toBeDefined()
+    const row = await vi.waitFor(() => {
+      const item = [...app.container.querySelectorAll<HTMLElement>('[data-survey-zone-id]')].find(row => row.dataset.surveyZoneId === zoneId)
+      expect(item).toBeDefined()
+      return item!
+    })
     const column = row.querySelector<HTMLElement>(`[data-survey-tab-id="${neighborTab.id}"]`)!
     expect(column).not.toBeNull()
     await moteClick(column.parentElement!.querySelector<HTMLElement>('.survey-tab-close')!)
+    await act(() => closeOwner.settle())
   }
   it('protects a legally collected Mote original through Survey and direct Store without opening a stop confirmation', async () => {
     preferences()
@@ -127,6 +149,9 @@ describe('[survey-delivery-close] one original Tab close owner', () => {
     await act(async () => { preferences() })
     const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === action)!
     expect(button).toBeDefined(); await moteClick(button)
+    await act(() => closeOwner.settle())
+    expect(api.workbenchClose.call).toHaveBeenCalledWith('space.close.apply', expect.anything())
+    expect(useAppStore.getState().reportError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('main Agent conversation stays open') }), expect.anything())
     expect(useAppStore.getState().tabs[neighborTab.id]).toBe(before.tabs[neighborTab.id])
     expect(useAppStore.getState().sessions).toBe(before.sessions)
     expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
@@ -135,12 +160,12 @@ describe('[survey-delivery-close] one original Tab close owner', () => {
   it('closes another exact display binding and allows the original after an explicit unpin', async () => {
     const topic = preferences(), state = useAppStore.getState()
     useAppStore.setState({ layouts: { ...state.layouts, project: createWorkspaceLayout('project-copy', [neighborTab.id]) } })
-    expect(await useAppStore.getState().closeTab('project', 'project-copy', neighborTab.id, { keepAgentSessions: true })).toBe(true)
+    await closeRetainingAgent('project', 'project-copy', neighborTab.id)
     expect(useAppStore.getState().tabs[neighborTab.id]).toBe(state.tabs[neighborTab.id])
     expect(useAppStore.getState().layouts[SCRATCH_WORKSPACE_ID]!.groups[0]!.tabOrder).toContain(neighborTab.id)
     const unpinned = { ...topic, quickMode: { status: 'saved' as const, defaults: {}, version: 'explicit-unpin' } }
     useAppStore.setState({ scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: [unpinned, ...moteTopics.slice(1)], error: null, reading: false } } })
-    expect(await useAppStore.getState().closeTab(SCRATCH_WORKSPACE_ID, 'mote-group', neighborTab.id, { keepAgentSessions: true })).toBe(true)
+    await closeRetainingAgent(SCRATCH_WORKSPACE_ID, 'mote-group', neighborTab.id)
     expect(useAppStore.getState().tabs[neighborTab.id]).toBeUndefined()
     expect(useAppStore.getState().sessions).toBe(state.sessions)
   })
@@ -176,7 +201,7 @@ describe('[survey-delivery-close] one original Tab close owner', () => {
     expect(document.querySelector('[role="dialog"]')?.textContent ?? '').not.toContain('Stop Agent Session?')
     expect(await useAppStore.getState().closeTab('project', 'project-original', projectTab.id, { keepAgentSessions: true })).toBe(false)
     expect(useAppStore.getState().tabs[projectTab.id]).toBe(projectTab)
-    expect(await useAppStore.getState().closeTab('project', 'project-other-view', projectTab.id, { keepAgentSessions: true })).toBe(true)
+    await closeRetainingAgent('project', 'project-other-view', projectTab.id)
     expect(useAppStore.getState().tabs[projectTab.id]).toBe(projectTab)
     expect(useAppStore.getState().layouts.project!.groups.find(group => group.id === 'project-original')!.tabOrder).toContain(projectTab.id)
     expect(useAppStore.getState().sessions.find(session => session.id === executionAgent.id)?.control).toEqual(executionAgent.control)
@@ -192,9 +217,11 @@ describe('[survey-delivery-close] one original Tab close owner', () => {
         : { status: 'saved' as const, defaults: { conversation: { ...conversation, regionId: 'different-original-region' } }, version: 'changed' } }
       useAppStore.setState({ scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: [changed, ...moteTopics.slice(1)], error: null, reading: false } } })
     }
-    expect(await useAppStore.getState().closeTab(SCRATCH_WORKSPACE_ID, 'mote-group', neighborTab.id, { keepAgentSessions: true })).toBe(true)
+    const stop = vi.spyOn(api.sessions, 'stop')
+    await closeRetainingAgent(SCRATCH_WORKSPACE_ID, 'mote-group', neighborTab.id)
     expect(useAppStore.getState().tabs[neighborTab.id]).toBeUndefined()
     expect(useAppStore.getState().sessions).toBe(state.sessions)
+    expect(stop).not.toHaveBeenCalled()
   })
 })
 
