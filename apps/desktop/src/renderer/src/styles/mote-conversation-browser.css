@@ -42,7 +42,6 @@
 .mote-conversation-browser__branch > summary .focus-task-list__mark svg { rotate: -90deg; }
 .mote-conversation-browser__branch[open] > summary .focus-task-list__mark svg { rotate: 0deg; }
 .mote-conversation-browser__list .focus-task-list__trailing, .mote-work-event__summary--focus .focus-task-list__trailing { color: var(--text-3); font-size: var(--fs-micro); }
-.mote-conversation__navigation.mote-private-source { position: static; flex: none; margin: 0; padding: var(--sp-2) var(--sp-3); background: transparent; }
 .mote-private-source__pane:not([hidden]), .mote-direct-directory { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mote-direct-directory > header { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); }
 .mote-direct-directory h3 { margin: 0; font-size: var(--fs-body); }

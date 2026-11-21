@@ -32,7 +32,7 @@ import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import { api } from '../lib/api'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { motePresentationContextKey, usePublishMotePresentation } from '../lib/mote-presentation-context'
-import { emptyMoteThreadCounts, type MoteThreadCount, type MoteWorkingMember } from './MoteThreadNavigation'
+import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount, type MoteWorkingMember } from './MoteThreadNavigation'
 import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
 import { MoteActiveWorkShortcut } from './MoteActiveWorkShortcut'
 import { MoteDirectThreads } from '@agentmux/client-ui/components/MoteDirectThreads'
@@ -90,14 +90,15 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const calendarOpen = floating && currentLocal.calendarVisit === 'open'
   const visible = surfaceVisible && !calendarOpen
   const sharedFrame = !floating && frame?.topicId === scope?.topic.id ? frame : null
-  const [threads, setThreads] = useState({ owner, view: 'work' as MoteThreadView, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined as { eventId: string; token: string } | undefined })
-  const currentThreads = threads.owner === owner ? threads : { owner, view: 'work' as MoteThreadView, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined }
+  const [threads, setThreads] = useState({ owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined as { eventId: string; token: string } | undefined })
+  const currentThreads = threads.owner === owner ? threads : { owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined }
   const threadView = sharedFrame?.threadView ?? currentThreads.view
+  const externalKind = sharedFrame?.externalKind ?? currentThreads.externalKind
   const frameReportCount = sharedFrame?.reportCount
   const reportCount = useCallback((view: MoteThreadView, count: MoteThreadCount) => {
     frameReportCount?.(view, count)
     setThreads(previous => {
-      const current = previous.owner === owner ? previous : { owner, view: 'work' as MoteThreadView, counts: emptyMoteThreadCounts(), working: [], event: undefined }
+      const current = previous.owner === owner ? previous : { owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [], event: undefined }
       const retained = count.value === null && count.unavailable && current.counts[view].value !== null ? { ...current.counts[view], unavailable: true } : count
       return JSON.stringify(current.counts[view]) === JSON.stringify(retained) ? current : { ...current, counts: { ...current.counts, [view]: retained } }
     })
@@ -123,6 +124,10 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     setLocal({ owner, section: 'threads', member: false, original: false })
     setThreads(previous => ({ ...(previous.owner === owner ? previous : currentThreads), owner, view, event }))
     sharedFrame?.selectThreads(view, event)
+  }
+  function showExternalKind(kind: MoteExternalKind) {
+    if (sharedFrame) sharedFrame.selectExternalKind(kind)
+    else setThreads(previous => ({ ...(previous.owner === owner ? previous : currentThreads), owner, externalKind: kind }))
   }
   function showNewRound() {
     setLocal({ owner, section: 'discussion', member: false, original: false, start: true })
@@ -295,6 +300,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     publishKey={floating && surfaceVisible && scope ? motePresentationContextKey(scope.topic.id, conversationEntry) : undefined}>
     <div className={`${floating ? 'mote-workface' : 'workbench-context-frame'}${scope ? ' mote-composer-workface' : ''}`} data-mote-workface={scope?.topic.id} data-mote-section={calendarOpen ? 'calendar' : section} data-mote-workface-presentation={scope ? presentation : undefined}>
       {floating && scope ? <MotePageNavigation surface="floating" scope={scope} active={surfaceVisible} counts={currentThreads.counts}
+        externalKind={externalKind} onExternalKindChange={showExternalKind}
         value={calendarOpen ? 'calendar' : conversationPage} onChange={next => {
           if (next === 'calendar' || calendarOpen && next === conversationPage) {
             setLocal({ ...currentLocal, calendarVisit: next === 'calendar' ? 'open' : 'returned' })
@@ -344,7 +350,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       })}>{currentLocal.periodOriginal ? '← 返回这段历史' : '← 返回对话'}</Button>
         {currentLocal.periodOriginal ? <MoteOriginalConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} />
           : <MotePeriodConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} onOpenOriginal={() => setLocal(previous => ({ ...previous, periodOriginal: true }))} />}</div> : null}
-      {scope ? <MoteThreadsPanel scope={scope} requestedEvent={sharedFrame ? sharedFrame.threadEvent : currentThreads.event} active={visible && section === 'threads' && !memberIntent && presentation !== 'workface'} observe={visible} view={threadView} onViewChange={showThreads} onCount={reportCount} onSelect={showThread} onOpenOriginal={openOriginalWork} /> : null}
+      {scope ? <MoteThreadsPanel scope={scope} requestedEvent={sharedFrame ? sharedFrame.threadEvent : currentThreads.event} active={visible && section === 'threads' && !memberIntent && presentation !== 'workface'} observe={visible} view={threadView} externalKind={externalKind} onViewChange={showThreads} onCount={reportCount} onSelect={showThread} onOpenOriginal={openOriginalWork} /> : null}
       {scope && section === 'discussion' && !showOriginal && !currentMain && main?.current ? <p role="status" className="mote-conversation__issue">原主对话的角色或位置尚未确认，原身份、工作和输入仍保留。<Button type="button" onClick={dialogue?.refresh}>重新核对</Button><Button type="button" onClick={() => showThreads()}>查看 Threads</Button></p> : null}
       <div className="mote-workface__original" hidden={!showOriginal} inert={!showOriginal}>{children}</div>
       </div>

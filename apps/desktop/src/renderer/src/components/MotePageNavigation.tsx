@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import { MoteConversationIdentity } from './MoteConversationIdentity'
-import { moteThreadOptions, type MoteThreadCounts } from './MoteThreadNavigation'
+import { MoteExternalKindSwitch, moteThreadOptions, type MoteExternalKind, type MoteThreadCounts } from './MoteThreadNavigation'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 import '../styles/mote-page-navigation.css'
 
@@ -13,6 +13,8 @@ type Props = {
   scope: MoteWorkfaceScope
   counts: MoteThreadCounts
   active: boolean
+  externalKind: MoteExternalKind
+  onExternalKindChange(kind: MoteExternalKind): void
   leading?: ReactNode
   actions?: ReactNode
 } & (
@@ -25,13 +27,15 @@ export function MotePageNavigation(props: Props) {
   const pages = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!props.active) return
-    const track = pages.current?.querySelector<HTMLElement>('[role="tablist"]')
+    const track = pages.current?.querySelector<HTMLElement>(':scope > [role="tablist"]')
     const tab = track?.querySelector<HTMLElement>('[aria-selected="true"]')
     if (!track || !tab) return
     const reveal = () => {
       if (track.scrollWidth <= track.clientWidth) return
       const bounds = track.getBoundingClientRect(), current = tab.getBoundingClientRect()
-      if (current.right > bounds.right) track.scrollLeft += current.right - bounds.right
+      const adjacent = tab.nextElementSibling?.classList.contains('mote-external-kind') ? tab.nextElementSibling.getBoundingClientRect() : null
+      const right = adjacent ? Math.max(current.right, adjacent.right) : current.right
+      if (right > bounds.right) track.scrollLeft += right - bounds.right
       else if (current.left < bounds.left) track.scrollLeft -= bounds.left - current.left
     }
     reveal()
@@ -44,7 +48,10 @@ export function MotePageNavigation(props: Props) {
     { value: 'discussion', label: space ? 'Discussion' : '主对话' },
     { value: 'calendar', label: 'Calendar' },
     ...(space ? [{ value: 'ideas', label: 'Ideas' }, { value: 'profile', label: 'Profile' }] as const : []),
-    ...moteThreadOptions(props.counts)
+    ...moteThreadOptions(props.counts).map(option => ({ ...option,
+      adjacentAction: option.value === 'private' && props.value === 'private'
+        ? <MoteExternalKindSwitch kind={props.externalKind} active={props.active} onChange={props.onExternalKindChange} /> : undefined
+    }))
   ] as const
 
   function select(page: SpacePage) {

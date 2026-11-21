@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useMoteDialogue } from '@agentmux/client-ui/use-mote-dialogue'
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import { MoteWorkThreads, moteWorkEvents, type MoteWorkReader, type MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
-import type { MoteThreadCount } from './MoteThreadNavigation'
+import type { MoteExternalKind, MoteThreadCount } from './MoteThreadNavigation'
 import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import { moteMembers } from '../lib/mote-team'
@@ -23,10 +23,11 @@ import { sessionPresentationById } from '../lib/session-presentation'
 type WorkSource = Extract<MoteDialogueLink, { kind: 'work' }>
 
 /** Threads reads original work sources even when the Main native conversation is unavailable. */
-export function MoteThreadsPanel({ scope, active, observe = active, onSelect, onOpenOriginal, requestedEvent, view, onViewChange, onCount }: {
+export function MoteThreadsPanel({ scope, active, observe = active, onSelect, onOpenOriginal, requestedEvent, view, externalKind, onViewChange, onCount }: {
   scope: MoteWorkfaceScope; active: boolean; requestedEvent?: { eventId: string; token: string } | undefined; onSelect(reference: WorkbenchProjectionSelection): boolean
   onOpenOriginal(reference: WorkbenchProjectionSelection): boolean
   observe?: boolean; view?: MoteThreadView | undefined; onViewChange?: ((view: MoteThreadView) => void) | undefined
+  externalKind: MoteExternalKind
   onCount?: ((view: MoteThreadView, count: MoteThreadCount) => void) | undefined
 }) {
   const dialogue = useMoteDialogueView()
@@ -93,7 +94,7 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
       memberName={source => members.find(member => member.hostId === source.origin.hostId && member.agentSessionId === source.origin.recipientSessionId)?.regions.find(region => region.title)?.title ?? source.origin.recipientSessionId}
       onRefresh={() => work?.refresh()} onOlder={() => void work?.older()}
       privateChats={visible => <MoteExternalThreads key={JSON.stringify(dialogue.target)} scope={scope}
-        active={visible} observe={observe} onCount={privateCount} />}
+        active={visible} observe={observe} kind={externalKind} onCount={privateCount} />}
       groupThreads={visible => <DesktopMoteThreadGroups moteId={dialogue.target?.spaceId} active={visible} observe={observe} onCount={groupCount} />}
       members={{ count: null, content: visible => <MoteCooperation scope={scope} active={visible} presentation="threads" onSelect={onSelect} /> }} onOpenWork={source => openOriginal(source)} />
     {issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}

@@ -8,12 +8,11 @@ import { moteConnectionTarget } from '../lib/mote-connection-default'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { MoteChatHistory } from './MoteChatHistory'
-import type { MoteThreadCount } from './MoteThreadNavigation'
+import type { MoteExternalKind, MoteThreadCount } from './MoteThreadNavigation'
 
-export function MoteExternalThreads({ scope, active, observe, onCount }: {
-  scope: MoteWorkfaceScope; active: boolean; observe: boolean; onCount(count: MoteThreadCount): void
+export function MoteExternalThreads({ scope, active, observe, kind, onCount }: {
+  scope: MoteWorkfaceScope; active: boolean; observe: boolean; kind: MoteExternalKind; onCount(count: MoteThreadCount): void
 }) {
-  const [kind, setKind] = useState<'group' | 'direct'>('group')
   const [group, setGroup] = useState<MoteThreadCount>({ value: null })
   const [direct, setDirect] = useState<MoteThreadCount>({ value: null })
   useEffect(() => {
@@ -23,10 +22,6 @@ export function MoteExternalThreads({ scope, active, observe, onCount }: {
       unavailable: Boolean(group.unavailable || direct.unavailable) })
   }, [observe, group, direct, onCount])
   return <>
-    <nav className="mote-conversation__navigation mote-private-source" aria-label="外部交互类型">
-      <button type="button" aria-pressed={kind === 'group'} onClick={() => setKind('group')}>外部群聊</button>
-      <button type="button" aria-pressed={kind === 'direct'} onClick={() => setKind('direct')}>连接器私聊</button>
-    </nav>
     <div className="mote-private-source__pane" hidden={kind !== 'group'}>
       <MotePrivateConversations scope={scope} active={active && kind === 'group'} observe={observe} conversationKind="group" onCount={setGroup} />
     </div>
