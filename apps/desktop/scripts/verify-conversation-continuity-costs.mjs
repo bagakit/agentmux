@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { draft } from './fixtures/conversation-progressive-reading/scene.mjs'
 
 const scenes = ['dense', 'longbody']
 const harnessFiles = ['apps/desktop/scripts/verify-conversation-progressive-reading.mjs',
@@ -36,6 +37,7 @@ export function verifyConversationRestart(receipt, candidate) {
     assert.ok(seed.passed && restored.passed && seed.reads.length && restored.reads.length)
     assert.notEqual(seed.pid, restored.pid)
     assert.deepEqual(restored.ids, seed.ids)
+    assert.equal(seed.finalState.drafts?.[seed.ids.sessionId], draft)
     assert.deepEqual(restored.initialState, seed.finalState)
     assert.deepEqual(restored.runs, seed.runs)
     assert.ok([seed.ids.sessionId, seed.ids.runId, seed.ids.nativeSessionId].every(id => typeof id === 'string' && id.length > 0))
