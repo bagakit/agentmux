@@ -174,7 +174,7 @@ it('ACP binding events use the same semantic entry owner and preserve same-state
     adapterId: 'entry-adapter', sessionId: 'native-entry',
     onEvent: (listener) => { emit = listener; return () => {} },
     respondPermission: async () => {}, close: async () => {}
-  })
+  }, h.client.agentSession('entry-agent').run)
   const feed = async (state: 'done' | 'working') => {
     emit({ type: 'status', state })
     const bound = (h.inner.acp as unknown as { bindings: Map<string, { eventTail: Promise<void> }> }).bindings.get('entry-agent')!

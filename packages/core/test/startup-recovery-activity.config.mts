@@ -8,12 +8,21 @@ const activity = 'packages/core/src/agent-session-recovery/continuity-activity.t
 const policy = 'packages/core/src/agent-session-recovery/continuity-policy.ts'
 const attempt = 'packages/core/src/agent-session-recovery/continuity-attempt.ts'
 const mutations: Record<string, Array<[string, string, string]>> = {
-  'skip-native-end': [[activity, 'if (nativeObservedAt !== undefined) return nativeObservedAt', 'if (false) return nativeObservedAt']],
+  'skip-native-end': [[activity, 'endAt ?? status.stateEnteredAt ?? sameActivityAt', 'status.stateEnteredAt ?? sameActivityAt']],
   'observer-time': [[activity, 'agentNativeTurnEnd(session, status.nativeTurnId)?.nativeObservedAt', 'agentNativeTurnEnd(session, status.nativeTurnId)?.observedAt']],
   'ignore-native-scope': [[activity, 'agentNativeTurnEnd(session, status.nativeTurnId)?.nativeObservedAt', 'session.nativeTurnEnds?.turns[status.nativeTurnId!]?.nativeObservedAt']],
-  'ignore-consumed': [[policy, "if (status.state === 'done' && status.idleEvidenceConsumed)", 'if (false)']],
-  'ignore-accepted-done-time': [[policy, "return { kind: 'resume', reason: 'confirmed-idle', interruptedWorking: false }", "return status.stateEnteredAt === undefined ? { kind: 'pending', reason: 'idle-unknown' } : { kind: 'resume', reason: 'confirmed-idle', interruptedWorking: false }"]],
-  'skip-consumer': [[attempt, 'const lastActivityAt = agentContinuityLastActivityAt(current)', 'const lastActivityAt = undefined']]
+  'ignore-consumed': [
+    [activity, '(sameTurn && status?.idleEvidenceConsumed) ||', ''],
+    [activity, "if (!status || (status.state === 'done' && status.idleEvidenceConsumed)) return undefined", 'if (!status) return undefined']
+  ],
+  'ignore-accepted-done-time': [[activity, 'endAt ?? status.stateEnteredAt ?? sameActivityAt', 'endAt ?? status.stateEnteredAt']],
+  'skip-consumer': [[attempt, 'admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,',
+    'admission = agentContinuityAdmission({ session: ports.events.projectSession(current), trigger: receipt.trigger, policy,']],
+  'require-status-summary': [[activity, 'if (activity && (!status || activityEvidenceSupersedes(activity, status))) {',
+    'if (activity && status && activityEvidenceSupersedes(activity, status)) {']],
+  'borrow-other-turn-clock': [[activity, 'activityState === status.state && sameTurn &&', 'activityState === status.state &&']],
+  'ignore-newer-native-fact': [[activity, '(!status || activityEvidenceSupersedes(activity, status))', '!status']],
+  'ignore-input-admission': [[activity, " ||\n    activity?.promptSubmissionId !== session.promptCompletionAdmission?.submissionId", '']]
 }
 
 export default defineConfig({ root, cacheDir: resolve(root, '.local/cache/startup-recovery-activity'), plugins: [{

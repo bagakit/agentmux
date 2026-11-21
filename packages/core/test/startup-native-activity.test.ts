@@ -11,7 +11,7 @@ afterEach(async () => {
   const errors: unknown[] = []
   for (const close of cleanup.splice(0).reverse()) try { await close() } catch (error) { errors.push(error) }
   vi.unstubAllEnvs()
-  if (errors.length) throw new AggregateError(errors, 'Private startup activity cleanup failed')
+  if (errors.length) throw new AggregateError(errors, 'Private startup activity cleanup failed: ' + errors.map(String).join(', '))
 })
 const until = async <T>(read: () => Promise<T>, accept: (value: T) => boolean): Promise<T> => {
   const deadline = Date.now() + 10_000
@@ -22,7 +22,7 @@ const until = async <T>(read: () => Promise<T>, accept: (value: T) => boolean): 
     await new Promise(resolve => setTimeout(resolve, 20))
   }
 }
-async function fixture(state: 'working' | 'done', expired = false) {
+async function fixture(state: 'working' | 'done' | 'native-active' | 'native-idle', expired = false) {
   const root = await mkdtemp(join(tmpdir(), 'amux-native-activity-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key) && !key.startsWith('AGENTMUX_TEST_')) vi.stubEnv(key, undefined)
@@ -47,24 +47,52 @@ async function fixture(state: 'working' | 'done', expired = false) {
   await startDaemon()
   let originalActivityAt = 0
   const launches = join(root, 'launches.ndjson')
-  const program = `const fs=require('node:fs');fs.appendFileSync(${JSON.stringify(launches)},JSON.stringify(process.argv.slice(1))+'\\n');process.stdin.setRawMode(true);process.stdin.on('data',d=>process.stdout.write('LIVE:'+d));setInterval(()=>{},1000)`
+  const hookActivity = state === 'native-active' || state === 'native-idle' ? state.slice(7) : undefined
+  const program = `
+    const fs = require('node:fs')
+    fs.appendFileSync(${JSON.stringify(launches)}, JSON.stringify(process.argv.slice(1)) + '\\n')
+    process.stdin.setRawMode(true)
+    process.stdout.write('READY:original-native')
+    process.stdin.on('data', async data => {
+      if (data.toString() !== 'emit-native-activity') return process.stdout.write('LIVE:' + data)
+      for (const activity of ${JSON.stringify(hookActivity === 'idle' ? ['active', 'idle'] : ['active'])}) {
+        const response = await fetch(process.env.AGENTMUX_HOOK_URL, {
+          method: 'POST', headers: { authorization: 'Bearer ' + process.env.AGENTMUX_HOOK_TOKEN, 'content-type': 'application/json' },
+          body: JSON.stringify({ eventName: 'native-activity', receiptId: 'original-' + activity,
+            payload: { session_id: process.argv[1], activity } })
+        })
+        if (!response.ok) throw new Error('Native activity ingress: ' + response.status)
+      }
+    })
+    setInterval(() => {}, 1000)
+  `
   const provider = defineAgentProvider({ catalog: { id: 'native-activity', label: 'Private native activity protocol', executable: process.execPath,
     expectedProcess: 'node', promptDelivery: 'positional-argv', readySignal: { kind: 'foreground-process', expectedProcess: 'node' },
-    hookStrategy: { kind: 'none' }, resumeStrategy: { kind: 'provider-native', locator: 'session-id' }, acpStrategy: { kind: 'none' },
+    hookStrategy: hookActivity ? { kind: 'native', installation: 'unmanaged' } : { kind: 'none' },
+    resumeStrategy: { kind: 'provider-native', locator: 'session-id' }, acpStrategy: { kind: 'none' },
     capabilities: { terminal: true, timeline: 'complete-events', permission: 'none', providerResume: true, replyCorrelation: 'none', nativeInterruption: true } },
     buildArgs: (prompt) => ['-e', program, 'original-native', ...(prompt ? [prompt] : [])],
     buildResumeArgs: (id, _path, prompt) => ['-e', program, id, ...(prompt ? [prompt] : [])],
     discoverNativeSession: async () => ({ handle: { kind: 'provider', providerId: 'native-activity', sessionId: 'original-native' }, assertCurrent: async () => {} }),
-    observeSessionStatus: async ({ onStatus }) => {
-      originalActivityAt ||= Date.now()
-      onStatus({ recordId: 'original-native-record', nativeTurnId: 'original-native-turn', state,
-        nativeObservedAt: originalActivityAt, ...(state === 'done' ? { endReason: 'completed' as const } : {}) })
-      return { dispose() {} }
-    },
+    ...(state === 'working' || state === 'done' ? {
+      observeSessionStatus: async ({ onStatus }) => {
+        originalActivityAt ||= Date.now()
+        onStatus({ recordId: 'original-native-record', nativeTurnId: 'original-native-turn', state,
+          nativeObservedAt: originalActivityAt, ...(state === 'done' ? { endReason: 'completed' } : {}) })
+        return { dispose() {} }
+      }
+    } : {}),
     // A recent working fact permits restoring context; it cannot declare an interrupted turn.
     readPromptExecutionEvidence: async () => ({ sourceId: 'original-native-source', id: 'original-native-record',
       nativeTurnId: 'original-native-turn', state: 'working', observedAt: originalActivityAt }),
-    hook: { rules: [] } })
+    hook: { rules: [], nativeHandle: { sessionIdKeys: ['session_id'] },
+      currentActivity: (event, payload) => {
+        if (event !== 'native-activity' || typeof payload.session_id !== 'string' ||
+            (payload.activity !== 'active' && payload.activity !== 'idle')) return undefined
+        return { state: payload.activity, mainState: payload.activity, nativeSessionId: payload.session_id,
+          nativeTurnId: 'original-native-turn', sourceId: 'original-native-source', sequence: payload.activity === 'active' ? 1 : 2 }
+      }
+    } })
   const clients: AgentMuxClient[] = []
   cleanup.push(async () => {
     const errors: unknown[] = []
@@ -89,21 +117,36 @@ async function fixture(state: 'working' | 'done', expired = false) {
     createOperationId: 'original-create', workspacePath: root, prompt: 'ORIGINAL_PROMPT_DO_NOT_REPLAY', injectAgentMuxGuide: false })
   await client.statusAgent(original.agentSessionId)
   const store = new AgentMuxFileAgentSessionStore(storePath)
-  const retained = await until(() => store.readMetadata(original.agentSessionId), value => value?.semanticStatus?.state === state)
-  expect(retained?.semanticStatus).toMatchObject({ state, source: 'native-transcript', nativeTurnId: 'original-native-turn' })
+  if (hookActivity) {
+    await until(() => client.readRunReplay(original.run), value => value.replay.some(chunk => chunk.data.includes('READY:original-native')))
+    await client.writeAgent({ agentSessionId: original.agentSessionId, expectedRun: original.run, source: 'user', data: 'emit-native-activity' })
+  }
+  const readActivity = () => store.readMetadata(original.agentSessionId)
+  const retained = await until(readActivity, value => hookActivity ? value?.recoveryActivity?.state === hookActivity : value?.semanticStatus?.state === state)
+  if (hookActivity) {
+    expect(retained?.recoveryActivity).toMatchObject({ state: hookActivity, run: original.run, nativeSessionId: 'original-native' })
+    expect(retained?.semanticStatus).toBeUndefined()
+  } else {
+    expect(retained?.semanticStatus).toMatchObject({ state, source: 'native-transcript', nativeTurnId: 'original-native-turn' })
+  }
   // Real owner and Native process restart; reuse the original durable Session and native identity.
   await client.dispose(); await stopDaemon(); await startDaemon()
   const restarted = await reader()
   const before = await restarted.statusAgent(original.agentSessionId)
   expect(before.run).toMatchObject({ runId: original.run.runId, state: 'interrupted', interruptionReason: 'daemon_restart' })
-  expect(before.session.semanticStatus?.state).toBe('running')
-  expect((await store.readMetadata(original.agentSessionId))?.semanticStatus?.state).toBe(state)
+  if (hookActivity) {
+    expect(before.session.semanticStatus).toBeUndefined()
+    expect((await readActivity())?.recoveryActivity).toEqual(retained?.recoveryActivity)
+  } else {
+    expect(before.session.semanticStatus?.state).toBe('running')
+    expect((await readActivity())?.semanticStatus?.state).toBe(state)
+  }
   const result = await restarted.ensureAgentContinuity({ agentSessionId: original.agentSessionId, expectedRun: original.run,
     operationId: 'original-startup', trigger: 'startup', policy: { retryMaxAttempts: 0, ...(expired ? { confirmedIdleWindowMs: 0 } : {}) } })
   return { root, store, original, restarted, result, launches }
 }
 
-it.each(['working', 'done'] as const)('restores the original %s native context after a real Runtime restart while its live observation is absent', async state => {
+it.each(['working', 'done', 'native-active', 'native-idle'] as const)('restores the original %s native context after a real Runtime restart while its live observation is absent', async state => {
   const f = await fixture(state)
   expect(f.result.kind, JSON.stringify(f.result)).toBe('resumed')
   const current = await f.restarted.statusAgent(f.original.agentSessionId)
@@ -114,7 +157,8 @@ it.each(['working', 'done'] as const)('restores the original %s native context a
   const operation = (await f.store.readMetadata(f.original.agentSessionId))!.continuityOperations!['original-startup']!
   expect(operation.recoveryInputs).toEqual({ reminder: '', continuation: '' })
   const rows = await until(async () => (await readFile(f.launches, 'utf8')).trim().split('\n').map(line => JSON.parse(line)), rows => rows.length === 2)
-  expect(rows).toEqual([['original-native', 'ORIGINAL_PROMPT_DO_NOT_REPLAY'], ['original-native']])
+  expect(rows[0]).toEqual(['original-native', expect.stringMatching(/ORIGINAL_PROMPT_DO_NOT_REPLAY$/u)])
+  expect(rows[1]).toEqual(['original-native'])
   await f.restarted.writeAgent({ agentSessionId: f.original.agentSessionId, expectedRun: current.session.run, source: 'user', data: 'original-live-input' })
   const replay = await until(() => f.restarted.readRunReplay(current.session.run), value => value.replay.some(chunk => chunk.data.includes('LIVE:original-live-input')))
   expect(replay.replay.map(chunk => chunk.data).join('')).toContain('LIVE:original-live-input')
@@ -123,5 +167,6 @@ it('keeps an expired native activity on demand after the same real restart', asy
   const f = await fixture('working', true)
   expect(f.result).toMatchObject({ kind: 'pending', reason: 'idle-window-expired' })
   expect((await f.store.readMetadata(f.original.agentSessionId))!.run).toEqual(f.original.run)
-  expect((await readFile(f.launches, 'utf8')).trim().split('\n').map(line => JSON.parse(line))).toEqual([['original-native', 'ORIGINAL_PROMPT_DO_NOT_REPLAY']])
+  expect((await readFile(f.launches, 'utf8')).trim().split('\n').map(line => JSON.parse(line)))
+    .toEqual([['original-native', expect.stringMatching(/ORIGINAL_PROMPT_DO_NOT_REPLAY$/u)]])
 })
