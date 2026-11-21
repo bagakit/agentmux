@@ -1,6 +1,6 @@
 import '../styles/preview-common.css'
 import '../styles/media-player.css'
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { classifyStream, createSeekQueue, describeMediaFailure, formatClock, liveEdgeState, nextPlaybackRate, resolveMediaKey, seekableWindow, spokenDuration,
   timelinePreviewAvailable, type MediaFailureView, type MediaPlayerAction, type SeekableWindow, type SeekQueue } from '../engines/media-player'
@@ -85,6 +85,7 @@ export function MediaPlayer({ lease, name, onRetry, resume, readStatus }: { leas
   const [announcement, setAnnouncement] = useState<{ key: number; text: string } | null>(null)
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const waiting = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pictureTouch = useRef(false)
   const released = useRef(false)
   // The lease this player is currently showing; an answer about any other lease is stale.
   const currentLease = useRef(lease.id)
@@ -92,10 +93,18 @@ export function MediaPlayer({ lease, name, onRetry, resume, readStatus }: { leas
   // The engine's own decoded fact, kept once seen: a later error never makes it unknown again.
   const decodedOnce = useRef(false)
   const audioOnly = lease.kind === 'audio' || decode === 'no-picture'
-  // Contain the picture's own shape in the free box, so controls sit on the picture, not on letterbox black.
-  const fitted = !fullscreen && box && box.width > 0 && box.height > 0 && facts.width > 0 && facts.height > 0
-    ? (() => { const scale = Math.min(box.width / facts.width, box.height / facts.height); return { width: Math.floor(facts.width * scale), height: Math.floor(facts.height * scale) } })()
+  // Size the native video's box itself to its decoded ratio, including in fullscreen.
+  const picture = box && box.width > 0 && box.height > 0 && facts.width > 0 && facts.height > 0
+    ? (() => {
+      const scale = Math.min(box.width / facts.width, box.height / facts.height)
+      return { width: Math.floor(facts.width * scale), height: Math.floor(facts.height * scale) }
+    })()
     : null
+  // Short pictures keep the video box and let the same stage borrow room for the controls.
+  // The 44px seek target is on its own row in narrow stages, with the clock on a third row when needed.
+  const controlsBeyondPicture = picture && (picture.width < 152 ||
+    picture.height < (picture.width <= 219 ? 148 : picture.width <= 399 ? 104 : 56))
+  const fitted = fullscreen ? null : picture
   const stream = classifyStream(facts.duration, facts.window)
   const live = stream === 'live' || stream === 'live-window'
   const edge = live ? liveEdgeState(facts.currentTime, facts.window) : 'unknown'
@@ -228,10 +237,14 @@ export function MediaPlayer({ lease, name, onRetry, resume, readStatus }: { leas
     run(action, 'key')
   }
 
-  // A click on the picture plays or pauses. A double click arrives as two clicks, which toggle and
-  // toggle back, then the double click itself; it only enters full screen, so play state stays as it was.
-  const onStageClick = () => { run({ kind: 'toggle-play' }, 'pointer'); wake() }
-  const onStageDoubleClick = () => { run({ kind: 'fullscreen' }, 'pointer') }
+  // A compatibility click can omit the pointer type. Keep the picture press's input kind
+  // so that a touch only wakes the controls, even on a screen that also has a mouse.
+  const onStageClick = ({ nativeEvent }: ReactMouseEvent<HTMLVideoElement>) => {
+    if ('pointerType' in nativeEvent && nativeEvent.pointerType) pictureTouch.current = nativeEvent.pointerType === 'touch'
+    if (!pictureTouch.current) run({ kind: 'toggle-play' }, 'pointer')
+    wake()
+  }
+  const onStageDoubleClick = () => { if (!pictureTouch.current) run({ kind: 'fullscreen' }, 'pointer') }
 
   const sliderBounds = live ? facts.window : Number.isFinite(facts.duration) ? { start: 0, end: facts.duration } : null
   const span = sliderBounds ? Math.max(0, sliderBounds.end - sliderBounds.start) : 0
@@ -343,7 +356,8 @@ export function MediaPlayer({ lease, name, onRetry, resume, readStatus }: { leas
   const element = lease.kind === 'audio'
     ? <audio ref={node => { media.current = node }} src={lease.url} preload="metadata" {...events} />
     : <video ref={node => { media.current = node }} src={lease.url} preload="metadata" playsInline tabIndex={-1} {...events}
-      hidden={audioOnly} onClick={onStageClick} onDoubleClick={onStageDoubleClick} />
+      hidden={audioOnly} style={picture ?? undefined} onPointerDown={event => { pictureTouch.current = event.pointerType === 'touch' }}
+      onClick={onStageClick} onDoubleClick={onStageDoubleClick} />
 
   const audioCard = <div className="media-player__card">
     <div className="media-player__heading">
@@ -392,9 +406,11 @@ export function MediaPlayer({ lease, name, onRetry, resume, readStatus }: { leas
   return <div ref={root} className={`media-player media-player--${audioOnly ? 'audio' : 'video'}`} role="group"
     aria-label={`${audioOnly ? 'Audio' : 'Video'} player: ${name}`} tabIndex={0}
     data-decode-state={decode} data-stream={stream} data-controls={audioOnly || controlsVisible ? 'visible' : 'hidden'} data-fullscreen={fullscreen || undefined}
-    onKeyDown={onKeyDown} onPointerMove={audioOnly ? undefined : wake} onPointerLeave={() => { if (!audioOnly && playing) markActive(false) }} onFocus={audioOnly ? undefined : wake}>
+    onKeyDown={onKeyDown} onPointerMove={audioOnly ? undefined : wake}
+    onPointerLeave={event => { if (!audioOnly && playing && event.pointerType !== 'touch') markActive(false) }} onFocus={audioOnly ? undefined : wake}>
     <div ref={frame} className="media-player__frame" hidden={audioOnly}>
       <div ref={stage} className="media-player__stage" data-fitted={fitted ? '' : undefined}
+        data-controls-beyond-picture={controlsBeyondPicture ? '' : undefined}
         style={fitted ? { '--media-fit-width': `${fitted.width}px`, '--media-fit-height': `${fitted.height}px` } as CSSProperties : undefined}>
         {element}
         {audioOnly ? null : videoChrome}
