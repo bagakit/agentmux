@@ -23,7 +23,13 @@ afterAll(async () => { if (process.env.MOTE_AVATAR_FACTS) await writeFile(proces
 const digest = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
 
 async function fixture() {
-  const original = await rpcOwnerFixture(['original-avatar-agent'], core)
+  const original = await rpcOwnerFixture(['original-avatar-agent'], core, undefined, undefined, async (store, root) => {
+    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockResolvedValueOnce(undefined)
+    try {
+      const runtime = await core.startHeadlessAgentMux({ store, socketPath: join(root, 'initialize.sock') })
+      await runtime.stop()
+    } finally { connect.mockRestore() }
+  })
   cleanup.push(original.close)
   const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: join(await realpath(original.root), 'homes') }
   await mkdir(workspace.path)

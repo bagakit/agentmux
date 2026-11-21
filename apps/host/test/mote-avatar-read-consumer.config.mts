@@ -13,10 +13,10 @@ export default defineConfig({ ...original, plugins: [{ name: 'original-avatar-re
     const path = relative(root, id.split('?')[0]!)
     if (!/^(apps\/host\/src|apps\/desktop\/src\/main\/mote-avatar-writer)/u.test(path)) return
     let loaded = source
-    if (mutant && path === 'apps/host/src/mote-avatar-read.ts') {
-      const before = 'topics.avatarTargetDirectory('
-      if (source.split(before).length !== 3) throw Error('The two exact resource checks must be present')
-      loaded = source.replaceAll(before, 'topics.avatarMoteDirectory(')
+    if (mutant && path === 'apps/host/src/mote-resources.ts') {
+      const before = ' || directoryIdentity(workspace.hostId, identity.identityDirectoryPath) !== objectKey'
+      if (source.split(before).length !== 2) throw Error('The exact directory identity check must be present')
+      loaded = source.replace(before, '')
     }
     if (process.env.MOTE_AVATAR_LOADED) {
       const sha = (value: string) => createHash('sha256').update(value).digest('hex')
