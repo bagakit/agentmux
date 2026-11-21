@@ -9,11 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { api } from '../src/renderer/src/lib/api'
 import { desktopElementVisible } from '../src/renderer/src/lib/desktop-presentation'
+import { desktopSpatialGraph, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { effectiveSessionViewMode } from '../src/renderer/src/lib/session-presentation'
 import { prepareRendererUpdate, useAppStore } from '../src/renderer/src/store'
 import { agent, config, neighborSid, protectedFacts, regionIdA, regionIdB, regionIdC,
   runWorkfaceRestore, startWorkfaceFixture, tabId, targetSid } from './helpers/workface-control-fixture'
+import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 
 // Actual SessionPane, ActivityView, AgentSessionComposer, preference helper and Store stay real.
 // Only the native PTY painter is isolated; no production App, Run or Runtime is controlled.
@@ -54,7 +56,7 @@ function modes() {
   expect(values).toHaveLength(3)
   return values
 }
-const saved = { layoutApplied: false, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'unconfirmed', reason: null }
+const saved = { layoutApplied: false, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'confirmed', reason: null }
 
 describe.skipIf(restoring)('Agent view through compiled CLI and actual consumers', () => {
   it('rejects a canonical CLI reply for another expected method without changing the original workface', async () => {
@@ -103,6 +105,41 @@ describe.skipIf(restoring)('Agent view through compiled CLI and actual consumers
     expect(result).toMatchObject({ storedOverride: 'terminal', effectiveMode: 'terminal', changed: true })
     expect(modes()).toEqual(['terminal', 'terminal', 'terminal'])
     expect(document.activeElement).toBe(input); expect(protectedFacts()).toEqual(before)
+  })
+  it('opens the confirmed structured Run in Activity without storing a choice, then honors a Terminal override', async () => {
+    await mount()
+    expect(modes()).toEqual(['terminal', 'terminal', 'terminal'])
+    const before = protectedFacts()
+    await act(async () => useAppStore.setState({
+      sessions: before.sessions.map(session => session.kind === 'agent' && session.id === targetSid
+        ? { ...session, structuredPromptInput: true } : session)
+    }))
+    expect(modes()).toEqual(['activity', 'activity', 'terminal'])
+    expect(await view()).toMatchObject({ storedOverride: null, effectiveMode: 'activity', sessionFacts: 'known', outcome: 'read' })
+    const pane = container.querySelector('[data-pane="first"]')!
+    expect(pane.querySelector('.activity-feed')).not.toBeNull()
+    expect(pane.querySelector('[aria-label="Show Terminal"]')).not.toBeNull()
+    expect(pane.querySelector('[aria-label="Message Agent"]')?.textContent).toBe('Original unsent target draft')
+    await act(async () => { await view('terminal') })
+    expect(modes()).toEqual(['terminal', 'terminal', 'terminal'])
+    expect(await view()).toMatchObject({ storedOverride: 'terminal', effectiveMode: 'terminal' })
+    expect(pane.querySelector('[aria-label="Message Agent"]')?.textContent).toBe('Original unsent target draft')
+    fixture!.noLifecycle()
+  })
+  it.each([false, true])('preserves an explicit view when the original retired Session reopens (reveal: %s)', async reveal => {
+    const before = protectedFacts(), state = useAppStore.getState()
+    const previous = agent(targetSid)
+    const reopened = { ...previous, structuredPromptInput: true as const,
+      control: { ...previous.control, run: { runId: 'reopened-original-run' } } }
+    const reopen = vi.spyOn(api.sessions, 'reopen').mockResolvedValue(reopened)
+    state.setViewMode(targetSid, 'activity', { focus: false })
+    await expect(state.reopenRetiredSession({ hostId: 'local', agentSessionId: targetSid, state: 'retired', retiredAt: 10 },
+      'original-reopen-operation', false, reveal ? () => false : undefined)).resolves.toEqual(reopened)
+    expect(reopen).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', agentSessionId: targetSid }, 10, 'original-reopen-operation')
+    expect(await view()).toMatchObject({ storedOverride: 'activity', effectiveMode: 'activity' })
+    await mount()
+    expect(modes()).toEqual(['activity', 'activity', 'terminal'])
+    expect(protectedFacts()).toEqual({ ...before, sessions: [agent(neighborSid), reopened] })
   })
   it('keeps the original actual Composer GUI focus behavior while CLI writes remain presentation-only', async () => {
     await mount()
@@ -163,7 +200,8 @@ describe.skipIf(restoring)('Agent view through compiled CLI and actual consumers
     expect(await view('activity')).toMatchObject({ changed: false, outcome: 'unchanged', save: saved })
     fixture!.flush.mockRejectedValue(new Error('Private save unavailable'))
     expect(await view('terminal', targetSid, 1)).toMatchObject({ storedOverride: 'terminal', effectiveMode: 'terminal', changed: true,
-      outcome: 'partial', save: { ...saved, storageFlushRequested: false, reason: 'Private save unavailable' } })
+      outcome: 'partial', save: { ...saved, clientStateWritten: false, storageFlushRequested: false,
+        diskDurability: 'unconfirmed', reason: 'Private save unavailable' } })
     expect(useAppStore.getState().viewModes[targetSid]).toBe('terminal')
     expect(useAppStore.getState().workbenchSaveWarning).toContain('Private save unavailable')
     let release!: () => void
@@ -184,6 +222,11 @@ describe.skipIf(restoring)('Agent view through compiled CLI and actual consumers
       control: { kind: 'terminal', hostId: 'local', runId: 'original-shell-run', run: { runId: 'original-shell-run' } } }
     useAppStore.setState({ sessions: [...useAppStore.getState().sessions, terminal] }); await prepareRendererUpdate(); fixture!.flush.mockClear()
     expect(await view('activity', terminal.id, 1)).toMatchObject({ outcome: 'unknown', effectiveMode: null, save: null })
+    await act(async () => root.render(<SessionPane sessionId={terminal.id} surfaceKind="terminal" interactiveResize={false} visible
+      linkOrigin={{ workspaceId: 'resource', tabGroupId: 'resource-group', tabId, regionId: regionIdA }} />))
+    expect(container.querySelector('[data-private-terminal]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Message Agent"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Show Activity"]')).toBeNull()
     expect(setter).not.toHaveBeenCalled(); expect(fixture!.flush).not.toHaveBeenCalled(); fixture!.noLifecycle()
     expect(protectedFacts()).toEqual({ ...before, sessions: [...before.sessions, terminal] })
   })
@@ -194,9 +237,12 @@ it(restoreName, async () => {
     const payload = JSON.parse(await readFile(process.env.AGENTMUX_WORKFACE_RESTORE_RECORD!, 'utf8'))
     expect(process.pid).not.toBe(payload.parentPid)
     localStorage.setItem('agentmux-workbench-v1', payload.record)
-    vi.spyOn(api.config, 'get').mockResolvedValue(config); vi.spyOn(api.providers, 'list').mockResolvedValue([])
+    vi.spyOn(api.config, 'get').mockResolvedValue(config); vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
     vi.spyOn(api.demands, 'list').mockResolvedValue([]); vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
-    vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [agent(targetSid), agent(neighborSid)], timelines: {}, recoveryCandidates: [] })
+    const sessions = [agent(targetSid), agent(neighborSid)]
+    vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions, timelines: {}, recoveryCandidates: [] })
+    const graph = desktopSpatialGraph({ ...useAppStore.getState(), config, sessions, tabs: payload.tabs, layouts: payload.layouts }, [])
+    vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph })
     vi.spyOn(api.sessions, 'historyPage').mockImplementation(async control => ({ agentSessionId: control.agentSessionId,
       source: { providerId: 'codex', nativeSessionId: 'private-native-' + control.agentSessionId }, items: [], nextCursor: null }))
     vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
@@ -205,14 +251,18 @@ it(restoreName, async () => {
       expect(useAppStore.getState().sessions.map(session => [session.id, session.control.run.runId, session.hostId, session.workspacePath])).toEqual([
         [targetSid, agent(targetSid).control.run.runId, 'local', _hygiene_fixturePath("private/workface-execution")],
         [neighborSid, agent(neighborSid).control.run.runId, 'local', _hygiene_fixturePath("private/workface-execution")] ])
-      expect(useAppStore.getState().tabs).toEqual(payload.tabs); expect(useAppStore.getState().layouts).toEqual(payload.layouts)
+      const restoredTabs = useAppStore.getState().tabs
+      expect(restoredTabs).toEqual(desktopWorkbenchFromSpatial(graph).tabs)
+      // The first confirmed Core spatial read supplies the owning Space binding.
+      const tabs = Object.fromEntries(Object.entries(restoredTabs).map(([id, { space: _space, ...tab }]) => [id, tab]))
+      expect(tabs).toEqual(payload.tabs); expect(useAppStore.getState().layouts).toEqual(payload.layouts)
       expect(useAppStore.getState().agentComposerDrafts).toEqual(payload.drafts)
       expect(useAppStore.getState().viewModes).toEqual({ [neighborSid]: 'terminal', [targetSid]: 'activity' })
       expect(effectiveSessionViewMode(useAppStore.getState(), targetSid)).toBe('activity')
       await mount(); expect(modes()).toEqual(['activity', 'activity', 'terminal'])
       expect(container.querySelector('[data-pane="first"] [aria-label="Message Agent"]')?.textContent).toBe('Original unsent target draft')
       await writeFile(payload.childProof, JSON.stringify({ parentPid: payload.parentPid, pid: process.pid,
-        recordSha256: createHash('sha256').update(payload.record).digest('hex'), modes: modes(), tabs: useAppStore.getState().tabs,
+        recordSha256: createHash('sha256').update(payload.record).digest('hex'), modes: modes(), tabs,
         layouts: useAppStore.getState().layouts, drafts: useAppStore.getState().agentComposerDrafts }, null, 2))
     } finally { dispose() }
     return

@@ -1,6 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { expect, it } from 'vitest'
-import { reduceDetachedAgentLaunch, type SessionProjectionState } from '../src/renderer/src/lib/session-state'
+import { reduceAgentSessionLaunchAttached, reduceDetachedAgentLaunch, type SessionProjectionState } from '../src/renderer/src/lib/session-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import type { AgentLaunchResult, SessionSnapshot } from '../src/shared/contracts'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
@@ -25,4 +25,11 @@ it.each([false, true])('a healthy receipt with missing display keeps its real Se
     projectionFailures: [{ step: 'timeline', message: 'Observer disappeared' }] })
   expect(reduced.state.pendingAgentLaunches[requested]!.request?.prompt).toBe('once')
   expect(reduced.timelineGapSessionId).toBe(actual)
+  if (different) return
+  const attached = reduceAgentSessionLaunchAttached(state, 'pending-region', result).state
+  expect(attached.tabs[tab.id]!.regions['pending-region']).toMatchObject({ phase: 'attached', sessionId: actual })
+  expect(attached.viewModes).toBe(state.viewModes)
+  const selected = { [actual]: 'activity' as const }
+  const delayed = reduceAgentSessionLaunchAttached({ ...attached, viewModes: selected }, 'pending-region', result).state
+  expect(delayed.viewModes).toBe(selected)
 })

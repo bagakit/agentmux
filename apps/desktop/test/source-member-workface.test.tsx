@@ -12,7 +12,6 @@ import { SpaceMemberWorkface } from '../src/renderer/src/components/MountedSpace
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
 import * as readingPublication from '../src/renderer/src/lib/reading-diagnostic-publication'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
-import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { spaceMountKey } from '../src/shared/space-mount'
@@ -71,7 +70,6 @@ afterEach(async () => {
 })
 async function fixture(suffix = 'a') {
   const f = await createSpaceSessionsFixture(cleanup), sid = 'original-member-' + suffix
-  f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   const original = await f.d.put(sid), admitted = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'original-creation-' + suffix)
   await f.b.spatial.settleAgentOpen('original-creation-' + suffix, original, { workspaceId: 'original-b-project', phase: 'attached', agentPresentation: { sessionId: sid, agentSessionId: sid, hostId: 'D-in-B', runtimeId: f.d.owner.runtimeId } })
   // The fixture controls Native connectivity; durable Session facts still come
@@ -100,6 +98,39 @@ async function click(label: string) {
   const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === label)
   expect(button, label).toBeDefined(); await act(async () => button!.click())
 }
+
+it('keeps a mounted Agent on its original controls and defaults to Activity only from the exact structured Run', async () => {
+  const f = await fixture('structured-view')
+  const sessions = useAppStore.getState().sessions
+  const mode = () => container.querySelector('[data-agent-surface-mode]')?.getAttribute('data-agent-surface-mode')
+  await act(async () => root.render(f.view()))
+  await vi.waitFor(() => expect(f.resize).toHaveBeenCalled())
+  expect(mode()).toBe('terminal')
+  const listener = vi.mocked(api.spaceMounts.member).mock.calls[0]![1]
+  const surface = await vi.mocked(api.spaceMounts.member).mock.results[0]!.value
+  const session = await surface.call('read', {})
+  if (session.kind !== 'agent') throw Error('The mounted workface must read the original Agent')
+  const structured = { ...session, structuredPromptInput: true as const }
+  const attaches = f.attach.mock.calls.length
+  await act(async () => listener({ type: 'session', session: {
+    ...structured, control: { ...session.control, run: { runId: 'different-run' } }
+  } }))
+  expect(mode()).toBe('terminal')
+  await act(async () => listener({ type: 'session', session: structured }))
+  expect(mode()).toBe('activity')
+  expect(container.querySelector('[aria-label="Show Terminal"]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="Message Agent"]')?.textContent).toContain('Private draft remains unsent structured-view')
+  expect(useAppStore.getState().sessions).toBe(sessions)
+  expect(f.attach).toHaveBeenCalledTimes(attaches)
+  const owner = originalSourceInputOwnerKey(f.target.target.runtimeId, f.sid)
+  expect(useAppStore.getState().viewModes[owner]).toBeUndefined()
+  await act(async () => useAppStore.getState().setViewMode(owner, 'terminal', { focus: false }))
+  expect(mode()).toBe('terminal')
+  expect(container.querySelector('[aria-label="Show Activity"]')).not.toBeNull()
+  expect(f.attach).toHaveBeenCalledTimes(attaches)
+  expect(f.prompt).not.toHaveBeenCalled()
+  expect(f.writes).not.toHaveBeenCalled()
+})
 
 it('the original member stream updates only its canonical input queue and frozen admission', async () => {
   const f = await fixture('input-receipt'), target = { ...f.target, target: { ...f.target.target,
@@ -243,7 +274,6 @@ async function privateNativeFixture() {
   await Promise.race([once(daemon.stdio[3]!, 'data'), once(daemon, 'exit').then(() => { throw Error('Private Native failed: ' + errors) })])
   vi.mocked(f.d.core.connectRuntime).mockRestore(); vi.mocked(f.d.core.runtimeSubject).mockRestore()
   await f.d.core.connect()
-  f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   const run = await f.d.core.createTerminal({ workspacePath: f.d.root, command: '/bin/cat', args: [], cols: 80, rows: 24 }); runId = run.runId
   // Session registration is the explicit fixture leaf; PTY/attachment/resize are real Native.
   // This is not native vendor readiness or initial-input acceptance proof.
@@ -422,13 +452,15 @@ it('public view changes the actual ordinary foreign workface without borrowing a
   await vi.waitFor(() => expect(workface()?.dataset.agentSurfaceMode).toBe('terminal'))
   const save = vi.fn(async () => ({ layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
     diskDurability: 'unconfirmed' as const, reason: 'Private test has no confirmed Desktop save owner.' }))
-  const change = async (runtimeId: string | undefined, mode: 'activity' | 'terminal') => {
+  const change = async (runtimeId: string | undefined, mode?: 'activity' | 'terminal') => {
     let result!: Awaited<ReturnType<typeof executeWorkfaceAgentView>>
     await act(async () => { result = await executeWorkfaceAgentView({ get: useAppStore.getState,
       setViewMode: (id, next, options) => useAppStore.getState().setViewMode(id, next, options), save },
-    { schemaVersion: 5, requestId: 'ordinary-view-' + mode + '-' + (runtimeId ?? 'bare'), operation: 'agent.view', agentSessionId: f.sid, ...(runtimeId ? { runtimeId } : {}), mode }) })
+    { schemaVersion: 5, requestId: 'ordinary-view-' + (mode ?? 'read') + '-' + (runtimeId ?? 'bare'), operation: 'agent.view', agentSessionId: f.sid, ...(runtimeId ? { runtimeId } : {}), ...(mode ? { mode } : {}) }) })
     return result
   }
+  expect(await change(f.d.owner.runtimeId)).toMatchObject({ storedOverride: null, effectiveMode: null, sessionFacts: 'unconfirmed', outcome: 'read', save: null })
+  expect(save).not.toHaveBeenCalled()
   const first = await change(f.d.owner.runtimeId, 'activity')
   expect(first).toMatchObject({ runtimeId: f.d.owner.runtimeId,
     outcome: 'partial', changed: true, effectiveMode: 'activity', sessionFacts: 'unconfirmed', issues: [{ code: 'SPACE_SAVE_UNCONFIRMED' }] })
