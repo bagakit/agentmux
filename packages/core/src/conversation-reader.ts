@@ -6,7 +6,7 @@ import { AgentMuxError } from './errors.js'
 import { capturedBodyGaps } from './captured-history.js'
 import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationValuesEqual as same, conversationSourceKey, conversationInputAdoptionEdges,
-  type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
+  type ConversationEvent, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
   CONVERSATION_VIEW_UPDATE_PREFIX, conversationViewSupportsUpdates, originalRelativeConversationView, requestRelativeConversationView,
   CONVERSATION_DEFAULT_READ_BYTES, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, CONVERSATION_MAX_WINDOW_RECORDS, type ConversationTimelineReadInput, type ConversationChangesInput, type ConversationFrontier,
@@ -44,7 +44,7 @@ type HistoryPosition = { position: Position; after: Position; checkpoint: Conver
   live?: { through?: NativeConversationCheckpoint } }
 /** Live originals one span holds per source; bounds the forward re-read that recovers them. */
 const LIVE_SPAN_RECORDS = 100
-type CompleteUnit = ReturnType<typeof projection>['units'][number]
+type CompleteUnit = { event: ConversationEvent; records: ConversationSourceRecord[] }
 type Snapshot = { rows: ConversationSourceRecord[]; batch: Batch; units: CompleteUnit[]; deferredUnits?: ConversationUnit[]; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationSourceRecord[]; navigation: ReturnType<typeof historyNavigation> }
 type ReadingView = ConversationRef & { processDetails?: 'deferred'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationSourceRecord[];
@@ -84,6 +84,14 @@ export class ConversationReaderState {
 const key = randomBytes(32)
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const FRAGMENT_DIGEST_PLACEHOLDER = '0'.repeat(64)
+const readBodySizes = new WeakMap<ConversationSourceRecord | CompleteUnit, number>()
+function measuredBodyBytes(body: ConversationSourceRecord | CompleteUnit): number {
+  const retained = readBodySizes.get(body)
+  if (retained !== undefined) return retained
+  const size = Buffer.byteLength(JSON.stringify(body))
+  readBodySizes.set(body, size)
+  return size
+}
 const fail = (message: string, code = 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'): never => { throw new AgentMuxError(message, code) }
 function encode(value: Cursor, advertiseUpdates = false): string {
   const body = (advertiseUpdates ? CONVERSATION_VIEW_UPDATE_PREFIX : '') + Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -162,13 +170,21 @@ export async function conversationCheckpoint(ref: ConversationRef, port: Convers
   const target = { ...ref, hostId: port.readHostId ?? ref.hostId }
   return { ...target, sourceHostId: ref.hostId, scope: found.scope, checkpoint: { ...target, sourceHostId: ref.hostId, frontier: checkpoint }, coverage: found.coverage }
 }
-function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'], rows: ConversationSourceRecord[], coverage: ConversationSourceCoverage[], inputAdoption: ConversationInputAdoptionEvidence, preserveCurrent = false) {
+function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'], rows: ConversationSourceRecord[], coverage: ConversationSourceCoverage[], inputAdoption: ConversationInputAdoptionEvidence,
+  preserveCurrent: boolean, retainedUnits: ReadonlyMap<string, CompleteUnit>) {
   const source = accepted.sources.find((value): value is Extract<ConversationSourceRef, { kind: 'native' }> => value.kind === 'native')
   const timeline = projectConversationStream({ agentSessionId: ref.agentSessionId, reference: ref, records: rows,
     scope: accepted, coverage, inputAdoption, ...(source ? { nativeSource: source } : {}) })
   const records = new Map(timeline.records.map(record => [record.id, record]))
-  const units = timeline.events.map(event => ({ event, records: event.recordIds.map(id => records.get(id)!) }))
-  if (units.some(unit => Buffer.byteLength(JSON.stringify(unit)) > CONVERSATION_MAX_UNIT_BYTES)) return fail('The original conversation unit exceeds its assembly bound. Its source and cut are retained.', preserveCurrent ? 'AGENT_CONVERSATION_WINDOW_FULL' : 'AGENT_SESSION_HISTORY_BUDGET')
+  const units = timeline.events.map(event => {
+    const originals = event.recordIds.map(id => records.get(id)!)
+    const retained = retainedUnits.get(event.id)
+    // Exact originals carry their source positions. The event version covers
+    // changes in cross-source roles, relationships and representative.
+    return retained?.event.revision === event.revision && originals.length === retained.records.length &&
+      originals.every((record, index) => record === retained.records[index]) ? retained : { event, records: originals }
+  })
+  if (units.some(unit => measuredBodyBytes(unit) > CONVERSATION_MAX_UNIT_BYTES)) return fail('The original conversation unit exceeds its assembly bound. Its source and cut are retained.', preserveCurrent ? 'AGENT_CONVERSATION_WINDOW_FULL' : 'AGENT_SESSION_HISTORY_BUDGET')
   return { units, coverage: timeline.coverage as ConversationSourceCoverage[], order: timeline.order }
 }
 function row(ref: ConversationRef, original: ConversationSourceRecord['original'], order: ConversationSourceRecord['order'], version?: string): ConversationSourceRecord {
@@ -628,13 +644,13 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const protectedIds = new Set(accepted.flatMap(record => [record.id,
         ...(knownInputs.targets.get(record.id) ? [conversationRecordId(knownInputs.targets.get(record.id)!)] : []),
         ...(record.original.item.conversation?.sameEvent ? [conversationRecordId(record.original.item.conversation.sameEvent)] : [])]))
-      const outside = { ...view.outside }, sizes = new Map(rows.map(record => [record.id, Buffer.byteLength(JSON.stringify(record))]))
+      const outside = { ...view.outside }, sizes = new Map(rows.map(record => [record.id, measuredBodyBytes(record)]))
       const heads = new Map(history.flatMap(position => position.head?.rows ?? []).map(row => [row.id, row]))
       const positionBytes = Buffer.byteLength(JSON.stringify(history.map(({ head: _head, ...position }) => position)))
       let retainedCount = new Set([...sizes.keys(), ...heads.keys()]).size
       let retainedBytes = positionBytes + [...sizes.values()].reduce((sum, size) => sum + size, 0) +
         [...heads.values()].filter(row => !sizes.has(row.id) || records.get(row.id)?.revision !== row.revision)
-          .reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row)), 0)
+          .reduce((sum, row) => sum + measuredBodyBytes(row), 0)
       if (preserveCurrent && (retainedCount > CONVERSATION_MAX_WINDOW_RECORDS || retainedBytes > CONVERSATION_MAX_UNIT_BYTES)) return fail('This older expansion cannot retain the accepted window within its record and byte budgets. Continue explicit history navigation or retain the current live view.', 'AGENT_CONVERSATION_WINDOW_FULL')
       const removed = new Set<string>(), boundary = (unit: CompleteUnit) => {
         const record = unit.records.find(record => record.id === unit.event.anchorId) ?? unit.records[0]!
@@ -659,16 +675,18 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       rows = rows.filter(record => !removed.has(record.id))
       if (retainedCount > CONVERSATION_MAX_WINDOW_RECORDS || retainedBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This exact event contribution exceeds the temporary window assembly bound. Its original source and continuation are retained.', 'AGENT_SESSION_HISTORY_BUDGET')
       let inputAdoption = inputWitnesses.context(rows)
-      let projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption, preserveCurrent)
-      let unitBytes = projected.units.reduce((sum, unit) => sum + Buffer.byteLength(JSON.stringify(unit)), 0)
+      const removedBeforeProjection = removed.size
+      const retainedUnits = new Map(previous?.units.map(unit => [unit.event.id, unit]))
+      let projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption, preserveCurrent, retainedUnits)
+      let unitBytes = projected.units.reduce((sum, unit) => sum + measuredBodyBytes(unit), 0)
       if (preserveCurrent && unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This older expansion cannot retain the accepted canonical contributions within its assembly budget. The original live view and continuation remain available.', 'AGENT_CONVERSATION_WINDOW_FULL')
       for (const unit of mode === 'changes' || state.direction === 'newer' ? projected.units : [...projected.units].reverse()) {
         if (unitBytes <= CONVERSATION_MAX_UNIT_BYTES) break
         if (unit.records.some(record => protectedIds.has(record.id))) continue
-        unitBytes -= Buffer.byteLength(JSON.stringify(unit)); evict(unit)
+        unitBytes -= measuredBodyBytes(unit); evict(unit)
       }
       if (unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This exact event exceeds its wire assembly bound. Its original source and continuation are retained.', 'AGENT_SESSION_HISTORY_BUDGET')
-      if (removed.size) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = inputWitnesses.context(rows); projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption) }
+      if (removed.size > removedBeforeProjection) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = inputWitnesses.context(rows); projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption, false, retainedUnits) }
       const batch: Batch = { ...loaded.batch, index: 0, offset: 0, digests: [] }, navigation = historyNavigation(rows, history)
       if (navigation.older === null) outside.older = null
       if (navigation.newer === null) outside.newer = null
