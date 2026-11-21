@@ -1,4 +1,4 @@
-# Composer 产品包重启验证
+# Composer 重启验证
 
 这条验证使用一个已经签名的 AgentMux macOS 产品包。传入包的完整源码提交和新的证据目录。构建与安装沿[打包指南](macos-packaging.md)。
 
@@ -8,6 +8,8 @@ node apps/desktop/scripts/verify-composer-workface-restart.mjs \
 ```
 
 验证读包的来源标识，复制后验证签名，在独立用户目录和 Runtime 上启动两次。第一次通过公开 Agent 入口创建原对象，通过实际编辑器写入草稿并等主进程保存。普通退出后，第二次启动必须显示原 Tab／Region 中的编辑器、原草稿及原 Session／Run，系统中仍是同一个 PTY 进程。验证用按钮和 Escape 各关闭一次原邮箱，再核对草稿。回执记录来源、两个 App PID、原对象、恢复结果和清理。
+
+在独立干净 checkout 完成正常 Desktop 构建后，可以传入 `--built` 代替应用路径。验证沿正式打包的运行时文件清单准备私有目录，使用同一流程验证 Main、Renderer、原工作面与两个操作区。回执记录实际构建文件的摘要。
 
 清理沿本轮副本写出的 launchd 注册运行。核对可执行文件、Store 和 Runtime 后注销私有 Host，再确认进程退出并移除私有目录。准备或清理失败保留诊断，无法确认的目录保留路径。
 
