@@ -7,7 +7,6 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorktreePresenceSelector } from '../src/renderer/src/lib/branch-agent-presence'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
-import type { SessionSnapshot } from '../src/shared/contracts'
 
 const observed = vi.hoisted(() => ({ files: 0, menus: 0, presence: [] as string[] }))
 // Count boundary renders while forwarding their real production descendants.
@@ -33,8 +32,8 @@ vi.mock('../src/renderer/src/components/SelectorList', async () => {
 const dom = composerDOM()
 const workspace = composerConfig.workspaces[0]!
 const path = (index: number) => `${workspace.path}/worktree-${index}`
-const agent = (id: string, index: number): SessionSnapshot => ({ ...composerSession(), id,
-  workspacePath: path(index), executorId: `executor-${id}`, updatedAt: 1 })
+const agent = (id: string, index: number) => ({ ...composerSession(id), label: id,
+  workspacePath: path(index), executorId: `executor-${id}` })
 const first = agent('one', 1), second = agent('two', 2)
 beforeEach(() => {
   // happy-dom has no layout engine. Give the actual virtual tree a visible viewport,
@@ -42,7 +41,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('file-tree') ? 240 : 0 })
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('file-tree') ? 300 : 0 })
   useAppStore.setState({ config: composerConfig, activeWorkspaceId: workspace.id,
-    workspaceTool: 'files-branches', projectRailOpen: true, explorerCollapsed: { [workspace.id]: false },
+    workspaceTool: 'files-branches', workspaceGitView: 'changes', projectRailOpen: true, explorerCollapsed: { [workspace.id]: false },
     sessions: [first, second], tabs: {}, layouts: {}, demands: {}, agentNames: {} })
   vi.spyOn(api.files, 'readDirectory').mockResolvedValue([{ path: 'README.md', name: 'README.md', isDirectory: false, isSymlink: false }])
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'git-repository', hostId: workspace.hostId,
@@ -55,26 +54,45 @@ it('isolates a real nonempty file tree and 500 branch menus while matching workt
   await dom.render(<SurfaceToolDock workspace={workspace} />)
   await act(async () => { await vi.waitFor(() => expect(dom.container.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)) })
   expect(observed.files).toBeGreaterThan(0)
-  expect(observed.menus).toBeGreaterThanOrEqual(500)
-  expect(dom.container.querySelectorAll('.branch-row').length).toBe(500)
-  expect(dom.container.querySelectorAll('[role="treeitem"]').length).toBeGreaterThan(0)
   const originalTree = dom.container.querySelector('[role="tree"]')
-  const originalMenus = [...dom.container.querySelectorAll('.branch-row')]
+  const external = { ...agent('outside', 3), workspacePath: _hygiene_fixturePath('unrelated-repository'), hostId: 'different-host' }
+  external.control = { ...external.control, hostId: external.hostId }
   reset()
-  const external = { ...agent('outside', 3), workspacePath: _hygiene_fixturePath("unrelated-repository"), hostId: 'different-host' }
   await act(async () => useAppStore.setState({ sessions: [first, second, external] }))
+  expect(observed).toEqual({ files: 0, menus: 0, presence: [] })
+  expect(dom.container.querySelector('[role="tree"]')).toBe(originalTree)
+  expect(api.workspaces.listBranches).not.toHaveBeenCalled()
+
+  await dom.click('[aria-label="Manage worktrees"]')
+  await vi.waitFor(() => expect(dom.container.querySelectorAll('.branch-row')).toHaveLength(500))
+  expect(useAppStore.getState()).toMatchObject({ workspaceTool: 'git', workspaceGitView: 'branches' })
+  expect(api.workspaces.listBranches).toHaveBeenCalledWith(workspace.id)
+  expect(observed.menus).toBeGreaterThanOrEqual(500)
+  expect(observed.presence).toEqual(expect.arrayContaining(['executor-one:running:1', 'executor-two:running:1']))
+  expect(dom.container.querySelector('[role="tree"]')).toBe(originalTree)
+  const originalMenus = [...dom.container.querySelectorAll('.branch-row')]
+  const branchReadCount = vi.mocked(api.workspaces.listBranches).mock.calls.length
+  reset()
+  await act(async () => useAppStore.setState({ sessions: [first, second] }))
   expect(observed).toEqual({ files: 0, menus: 0, presence: [] })
   reset()
   const waiting = { ...second, status: { ...second.status, state: 'waiting' as const }, updatedAt: 2 }
-  await act(async () => useAppStore.setState({ sessions: [first, waiting, external] }))
-  expect(observed.files).toBe(0); expect(observed.menus).toBe(0)
+  await act(async () => useAppStore.setState({ sessions: [first, waiting] }))
+  expect(observed.files).toBe(0)
+  expect(observed.menus).toBe(0)
   expect(observed.presence).toEqual(['executor-two:waiting:1'])
+  expect(api.workspaces.listBranches).toHaveBeenCalledTimes(branchReadCount)
   expect(dom.container.querySelector('[role="tree"]')).toBe(originalTree)
-  expect([...dom.container.querySelectorAll('.branch-row')]).toEqual(originalMenus)
+  const currentMenus = [...dom.container.querySelectorAll('.branch-row')]
+  expect(currentMenus).toHaveLength(500)
+  expect(currentMenus.every((row, index) => row === originalMenus[index])).toBe(true)
   await dom.click('[aria-label="Agents"]')
-  expect(dom.container.querySelector('.workspace-agents-tool')).not.toBeNull()
-  await act(async () => useAppStore.setState({ sessions: [{ ...first, workspacePath: workspace.path }, waiting] }))
-  expect(dom.container.textContent).toContain(first.label)
+  const agents = dom.container.querySelector('.workspace-agents-tool')
+  expect(agents).not.toBeNull()
+  const folderAgent = { ...composerSession('folder-agent'), label: 'Folder agent' }
+  expect(agents?.textContent).not.toContain(folderAgent.label)
+  await act(async () => useAppStore.setState({ sessions: [first, waiting, folderAgent] }))
+  expect(agents?.textContent).toContain(folderAgent.label)
 })
 it('scans an immutable Session array once for 500 nonempty leaf selectors and retains display equivalence', () => {
   let scans = 0
