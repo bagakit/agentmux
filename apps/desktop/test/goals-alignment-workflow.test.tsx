@@ -19,6 +19,8 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, currentCoreSpatialGraph, prepareRendererUpdate } from '../src/renderer/src/store'
 import { readGoalDiscussionBinding } from '../../host/src/goal-discussion-bindings'
+import { serializeMoteQuickMode } from '../../host/src/mote-quick-mode'
+import { join } from 'node:path'
 import { openHostGoalDiscussionFixture } from './helpers/host-goal-discussion-fixture'
 import type { HostGoalTransport } from './helpers/host-goal-transport'
 
@@ -85,7 +87,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(container.querySelector('[data-goal-summary]')?.textContent).toBe(proposal.summary)
     expect([...container.querySelectorAll('[data-goal-success-criterion]')].map(node => node.textContent)).toEqual(proposal.criteria.map(criterion => criterion.text))
     // The original intent follows the proposal as rendered reading; Edit opens the exact original text.
-    expect(container.querySelector('.goals-original-intent .goals-intent__reading')?.textContent).toContain('Keep the exact original work.')
+    expect(container.querySelector('[aria-label="Goal brief"] .goals-intent__reading')?.textContent).toContain('Keep the exact original work.')
     await click('Edit goal description', false)
     expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Goal description"]')?.value).toBe(intent)
     await click('Done', false)
@@ -122,10 +124,10 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
 
   it('shows the original intent and one clarification block without empty proposal or result sections', async () => {
     await save(); await mount()
-    const artwork = container.querySelector<HTMLImageElement>('.goals-request-action img')!
+    const artwork = container.querySelector<HTMLImageElement>('button[aria-label="Open discussion for Restore my work"] img')!
     expect(artwork?.src).toContain('demand-dialogue.png')
-    expect(artwork.alt).toBe(''); expect(artwork.getAttribute('aria-hidden')).toBe('true')
-    expect(artwork.closest('button')).toBeNull()
+    expect(artwork.alt).toBe('')
+    expect(artwork.closest('button')).toBe(button('Open discussion for Restore my work'))
     await act(async () => artwork.dispatchEvent(new Event('error')))
     expect(artwork.hidden).toBe(true)
     expect(button('Clarify goal').disabled).toBe(false)
@@ -134,9 +136,9 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(container.querySelectorAll('.goals-clarification')).toHaveLength(1)
     expect(container.querySelector('.goals-alignment')).toBeNull(); expect(container.querySelector('.goals-grounding')).toBeNull()
     expect(container.querySelector('[data-goal-result-state]')).toBeNull(); expect(next()).toBe('Goal needs an outline')
-    expect(button('Clarify goal').parentElement?.textContent).toContain('Starts a dedicated discussion in your primary Mote')
+    expect(container.querySelector('.goals-clarification')?.textContent).toContain('Starts a dedicated discussion in your primary Mote')
     expect(container.querySelector('[data-demand-id]')?.getAttribute('aria-label')).toBe('Open goal Restore my work. Goal needs an outline')
-    expect(container.querySelector('.goals-row__facts')?.textContent).toBe('Repo')
+    expect(container.querySelector('.goals-row__facts')?.textContent).toContain('Repo')
     expect(container.querySelector('.goals-row__next svg')).toBeNull()
     expect((await owner.get('goal'))!).toMatchObject({ description: intent, status: 'in_progress', sessionIds: ['healthy-run'] })
   })
@@ -202,7 +204,9 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     await eventually(() => expect(container.querySelector('.goals-detail')?.textContent).toContain('The discussion could not be opened.'))
     expect(button('Retry opening discussion')).toBeTruthy()
     expect(container.querySelector('[data-goal-grill]')).toBeTruthy()
-    await act(async () => useAppStore.setState({ config: configured }))
+    // Restore the original executor and explicitly choose it for new discussions in this Mote.
+    await writeFile(join(discussion.topic.physicalDirectoryPath!, 'MOTE.md'), serializeMoteQuickMode('', { executorId: discussion.primary.executorId }))
+    await act(async () => { await host.settle(); useAppStore.setState({ config: configured }) })
     await click('Retry opening discussion')
     await eventually(() => expect(readGoalDiscussionBinding(currentCoreSpatialGraph()!, 'goal')?.recipient.kind).toBe('agent'))
     expect(container.querySelector('.goals-detail')?.textContent).not.toContain('The discussion could not be opened.')
@@ -349,7 +353,11 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
       expect(observed.updatedAt).toBe(committed.updatedAt)
       expect(observed.activities).toEqual(committed.activities)
       expect(host.executed('demand.show').length).toBeGreaterThan(readsBefore)
-      expect(kind === 'confirm' ? { ...observed.alignment!, confirmedAt: null } : observed.alignment).toEqual(reviewed.alignment)
+      if (kind === 'confirm') {
+        const { confirmedBy, ...content } = observed.alignment!
+        expect(confirmedBy).toMatchObject({ kind: 'user', id: expect.any(String) })
+        expect({ ...content, confirmedAt: null }).toEqual(reviewed.alignment)
+      } else expect(observed.alignment).toEqual(reviewed.alignment)
       expect(kind === 'accept' ? { ...observed.grounding!, acceptedAt: null } : observed.grounding).toEqual(reviewed.grounding)
       expect({ id: observed.id, title: observed.title, description: observed.description, sessionIds: observed.sessionIds, status: observed.status })
         .toEqual({ id: reviewed.id, title: reviewed.title, description: reviewed.description, sessionIds: reviewed.sessionIds, status: reviewed.status })
@@ -371,6 +379,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
   it.each(['grill', 'grounding'] as const)('keeps the exact canonical discussion Run and original %s input when readiness is unavailable', async mode => {
     await save(mode === 'grounding' ? proposal : undefined, mode === 'grounding'); await mount()
     await click('Open discussion for Restore my work')
+    await eventually(() => expect(readGoalDiscussionBinding(currentCoreSpatialGraph()!, 'goal')?.recipient.kind).toBe('agent'))
     const binding = readGoalDiscussionBinding(currentCoreSpatialGraph()!, 'goal')!
     if (binding.recipient.kind !== 'agent') throw new Error('The original discussion Agent is not confirmed')
     const original = discussion.core.core.agentSession(binding.recipient.agentSessionId)
@@ -382,7 +391,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     const key = { kind: 'prompt' as const, agentSessionId: original.agentSessionId, expectedRun: original.run, submissionId: request.requestId }
     const retained = await discussion.core.core.inspectAgentPromptSubmission(key)
     expect(retained).not.toBeNull()
-    expect(retained?.admission?.intent?.message).toMatchObject({ userContent: mode === 'grill' ? 'Clarify this existing Goal.' : 'Inspect this existing Goal and its actual results.', systemContext: expect.stringContaining('goal inspect --goal "goal"') })
+    expect(retained?.admission?.intent?.message).toMatchObject({ userContent: mode === 'grill' ? 'Clarify this existing Goal.' : 'Inspect this existing Goal and its actual results.', systemContext: expect.stringContaining('Use amux goal inspect --help with this Goal') })
     expect(retained?.admission?.acknowledged).not.toBe(true)
     await expect(host.hostGoals.execute(request, {})).rejects.toBeTruthy()
     expect(discussion.core.writes).toEqual(writes) // Reconciliation never repeats the unknown original input.
@@ -478,7 +487,7 @@ it.each(['saved', 'lost receipt'] as const)('closes a reviewed Goal with the ori
   if (mode === 'lost receipt') host.once('demand.accept', { kind: 'lose-receipt' })
   await act(async () => { submit.click(); await host.settle() })
   expect(host.bodies('demand.accept')).toEqual([{ ...accepted(submission, false),
-    finish: true, unknownResults: [{ criterionId: 'agent', reason }] }])
+    finish: true, expectedWorkRound: 0, unknownResults: [{ criterionId: 'agent', reason }] }])
   expect((await owner.get('goal'))!).toMatchObject({ status: 'done', grounding: { submissionId: submission,
     unknownDecision: { checks: [{ criterionId: 'agent', reason }] }, checks: report('unknown').checks } })
   if (mode === 'lost receipt') {
@@ -563,12 +572,14 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
     await owner.proposeAlignment('older-0', proposal)
     await owner.confirmAlignment('older-0', 1)
     const saved = await owner.proposeGrounding('older-0', report())
-    await owner.acceptGrounding('older-0', 1, saved.demand.grounding!.submissionId, false, true)
+    await owner.acceptGrounding('older-0', 1, saved.demand.grounding!.submissionId, false,
+      { operationId: 'finish-old-goal', expectedWorkRound: 0, by: { kind: 'user', id: 'reviewer' } })
     for (const id of archived.slice(1)) await seedStoredDemand(owner, { id, title: id, status: 'cancelled' })
     clock.mockReturnValue(now - 10 * day)
     await seedStoredDemand(owner, { id: 'aging-active', title: 'Aging active', status: 'backlog' })
   } finally { clock.mockRestore() }
   await owner.update('stale-active', { title: 'Old goal with a recent edit' })
+  await owner.update('older-0', { title: 'An accepted delivery with a recent edit' })
   await seedStoredDemand(owner, { id: 'recent-done', title: 'Recently finished', status: 'done' })
   const ids = ['stale-active', 'aging-active', 'recent-done', 'unverified', ...archived]
   await Promise.all(ids.map(id => useAppStore.getState().refreshDemand(id)))
@@ -599,13 +610,15 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
   await click('Load more history', false)
   expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(21)
   const acceptedGoal = (await owner.get('older-0'))!
-  expect(acceptedGoal.updatedAt).toBeGreaterThan(acceptedGoal.createdAt)
-  expect(stamp('older-0').textContent).toContain('Last saved')
-  expect(stamp('older-0').querySelector('time')?.dateTime).toBe(iso(acceptedGoal.updatedAt))
+  const endedAt = acceptedGoal.closures![0]!.recordedAt
+  expect(endedAt).toBeGreaterThan(acceptedGoal.createdAt)
+  expect(acceptedGoal.updatedAt).toBeGreaterThan(endedAt)
+  expect(stamp('older-0').textContent).toContain('Ended')
+  expect(stamp('older-0').querySelector('time')?.dateTime).toBe(iso(endedAt))
   await act(async () => row('older-0').click())
   expect(banner().textContent).toContain('In history')
-  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Last saved', 'History since'])
-  expect([...banner().querySelectorAll('time')].map(node => node.dateTime)).toEqual([iso(acceptedGoal.updatedAt), iso(acceptedGoal.updatedAt + 30 * day)])
+  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Ended', 'History since'])
+  expect([...banner().querySelectorAll('time')].map(node => node.dateTime)).toEqual([iso(endedAt), iso(endedAt + 30 * day)])
   expect(acceptedGoal.status).toBe('done')
   expect((await owner.get('stale-active'))?.status).toBe('in_progress')
   const complex = { status: 'in_progress' as const, createdAt: now - 32 * day, updatedAt: now,
