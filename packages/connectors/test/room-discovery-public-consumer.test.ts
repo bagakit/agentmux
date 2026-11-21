@@ -38,6 +38,15 @@ it('default Desktop, original SDK, RPC and compiled CLI discover exact rooms wit
   await trace('public-discovery', { listed: listed.receipt, searched: searched.receipt, got: got.receipt, members: members.receipt, calls: f.calls })
 })
 
+it('reads native group participant counts only when both counts are present on the exact platform group', async () => {
+  let bots: string | undefined = '1'
+  const f = await fixture(async () => ({ code: 0, data: { name: 'Original group', chat_status: 'normal', chat_mode: 'group', user_count: '1', bot_count: bots } }))
+  const native = await f.sdk.call('connection.room.get', f.target)
+  expect(native).toMatchObject({ observation: { state: 'ready' }, room: { externalConversationId: 'oc_original', participantCounts: { users: 1, bots: 1 } } })
+  bots = undefined
+  expect((await f.sdk.call('connection.room.get', f.target)).room?.participantCounts).toBeUndefined()
+})
+
 it('a late original SDK page cannot certify a rotated connection revision or retarget the old selection', async () => {
   const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<unknown>()
   const f = await fixture(async () => { started.resolve(); return await finish.promise })

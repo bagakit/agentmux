@@ -7,6 +7,7 @@ import { ingressFixture } from './fixtures/ingress.js'
 import { config } from './fixtures/room-binding.js'
 import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
+import type { MoteGroupReplyMode } from '@agentmux/core/mote-chat'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
@@ -35,7 +36,7 @@ const refused = async (f: Journey, ...args: Parameters<Journey['cliRaw']>) => {
 
 it('routes authorized group requests into one durable Mote Thread and publishes the answer to its original room', async () => {
   const f = await journey(0, 1, 'headless', false, 'claude', undefined, undefined, 'signed-room')
-  const message = (id: string, roomKey = 'group/original', actor = f.creator, addressing: 'response' | 'broadcast' | 'mention' = 'response') =>
+  const message = (id: string, roomKey = 'group/original', actor = f.creator, addressing: 'response' | 'broadcast' | 'mention' = 'mention') =>
     ({ ...f.message(id, actor), roomKey, nativeKind: 'group' as const, addressing })
   expect(await f.wire.post(message('ambient', 'group/original', f.creator, 'broadcast'))).toBe(202)
   expect(await f.wire.post(message('denied', 'group/original', f.guest))).toBe(202)
@@ -89,6 +90,81 @@ it('routes authorized group requests into one durable Mote Thread and publishes 
   expect((await f.records()).find(row => row.externalMessageId === 'message/while-group-paused')?.state).toBe('refused')
   expect(f.start).toHaveBeenCalledTimes(2)
 })
+
+it('applies four original group reply modes and carries original history guidance on every mention', async () => {
+  const f = await journey(0, 60_000, 'headless', false, 'claude', undefined, undefined, 'signed-room')
+  const room = (externalConversationId: string) => ({ target: f.target, application: f.creator.application, externalConversationId })
+  const post = (id: string, channel: string, addressing: 'mention' | 'broadcast' | 'response' = 'broadcast') => f.wire.post({ ...f.message(id, f.creator), roomKey: channel, nativeKind: 'group', addressing })
+  const ignored = async (id: string, code = 'INGRESS_INPUT_OUTSIDE_SCOPE') => {
+    await vi.waitFor(async () => {
+      const record = (await f.records()).find(row => row.externalMessageId === `message/${id}`)
+      expect(record).toMatchObject({ state: 'refused', code })
+      expect(record?.input).toBeUndefined()
+    })
+  }
+  const setup = async (channel: string, mode: MoteGroupReplyMode) => {
+    expect(await post(`seed-${channel}`, channel)).toBe(202); await ignored(`seed-${channel}`)
+    const input = { ...room(channel), save: { operationId: `set-${channel}`, expectedRevision: null, mode } }
+    const saved = await f.cli('group-policy', input)
+    expect(saved).toMatchObject({ externalConversationId: channel, mode, revision: 1, operationId: input.save.operationId })
+    expect(await f.sdk.call('space.mote.chat.group-policy', input)).toEqual(saved)
+    return saved
+  }
+  const mention = async (id: string, channel: string) => {
+    expect(await post(id, channel, 'mention')).toBe(202)
+    const claim = await f.claimed(id)
+    expect(claim.group?.mote?.guidance).toEqual({ reply: 'required', readGroupContext: true })
+    const messageId = claim.input!.messageId
+    await vi.waitFor(async () => {
+      const page = await f.client.readAgentInputMailbox({ agentSessionId: claim.input!.agentSessionId, maxBytes: 256 * 1024 })
+      expect(page.items).toContainEqual(expect.objectContaining({ item: expect.objectContaining({ intent: expect.objectContaining({
+        key: expect.objectContaining({ messageId }), source: expect.objectContaining({ representation: { body: 'inline', quote: 'reference',
+          reminder: expect.stringContaining(`amux message read --message-id ${messageId} --field channelQuote`) } })
+      }) }) }))
+    })
+    return claim.input!.agentSessionId
+  }
+
+  expect(await post('unmentioned-reply', 'mention-room', 'response')).toBe(202); await ignored('unmentioned-reply')
+  expect(await f.sdk.call('space.mote.chat.group-policy', room('mention-room'))).toMatchObject({ revision: null, mode: 'mention' })
+  expect(f.start).not.toHaveBeenCalled(); expect(f.submission).not.toHaveBeenCalled()
+  const mentioned = await mention('mention-direct', 'mention-room')
+  const quoteClaim = await f.claimed('mention-direct')
+  expect(await f.client.readMessage({ messageId: quoteClaim.input!.messageId, field: 'channelQuote' })).toMatchObject({ field: 'channelQuote', envelope: { recipientSessionId: mentioned } })
+
+  await setup('every-room', 'all')
+  expect(await post('seed-every-room', 'every-room')).toBe(202); await ignored('seed-every-room')
+  expect(await post('all-ambient', 'every-room')).toBe(202)
+  expect((await f.claimed('all-ambient')).group?.mote?.guidance).toEqual({ reply: 'required', readGroupContext: false })
+  await mention('all-mentioned', 'every-room')
+
+  await setup('relevant-room', 'relevant')
+  expect(await post('relevant-ambient', 'relevant-room')).toBe(202)
+  const conditional = await f.claimed('relevant-ambient')
+  expect(conditional.group?.mote?.guidance).toEqual({ reply: 'if-relevant', readGroupContext: false })
+  const recipient = await mention('relevant-mentioned', 'relevant-room')
+  const marker = `<amux:group-no-reply ingress="${conditional.ingressId}" />`
+  await f.reply(recipient, 'quiet-relevant-test', marker)
+  await f.reply(recipient, 'required-relevant-answer', 'A real reply to the mention')
+  await vi.waitFor(() => expect(f.wire.effects).toContainEqual(expect.objectContaining({ room: 'relevant-room', text: 'A real reply to the mention' })))
+  expect(f.wire.effects.some(effect => effect.text.includes('group-no-reply'))).toBe(false)
+
+  await setup('adaptive-room', 'adaptive')
+  expect(await post('undetermined', 'adaptive-room')).toBe(202); await ignored('undetermined', 'MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED')
+  f.roomCounts.set('adaptive-room', { users: 1, bots: 1 })
+  expect(await post('adaptive-one', 'adaptive-room')).toBe(202)
+  const adaptive = await f.claimed('adaptive-one')
+  expect(adaptive.group?.mote?.guidance).toEqual({ reply: 'required', readGroupContext: false })
+  f.roomCounts.set('adaptive-room', { users: 2, bots: 1 })
+  expect(await post('adaptive-many', 'adaptive-room')).toBe(202); await ignored('adaptive-many')
+  f.roomCounts.set('adaptive-room', { users: 1, bots: 2 })
+  expect(await post('adaptive-many-bots', 'adaptive-room')).toBe(202); await ignored('adaptive-many-bots')
+  await f.restart()
+  expect(await f.cli('group-policy', room('adaptive-room'))).toMatchObject({ revision: 1, mode: 'adaptive' })
+  expect(await mention('adaptive-mentioned', 'adaptive-room')).toBe(adaptive.input!.agentSessionId)
+  expect((await f.cliRaw('group-policy', { ...room('adaptive-room'), save: { operationId: 'stale-adaptive', expectedRevision: null, mode: 'all' } })).code).not.toBe(0)
+  expect((await f.cliRaw('group-policy', room('adaptive-room'), f.credentials(0))).code).not.toBe(0)
+}, 30_000)
 
 it('leaves an ordinary group binding in charge when it is active or paused', async () => {
   const f = await journey(0, 60_000, 'headless', false, 'claude', undefined, 'bound', 'signed-room')

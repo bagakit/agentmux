@@ -217,8 +217,20 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
   const wire = signedRoomAdapter(nativeProvider !== 'claude' && publicationMode === 'feishu' ? 'feishu' : 'signed-room'), application = native?.application ?? { domain: nativeProvider !== 'claude' && publicationMode === 'feishu' ? 'open.feishu.cn' : 'signed.example', appId: nativeProvider !== 'claude' && publicationMode === 'feishu' ? feishuConfig.application.appId : 'original-mote-app' }
   const creator = { application, idType: 'email', userId: 'creator@example.test' }, guest = { ...creator, userId: 'guest@example.test' }
   const lanePerson = { ...creator, userId: 'lane-member@example.test' }
+  const roomCounts = new Map<string, { users: number; bots: number }>()
   const verify = wire.adapter.ingress!.verify
   const adapter: ConnectionAdapter = native?.adapter ?? { ...wire.adapter, ...(feishu ? { publication: new FeishuAdapter({ http: feishu.http }).publication, ...(mainMode ? { api: new FeishuAdapter({ http: feishu.http }).api } : {}) } : {}),
+    ...(publicationMode === 'signed-room' ? { roomDiscovery: {
+      list: async () => ({ observation: { state: 'ready' as const }, rooms: [], next: null }),
+      search: async () => ({ observation: { state: 'ready' as const }, rooms: [], next: null }),
+      members: async () => ({ observation: { state: 'ready' as const }, members: [], next: null }),
+      createLink: async () => ({ kind: 'refused' as const, reason: 'adapter-unavailable' as const }),
+      get: async ({ externalConversationId }) => {
+        const participantCounts = roomCounts.get(externalConversationId)
+        return { observation: { state: 'ready' as const }, room: { externalConversationId, name: 'Original group', state: 'active' as const, mode: 'group' as const,
+          membershipApproval: 'unknown' as const, ...(participantCounts ? { participantCounts } : {}) } }
+      }
+    } satisfies NonNullable<ConnectionAdapter['roomDiscovery']> } : {}),
     ingress: { ...wire.adapter.ingress!, verify: async (...args) => {
       const verified = await verify(...args), native = JSON.parse(args[1]) as DirectMessage
       if (!['direct', 'group'].includes(native.nativeKind) || verified.kind === 'action') throw new Error('Missing signed native conversation kind')
@@ -279,7 +291,7 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
   }
   async function close() { await hostingReader?.dispose(); hostingReader = undefined; await sdk?.dispose(); await server?.stop(); if (connectionOwner) await connectionOwner.close(); else await services?.close() }
   await open(); cleanup.push(close)
-  const cliRaw = async (command: 'configure' | 'allocate' | 'audience' | 'history' | 'diagnose' | 'events' | 'review' | 'reply' | 'inspect', input: unknown, credentials?: core.AgentMuxRpcCredentials) => {
+  const cliRaw = async (command: 'configure' | 'allocate' | 'audience' | 'history' | 'diagnose' | 'events' | 'review' | 'reply' | 'inspect' | 'group-policy', input: unknown, credentials?: core.AgentMuxRpcCredentials) => {
     const overrides = credentials ? { AGENTMUX_AGENT_SESSION_ID: credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: credentials.capability } : {}
     return await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'space', 'mote', 'chat', command, '--input', '-'], objectCliEnvironment(original.root, overrides), JSON.stringify(input))
   }
@@ -337,6 +349,6 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
       const read = vi.spyOn(executionReader, 'readAgentSession').mockImplementation(async (...args) => { const session = await originalRead(...args); ready = true; return session })
       return { owner, read }
     }, adapter, nativeInputs() { return nativeProcesses.flatMap(process => process.inputs) }, replaceHostingOwner() { hostingOwnerInstanceId += '-replacement' }, get executionEndpoint() { return executionEndpoint }, main, bindMain, endRun(runId: string) { const run = runs.get(runId)!; runs.set(runId, { ...run, state: { type: 'exited', code: 0, signal: null } }) }, feishu, agents, config, configurationPath, graph, spatial, workspace, get services() { return services }, get sdk() { return sdk }, get endpoint() { return { transport: 'unix' as const, path: server.path } }, topic, target, creator, lanePerson, guest, wire, message, records, claimed, reply, start, prepare, submission,
-    cli, cliRaw, publicationRefresh, credentials(index: number) { const env = start.mock.calls[index]![0].env!; return { agentSessionId: env.AGENTMUX_AGENT_SESSION_ID!, capability: env.AGENTMUX_AGENT_CAPABILITY! } },
+    cli, cliRaw, publicationRefresh, roomCounts, credentials(index: number) { const env = start.mock.calls[index]![0].env!; return { agentSessionId: env.AGENTMUX_AGENT_SESSION_ID!, capability: env.AGENTMUX_AGENT_CAPABILITY! } },
     submissionErrors, async restart(whileStopped?: () => void | Promise<void>) { await close(); await whileStopped?.(); await open(); if (!native) await vi.waitFor(() => expect(wire.endpoint).toBeDefined()) } }
 }

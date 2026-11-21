@@ -27,7 +27,7 @@ export async function roomDiscoveryFixture(effect?: (request: RoomReadWire) => P
     if (request.url?.endsWith('/members')) return { code: 0, data: { items: [{ member_id_type: 'open_id', member_id: 'ou_original', name: 'Original member' }], has_more: false } }
     if (request.url?.endsWith('/link')) return { code: 0, data: { share_link: 'https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=fixture-join', expire_time: String(_newTailFixtureEpoch(2) / 1_000), is_permanent: false } }
     if (request.url?.endsWith('/chats') || request.url?.endsWith('/chats/search')) return { code: 0, data: { items: [{ chat_id: 'oc_original', name: 'Original group', chat_status: 'normal' }], has_more: true, page_token: 'original-native-page' } }
-    return { code: 0, data: { name: 'Original group', chat_status: 'normal', chat_mode: 'group', membership_approval: 'approval_required' } }
+    return { code: 0, data: { name: 'Original group', chat_status: 'normal', chat_mode: 'group', membership_approval: 'approval_required', user_count: '1', bot_count: '1' } }
   }
   vi.spyOn(defaultHttpInstance, 'request').mockImplementation(native as typeof defaultHttpInstance.request)
   const open = async () => {

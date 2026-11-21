@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const root = native.root!
 const mutations: Record<string, { path: string; before: string; after: string }> = {
+  'group-mode-allow-ambient': { path: 'packages/connectors/src/mote-chat.ts', before: "return fail('INGRESS_INPUT_OUTSIDE_SCOPE', 'This group accepts only original mentions in its current mode.')", after: "return { reply: 'required', readGroupContext: false }" },
+  'group-quiet-disconnect': { path: 'packages/connectors/src/publication-content.ts', before: "raw.kind === 'text' && options.quietGroupResponse?.(raw.text)", after: "false && raw.kind === 'text' && options.quietGroupResponse?.(raw.text)" },
   'group-route-disconnect': { path: 'packages/connectors/src/connection-services.ts', before: 'if (record.group?.mote && !record.group.target) {', after: 'if (false && record.group?.mote && !record.group.target) {' },
   'member-gate': { path: 'packages/connectors/src/mote-chat.ts', before: "if (!member) fail('CONTROL_PERMISSION_DENIED'", after: "if (false) fail('CONTROL_PERMISSION_DENIED'" },
   'serving-agent-gate': { path: 'packages/connectors/src/mote-chat.ts', before: 'if (hostId && this.store.generationBySession(agentSessionId)?.generation.executionHostId === hostId)', after: 'if (false)' },
