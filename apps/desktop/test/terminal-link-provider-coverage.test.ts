@@ -12,6 +12,12 @@ function linkExits(text: string) {
       const value = node.initializer
       if (ts.isIdentifier(value)) return value.text
       if (ts.isArrowFunction(value) && ts.isCallExpression(value.body)) return value.body.expression.getText(tree)
+      if (ts.isArrowFunction(value) && ts.isBlock(value.body)) {
+        const statements = value.body.statements
+        const call = statements.at(-1)
+        if (call && ts.isExpressionStatement(call) && ts.isCallExpression(call.expression) &&
+          statements.slice(0, -1).every(ts.isVariableStatement)) return call.expression.expression.getText(tree)
+      }
     }
     return ts.forEachChild(node, child => findActivation(child) ?? undefined) ?? null
   }

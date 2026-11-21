@@ -8,7 +8,8 @@ const control = { kind: 'terminal', hostId: 'local', runId: '', run: { runId: ''
 const session = { id: '', kind: 'terminal', hostId: 'local', workspacePath: privateRoot,
   providerId: null, label: 'Private terminal', createdAt: 1, updatedAt: 1, latestOutputBytes: 0,
   status: { state: 'running', source: 'run-process', observedAt: 1 }, processState: 'running', control }
-const counts = { attach: 0, detach: 0, resize: 0, write: 0 }, writes = []
+const counts = { attach: 0, detach: 0, resize: 0, write: 0, demand: 0 }, writes = []
+const terminalDemands = []
 const result = { schema: 'agentmux.terminal-link-hover-native.v1', passed: false, pid: process.pid,
   captureOnly: true, aestheticReview: 'not-performed', userRunTouched: false,
   boundary: 'Private actual Electron/production TerminalView/preload/published xterm, public Core Client and manifest native CtxMux daemon/PTY. Main attachment/resize/write handlers are fixture adapters to public Core APIs; generic live Python producer, no model or user App interaction. Native Linkifier/compositor and trusted CDP pointer/click/wheel/key events; not full product Main bootstrap or a physical pointer test.',
@@ -28,6 +29,35 @@ async function pointer(point) { await win.webContents.debugger.sendCommand('Inpu
 async function click(point) {
   for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', clickCount: 1 })
   await paint()
+}
+async function key(value) {
+  for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: value, code: value })
+  await paint()
+}
+async function destinationFacts(url) {
+  const panel = await wait(() => evaluate(`(() => {
+    const dialog = document.querySelector('.open-destination-bar')
+    if (!dialog || getComputedStyle(dialog).visibility !== 'visible' || dialog.getAnimations().some(animation => animation.pending || animation.playState === 'running')) return null
+    const box = element => {
+      const {left, top, right, bottom} = element.getBoundingClientRect()
+      return {left, top, right, bottom}
+    }
+    return { bounds: box(dialog), width: innerWidth, height: innerHeight,
+      target: dialog.querySelector('.open-destination-bar__url span').textContent,
+      actions: [...dialog.querySelectorAll('[data-destination]')].map(button => {
+        const use = button.querySelector('svg use'), symbol = use?.getAttribute('href')?.slice(1)
+        return { name: button.dataset.destination, label: button.getAttribute('aria-label'), disabled: button.disabled,
+          symbol: symbol && document.getElementById(symbol) ? symbol : null, bounds: box(button) }
+      }) }
+  })()`), Boolean, 'Native destinations did not become visible')
+  assert.equal(panel.target, url)
+  assert.deepEqual(panel.actions.map(action => action.name).sort(), ['down', 'left', 'right', 'system', 'tab', 'up'])
+  for (const bounds of [panel.bounds, ...panel.actions.map(action => action.bounds)]) {
+    assert.ok(bounds.left >= -1 && bounds.top >= -1 && bounds.right <= panel.width + 1 && bounds.bottom <= panel.height + 1)
+    assert.ok(bounds.right > bounds.left && bounds.bottom > bounds.top)
+  }
+  assert.ok(panel.actions.every(action => !action.disabled && action.label && action.symbol))
+  return panel
 }
 function output(data) {
   outputQueue.push(data)
@@ -110,6 +140,13 @@ app.whenReady().then(async () => {
     ipcMain.on('ui:themeBootstrap', event => { event.returnValue = null })
     ipcMain.handle('clientIncidents:open', () => null)
     ipcMain.handle('sessions:snapshot', () => ({ sessions: [session], timelines: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [] }))
+    ipcMain.handle('sessions:setTerminalEventDemand', (_event, hostId, runId, active) => {
+      assert.equal(hostId, control.hostId)
+      assert.equal(runId, control.runId)
+      assert.equal(typeof active, 'boolean')
+      counts.demand++
+      terminalDemands.push({ hostId, runId, active })
+    })
     const attach = async (value, after) => {
       assert.deepEqual(value, control)
       const attached = await client.attachTerminal(run.runId, after, 'terminal')
@@ -128,6 +165,9 @@ app.whenReady().then(async () => {
       const current = (await client.listRuns()).find(item => item.runId === run.runId)
       result.inputAck = await client.writeTerminal(control.run, { ownerInstanceId: client.runtimeIdentity().instanceId,
         operationId: require('node:crypto').randomUUID(), expectedByte: current.acceptedInputBytes, data })
+      assert.equal(result.inputAck.runId, control.runId)
+      assert.equal(result.inputAck.acceptedThroughByte, current.acceptedInputBytes + Buffer.byteLength(data))
+      return { ok: true }
     })
     win = new BrowserWindow({ width: 1000, height: 490, show: false, webPreferences: { preload, nodeIntegration: false, contextIsolation: true, sandbox: false, backgroundThrottling: false } })
     result.console = []
@@ -137,6 +177,8 @@ app.whenReady().then(async () => {
     await wait(() => evaluate('window.ready === true'), value => value, 'Native fixture module did not mount')
     const boot = await wait(facts, x => x.terminalCount === 1 && !x.hydrating && x.lines?.[1]?.startsWith('ASCII '), 'Actual production terminal failed to replay')
     await delay(400); result.boot = await facts(); assert.deepEqual(result.boot.errors, [])
+    assert.ok(terminalDemands.some(demand => demand.active), 'The visible original Terminal requested live events through preload')
+    result.terminalDemands = terminalDemands
     if (fileOwner) {
       output('\r\nReport (' + report + ')')
       const painted = await wait(facts, value => value.lines.join('').includes(report), 'The private PTY did not paint the exact report path')
@@ -172,10 +214,14 @@ app.whenReady().then(async () => {
       await pointer(point); await wait(facts, x => x.readout === url, 'Existing native HTTP hover owner was lost')
       const httpHover = await facts(); assert.deepEqual(httpHover.readoutGlyphOverlap, [])
       await frame(name); await click(point)
+      if (name === 'bare-url') {
+        result.wideDestinations = await destinationFacts(url)
+        await frame('wide-destinations')
+      }
       await wait(() => evaluate('document.querySelectorAll("[data-destination=tab]").length'), x => x === 1, 'HTTP native click did not show original destination menu')
       const menu = await evaluate('(()=>{const r=document.querySelector("[data-destination=tab]").getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()')
       await click(menu)
-      const after = await facts(); assert.deepEqual(after.opens.at(-1), { kind: 'http', args: [{ workspaceId: 'hover-private-workspace', tabGroupId: 'hover-private-group', tabId: 'hover-private-tab', regionId: 'hover-private-region' }, url, 'tab'] })
+      const after = await facts(); assert.deepEqual(after.opens.at(-1), { kind: 'http', args: [{ workspaceId: 'hover-private-workspace', tabGroupId: 'hover-private-group', tabId: 'hover-private-tab', regionId: 'hover-private-region' }, url, 'tab', { active: true, retainedRegionId: null }] })
       assert.deepEqual(counts, before); result.scenes.push({ name, url, commonDestinationOwner: true })
     }
     // Real scrollback, trusted wheel, selection and healthy input through the retained product view.
@@ -225,7 +271,43 @@ app.whenReady().then(async () => {
     const continuationHover = await facts(); assert.deepEqual(continuationHover.readoutGlyphOverlap, [])
     assert.equal(continuationHover.pathHovers.at(-1).trusted, true)
     await frame('narrow-wrapped-continuation'); await click(continuation)
-    const end = await facts(); assert.deepEqual(end.opens.at(-1), { kind: 'file', args: [longPath, 'hover-private-group', { line: 3, column: 2 }, 'hover-private-workspace'] })
+    const wrappedClick = await facts()
+    assert.deepEqual(wrappedClick.opens.at(-1), { kind: 'file', args: [longPath, 'hover-private-group', { line: 3, column: 2 }, 'hover-private-workspace'] })
+
+    await pointer({ x: 2, y: 2 }); win.setContentSize(430, 290)
+    const short = await wait(facts, value => value.screen.height < wrapped.screen.height && value.buffer.viewportY === value.buffer.baseY,
+      'Actual short Terminal did not settle')
+    const longUrl = 'https://example.test/docs/terminal-routing/keep-the-original-terminal-and-its-retained-output?view=compact#verified-target'
+    output('\r\n' + ' '.repeat(short.cols - 4) + '\x1b]8;;' + longUrl + '\x07edge\x1b]8;;\x07')
+    const edge = await wait(facts, value => value.lines.at(-1)?.endsWith('edge') && value.buffer.viewportY === value.buffer.baseY,
+      'The real PTY did not deliver the bottom-right long OSC 8 target')
+    const edgePoint = await evaluate(`cellPoint(${edge.lines.length - 1},'edge')`)
+    assert.ok(edgePoint.x > edge.screen.x + edge.screen.width * .8 && edgePoint.y > edge.screen.y + edge.screen.height * .8)
+    const beforeDestinations = { ...counts }
+    await pointer(edgePoint); await click(edgePoint)
+    const panel = await destinationFacts(longUrl)
+    await frame('narrow-short-edge-destinations')
+    assert.equal(await evaluate("document.activeElement?.getAttribute('role')"), 'toolbar')
+    await key('ArrowDown'); await key('ArrowDown'); await key('ArrowRight')
+    assert.equal(await evaluate('document.activeElement?.dataset.destination'), 'right')
+    await frame('narrow-short-edge-keyboard')
+    await key('Escape')
+    await wait(() => evaluate("!document.querySelector('.open-destination-bar')"), Boolean, 'Escape did not dismiss the actual destination menu')
+    assert.equal((await facts()).opens.length, wrappedClick.opens.length)
+    await pointer(edgePoint); await click(edgePoint); await destinationFacts(longUrl)
+    const expand = await evaluate(`(() => {const r = document.querySelector('[aria-label="Show full link target"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    await click(expand)
+    await wait(() => evaluate("document.querySelector('[aria-label=\"Collapse link target\"]')?.getAttribute('aria-expanded') === 'true'"),
+      Boolean, 'The real long target did not expand')
+    const expanded = await destinationFacts(longUrl)
+    await frame('narrow-short-edge-full-target')
+    const direction = await evaluate(`(() => {const r = document.querySelector('[data-destination="right"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    await click(direction)
+    const end = await facts()
+    assert.equal(end.opens.length, wrappedClick.opens.length + 1)
+    assert.deepEqual(end.opens.at(-1), { kind: 'http', args: [{ workspaceId: 'hover-private-workspace', tabGroupId: 'hover-private-group', tabId: 'hover-private-tab', regionId: 'hover-private-region' }, longUrl, 'right', { active: true, retainedRegionId: null }] })
+    assert.deepEqual(counts, beforeDestinations)
+    result.edgeDestinations = { point: edgePoint, panel, expanded, opened: end.opens.at(-1), escapeOpenedNothing: true }
     assert.equal(end.sameTerminal, true); assert.equal(end.terminalCount, 1); assert.equal(counts.attach, 1); assert.equal(counts.detach, 0)
     assert.deepEqual(end.errors, []); assert.ok(end.lines.some(line => line.includes('history-000')), 'Earlier history retained after genuine reflow')
     result.runAfter = (await client.listRuns()).find(item => item.runId === run.runId)

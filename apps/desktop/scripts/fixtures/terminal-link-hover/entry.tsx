@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import type { Terminal } from '@xterm/xterm'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
+import { mountThemeRuntime } from '@agentmux/client-ui/theme'
 import '../../../src/renderer/src/styles/index.css'
 
 const w = window as unknown as Window & {
@@ -25,6 +26,7 @@ const registered = new URLSearchParams(location.search).has('registeredFiles')
 const config = registered ? await window.agentmux!.config.get() : { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private' }], executors: {},
   workspaces: [{ id: origin.workspaceId, hostId: 'local', path: session.workspacePath, kind: 'folder' }] } as NonNullable<ReturnType<typeof useAppStore.getState>['config']>
 const originalTab = createWorkbenchTab(origin.tabId, { regionId: origin.regionId, workspaceId: origin.workspaceId, kind: 'terminal', phase: 'attached', sessionId: session.id })
+mountThemeRuntime(window, { appAppearance: 'dark' })
 useAppStore.setState({ config, sessions: [session], tabs: { [origin.tabId]: originalTab }, activeWorkspaceId: origin.workspaceId,
   layouts: { [origin.workspaceId]: createWorkspaceLayout(origin.tabGroupId, [origin.tabId]) },
   ...(registered ? {} : { openFile: async (...args: Parameters<ReturnType<typeof useAppStore.getState>['openFile']>) => {
