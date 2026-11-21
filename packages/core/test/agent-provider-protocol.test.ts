@@ -29,6 +29,17 @@ describe('Core Provider protocol', () => {
   const registry = new AgentProviderRegistry()
   const providers = registry.list()
 
+  it('sends AGY terminal input as one bracketed payload followed by Enter', () => {
+    const provider = registry.get('antigravity')
+    const body = 'First line\r\n第二行\rThird line\n\u001b[201~ still text'
+    const expected = {
+      kind: 'single-phase',
+      data: '\u001b[200~First line\n第二行\nThird line\n␛[201~ still text\u001b[201~\r'
+    }
+    expect(provider.planPromptInput(body)).toEqual(expected)
+    expect(provider.planPromptInput(body, { currentTerminal: true })).toEqual(expected)
+  })
+
   describe('七条能力轴在公共合同上齐备且诚实', () => {
     it('每个 Provider 都声明全部七条轴，没有一条靠代码里的隐式知识', () => {
       expect(providers.length).toBeGreaterThan(0)
