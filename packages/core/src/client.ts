@@ -4094,7 +4094,7 @@ export class AgentMuxClient {
       append(session.workspacePath, session.observedNativeHandle, binding)
       }
       for (const candidate of session.nativeSourceObservation?.candidates ?? []) {
-        if (!sameNativeHandle(candidate, session.nativeHandle)) append(candidate, binding)
+        if (!sameNativeHandle(candidate, session.nativeHandle)) append(session.workspacePath, candidate, binding)
       }
     }
     for (const session of retired) if (session.hostId === 'local' && session.history && !session.recordDeletion) append(session.history.workspacePath, session.history.nativeHandle, { agentSessionId: session.agentSessionId,

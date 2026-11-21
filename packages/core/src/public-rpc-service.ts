@@ -2639,7 +2639,8 @@ export class AgentMuxRpcService {
         !['user', 'device'].includes(context.principal.kind) || !context.principal.id) {
         throw new AgentMuxError('Continuing a retired conversation requires a transport-approved user or device.', 'CONTROL_PERMISSION_DENIED')
       }
-      const { hostId: route, ...input } = rpcRecord(params, NATIVE_FIELDS[method])
+      const fields = method === 'agent.reopen' ? NATIVE_FIELDS['agent.reopen'] : NATIVE_FIELDS['agent.reopen.check']
+      const { hostId: route, ...input } = rpcRecord(params, fields)
       const agentSessionId = rpcString(input.agentSessionId, 'Exact retired Session ID')
       if (agentSessionId === 'self') throw new AgentMuxError('Continue requires the exact retired Session ID.', 'INVALID_CONTROL_REQUEST')
       const hostId = route === undefined ? undefined : rpcString(route, 'Exact Host ID')
