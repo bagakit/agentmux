@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { createRequire, isBuiltin } from 'node:module'
 import { spawn, execFile } from 'node:child_process'
 import { once } from 'node:events'
+import { createServer } from 'node:https'
 import { readFile, writeFile, mkdtemp, mkdir, rm, realpath, symlink, rename, readdir } from 'node:fs/promises'
 import { resolve, join, relative, dirname } from 'node:path'
 import { promisify } from 'node:util'
@@ -13,14 +14,16 @@ const root = resolve(import.meta.dirname, '../../..'), fixture = join(root, 'app
 const taskIndex = process.argv.indexOf('--task'), task = taskIndex < 0 ? 'calendar' : process.argv[taskIndex + 1]
 if (task === 'presentation' || task === 'ui') { await (await import('./verify-agent-schedules-ui.mjs')).verifyScheduleUi(); process.exit(process.exitCode ?? 0) }
 if (task === 'checkin') { await (await import('./verify-agent-schedules-check-in.mjs')).verifyScheduleCheckIn(); process.exit(process.exitCode ?? 0) }
-assert(['calendar', 'timers', 'subscriptions', 'subscription-results', 'subscription-official-native', 'subscription-mote-threads'].includes(task), 'Choose calendar, timers, subscriptions, subscription-results or subscription-official-native.')
+assert(['calendar', 'timers', 'subscriptions', 'subscription-results', 'subscription-official-native', 'subscription-mote-threads', 'subscription-resources'].includes(task), 'Choose calendar, timers, subscriptions, subscription-results or subscription-official-native.')
 const timerTask = task === 'timers'
-const officialTask = task === 'subscription-official-native'
+const resourcesTask = task === 'subscription-resources'
+const officialTask = task === 'subscription-official-native' || resourcesTask
 const moteThreadTask = task === 'subscription-mote-threads'
 const resultTask = officialTask || moteThreadTask || task === 'subscription-results'
 const subscriptionTask = resultTask || task === 'subscriptions'
 const evidence = join(root, '.tmp/agent-schedules', task); await mkdir(evidence, { recursive: true })
 const sha = text => createHash('sha256').update(text).digest('hex')
+const receivedInput = log => log.trimEnd().split('\n').map(line => JSON.parse(line).data).join('')
 const vitest = join(require.resolve('vitest/package.json'), '..', 'vitest.mjs'), config = join(fixture, 'vitest.config.mjs')
 async function tests(label, filter, mutationEnv = {}) {
   const suites = subscriptionTask ? ['apps/desktop/test/agent-schedules.test.ts', 'apps/desktop/test/continuous-progress-loop-store.test.ts', 'packages/core/test/schedule-cli-discovery.test.ts']
@@ -100,6 +103,10 @@ if (officialTask) subscriptionMutations.push({
   file: 'packages/core/src/agent-plugin.ts', from: "id: 'weekly-work-review'", to: "id: 'another-official-review'",
   filter: 'exact offered definition snapshot', name: 'official-weekly-definition-identity'
 })
+if (resourcesTask) subscriptionMutations.push({
+  file: 'apps/host/src/schedule-plugins.ts', from: "registerCatalog(registry, await readFile(path, 'utf8'))",
+  to: "registerCatalog(registry, '[]')", filter: 'retains a confirmed HTTPS Schedule catalog', name: 'schedule-resource-last-confirmed-copy'
+})
 for (const mutation of privateOnly ? [] : subscriptionTask ? subscriptionMutations : timerTask ? mutations.filter(mutation => mutation.name.startsWith('relative-') || mutation.name.startsWith('minute-')) : mutations) {
   const path = join(root, mutation.file), source = await readFile(path, 'utf8')
   assert.equal(source.split(mutation.from).length, 2, 'Exact production mutation must be unique: ' + mutation.name)
@@ -158,13 +165,41 @@ await Promise.all([mkdir(state, { mode: 0o700 }), mkdir(runtime, { mode: 0o700 }
 await mkdir(join(state, 'ctxmux'), { mode: 0o700 })
 await mkdir(join(state, 'actions'), { mode: 0o700 })
 const thirdPartyPrompt = 'Review the exact third-party schedule evidence.'
-if (subscriptionTask) await writeFile(join(state, 'schedule-plugins.json'), JSON.stringify([
+const localPlugins = [
   { id: 'example.review', version: '1.0.0', schedules: [
     { id: 'review', title: 'Third-party review', description: 'Review scheduled evidence.', defaultTiming: { everyMs: 120_000 }, prompt: thirdPartyPrompt }
   ] }
-]))
+]
+const schedulePluginConfig = join(state, 'schedule-plugins.json')
+const remotePrompt = 'Review the exact remote schedule evidence.'
+const remoteRequests = []
+let server, ca, remoteFailure = false
+if (resourcesTask) {
+  ca = join(privateRoot, 'catalog-ca.pem')
+  const key = join(privateRoot, 'catalog-key.pem')
+  await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-keyout', key, '-out', ca,
+    '-subj', '/CN=Private Schedule resource fixture', '-addext', 'subjectAltName=IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:TRUE'])
+  server = createServer({ key: await readFile(key), cert: await readFile(ca) }, (request, response) => {
+    remoteRequests.push(request.url)
+    if (request.url === '/release') {
+      response.writeHead(302, { Location: '/asset' }).end()
+    } else if (remoteFailure) {
+      response.writeHead(503).end()
+    } else {
+      response.setHeader('Content-Type', 'application/json')
+      response.end(JSON.stringify([{ id: 'example.remote', version: '1.0.0', schedules: [
+        { id: 'remote-review', title: 'HTTPS review', description: 'Review remote evidence.', category: 'scenario',
+          defaultTiming: { everyMs: 180_000 }, prompt: remotePrompt }
+      ] }]))
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+}
+if (subscriptionTask) await writeFile(schedulePluginConfig, JSON.stringify([...localPlugins,
+  ...(server ? [{ url: 'https://127.0.0.1:' + server.address().port + '/release' }] : [])]))
 const baseEnv = { ...(moteThreadTask ? { SCHEDULE_PROBE_MOTE_THREADS: '1' } : {}), ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_'))), AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state,
-  AGENTMUX_AGENT_SESSION_STORE: join(state, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(state, 'messages.ndjson'), SCHEDULE_PROBE_WORKSPACE: workspace, SCHEDULE_PROBE_AGENT: join(fixture, 'native-agent.mjs'), SCHEDULE_PROBE_CLI: shippingCli, SCHEDULE_PROBE_NOW: String(Date.parse(_hygiene_fixtureIso(24134400000, "minute"))) }
+  ...(ca ? { NODE_EXTRA_CA_CERTS: ca } : {}), AGENTMUX_AGENT_SESSION_STORE: join(state, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(state, 'messages.ndjson'), SCHEDULE_PROBE_WORKSPACE: workspace, SCHEDULE_PROBE_AGENT: join(fixture, 'native-agent.mjs'), SCHEDULE_PROBE_CLI: shippingCli, SCHEDULE_PROBE_NOW: String(Date.parse(_hygiene_fixtureIso(24134400000, "minute"))) }
 const artifact = join(root, 'packages/core/vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd')
 const daemon = spawn(artifact, ['--socket', join(runtime, 'ctxmux.sock'), '--state-dir', join(state, 'ctxmux'), '--readiness-fd', '3'], { env: baseEnv, stdio: ['ignore','ignore','pipe','pipe'] })
 let owner, nativeErrors = ''; daemon.stderr.on('data', part => { nativeErrors += String(part) })
@@ -197,7 +232,7 @@ const managedCli = async (action, params, fail = false, originalSessionId) => {
   assert.equal(response.code === 0, !fail, 'Actual authenticated Agent CLI result: ' + JSON.stringify(response.body))
   managedCliJournal.push({ action,params,result:response.body }); return response.body
 }
-let restart, moteThreads
+let restart, moteThreads, remoteSchedule, remoteResource
 const officialResults = []
 try {
   await new Promise((yes, no) => { daemon.stdio[3].once('data', yes); daemon.once('error', no); daemon.once('exit', code => no(new Error(`Private ctxmux ${code}: ${nativeErrors}`))) })
@@ -210,10 +245,25 @@ try {
   if (subscriptionTask) {
     const { definitions, issues } = (await cli(baseEnv, 'catalog')).result
     assert.deepEqual(issues, [])
-    assert.deepEqual(definitions.filter(entry => entry.source === 'official').map(entry => entry.title), ['DreamingRSI', 'Daily work plan', 'Weekly work review'])
+    assert.deepEqual(definitions.filter(entry => entry.source === 'official').map(entry => [entry.title, entry.category]), [
+      ['DreamingRSI', 'general'], ['Daily work plan', 'general'], ['Weekly work review', 'general'],
+      ['Commitment follow-up', 'general'], ['Goal progress check', 'agentmux']
+    ])
     const dreaming = definitions.find(entry => entry.title === 'DreamingRSI')
     const thirdParty = definitions.find(entry => entry.reference.pluginId === 'example.review')
     assert(dreaming && thirdParty && thirdParty.source === 'third-party')
+    if (resourcesTask) {
+      assert.deepEqual(remoteRequests, ['/release', '/asset'])
+      const remote = definitions.find(entry => entry.reference.pluginId === 'example.remote')
+      assert.equal(remote?.category, 'scenario')
+      assert.equal(remote.source, 'third-party')
+      remoteSchedule = (await cli(baseEnv, 'subscribe', { target: a.target, definition: remote.reference, operationId: 'private-https-subscription' })).result.schedule
+      assert.deepEqual(remoteSchedule.subscription.definition, remote)
+      remoteFailure = true
+      const unavailable = (await cli(baseEnv, 'catalog')).result
+      assert.deepEqual(unavailable.definitions, definitions)
+      assert.match(unavailable.issues[0], /last confirmed definitions/)
+    }
     if (officialTask) assert.deepEqual(dreaming.defaultTiming, { everyMs: 604_800_000 })
     originalRequest = { target: a.target, definition: dreaming.reference, timing: { everyMs: 60_000 }, operationId: 'private-dreaming-subscription' }
     const invalid = await cli(baseEnv, 'subscribe', { ...originalRequest, definition: { ...dreaming.reference, digest: '0'.repeat(64) } }, true)
@@ -346,13 +396,32 @@ try {
     await cli(overdue, 'cancel', { scheduleId: restoredThirdParty.loopId, expectedRevision: 1, operationId: 'private-third-party-cancel' })
     await writeFile(join(evidence, 'native-input.ndjson'), observed)
   }
+  if (remoteSchedule) {
+    const { definitions, issues } = (await cli(overdue, 'catalog')).result
+    assert.deepEqual(definitions.find(entry => entry.reference.pluginId === 'example.remote'), remoteSchedule.subscription.definition)
+    assert.match(issues[0], /last confirmed definitions/)
+    await check(remoteSchedule.nextCheckAt)
+    const { schedule: sent } = (await cli(overdue, 'inspect', { scheduleId: remoteSchedule.loopId })).result
+    assert.equal(sent.lastOutcome, 'sent')
+    const native = await readFile(join(state, 'native-input.ndjson'), 'utf8')
+    assert.equal(receivedInput(native).split(remotePrompt).length - 1, 1)
+    await writeFile(schedulePluginConfig, JSON.stringify(localPlugins))
+    const removed = (await cli(overdue, 'catalog')).result
+    assert.equal(removed.definitions.some(entry => entry.reference.pluginId === 'example.remote'), false)
+    assert.deepEqual(removed.issues, [])
+    assert.deepEqual((await cli(overdue, 'inspect', { scheduleId: sent.loopId })).result.schedule.subscription, remoteSchedule.subscription)
+    await cli(overdue, 'cancel', { scheduleId: sent.loopId, expectedRevision: sent.revision, operationId: 'private-https-cancel' })
+    remoteResource = { reference: sent.subscription.definition.reference, scheduleId: sent.loopId, requests: remoteRequests, originalInput: sent.lastInputRef }
+  }
   if (officialTask) {
     officialResults.push(occurrenceResult)
     await rm(join(state, 'history-unavailable'), { force: true })
     const catalog = (await cli(overdue, 'catalog')).result.definitions
     for (const [id, expectedCadence, promptMarker] of [
       ['daily-work-plan', 86_400_000, 'Review the confirmed commitments'],
-      ['weekly-work-review', 604_800_000, "Review this Agent's authorized work records"]
+      ['weekly-work-review', 604_800_000, "Review this Agent's authorized work records"],
+      ['commitment-review', 86_400_000, 'Review confirmed commitments in the authorized work records'],
+      ['goal-progress-review', 86_400_000, 'Review the active AgentMux Goals']
     ]) {
       const definition = catalog.find(entry => entry.source === 'official' && entry.reference.scheduleId === id)
       assert(definition, 'The exact official definition is available: ' + id)
@@ -364,7 +433,7 @@ try {
       assert.equal(settled.lastOutcome, 'sent', 'The original native Agent accepted ' + id)
       assert.equal(settled.lastInputRef.futureIntent.occurrenceAt, subscribed.nextCheckAt)
       const native = await readFile(join(state, 'native-input.ndjson'), 'utf8')
-      assert.equal(native.split(promptMarker).length - 1, 1, 'Exactly one original input reached the private Agent for ' + id)
+      assert.equal(receivedInput(native).split(promptMarker).length - 1, 1, 'Exactly one original input reached the private Agent for ' + id)
       const { inputKey } = settled.lastInputRef
       const reference = { scheduleId: subscribed.loopId, occurrenceAt: subscribed.nextCheckAt, inputOperationId: inputKey.attemptId ?? inputKey.submissionId }
       const report = { reference, result: { kind: 'summary', summary: 'Controlled native report for ' + id, sources: ['fixture:' + id] } }
@@ -435,9 +504,9 @@ try {
   }
   await writeFile(join(evidence,'future-admission.json'),JSON.stringify({ saved: savedSession, recovered: finalSession },null,2)+'\n')
   restart = { pids: [a.pid,b.pid,c.pid], hostedOwners: [a.hostedOwner,b.hostedOwner,c.hostedOwner], borrowedClient: true, target: a.target, run: savedSession.run, scheduleId: schedule.loopId, nextDue: schedule.nextCheckAt, originalOperation, hostedInvocationSha256: sha(hostedWire), nativeInputSha256: sha(nativeBefore), artifactSha256: sha(await readFile(artifact)), sdkPath: await realpath(join(root, 'packages/core/node_modules/@ctxmux/sdk/dist/index.js')) }
-} finally { await stop(owner); await stop(daemon); await rm(privateRoot, { recursive: true, force: true }) }
+} finally { await stop(owner); await stop(daemon); if (server) { server.closeAllConnections(); await new Promise(done => server.close(done)) } await rm(privateRoot, { recursive: true, force: true }) }
 await writeFile(join(evidence,'actual-cli.ndjson'),cliJournal.map(item=>JSON.stringify(item)).join('\n')+'\n')
 await writeFile(join(evidence,'actual-managed-cli.ndjson'),managedCliJournal.map(item=>JSON.stringify(item)).join('\n')+'\n')
 for (const binding of [...sourceBindings,...testBindings,...compiledBindings,verificationBinding]) assert.equal(sha(await readFile(join(root,binding.path))),binding.sha256,'Qualified candidate remained unchanged: '+binding.path)
-await writeFile(join(evidence, privateOnly ? 'private-probe.json' : 'receipt.json'), JSON.stringify({ schema: 'agentmux.agent-schedules.v1', passed: !privateOnly, task, sourceBindings, testBindings, compiledBindings, verificationBinding, qualification: { host: 'private original semantic Host + production GoalRuntime using finite borrowed SDK over real Unix RPC', provider: 'private native hook fixture with real ctxmux Input', electron: 'unrelated Electron surface APIs are unavailable', userAppOrModel: 'not operated', intervalIsolation:'Finite original IPC/UI Source wiring inspection; not a claim of operating the Electron app' }, typecheck, baseline, mutations: reds, restored, callers, intervalIsolation, restart, ...(officialTask ? { officialResults } : {}), ...(moteThreads ? { moteThreads } : {}) }, null, 2) + '\n')
+await writeFile(join(evidence, privateOnly ? 'private-probe.json' : 'receipt.json'), JSON.stringify({ schema: 'agentmux.agent-schedules.v1', passed: !privateOnly, task, sourceBindings, testBindings, compiledBindings, verificationBinding, qualification: { host: 'private original semantic Host + production GoalRuntime using finite borrowed SDK over real Unix RPC', provider: 'private native hook fixture with real ctxmux Input', electron: 'unrelated Electron surface APIs are unavailable', userAppOrModel: 'not operated', intervalIsolation:'Finite original IPC/UI Source wiring inspection; not a claim of operating the Electron app' }, typecheck, baseline, mutations: reds, restored, callers, intervalIsolation, restart, ...(officialTask ? { officialResults } : {}), ...(remoteResource ? { remoteResource } : {}), ...(moteThreads ? { moteThreads } : {}) }, null, 2) + '\n')
 process.stdout.write(JSON.stringify({ passed: !privateOnly, task, tests: restored?.passed ?? 0, mutations: reds.length, restartPids: restart.pids, receipt: join(evidence, privateOnly ? 'private-probe.json' : 'receipt.json') }) + '\n')

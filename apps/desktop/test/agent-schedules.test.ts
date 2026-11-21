@@ -1,9 +1,10 @@
 import { fixtureCivil as _hygiene_fixtureCivil, fixtureClock as _hygiene_fixtureClock, fixtureIso as _hygiene_fixtureIso, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { nextCalendarOccurrence, latestCalendarOccurrence } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
+import { readSchedulePlugins } from '../../host/src/schedule-plugins.js'
 import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads.js'
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
 import { AgentMuxError, createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
@@ -200,7 +201,8 @@ describe('original schedule owner', () => {
     }))
     const catalog = await h.manager.call('schedule.catalog', {})
     expect(catalog.definitions.filter(entry => entry.source === 'official').map(({ title, reference }) => [reference.scheduleId, title])).toEqual([
-      ['dreaming-rsi', 'DreamingRSI'], ['daily-work-plan', 'Daily work plan'], ['weekly-work-review', 'Weekly work review']
+      ['dreaming-rsi', 'DreamingRSI'], ['daily-work-plan', 'Daily work plan'], ['weekly-work-review', 'Weekly work review'],
+      ['commitment-review', 'Commitment follow-up'], ['goal-progress-review', 'Goal progress check']
     ])
     const entry = catalog.definitions.find(item => item.reference.pluginId === 'example.review')!
     expect(entry).not.toHaveProperty('prompt')
@@ -222,6 +224,34 @@ describe('original schedule owner', () => {
     expect((await restarted.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule).toMatchObject({
       status: 'paused', pause: { reason: 'source-changed' }, nextCheckAt: schedule.nextCheckAt, subscription: { definition: entry }
     })
+  })
+
+  it('retains a confirmed HTTPS Schedule catalog when its replacement fails validation', async () => {
+    const directory = await mkdtemp(_hygiene_fixturePath("tmp/am-schedule-resource-"))
+    dirs.push(directory)
+    const config = join(directory, 'schedule-plugins.json')
+    const plugin = { id: 'example.remote', version: '1', schedules: [
+      { id: 'sample', title: 'Sample', description: 'Review the sample.', defaultTiming: { everyMs: 60_000 }, prompt: 'Original.', category: 'general' }
+    ] }
+    await writeFile(config, JSON.stringify([{ url: 'https://catalog.example.test/release' }]))
+    const fetchCatalog = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([plugin])))
+      .mockResolvedValueOnce(new Response(JSON.stringify([{ ...plugin, id: 'partial' }, { ...plugin, schedules: [{}] }])))
+    vi.stubGlobal('fetch', fetchCatalog)
+    try {
+      const first = await readSchedulePlugins(directory)
+      const catalog = first.registry.scheduleCatalog()
+      expect(first.issues).toEqual([])
+      expect(catalog.find(entry => entry.reference.pluginId === plugin.id)).toMatchObject({ category: 'general', source: 'third-party' })
+      const offline = await readSchedulePlugins(directory)
+      expect(offline.registry.scheduleCatalog()).toEqual(catalog)
+      expect(offline.issues).toEqual([expect.stringContaining('last confirmed definitions')])
+      await writeFile(config, '[]')
+      expect((await readSchedulePlugins(directory)).registry.scheduleCatalog().map(entry => entry.reference.pluginId)).not.toContain(plugin.id)
+      expect(fetchCatalog).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it.each(['claim', 'prepared-input', 'busy-check'] as const)('retains the due schedule through storage failure at %s', async stage => {
