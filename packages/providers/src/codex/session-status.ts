@@ -1,7 +1,6 @@
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import { codexTurnRecordId } from './turn-outcome.js'
 import { codexLegacySubagentActivityId, codexNativeSourceId, codexSubagentActivity, codexSubagentCompletion, codexTurnRecordEvidence, readCodexTurnSnapshot, type CodexEvidenceContext, type CodexPromptEvidence } from './turn-evidence.js'
 import type { NativeJsonlHistoryReader } from '../jsonl-history-services.js'
 import type { NativeProviderError } from '../provider-error.js'
@@ -194,10 +193,10 @@ export function createCodexSessionStatus({ AgentMuxError, observeNativeJsonlHist
                 const value = JSON.parse(decoder.decode(line))
                 const completion = codexSubagentCompletion(value, handle.sessionId)
                 if (completion) context.onSubagentCompletion?.(completion)
-                const evidence = codexTurnRecordEvidence(value, sourceId, handle.sessionId, latest)
+                const evidence = codexTurnRecordEvidence(value, sourceId, handle.sessionId, recordOffset, latest)
                 if (evidence === null) throw new AgentMuxError('The appended native turn status is unknown. No completion was inferred.', 'AGENT_NATIVE_STATUS_UNCONFIRMED')
                 if (evidence) {
-                  latest = { ...evidence, nativeRecordId: codexTurnRecordId(value, recordOffset) }
+                  latest = evidence
                   emit(latest)
                 }
               }

@@ -12,6 +12,7 @@ export type CodexPromptEvidence = {
   nativeTurnId?: string
   nativeRecordId?: string
   nativeOrdinal?: number
+  recordOffset?: number
   endReason?: 'interrupted' | 'completed' | 'failed'
   observedAt?: number
   failure?: ReturnType<typeof codexFailure>
@@ -70,7 +71,7 @@ export function codexSubagentCompletion(value: unknown, parent: string) {
 
 /** Undefined ignores an unrelated/older record; null means a malformed native turn fact. */
 export function codexTurnRecordEvidence(value: unknown, sourceId: string, nativeSessionId: string,
-  previous: CodexPromptEvidence | null = null): CodexPromptEvidence | null | undefined {
+  recordOffset: number, previous: CodexPromptEvidence | null = null): CodexPromptEvidence | null | undefined {
   const item = value as CodexTurnRecord
   if (isSubagentActivity(item)) return undefined
   const event = item?.payload
@@ -78,9 +79,14 @@ export function codexTurnRecordEvidence(value: unknown, sourceId: string, native
   const turnRecord = item?.type === 'turn_context' || (item?.type === 'event_msg' &&
     event?.type === 'item_completed' && event.thread_id === nativeSessionId)
   if ((!boundary && !turnRecord) || !event || (event.thread_id !== undefined && event.thread_id !== nativeSessionId)) return undefined
-  if (typeof event.turn_id !== 'string' || !event.turn_id || !Number.isSafeInteger(item.ordinal)) return null
+  if (typeof event.turn_id !== 'string' || !event.turn_id) return null
+  const ordinal = item.ordinal
+  if (ordinal !== undefined && (typeof ordinal !== 'number' || !Number.isSafeInteger(ordinal))) return null
+  // Both readers walk one verified append-only file. Rollouts without ordinals
+  // still have exact byte positions, including when a watch overlaps its initial snapshot.
+  if (previous?.recordOffset !== undefined && recordOffset <= previous.recordOffset) return undefined
+  if (ordinal !== undefined && previous?.nativeOrdinal !== undefined && ordinal <= previous.nativeOrdinal) return undefined
   const state = !boundary || event.type === 'task_started' ? 'working' : 'ended'
-  if (previous?.nativeOrdinal !== undefined && Number(item.ordinal) <= previous.nativeOrdinal) return undefined
   if (previous?.nativeTurnId) {
     const sameTurn = event.turn_id === previous.nativeTurnId
     // Item activity refreshes an established turn; only a real start/context opens another.
@@ -89,8 +95,9 @@ export function codexTurnRecordEvidence(value: unknown, sourceId: string, native
   }
   const outcome = codexTurnOutcome(item as Record<string, unknown>, nativeSessionId)
   const observedAt = typeof item.timestamp === 'string' ? Date.parse(item.timestamp) : NaN
-  return { sourceId, id: createHash('sha256').update(JSON.stringify([sourceId, item.ordinal, item.type, event.type, event.turn_id])).digest('base64url'),
-    nativeTurnId: event.turn_id, nativeOrdinal: Number(item.ordinal), state,
+  return { sourceId, id: createHash('sha256').update(JSON.stringify([sourceId, ordinal ?? ['byte', recordOffset], item.type, event.type, event.turn_id])).digest('base64url'),
+    nativeTurnId: event.turn_id, nativeRecordId: codexTurnRecordId(value, recordOffset), recordOffset, state,
+    ...(ordinal === undefined ? {} : { nativeOrdinal: ordinal }),
     ...(Number.isSafeInteger(observedAt) && observedAt >= 0 ? { observedAt } : {}),
     ...(outcome ? { endReason: outcome.status, ...(outcome.status === 'failed' ? { failure: outcome.failure } : {}) } : {}) }
 }
@@ -137,10 +144,10 @@ export async function readCodexTurnSnapshot(context: CodexEvidenceContext, obser
     for (const line of lines) {
       const value = JSON.parse(line)
       observeRecord?.(value)
-      const evidence = codexTurnRecordEvidence(value, sourceId, handle.sessionId, latest)
+      const evidence = codexTurnRecordEvidence(value, sourceId, handle.sessionId, recordOffset, latest)
       // A malformed current boundary cannot resurrect a prior success.
       if (evidence === null) return null
-      if (evidence) latest = { ...evidence, nativeRecordId: codexTurnRecordId(value, recordOffset) }
+      if (evidence) latest = evidence
       recordOffset += Buffer.byteLength(line) + 1
     }
     if (latest) return currentEvidence(latest)
