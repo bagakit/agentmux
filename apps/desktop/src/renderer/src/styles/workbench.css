@@ -118,6 +118,9 @@
 .editor-header__actions { display: flex; align-items: center; gap:var(--sp-2); }
 .editor-file-notice { min-width: 0; display: flex; align-items: center; gap:var(--sp-3); padding:var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line-soft); color: var(--amber-text); background: var(--amber-bg); font-size: var(--fs-micro); line-height: 1.4; }
 .editor-file-notice > svg { flex: 0 0 auto; }
+.editor-file-notice--connection { flex-wrap: wrap; }
+.editor-file-notice--connection > span { flex: 1 1 16ch; }
+.editor-file-notice--connection > button { white-space: nowrap; }
 .editor-file-notice--read-error, .editor-file-notice--write-error { color: var(--red-text); background: var(--red-bg); }
 .editor-canvas { min-width: 0; min-height: 0; overflow: hidden; }
 .pane-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap:var(--sp-3); padding: var(--sp-8); color: var(--text-3); background: var(--surface-0); font-size: var(--fs-micro); text-align: center; }

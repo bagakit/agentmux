@@ -304,7 +304,7 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, isScratchWorkspaceId, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
 import { bookmarkFileNameFromTitle, bookmarkKindForPath, emitWebloc, parseBookmarkUrl } from '../../shared/bookmark-file'
 import { reconcileNotesStorageResources, reconcileNotesLauncherDrafts, reobserveNotesStorageResources } from './lib/notes-storage-reconciliation'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
@@ -1313,6 +1313,7 @@ export type AppState = GitReadingActions & {
   /** Original user-document input; foreign business snapshots are never persisted here. */
   mountedSpaceInputs: unknown
   sourceFilesInputs: SourceFilesInputs
+  sshFileTargets: Record<string, WorkspaceSshFileTarget>
   legacyMainNoteReferences: Record<string, NonNullable<FileDocument['legacyMainNote']>>
   resolveFilesSource(workspaceId: string): Promise<SourceFilesResolution>
   selectCurrentFilesSource(workspaceId: string): Promise<SourceFilesResolution>
@@ -2816,6 +2817,39 @@ function sameWorkspaceSshFileTarget(config: AppConfig | null, target: WorkspaceS
   return !target || sameHostConnectionConfiguration(config?.hosts.find(host => host.id === target.host.id), target.host)
 }
 
+const ORIGINAL_SSH_FILE_UNCONFIRMED = {
+  status: 'error', code: 'WORKSPACE_FILE_HOST_UNCONFIRMED',
+  message: 'This file has no saved record of its original SSH connection.'
+} as const
+
+function retainedSshFileTarget(state: AppState, key: string): WorkspaceSshFileTarget | undefined {
+  const issue = state.documentIssues[key]
+  return state.documents[key]?.manualObservation?.sshTarget ?? state.sshFileTargets[key] ??
+    (issue?.kind === 'binary' || issue?.kind === 'read-error' ? issue.sshTarget : undefined)
+}
+
+function rememberSshFileTarget(state: AppState, key: string, target: WorkspaceSshFileTarget | undefined): Partial<AppState> {
+  if (state.sshFileTargets[key] === target) return {}
+  const targets = { ...state.sshFileTargets }
+  if (target) targets[key] = target
+  else delete targets[key]
+  return { sshFileTargets: targets }
+}
+
+/** This check protects only the file's original operation. It never changes a Workspace or Host. */
+export function originalSshFileProblem(state: AppState, workspaceId: string, path: string) {
+  const key = documentKey(workspaceId, path)
+  if (state.documents[key]?.readSource || isOriginalSourceFileWorkspace(workspaceId)) return undefined
+  const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
+  const target = retainedSshFileTarget(state, key)
+  if (target) {
+    return matchesWorkspaceSshFileTarget(workspace, state.config?.hosts.find(host => host.id === workspace?.hostId), target)
+      ? undefined : ORIGINAL_FILE_HOST_CHANGED
+  }
+  if (workspaceSshFileTarget(state.config, workspace) && !originalFileReadSource(state, workspaceId, path)) return ORIGINAL_SSH_FILE_UNCONFIRMED
+  return undefined
+}
+
 async function readWorkspaceFileDocument(workspaceId: string, path: string, originalSource?: FileDocument['readSource'],
   candidateSource?: SourceFilesInputs['selections'][string], sshTarget?: WorkspaceSshFileTarget): Promise<import('../../shared/contracts').WorkspaceFileReadResult> {
   const state = useAppStore.getState()
@@ -2833,7 +2867,8 @@ async function readWorkspaceFileDocument(workspaceId: string, path: string, orig
       ...(originalMain ? { legacyMainNote: originalMain } : {}) } } : observed.result.result
   }
   const heldMain = state.documents[documentKey(workspaceId, path)]?.manualObservation
-  const input = candidateSource ?? (heldMain || topicFileDirectory(workspaceId, path) ? undefined : state.sourceFilesInputs.selections[workspaceId])
+  const input = candidateSource ?? (heldMain || retainedSshFileTarget(state, documentKey(workspaceId, path)) ||
+    topicFileDirectory(workspaceId, path) ? undefined : state.sourceFilesInputs.selections[workspaceId])
   if (input?.locator && sourceFilesWorkspaceMatches(input.workspace, originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph()))) {
     const read = await api.sourceFiles.call(input.target, 'file.read', sourceFilesQuery(input.locator, path))
     const current = useAppStore.getState().sourceFilesInputs.selections[workspaceId]
@@ -2865,8 +2900,8 @@ async function readWorkspaceFileDocument(workspaceId: string, path: string, orig
   return legacy
 }
 
-async function writeWorkspaceFileDocument(workspaceId: string, input: import('../../shared/contracts').WorkspaceFileWriteInput, source?: FileDocument['readSource']): Promise<import('../../shared/contracts').WorkspaceFileWriteResult> {
-  if (!source) return await api.files.write(workspaceId, input)
+async function writeWorkspaceFileDocument(workspaceId: string, input: import('../../shared/contracts').WorkspaceFileWriteInput, source?: FileDocument['readSource'], sshTarget?: WorkspaceSshFileTarget): Promise<import('../../shared/contracts').WorkspaceFileWriteResult> {
+  if (!source) return sshTarget ? await api.files.write(workspaceId, input, sshTarget) : await api.files.write(workspaceId, input)
   const original = structuredClone(source)
   if (input.expectedRevision === null) return (await api.sourceFiles.call(original.target, 'file.create', {
     ...original.query, expectedResource: original.resource, content: input.content, expectedRevision: null
@@ -2884,19 +2919,26 @@ async function refreshFileDocument(
 ): Promise<void> {
   const key = documentKey(workspaceId, path)
   if (documentLifetime(key) !== expectedLifetime || !useAppStore.getState().documents[key]) return
+  const scopeProblem = originalSshFileProblem(useAppStore.getState(), workspaceId, path)
+  if (scopeProblem) {
+    useAppStore.setState(state => reduceDocumentRead(state, workspaceId, path, scopeProblem))
+    return
+  }
   const requestId = (fileReadRequestIds.get(key) ?? 0) + 1
   fileReadRequestIds.set(key, requestId)
   const beforeReadGeneration = useAppStore.getState().documentGenerations[key] ?? 0
   const beforeReadRevision = useAppStore.getState().documents[key]!.revision
   const beforeReadSource = JSON.stringify(useAppStore.getState().documents[key]!.readSource)
   const manualObservation = useAppStore.getState().documents[key]!.manualObservation
-  const sshTarget = manualObservation?.sshTarget
+  const sshTarget = retainedSshFileTarget(useAppStore.getState(), key)
   let sshRouteChanged = false
   const stopWatchingSshRoute = sshTarget ? useAppStore.subscribe((state, previous) => {
     if (state.config?.hosts !== previous.config?.hosts && !sameWorkspaceSshFileTarget(state.config, sshTarget)) sshRouteChanged = true
   }) : () => {}
   const sshRouteCurrent = () => !sshRouteChanged && sameWorkspaceSshFileTarget(useAppStore.getState().config, sshTarget)
-  const observedResource = manualObservation ? watchWorkspaceFileResource(workspaceId, {
+  const observedResource = sshTarget ? watchWorkspaceFileResource(workspaceId, {
+    hostId: sshTarget.host.id, path: sshTarget.workspacePath
+  }) : manualObservation ? watchWorkspaceFileResource(workspaceId, {
     hostId: manualObservation.hostId, path: manualObservation.workspacePath
   }) : null
   const beforeReadObservation = useAppStore.getState().documentObservationGenerations[key] ?? 0
@@ -2927,7 +2969,7 @@ async function refreshFileDocument(
           return
         }
       }
-      result = await readWorkspaceFileDocument(workspaceId, path, checkedWrite?.attempted.source ?? useAppStore.getState().documents[key]?.noteEditing?.attempt?.source)
+      result = await readWorkspaceFileDocument(workspaceId, path, checkedWrite?.attempted.source ?? useAppStore.getState().documents[key]?.noteEditing?.attempt?.source, undefined, sshTarget)
       if (checkedWrite) {
         const resource = originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph())
         const original = checkedWrite.attempted.resource
@@ -2985,7 +3027,7 @@ async function refreshFileDocument(
  * EditorPane admits visibility; this owner deduplicates reads and preserves original resource,
  * document lifetime and failure facts. Source, preview and Retry use the same FileDocument.
  */
-async function loadPersistedFileDocument(workspaceId: string, path: string, resource?: { hostId: string; path: string }, retainedSshTarget?: WorkspaceSshFileTarget): Promise<void> {
+async function loadPersistedFileDocument(workspaceId: string, path: string, resource?: { hostId: string; path: string }, explicitSshTarget?: WorkspaceSshFileTarget): Promise<void> {
   const key = documentKey(workspaceId, path)
   const state = useAppStore.getState()
   if (state.documents[key] || fileOpenRequests.has(key) || state.documentIssues[key]) return
@@ -2997,7 +3039,14 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
     return
   }
   const originalResource = { hostId: original.hostId, path: original.path }
-  const sshTarget = retainedSshTarget ?? workspaceSshFileTarget(state.config, original)
+  const sshTarget = retainedSshFileTarget(state, key) ?? explicitSshTarget
+  const sshProblem = originalSshFileProblem(state, workspaceId, path)
+  if (sshProblem && (!explicitSshTarget || sshProblem !== ORIGINAL_SSH_FILE_UNCONFIRMED)) {
+    useAppStore.setState(state => reduceDocumentLoadFailed(state, workspaceId, path, {
+      kind: 'read-error', code: sshProblem.code, message: sshProblem.message
+    }))
+    return
+  }
   const originalSsh = sshTarget ? { sshTarget } : {}
   let resourceRebound = false, observedConfig = state.config
   let releaseResource = () => {}
@@ -3032,8 +3081,11 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
       if (result.status === 'binary') {
         await releaseObservation()
         if (!admitted()) return false
-        useAppStore.setState(state => reduceDocumentLoadFailed(state, workspaceId, path, {
-          kind: 'binary', revision: result.revision, byteLength: result.byteLength, ...originalSsh
+        useAppStore.setState(state => ({
+          ...reduceDocumentLoadFailed(state, workspaceId, path, {
+            kind: 'binary', revision: result.revision, byteLength: result.byteLength, ...originalSsh
+          }),
+          ...rememberSshFileTarget(state, key, sshTarget)
         }))
         return true
       }
@@ -3052,7 +3104,10 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
       const document = observation?.status === 'unsupported' && mainFileReaderMatches(workspaceId, originalResource, path, result.document.readSource)
         ? { ...result.document, manualObservation: { hostId: originalResource.hostId, workspacePath: originalResource.path, ...(!result.document.readSource ? originalSsh : {}) } }
         : result.document
-      useAppStore.setState(state => reduceDocumentAttached(state, workspaceId, path, document))
+      useAppStore.setState(state => ({
+        ...reduceDocumentAttached(state, workspaceId, path, document),
+        ...rememberSshFileTarget(state, key, document.readSource ? undefined : sshTarget)
+      }))
       // The attached document now owns observation; refresh takes the same in-flight slot.
       releaseResource()
       if (fileOpenRequests.get(key) === request) fileOpenRequests.delete(key)
@@ -3560,9 +3615,14 @@ async function enqueueFileSave(
     const document = state.documents[currentKey]
     const savedResource = originalSpaceWorkspace(state, surface.workspaceId, currentCoreSpatialGraph())
     const issue = state.documentIssues[currentKey]
+    if (issue?.kind === 'write-unknown') return
+    const sshProblem = document ? originalSshFileProblem(state, surface.workspaceId, surface.path) : undefined
+    if (sshProblem) {
+      useAppStore.setState(current => reduceDocumentWriteError(current, surface.workspaceId, surface.path, sshProblem.code, sshProblem.message))
+      return
+    }
     if (document?.noteEditing?.input?.phase === 'conflict' && !overwrite) return
     if (document?.noteEditing?.attempt) { await refreshFileDocument(surface.workspaceId, surface.path, queuedLifetime); return }
-    if (issue?.kind === 'write-unknown') return
     if (!document) return
     if (JSON.stringify(document.readSource) !== JSON.stringify(originalSource)) {
       state.reportError(new Error('The queued save belongs to another original Source. Its draft is retained; save from that original Source when ready.'))
@@ -3619,7 +3679,7 @@ async function enqueueFileSave(
         content: document.content,
         expectedRevision,
         ...(noteAttempt?.enhanced ? { baseContent: noteAttempt.baseContent!, operationId: noteAttempt.operationId } : {})
-      }, originalSource)
+      }, originalSource, retainedSshFileTarget(state, currentKey))
     } catch (error) {
       result = {
         status: 'unknown' as const,
@@ -4525,6 +4585,7 @@ function retainLayoutSelection(layout: WorkspaceLayout, next: WorkspaceLayout): 
 }
 
 type PersistedAppState = {
+  sshFileTargets?: AppState['sshFileTargets']
   mountedSpaceInputs?: unknown
   sourceFilesInputs?: SourceFilesInputs
   legacyMainNoteReferences?: Record<string, NonNullable<FileDocument['legacyMainNote']>>
@@ -4866,6 +4927,7 @@ export function restorePersistedUiState(
 // by reference here so the admission check can inspect only the fields a reducer publishes.
 function workbenchSaveSources(state: AppState) {
   return {
+    sshFileTargets: state.sshFileTargets,
     sourceFilesInputs: state.sourceFilesInputs,
     legacyMainNoteReferences: state.legacyMainNoteReferences,
     mountedSpaceInputs: state.mountedSpaceInputs,
@@ -5032,7 +5094,7 @@ function partializeAppState(state: AppState): PersistedAppState {
   if (previousPersistedInputs && previousPersistedProjection && previousCoreSpatialReady===coreSpatialReady && shallow(previousPersistedInputs, inputs)) {
     return previousPersistedProjection
   }
-  const { tabs, layouts, projectGroups, spaceZoneBindings, documents, dirtyDocuments, documentIssues, nameAuthorityRevision, nameLabels, ...presentation } = inputs
+  const { tabs, layouts, projectGroups, spaceZoneBindings, documents, dirtyDocuments, documentIssues, sshFileTargets, nameAuthorityRevision, nameLabels, ...presentation } = inputs
   const legacyMainNoteReferences = { ...presentation.legacyMainNoteReferences }
   const referenceKeys = new Set<string>()
   let hasSourcePointers = Boolean(Object.keys(presentation.sourceFilesInputs.readSources ?? {}).length)
@@ -5055,8 +5117,13 @@ function partializeAppState(state: AppState): PersistedAppState {
   const restoredWorkbench = sameTopology ? previousPersistedProjection?.restoredWorkbench :
     !coreSpatialReady || Object.values(tabs).some(tab => tab.source) || Object.keys(layouts).some(isOriginalSourceWorkspaceProjection)
       ? projectPersistedWorkbench({ tabs, layouts }) : undefined
+  const retainedSshTargets = previousPersistedInputs?.tabs === tabs && previousPersistedInputs.sshFileTargets === sshFileTargets
+    ? previousPersistedProjection?.sshFileTargets
+    : Object.keys(sshFileTargets).length ? Object.fromEntries(fileViewOccurrences(tabs)
+      .filter(({ key }) => Object.hasOwn(sshFileTargets, key)).map(({ key }) => [key, sshFileTargets[key]!])) : undefined
   const projection: PersistedAppState = {
     ...presentation,
+    ...(retainedSshTargets ? { sshFileTargets: retainedSshTargets } : {}),
     sourceFilesInputs: { ...presentation.sourceFilesInputs, readSources },
     // Only original metadata pointers for retained workfaces; no reconstructible clean body copies.
     legacyMainNoteReferences: Object.fromEntries(Object.entries(legacyMainNoteReferences).filter(([key]) => referenceKeys.has(key))),
@@ -6848,6 +6915,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
   },
   sourceFilesInputs: emptySourceFilesInputs(),
+  sshFileTargets: {},
   legacyMainNoteReferences: {},
   resolveFilesSource: workspaceId => sourceFilesWorkbenchOwner().resolve(workspaceId),
   selectCurrentFilesSource: async workspaceId => {
@@ -10191,11 +10259,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     // Only entering diff triggers a load, and only when this Region has no diff yet — switching back
     // and forth must not refetch. An explicit refresh goes through reloadRegionDiff.
-    if (mode === 'diff' && !Object.hasOwn(get().editorRegionDiffs, regionId)) {
-      await loadRegionDiff(regionId, (bridge) => bridge.diff(workspaceId, path))
-    }
+    if (mode === 'diff' && !Object.hasOwn(get().editorRegionDiffs, regionId)) await get().reloadRegionDiff(regionId, workspaceId, path)
   },
   async reloadRegionDiff(regionId, workspaceId, path) {
+    const problem = originalSshFileProblem(get(), workspaceId, path)
+    if (problem) { get().reportError(new Error(problem.message)); return }
     await loadRegionDiff(regionId, (bridge) => bridge.diff(workspaceId, path))
   },
   async openFileAndReveal(path, tabGroupId, location, requestedWorkspaceId, navigationSignal, candidateSource) {
@@ -10842,7 +10910,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const layout = displayId ? navigation.layouts[displayId] : undefined
     if (!workspaceId || !layout || placement && (!tabGroupId || !groupIds(layout.root).includes(tabGroupId) || !layout.groups.some(group => group.id === tabGroupId))) return false
     const originalResource = navigation.config?.workspaces.find(workspace => workspace.id === workspaceId)
-    const sshTarget = placement?.candidateSource ? undefined : workspaceSshFileTarget(navigation.config, originalResource)
+    const key = documentKey(workspaceId, path)
+    const previousTarget = retainedSshFileTarget(navigation, key)
+    const retainedSshTarget = previousTarget && fileViewOccurrences(navigation.tabs).some(view => view.key === key) ? previousTarget : undefined
+    const previousTargetProblem = retainedSshTarget ? originalSshFileProblem(navigation, workspaceId, path) : undefined
+    if (previousTargetProblem) {
+      result.data = { kind: 'unconfirmed', reason: previousTargetProblem.message }
+      get().reportError(new Error(previousTargetProblem.message))
+      return false
+    }
+    const sshTarget = placement?.candidateSource ? undefined : retainedSshTarget ?? workspaceSshFileTarget(navigation.config, originalResource)
     const originalSsh = sshTarget ? { sshTarget } : {}
     // Adjacent File placement follows the original resource, not its changing display snapshot.
     const splitOwnerCurrent = (state: AppState) => {
@@ -10987,7 +11064,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (presentationId === 'space-workbench' && result.navigation === 'applied' && get().workbenchSpaceSelection)
         requestDesktopFocusWorkfaceReveal(get().workbenchSpaceSelection!)
     }
-    const key = documentKey(workspaceId, path)
     const candidate = placement?.candidateSource
     const differentMainResource = candidate?.locator && !mainFileReaderMatches(workspaceId, originalResource, '',
       { resource: candidate.locator.resource, target: candidate.target })
@@ -11101,7 +11177,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (!mayReveal()) return false
         releaseNavigation()
 
-        set((state) => reduceFileSurfaceOpened(state, workspaceId, path, tabGroupId, topicId, placement, confirmedExistingSpace(state)))
+        set((state) => ({
+          ...reduceFileSurfaceOpened(state, workspaceId, path, tabGroupId, topicId, placement, confirmedExistingSpace(state)),
+          ...rememberSshFileTarget(state, key, sshTarget)
+        }))
         rememberPlacement()
         result.data = { kind: get().documentIssues[key]?.kind === 'binary' ? 'binary-preview' : 'media-preview', reason: null }
         selectProjection()
@@ -11156,9 +11235,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               // Shared reads own data/placement, never a caller's later navigation. Each caller
               // below decides whether it still owns the latest uncancelled display intent.
               set((state) => {
+                const route = rememberSshFileTarget(state, key, result.status === 'read' && result.document.readSource ? undefined : sshTarget)
                 if (placement?.reference) return result.status === 'read'
-                  ? reduceDocumentAttached(state, workspaceId, path, result.document)
-                  : reduceDocumentLoadFailed(state, workspaceId, path, { kind: 'binary', revision: result.revision, byteLength: result.byteLength, ...originalSsh })
+                  ? { ...reduceDocumentAttached(state, workspaceId, path, result.document), ...route }
+                  : { ...reduceDocumentLoadFailed(state, workspaceId, path, { kind: 'binary', revision: result.revision, byteLength: result.byteLength, ...originalSsh }), ...route }
                 const opened = format && !format.sourceEditable
                   ? reduceFileSurfaceOpened(state, workspaceId, path, targetGroupId, topicId, placement, confirmedExistingSpace(state))
                   : result.status === 'read'
@@ -11170,6 +11250,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 const placed = opened.layouts[displayId!]!
                 return {
                   ...opened,
+                  ...route,
                   lastActiveFileByWorkspace: state.lastActiveFileByWorkspace,
                   layouts: { ...opened.layouts, [displayId!]: {
                     ...placed, activeGroupId: currentLayout.activeGroupId,
@@ -12351,11 +12432,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       finally { if (documentLifetime(key) === checkedLifetime && get().documents[key]) set(state => reduceDocumentSaving(state, surface.workspaceId, surface.path, false)) }
       return
     }
-    if (!get().documents[key] && (issue?.kind === 'binary' || issue?.kind === 'read-error')) {
-      if (issue.sshTarget && !sameWorkspaceSshFileTarget(get().config, issue.sshTarget)) {
-        get().reportError(new Error(ORIGINAL_FILE_HOST_CHANGED.message))
-        return
-      }
+    const sshProblem = originalSshFileProblem(get(), surface.workspaceId, surface.path)
+    if (!get().documents[key] && (issue?.kind === 'binary' || issue?.kind === 'read-error' || sshProblem)) {
+      if (sshProblem === ORIGINAL_FILE_HOST_CHANGED) return
+      const explicitTarget = sshProblem === ORIGINAL_SSH_FILE_UNCONFIRMED
+        ? workspaceSshFileTarget(get().config, get().config?.workspaces.find(workspace => workspace.id === surface.workspaceId))
+        : retainedSshFileTarget(get(), key)
       // Re-read the same existing File owner; changing format must not require closing its Tab.
       advanceDocumentLifetime(key)
       set(state => {
@@ -12363,7 +12445,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         delete issues[key]
         return { documentIssues: issues }
       })
-      await loadPersistedFileDocument(surface.workspaceId, surface.path, undefined, issue.sshTarget)
+      await loadPersistedFileDocument(surface.workspaceId, surface.path, undefined, explicitTarget)
       return
     }
     if (issue?.kind === 'changed') {

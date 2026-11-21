@@ -119,6 +119,7 @@ export type AgentAttentionNotifyInput = {
 }
 
 import type { HostConfig, SshHostConfig } from '@agentmux/host/host-configuration'
+import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 export type { HostConfig, SshHostConfig } from '@agentmux/host/host-configuration'
 
 export type { AgentExecutorId, AgentTimelineItem, AgentTimelineSnapshot }
@@ -561,6 +562,11 @@ export type WorkspaceFileObservation = { status: 'unsupported' }
 
 /** The original SSH connection and root captured by the file consumer. */
 export type WorkspaceSshFileTarget = { host: SshHostConfig; workspacePath: string }
+export function matchesWorkspaceSshFileTarget(
+  workspace: Pick<WorkspaceRecord, 'hostId' | 'path'> | undefined, host: HostConfig | undefined, target: WorkspaceSshFileTarget
+): boolean {
+  return workspace?.hostId === target.host.id && workspace.path === target.workspacePath && sameHostConnectionConfiguration(host, target.host)
+}
 export const ORIGINAL_FILE_HOST_CHANGED = {
   status: 'error',
   code: 'WORKSPACE_FILE_HOST_CHANGED',
@@ -1953,7 +1959,7 @@ export type AgentMuxDesktopApi = {
      * `binary` 供「查看源码」判断——二进制那一档不给（§2.7），判据是字节里有没有 NUL。非书签路径返回 `null`。
      */
     readBookmark(workspaceId: string, path: string): Promise<{ url: string | null; binary: boolean } | null>
-    write(workspaceId: string, input: WorkspaceFileWriteInput): Promise<WorkspaceFileWriteResult>
+    write(workspaceId: string, input: WorkspaceFileWriteInput, target?: WorkspaceSshFileTarget): Promise<WorkspaceFileWriteResult>
     observe(workspaceId: string, path: string, reportUnsupported?: true): Promise<WorkspaceFileObservation | void>
     unobserve(workspaceId: string, path: string): Promise<void>
     onInvalidated(listener: (event: WorkspaceFileInvalidated) => void): () => void

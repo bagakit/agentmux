@@ -18,7 +18,7 @@ import { FilePathLabel } from './FilePathLabel'
 import { useNoteFileName } from '../lib/note-source-name'
 import { useMonacoTheme } from '../hooks/useMonacoTheme'
 import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
-import { useAppStore } from '../store'
+import { originalSshFileProblem, useAppStore } from '../store'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { EditorReleasedState } from './EditorReleasedState'
 import { loadFileSourceEditor } from '../lib/file-surface-loading'
@@ -52,19 +52,23 @@ export function EditorUnavailableState({
   onReveal,
   message,
   onRetry,
-  onPreview
+  onPreview,
+  title,
+  retryLabel = 'Retry'
 }: {
   canReveal: boolean
   onReveal: () => void
   message?: string
   onRetry?: () => void
   onPreview?: () => void
+  title?: string
+  retryLabel?: string
 }) {
   return (
     <section className="pane-state pane-state--error">
-      <strong>{message ? 'File could not be read' : 'File is no longer available'}</strong>
+      <strong>{title ?? (message ? 'File could not be read' : 'File is no longer available')}</strong>
       <span>{message ?? 'Refresh the explorer and open it again.'}</span>
-      {onRetry ? <button className="small-button" onClick={onRetry}><ThemeActionRefreshIcon size={13} /> Retry</button> : null}
+      {onRetry ? <button className="small-button" onClick={onRetry}><ThemeActionRefreshIcon size={13} /> {retryLabel}</button> : null}
       {onPreview ? <button className="small-button" onClick={onPreview}>Preview saved file</button> : null}
       {canReveal ? (
         <button className="small-button" onClick={onReveal}>
@@ -128,6 +132,8 @@ export function EditorPane({
   const issue = useAppStore((state) => {
     return state.documentIssues[key]
   })
+  const sshProblem = useAppStore(state => originalSshFileProblem(state, surface.workspaceId, surface.path))
+  const hasSavedSshTarget = useAppStore(state => Boolean(state.sshFileTargets[key]))
   const saving = useAppStore((state) => {
     return Boolean(state.savingDocuments[key])
   })
@@ -140,7 +146,7 @@ export function EditorPane({
   const workspaceSelector = useMemo(() => createWorkspaceResourceSelector(surface.workspaceId), [surface.workspaceId])
   const workspace = useAppStore(workspaceSelector)
   const location = fileActionLocation(surface.workspaceId, surface.path, source)
-  const canReveal = fileViewHost(location, workspace?.hostId) === 'local'
+  const canReveal = !sshProblem && fileViewHost(location, workspace?.hostId) === 'local'
   const reportError = useAppStore((state) => state.reportError)
   const attachPersistedDocument = useAppStore((state) => state.attachPersistedFileDocument)
   // Word wrap is one global viewing preference (like a theme), not a document property: it is read
@@ -202,12 +208,15 @@ export function EditorPane({
   if (released) return <EditorReleasedState />
 
   if (!document) {
-    if (!issue) return <FullPageLoadingSurface scope="region" phase="loading" visible={visible} title="Loading file" detail={visible ? 'Reading file content' : 'File content loads when shown'}
+    if (!issue && !sshProblem) return <FullPageLoadingSurface scope="region" phase="loading" visible={visible} title="Loading file" detail={visible ? 'Reading file content' : 'File content loads when shown'}
       actions={previewReadsSavedFile && onTogglePreview ? <button className="small-button" onClick={onTogglePreview}>Preview saved file</button> : undefined} />
+    const message = sshProblem?.message ?? (issue?.kind === 'read-error' ? issue.message : undefined)
     return (
       <EditorUnavailableState
-        {...(previewReadsSavedFile && onTogglePreview ? { onPreview: onTogglePreview } : {})}
-        {...(issue.kind === 'read-error' ? { message: issue.message, onRetry: () => { void reload(tabId, surface.regionId) } } : {})}
+        {...(!sshProblem && previewReadsSavedFile && onTogglePreview ? { onPreview: onTogglePreview } : {})}
+        {...(message ? { message, onRetry: () => { void reload(tabId, surface.regionId) } } : {})}
+        {...(sshProblem ? { title: 'SSH connection unconfirmed' } : {})}
+        retryLabel={sshProblem?.code === 'WORKSPACE_FILE_HOST_UNCONFIRMED' ? 'Read current connection' : 'Retry'}
         canReveal={canReveal}
         onReveal={() => void revealFileInFileManager(location, reportError)}
       />
@@ -264,7 +273,8 @@ export function EditorPane({
           {note ? <div className="note-view-controls" ref={noteToolbarRef} /> : null}
           {note ? <Button type="button" aria-label="Open versions and recovery" aria-description={metadataIssues.length ? metadataIssues.join(' · ') : undefined} aria-expanded={drawerOpen} title={metadataIssues.length ? metadataIssues.join(' · ') : undefined} onClick={event => drawerOpen ? setDrawer(null) : openActivity(metadataIssues.length ? 'drafts' : 'versions', event.currentTarget)}>History{keptCount ? ` · ${keptCount} kept` : ''}{metadataIssues.length ? <ThemeStatusUnknownIcon className="note-recovery-metadata" size={12} /> : null}</Button> : null}
           {onTogglePreview ? <button className="small-button" aria-pressed={previewing} aria-label={previewing ? 'Show source' : previewLabel} onClick={onTogglePreview} title={previewing ? 'Show source' : previewLabel}>{previewing ? <ThemeObjectSourceCodeIcon size={13} /> : <ThemeActionPreviewIcon size={13} />}<span className="editor-header__label">{previewing ? 'Source' : 'Preview'}</span></button> : null}
-          {regionMode === 'diff' ? <button className="small-button" disabled={Boolean(regionDiff?.loading)} title="Reload diff" aria-label="Reload diff" onClick={() => void reloadDiff(surface.regionId, surface.workspaceId, surface.path)}><ThemeActionRefreshIcon size={13} /><span className="editor-header__label">{regionDiff?.loading ? 'Loading…' : 'Refresh'}</span></button>
+          {sshProblem ? <span className="editor-header__status">{dirty ? 'Unsaved changes' : 'Connection unconfirmed'}</span>
+            : regionMode === 'diff' ? <button className="small-button" disabled={Boolean(regionDiff?.loading)} title="Reload diff" aria-label="Reload diff" onClick={() => void reloadDiff(surface.regionId, surface.workspaceId, surface.path)}><ThemeActionRefreshIcon size={13} /><span className="editor-header__label">{regionDiff?.loading ? 'Loading…' : 'Refresh'}</span></button>
             : conflict ? note ? <Button type="button" onClick={event => openActivity('drafts', event.currentTarget)}>Review changes</Button> : <button className="small-button small-button--warning" disabled={saving} title="Overwrite file with this draft" aria-label="Overwrite file with this draft" onClick={() => void overwrite(tabId, surface.regionId)}><ThemeActionSaveIcon size={13} /><span className="editor-header__label">{saving ? 'Overwriting…' : 'Overwrite'}</span></button>
               : issue?.kind === 'write-unknown' ? <button className="small-button" disabled={saving} title="Check saved file before retrying" aria-label="Check saved file" onClick={() => void reload(tabId, surface.regionId)}><ThemeActionRefreshIcon size={13} /><span className="editor-header__label">{saving ? 'Checking…' : 'Check saved file'}</span></button>
                 : issue?.kind === 'read-error' ? <button className="small-button" disabled={saving} title="Retry reading file" aria-label="Retry reading file" onClick={() => void reload(tabId, surface.regionId)}><ThemeActionRefreshIcon size={13} /><span className="editor-header__label">Retry</span></button>
@@ -285,10 +295,12 @@ export function EditorPane({
       </header>
       <div className="editor-file-notices">
         {comparison?.controls}
-        {workspace && document.manualObservation?.hostId === workspace.hostId && document.manualObservation.workspacePath === workspace.path
-          ? <div className="editor-file-notice" role="status">
-              <span>External file changes are not watched on this Host.</span>
-              <button className="small-button" onClick={() => void refresh(surface.workspaceId, surface.path)}>Check original file</button>
+        {hasSavedSshTarget || sshProblem || workspace && document.manualObservation?.hostId === workspace.hostId && document.manualObservation.workspacePath === workspace.path
+          ? <div className="editor-file-notice editor-file-notice--connection" role="status">
+              <span>{sshProblem?.message ?? 'External file changes are not watched on this Host.'}</span>
+              {sshProblem?.code !== 'WORKSPACE_FILE_HOST_UNCONFIRMED'
+                ? <button className="small-button" onClick={() => void refresh(surface.workspaceId, surface.path)}>Check original file</button>
+                : null}
             </div>
           : null}
         {formatResult?.message ? <div className="editor-file-notice" role={formatResult.status === 'failed' ? 'alert' : 'status'}>{formatResult.message}</div> : null}

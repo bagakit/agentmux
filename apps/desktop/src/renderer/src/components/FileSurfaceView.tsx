@@ -6,7 +6,7 @@ import { workspaceFileFormat } from '@agentmux/editor-extensions/catalog'
 import { documentKey, type FileWorkbenchSurface } from '../lib/workbench-tabs'
 import { joinWorkspacePath } from '../lib/workspace-paths'
 import { effectiveFileRegionMode } from '../lib/file-region-presentation'
-import { fileNavigationSelection, useAppStore, currentCoreSpatialGraph } from '../store'
+import { fileNavigationSelection, originalSshFileProblem, useAppStore, currentCoreSpatialGraph } from '../store'
 import { originalSpaceWorkspace, originalSourceFileSurface } from '../lib/original-space-navigation'
 import { resolveWorkbenchOccurrenceSelection, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
@@ -31,12 +31,13 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
   const reference = presentation.reference?.tabId === tabId ? { ...presentation.reference, regionId: surface.regionId } : undefined
   const key = documentKey(surface.workspaceId, surface.path)
   const doc = useAppStore(state => state.documents[key])
+  const sshProblem = useAppStore(state => originalSshFileProblem(state, surface.workspaceId, surface.path))
   const binary = useAppStore(state => state.documentIssues[key]?.kind === 'binary')
   const dirty = useAppStore(state => Boolean(state.documents[key] && state.dirtyDocuments[key]))
   const saving = useAppStore(state => Boolean(state.savingDocuments[key]))
   const workspace = useWorkspaceResource(surface.workspaceId)
   const workspaceRoot = workspace?.path ?? ''
-  const isLocal = workspace?.hostId === 'local'
+  const isLocal = !sshProblem && workspace?.hostId === 'local'
   const reportError = useAppStore(state => state.reportError)
   const openFile = useAppStore(state => state.openFile)
   const noteReveal = useAppStore(state => state.documentRevealTargets[key]?.noteBlock)
@@ -66,7 +67,8 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
       const state = useAppStore.getState(), document = state.documents[key]
       const region = state.tabs[tabId]?.regions[surface.regionId] ?? originalSourceFileSurface(state, tabId, surface.regionId)
       const resource = originalSpaceWorkspace(state, surface.workspaceId, currentCoreSpatialGraph())
-      if (!document || !resource || region?.kind !== 'file' || region.workspaceId !== surface.workspaceId || region.path !== surface.path) return null
+      if (!document || !resource || originalSshFileProblem(state, surface.workspaceId, surface.path) ||
+          region?.kind !== 'file' || region.workspaceId !== surface.workspaceId || region.path !== surface.path) return null
       const kind = workspaceFileFormat(surface.path).sourcePreview
       return { workspaceId: surface.workspaceId, path: surface.path, content: document.content, model: document,
         generation: state.documentGenerations[key] ?? 0, region,
@@ -80,7 +82,7 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
     return registerFileRegionBuilder(surface.regionId, {
       snapshot: read, isCurrent,
       watch: (source, invalidate) => useAppStore.subscribe((next, previous) => {
-        if (next.documents[key] !== previous.documents[key] || next.documentGenerations[key] !== previous.documentGenerations[key] ||
+        if (next.documents[key] !== previous.documents[key] || next.documentGenerations[key] !== previous.documentGenerations[key] || next.config?.hosts !== previous.config?.hosts ||
           next.tabs[tabId]?.regions[surface.regionId] !== previous.tabs[tabId]?.regions[surface.regionId] || next.config?.workspaces !== previous.config?.workspaces) {
           if (!isCurrent(source)) invalidate()
         }
@@ -99,12 +101,12 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
     return result.written > WORKSPACE_FILE_MAX_BYTES || result.read < content.length
   }, [visible, released, showPreview, doc?.content, format.sourcePreview, comparison, previewContent])
 
-  if (savedBook && previewing) {
+  if (!sshProblem && savedBook && previewing) {
     return <FilePreviewPane tabId={tabId} surface={surface} visible={visible && !released} hasUnsavedSource={dirty}
       onRetryBinary={() => { void useAppStore.getState().reloadDocument(tabId, surface.regionId) }}
       {...(!binary || doc ? { onShowSource: () => { void setRegionMode(surface.regionId, surface.workspaceId, surface.path, 'edit') } } : {})} />
   }
-  if (!format.sourceEditable || (!doc && binary)) {
+  if (!sshProblem && (!format.sourceEditable || (!doc && binary))) {
     return <FilePreviewPane tabId={tabId} surface={surface} visible={visible && !released} onRetryBinary={() => { void useAppStore.getState().reloadDocument(tabId, surface.regionId) }} />
   }
   const openReference = (path: string, location?: { line: number; column?: number }) => {

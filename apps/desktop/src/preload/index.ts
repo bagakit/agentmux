@@ -392,7 +392,8 @@ const api: AgentMuxPreloadApi = {
     releaseBuild: (id: string) => ipcRenderer.invoke('files:releaseBuild', id),
     readBookmark: (workspaceId: string, path: string) =>
       ipcRenderer.invoke('files:readBookmark', workspaceId, path),
-    write: (workspaceId: string, input: WorkspaceFileWriteInput) => ipcRenderer.invoke('files:write', workspaceId, input),
+    write: (workspaceId: string, input: WorkspaceFileWriteInput, target?: import('../shared/contracts').WorkspaceSshFileTarget) =>
+      ipcRenderer.invoke('files:write', workspaceId, input, target),
     observe: (workspaceId: string, path: string, reportUnsupported?: true) => ipcRenderer.invoke('files:observe', workspaceId, path, reportUnsupported),
     unobserve: (workspaceId: string, path: string) => ipcRenderer.invoke('files:unobserve', workspaceId, path),
     onInvalidated(listener: (event: WorkspaceFileInvalidated) => void) {
