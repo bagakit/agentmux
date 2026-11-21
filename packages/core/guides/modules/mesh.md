@@ -80,6 +80,14 @@ address, time, and transport, HTTP upgrade, or Mesh authentication stage when ob
 HTTP 403 confirms the address refused the upgrade. Confirm this Mac’s approval with
 the original gateway operator. A null failure means the dialer has no retained
 failure for this peer. Inspection reads the existing dialer and does not start an attempt.
+The Desktop and CLI show the same `peerDial.guidance` code, summary and recommendation.
+From the original authorized operator Core, compare and save the exact gateway
+configuration using `amux settings mesh inspect` and `amux settings mesh configure`
+with the saved revision and a stable operation ID. If managing a saved Host, use its
+original Host/expected Runtime. Verify adoption and authentication separately.
+The Desktop's **Send to Mote** passes the selected gateway, this Mac’s public
+connection code, and the checked diagnostic to the selected Mote's original Main.
+Mote delivery does not establish gateway permission or confirm a connection.
 
 For an actual paired neighbor, explicitly include its pinned `{peerId,publicKey}`
 in `members` and add `{peerId, endpoints:[{endpoint:"gateway.example",useTls:true}]}`
