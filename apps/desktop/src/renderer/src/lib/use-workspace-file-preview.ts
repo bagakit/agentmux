@@ -6,7 +6,7 @@ import { workspaceResourceKey, useWorkspaceResourceKey } from './workspace-resou
 
 type PreviewResult = Awaited<ReturnType<typeof api.files.readPreview>>
 export type ReadyFilePreview = Extract<PreviewResult, { status: 'ready' }>
-type Failure = { status: string; message: string }
+type Failure = { status: string; message: string; code?: string }
 
 
 /** Main owns file bytes. A read is admitted only by its original resource and lifecycle. */
@@ -34,7 +34,7 @@ export function useWorkspaceFilePreview(workspaceId: string, path: string, enabl
     void api.files.readPreview(workspaceId, path, expectedResource ? { expectedResource } : undefined).then(result => {
       if (!current()) return
       if (result.status === 'ready') setLoaded({ owner, result })
-      else setFailed({ owner, failure: { status: result.status,
+      else setFailed({ owner, failure: { ...result,
         message: 'message' in result ? result.message : 'This path is a directory, not a file.' } })
     }).catch(error => {
       if (current()) setFailed({ owner, failure: { status: 'unavailable', message: error instanceof Error ? error.message : String(error) } })

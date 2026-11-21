@@ -34,7 +34,11 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   const binary = useAppStore(state => state.documentIssues[key]?.kind === 'binary' ? state.documentIssues[key] : null)
   const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
   const location = fileActionLocation(surface.workspaceId, surface.path, source)
-  const canOpenExternally = fileViewHost(location, useWorkspaceResource(surface.workspaceId)?.hostId) === 'local'
+  const nativeHost = fileViewHost(location, useWorkspaceResource(surface.workspaceId)?.hostId)
+  const canOpenExternally = nativeHost === 'local'
+  const revealLabel = revealInFileManagerLabel()
+  const binaryOpening = canOpenExternally ? 'Open it in a system application to inspect it.'
+    : nativeHost ? 'System opening is unavailable for this workspace.' : 'The original file location is unconfirmed.'
   const reportError = useAppStore(state => state.reportError)
   const playable = workspaceFilePreviewFormat(surface.path)
   const isMedia = playable?.kind === 'audio' || playable?.kind === 'video'
@@ -46,6 +50,11 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   const pdf = useWorkspaceFileSource(surface.workspaceId, surface.path, visible && !binary && isPdf)
   const { preview } = snapshot
   const failure = isMedia ? stream.failure : isPdf ? pdf.failure : snapshot.failure
+  const canRetryFailure = failure && failure.status !== 'directory' && failure.status !== 'too-large'
+    && failure.code !== 'REMOTE_WORKSPACE_PREVIEW_UNAVAILABLE'
+  const failureDetail = failure?.status === 'directory'
+    ? canOpenExternally ? `Use ${revealLabel} to locate the folder.` : null
+    : failure?.message
   const reload = isMedia ? stream.reload : isPdf ? pdf.reload : isBook ? () => setBookAttempt(value => value + 1) : snapshot.reload
   const url = usePreviewObjectUrl(preview)
   const external = async (action: 'openSystem' | 'reveal') => {
@@ -59,13 +68,21 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
         {!binary || onRetryBinary ? <button className="icon-button" aria-label="Reload file preview" title="Reload file preview" onClick={() => binary ? onRetryBinary?.() : reload()}><ThemeActionRefreshIcon size={13} /></button> : null}
         {canOpenExternally ? <>
           <button className="icon-button" aria-label="Open file in system application" title="Open in system application" onClick={() => void external('openSystem')}><ThemeActionOpenExternalIcon size={13} /></button>
-          <button className="icon-button" aria-label={revealInFileManagerLabel()} title={revealInFileManagerLabel()} onClick={() => void external('reveal')}><ThemeObjectFolderOpenIcon size={13} /></button>
+          <button className="icon-button" aria-label={revealLabel} title={revealLabel} onClick={() => void external('reveal')}><ThemeObjectFolderOpenIcon size={13} /></button>
         </> : null}
       </div>
     </header>
     {hasUnsavedSource ? <div className="file-preview__source-notice" role="status">Preview reads the saved file. Unsaved source changes are retained.</div> : null}
-    {binary ? <div className="file-preview-state"><strong>Binary file</strong><span>This file has no editable text content. Open it in a system application to inspect it.</span>{binary.kind === 'binary' ? <span className="file-preview__metadata">{formatFileBytes(binary.byteLength)}</span> : null}</div>
-      : failure ? <div className="file-preview-state" role="alert"><strong>{failure.status === 'too-large' ? 'File exceeds the preview budget' : failure.status === 'deleted' ? 'File was deleted' : failure.status === 'changed' ? 'File changed while reading' : failure.status === 'directory' ? 'This path is a directory' : 'Preview unavailable'}</strong><span>{failure.message}</span><button className="small-button" onClick={() => reload()}>Retry</button></div>
+    {binary ? <div className="file-preview-state">
+      <strong>Binary file</strong>
+      <span>This file has no editable text content. {binaryOpening}</span>
+      <span className="file-preview__metadata">{formatFileBytes(binary.byteLength)}</span>
+    </div>
+      : failure ? <div className="file-preview-state" role="alert">
+        <strong>{failure.status === 'too-large' ? 'File exceeds the preview budget' : failure.status === 'deleted' ? 'File was deleted' : failure.status === 'changed' ? 'File changed while reading' : failure.status === 'directory' ? 'This path is a directory' : 'Preview unavailable'}</strong>
+        {failureDetail ? <span>{failureDetail}</span> : null}
+        {canRetryFailure ? <button className="small-button" onClick={reload}>Retry</button> : null}
+      </div>
       : isBook ? <BookPreview key={bookAttempt} tabId={tabId} surface={surface} visible={visible && !binary} format={playable.engine} />
       : isMedia ? stream.lease ? <Suspense fallback={<FilePreviewState title="Preparing player" />}><MediaPlayer readStatus={api.files.mediaStreamStatus} key={stream.lease.id} lease={stream.lease} name={surface.path} onRetry={reload} resume={stream.resume} /></Suspense>
         : <div className="file-preview-state" role="status">{visible ? 'Opening media…' : 'Playback paused while hidden'}</div>

@@ -1068,7 +1068,7 @@ export class WorkspaceFiles {
    */
   async openMediaHandle(workspace: WorkspaceRecord, requestedPath: string): Promise<WorkspaceMediaHandle> {
     if (this.hostFor(workspace.hostId).kind !== 'local') {
-      throw Object.assign(new Error('Media playback is unavailable for this remote workspace. Remote file execution is not available.'), { code: 'REMOTE_WORKSPACE_PREVIEW_UNAVAILABLE' })
+      throw Object.assign(new Error('Media playback is unavailable for this remote workspace.'), { code: 'REMOTE_WORKSPACE_PREVIEW_UNAVAILABLE' })
     }
     const located = await confinedMediaTarget(workspace, requestedPath)
     if (located === 'outside-workspace') throw Object.assign(new Error('Path escapes the workspace root'), { code: 'WORKSPACE_PATH_ESCAPE' })
@@ -1161,7 +1161,7 @@ export class WorkspaceFiles {
       if (options.expectedResource && (options.expectedResource.hostId !== workspace.hostId || options.expectedResource.workspacePath !== workspace.path))
         return { status: 'unavailable', code: 'FILE_RESOURCE_MISMATCH', message: 'The original image Workspace changed. Its source reference is retained.' }
       if (this.hostFor(workspace.hostId).kind !== 'local') {
-        return { status: 'unavailable', code: 'REMOTE_WORKSPACE_PREVIEW_UNAVAILABLE', message: 'Binary preview is unavailable for this remote workspace. Remote file execution is not available.' }
+        return { status: 'unavailable', code: 'REMOTE_WORKSPACE_PREVIEW_UNAVAILABLE', message: 'Binary preview is unavailable for this remote workspace.' }
       }
       const format = workspaceFilePreviewFormat(requestedPath)
       if (!format) return { status: 'unsupported', message: 'This file format has no built-in bytes preview.' }

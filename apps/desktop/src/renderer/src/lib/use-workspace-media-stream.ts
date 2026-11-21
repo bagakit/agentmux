@@ -3,7 +3,7 @@ import { api } from './api'
 import { workspaceResourceKey, useWorkspaceResourceKey } from './workspace-resource-key'
 import type { MediaLease, MediaResume } from '@agentmux/editor-extensions/ui/MediaPlayer'
 
-type Failure = { status: string; message: string }
+type Failure = { status: string; message: string; code?: string }
 
 
 /**
@@ -31,7 +31,7 @@ export function useWorkspaceMediaStream(workspaceId: string, path: string, enabl
         return
       }
       if (!current()) return
-      setFailed({ owner, failure: { status: result.status, message: 'message' in result ? result.message : 'This path is a directory, not a file.' } })
+      setFailed({ owner, failure: { ...result, message: 'message' in result ? result.message : 'This path is a directory, not a file.' } })
     }).catch(error => {
       if (current()) setFailed({ owner, failure: { status: 'unavailable', message: error instanceof Error ? error.message : String(error) } })
     })
