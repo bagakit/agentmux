@@ -21,7 +21,7 @@ app.whenReady().then(async () => {
   win.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'mote-settings-placement', 'topic-reload'].includes(mode) || phase === 'tool-action-pressed') await win.loadURL(html)
   else if (mode === 'mote-discussion-restore') await win.loadFile(html, { query: { 'mote-dialogue': '1', 'mote-thread-layout': '1' } })
-  else if (['topic-organization', 'pending-delivery', 'mailbox-current-observation'].includes(mode) || topicDirectoryModes.includes(mode)) await win.loadFile(html, { query: { [mode]: '1' } })
+  else if (['topic-organization', 'pending-delivery', 'mailbox-current-observation', 'agent-operation-details'].includes(mode) || topicDirectoryModes.includes(mode)) await win.loadFile(html, { query: { [mode]: '1' } })
   else await win.loadFile(html, ['agent-locations', 'question-receipts', 'focus-availability', 'mote-composer', 'mote-notice-join', 'mote-dialogue', 'mote-direct', 'mote-groups', 'mote-main-setup', 'mote-main-retention', 'mote-start'].includes(mode) ? { query: { [['mote-main-setup','mote-main-retention','mote-start'].includes(mode) ? 'mote-dialogue' : mode]: '1' } } : undefined)
   win.webContents.debugger.attach('1.3')
   await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
@@ -95,6 +95,57 @@ app.whenReady().then(async () => {
     await button('日常协作', '.mobile-mote-agents')
     await until('!!document.querySelector(".mobile-conversation-panel:not([hidden]) [contenteditable=true]")')
     assert.equal(await read('mobileProductScene.facts().record.selectedSessionId'), 'session-mote')
+  }
+  if (mode === 'agent-operation-details') {
+    await until('typeof mobileProductScene !== "undefined"')
+    await read('mobileProductScene.prepareAgentMenu()')
+    await resize(320, 568)
+    await button('当前对话操作', '.mobile-header')
+    await read('mobileProductScene.setAppearance("light")')
+    const disclosure = '.mobile-agent-actions__result'
+    const summary = disclosure + ' > summary'
+    await button('恢复 Agent', '[role=dialog]')
+    await until(`document.querySelector(${JSON.stringify(summary)})?.textContent === '恢复技术信息'`)
+    assert.equal(await read(`document.querySelector(${JSON.stringify(disclosure)}).open`), false)
+    const before = await read('mobileProductScene.facts()')
+    const operation = before.calls.filter(call => call.method === 'sdk.ensureAgentContinuity')
+    assert.equal(operation.length, 1, 'Only the original explicit recovery may reach the owner')
+    assert.equal(operation[0].params.agentSessionId, before.record.selectedSessionId)
+    await read(`document.querySelector(${JSON.stringify(summary)}).scrollIntoView({block:'nearest'})`)
+    await capture('agent-recovery-320-light-closed')
+    await tap(summary, '展开原恢复诊断')
+    await until(`document.querySelector(${JSON.stringify(disclosure)}).open`)
+    const hit = await read(`document.querySelector(${JSON.stringify(summary)}).getBoundingClientRect().toJSON()`)
+    assert.ok(hit.width >= 44 && hit.height >= 44, 'Original result has a full touch target')
+    await until(`(()=>{const copy=document.querySelector(${JSON.stringify(disclosure + ' .content-copy')});const r=copy.getBoundingClientRect(),sheet=copy.closest('[role=dialog]').getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return r.height>=43.5&&r.top>=sheet.top&&r.bottom<=Math.min(sheet.bottom,innerHeight)+1&&copy.contains(hit)})()`)
+    await capture('agent-recovery-320-light-open')
+    await button('复制恢复诊断', disclosure)
+    assert.equal(await read('mobileProductScene.facts().copiedTexts.at(-1)'),
+      `操作编号 ${operation[0].params.operationId}\n\nfailed\n原对话的恢复进程退出，原会话与草稿仍然保留。\nnative-resume-failed`)
+    await resize(390, 568); await read('mobileProductScene.setAppearance("dark")')
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    await read(`document.querySelector(${JSON.stringify(summary)}).focus()`)
+    const press = async (key, code, windowsVirtualKeyCode, text) => {
+      const event = { key, code, windowsVirtualKeyCode }
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', ...event, text })
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+    }
+    assert.equal(await read(`document.querySelector(${JSON.stringify(disclosure)}).open`), true)
+    await press(' ', 'Space', 32, ' ')
+    await until(`!document.querySelector(${JSON.stringify(disclosure)}).open`)
+    assert.equal(await read(`getComputedStyle(document.querySelector(${JSON.stringify(summary + ' .ui-notice-details__chevron')})).transitionDuration`), '0s')
+    await press('Enter', 'Enter', 13, '\r')
+    await until(`document.querySelector(${JSON.stringify(disclosure)}).open`)
+    assert.equal(await read(`document.activeElement===document.querySelector(${JSON.stringify(summary)})`), true)
+    await capture('agent-recovery-390-dark-keyboard-reduced')
+    const after = await read('mobileProductScene.facts()')
+    assert.deepEqual(after.calls.filter(call => call.method === 'agent.inspect' || call.method === 'sdk.ensureAgentContinuity'),
+      before.calls.filter(call => call.method === 'agent.inspect' || call.method === 'sdk.ensureAgentContinuity'), 'Disclosure and copy make no recovery calls')
+    assert.deepEqual(after.record.conversation.drafts, before.record.conversation.drafts)
+    assert.deepEqual(after.sessionIds, before.sessionIds)
+    result.operations.push({ action: 'original-recovery-disclosure', touchTarget: hit, keyboard: ['Space', 'Enter'], furtherRecoveryCalls: 0 })
+    result.passed = true
+    return
   }
   if (mode === 'topic-reload') {
     await require('./topic-reload.cjs')({ win, read, until, resize, tap, button, capture, result, phase })

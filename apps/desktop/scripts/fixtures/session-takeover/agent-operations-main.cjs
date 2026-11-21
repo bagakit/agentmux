@@ -472,7 +472,19 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
     await click(check(trigger('fork')))
     await delay(200)
     assert.equal((await operationFacts()).calls.filter(call => call.kind === 'creation').length, beforeForkCheck, 'Partial creation inspection never creates again')
+    assert.ok(await evaluate(`${panel(trigger('fork'))}.querySelector('.agent-operation-feedback__detail > p').textContent.includes('已找到新 Agent。')`),
+      'The exact returned created Agent is visible independently of the unconfirmed first prompt')
     await frame('ops-10-partial-real-result')
+    const technical = `${panel(trigger('fork'))}.querySelector('details.ui-notice-details')`
+    const beforeDetails = await operationFacts()
+    await click(`${technical}.querySelector('summary')`)
+    await wait(`${technical}.open`, 'The original Fork technical details are open')
+    assert.equal(await evaluate(`${technical}.querySelector('code').textContent`), realFork.operationId)
+    await wait(`(()=>{const t=getComputedStyle(${technical}.querySelector('.ui-notice-details__chevron')).transform;return t==='matrix(0, 1, -1, 0, 0, 0)'})()`, 'The expanded indicator reaches its distinct resting direction')
+    await frame('ops-10b-partial-original-details')
+    await click(`${technical}.querySelector('summary')`)
+    await wait(`!${technical}.open`, 'The original Fork technical details are closed')
+    assert.deepEqual((await operationFacts()).calls, beforeDetails.calls, 'Disclosure alone makes no original operation call')
     own.scenarios.push('fork-real-original-controller', 'partial-result-inspection-without-create')
     }
     const final = await facts()

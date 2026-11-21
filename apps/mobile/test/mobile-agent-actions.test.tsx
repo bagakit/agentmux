@@ -165,14 +165,34 @@ it('keeps a recovery failure readable while the exact native reason stays in tec
       kind: 'failed', reason: 'native-resume-failed', error: 'ENOENT original-provider-context'
     } } } } as never
   })
-  const view = await mount(f.node)
-  await click(button(view.element, '核对恢复结果'))
-  const notice = view.element.querySelector('.mobile-agent-actions > .mobile-notice')!
-  expect(notice.querySelector('.mobile-notice__body > p')?.textContent).toBe('恢复还没完成，可以核对结果或继续这次恢复。')
-  const detail = notice.querySelector('details')!
+  await owner.updateNavigation({ selectedSessionId: 'session-original', hostUrl: '', panel: 'conversation' })
+  const view = await mount(<MobileApp client={f.client} connection={connected} platform={{ ...createBrowserPlatform(), copyText: f.copy }} />)
+  await click(button(view.element, '当前对话操作'))
+  await click(button(document.body, '核对恢复结果'))
+  const actions = document.querySelector('.mobile-agent-actions')!
+  const notice = actions.querySelector('.mobile-notice')!
+  const detail = actions.querySelector<HTMLDetailsElement>('details.ui-notice-details')!
+  expect(detail).not.toBeNull()
+  const summary = detail.querySelector('summary')!
   expect(detail.open).toBe(false)
-  expect(detail.querySelector('summary')?.textContent).toBe('技术信息')
-  expect(detail.textContent).toContain('failed\nENOENT original-provider-context')
+  expect(summary.textContent).toBe('恢复技术信息')
+  expect(notice.getAttribute('role')).toBeNull()
+  expect(notice.querySelector('[role="status"]')?.textContent).toBe('恢复还没完成，可以核对结果或继续这次恢复。')
+  expect(button(actions, '继续同一恢复操作').compareDocumentPosition(detail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const readsBefore = vi.mocked(f.client.forwardRpc!).mock.calls.slice()
+  await act(async () => summary.click())
+  expect(detail.open).toBe(true)
+  expect(detail.querySelector('p')?.textContent).toBe('failed\nENOENT original-provider-context')
+  expect(detail.querySelector('code')?.textContent).toBe(intent.input.operationId)
+  await click(button(actions, '复制恢复诊断'))
+  expect(f.copy).toHaveBeenCalledExactlyOnceWith(`操作编号 ${intent.input.operationId}\n\nfailed\nENOENT original-provider-context`, expect.any(Function))
+  expect(button(actions, '复制恢复诊断').textContent).toBe('已复制')
+  await click(button(actions, '复制 Agent 身份链接'))
+  expect(detail.open).toBe(true)
+  expect(detail.querySelector('code')?.textContent).toBe(intent.input.operationId)
+  await act(async () => summary.click())
+  expect(detail.open).toBe(false)
+  expect(f.client.forwardRpc).toHaveBeenCalledTimes(readsBefore.length)
   expect(owner.snapshot().record.agentResumes?.at(-1)).toEqual(intent)
   expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
 })

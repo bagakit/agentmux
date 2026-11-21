@@ -117,5 +117,6 @@ it('stays quiet on a confirmed reattach when opening a conversation, and still r
   const unknown = setup()
   vi.mocked(unknown.client.ensureAgentContinuity).mockRejectedValueOnce(new Error('receipt lost'))
   await recoverMobileAgent({ ...unknown.request, quietWhenConfirmed: true })
-  expect(unknown.onNotice).toHaveBeenCalledWith(expect.stringContaining('恢复未确认'), 'receipt lost')
+  expect(unknown.onNotice).toHaveBeenCalledWith(expect.stringContaining('恢复未确认'), 'receipt lost',
+    vi.mocked(unknown.client.ensureAgentContinuity).mock.calls[0]?.[0].operationId)
 })
