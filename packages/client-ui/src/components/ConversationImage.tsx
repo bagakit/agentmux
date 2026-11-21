@@ -89,7 +89,7 @@ export function ConversationImage({
   currentImage.current = image ? loaded : null
   const failure = readFailure?.path === path && readFailure.reader === readImage ? readFailure.message
     : failed?.path === path && failed.reader === readImage ? 'Recorded image could not be decoded.' : null
-  const reference = pasted ? <PastedImageReference key={path} text={text} name={label ?? path.slice(path.lastIndexOf('/') + 1)} />
+  const reference = pasted && interactive ? <PastedImageReference key={path} text={text} name={label ?? path.slice(path.lastIndexOf('/') + 1)} />
     : <span className="md-conversation-image__reference">{text}</span>
   const fallback = <>{reference}{failure ? <small className="md-conversation-image__failure" role="status">{failure}{interactive ? <button type="button" className="md-conversation-image__retry" aria-label="Retry image" title="Retry image" onClick={() => setAttempt(value => value + 1)}><SemanticIcon name="action.retry" size={12} aria-hidden="true" /></button> : null}</small> : null}</>
   const decodeFailed = () => { if (currentImage.current === loaded) setFailed(loaded) }

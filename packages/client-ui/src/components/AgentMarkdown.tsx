@@ -137,7 +137,7 @@ function ImageContent({ node, href, context }: { node: ImageNode; href: string; 
       if (image !== undefined) return <span data-reading-find-boundary>{image}</span>
       const pasted = context.readPastedImage ? pastedMarkdownImageReference(href, node.alt) : undefined
       if (pasted && context.readPastedImage) return <span data-reading-find-boundary><ConversationImage {...pasted}
-        pasted={!context.inLink} active={context.visible} interactive={false} readImage={context.readPastedImage} /></span>
+        active={context.visible} interactive={false} readImage={context.readPastedImage} /></span>
     }
     return <span data-reading-find-boundary className="md-image-attachment md-image-attachment--unavailable" title="Image reference"><ImageReferenceIcon size={14} /> {node.alt || href}</span>
   }
