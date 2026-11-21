@@ -10,6 +10,11 @@ export type RemoteViewSelection = { runtimeId: string; candidate: number; link?:
 export type RemoteViewOpeningFailure = { unavailable: string; failures: ConnectionFailure<number>[] }
 export type RemoteViewOpeningResult = RemoteViewOpeningReceipt | RemoteViewSelection | RemoteViewOpeningFailure
 
+/** An unbound link can start pairing; a bound link must open its original Runtime. */
+export function savedDeviceLinkTarget(link: string, runtimeId?: string): RemoteViewTarget {
+  return runtimeId ? { deviceLinks: [link], expectedRuntimeId: runtimeId } : link
+}
+
 export function readPinnedMeshDeviceLink(input: string) {
   const url = new URL(input.trim())
   const link = parseConnectionLinkUrl(url.href)

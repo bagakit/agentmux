@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { TextInput } from '@agentmux/client-ui/input'
 import meshArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
-import { readMeshDeviceLink, readPinnedMeshDeviceLink } from '../../../../shared/mesh-device-link'
+import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink, savedDeviceLinkTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { checkpointMeshDeviceLinks, setAuthoredWorkbench, useAppStore } from '../../store'
 import './mesh-settings.css'
@@ -47,7 +47,9 @@ export function MeshDeviceAccess({ embedded = false }: { embedded?: boolean }) {
         setNewIdentity(source)
         throw new Error('This device ID has a different encryption key. Open a separate workspace to pair with its new identity.')
       }
-      await api.ui.openMeshDevice(target.url)
+      const runtimeId = useAppStore.getState().meshDeviceLinks.bindings?.[meshDeviceMapId(target.offer)]?.runtimeId
+      const receipt = await api.ui.openMeshDevice(savedDeviceLinkTarget(target.url, runtimeId))
+      if (receipt && 'unavailable' in receipt) throw new Error(receipt.unavailable)
       setNewIdentity(undefined)
       setOpened(target.offer.serverId)
       setAuthoredWorkbench(state => {

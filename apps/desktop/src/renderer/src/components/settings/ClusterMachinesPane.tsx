@@ -7,7 +7,7 @@ import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import type { HostConfig } from '../../../../shared/contracts'
-import type { RemoteViewCandidate, RemoteViewOpeningResult, RemoteViewTarget } from '../../../../shared/mesh-device-link'
+import { savedDeviceLinkTarget, type RemoteViewCandidate, type RemoteViewOpeningResult, type RemoteViewTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { setAuthoredWorkbench } from '../../store'
 import { connectionFailureLabel, hostConnectionSummary, hostTransportLabel } from '../../lib/host-transport'
@@ -363,7 +363,7 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
               {machine.devices.flatMap(device => uniqueDeviceRoutes(device).map(route => <li key={route.url} className="cluster-machine-path">
                 <span><strong>Relay access link</strong><small>{route.gateway}</small></span>
                 {mixed || deviceLinks.length > 1 || route.url !== primaryLink ? <Button disabled={opening}
-                  aria-label={`Remote View via ${route.gateway}`} onClick={() => void openRemoteView(route.url)}>Remote View via link</Button> : null}
+                  aria-label={`Remote View via ${route.gateway}`} onClick={() => void openRemoteView(savedDeviceLinkTarget(route.url, device.runtimeId))}>Remote View via link</Button> : null}
               </li>))}
             </ul>
           </section>
