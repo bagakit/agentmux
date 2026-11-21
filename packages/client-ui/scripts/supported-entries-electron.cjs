@@ -118,6 +118,32 @@ app.whenReady().then(async () => {
       assert.equal(await read('document.querySelector("output").textContent'), 'Saved name Draft review')
       return { draft, keptOriginal: true }
     },
+    async chooser() {
+      await read('document.querySelector("#choose-notebook").focus()')
+      await key(' ', 'Space', 32)
+      await until('document.querySelector(".search-choice[data-choice-placed]") && document.activeElement.matches("[role=dialog] input")')
+      await capture('search-choice-opening-wide-dark')
+      await until('document.querySelector(".search-choice").getAnimations().length===0')
+      await capture('search-choice-open-wide-dark')
+      await win.webContents.insertText('release')
+      await until('document.querySelectorAll(".search-choice [data-choice]").length===1')
+      await key('Enter', 'Enter', 13)
+      assert.equal(await read('document.querySelector("output").textContent'), 'Choose a destination')
+      await key('ArrowDown', 'ArrowDown', 40)
+      await until('document.activeElement.matches(".search-choice [data-choice]")')
+      await key('Enter', 'Enter', 13)
+      await until('!document.querySelector("[role=dialog]") && document.querySelector("output").textContent==="Review notes"')
+      await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+      await read('window.selectExampleAppearance("light")')
+      win.setContentSize(320, 520)
+      await tap('#choose-notebook')
+      await until('document.querySelector(".search-choice[data-choice-placed]")')
+      assert.equal(await read('document.querySelector(".search-choice").getAnimations().length'), 0)
+      await capture('search-choice-open-narrow-light-reduced')
+      await key('Escape', 'Escape', 27)
+      await until('!document.querySelector("[role=dialog]") && document.activeElement.id==="choose-notebook"')
+      return { selected: 'Review notes', searchEnterKeepsChoice: true, reducedMotion: true, returnedFocus: true }
+    },
     async locations() {
       await until('document.querySelector(".agent-locations").textContent.includes("2 work locations")')
       await tap('.agent-locations')

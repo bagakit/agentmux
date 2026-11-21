@@ -137,6 +137,18 @@ async function closeMenu(target, frame) {
     'Only the attached menu closes and returns its original focus')
 }
 
+async function searchChoice(primary) {
+  await primary.click('#choose-notebook')
+  await primary.expect('document.activeElement.matches(".search-choice input")')
+  await primary.type('release')
+  await primary.expect('document.querySelectorAll(".search-choice [data-choice]").length===1')
+  await primary.key('ArrowDown')
+  await primary.expect('document.activeElement.matches(".search-choice [data-choice]")')
+  await primary.key(' ')
+  await primary.expect('!document.querySelector(".search-choice") && document.querySelector("#choose-notebook + output").textContent==="Review notes"')
+  result.cases.push('independent-search-choice-entry-and-styles')
+}
+
 app.whenReady().then(async () => {
   try {
     main = new BrowserWindow({ width: 660, height: 650, show: false, webPreferences: { backgroundThrottling: false } })
@@ -147,6 +159,11 @@ app.whenReady().then(async () => {
     await main.loadFile(html)
     const primary = await input(main)
     await primary.expect('Boolean(document.querySelector("#pin-board") && document.documentElement.dataset.appearance)')
+    if (variant === 'chooser') {
+      await searchChoice(primary)
+      result.passed = true
+      return
+    }
     if (variant !== 'locations') {
       await primary.key('Tab')
       await primary.expect('document.activeElement?.id === "pin-board"')
@@ -163,6 +180,7 @@ app.whenReady().then(async () => {
       result.cases.push('keyboard-action-shared-overlay-and-form')
     }
     if (variant !== 'scroll') await locations(primary, variant === 'normal')
+    if (variant === 'normal') await searchChoice(primary)
     if (variant !== 'locations') {
       assert.equal(await primary.read('window.openSecondDocument()'), true)
       popup = await secondWindow
