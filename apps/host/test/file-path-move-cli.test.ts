@@ -244,9 +244,10 @@ it('actual original Store active, retired and prepared-creation metadata retain 
   const second = await f.moveRequest('source', 'destination', 'retired-directory-reference')
   expect((await f.owner.move(f.workspace, second, agent)).result.filesystem).toBe('not-applied')
   const { run, retiredRuns, ...seed } = bound
-  const creation = { reservationId: 'prepared-directory-creation', ownerId: 'private-directory-owner', ownerPid: process.pid, kind: 'create' as const,
-    agentSessionId: 'new-prepared-directory-agent', operationId: 'prepared-directory-creation', expiresAt: Date.now() + 60000,
-    preparedCreation: { ...seed, agentSessionId: 'new-prepared-directory-agent', workspacePath: join(f.root, 'other-pending'), creation: { createOperationId: 'prepared-directory-creation', intentDigest: 'a'.repeat(64), initialPrompt: 'not-requested' as const } } }
+  const pendingAgent = 'new-prepared-directory-agent', pendingCreation = 'prepared-directory-creation'
+  const creation = { reservationId: pendingCreation, ownerId: 'private-directory-owner', ownerPid: process.pid, kind: 'create' as const,
+    agentSessionId: pendingAgent, operationId: core.agentLifecycleOperationIdentity('create', pendingAgent, pendingCreation), expiresAt: Date.now() + 60000,
+    preparedCreation: { ...seed, agentSessionId: pendingAgent, workspacePath: join(f.root, 'other-pending'), creation: { createOperationId: pendingCreation, intentDigest: 'a'.repeat(64), initialPrompt: 'not-requested' as const } } }
   await f.original.store.reserveLifecycle(creation)
   expect(await reopened.retainedExecutionDirectories('local')).toContain(creation.preparedCreation.workspacePath)
   expect(await reopened.retainedExecutionDirectories('other-host')).toEqual([])
