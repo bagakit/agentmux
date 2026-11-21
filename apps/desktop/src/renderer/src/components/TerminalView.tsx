@@ -1771,11 +1771,6 @@ function TerminalViewOwner({
     let disposeEvents = () => {}
     try { disposeEvents = sessions.onEvent(event => { if (sessionSource) services.apply(event); accept(event) }, session.control) }
     catch (error) { reportError(error) }
-    const resize = new (root.ownerDocument.defaultView!.ResizeObserver)(() => {
-      clearLinkPreview()
-      viewport.observeViewport()
-    })
-    resize.observe(root)
     /**
      * 输入的唯一出口。四条通路（onData、onBinary、OSC 回复、Shift+Enter）都送进这里——
      * 少卡一条就等于没卡，用户总会找到那一条。
@@ -2164,7 +2159,6 @@ function TerminalViewOwner({
       cleanup(pasteSanitizer)
       cleanup(disposeEvents)
       cleanup(() => input.dispose())
-      cleanup(() => resize.disconnect())
       cleanup(() => {
         if (attachmentId !== null) void sessions.detach(attachmentId).catch((error) => {
           console.warn('[terminal] Attachment release was not acknowledged', error)
@@ -2178,6 +2172,25 @@ function TerminalViewOwner({
       if (disposalFailure) throw disposalFailure.error
     }
   }, [session.control.run.runId, session.id, sessionSource])
+
+  useEffect(() => {
+    const root = rootRef.current
+    const viewport = viewportRef.current
+    if (!visible || !root || !viewport) return
+    const document = root.ownerDocument
+    let active = true
+    // DOM geometry belongs to the displayed view. Ordered Run resizes still use the attachment.
+    const observer = new (document.defaultView!.ResizeObserver)(() => {
+      if (!active || !visibleRef.current || root.ownerDocument !== document) return
+      clearLinkPreview()
+      viewport.observeViewport()
+    })
+    observer.observe(root)
+    return () => {
+      active = false
+      observer.disconnect()
+    }
+  }, [visible, hostDocument, session.control.run.runId, session.id, sessionSource])
 
   // Address changes replace only the observation callback, never the terminal/attachment.
   useEffect(() => {
