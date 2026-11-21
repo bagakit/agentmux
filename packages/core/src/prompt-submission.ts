@@ -886,7 +886,9 @@ export class AgentPromptSubmissionCoordinator {
       const inputImages = managedPlan ? message.inputImages : undefined
       const queueOnly = nativeIdleOnly || carrier?.kind === 'native' && carrier.plan.operation === 'queue-idle'
       const operation = managedPlan?.operation ?? (queueOnly ? 'queue-idle' : target.expectedTurnId === undefined ? 'start-or-steer' : 'steer')
-      const allowIdleQueue = !carrier && operation === 'start-or-steer' && sessionConversation && inputKey.kind === 'message' && message.authorExternal !== undefined
+      // A new session-conversation request names a conversation, so its original
+      // Provider may choose the idle queue before a carrier has been frozen.
+      const allowIdleQueue = !carrier && operation === 'start-or-steer' && sessionConversation
       const prepared = await observeInput(diagnostic, 'provider-prepare', () => {
         if (managedPlan) {
           if (!context.nativeActor || context.nativeActor.protocolId !== managedPlan.protocolId ||
