@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 import assert from 'node:assert/strict'
+import { browserSourceAliases } from '../../../../../packages/browser/scripts/source-build.mjs'
 const rootUrl = new URL('../../../../../', import.meta.url), root = fileURLToPath(rootUrl)
 const manifest = JSON.parse(readFileSync(new URL('packages/core/package.json', rootUrl), 'utf8'))
 const coreAliases = Object.entries(manifest.exports).map(([key, value]) => ({ find: '@agentmux/core' + (key === '.' ? '' : key.slice(1)),
@@ -122,8 +123,7 @@ const mutations = {
 export default {
   root,
   resolve: { alias: [
-    { find: /^@agentmux\/client-ui\/components\/(.+)$/, replacement: fileURLToPath(new URL('packages/client-ui/src/components/$1.tsx', rootUrl)) },
-    { find: /^@agentmux\/client-ui\/(.+)$/, replacement: fileURLToPath(new URL('packages/client-ui/src/lib/$1.ts', rootUrl)) },
+    ...Object.entries(browserSourceAliases()).map(([find, replacement]) => ({ find, replacement })),
     { find: '@agentmux/layout', replacement: fileURLToPath(new URL('packages/layout/src/index.ts', rootUrl)) }, ...coreAliases] },
   define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
   plugins: [{ name: 'browser-task-owning-source', enforce: 'pre' as const, transform(source: string, id: string) {
