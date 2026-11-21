@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
 import type { AgentTimelineSnapshot } from '@agentmux/core'
 import { conversationRevision, projectConversationSummary } from '@agentmux/core/conversation'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -13,6 +14,10 @@ import type { RendererAgentTimelineSnapshot } from '../src/renderer/src/lib/sess
 vi.mock('@agentmux/core/conversation', async original => {
   const actual = await original<typeof import('@agentmux/core/conversation')>()
   return { ...actual, projectConversationSummary: vi.fn(actual.projectConversationSummary) }
+})
+vi.mock('@agentmux/client-ui/conversation-recap', async original => {
+  const actual = await original<typeof import('@agentmux/client-ui/conversation-recap')>()
+  return { ...actual, launcherTimelineRecap: vi.fn(actual.launcherTimelineRecap) }
 })
 // Keep the original Focus, Store, Core projection and card. Isolate unrelated native paint and IO.
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
@@ -42,6 +47,43 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true)
   project.mockClear(); vi.unstubAllGlobals()
+})
+
+it('reads only the newest reply when selecting the recap for the mounted Focus card', async () => {
+  const { launcherTimelineRecap: selectRecap } = await vi.importActual<typeof import('@agentmux/client-ui/conversation-recap')>('@agentmux/client-ui/conversation-recap')
+  const accepted = timeline(), reply = accepted.items[0]!
+  const items = [...Array.from({ length: 199 }, (_, index) => ({ ...reply, id: `past-${index}`, content: 'Older reply' })), reply]
+  const reads: number[] = []
+  const recap = vi.mocked(launcherTimelineRecap)
+  recap.mockClear()
+  recap.mockImplementationOnce(records => selectRecap(new Proxy(records, {
+    get(target, property, receiver) {
+      if (typeof property === 'string' && /^\d+$/.test(property)) reads.push(Number(property))
+      return Reflect.get(target, property, receiver)
+    }
+  })))
+  const original = input({ ...accepted, items })
+  original.sessions = [{ ...session, status: { ...session.status, state: 'done' } }]
+  useAppStore.setState(original)
+  await act(async () => root.render(<GlobalFocusSurface />))
+  expect(container.querySelector('.focus-context')?.getAttribute('aria-label')).toContain('Original observed response')
+  expect(recap).toHaveBeenCalledTimes(1)
+  expect(recap.mock.calls[0]![0]).toHaveLength(items.length)
+  expect(reads).toHaveLength(1)
+  expect(reads[0]).toBe(items.length - 1)
+})
+
+it('preserves reply priority, blank-reply semantics and prompt excerpts', () => {
+  const entry = { role: 'message' as const, content: 'Original prompt' }
+  const reply = { role: 'observation' as const, content: 'Last delivered reply' }
+  const blank = { ...reply, content: ' \t' }
+  expect(launcherTimelineRecap([reply, blank, entry])).toMatchObject({
+    source: 'Last reply observation', reading: { text: reply.content }
+  })
+  expect(launcherTimelineRecap([entry, blank])).toBeNull()
+  expect(launcherTimelineRecap([{ ...entry, content: 'Earlier prompt' }, entry, { ...entry, content: ' \n' }])).toMatchObject({
+    source: 'Last prompt', reading: { text: entry.content }
+  })
 })
 
 it('updates the mounted Focus card through the original status event without reprojecting unchanged text', async () => {
