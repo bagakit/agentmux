@@ -64,11 +64,20 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
   const [localCopies, setLocalCopies] = useState<EditableDraft[]>([])
   const conflict = useRef<{ canonical: MobileKnowledgeDraft | null } | null>(null)
   const flight = useRef(false), mounted = useRef(true)
-  const reloadDirty = useRef(false), reloadRevision = useRef(0), reloadCopies = useRef(false)
-  useMobileWebUpdateSafetyOwner(() => reloadCopies.current ? '本页保留了知识冲突副本；请先复制保全并关闭编辑器，再更新网页。'
+  const reloadDirty = useRef(false), reloadRevision = useRef(0)
+  const unbackedCopies = useRef(new Set<EditableDraft>())
+  useMobileWebUpdateSafetyOwner(() => unbackedCopies.current.size ? '本页保留了知识冲突副本；请先复制保全，再更新网页。'
     : reloadDirty.current || flight.current ? '知识草稿或保存操作尚未确认；请保存或复制保全后再更新网页。' : null)
   const newIntentRetained = useRef(initial.current.saved !== null || target.isNew !== true)
   const edited = useRef(false), baselineKnown = useRef(initial.current.saved !== null || target.entry !== undefined || target.isNew === true)
+  function retainedDraft() {
+    return durable.current || reloadDirty.current || unbackedCopies.current.size || flight.current || target.isNew
+      ? { title: current.current.title } : null
+  }
+  async function canReplace() {
+    await queue.current.catch(() => {})
+    return !reloadDirty.current && !unbackedCopies.current.size && !flight.current
+  }
   const context = useRef({ client, epoch: 0 }); if (context.current.client !== client) context.current = { client, epoch: context.current.epoch + 1 }
   const latest = useRef({ connected, onSaved }); latest.current = { connected, onSaved }
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; context.current.epoch += 1 } }, [])
@@ -163,11 +172,17 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
     if (flight.current || owner.recordIdentity() !== recordId) return
     // This explicit choice never guesses a Runtime. Keep the unsaved local
     // version available for copying before adopting the selected stored key.
-    reloadCopies.current = true
-    setLocalCopies(values => [...values, current.current])
-    durable.current = value; conflict.current = null; setChecked(null); setNotice('已采用这份草稿。')
+    const prior = current.current
+    if (reloadDirty.current) unbackedCopies.current.add(prior)
+    setLocalCopies(values => [...values, prior])
+    reloadDirty.current = false; reloadRevision.current += 1
+    durable.current = value; conflict.current = null; setChecked(null); setStorageIssue(''); setNotice('已采用这份草稿。')
     baselineKnown.current = true
     display(restore(value))
+  }
+  function confirmCopy(copy: EditableDraft) {
+    unbackedCopies.current.delete(copy)
+    setNotice('已复制这份本页副本。')
   }
   async function inspect() {
     const old = current.current, originalClient = context.current.client, source = mobileKnowledgeDraftSource(originalClient, owner), epoch = context.current.epoch
@@ -262,6 +277,6 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
   const choices = initial.current.choices.filter(value => !draft.scope || !sameMobileKnowledgeDraftScope(value.scope, draft.scope))
   const copies = owner.recordIdentity() === recordId ? (owner.snapshot().record.knowledgeDraftConflicts ?? []).filter(value =>
     value.topicId === draft.topicId && value.entryId === draft.entryId && draft.scope && sameMobileKnowledgeDraftScope(value.scope, draft.scope)) : []
-  return { draft, storageIssue, notice, saving, checked, edit, save, inspect, adoptChecked,
+  return { draft, storageIssue, notice, saving, checked, edit, save, inspect, adoptChecked, retainedDraft, canReplace, confirmCopy,
     storageConflict: conflict.current !== null, keepDeviceConflict, choices, chooseStored, copies, localCopies }
 }

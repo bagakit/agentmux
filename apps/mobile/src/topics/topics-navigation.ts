@@ -15,7 +15,7 @@ export type KnowledgeNavigationIntent =
   | { type: 'knowledge-query'; scope: string | null; query: string }
   | { type: 'knowledge-search'; scope: string | null }
   | { type: 'knowledge-read'; scope: string | null; target: KnowledgeTarget }
-  | { type: 'knowledge-edit'; scope: string | null; target: KnowledgeTarget; mountKey: string; isNew?: boolean }
+  | { type: 'knowledge-edit'; scope: string | null; target: KnowledgeTarget; mountKey: string; draftKey?: string; isNew?: boolean }
   | { type: 'knowledge-back'; scope: string | null; to: 'list' | 'read' }
   | { type: 'knowledge-saved'; scope: string | null; editorToken: number; keepEditing: boolean }
 export type TopicsNavigationIntent = KnowledgeNavigationIntent
@@ -114,8 +114,9 @@ export function reduceTopicsNavigation(state: TopicsNavigationState, intent: Top
       const active = visit({ ...state, sources: sourcesForTarget(state, intent.scope), context: { ...state.context, topicId: intent.scope, mode: 'knowledge' }, knowledgeScope: intent.scope }, intent.scope)
       if (intent.type === 'knowledge-read') return withPosition(active, intent.scope, { ...position, reading: intent.target, view: 'read' })
       if (intent.type === 'knowledge-back') return withPosition(active, intent.scope, { ...position, view: intent.to === 'read' && position.reading ? 'read' : 'list', ...(intent.to === 'list' ? { reading: null } : {}) })
-      const editor = position.editor && sameTarget(position.editor, intent.target) ? position.editor
-        : { ...intent.target, token: state.nextToken, mountKey: intent.mountKey, ...(intent.isNew ? { isNew: true } : {}) }
+      const editor = position.editor && sameTarget(position.editor, intent.target) && position.editor.mountKey === intent.mountKey ? position.editor
+        : { ...intent.target, token: state.nextToken, mountKey: intent.mountKey,
+          ...(intent.draftKey ? { draftKey: intent.draftKey } : {}), ...(intent.isNew ? { isNew: true } : {}) }
       return withPosition({ ...active, nextToken: state.nextToken + 1 }, intent.scope, { ...position, view: 'edit', editor })
     }
   }
