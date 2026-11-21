@@ -22,6 +22,7 @@ import { beginAnchorSample } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
 import { integrityCaptured, exerciseIntegrity } from './integrity.mjs'
+import { exerciseDirectionalInput } from './directional-input.mjs'
 
 const [html, privateRoot, phase, preload, evidence, nodeExecutable, scene, mobileExercise, mobilePreload, proofMode] = process.argv.slice(2)
 app.on('window-all-closed', () => {})
@@ -103,7 +104,8 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
   const started = performance.now()
   try {
     switch (operation) {
-      case 'setup': return { config, phase, scene, terminalNeighbor, continuity: proofMode === 'continuity', ids: phase === 'restore' ? await ids() : null }
+      case 'setup': return { config, phase, scene, terminalNeighbor, continuity: proofMode === 'continuity',
+        directionInput: proofMode === 'direction-input', ids: phase === 'restore' ? await ids() : null }
       case 'spatial-read': return await spatial.read()
       case 'spatial-commit': return await spatial.commit(args[0])
       case 'providers': return await runtime.providerCatalog(args[0])
@@ -441,7 +443,9 @@ app.whenReady().then(async () => {
       result.passed = true
       return
     }
-    if (scene === 'surfaces') result.surfaces = await exerciseSurfaces({ read, click, shot, until, copies,
+    if (proofMode === 'direction-input') result.directionInput = await exerciseDirectionalInput({ read, ready, shot, scene, phase,
+      native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })
+    else if (scene === 'surfaces') result.surfaces = await exerciseSurfaces({ read, click, shot, until, copies,
       resize: async (width: number) => { win.setContentSize(width, win.getContentSize()[1]); await ready(`innerWidth === ${width}`) } })
     else if (scene === 'integrity') result.integrity = await exerciseIntegrity({ read, click, shot, until, append, appendRow, phase,
       native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })
@@ -542,8 +546,10 @@ app.whenReady().then(async () => {
     result.unrelatedRuns = running.filter(run => run.runId === result.isolation?.unrelated.runId)
     assert.deepEqual(result.runs.map((run: any) => run.runId), [result.ids.runId])
     assert.equal(running.length, 1 + (result.isolation ? 1 : 0), 'Only the exact original and explicitly controlled unrelated Run exist')
-    if (scene === 'dense' || scene === 'longbody') assert.equal(result.inflightSelection.passed, true, 'The selected original anchor survives any in-flight earlier page')
-    if (scene === 'dense' || scene === 'longbody') assert.equal(result.delayedPageSelection.passed, true, 'An actual delayed earlier page cannot move the selected original record')
+    if (proofMode !== 'direction-input' && (scene === 'dense' || scene === 'longbody')) {
+      assert.equal(result.inflightSelection.passed, true, 'The selected original anchor survives any in-flight earlier page')
+      assert.equal(result.delayedPageSelection.passed, true, 'An actual delayed earlier page cannot move the selected original record')
+    }
     result.passed = true
   } catch (error: any) {
     result.failure = { name: error.name, message: error.message, stack: error.stack, ...(error.details ? { details: error.details } : {}) }

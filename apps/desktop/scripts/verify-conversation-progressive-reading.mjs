@@ -17,6 +17,7 @@ const args = process.argv.slice(2), compileOnly = args.includes('--compile-only'
 const costPairs = args.includes('--cost-pairs')
 const readingPattern = args.includes('--reading-pattern')
 const continuity = args.includes('--continuity-sample')
+const directionInput = args.includes('--direction-input')
 const terminalNeighbor = args.includes('--terminal-neighbor')
 const terminalScopeMutation = args.includes('--terminal-scope-mutation')
 assert.ok(!terminalScopeMutation || terminalNeighbor)
@@ -27,12 +28,14 @@ assert.ok(Number.isInteger(anchorAttempts) && anchorAttempts >= 0 && anchorAttem
 const preparation = args.includes('--prepare') || compileOnly || anchorAttempts > 0
 const sceneOption = args.find(value => value.startsWith('--scene='))?.slice('--scene='.length)
 const mobileFixture = args.find(value => value.startsWith('--mobile-fixture='))?.slice('--mobile-fixture='.length) ?? path.join(root, 'apps/mobile/scripts/fixtures/conversation-progressive-reading')
-const scenes = terminalNeighbor ? ['dense'] : sceneOption ? [sceneOption] : costPairs || continuity ? ['dense', 'longbody'] : sceneNames
+const scenes = terminalNeighbor ? ['dense'] : sceneOption ? [sceneOption] : costPairs || continuity || directionInput ? ['dense', 'longbody'] : sceneNames
 assert.ok(scenes.length && scenes.every(scene => sceneNames.includes(scene)), 'Select a known nonempty scene')
 if (anchorAttempts) assert.deepEqual(scenes, ['dense'], 'Anchor attempts exercise only the dense counterexample')
 if (readingPattern) assert.ok(!anchorAttempts && !costPairs && !terminalNeighbor && scenes.length === 1, 'Pattern trials exercise one scene in both original hosts')
 if (continuity) assert.ok(!compileOnly && !anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern &&
   scenes.every(scene => ['dense', 'longbody'].includes(scene)), 'Continuity samples use the dense and long-body reading scenes')
+if (directionInput) assert.ok(!anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern && !continuity &&
+  scenes.every(scene => ['dense', 'longbody'].includes(scene)), 'Directional input uses the original dense and long-body reading scenes')
 if (costPairs) { assert.equal(anchorAttempts, 0); assert.deepEqual(scenes, ['dense', 'longbody'], 'Cost comparison keeps both approved transcript inputs') }
 const evidence = path.resolve(args.find(value => !value.startsWith('--')) ?? path.join(root, '.tmp/conversation-progressive-reading-' + crypto.randomUUID()))
 const require = createRequire(path.join(root, 'apps/desktop/package.json')), { build } = await import(pathToFileURL(require.resolve('vite')).href)
@@ -100,7 +103,7 @@ const plugin = (browser, variant = 'scheduled') => ({ name: 'exact-conversation-
     if (mutation) return returned
   } })
 const priorEnvironment = new Map(['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'AGENTMUX_MESSAGE_QUEUE_PATH'].map(name => [name, process.env[name]]))
-const receipt = { schema: 'agentmux.conversation-progressive-reading.v1', passed: false, sourceBound: false, preparation, compileOnly, anchorAttempts, costPairs, continuity,
+const receipt = { schema: 'agentmux.conversation-progressive-reading.v1', passed: false, sourceBound: false, preparation, compileOnly, anchorAttempts, costPairs, continuity, directionInput,
   startedAt: Date.now(),
   candidate: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim(), phases: [], loaded: [], cssInputs, visualPaths: [],
   independentVisualReview: 'not-performed', boundary: 'Private real Electron and Runtime; controlled native transcript. This runner records a bounded candidate sample. Repeated baseline comparison, Mobile, physical-device operation and independent aesthetic acceptance are separate evidence.' }
@@ -178,7 +181,7 @@ try {
   }
   receipt.transforms = [...transforms.values()]
   if (costPairs) assert.equal(receipt.transforms.length, 1)
-  if (mobileFixture && !anchorAttempts && !costPairs && !terminalNeighbor && !continuity) {
+  if (mobileFixture && !anchorAttempts && !costPairs && !terminalNeighbor && !continuity && !directionInput) {
     const { buildMobile } = await import(pathToFileURL(path.resolve(mobileFixture, 'build.mjs')).href)
     mobileBuild = await buildMobile({ root, output: path.join(privateRoot, 'renderer') })
     for (const [file, sha256] of Object.entries(mobileBuild.source)) if (!file.includes('/node_modules/') && !file.startsWith('node_modules/'))
@@ -220,7 +223,7 @@ try {
       const resultFile = path.join(runEvidence, `${scene}-${phase}.json`)
       await fs.rm(resultFile, { force: true })
       const exit = await runProbeProcess(electron, [bootstrap, path.join(privateRoot, variant === 'immediate' ? 'renderer-immediate/index.html' : 'renderer/index.html'), sceneRoot, phase,
-        path.join(privateRoot, 'preload/preload.cjs'), runEvidence, process.execPath, scene, mobileBuild?.exercise ?? '', mobileBuild?.preload ?? '', costPairs ? 'cost' : anchorAttempts ? 'anchor' : terminalNeighbor ? 'terminal-neighbor' : readingPattern ? 'reading-pattern' : continuity ? 'continuity' : 'acceptance', path.join(privateRoot, 'main/main.mjs'), root],
+        path.join(privateRoot, 'preload/preload.cjs'), runEvidence, process.execPath, scene, mobileBuild?.exercise ?? '', mobileBuild?.preload ?? '', costPairs ? 'cost' : anchorAttempts ? 'anchor' : terminalNeighbor ? 'terminal-neighbor' : readingPattern ? 'reading-pattern' : continuity ? 'continuity' : directionInput ? 'direction-input' : 'acceptance', path.join(privateRoot, 'main/main.mjs'), root],
       { temporaryRoot: processRoot, cwd: root, env, timeoutMs: 180000, onLine: line => { log.push(line); void fs.appendFile(logFile, line + '\n') } })
       await fs.writeFile(logFile, log.join('\n'))
       assert.equal(exit.timedOut, false, `${scene}/${phase}: private watchdog fired; read its stderr log`)
@@ -231,7 +234,8 @@ try {
       else assert.ok(actual.delayedPageSelection && actual.reads?.length, 'An anchor attempt must reach the original earlier-page commit')
       const seed = receipt.phases.find(item => item.scene === scene && item.phase === 'seed').actual
       if (phase === 'restore') { assert.notEqual(actual.pid, seed.pid); assert.deepEqual(actual.runs, seed.runs, 'Exact original Run/PID survives the separate App process'); assert.deepEqual(actual.unrelatedRuns, seed.unrelatedRuns) }
-      const images = terminalNeighbor ? ['current', 'terminal-neighbor'] : readingPattern ? ['current', 'ordinary-append'] : continuity ? ['current', 'ordinary-append', 'earlier'] : scene === 'surfaces' ? ['current', 'system', 'collaboration', 'captured-diff', 'captured-original', 'compact-mailbox', 'compact-mailbox-narrow', 'pending-terminal', 'narrow']
+      const images = directionInput ? ['current', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
+        : terminalNeighbor ? ['current', 'terminal-neighbor'] : readingPattern ? ['current', 'ordinary-append'] : continuity ? ['current', 'ordinary-append', 'earlier'] : scene === 'surfaces' ? ['current', 'system', 'collaboration', 'captured-diff', 'captured-original', 'compact-mailbox', 'compact-mailbox-narrow', 'pending-terminal', 'narrow']
         : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'ruler-captured', 'ruler-reopened', 'find-captured', 'narrow']
           : ['current', 'earlier', 'selected', 'narrow']
       for (const name of images) receipt.visualPaths.push({ path: path.relative(root, path.join(runEvidence, `${scene}-${phase}-${name}.png`)), sha256: hash(await fs.readFile(path.join(runEvidence, `${scene}-${phase}-${name}.png`))) })

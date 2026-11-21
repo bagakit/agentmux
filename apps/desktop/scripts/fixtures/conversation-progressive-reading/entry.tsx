@@ -20,6 +20,8 @@ import { acceptedEarlierWindow, earlierRequestWindow } from './earlier-frame.mjs
 import { observeReadingTasks } from './task-observation.mjs'
 import { mailboxMessageKey } from '../../../src/renderer/src/lib/session-mailbox-messages'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
+import type { ConversationReadWindow } from '@agentmux/core/conversation'
 import '../../../src/renderer/src/styles/index.css'
 
 const boundary = (window as any).readingBoundary, request = boundary.request
@@ -93,6 +95,10 @@ const mark = (type: string, detail?: unknown) => {
 for (const type of ['wheel', 'scroll', 'selectionchange']) document.addEventListener(type, event => {
   if (type === 'selectionchange' || event.target instanceof Element && event.target.closest('.activity-feed'))
     mark(type, event instanceof WheelEvent ? { deltaY: event.deltaY, trusted: event.isTrusted } : undefined)
+}, { capture: true, passive: true })
+if (setup.directionInput) for (const type of ['keydown', 'touchstart', 'touchmove', 'touchend']) document.addEventListener(type, event => {
+  if (event.target instanceof Element && event.target.closest('.activity-feed'))
+    mark(type, { trusted: event.isTrusted, ...(event instanceof KeyboardEvent ? { key: event.key } : {}) })
 }, { capture: true, passive: true })
 let nativeCut: string | undefined
 let released: { pending: object; returned?: { id: string; revision: number } } | undefined
@@ -240,7 +246,8 @@ let latestWitness: ReturnType<typeof nativeReadingWitness> = null
 function nativeReadingWitness(recordId: string, inViewport: boolean) {
   const viewport = feed()
   const body = viewport?.querySelector<HTMLElement>(`[data-native-record-id="${CSS.escape(recordId)}"] .log-turn__body`)
-  if (!viewport || !body?.textContent?.trim() || body.querySelector('.conversation-progressive-body__placeholder')) return null
+  if (!viewport || !body?.textContent?.trim() || setup.directionInput && body.matches('.conversation-progressive-body__placeholder') ||
+    body.querySelector('.conversation-progressive-body__placeholder')) return null
   const bounds = viewport.getBoundingClientRect(), rect = body.getBoundingClientRect()
   if (!rect.height || inViewport && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return null
   const query = { hostId: 'local', agentSessionId: ids.sessionId, expectedRunId: ids.runId,
@@ -254,6 +261,38 @@ function nativeReadingWitness(recordId: string, inViewport: boolean) {
   const at = performance.now()
   return { at, epochAt: performance.timeOrigin + at, recordId, windowId: accepted.id, revision: accepted.revision, cut: cut.checkpoint.cursor }
 }
+function directionState() {
+  const consumer = readingConsumer(), accepted = consumer?.accepted
+  if (!accepted || !consumer.matchesExpectedRun || !consumer.watch.bound || consumer.watch.binding ||
+    consumer.inFlight || consumer.loading || consumer.dirty || consumer.held) return null
+  const entry = (reads as { window: ConversationReadWindow }[]).findLast(({ window }) =>
+    window.complete && window.id === accepted.id && window.revision === accepted.revision)
+  if (!entry) return null
+  const originals = [...feed()?.querySelectorAll<HTMLElement>('[data-native-record-id]') ?? []]
+    .flatMap(node => node.dataset.nativeRecordId?.startsWith(`${setup.scene}-answer-`) ? [node.dataset.nativeRecordId] : [])
+  return { id: accepted.id, revision: accepted.revision, count: accepted.recordCount, navigation: entry.window.navigation,
+    originals, readIndex: reads.length, eventIndex: events.length }
+}
+function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
+  const viewport = feed()!
+  const bounds = viewport.getBoundingClientRect()
+  const tail = viewport.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+  const extent = tail.getBoundingClientRect().top - bounds.top + viewport.scrollTop
+  viewport.scrollTop = direction === 'older' ? Math.min(160, Math.max(0, extent - bounds.height))
+    : Math.max(0, extent - bounds.height - 160)
+  markProgrammaticReadingScroll(viewport, 'navigation')
+  if (focusRecord) {
+    const target = [...viewport.querySelectorAll<HTMLElement>('.log-turn[tabindex="-1"]')].find(node => {
+      const rect = node.getBoundingClientRect()
+      return rect.height > 0 && rect.bottom > bounds.top + 40 && rect.top < bounds.bottom - 40
+    })
+    target?.focus({ preventScroll: true })
+    if (!target || target !== viewport.ownerDocument.activeElement) throw Error('No original reading record accepted keyboard focus')
+  } else if (viewport.contains(viewport.ownerDocument.activeElement)) (viewport.ownerDocument.activeElement as HTMLElement).blur()
+  const x = bounds.left + bounds.width * .44, startY = bounds.top + bounds.height * .29, endY = bounds.top + bounds.height * .71
+  if (!viewport.contains(document.elementFromPoint(x, startY))) throw Error('The native gesture would miss the original reader')
+  return { x, startY, endY, top: viewport.scrollTop }
+}
 ;(window as any).readingProof = {
   ids, reads, metrics, errors, events, mark,
   snapshotMetrics() {
@@ -261,6 +300,8 @@ function nativeReadingWitness(recordId: string, inViewport: boolean) {
   },
   inFlightCalls() { return [...pendingCalls] },
   consumer: readingConsumer,
+  directionState,
+  prepareDirection,
   inputHistoryReads,
   originalInput(recordId: string) {
     const original = inputHistoryReads.findLast(({ reference, input, page }) => reference.hostId === 'local' &&
