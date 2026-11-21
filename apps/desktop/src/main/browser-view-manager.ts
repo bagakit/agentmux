@@ -4771,15 +4771,18 @@ export class BrowserViewManager {
   }
 
   /**
-   * Synchronize the loaded drawable source without changing its policy or geometry.
+   * Synchronize the current drawable source without changing its policy or geometry.
    * A capture source can be visible in its hidden shell without a native input lease.
    * Electron's setter also synchronizes its owner and platform view; reapplying bounds alone
-   * does not guarantee a drawable surface. Run at load/show/promotion edges, not every layout.
+   * does not guarantee a drawable surface. Run at commit/show/promotion edges, not every layout.
    * Actual same-policy recovery evidence: browser-main-retained-policy-native-diagnostic.md.
    */
   private synchronizeDrawablePage(entry: BrowserEntry, view: WebContentsView): void {
-    if (!this.owns(entry, view) || !view.getVisible() || !entry.bounds || view.webContents.isLoading() || !view.webContents.getURL()) return
-    view.webContents.setBackgroundThrottling(view.webContents.getBackgroundThrottling())
+    if (!this.owns(entry, view) || !view.getVisible() || !entry.bounds) return
+    const contents = view.webContents
+    // Pending resources cannot hold the compositor of a committed document.
+    if (!contents.getURL() || (contents.isLoading() && entry.committedNavigationId !== entry.navigationId)) return
+    contents.setBackgroundThrottling(contents.getBackgroundThrottling())
   }
 
   private cancelRecoveryPreview(entry: BrowserEntry): void {
@@ -5372,9 +5375,6 @@ export class BrowserViewManager {
     contents.on('did-stop-loading', () => {
       if (!this.owns(entry, view)) return
       entry.certificateDecision?.settle(false)
-      // did-finish-load can still report isLoading() === true; synchronize only once
-      // Electron's public loading state has settled, retaining the current page policy.
-      this.synchronizeDrawablePage(entry, view)
       this.sampleRecoveryPreview(entry, view)
       const request = entry.pageAppearanceNavigation
       if (this.onPageAppearance && request && request.navigationId === entry.committedNavigationId && request.committedUrl === contents.getURL() && !entry.error) request.title = contents.getTitle().slice(0, BROWSER_PAGE_MEMORY_MAX_TITLE_LENGTH)
@@ -5398,6 +5398,7 @@ export class BrowserViewManager {
       entry.requestedUrl = url
       entry.error = null
       this.schedulePageMemory(entry, view)
+      this.synchronizeDrawablePage(entry, view)
       this.emit(entry)
       // A site without a zoom of its own reads 100% here; Chromium's commit observer applies the default after this one.
       setImmediate(() => { if (this.owns(entry, view)) this.observeZoom(entry) })
