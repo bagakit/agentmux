@@ -5,6 +5,9 @@ import { resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..')
 const variants = {
+  'mislabel-parked-group-input': ['apps/host/src/mote-group.ts',
+    "return { ...identity, status: 'pending', ...(receipt.continuation ? { continuation: receipt.continuation } : {}),",
+    "return { ...identity, status: receipt.continuation ? 'failed' : 'pending',"],
   'group-directory-wrong-address': ['apps/host/src/mote-group-store.ts',
     "url: formatAmuxObjectLink({ kind: 'mote-group', groupId: id })", "url: formatAmuxObjectLink({ kind: 'mote-group', groupId: 'wrong-group' })"],
   'wait-for-live-group-history': ['apps/host/src/mote-group.ts', "const stored = input.receiptProjection === 'stored'", 'const stored = false'],

@@ -1097,6 +1097,11 @@ it.each(['temporary receipt failure', 'recorded input absent'] as const)('reconc
   await original.close()
 
   const replacement = await fixture(root), restarted = await replacement.start(undefined, undefined, undefined, false)
+  const parked = await view(restarted.rpc, message.id)
+  expect(parked.messages[0]).toMatchObject({ id: message.id, body, deliveries: [
+    { operationId: core.agentPromptInputId(key), status: 'pending', continuation: 'rejoin-wait' }
+  ] })
+  expect(replacement.send).not.toHaveBeenCalled()
   const inspect = replacement.client.inspectAgentInput.bind(replacement.client)
   let reads = 0
   const fault = vi.spyOn(replacement.client, 'inspectAgentInput').mockImplementation(async (selector, caller) => {

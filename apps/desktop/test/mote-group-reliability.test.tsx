@@ -225,6 +225,26 @@ it('opens Group Topic files by group identity with relative paths and rejects a 
   expect(container.textContent).not.toContain('Another Topic content')
 })
 
+it('continues a saved member wait from its visible reason and the original message', async () => {
+  const { root, container } = mount(), member = group.members[0]!
+  const delivery = { moteId: member.moteId, operationId: 'original-operation', status: 'pending', continuation: 'rejoin-wait',
+    issue: '原生文件已分离，请先核对原会话。' } as const
+  const message: MoteGroupMessage = { id: 'waiting-publication', groupId: group.id, sequence: 1, createdAt: 1, body: 'Original question',
+    author: { kind: 'human', id: 'viewer' }, deliveries: [delivery] }
+  const call = vi.fn(async (method: string) => method === 'space.mote.group.retry'
+    ? { delivery: { moteId: member.moteId, operationId: delivery.operationId, status: 'accepted' } }
+    : { group, messages: [message], nextBeforeSequence: null, viewerId: 'viewer' })
+  await act(async () => root.render(<MoteGroupConversation call={call as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
+  const original = container.querySelector('[data-group-message-id="waiting-publication"]')!
+  expect(original.querySelector('summary')?.textContent).toContain('1 位成员待接续')
+  const row = original.querySelector('[aria-label="投递进展"] [data-status="continuation"]')!
+  expect(row.querySelector('small')?.textContent).toContain(delivery.issue)
+  const action = row.querySelector('button')!
+  expect(action.textContent).toBe('继续投递')
+  await act(async () => action.click())
+  expect(call).toHaveBeenCalledWith('space.mote.group.retry', { groupId: group.id, messageId: message.id, memberId: member.moteId })
+})
+
 it('shows the exact group assignment and its reported recipient after unrelated messages', async () => {
   const { root, container } = mount()
   const member = group.members[0]!
