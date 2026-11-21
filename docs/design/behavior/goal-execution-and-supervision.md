@@ -41,6 +41,8 @@ Source-qualified 新请求在任何连接或 Core 准备前，由同一 Demand �
 
 ## 委派回报与责任接续
 
+Supervisor 在开始、阶段交接和收尾时读回原计划、尝试、报告和评审，逐项核对项目实际交付都归到对应 Ticket。未登记的就绪项由 Supervisor 分派或安排对账，已开放的项由执行者认领。有原尝试时沿它回收、报告或续作。无原尝试的已完成工作，可把确切产物版本和原检查交给执行者，按原 Ticket 提交报告供独立复核；按 [Ticket 交付合同](goal-plans-and-tickets.md#交付核验与自动接续)核验证据与原身份。现场阻塞只影响该项及有依赖的后继，其他就绪项继续。
+
 Goal 的委派沿 Core 原通信 dispatch 和实际独立 AgentSession，保存原 source message、operation、Host、owner／worker、Run、冻结任务正文及资料来源；Goal 持有业务关联和逐成功标准的报告，Core 持有通信、投递与回复事实。委派不更换 Supervisor，只有显式交接修改责任。Mote 的执行 cwd 与 Goal Project 分别成立，准确发现目标，不从名称、正文或显示位置推定执行身份。
 
 执行者每轮从原 Goal 和 Ticket 开始。核对当前尝试、依赖、验收和项目现状，再按仍有效的责任推进。完成时复核原 Ticket 和可复验的交付证据，从 Goal 读取当前 Supervisor，沿准确的原委派提交交付并交接给当前负责人。改派时保存原交付的签名谱系和接收记录。
