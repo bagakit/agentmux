@@ -53,8 +53,7 @@ describe('original Inbox and independent A2A reference notification', () => {
     expect(frozen.wire).toBe('<amux>\n<a2a from="sender" msg-id="first" read-via="message --skill" />\n<a2a from="sender" msg-id="second" read-via="message --skill" />\n<reminder>' + AGENTMUX_A2A_REFERENCE_REMINDER + '</reminder>\n</amux>')
     const reading = parseAgentMuxMessagePrefix(frozen.wire)!
     expect(reading.body).toBe('')
-    expect(reading.reminder?.text).toContain('When relevant to your task, read "$AGENTMUX_CLI" message --skill')
-    expect(reading.reminder?.text).toContain('message read --message-id MID with each exact original MID before acting or replying')
+    expect(reading.reminder?.text).toContain('Read relevant original messages by exact MID with amux message read before acting.')
     expect(frozen.wire).not.toContain(originals[0]!.body)
     const reopened = new DurableAgentMuxMessageQueue(queue.path)
     expect(await reopened.readNotification(frozen.notificationId)).toEqual(frozen)
@@ -110,6 +109,21 @@ describe('original Inbox and independent A2A reference notification', () => {
     expect(notification?.messageIds).toEqual(['large-original'])
     expect(decodedBodies).toEqual([])
     expect(notification?.wire).not.toContain(hidden)
+  })
+
+  it('tells a Group Thread how to continue only from a stored Group discussion reference', async () => {
+    const queue = await fixture()
+    const original = message('private-group-message', { body: 'Private contents', application: {
+      schema: 'agentmux.mote-group.discussion.v1', data: { groupId: 'group', messageId: 'public-question' }
+    } })
+    await queue.append(message('ordinary-message'), { deliveryMode: 'reference' })
+    await queue.append(original, { deliveryMode: 'reference' })
+    const frozen = (await queue.prepareNotification(notice('group-notice')))!
+    const reading = parseAgentMuxMessagePrefix(frozen.wire)!
+    expect(reading.references?.map(reference => reference.declaredMessageId)).toEqual(['ordinary-message', 'private-group-message'])
+    expect(reading.reminder?.text).toContain('amux space mote group discuss')
+    expect(frozen.wire).not.toContain(original.body)
+    expect(frozen.wire).not.toContain('public-question')
   })
 
   it('does not rewrite frozen references for later arrivals or remind again because bodies remain unread', async () => {
@@ -252,7 +266,7 @@ describe('original Inbox and independent A2A reference notification', () => {
     await queue.append(original)
     await queue.preparePrompt(original.messageId!, async () => condition)
     const before = await queue.readByMessageId(original.messageId!)
-    await queue.append(original, { deliveryMode: 'reference' })
+    await expect(queue.append(original, { deliveryMode: 'reference' })).rejects.toMatchObject({ code: 'MESSAGE_ID_CONFLICT' })
     expect(await queue.readByMessageId(original.messageId!)).toEqual(before)
     expect(await queue.pendingNotificationRecipients()).toEqual([])
     expect(await queue.prepareNotification(notice('must-not-rewrite-original'))).toBeNull()
