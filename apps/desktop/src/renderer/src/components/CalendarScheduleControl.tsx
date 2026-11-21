@@ -6,6 +6,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { useLauncherState } from '../lib/launcher-state'
 import { useScheduleRecords } from '../lib/schedule-controller'
 import { useScheduleClock } from '../lib/schedule-clock'
+import { scheduleCreatorKey } from '../lib/schedule-sources'
 import { ScheduleArrangementRow } from './ScheduleArrangementRow'
 import { ScheduleCreateForm } from './ScheduleCreateForm'
 import { useAppStore } from '../store'
@@ -31,6 +32,9 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
   progressConfigured?: boolean
 }) {
   const draftKey = useMemo(() => 'schedule-create:' + (initialMessageContext ? 'source:' : '') + JSON.stringify(target ?? mote?.target), [target, mote?.target, !!initialMessageContext])
+  const [hiddenPersonal, setHiddenPersonal] = useState<string>()
+  const personalKey = target && !mote ? scheduleCreatorKey(target) : undefined
+  const personalVisible = !personalKey || hiddenPersonal !== personalKey
   const [creationKind, setCreationKind] = useState<'schedule' | 'progress'>('schedule')
   const [opened, setOpened] = useState<{ mode: AutomationEditor; draftKey: string } | null>(null)
   const editor = opened?.draftKey === draftKey ? opened.mode : null
@@ -62,7 +66,10 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
   useEffect(() => { onStatusChange?.(status) }, [status, onStatusChange])
   function renderArrangements() {
     const timezone = automationCalendarTimezone(resolveAutomationPreferences(useAppStore.getState().config?.automation))
-    return <ol className="calendar-schedules__list">{source.records.map(record =>
+    const visible = personalVisible ? source.records : source.records.filter(record =>
+      !record.createdByAgent || scheduleCreatorKey(record.createdByAgent) !== personalKey)
+    if (!visible.length) return <p className="continuous-progress-control__help">No visible arrangements.</p>
+    return <ol className="calendar-schedules__list">{visible.map(record =>
       <ScheduleArrangementRow key={record.loopId} schedule={record} timezone={timezone} now={now} onReceipt={source.accept} quickActions={!!unified} />)}</ol>
   }
   if (!detailsPresented) return null
@@ -82,6 +89,10 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
         {progress ? <div className="automation-progress-row">{progress}
           {progressConfigured ? <button type="button" ref={editButton} className="automation-button automation-progress-edit" aria-label="Edit continuous progress" onClick={() => openEditor('progress')}><EditIcon size={13} aria-hidden="true" />Edit</button> : null}
         </div> : null}
+        {personalKey ? <label className="calendar-schedules__personal-filter">
+          <input type="checkbox" checked={personalVisible} onChange={event => setHiddenPersonal(event.target.checked ? undefined : personalKey)} />
+          <span>Personal calendar</span>
+        </label> : null}
         {source.records.length > 0 && renderArrangements()}
         {empty && !unified && <p className="continuous-progress-control__help automation-empty">{mote ? 'No saved arrangements for this Mote.' : 'No saved arrangements for this Agent.'}</p>}
         {empty && unified && !pendingCreation && !progress && <div className="automation-empty">

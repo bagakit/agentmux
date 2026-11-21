@@ -5,6 +5,11 @@ import '../styles/schedule-thumbnail.css'
 
 type Timing = Pick<ContinuousProgressLoop, 'everyMs' | 'calendar'>
 
+type ThumbnailEntry = Pick<ScheduleCatalogEntry, 'source' | 'preview'> & {
+  reference: Pick<ScheduleCatalogEntry['reference'], 'scheduleId'>
+  defaultTiming?: Timing
+}
+
 const week = Array.from({ length: 7 }, (_, index) => index + 1)
 const day = 86_400_000
 const accents = ['jade', 'iris', 'sky', 'amber', 'coral', 'cobalt'] as const
@@ -22,11 +27,12 @@ function cadence(timing: Timing) {
   if (everyMs !== undefined) {
     const minutes = everyMs / 60_000
     const daily = everyMs % day === 0 ? everyMs / day : 0
-    const label = daily && daily % 7 === 0 ? daily / 7 + 'w' : daily ? daily + 'd' : minutes % 60 === 0 ? minutes / 60 + 'h' : minutes + 'm'
+    const [value, unit] = daily && daily % 7 === 0 ? [daily / 7, 'wk'] : daily ? [daily, 'day']
+      : minutes % 60 === 0 ? [minutes / 60, 'hr'] : [Number(minutes.toFixed(2)), 'min']
     const step = daily > 0 ? Math.ceil(daily / 7) * 1440
       : minutes <= 60 ? 15 : minutes <= 7 * 60 ? 60 : Math.ceil(minutes / 7)
     const marks = week.map(index => Math.floor(index * step / minutes) > Math.floor((index - 1) * step / minutes))
-    return { label, marks }
+    return { label: String(value), unit, marks }
   }
   const rule = calendar!
   if (rule.kind === 'once') return { label: rule.date?.slice(5) ?? rule.time, marks: week.map(index => index === 1) }
@@ -40,7 +46,7 @@ function cadence(timing: Timing) {
 
 /** The same decorative projection reads the offered rule, an edited draft, or the saved arrangement. */
 export function ScheduleThumbnail({ entry, timing = entry.defaultTiming, avatar, compact = false }: {
-  entry: ScheduleCatalogEntry; timing?: Timing; avatar?: ReactNode; compact?: boolean
+  entry: ThumbnailEntry; timing?: Timing | undefined; avatar?: ReactNode; compact?: boolean
 }) {
   const [failedImage, setFailedImage] = useState<string>()
   const official = entry.source === 'official'
@@ -49,9 +55,10 @@ export function ScheduleThumbnail({ entry, timing = entry.defaultTiming, avatar,
   const id = entry.reference.scheduleId
   const fallbackTone = accents[Array.from(id).reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) >>> 0, 0) % accents.length]
   const tone = official ? officialAccents[id] ?? fallbackTone : fallbackTone
-  const pattern = showCalendar ? cadence(timing.everyMs !== undefined || timing.calendar ? timing : entry.defaultTiming) : null
+  const rule = timing?.everyMs !== undefined || timing?.calendar ? timing : entry.defaultTiming
+  const pattern = showCalendar && rule && (rule.everyMs !== undefined || rule.calendar) ? cadence(rule) : null
   return <span className="schedule-thumbnail" aria-hidden="true" data-schedule-thumbnail={official ? 'official' : 'community'}
-    data-tone={tone} data-compact={compact || undefined} data-kind={pattern ? image ? 'both' : 'calendar' : 'image'}>
+    data-tone={tone} data-compact={compact || undefined} data-kind={pattern ? image ? 'both' : 'calendar' : image ? 'image' : 'identity'}>
     {image ? <img className="schedule-thumbnail__cover" src={image} alt="" draggable={false} loading="lazy"
       onError={() => setFailedImage(image)} /> : null}
     {official ? <span className="schedule-thumbnail__identity">
@@ -59,7 +66,7 @@ export function ScheduleThumbnail({ entry, timing = entry.defaultTiming, avatar,
       <span className="schedule-thumbnail__avatar">{avatar}</span>
     </span> : null}
     {pattern ? <span className="schedule-thumbnail__pattern">
-      <strong>{pattern.label}</strong>
+      <strong>{pattern.label}{pattern.unit ? <small>{pattern.unit}</small> : null}</strong>
       <span className="schedule-thumbnail__marks">
         {pattern.marks.map((active, index) => <i key={index} data-beat={active || undefined} />)}
       </span>

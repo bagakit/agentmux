@@ -8,7 +8,6 @@
   border: 1px solid var(--line-soft);
   border-radius: 13px;
   background: var(--surface-2);
-  box-shadow: inset 0 1px 1px #0000000d;
 }
 .mote-calendar__subscribe-tools > button { border: 1px solid transparent; gap: 6px; border-radius: 9px; font-weight: 620; }
 .mote-calendar__subscribe-tools > .mote-calendar__saved-button[aria-expanded="true"] {
@@ -32,20 +31,54 @@
 }
 .mote-calendar__subscriptions h4 { margin: 0 0 var(--sp-2); font-size: 0.8rem; }
 .mote-calendar__subscriptions ul { padding: 0; margin: 0; list-style: none; }
-.mote-calendar__subscriptions li { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line-soft); border-radius: 12px; margin-block: 6px; background: var(--surface-1); }
-.mote-calendar__subscriptions li input { margin-block-start: 2px; }
-.mote-calendar__subscriptions li > div { display: grid; min-width: 0; }
+.mote-calendar__subscriptions li {
+  display: grid;
+  grid-template-columns: 16px 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-block-size: 58px;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--line-soft);
+}
+.mote-calendar__subscriptions li input { margin: 0; }
+.mote-calendar__subscription-copy { display: grid; gap: 2px; min-inline-size: 0; overflow-wrap: anywhere; }
+.mote-calendar__subscription-title { font-size: var(--fs-meta); font-weight: 640; }
 .mote-calendar__subscriptions li button {
-  justify-self: start; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer;
-  text-align: start; font: inherit; font-weight: 600; overflow-wrap: anywhere;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: start;
+  font-family: inherit;
 }
 .mote-calendar__subscriptions li button:hover { text-decoration: underline; }
-.mote-calendar__subscription-meta { display: grid; gap: 2px; margin-top: 3px; overflow-wrap: anywhere; }
-.mote-calendar__subscriptions :is(small, p) { color: var(--text-2); }
+.mote-calendar__subscriptions .mote-calendar__manage-care { margin-block-start: 2px; color: var(--green-text); font-size: var(--fs-meta); }
+.mote-calendar__subscription-meta { display: grid; gap: 2px; }
+.mote-calendar__subscriptions :is(small, p) { color: var(--text-2); font-size: var(--fs-meta); }
+.mote-calendar__personal-icon {
+  display: grid;
+  place-items: center;
+  block-size: 40px;
+  border-radius: 7px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  color: var(--text-2);
+}
 
 @container mote-calendar (max-width: 650px) {
   .mote-calendar__content { flex-direction: column; }
-  .mote-calendar__subscriptions { flex: 0 1 auto; max-block-size: 40%; border-inline-end: 0; border-block-end: 1px solid var(--line-soft); }
+  .mote-calendar__subscriptions {
+    flex: 0 1 auto;
+    max-block-size: min(51%, 15rem);
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--line-soft);
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+  }
+  .mote-calendar__subscriptions li { min-block-size: 54px; padding-block: 6px; }
 }
 
 .schedule-subscription-dialog {
@@ -159,14 +192,9 @@
   font-size: var(--fs-meta);
   font-weight: 560;
 }
-.schedule-subscription-dialog__group ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.schedule-subscription-dialog__entry { border: 1px solid var(--line-soft); border-radius: 15px; background: var(--surface-1); }
-.schedule-subscription-dialog__entry:focus-within { border-color: var(--line); }
-.schedule-subscription-dialog__entry[data-expanded] {
-  border-color: var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
+.schedule-subscription-dialog__group ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.schedule-subscription-dialog__entry { border-block-end: 1px solid var(--line-soft); }
+.schedule-subscription-dialog__entry[data-expanded] { background: var(--surface-2); }
 .schedule-subscription-dialog__row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

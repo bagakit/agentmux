@@ -131,7 +131,8 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
         {schedule.status !== 'stopped' ? <>
           {!quickActions ? <Button type="button" disabled={operation.busy || !!operation.pending || schedule.revision === undefined}
             onClick={() => mutate(schedule.status === 'active' ? 'pause' : 'resume')}>{schedule.status === 'active' ? 'Pause arrangement' : 'Resume arrangement'}</Button> : null}
-          <Button type="button" disabled={operation.busy || !!operation.pending || schedule.revision === undefined} onClick={() => mutate('cancel')}>{schedule.subscription ? 'Cancel subscription' : 'Cancel arrangement'}</Button>
+          {!heartbeat ? <Button type="button" disabled={operation.busy || !!operation.pending || schedule.revision === undefined}
+            onClick={() => mutate('cancel')}>{schedule.subscription ? 'Cancel subscription' : 'Cancel arrangement'}</Button> : null}
         </> : null}
       </div>
       {inspection ? <p role="status">{inspection}</p> : null}

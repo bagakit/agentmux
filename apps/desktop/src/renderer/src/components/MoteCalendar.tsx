@@ -4,7 +4,7 @@ import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { DateTime } from 'luxon'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import type { ContinuousProgressLoop, ScheduleCreator } from '@agentmux/core/continuous-progress-scheduler'
 import { projectScheduleOccurrences, sliceScheduleOccurrences } from '@agentmux/core/schedule-calendar'
 import { automationCalendarTimezone, resolveAutomationPreferences } from '../../../shared/automation-preferences'
 import type { SessionSnapshot } from '../../../shared/contracts'
@@ -32,6 +32,7 @@ import { MoteQuickModeDialog } from './MoteQuickMode'
 import { useMoteHeartbeatReading } from '../lib/mote-heartbeat-reading'
 import { moteHeartbeatReadingPresentation } from '../lib/mote-heartbeat-presentation'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
+import { scheduleCreatorKey } from '../lib/schedule-sources'
 
 const Search = semanticIconComponent('action.search')
 const ChevronLeft = semanticIconComponent('navigation.back')
@@ -39,11 +40,20 @@ const ChevronRight = semanticIconComponent('navigation.forward')
 const Plus = semanticIconComponent('action.create')
 const Heartbeat = semanticIconComponent('object.heartbeat')
 const CalendarSources = semanticIconComponent('object.schedule')
+const Person = semanticIconComponent('object.agent')
+const automaticCare = { source: 'official', reference: { scheduleId: 'mote-heartbeat' } } as const
 const Close = semanticIconComponent('action.close')
 type CalendarMode = 'day' | 'three-days' | 'week' | 'month' | 'upcoming'
 const hourLabel = (hour: number) => String(hour).padStart(2, '0') + ':00'
 const hoursOfDay = Array.from({ length: 24 }, (_, hour) => hour)
 const formatCount = new Intl.NumberFormat()
+
+function toggleSource(previous: ReadonlySet<string>, key: string, show: boolean) {
+  const next = new Set(previous)
+  if (show) next.delete(key)
+  else next.add(key)
+  return next
+}
 
 /** Exact directory facts only. A logical path or scratch container never grants scope. */
 export function moteScheduleQueries(scope: MoteWorkfaceScope): ScheduleQuery[] {
@@ -88,19 +98,33 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     avatarWorkspaceId={avatarTarget?.avatarTarget?.workspaceId} avatarTopicId={avatarTarget?.avatarTarget?.topicId}
     avatarObjectKey={avatarTarget?.avatarTarget?.objectKey} visible={false} />
   const [hiddenSubscriptions, setHiddenSubscriptions] = useState<ReadonlySet<string>>(() => new Set())
+  const [hiddenPersonalCalendars, setHiddenPersonalCalendars] = useState<ReadonlySet<string>>(() => new Set())
   const subscribeTrigger = useRef<HTMLButtonElement>(null)
   const scheduleScopeKey = JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id])
   const catalogOpen = active && catalogScope === scheduleScopeKey
-  const care = useMoteHeartbeatReading(scope, catalogOpen)
+  const sourcesOpen = active && subscriptionsOpen
+  const care = useMoteHeartbeatReading(scope, Boolean(mote.target) && (catalogOpen || sourcesOpen))
   const carePresentation = moteHeartbeatReadingPresentation(care.saved, care.unavailable)
   const currentHeartbeat = care.saved?.maintenance?.schedule
+  const careSource = {
+    label: care.loading && !care.saved ? 'Checking care…' : carePresentation.label,
+    detail: carePresentation.detail,
+    ...(currentHeartbeat && !care.unavailable && carePresentation.state !== 'unknown' ? { schedule: currentHeartbeat } : {})
+  }
+  const mainConversation = care.saved?.defaults.conversation
   const careControl = useRef<HTMLButtonElement>(null)
   const [careScope, setCareScope] = useState<string>()
   const searchTrigger = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const normalizedSearch = search.trim().toLocaleLowerCase()
-  const filtering = Boolean(normalizedSearch || hideHeartbeat || statusFilter !== 'all')
-  function clearFilters() { setSearch(''); setStatusFilter('all'); setHideHeartbeat(false) }
+  const filtering = Boolean(normalizedSearch || hideHeartbeat || hiddenSubscriptions.size || hiddenPersonalCalendars.size || statusFilter !== 'all')
+  function clearSearchFilters() { setSearch(''); setStatusFilter('all') }
+  function showAllSources() {
+    clearSearchFilters()
+    setHideHeartbeat(false)
+    setHiddenSubscriptions(new Set())
+    setHiddenPersonalCalendars(new Set())
+  }
   useEffect(() => { if (searchOpen) searchInput.current?.focus() }, [searchOpen])
   const [showEnded, setShowEnded] = useState(false), [navigationIssue, setNavigationIssue] = useState<string>()
   const [createRequest, setCreateRequest] = useState<CalendarCreateSelection>()
@@ -128,7 +152,42 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const subscriptions = useMemo(() => source.records.flatMap((record, index) => record.subscription && record.status !== 'stopped'
     ? [{ record, title: record.subscription.definition.title, discussion: record.moteWork?.kind === 'internal'
       ? record.moteWork.thread === 'reuse' ? 'Dedicated Thread' : 'New Thread each time' : labels[index] ?? record.agentSessionId }] : []), [source.records, labels])
+  const personalCalendars = useMemo(() => {
+    const authors = new Map<string, ScheduleCreator>()
+    const add = (creator: ScheduleCreator) => authors.set(scheduleCreatorKey(creator), creator)
+    if (!sourcesOpen) return authors
+    if (mainConversation) add({ hostId: mainConversation.hostId, agentSessionId: mainConversation.sessionId })
+    for (const record of source.records) if (record.createdByAgent) add(record.createdByAgent)
+    return authors
+  }, [sourcesOpen, mainConversation, source.records])
+  const personalLabels = useAppStore(useMemo(() => {
+    let labels: ReadonlyMap<string, string> = new Map()
+    let sessions: readonly SessionSnapshot[] | undefined
+    return (state: ReturnType<typeof useAppStore.getState>) => {
+      if (!personalCalendars.size || sessions === state.sessions) return labels
+      sessions = state.sessions
+      const index = agentSessionPresentationIndex(sessions)
+      const next = new Map<string, string>()
+      for (const [key, author] of personalCalendars) {
+        const matches = index.get(author.agentSessionId)?.filter(session =>
+          session.hostId === author.hostId && session.control.agentSessionId === author.agentSessionId) ?? []
+        if (matches.length === 1) next.set(key, matches[0]!.label)
+      }
+      if (next.size !== labels.size || [...next].some(([key, label]) => labels.get(key) !== label)) labels = next
+      return labels
+    }
+  }, [personalCalendars]))
   function openCatalog() { setCatalogScope(scheduleScopeKey) }
+  function manageCare(control: HTMLButtonElement) { careControl.current = control; setCareScope(scheduleScopeKey) }
+  function showCalendarSource(record: ContinuousProgressLoop) {
+    if (hideHeartbeat && isMoteHeartbeatSchedule(record, heartbeatSourceId)) setHideHeartbeat(false)
+    if (hiddenSubscriptions.has(record.loopId)) setHiddenSubscriptions(previous => toggleSource(previous, record.loopId, true))
+    const creator = record.createdByAgent
+    if (creator) {
+      const key = scheduleCreatorKey(creator)
+      if (hiddenPersonalCalendars.has(key)) setHiddenPersonalCalendars(previous => toggleSource(previous, key, true))
+    }
+  }
   function openDiscussion(record: ContinuousProgressLoop, occurrenceSessionId?: string) {
     const state = useAppStore.getState()
     const original = locateScheduleDiscussion(state, record, reference, occurrenceSessionId)
@@ -151,12 +210,13 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       const heartbeat = isMoteHeartbeatSchedule(record, heartbeatSourceId)
       if (hideHeartbeat && heartbeat) return
       if (record.subscription && hiddenSubscriptions.has(record.loopId)) return
+      if (hiddenPersonalCalendars.size && record.createdByAgent && hiddenPersonalCalendars.has(scheduleCreatorKey(record.createdByAgent))) return
       if (normalizedSearch && ![record.subscription?.definition.title, record.prompt, discussion, heartbeat ? 'Heartbeat 心跳' : '']
         .some(text => text?.toLocaleLowerCase().includes(normalizedSearch))) return
       rows.set(record.loopId, { record, discussion })
     })
     return rows
-  }, [source.records, labels, hideHeartbeat, heartbeatSourceId, hiddenSubscriptions, normalizedSearch, statusFilter])
+  }, [source.records, labels, hideHeartbeat, heartbeatSourceId, hiddenSubscriptions, hiddenPersonalCalendars, normalizedSearch, statusFilter])
   const visibleRecords = useMemo(() => Array.from(byId.values(), item => item.record), [byId])
   const records = useMemo(() => visibleRecords.filter(record => record.status !== 'stopped'), [visibleRecords])
   const ended = visibleRecords.length - records.length
@@ -257,7 +317,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     if (!active || !openRequest || requested.current === openRequest) return
     requested.current = openRequest
     pendingReveal.current = openRequest.scheduleId
-    setMode('upcoming'); setShowEnded(true); clearFilters()
+    setMode('upcoming'); setShowEnded(true); clearSearchFilters()
     // Any later input owns attention, even if the original read is still pending.
     const cancel = () => { pendingReveal.current = undefined }
     document.addEventListener('pointerdown', cancel, true)
@@ -269,11 +329,16 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     const id = pendingReveal.current
     // A retained snapshot may predate the home row. Keep the original request
     // until this reader confirms it; read failures retain the same retry path.
-    if (!active || mode !== 'upcoming' || !showEnded || !id || !byId.has(id)) return
+    if (!active || mode !== 'upcoming' || !showEnded || !id) return
+    if (!byId.has(id)) {
+      const original = source.records.find(record => record.loopId === id)
+      if (original) showCalendarSource(original)
+      return
+    }
     pendingReveal.current = undefined
     setNavigationIssue(undefined)
     focusArrangement(surface.current, id)
-  }, [active, mode, showEnded, source.observed, byId, openRequest])
+  }, [active, mode, showEnded, source.records, byId, openRequest])
   const today = DateTime.fromMillis(now, { zone: timezone }).toISODate()!
   const hourKeyOfSelection = selected + ':' + selectedHour
   const selectedSlot = hourly.get(hourKeyOfSelection)
@@ -323,9 +388,10 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     element?.scrollIntoView?.({ block: 'nearest' })
   }
   function showSaved(record: ContinuousProgressLoop) {
-    if (!byId.has(record.loopId)) clearFilters()
+    if (!byId.has(record.loopId)) clearSearchFilters()
+    showCalendarSource(record)
     setMode('upcoming'); chooseDate(DateTime.fromMillis(record.nextCheckAt, { zone: timezone }))
-    if (byId.get(record.loopId)?.record.status === 'stopped') setShowEnded(true)
+    if (record.status === 'stopped') setShowEnded(true)
     if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current)
     focusFrame.current = requestAnimationFrame(() => focusArrangement(surface.current, record.loopId))
   }
@@ -376,33 +442,49 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     <div className="mote-calendar__content">
     {subscriptionsOpen ? <aside className="mote-calendar__subscriptions" aria-label="Subscribed schedules">
       <h4>Subscribed schedules</h4>
-      {subscriptions.length ? <ul>{subscriptions.map(({ record, title, discussion }) => {
+      <ul>
+        <li>
+          <input type="checkbox" aria-label="Show Automatic care on calendar" checked={!hideHeartbeat}
+            onChange={event => setHideHeartbeat(!event.target.checked)} />
+          <ScheduleThumbnail entry={automaticCare} timing={careSource.schedule} avatar={avatar} compact />
+          <div className="mote-calendar__subscription-copy">
+            <span className="mote-calendar__subscription-title">Automatic care</span>
+            <small>{careSource.schedule ? scheduleRuleLabel(careSource.schedule) + ' · ' : ''}{careSource.label}</small>
+            {mote.target ? <button className="mote-calendar__manage-care" type="button" aria-label="Manage automatic care"
+              onClick={event => manageCare(event.currentTarget)}>Manage</button> : null}
+          </div>
+        </li>
+        {[...personalCalendars].map(([key, author]) => {
+          const label = personalLabels.get(key) || author.agentSessionId
+          return <li key={key}>
+            <input type="checkbox" aria-label={'Show Personal calendar for ' + label} title={author.hostId + ' · ' + author.agentSessionId}
+              checked={!hiddenPersonalCalendars.has(key)} onChange={event => {
+                const show = event.target.checked
+                setHiddenPersonalCalendars(previous => toggleSource(previous, key, show))
+              }} />
+            <span className="mote-calendar__personal-icon"><Person size={17} aria-hidden /></span>
+            <div className="mote-calendar__subscription-copy">
+              <span className="mote-calendar__subscription-title">Personal calendar</span><small>{label}</small>
+            </div>
+          </li>
+        })}
+        {subscriptions.map(({ record, title, discussion }) => {
         const details = 'subscription-details-' + record.loopId
         return <li key={record.loopId}>
           <input type="checkbox" aria-label={`Show ${title} on calendar`} aria-describedby={details} checked={!hiddenSubscriptions.has(record.loopId)}
             onChange={event => {
               const show = event.target.checked
-              setHiddenSubscriptions(previous => {
-                const next = new Set(previous)
-                if (show) next.delete(record.loopId)
-                else next.add(record.loopId)
-                return next
-              })
+              setHiddenSubscriptions(previous => toggleSource(previous, record.loopId, show))
             }} />
           {record.subscription ? <ScheduleThumbnail entry={record.subscription.definition} timing={record} avatar={avatar} compact /> : null}
-          <div><button type="button" onClick={() => {
-            setHiddenSubscriptions(previous => {
-              const next = new Set(previous)
-              next.delete(record.loopId)
-              return next
-            })
-            clearFilters()
-            revealArrangement(record.loopId)
-          }}>{title}</button><div className="mote-calendar__subscription-meta" id={details}>
+          <div className="mote-calendar__subscription-copy"><button type="button" className="mote-calendar__subscription-title"
+            onClick={() => showSaved(record)}>{title}</button><div className="mote-calendar__subscription-meta" id={details}>
             <small>{discussion}</small><small>{scheduleRuleLabel(record)} · {scheduleStateLabel(record, now)}</small>
           </div></div>
         </li>
-      })}</ul> : <p>{source.observed ? 'No subscriptions yet.' : 'Subscriptions could not be confirmed.'}</p>}
+        })}
+      </ul>
+      {!source.observed ? <p>Subscriptions could not be confirmed.</p> : null}
     </aside> : null}
     <div className="mote-calendar__board">
     {searchOpen ? <div className="mote-calendar__filters" role="search" aria-label="Find calendar arrangements" onKeyDown={event => {
@@ -412,9 +494,9 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       <select aria-label="Arrangement status" value={statusFilter} onChange={event => setStatusFilter(event.target.value as typeof statusFilter)}>
         <option value="all">All statuses</option><option value="active">Active</option><option value="paused">Paused</option><option value="stopped">Ended</option>
       </select>
-      {filtering ? <button type="button" onClick={clearFilters}>Clear filters</button> : null}
+      {filtering ? <button type="button" onClick={showAllSources}>Clear filters</button> : null}
     </div> : null}
-    {emptyFilter ? <div role="status" className="mote-calendar__filter-empty">No matching arrangements {!searchOpen ? <button type="button" onClick={clearFilters}>Show all</button> : null}</div> : null}
+    {emptyFilter ? <div role="status" className="mote-calendar__filter-empty">No matching arrangements {!searchOpen ? <button type="button" onClick={showAllSources}>Show all</button> : null}</div> : null}
     {!queries.length || source.error ? <div className="calendar-schedules__notice" role="status"><p>{!queries.length ? scope.issue || scope.topic.readError || 'The current arrangement scope is unconfirmed.' : source.error} Last confirmed arrangements are kept.</p>{queries.length ? <Button type="button" onClick={source.refresh}>Retry arrangements</Button> : null}</div> : null}
     {navigationIssue ? <p role="status" className="calendar-schedules__notice">{navigationIssue}</p> : null}
     {mode !== 'upcoming' && queries.length > 0 && !source.error && source.observed && !source.records.length ? <div className="mote-calendar__empty"><strong>No arrangements yet</strong><p>Choose a date to schedule work for this Mote.</p></div> : null}
@@ -508,13 +590,10 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     </div></div></div>
     {catalogOpen ? <ScheduleSubscriptionDialog key={scheduleScopeKey} draftKey={'mote-schedule-subscribe:' + scheduleScopeKey}
       records={source.records} mote={mote} avatar={avatar} timezone={timezone} trigger={subscribeTrigger}
-      care={{ label: care.loading && !care.saved ? 'Checking care…' : carePresentation.label,
-        detail: carePresentation.detail,
-        ...(currentHeartbeat && !care.unavailable && carePresentation.state !== 'unknown' ? { schedule: currentHeartbeat } : {}) }}
-      onManageCare={control => { careControl.current = control; setCareScope(scheduleScopeKey) }}
+      care={careSource} onManageCare={manageCare}
       onClose={() => setCatalogScope(undefined)} onReceipt={source.accept}
       onView={record => { setCatalogScope(undefined); setSubscriptionsOpen(true); showSaved(record) }} /> : null}
-    {catalogOpen && careScope === scheduleScopeKey ? <MoteQuickModeDialog key={scheduleScopeKey} scope={scope} reference={reference} view="care"
+    {(catalogOpen || sourcesOpen) && careScope === scheduleScopeKey ? <MoteQuickModeDialog key={scheduleScopeKey} scope={scope} reference={reference} view="care"
       onOpenPath={path => useAppStore.getState().openFile(path, undefined, undefined, scope.workspace.id)}
       onClose={() => { setCareScope(undefined); care.refresh() }} returnFocus={() => careControl.current} /> : null}
     <ScheduleCreateForm draftKey={'mote-schedule-create:' + scheduleScopeKey}
