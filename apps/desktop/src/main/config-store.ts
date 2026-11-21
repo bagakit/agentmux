@@ -120,6 +120,7 @@ export const executorSchema = z
     args: z.array(z.string()),
     env: environmentSchema,
     injectAgentMuxGuide: z.boolean(),
+    terminalOnly: z.literal(true).optional(),
     avatar: z.object({
       tint: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
       badge: z.enum(AGENT_AVATAR_BADGE_IDS).optional()
@@ -549,7 +550,10 @@ export const DEFAULT_CONFIG: AppConfig = {
     kimi: { label: 'Kimi', providerId: 'kimi', command: 'kimi', args: [], env: {}, injectAgentMuxGuide: true },
     droid: { label: 'Droid', providerId: 'droid', command: 'droid', args: [], env: {}, injectAgentMuxGuide: true },
     copilot: { label: 'Copilot', providerId: 'copilot', command: 'copilot', args: [], env: {}, injectAgentMuxGuide: true },
-    opencode: { label: 'OpenCode', providerId: 'opencode', command: 'opencode', args: [], env: {}, injectAgentMuxGuide: true }
+    opencode: { label: 'OpenCode', providerId: 'opencode', command: 'opencode', args: [], env: {}, injectAgentMuxGuide: true },
+    dsh: { label: 'DeepSeek Harness', providerId: 'dsh', command: 'dsh', args: [], env: {}, injectAgentMuxGuide: true },
+    kiro: { label: 'Kiro CLI', providerId: 'kiro', command: 'kiro-cli', args: [], env: {}, injectAgentMuxGuide: true },
+    omp: { label: 'Oh My Pi', providerId: 'omp', command: 'omp', args: [], env: {}, injectAgentMuxGuide: true }
   },
   workspaces: [],
   appearance: { appAppearance: APP_APPEARANCE_DEFAULT, terminalTheme: 'graphite' },

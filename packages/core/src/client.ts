@@ -1196,6 +1196,7 @@ export class AgentMuxClient {
           ...(input.takeover === undefined ? {} : { takeover: input.takeover }),
           providerId: config.providerId, executorId: input.executorId, workspacePath: input.workspacePath,
           injectAgentMuxGuide: config.injectAgentMuxGuide, args: config.args, env: config.env, commandOverride: config.command,
+          ...(config.terminalOnly ? { terminalOnly: true } : {}),
           ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
           ...(input.agentMuxNote === undefined ? {} : { agentMuxNote: input.agentMuxNote }),
           ...(input.sourceAgentMuxNote === undefined ? {} : { sourceAgentMuxNote: input.sourceAgentMuxNote }),
@@ -6482,6 +6483,9 @@ export class AgentMuxClient {
     if (pending) {
       const session = await this.completePreparedCreate(pending, await this.inspectPreparedCreation(pending))
       return { session: this.projectSession(session), creation: session.creation!, promptConfirmed: creationPromptConfirmed(session.creation!, contextRequested) }
+    }
+    if (input.terminalOnly && this.providers.get(input.providerId).managedAcp?.selects(input.launchOptions)) {
+      throw new AgentMuxError('The selected Executor is configured for Terminal. Choose Terminal or a different Executor.', 'AGENT_EXECUTOR_INTERACTION_UNSUPPORTED')
     }
     // A new SID cannot stand in for the original namespace cut, even for an empty create.
     if (input.inputRuntimeId !== undefined && input.inputRuntimeId !== (await this.agentCreationAuthority()).runtimeId) throw new AgentMuxError('The original input belongs to another semantic Runtime.', 'RUNTIME_OWNER_MISMATCH')

@@ -60,6 +60,8 @@ export type AgentExecutorConfig = {
   args: string[]
   env: Record<string, string>
   injectAgentMuxGuide: boolean
+  /** Explicit choice of the Executor's author for a terminal-only invocation. */
+  terminalOnly?: true
 }
 
 export type ExecutionHostKind = 'local' | 'ssh'

@@ -144,7 +144,7 @@ export function parseHostSettingsParams<M extends HostSettingsMethod>(method: M,
   if (method === 'settings.executors.register') {
     const p = rpcRecord(value, ['hostId', 'executorId', 'input']), input = rpcRecord(p.input, ['config', 'expectedRevision'])
     // The target Executor owner validates the complete launch configuration before persistence.
-    rpcRecord(input.config, ['label', 'providerId', 'command', 'args', 'env', 'injectAgentMuxGuide'])
+    rpcRecord(input.config, ['label', 'providerId', 'command', 'args', 'env', 'injectAgentMuxGuide', 'terminalOnly'])
     return { hostId: rpcString(p.hostId, 'Route Host ID'), executorId: rpcString(p.executorId, 'Executor ID'), input: {
       config: input.config, ...(input.expectedRevision === undefined ? {} : { expectedRevision: rpcString(input.expectedRevision, 'Executor revision') })
     } } as HostSettingsParameterMap[M]

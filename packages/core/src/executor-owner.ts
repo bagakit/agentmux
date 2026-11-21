@@ -7,6 +7,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import type { AgentCatalogEntry, AgentExecutorConfig } from './types.js'
+import { executorLaunchOptions } from './executor-contract.js'
 import type {
   AgentMuxHostExecutorConfiguration, AgentMuxHostExecutorConfigureInput,
   AgentMuxHostExecutorDescriptor, AgentMuxHostExecutorInventory, AgentMuxResolvedHostExecutor, AgentMuxHostExecutorRemoveInput, AgentMuxHostExecutorRemoval
@@ -31,7 +32,7 @@ function text(value: unknown, label: string, max = 4096): string {
   return value
 }
 function parseConfig(value: unknown): AgentExecutorConfig {
-  const input = record(value, ['label', 'providerId', 'command', 'args', 'env', 'injectAgentMuxGuide'])
+  const input = record(value, ['label', 'providerId', 'command', 'args', 'env', 'injectAgentMuxGuide', 'terminalOnly'])
   const command = text(input.command, 'Executor command').trim()
   if (!isAbsolute(command) && command.includes('/')) {
     throw new AgentMuxError('Executor command must be an absolute path or a command name on the target Host PATH. Register the wrapper with its absolute path.', 'INVALID_EXECUTOR_CONFIGURATION')
@@ -48,8 +49,12 @@ function parseConfig(value: unknown): AgentExecutorConfig {
   if (typeof input.injectAgentMuxGuide !== 'boolean') {
     throw new AgentMuxError('Executor guide setting is invalid.', 'INVALID_EXECUTOR_CONFIGURATION')
   }
+  if (input.terminalOnly !== undefined && input.terminalOnly !== true) {
+    throw new AgentMuxError('The Executor Terminal-only restriction must be true or absent.', 'INVALID_EXECUTOR_CONFIGURATION')
+  }
   return { label: text(input.label, 'Executor label'), providerId: text(input.providerId, 'Executor Provider'), command,
-    args: [...input.args] as string[], env: { ...environment } as Record<string, string>, injectAgentMuxGuide: input.injectAgentMuxGuide }
+    args: [...input.args] as string[], env: { ...environment } as Record<string, string>, injectAgentMuxGuide: input.injectAgentMuxGuide,
+    ...(input.terminalOnly ? { terminalOnly: true } : {}) }
 }
 function revision(config: AgentExecutorConfig): string {
   return createHash('sha256').update(JSON.stringify({ ...config,
@@ -183,7 +188,8 @@ export class AgentMuxHostExecutorOwner {
 
   private descriptor(executorId: string, config: AgentExecutorConfig, source: AgentMuxHostExecutorDescriptor['source'], registrationRevision?: string): AgentMuxHostExecutorDescriptor {
     return { executorId, label: config.label, providerId: config.providerId, command: config.command,
-      source, configRevision: revision(config), ...(registrationRevision ? { registrationRevision } : {}), availability: 'unknown' }
+      source, configRevision: revision(config), ...(registrationRevision ? { registrationRevision } : {}),
+      ...(config.terminalOnly ? { terminalOnly: true } : {}), availability: 'unknown' }
   }
 
   private async observe(config: AgentExecutorConfig): Promise<Probe> {
@@ -200,7 +206,9 @@ export class AgentMuxHostExecutorOwner {
     const selected = id === undefined ? [...entries] : entries.has(id) ? [[id, entries.get(id)!] as const] : []
     const executors = await Promise.all(selected.map(async ([id, { config, source }]) => ({
       ...this.descriptor(id, config, source, state.registrationRevisions[id]),
-      ...(declarations?.has(config.providerId) ? { launchOptions: structuredClone(declarations.get(config.providerId)!) } : {}),
+      ...(declarations?.has(config.providerId) ? {
+        launchOptions: structuredClone(executorLaunchOptions(declarations.get(config.providerId)!, config.terminalOnly))
+      } : {}),
       ...(input.refresh ? await this.observe(config) : {})
     })))
     return { runtimeId: this.options.runtimeId, executors }
@@ -252,8 +260,13 @@ export class AgentMuxHostExecutorOwner {
     return await this.serialized(async () => {
       const state = await this.read(), current = state.executors, selected = (await this.entries(current, executorId)).get(executorId)
       if (!state.validRegistrationMetadata) throw new AgentMuxError('Original Executor registration metadata is unavailable. Restore its original file before changing it; existing configurations remain readable.', 'EXECUTOR_REGISTRATION_UNAVAILABLE')
-      if (!this.options.catalog().some(provider => provider.id === config.providerId)) {
+      const provider = this.options.catalog().find(provider => provider.id === config.providerId)
+      if (!provider) {
         throw new AgentMuxError('Executor Provider is not supported by this target Host.', 'UNKNOWN_PROVIDER')
+      }
+      if (config.terminalOnly && provider.acpStrategy.kind === 'adapter' &&
+          !provider.launchOptions.some(option => option.id === 'interaction' && option.choices.some(choice => choice.id === 'terminal'))) {
+        throw new AgentMuxError('This Provider requires ACP. Register a compatible invocation.', 'INVALID_EXECUTOR_CONFIGURATION')
       }
       if (selected && selected.config.providerId !== config.providerId) {
         throw new AgentMuxError('Executor Provider identity is immutable. Register another Executor ID for a different Provider.', 'EXECUTOR_IDENTITY_IMMUTABLE')

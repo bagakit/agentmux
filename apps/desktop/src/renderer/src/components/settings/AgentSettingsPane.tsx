@@ -51,6 +51,7 @@ type ExecutorDraft = {
   args: string
   env: string
   injectAgentMuxGuide: boolean
+  terminalOnly?: true
   avatar?: AgentAvatarAppearance | undefined
 }
 
@@ -62,6 +63,7 @@ function toDraft(config: AgentExecutorConfig): ExecutorDraft {
     args: config.args.map(quote).join('\n'),
     env: JSON.stringify(config.env, null, 2),
     injectAgentMuxGuide: config.injectAgentMuxGuide,
+    ...(config.terminalOnly ? { terminalOnly: true } : {}),
     avatar: config.avatar
   }
 }
@@ -338,6 +340,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
           label: draft.label.trim(), providerId: draft.providerId, command: draft.command.trim(),
           args: parseExecutorArgs(draft.args),
           env: parseEnv(draft.env), injectAgentMuxGuide: draft.injectAgentMuxGuide,
+          ...(draft.terminalOnly ? { terminalOnly: draft.terminalOnly } : {}),
           ...(draft.avatar ? { avatar: draft.avatar } : {})
         }]
       }))

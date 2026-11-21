@@ -1323,6 +1323,7 @@ export class RuntimeController {
           env: localExecutor!.env,
           injectAgentMuxGuide: localExecutor!.injectAgentMuxGuide,
           commandOverride: localExecutor!.command,
+          ...(localExecutor!.terminalOnly ? { terminalOnly: true } : {}),
           ...(agentMuxNote ? { agentMuxNote } : {}),
           ...(preparedTopic ? { optionalContext: preparedTopic.optionalContext } : {}),
           ...(request.launchOptions === undefined ? {} : { launchOptions: request.launchOptions }),

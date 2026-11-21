@@ -19,6 +19,8 @@ import type { AgentMuxAgentSessionStore } from './agent-session-store.js'
 import type { AgentManagedHookInstaller } from './managed-hook-installer.js'
 import type { AgentObservation, observeAgent } from './agent-status-freshness.js'
 export type AgentMuxAgentCreateInput = {
+  /** Exact Executor restriction supplied by its configuration owner. */
+  terminalOnly?: true
   toolExecution?: import('./agent-tool-execution.js').AgentToolExecutionBinding
   agentSessionId?: string
   createOperationId?: string

@@ -7,6 +7,7 @@ import { sameHostConnectionConfiguration } from '@agentmux/host/host-configurati
 export type ConfiguredExecutor = AppConfig['executors'][string] & { id: string }
 export type ExecutorChoice = Pick<ConfiguredExecutor, 'id' | 'label' | 'providerId' | 'command'> & {
   source?: import('@agentmux/core/executor-contract').AgentMuxHostExecutorDescriptor['source']
+  terminalOnly?: true
   executorRevision?: string
   detection?: ExecutorDetectionPresentation | undefined
 }
@@ -19,11 +20,12 @@ export function executorsForHost(config: AppConfig | null | undefined, hostId: s
   detections: Record<string, ExecutorDetectionState>, inventory: HostExecutorInventoryState | undefined, source?: 'host'): ExecutorChoice[] {
   const host = config?.hosts.find(item => item.id === hostId)
   if (!host) return []
-  if (host.kind === 'local' && source !== 'host') return configuredExecutors(config).map(({ id, label, providerId, command, env }) => ({ id, label, providerId, command,
+  if (host.kind === 'local' && source !== 'host') return configuredExecutors(config).map(({ id, label, providerId, command, env, terminalOnly }) => ({ id, label, providerId, command,
+    ...(terminalOnly ? { terminalOnly } : {}),
     detection: currentExecutorDetection(detections[executorDetectionKey(host.id, id)], id, { providerId, command, env }, host) }))
   if (!hostExecutorInventoryMatches(inventory, host)) return []
   return (inventory.result?.executors ?? []).map(item => ({ id: item.executorId, label: item.label, providerId: item.providerId,
-    command: item.command, executorRevision: item.configRevision, detection: {
+    command: item.command, executorRevision: item.configRevision, ...(item.terminalOnly ? { terminalOnly: item.terminalOnly } : {}), detection: {
       state: inventory.state === 'error' ? 'error' : inventory.state === 'checking' ? 'checking'
         : item.availability === 'available' ? 'ready' : item.availability === 'missing' ? 'missing'
           : item.availability === 'check-failed' ? 'error' : 'idle',

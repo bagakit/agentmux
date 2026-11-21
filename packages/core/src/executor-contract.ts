@@ -23,6 +23,7 @@ export type AgentMuxHostExecutorDescriptor = {
   configRevision: string
   /** Exact registered publication witness; absent for defaults or unavailable metadata. */
   registrationRevision?: string
+  terminalOnly?: true
   /** Present for an explicitly selected Executor, from its own Provider. Absence is unconfirmed. */
   launchOptions?: LaunchOption[]
   /** Actual target creation handler contract, not executable/Provider qualification. */
@@ -41,7 +42,8 @@ export type AgentMuxHostExecutorInventory = {
 function invalidInventory(): never { throw new AgentMuxError('Executor metadata does not match its original owner.', 'CONTROL_PROTOCOL_ERROR') }
 /** The same safe descriptor codec serves Settings and route readers. */
 export function parseHostExecutorDescriptor(value: unknown): AgentMuxHostExecutorDescriptor {
-  const d = rpcRecord(value, ['executorId', 'label', 'providerId', 'command', 'source', 'configRevision', 'registrationRevision', 'launchOptions', 'creationContract', 'availability', 'executable', 'cause'], 'CONTROL_PROTOCOL_ERROR')
+  const d = rpcRecord(value, ['executorId', 'label', 'providerId', 'command', 'source', 'configRevision', 'registrationRevision', 'terminalOnly', 'launchOptions', 'creationContract', 'availability', 'executable', 'cause'], 'CONTROL_PROTOCOL_ERROR')
+  if (d.terminalOnly !== undefined && d.terminalOnly !== true) invalidInventory()
   for (const key of ['executorId', 'label', 'providerId', 'command', 'configRevision']) if (typeof d[key] !== 'string' || !d[key] || /[\0\r\n]/u.test(d[key])) invalidInventory()
   if (!['registered', 'configured', 'provider-default'].includes(d.source as string) || !isAgentMuxExecutorAvailability(d.availability)) invalidInventory()
   if (d.registrationRevision !== undefined && (d.source !== 'registered' || typeof d.registrationRevision !== 'string' || !d.registrationRevision || /[\0\r\n]/u.test(d.registrationRevision))) invalidInventory()
@@ -54,6 +56,10 @@ export function parseHostExecutorDescriptor(value: unknown): AgentMuxHostExecuto
   if (d.launchOptions !== undefined) parseProviderLaunchOptions(d.launchOptions)
   if (d.creationContract !== undefined && rpcRecord(d.creationContract, ['ordinaryLaunch'], 'CONTROL_PROTOCOL_ERROR').ordinaryLaunch !== 1) invalidInventory()
   return d as AgentMuxHostExecutorDescriptor
+}
+
+export function executorLaunchOptions(options: readonly LaunchOption[], terminalOnly?: true): LaunchOption[] {
+  return terminalOnly ? options.filter(option => option.id !== 'interaction') : [...options]
 }
 export function parseHostExecutorInventory(value: unknown): AgentMuxHostExecutorInventory {
   const p = rpcRecord(value, ['runtimeId', 'executors'], 'CONTROL_PROTOCOL_ERROR')
