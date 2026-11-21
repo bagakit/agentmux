@@ -164,15 +164,16 @@
   --capture-chrome-line: rgba(255, 255, 255, .12); --capture-chrome-hover: rgba(255, 255, 255, .1); --capture-chrome-pressed: rgba(255, 255, 255, .16);
   --capture-chrome-shadow: 0 3px 12px rgba(0, 0, 0, .25); }
 .image-annotation-editor--capture .image-annotation-editor__canvas-area { background: transparent; }
-/* The canvas spans the whole display and takes keyboard focus on open; its selection border is the focus cue, so the
-   default focus ring would frame the entire screen. */
 .image-annotation-editor--capture .image-annotation-editor__viewport > canvas:focus { outline: none; }
+/* Once a selection exists, its edge is the canvas focus cue. While framing, keep a visible keyboard focus inside the display. */
+.image-annotation-editor--capture:not(:has(.image-annotation-editor__size-chip)) .image-annotation-editor__viewport > canvas:focus-visible { outline: 2px solid var(--focus-line, var(--green)); outline-offset: -3px; }
 .image-annotation-editor__size-chip { position: absolute; z-index: 3; height: 20px; padding: 0 6px; border-radius: 5px; background: var(--capture-chrome); color: var(--capture-chrome-text); font-size: 11px; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
 .image-annotation-editor__capture-bar { position: absolute; z-index: 4; }
 /* Presses on the hint text still reach the frame beneath; only its Cancel button takes them. */
-/* --capture-safe-top is the display's camera housing band; the hint sits 12 px below it. */
-.image-annotation-editor__capture-hint { position: absolute; z-index: 4; top: calc(var(--capture-safe-top, 0px) + 12px); left: 50%; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 2px 0 10px; border-radius: 8px; background: var(--capture-chrome); box-shadow: var(--capture-chrome-shadow); color: var(--capture-chrome-text); font-size: 11px; white-space: nowrap; transform: translateX(-50%); pointer-events: none; }
-.image-annotation-editor .image-annotation-editor__capture-hint button { min-width: 24px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; color: var(--capture-chrome-text); background: transparent; pointer-events: auto; }
+.image-annotation-editor__capture-dock { position: absolute; z-index: 20; top: calc(max(var(--capture-safe-top, 0px), 12px) + 8px); left: 50%; display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: calc(100% - 16px); transform: translateX(-50%); pointer-events: none; }
+.image-annotation-editor__capture-dock:not(:has(.capture-mode-bar)) { top: calc(var(--capture-safe-top, 0px) + 12px); }
+.image-annotation-editor__capture-hint { display: flex; align-items: center; box-sizing: border-box; max-width: 100%; min-height: 28px; gap: 6px; padding: 2px 3px 2px 9px; border-radius: var(--radius); background: var(--capture-chrome); box-shadow: var(--capture-chrome-shadow); color: var(--capture-chrome-text); font-size: 11px; line-height: 1.4; }
+.image-annotation-editor .image-annotation-editor__capture-hint button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; color: var(--capture-chrome-text); background: transparent; pointer-events: auto; }
 .image-annotation-editor .image-annotation-editor__capture-hint button:hover { color: #ffffff; background: var(--capture-chrome-hover); }
 .image-annotation-editor__capture-tooltip { position: fixed; z-index: 21; pointer-events: none; padding: 4px 7px; border-radius: 5px; background: var(--capture-chrome); box-shadow: var(--capture-chrome-shadow); color: var(--capture-chrome-text); font: 11px/1.4 system-ui, sans-serif; white-space: nowrap; }
 .image-annotation-capture-toolbar { display: flex; align-items: center; gap: 2px; height: 36px; padding: 4px; border-radius: 10px; background: var(--capture-chrome); box-shadow: var(--capture-chrome-shadow); color: var(--capture-chrome-text); white-space: nowrap; }
@@ -180,10 +181,11 @@
 .image-annotation-capture-toolbar__divider { display: flex; flex: none; justify-content: center; width: 13px; }
 .image-annotation-capture-toolbar__divider::before { content: ''; width: 1px; height: 16px; background: var(--capture-chrome-line); }
 .image-annotation-editor .image-annotation-capture-toolbar button { min-width: 28px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; color: var(--capture-chrome-text); background: transparent; }
-.image-annotation-editor .image-annotation-capture-toolbar button:hover:not(:disabled) { color: #ffffff; background: var(--capture-chrome-hover); }
+.image-annotation-editor .image-annotation-capture-toolbar button:hover:not(:disabled, [aria-disabled='true']) { color: #ffffff; background: var(--capture-chrome-hover); }
 .image-annotation-editor .image-annotation-capture-toolbar button:not(.primary-button, .danger-button):is(:active, [aria-pressed='true']):not(:disabled) { color: #ffffff; background: var(--capture-chrome-pressed); }
 .image-annotation-editor .image-annotation-capture-toolbar .primary-button { width: auto; gap: 6px; margin-left: 2px; padding: 0 10px; color: var(--bg); background: var(--green); font-weight: 600; }
-.image-annotation-editor .image-annotation-capture-toolbar .primary-button:hover:not(:disabled) { color: var(--bg); background: var(--green-text); }
+.image-annotation-editor .image-annotation-capture-toolbar .primary-button:hover:not(:disabled, [aria-disabled='true']) { color: var(--bg); background: var(--green-text); }
+.image-annotation-editor .image-annotation-capture-toolbar button[aria-disabled='true'] { opacity: .55; cursor: default; }
 .image-annotation-capture-toolbar .primary-button kbd { font: inherit; opacity: .7; }
 .image-annotation-capture-toolbar .image-annotation-editor__discard { padding: 0 4px; color: var(--capture-chrome-text); }
 .image-annotation-editor .image-annotation-capture-toolbar .image-annotation-editor__discard button { width: auto; padding: 0 8px; }
@@ -211,7 +213,7 @@
 .image-annotation-editor__loupe canvas + span { margin-top: 3px; }
 .image-annotation-editor__loupe > span { display: flex; justify-content: space-between; gap: 6px; overflow: hidden; font-size: 10px; font-weight: 500; line-height: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .image-annotation-editor__loupe small { color: var(--capture-chrome-muted); font-size: inherit; }
-.image-annotation-editor--capture > .image-annotation-editor__status { position: absolute; left: 8px; bottom: 8px; width: auto; height: auto; max-width: 60%; padding: 2px 6px; border-radius: 4px; background: var(--capture-chrome); color: var(--capture-chrome-text); pointer-events: none; }
+.image-annotation-editor--capture > .image-annotation-editor__status { position: absolute; left: 8px; bottom: 8px; width: auto; height: auto; max-width: 60%; padding: 2px 6px; border-radius: 4px; background: var(--capture-chrome); color: var(--capture-chrome-text); white-space: normal; overflow-wrap: anywhere; pointer-events: none; }
 
 .image-text-tools { flex: none; border-bottom: 1px solid var(--line); padding: 6px 10px; font-size: var(--fs-meta); background: var(--surface-0); }
 .image-text-tools__actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

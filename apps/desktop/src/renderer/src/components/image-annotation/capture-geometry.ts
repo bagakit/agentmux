@@ -62,10 +62,14 @@ export function captureToolbarPlacement(selection: NormalizedRect, barWidth: num
 // The size chip's height and its gap to the selection, in frame CSS pixels.
 const SIZE_CHIP_HEIGHT = 20, SIZE_CHIP_GAP = 4
 /** At the selection's top-left on the side away from the toolbar: above it, or just inside when the toolbar or the frame edge takes that side. */
-export function captureSizeChipPlacement(selection: NormalizedRect, chipWidth: number, barSide: CaptureBarSide, frame: CaptureFrame): { left: number; top: number } {
+export function captureSizeChipPlacement(selection: NormalizedRect, chipWidth: number, barSide: CaptureBarSide, frame: CaptureFrame, options: NormalizedRect | null = null): { left: number; top: number } {
   const above = selection.y - SIZE_CHIP_GAP - SIZE_CHIP_HEIGHT
   const inside = Math.max(selection.y + SIZE_CHIP_GAP, frame.top)
-  return { left: clamp(selection.x, 0, frame.width - chipWidth), top: barSide !== 'above' && above >= frame.top ? above : inside }
+  const left = clamp(selection.x, 0, frame.width - chipWidth)
+  const top = barSide !== 'above' && above >= frame.top ? above : inside
+  if (!options || !intersectRect({ x: left, y: top, width: chipWidth, height: SIZE_CHIP_HEIGHT }, options)) return { left, top }
+  const belowOptions = options.y + options.height + SIZE_CHIP_GAP
+  return { left, top: clamp(Math.max(inside, belowOptions), frame.top, frame.height - SIZE_CHIP_HEIGHT) }
 }
 
 export const LOUPE_WIDTH = 136, LOUPE_HEIGHT = 176

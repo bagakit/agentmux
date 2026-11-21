@@ -157,7 +157,8 @@ type WindowPresentation = {
   onCheckPin?(): void
   /** Retake (⇧⌘R): the host captures again for the same consumer; unkept marks are confirmed in place first. */
   onRetake?(): void
-  pixelRatio?: never; origin?: never; windows?: never; safeTop?: never; onCopyColor?: never; onExpand?: never; onSelect?: never; locked?: never; backgroundHint?: never
+  pixelRatio?: never; origin?: never; windows?: never; safeTop?: never; onCopyColor?: never; onExpand?: never; onSelect?: never; locked?: never
+  outputPending?: never
 }
 /**
  * One display's full frozen frame at a fixed one-to-one pixel scale, filling a transparent capture overlay. The
@@ -167,6 +168,8 @@ type WindowPresentation = {
  */
 type CapturePresentation = {
   presentation: 'capture'
+  /** A frozen source switch is in flight. Markup and focus stay usable while output waits for the exact frame. */
+  outputPending?: boolean
   /** Image pixels per frame CSS pixel: the display's backing scale. Fixes the view and sizes stroke widths and fonts. */
   pixelRatio: number
   /** The global point of the frame's top-left, for the loupe's pt coordinates. Defaults to 0, 0. */
@@ -176,7 +179,6 @@ type CapturePresentation = {
   /** Frame CSS pixels at the top the display covers with its camera housing; the hint, toolbar, size chip and loupe stay below it. */
   safeTop?: number
   /** Names the frozen background and the key that switches it. */
-  backgroundHint?: string
   /** Plain C while the loupe shows: the host copies this exact sampled color. */
   onCopyColor?(hex: string): void
   onSavePng: AnnotationOutput
@@ -193,8 +195,8 @@ type CapturePresentation = {
 export type ImageAnnotationEditorProps = EditorBase & (WindowPresentation | CapturePresentation)
 
 export function ImageAnnotationEditor({ image, textTools, captureControls, busy, copied, active = true, initialState, initialStateKept = true, initialTool, documentStatus,
-  ownerDocument, title = 'Screenshot', completeLabel, busyLabel = 'Copying…', presentation = 'window', pixelRatio = 1, origin = { x: 0, y: 0 }, windows = NO_WINDOWS, safeTop = 0, backgroundHint,
-  locked = false, onCancel, onComplete, onCopyContext, onSaveOriginal, onOpenOriginal, originalBusy = false, originalSaved, originalHandoff, onSavePng, onPin, onCheckPin, onRetake, onExpand, onCopyColor, onSelect: claimSelection, onEdited, onPresented, onError }: ImageAnnotationEditorProps) {
+  ownerDocument, title = 'Screenshot', completeLabel, busyLabel = 'Copying…', presentation = 'window', pixelRatio = 1, origin = { x: 0, y: 0 }, windows = NO_WINDOWS, safeTop = 0,
+  locked = false, outputPending = false, onCancel, onComplete, onCopyContext, onSaveOriginal, onOpenOriginal, originalBusy = false, originalSaved, originalHandoff, onSavePng, onPin, onCheckPin, onRetake, onExpand, onCopyColor, onSelect: claimSelection, onEdited, onPresented, onError }: ImageAnnotationEditorProps) {
   const workbenchDocument = useWorkbenchDocument()
   const document = ownerDocument ?? workbenchDocument
   const ownerWindow = document.defaultView!
@@ -214,6 +216,8 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
   // The original image's pixels, read once per editor for the wand; the marked result is never sampled.
   const sourcePixelsRef = useRef<ImageData | null>(null), antsPhase = useRef(0)
   const barRef = useRef<HTMLDivElement>(null), chipRef = useRef<HTMLSpanElement>(null), loupeRef = useRef<HTMLCanvasElement>(null)
+  const captureDockRef = useRef<HTMLDivElement>(null)
+  const hasCaptureControls = Boolean(captureControls)
   if (!committedLayerRef.current && typeof document !== 'undefined') committedLayerRef.current = document.createElement('canvas')
   const [loadedSource, setLoadedSource] = useState<string | null>(null), [size, setSize] = useState<Size>({ width: 0, height: 0, dpr: 1 })
   const [failedSource, setFailedSource] = useState<string | null>(null)
@@ -240,7 +244,8 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
   // Capture only: the pointer in frame CSS pixels while the loupe can show, the moving gesture's kind, the canvas
   // cursor, and the laid-out widths of the toolbar and size chip.
   const [hover, setHover] = useState<{ at: ScreenshotPoint; sample: LoupeSample | null } | null>(null), [gesture, setGesture] = useState<'selection' | 'mark' | null>(null)
-  const [cursor, setCursor] = useState('crosshair'), [measured, setMeasured] = useState({ bar: 0, chip: 0 })
+  const [cursor, setCursor] = useState('crosshair')
+  const [measured, setMeasured] = useState<{ bar: number; chip: number; options: NormalizedRect | null }>({ bar: 0, chip: 0, options: null })
   // The locked mark under the pointer, which shows its lock; locked marks are never hit or selected.
   const [lockHover, setLockHover] = useState<string | null>(null)
   const viewRef = useRef(view)
@@ -523,13 +528,20 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     if (!locked) return
     resetGesture(); selectOnly(null); setHover(null); setDocumentState(createScreenshotDocument()); schedulePaint()
   }, [locked, resetGesture, schedulePaint])
-  // The capture toolbar and size chip are placed from their laid-out widths before the frame paints, so they appear in
-  // place. Their widths change only with what they show, so pointer moves that change neither force no layout.
+  // Place the capture chrome from the laid-out dimensions before paint. Selection moves that keep the visible content
+  // and viewport size do not read layout.
   useLayoutEffect(() => {
     if (!capture) return
     const bar = barRef.current?.getBoundingClientRect().width, chip = chipRef.current?.getBoundingClientRect().width
-    setMeasured(current => (bar ?? current.bar) === current.bar && (chip ?? current.chip) === current.chip ? current : { bar: bar ?? current.bar, chip: chip ?? current.chip })
-  }, [capture, barShown, sizeText, label, busy, busyLabel, confirmingDiscard])
+    const rect = hasCaptureControls ? captureDockRef.current?.firstElementChild?.getBoundingClientRect() : null
+    const options = rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null
+    setMeasured(current => {
+      const nextBar = bar ?? current.bar, nextChip = chip ?? current.chip
+      const previous = current.options
+      const sameOptions = options?.x === previous?.x && options?.y === previous?.y && options?.width === previous?.width && options?.height === previous?.height
+      return nextBar === current.bar && nextChip === current.chip && sameOptions ? current : { bar: nextBar, chip: nextChip, options }
+    })
+  }, [capture, barShown, sizeText, label, busy, busyLabel, confirmingDiscard, hasCaptureControls, size.width, safeTop])
   const loupeSample = capture ? hover?.sample : undefined
   useLayoutEffect(() => {
     const target = loupeRef.current?.getContext('2d'), source = samplerRef.current
@@ -993,7 +1005,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     const base = imageRef.current
     if (!base || !loaded) return
     // A capture delivers only its selection; the whole frozen display is never an output.
-    if (capture && !documentState.crop) return
+    if (capture && (!documentState.crop || outputPending)) return
     const input = { image: base, shapes: currentShapes(), crop: documentState.crop, displayWidth: image.width, displayHeight: image.height }
     const kept = documentState
     const result = action === 'save' ? onSaveOriginal?.(input, returnFocus)
@@ -1001,7 +1013,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
       : { context: onCopyContext, 'save-png': onSavePng, pin: onPin, png: onComplete }[action]?.(input)
     if (result instanceof Promise) void result.then(confirmed => { if (confirmed === true) { setExported(kept); setDiscarding(false) } })
   }
-  function expand() { if (documentState.crop) onExpand?.({ shapes: currentShapes(), crop: documentState.crop, tool }) }
+  function expand() { if (documentState.crop && loaded && !outputPending) onExpand?.({ shapes: currentShapes(), crop: documentState.crop, tool }) }
   // A change applies to every selected mark that shows the property, as one Undo; with none selected it sets the next mark's.
   function setProperty(property: 'color' | 'width' | 'fontSize', value: string | number) {
     if (property === 'color') setColor(String(value)); else if (property === 'width') setWidth(Number(value)); else setFontSize(Number(value))
@@ -1190,32 +1202,36 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     // The bar shows only at rest, but its side is known during a gesture too, so the size chip never swaps sides on release.
     const placement = shown ? captureToolbarPlacement(shown, measured.bar, frame) : null
     const bar = barShown ? placement : null
-    const chip = shown && placement ? captureSizeChipPlacement(shown, measured.chip, placement.side, frame) : null
+    const chip = shown && placement ? captureSizeChipPlacement(shown, measured.chip, placement.side, frame, measured.options) : null
     const loupeBox = loupe ? captureLoupePlacement(loupe.at, shown, frame) : null
     const hasProperties = showColor || showWidth || showFont || tool === 'pixelate' || tool === 'wand' || strength !== null
     // Before a selection one line names the gestures and keys; afterwards the toolbar's tooltips carry them.
     const hint = locked ? 'Selecting on another display · Esc to cancel'
-      : !documentState.crop && gesture === null ? `${windows.length ? 'Click a window or drag' : 'Drag'} to select · Arrows nudge · Enter to finish${backgroundHint ? ' · ' + backgroundHint : ''} · Esc to cancel` : null
+      : !documentState.crop && gesture === null ? `${windows.length ? 'Click a window or drag' : 'Drag'} to select · Arrows nudge · Enter to finish · Esc to cancel` : null
+    const status = copied ?? documentStatus
+    const statusInHint = hint && !locked && !copied ? status : null
     return <div ref={editorRef} className="image-annotation-editor image-annotation-editor--capture" role="dialog" aria-label={title === 'Screenshot' ? 'Screenshot editor' : title}
       style={{ ...(active ? {} : { display: 'none' }), ...(safeTop ? { '--capture-safe-top': safeTop + 'px' } : {}) } as CSSProperties}>
+      {captureControls || hint ? <div ref={captureDockRef} className="image-annotation-editor__capture-dock">
+        {captureControls}
+        {hint && <CaptureHint text={statusInHint ?? hint} onCancel={requestClose} />}
+      </div> : null}
       <div ref={containerRef} className="image-annotation-editor__canvas-area">{canvasViewport}</div>
       {chip ? <span ref={chipRef} className="image-annotation-editor__size-chip" aria-label="Selection size" style={chip}>{sizeText}</span> : null}
       {bar ? <div ref={barRef} className="image-annotation-editor__capture-bar" data-side={bar.side} style={{ left: bar.left, top: bar.top }}>
-        <CaptureToolbar tool={tool} busy={busy} loaded={loaded} label={busy ? busyLabel : label} discard={discardControl}
+        <CaptureToolbar tool={tool} busy={busy} outputPending={outputPending} loaded={loaded} label={busy ? busyLabel : label} discard={discardControl}
           onTool={next => { resetGesture(); setTool(next); schedulePaint() }} onPin={() => complete('pin')} onSavePng={() => complete('save-png')}
           onExpand={expand} onCancel={requestClose} onComplete={() => complete()} />
         {hasProperties ? <div className="image-annotation-editor__capture-properties" role="group" aria-label="Markup properties" data-side={bar.side === 'below' ? 'below' : 'above'}>{propertyControls}</div> : null}
       </div> : null}
-      {captureControls}
       <CaptureTooltip />
-      {hint ? <CaptureHint text={hint} onCancel={requestClose} /> : null}
       {loupe && loupeBox ? <div className="image-annotation-editor__loupe" aria-label="Pixel loupe" style={loupeBox}>
         <canvas ref={loupeRef} width={LOUPE_GRID} height={LOUPE_GRID} aria-hidden="true" />
         <span>{loupe.sample.hex}<span>{loupe.sample.rgb.join(',')}</span></span>
         <span>{Math.round(origin.x + loupe.at.x) + ', ' + Math.round(origin.y + loupe.at.y)}<small>pt</small></span>
         <span>{loupe.sample.x + ', ' + loupe.sample.y}<small>px</small></span>
       </div> : null}
-      {copied || documentStatus ? <span className={'image-annotation-editor__status' + (copied ? ' image-annotation-editor__status--success' : '')} role="status">{copied ?? documentStatus}</span> : null}
+      {status && !statusInHint ? <span className={'image-annotation-editor__status' + (copied ? ' image-annotation-editor__status--success' : '')} role="status">{status}</span> : null}
     </div>
   }
   return <div ref={editorRef} className="image-annotation-editor" role="dialog" aria-label={title === 'Screenshot' ? 'Screenshot editor' : title} style={active ? undefined : { display: 'none' }}>

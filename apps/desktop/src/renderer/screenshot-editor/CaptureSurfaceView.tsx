@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { presentError } from '@agentmux/client-ui/error-presentation'
+import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import type { CaptureSurfaceApi, CaptureSurfaceInput, CaptureSurfaceEvent } from '../../shared/capture-surface'
 import { ImageAnnotationEditor } from '../src/components/image-annotation/ImageAnnotationEditor'
 import { CaptureLiveSurface } from './CaptureLiveSurface'
 import { composeScreenshot } from '../src/components/image-annotation/compose'
 import type { ImageAnnotationInput } from '../src/components/image-annotation/types'
+
+const preparingBackground = 'Other background is still preparing. You can keep editing this image.'
 
 /** One display's overlay. The shared editor draws selection, loupe, toolbar and marks; this host only routes outputs to Main. */
 export function CaptureSurfaceView({ input, api, diagnostic }: { input: CaptureSurfaceInput; api: CaptureSurfaceApi; diagnostic?: { startedAt: number; loadedAt: number } }) {
@@ -45,7 +48,7 @@ export function CaptureSurfaceView({ input, api, diagnostic }: { input: CaptureS
     else if (event.kind === 'background') {
       const next = event.background, target = backgroundsRef.current[next]
       requestedBackground.current = next
-      if (target.status === 'pending') { setStatus('The other frozen background is still preparing. The current image and annotations remain available.'); setSwitching(false); return }
+      if (target.status === 'pending') { setStatus(preparingBackground); setSwitching(false); return }
       if (target.status === 'failed') { setStatus(target.issue); setSwitching(false); return }
       // Keep the current editor/document visible until the requested frozen source is decoded.
       setSwitching(true)
@@ -81,7 +84,7 @@ export function CaptureSurfaceView({ input, api, diagnostic }: { input: CaptureS
   async function requestSwitch() {
     if (pending.current || switching || locked) return
     const next = requestedBackground.current === 'included' ? 'excluded' : 'included', target = backgroundsRef.current[next]
-    if (target.status === 'pending') { setStatus('The other frozen background is still preparing. The current image and annotations remain available.'); return }
+    if (target.status === 'pending') { setStatus(preparingBackground); return }
     if (target.status === 'failed') { setStatus(target.issue); return }
     pending.current = true; setSwitching(true)
     try {
@@ -95,18 +98,13 @@ export function CaptureSurfaceView({ input, api, diagnostic }: { input: CaptureS
     }
   }
 
-  // Plain Tab chooses the other frozen background. Text editing and modified Tab keep their own navigation.
-  useEffect(() => {
-    const tab = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-      const target = event.target
-      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
-      event.preventDefault()
-      void requestSwitch()
-    }
-    window.addEventListener('keydown', tab, true)
-    return () => window.removeEventListener('keydown', tab, true)
-  })
+  function switchWithKey(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.code !== 'KeyB' || !event.altKey || event.shiftKey || event.metaKey || event.ctrlKey || event.defaultPrevented || isImeOwnedKeyboardEvent(event) || locked) return
+    const target = event.target
+    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+    event.preventDefault()
+    if (!event.repeat) void requestSwitch()
+  }
 
   async function output(edit: ImageAnnotationInput, kind: 'finish' | 'save' | 'pin'): Promise<boolean> {
     const selection = edit.crop
@@ -146,7 +144,7 @@ export function CaptureSurfaceView({ input, api, diagnostic }: { input: CaptureS
   }
 
   if (live) return <CaptureLiveSurface capture={input} surfaceApi={api} live={live} />
-  if (frame.status !== 'ready') return <main className="capture-surface capture-surface--issue" role={frame.status === 'failed' ? 'alert' : 'status'}>
+  if (frame.status !== 'ready') return <main className="capture-surface capture-surface--issue" role={frame.status === 'failed' ? 'alert' : 'status'} onKeyDown={switchWithKey}>
     <p><strong>{frame.status === 'pending' ? 'This frozen background is still preparing.' : 'This display could not be captured.'}</strong> {frame.status === 'failed' ? frame.issue : 'The current document remains available.'}</p>
     {backgrounds[otherBackground].status === 'ready' ? <button type="button" disabled={switching} onClick={() => void requestSwitch()}>
       Use background {otherBackground === 'included' ? 'including' : 'excluding'} AgentMux
@@ -154,16 +152,24 @@ export function CaptureSurfaceView({ input, api, diagnostic }: { input: CaptureS
     {status ? <p role="status">{status}</p> : null}
     <p>Select on another display, or press Esc to cancel.</p>
   </main>
-  return <main className="capture-surface" onLoadCapture={event => { if (event.target instanceof HTMLImageElement) trace.current!.decodedAt ??= performance.now() }}>
-    <ImageAnnotationEditor presentation="capture" image={frame.image} busy={busy || switching} pixelRatio={input.scale} origin={{ x: input.frame.x, y: input.frame.y }} windows={frame.windows} safeTop={input.safeTop} backgroundHint={background === 'included' ? 'Includes AgentMux · Tab to hide' : 'Excludes AgentMux · Tab to include'}
+  return <main className="capture-surface" onKeyDown={switchWithKey} onLoadCapture={event => { if (event.target instanceof HTMLImageElement) trace.current!.decodedAt ??= performance.now() }}>
+    <ImageAnnotationEditor presentation="capture" image={frame.image} busy={busy} outputPending={switching} pixelRatio={input.scale} origin={{ x: input.frame.x, y: input.frame.y }} windows={frame.windows} safeTop={input.safeTop}
       {...(input.initialCrop ? { initialState: { shapes: [], crop: input.initialCrop } } : {})} locked={locked} onSelect={() => void claim()}
-      captureControls={input.sourceChoices && !locked ? <nav className="capture-mode-bar" aria-label="Capture mode" style={{ top: Math.max(input.safeTop, 12) + 8 }}>
-        {([['selection', 'Screenshot'], ['scroll', 'Scrolling'], ['gif', 'GIF']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={mode === value} disabled={busy} onClick={() => setMode(value)}>{label}</button>)}
-        <label><span className="sr-only">Other capture source</span><select aria-label="Other capture source" value="" disabled={busy} onChange={event => { const value = event.target.value; void api.source(input.requestId, value === 'display' || value === 'window' ? value : Number(value) as 3 | 5 | 10).catch(cause => setStatus(presentError(cause))) }}>
-          <option value="" disabled>More...</option><option value="display">Entire display...</option><option value="window">Application window...</option>{[3, 5, 10].map(seconds => <option key={seconds} value={seconds}>Region in {seconds} s</option>)}
-        </select></label>
+      captureControls={!locked ? <nav className="capture-mode-bar" aria-label="Screenshot options">
+        {input.sourceChoices && <>
+          <div className="capture-mode-bar__modes" role="group" aria-label="Capture mode">
+            {([['selection', 'Screenshot'], ['scroll', 'Scrolling'], ['gif', 'GIF']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={mode === value} disabled={busy} onClick={() => setMode(value)}>{label}</button>)}
+          </div>
+          <select aria-label="Source & timer" value="" disabled={busy} onChange={event => { const value = event.target.value; void api.source(input.requestId, value === 'display' || value === 'window' ? value : Number(value) as 3 | 5 | 10).catch(cause => setStatus(presentError(cause))) }}>
+            <option value="" disabled>Source &amp; timer</option><option value="display">Entire display...</option><option value="window">Application window...</option>{[3, 5, 10].map(seconds => <option key={seconds} value={seconds}>Region in {seconds} s</option>)}
+          </select>
+        </>}
+        <button type="button" className="capture-mode-bar__background" aria-label="Include AgentMux" aria-pressed={background === 'included'} aria-keyshortcuts="Alt+B" aria-disabled={busy || switching} onClick={() => void requestSwitch()}>
+          <span className="capture-mode-bar__switch" aria-hidden="true" /><span><span className="capture-mode-bar__include">Include </span>AgentMux</span><kbd aria-hidden="true">⌥B</kbd>
+        </button>
       </nav> : null}
-      completeLabel={mode === 'scroll' ? 'Start scrolling capture' : mode === 'gif' ? 'Continue to GIF' : 'Done'} busyLabel="Copying…" documentStatus={status ?? input.notice ?? (input.theme.status === 'unavailable' ? input.theme.message : null)}
+      completeLabel={mode === 'scroll' ? 'Start scrolling capture' : mode === 'gif' ? 'Continue to GIF' : 'Done'} busyLabel="Copying…"
+      documentStatus={switching ? 'Switching frozen background…' : status ?? input.notice ?? (input.theme.status === 'unavailable' ? input.theme.message : null)}
       onComplete={edit => output(edit, 'finish')} onSavePng={edit => output(edit, 'save')} onPin={edit => output(edit, 'pin')}
       onCopyColor={hex => void copyColor(hex)} onExpand={handoff => void claim().then(owned => owned ? api.expand(input.requestId, background, handoff) : undefined).catch(cause => setStatus(presentError(cause)))}
       onPresented={reportPresented}

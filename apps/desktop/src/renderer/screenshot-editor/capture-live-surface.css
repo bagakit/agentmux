@@ -8,7 +8,7 @@
   width: max-content;
   max-width: min(440px, calc(100vw - 16px));
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--surface-0);
   box-shadow: var(--elev-1);
   pointer-events: auto;
