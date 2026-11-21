@@ -595,13 +595,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // Resume replays the retained frame. It cannot replace the failed cut's
           // retry intent with another replay of that same unavailable coverage.
           if (sourceError && kind !== 'resume') retryOperation.current = { client, key, kind, selection }
-          setState(value => ({ ...value, ...(current.held ? {} : { snapshot: complete, historical: frame.historical, sourceError }), held: current.held,
-            // A live update or retained-frame replay does not fulfill a failed
-            // navigation. Resolve only its operation, a new explicit cut, or
-            // replace it with the current frame's actual source failure.
-            ...(current.held && sourceError ? { error: sourceError, errorOperation: kind }
-              : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation === kind ? { error: null, errorOperation: null } : {}),
-            newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }))
+          setState(value => {
+            // The exact full-window recovery resolves its relative base failure.
+            const recoveredBase = kind === 'resume' && (value.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_BASE_MISMATCH'
+            return { ...value, ...(current.held ? {} : { snapshot: complete, historical: frame.historical, sourceError }), held: current.held,
+              ...(current.held && sourceError ? { error: sourceError, errorOperation: kind }
+                : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation === kind || recoveredBase ? { error: null, errorOperation: null } : {}),
+              newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }
+          })
           if (more) current.dirty = true
           // The first watch follows the accepted view while reading may advance its pages.
           // Keep the original source witness through the handoff, independent of later reads.
