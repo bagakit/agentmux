@@ -127,9 +127,12 @@ it('captured records evicted from a live window stay reachable at their accepted
     for (const item of captured(snapshot)) reached.set(item.id, item.content)
   }
   expect(snapshot.window.navigation.newer).toBeNull()
+  expect(snapshot.window).toMatchObject({ id: live.window.id, checkpoint: live.window.checkpoint })
   const missing = Array.from({ length: 1700 }, (_, index) => 'captured-' + index).filter(id => !reached.has(id))
   expect(missing).toEqual([])
+  expect(reached.get('captured-1599')).toBe('Captured body 1599')
   expect(reached.get('captured-1650')).toBe('Edited body 1650')
+  expect(await store.readMetadata(ref.agentSessionId)).toMatchObject({ run: f.session.run, nativeHandle: f.session.nativeHandle })
 }, 120000)
 
 it('a live span re-read keeps one record once, at the latest version the source delivered', async () => {
@@ -141,6 +144,7 @@ it('a live span re-read keeps one record once, at the latest version the source 
   for (let index = 0; index < 1300; index++) log.push({ cut: log.length + 1, item: message('live-' + index, 'Live body ' + index) })
   // The continued record belongs to an older span than the read that re-delivers it.
   log.splice(1290, 0, { cut: 0, item: message('live-1100', 'Live body 1100, continued') })
+  log.splice(1291, 0, { cut: 0, item: message('live-10', 'Live body 10, continued after eviction') })
   log.forEach((entry, index) => { entry.cut = index + 1 })
   const opening = Array.from({ length: 100 }, (_, index) => message('opening-' + index, 'Opening body ' + index))
   const state = new ConversationReaderState(); closes.push(async () => state.dispose())
@@ -176,18 +180,30 @@ it('a live span re-read keeps one record once, at the latest version the source 
   }
   const text = (value: ConversationWindowSnapshot) => new Map(projectConversationWindow(value).historyPage!.items.map(item => [item.id, item.contentParts[0]]))
   const latest = { text: 'Live body 1100, continued' }
+  const live = snapshot.window
   // Walk to the oldest page and back; every window holds each record once, at its latest delivered version.
   // Short live reads join one span, so the walk takes a page per hundred records, not one per read.
   const seen = new Set<string>(), visit = (value: ConversationWindowSnapshot) => {
     const ids = projectConversationWindow(value).historyPage!.items.map(item => item.id)
     expect(ids).toEqual([...new Set(ids)])
+    const liveSequence = ids.filter(id => id.startsWith('live-')).map(id => Number(id.slice('live-'.length)))
+    expect(liveSequence).toEqual([...liveSequence].sort((a, b) => a - b))
+    expect(value.window).toMatchObject({ id: live.id, checkpoint: live.checkpoint })
     if (text(value).has('live-1100')) expect(text(value).get('live-1100')).toMatchObject(latest)
+    if (text(value).has('live-10')) expect(text(value).get('live-10')).toMatchObject({ text: 'Live body 10, continued after eviction' })
     for (const id of ids) seen.add(id)
   }
+  const revisit = async (cursor: string) => {
+    delivered = 0
+    visit(snapshot = await read(cursor))
+    // Reopen one original span plus the read that accepted a replacement. The
+    // cuts between first delivery and a later version can contain many spans.
+    expect(delivered).toBeLessThanOrEqual(110)
+  }
   visit(snapshot)
-  for (let index = 0; snapshot.window.navigation.older && index < 20; index++) visit(snapshot = await read(snapshot.window.navigation.older))
+  for (let index = 0; snapshot.window.navigation.older && index < 20; index++) await revisit(snapshot.window.navigation.older)
   expect(snapshot.window.navigation.older).toBeNull()
-  for (let index = 0; snapshot.window.navigation.newer && index < 20; index++) visit(snapshot = await read(snapshot.window.navigation.newer))
+  for (let index = 0; snapshot.window.navigation.newer && index < 20; index++) await revisit(snapshot.window.navigation.newer)
   expect(snapshot.window.navigation.newer).toBeNull()
   expect(text(snapshot).get('live-1100')).toMatchObject(latest)
   const missing = [...opening.map(item => item.id), ...Array.from({ length: 1300 }, (_, index) => 'live-' + index)].filter(id => !seen.has(id))

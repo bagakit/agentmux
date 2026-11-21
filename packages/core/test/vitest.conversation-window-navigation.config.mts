@@ -14,6 +14,13 @@ const changes: Record<string, [string, string]> = {
   'follow-anchored-view': ["if (mode === 'changes' && view.anchor)", "if (false && mode === 'changes' && view.anchor)"],
   'block-partial-visited-page': ['if (nativeChanged || capturedChanged) return fail', "if (nativeChanged || capturedChanged || unavailable('native') || unavailable('captured')) return fail"],
   'accept-altered-visited-record': ['membership: hash(JSON.stringify(native.map(row => [row.id, row.revision])))', 'membership: hash(JSON.stringify(native.map(row => row.id)))'],
+  'block-partial-live-span': ['return { rows, batch: { index: 0, offset: 0, after: {}, coverage', `
+    const failed = coverage.find(source => source.current === 'unavailable')
+    if (failed) throw Error(failed.gaps[0]?.message)
+    return { rows, batch: { index: 0, offset: 0, after: {}, coverage`],
+  'forget-retired-live-position': ['page.records.filter(record => record.sequence === record.firstSequence)', 'page.records.filter(record => record.item !== null && record.sequence === record.firstSequence)'],
+  'accept-altered-live-record': ['!record || liveNativeRevision(record) !== revision', '!record'],
+  'sweep-through-late-native-version': ['native: { ...receipt, members }', 'native: { ...receipt, through: nativeRange.through, members }'],
   'ignore-retained-head-version': ['!sizes.has(row.id) || records.get(row.id)?.revision !== row.revision', '!sizes.has(row.id)']
 }
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-window-navigation', plugins: [...base.plugins ?? [], {
@@ -27,4 +34,5 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-window-nav
       JSON.stringify({ path: 'packages/core/src/conversation-reader.ts', mutation, originalSHA256: sha(source), sha256: sha(code) }) + '\n')
     return code === source ? undefined : { code, map: null }
   }
-}], test: { ...base.test, include: ['packages/core/test/conversation-window-navigation.test.ts'], passWithNoTests: false } })
+}], test: { ...base.test, include: ['packages/core/test/conversation-window-navigation.test.ts', 'packages/core/test/conversation-window-live-history.test.ts',
+  'packages/core/test/conversation-window-captured-versions.test.ts'], passWithNoTests: false } })

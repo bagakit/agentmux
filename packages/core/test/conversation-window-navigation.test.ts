@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { appendFile, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxClient } from '../src/client'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store'
@@ -190,6 +190,125 @@ it.each(['native', 'captured'] as const)('recovers the healthy contribution of a
   const returned = new Map(records(snapshot).map(record => [record.id, record]))
   for (const record of head) expect(returned.get(record.id)).toEqual(record)
   expect(f.controls.flatMap(control => control.mock.calls)).toEqual([])
+}, 60000)
+
+it.each(['native', 'captured'] as const)('retries the exact evicted live span when its %s source fails', async unavailable => {
+  const base = _historyFixtureEpoch(0, 0, 0), count = 800, liveCount = 6
+  const native = rows(count + liveCount).map((item, index) => ({ ...item, timestamp: new Date(base + index * 1000 + 100).toISOString() }))
+  const f = await nativeHistoryFixture('claude', jsonl(native.slice(0, count))); closes.push(f.close)
+  const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
+  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const controls = ['start', 'input', 'resize', 'stop', 'attach', 'status'].map(name => vi.spyOn(Reflect.get(client, 'kernel'), name))
+  const addCaptured = async (from: number, to: number) => {
+    for (let index = from; index < to; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
+      item: { id: 'captured-' + index, agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+        title: 'Original input', content: 'Captured original ' + index, createdAt: base + index * 1000, updatedAt: base + index * 1000 } })
+  }
+  await addCaptured(0, count)
+  const input = { hostId: 'local', agentSessionId: f.session.agentSessionId, limit: 100, maxBytes: 4 * 1024 * 1024 }
+  const read = (request: ConversationTimelineReadInput) => client.readAgentConversation(request)
+  const records = (snapshot: Awaited<ReturnType<typeof complete>>) => snapshot.units.flatMap(unit => unit.records)
+  let snapshot = await complete(read, input)
+  const openingCheckpoint = snapshot.window.checkpoint
+  const opening = new Set(records(snapshot).map(record => record.id))
+  for (let offset = count; offset < count + liveCount; offset += liveCount / 2) {
+    await appendFile(f.path, jsonl(native.slice(offset, offset + liveCount / 2)))
+    await addCaptured(offset, offset + liveCount / 2)
+    const { checkpoint, view } = snapshot.window
+    snapshot = await complete(request => client.readConversationChanges({ ...request, checkpoint, view: view! }), input)
+  }
+  const live = snapshot.window, originals = records(snapshot).filter(record => !opening.has(record.id))
+  expect(originals.filter(record => record.original.kind === 'native')).toHaveLength(liveCount)
+  expect(originals.filter(record => record.original.kind === 'captured')).toHaveLength(liveCount)
+  for (let page = 0; snapshot.window.navigation.older && page < 10; page++) {
+    snapshot = await complete(read, { ...input, cursor: snapshot.window.navigation.older })
+  }
+  expect(snapshot.window.navigation.older).toBeNull()
+  expect(originals.every(original => records(snapshot).every(record => record.id !== original.id))).toBe(true)
+  const nativeLower = openingCheckpoint.frontier.cuts.find(cut => cut.kind === 'native')!.checkpoint
+  const nativeUpper = live.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')!.checkpoint
+  const capturedLower = openingCheckpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
+  const capturedUpper = live.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
+  expect(nativeLower).not.toEqual(nativeUpper)
+  expect(capturedUpper.sequence).toBe(capturedLower.sequence + liveCount)
+  type NativeRead = Parameters<AgentMuxClient['readSessionHistoryChanges']>[1] & { through?: typeof nativeUpper }
+  type CapturedRead = Parameters<typeof store.readCapturedHistory>[1]
+  const originalNativeRead = (options: NativeRead) => options.checkpoint?.cursor === nativeLower.cursor && options.through?.cursor === nativeUpper.cursor
+  const capturedIds = new Set(originals.filter(record => record.original.kind === 'captured').map(record => record.original.item.id))
+  const originalCapturedRead = (options: CapturedRead) => options?.epoch === capturedUpper.epoch && options.throughSequence === capturedUpper.sequence &&
+    (options.beforeFirstSequence !== undefined && options.beforeFirstSequence > capturedLower.sequence + 1 && options.beforeFirstSequence <= capturedUpper.sequence + 1 ||
+      options.afterSequence !== undefined && options.afterSequence >= capturedLower.sequence && options.afterSequence < capturedUpper.sequence ||
+      options.recordId !== undefined && capturedIds.has(options.recordId))
+  const nativePort = client as unknown as { nativeHistoryChangesPage: (id: string, options: NativeRead, source?: typeof nativeUpper.source) => ReturnType<AgentMuxClient['readSessionHistoryChanges']> }
+  const readNative = nativePort.nativeHistoryChangesPage.bind(client), readCaptured = store.readCapturedHistory.bind(store)
+  const nativeRead = vi.spyOn(nativePort, 'nativeHistoryChangesPage'), capturedRead = vi.spyOn(store, 'readCapturedHistory')
+  const problem = Object.assign(new Error('The original live span source could not be read'), { code: 'CONTROL_UNAVAILABLE' })
+  let alteredOriginal = false
+  if (unavailable === 'native') nativeRead.mockImplementation((id, options, source) => originalNativeRead(options) ? Promise.reject(problem) : readNative(id, options, source))
+  else {
+    capturedRead.mockImplementation((id, options) => originalCapturedRead(options) ? Promise.reject(problem) : readCaptured(id, options))
+    const middle = native[count + 1]!, originalBytes = await readFile(f.path, 'utf8')
+    const substituted = middle.message.content.replace('Original', 'Altered!')
+    const alteredBytes = originalBytes.replace(JSON.stringify(middle.message.content), JSON.stringify(substituted))
+    expect(alteredBytes).not.toBe(originalBytes)
+    expect(Buffer.byteLength(alteredBytes)).toBe(Buffer.byteLength(originalBytes))
+    nativeRead.mockImplementation(async (id, options, source) => {
+      if (!originalNativeRead(options)) return readNative(id, options, source)
+      await writeFile(f.path, alteredBytes)
+      try {
+        const page = await readNative(id, options, source)
+        alteredOriginal = page.items.some(item => item.id === middle.uuid &&
+          item.contentParts.some(part => part.kind === 'text' && part.text === substituted))
+        return page
+      } finally { await writeFile(f.path, originalBytes) }
+    })
+  }
+  const exactReads = () => unavailable === 'native' ? nativeRead.mock.calls.filter(([, options]) => originalNativeRead(options)).map(([id, options]) =>
+    ({ id, checkpoint: options.checkpoint, through: options.through })) : capturedRead.mock.calls.filter(([, options]) => originalCapturedRead(options)).map(([id, options]) =>
+    ({ id, epoch: options?.epoch, before: options?.beforeFirstSequence, after: options?.afterSequence, through: options?.throughSequence, recordId: options?.recordId }))
+  const returned = () => records(snapshot).filter(record => originals.some(original => original.id === record.id))
+  let before = snapshot
+  let rejectedAlteration = false
+  try {
+    for (let page = 0; snapshot.window.navigation.newer && !exactReads().length && page < 10; page++) {
+      before = snapshot
+      try { snapshot = await complete(read, { ...input, cursor: before.window.navigation.newer! }) }
+      catch (error) {
+        if (unavailable === 'native' || !exactReads().length) throw error
+        expect(error).toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+        rejectedAlteration = true
+        snapshot = await complete(read, { ...input, view: before.window.view! })
+      }
+    }
+    if (unavailable === 'captured') {
+      expect(alteredOriginal).toBe(true)
+      expect(returned()).toEqual([])
+      expect(records(snapshot)).toEqual(records(before))
+      if (!rejectedAlteration) expect(snapshot.coverage).toEqual(expect.arrayContaining([expect.objectContaining({
+        source: expect.objectContaining({ kind: 'native' }), gaps: expect.arrayContaining([expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })])
+      })]))
+      nativeRead.mockImplementation(readNative); nativeRead.mockClear(); capturedRead.mockClear()
+      snapshot = await complete(read, { ...input, cursor: snapshot.window.navigation.newer! })
+    }
+    const firstFailedRequest = exactReads()[0]
+    expect(firstFailedRequest).toBeDefined()
+    expect(snapshot.window).toMatchObject({ id: live.id, checkpoint: live.checkpoint, navigation: { newer: expect.any(String) } })
+    expect(snapshot.coverage).toEqual(expect.arrayContaining([expect.objectContaining({ source: expect.objectContaining({ kind: unavailable }), current: 'unavailable' })]))
+    expect(returned()).toEqual(originals.filter(record => record.original.kind !== unavailable))
+    const old = new Map(records(before).map(record => [record.id, record]))
+    const stillDisplayed = records(snapshot).filter(record => old.has(record.id))
+    expect(stillDisplayed.length).toBeGreaterThan(0)
+    for (const record of stillDisplayed) expect(record).toEqual(old.get(record.id))
+    if (unavailable === 'native') nativeRead.mockImplementation(readNative)
+    else capturedRead.mockImplementation(readCaptured)
+    nativeRead.mockClear(); capturedRead.mockClear()
+    snapshot = await complete(read, { ...input, cursor: snapshot.window.navigation.newer! })
+    expect(exactReads()[0]).toEqual(firstFailedRequest)
+    expect(snapshot.window).toMatchObject({ id: live.id, checkpoint: live.checkpoint, navigation: { newer: null } })
+    expect(returned()).toEqual(originals)
+  } finally { nativeRead.mockRestore(); capturedRead.mockRestore() }
+  expect(await store.readMetadata(input.agentSessionId)).toMatchObject({ run: f.session.run, nativeHandle: f.session.nativeHandle })
+  expect(controls.flatMap(control => control.mock.calls)).toEqual([])
 }, 60000)
 
 it('parks exact accepted views without reads, pins watched views and releases only their temporary resource', async () => {
