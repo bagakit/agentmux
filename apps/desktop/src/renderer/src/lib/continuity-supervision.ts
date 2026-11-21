@@ -71,7 +71,8 @@ export function continuitySupervisionPresentation(session: Agent) {
     ? `Agent process exited${session.status.exitCode == null ? '' : ` with code ${session.status.exitCode}`}.`
     : session.processState === 'running' ? 'The current Run is alive. This does not confirm task progress.'
       : 'The current process availability is unconfirmed.'
-  const failure = process?.state === 'exited' ? `Attempt Run ${process.run.runId} exited${process.exitCode == null ? '' : ` with code ${process.exitCode}`}${process.exitSignal == null ? '' : `, signal ${process.exitSignal}`}.` : undefined
+  const failure = attempt.reason === 'start-not-applied' ? attempt.error ?? 'The Runtime declined this attempt before startup.'
+    : process?.state === 'exited' ? `Attempt Run ${process.run.runId} exited${process.exitCode == null ? '' : ` with code ${process.exitCode}`}${process.exitSignal == null ? '' : `, signal ${process.exitSignal}`}.` : undefined
   const contextDetail = contextConfirmed ? 'Original conversation context confirmed by its native receipt; task completion is separate.'
     : 'Original conversation context is not yet confirmed. Available terminal input stays usable.'
   return { root, attempt, supervision, title, processDetail, failure, contextDetail, waitingForInitialAttempt,

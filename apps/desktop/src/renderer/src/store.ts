@@ -2291,7 +2291,7 @@ function projectRecoveredSession(
 function continuityFailureDetail(
   result: Extract<SessionRecoveryResult, { kind: 'unavailable' | 'conflict' }>
 ): string {
-  if (result.kind === 'unavailable' && result.reason === 'provider-unavailable' && result.continuity?.error) return result.continuity.errorCode
+  if (result.kind === 'unavailable' && ['provider-unavailable', 'start-not-applied'].includes(result.reason) && result.continuity?.error) return result.continuity.errorCode
     ? `${result.continuity.errorCode}: ${result.continuity.error}` : result.continuity.error
   if (result.kind === 'conflict') {
     // 按 Core 给的**类别**分，不按 currentRun 在不在场猜。这两件事本来就不是同一个判据：
@@ -2318,6 +2318,8 @@ function continuityFailureDetail(
       return 'This Provider does not support native session resume.'
     case 'provider-unavailable':
       return 'The required Provider executable or resume capability is unavailable on this Host.'
+    case 'start-not-applied':
+      return 'The Runtime declined this recovery before launching a process.'
   }
 }
 

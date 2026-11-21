@@ -134,6 +134,13 @@ export function classifyContinuityFailure(
         remedy: { kind: 'retry' },
         actionLabel: 'Try resuming again'
       }
+    case 'start-not-applied':
+      return {
+        title: 'Recovery did not start',
+        reason: 'The Runtime declined this attempt before launching a process. Your original conversation is available for another attempt.',
+        remedy: { kind: 'retry' },
+        actionLabel: 'Resume original conversation'
+      }
     case 'unknown-session':
       return {
         title: 'Agent Session no longer known',

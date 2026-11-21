@@ -252,6 +252,11 @@ export async function performAgentContinuity(
   }
   const priorFailure = rolledBackResumeFailure(current ?? undefined, input.operationId)
   if (priorFailure) throw priorFailure
+  if (prior?.kind === 'unavailable' && prior.reason === 'start-not-applied') {
+    return { kind: 'unavailable', agentSessionId: input.agentSessionId, previousRun: prior.previousRun,
+      reason: 'start-not-applied', evidence: prior.evidence as import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence,
+      continuity: structuredClone(prior) }
+  }
   const now = Date.now(), policy = prior?.policy ?? normalizeAgentContinuityPolicy(input.policy)
   let receipt: AgentMuxContinuityOperation = prior ? structuredClone(prior) : {
     operationId: input.operationId, ...optionalInputEpoch(input.inputEpoch), agentSessionId: input.agentSessionId, trigger: input.trigger ?? 'manual',
@@ -865,9 +870,15 @@ export async function performAgentContinuity(
         reason: 'lifecycle-busy', evidence: { kind: 'agent-session-store' } })
     }
     recordFailure(error)
-    if (receipt.launchInput?.state === 'prepared') receipt.launchInput.state = error instanceof AgentMuxError &&
+    const notApplied = error instanceof AgentMuxError &&
       error.creationFailure?.operationId === agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId) &&
-      error.creationFailure.disposition === 'not_applied' ? 'not-applied' : 'unknown'
+      error.creationFailure.disposition === 'not_applied'
+    if (receipt.launchInput?.state === 'prepared') receipt.launchInput.state = notApplied ? 'not-applied' : 'unknown'
+    if (notApplied) {
+      delete receipt.nextActionAt
+      return record({ kind: 'unavailable', agentSessionId: input.agentSessionId, previousRun: receipt.previousRun,
+        reason: 'start-not-applied', evidence })
+    }
     return pending('operation-unconfirmed', evidence, policy.recheckMaxAttempts > 0 ? now + policy.recheckIntervalMs : undefined)
   }
 }

@@ -698,10 +698,10 @@ export class AgentSessionRunLifecycle {
         }
         if (resolutionHandoff) {
           // The handoff already replaced the resolution reservation, so the resolution owner cannot record this.
-          // Keep the confirmed refusal on the original operation: its code and cause stay readable.
+          // The successor Start has its own definite result; the retired predecessor remains unknown.
           const pending = await this.ports.sessions.updateExactAgentSession(current.agentSessionId, current.run, value => {
             const original = value.continuityOperations?.[input.operationId] ?? value.continuity!
-            const retained = { ...original, errorCode: error.code, error: error.message, observedAt: Date.now() }
+            const retained = { ...original, kind: 'unavailable' as const, reason: 'start-not-applied', errorCode: error.code, error: error.message, observedAt: Date.now() }
             return { ...value, continuity: retained, continuityOperations: { ...value.continuityOperations, [input.operationId]: retained } }
           })
           this.ports.events.publishSession(pending)
@@ -981,6 +981,9 @@ export class AgentSessionRunLifecycle {
         kind: 'resumed', session: ports.events.projectSession(session), previousRun: { ...input.expectedRun }, run: { ...session.run },
         evidence: { kind: 'provider-native', providerId: session.providerId, nativeSessionId: session.nativeHandle.sessionId,
           previousRun: continuity.evidence as AgentMuxAgentContinuityRunEvidence }, continuity: structuredClone(continuity) }
+      if (continuity.kind === 'unavailable' && continuity.reason === 'start-not-applied') return {
+        kind: 'unavailable', agentSessionId: session.agentSessionId, previousRun: continuity.previousRun,
+        reason: 'start-not-applied', evidence: continuity.evidence as AgentMuxAgentContinuityRunEvidence, continuity: structuredClone(continuity) }
       return { kind: 'pending', agentSessionId: session.agentSessionId, previousRun: { ...input.expectedRun },
         reason: 'operation-unconfirmed', evidence: { kind: 'run-unknown', observedAt: Date.now(),
           message: continuity.error ?? 'The original prepared Start and explicit resolution are retained. Retry the same manual operation.' }, continuity: structuredClone(continuity) }

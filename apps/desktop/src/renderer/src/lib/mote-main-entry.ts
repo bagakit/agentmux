@@ -16,6 +16,7 @@ export function moteMainUnavailableIssue(reason: string): string {
     case 'native-handle-unavailable': return '尚未确认原会话的续接标识。'
     case 'provider-resume-unsupported': return '当前执行器不支持恢复原对话。'
     case 'provider-unavailable': return '当前设备上的原执行器不可用。'
+    case 'start-not-applied': return '本次恢复尚未启动，原会话可以再次尝试恢复。'
     case 'unknown-session': return '找不到原主会话。'
     default: return '暂时无法恢复原主会话。'
   }

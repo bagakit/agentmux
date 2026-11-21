@@ -472,6 +472,8 @@ export type AgentMuxAgentContinuityUnavailableReason =
   | 'native-conversation-absent'
   | 'provider-resume-unsupported'
   | 'provider-unavailable'
+  /** The Runtime confirmed the exact Start did not apply. */
+  | 'start-not-applied'
 
 /**
  * 恢复被「占着」的两类。**它们要求用户做的事相反**，所以必须是两个取值而不是一个 conflict 位。

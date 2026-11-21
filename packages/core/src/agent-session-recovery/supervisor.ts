@@ -314,11 +314,13 @@ export class AgentSessionContinuitySupervisor {
     }
     if (!active || !root.nativeTarget || !matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle) ||
       !matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget) || !matchesProviderNativeSessionTarget(active.nativeTarget, session.nativeHandle)) return await settle('paused', 'original-target-changed')
+    const nativeTarget = root.nativeTarget
     // A failed lifecycle read is not evidence that Stop is absent.
     const lifecycle = await this.deps.lifecycle(id)
     const activeRun = active.newRun ?? (active.frontendReconnect || active.kind === 'reattachable' ? active.previousRun : undefined)
-    if (lifecycle?.kind === 'stop' && sameRun(lifecycle.expectedRun, session.run) && activeRun &&
-      sameRun(activeRun, session.run)) return await settle('cancelled', 'user-stop')
+    const startRefused = active.kind === 'unavailable' && active.reason === 'start-not-applied'
+    if (lifecycle?.kind === 'stop' && sameRun(lifecycle.expectedRun, session.run) &&
+      (activeRun && sameRun(activeRun, session.run) || startRefused && sameRun(active.previousRun, session.run))) return await settle('cancelled', 'user-stop')
     const cancellation = supervision.cancellation
     if (cancellation && activeRun && sameRun(cancellation.run, activeRun) &&
       sameRun(cancellation.run, session.run) && matchesProviderNativeSessionTarget(root.nativeTarget, cancellation.nativeTarget) && matchesProviderNativeSessionTarget(cancellation.nativeTarget, session.nativeHandle)) return await settle('cancelled', 'explicit-cancellation')
@@ -332,6 +334,35 @@ export class AgentSessionContinuitySupervisor {
         this.at(id, rootId, active.nextActionAt, () => this.wake(id)); return
       }
       await this.deps.perform(operationInput(active), active.intentOperationId)
+    }
+    const retryBackend = async (reason: string, process?: AgentMuxContinuitySupervision['process']) => {
+      if (supervision.attemptCount >= supervision.attemptLimit) return await settle('paused', 'retry-budget-exhausted', process)
+      if (supervision.phase !== 'retry-wait' || supervision.nextAttemptAt === undefined) {
+        const base = agentContinuityRetryBaseDelay(root.policy, supervision.attemptCount)
+        // Stagger automatic retries for Sessions sharing the same Runtime.
+        const bound = Math.min(1000, Math.floor(base / 4)), digest = createHash('sha256').update(JSON.stringify([id, rootId, supervision.attemptCount + 1])).digest()
+        const nextAttemptAt = Math.min(Number.MAX_SAFE_INTEGER, Date.now() + base + (bound ? digest.readUInt32BE(0) % (bound + 1) : 0))
+        await this.save(session, root, { ...supervision, phase: 'retry-wait', reason, ...(process ? { process } : {}),
+          nextAttemptAt, observedAt: Date.now() })
+        this.at(id, rootId, nextAttemptAt, () => this.wake(id)); return
+      }
+      if (supervision.nextAttemptAt > Date.now()) { this.at(id, rootId, supervision.nextAttemptAt, () => this.wake(id)); return }
+      const attemptCount = supervision.attemptCount + 1
+      const operationId = 'recovery-' + createHash('sha256').update(JSON.stringify([id, rootId, attemptCount])).digest('base64url')
+      const attempt: AgentMuxContinuityOperation = { operationId, agentSessionId: id, intentOperationId: rootId, ...optionalInputEpoch(root.inputEpoch), trigger: root.trigger, ...(root.standingIntent ? { standingIntent: root.standingIntent } : {}), policy: root.policy,
+        previousRun: { ...session.run }, nativeTarget: structuredClone(nativeTarget), admittedAt: Date.now(), observedAt: Date.now(), rechecks: 0,
+        kind: 'pending', reason: 'runtime-unverified', evidence: process ? { kind: 'run-ended', state: 'exited', observedAt: process.observedAt } : active.evidence,
+        interruptedWorking: false, recoveryInputs: { reminder: '', continuation: '' } }
+      const next = { ...supervision, phase: 'observing' as const, reason: 'attempt-admitted', activeAttemptOperationId: operationId, attemptCount, observedAt: Date.now() }
+      delete next.nextAttemptAt
+      await this.save(session, root, next, attempt, { rechecks: 0 })
+      if (!this.disposed) await this.deps.perform(operationInput(attempt), rootId)
+    }
+    if (startRefused && !activeRun && sameRun(active.previousRun, session.run)) {
+      if (active.errorCode === 'CTXMUX_backend_unavailable' && !root.launchInput && !root.messageInput && !active.launchInput && !active.messageInput) {
+        return await retryBackend('runtime-start-refused')
+      }
+      return await settle('paused', 'start-not-applied')
     }
     if (!activeRun || !sameRun(activeRun, session.run) || active.frontendReconnect && active.kind === 'pending' && !pendingFrontendOnly) {
       if (!sameRun(active.previousRun, session.run)) return await settle('paused', 'current-run-changed')
@@ -425,28 +456,7 @@ export class AgentSessionContinuitySupervisor {
     if (run.state.type !== 'exited' || typeof run.state.code !== 'number' || run.state.signal !== null) return await settle('paused', 'exit-outcome-unverified', process)
     if (run.state.code === 0) return await settle('settled', 'normal-exit', process)
     if (!root.policy.resumeAfterExit) return await settle('paused', 'resume-disabled', process)
-    if (supervision.attemptCount >= supervision.attemptLimit) return await settle('paused', 'retry-budget-exhausted', process)
-    if (supervision.phase !== 'retry-wait' || supervision.nextAttemptAt === undefined) {
-      const base = agentContinuityRetryBaseDelay(root.policy, supervision.attemptCount)
-      // Deterministic staggering is at most a quarter of the base delay and at most one second.
-      const bound = Math.min(1000, Math.floor(base / 4)), digest = createHash('sha256').update(JSON.stringify([id, rootId, supervision.attemptCount + 1])).digest()
-      const stagger = bound ? digest.readUInt32BE(0) % (bound + 1) : 0
-      const nextAttemptAt = Math.min(Number.MAX_SAFE_INTEGER, Date.now() + base + stagger)
-      await this.save(session, root, { ...supervision, phase: 'retry-wait', reason: 'confirmed-nonzero-exit', process, nextAttemptAt, observedAt: Date.now() })
-      this.at(id, rootId, nextAttemptAt, () => this.wake(id)); return
-    }
-    if (supervision.nextAttemptAt > Date.now()) { this.at(id, rootId, supervision.nextAttemptAt, () => this.wake(id)); return }
-    const attemptCount = supervision.attemptCount + 1
-    const operationId = 'recovery-' + createHash('sha256').update(JSON.stringify([id, rootId, attemptCount])).digest('base64url')
-    const attempt: AgentMuxContinuityOperation = { operationId, agentSessionId: id, intentOperationId: rootId, ...optionalInputEpoch(root.inputEpoch), trigger: root.trigger, ...(root.standingIntent ? { standingIntent: root.standingIntent } : {}), policy: root.policy,
-      previousRun: { ...session.run }, nativeTarget: structuredClone(root.nativeTarget), admittedAt: Date.now(), observedAt: Date.now(), rechecks: 0,
-      kind: 'pending', reason: 'runtime-unverified', evidence: { kind: 'run-ended', state: 'exited', observedAt: Date.now() },
-      interruptedWorking: false, recoveryInputs: { reminder: '', continuation: '' } }
-    const next = { ...supervision, phase: 'observing' as const, reason: 'attempt-admitted', activeAttemptOperationId: operationId, attemptCount, observedAt: Date.now() }
-    delete next.nextAttemptAt
-    await this.save(session, root, next, attempt, { rechecks: 0 })
-    if (this.disposed) return
-    await this.deps.perform(operationInput(attempt), rootId)
+    return await retryBackend('confirmed-nonzero-exit', process)
   }
 
   async dispose(): Promise<void> {
