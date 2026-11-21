@@ -39,11 +39,19 @@ function structuredMode(entry: AgentCatalogEntry): Fact {
   return label ? { label, icon: 'object.link' } : noneDeclared
 }
 
+function structuredPermission(session: NonNullable<AgentCatalogEntry['structuredSession']>): Fact {
+  const permission = session.permission === 'none' ? { ...noneDeclared, label: 'No controls' } : permissions[session.permission]
+  return { ...permission, label: `${session.transport === 'acp' ? 'ACP' : 'RPC'} · ${permission.label}` }
+}
+
 const comparisons: ReadonlyArray<{ id: string; title: string; value(entry: AgentCatalogEntry): Fact }> = [
   { id: 'conversation', title: 'Conversation', value: entry => timeline[entry.capabilities.timeline] },
   { id: 'follow-ups', title: 'Follow-ups', value: entry => entry.capabilities.followUpPrompts === 'assistant-reply'
     ? { label: 'Supported', icon: 'status.selected', tone: 'positive' } : noneDeclared },
-  { id: 'permissions', title: 'Base permissions', value: entry => permissions[entry.capabilities.permission] },
+  { id: 'permissions', title: 'Permissions', value: entry => {
+    const base = permissions[entry.capabilities.permission]
+    return entry.structuredSession ? { ...base, label: `Base · ${base.label}` } : base
+  } },
   { id: 'recovery', title: 'Session recovery', value: entry => entry.capabilities.providerResume ? { label: 'Native resume', icon: 'object.session-recovery' } : noneDeclared },
   { id: 'hooks', title: 'Hook setup', value: entry => entry.hookStrategy.kind === 'native' ? hookSetup[entry.hookStrategy.installation] : noneDeclared },
   { id: 'structured-mode', title: 'Structured mode', value: structuredMode },
@@ -217,6 +225,8 @@ export function ProviderComparisonPane({ hosts, active, destination, onExecutors
             {comparisons.map(column => <td role="cell" key={column.id}>
               <span className="provider-comparison__cell-title" aria-hidden="true">{column.title}</span>
               <ComparisonFact {...column.value(entry)} />
+              {column.id === 'permissions' && entry.structuredSession ? <ComparisonFact
+                {...structuredPermission(entry.structuredSession)} /> : null}
               {column.id === 'hooks' ? <button className="provider-comparison__open" type="button" aria-label={`View ${entry.label} Hooks`}
                 onClick={event => { hookOpener.current = event.currentTarget; onHooks(hostId, entry.id, entry.label) }}>
                 Hooks <SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />
