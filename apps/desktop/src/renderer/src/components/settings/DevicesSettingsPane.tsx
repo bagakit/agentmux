@@ -3,15 +3,16 @@ import { useEffect, useMemo, useState } from 'react'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { api } from '../../lib/api'
 import { MeshDeviceAccess } from './MeshDeviceAccess'
-import { recordSavedDeviceIdentity, savedMeshDevices, visitSavedDeviceRoutes } from './saved-mesh-devices'
+import { savedDeviceSettingsField, savedMeshDevices, verifySavedDeviceIdentity, visitSavedDeviceRoutes } from './saved-mesh-devices'
 import { ClusterMachinesPane } from './ClusterMachinesPane'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
 import './cluster-settings.css'
 
-export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPaneProps) {
+export function DevicesSettingsPane({ config, active, onNavigate, navigationRequest }: SettingsPaneProps) {
   const links = useAppStore(state => state.meshDeviceLinks)
   const devices = useMemo(() => savedMeshDevices(links.saved, links.bindings), [links.saved, links.bindings])
+  const requestedDevice = devices.find(device => savedDeviceSettingsField(device.id) === navigationRequest?.field)
   const [adding, setAdding] = useState(false)
   const [relayLink, setRelayLink] = useState(false)
   const [relayEdges, setRelayEdges] = useState<HostRouteEdge[]>([])
@@ -34,9 +35,7 @@ export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPane
     setPairedChecks(undefined)
     void visitSavedDeviceRoutes(links.saved, controller.signal, async (_device, link) => {
       try {
-        const reply = await api.nodePublishing.readDevice({ link, method: 'node.inspect' }, controller.signal)
-        if (!reply || controller.signal.aborted) return false
-        const id = recordSavedDeviceIdentity(link, reply.node)
+        const id = await verifySavedDeviceIdentity(link, controller.signal)
         if (!id) return false
         setPairedChecks(current => new Set(current).add(id))
         return true
@@ -45,7 +44,7 @@ export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPane
     return () => controller.abort()
   }, [active, links.saved, routeRefresh])
   return <div className="cluster-workspace cluster-devices" data-cluster-page="devices">
-    <ClusterMachinesPane hosts={config.hosts} devices={devices} active={active} relayEdges={relayEdges} pairedChecks={pairedChecks}
+    <ClusterMachinesPane hosts={config.hosts} devices={devices} active={active} reveal={requestedDevice ? navigationRequest : undefined} deviceId={requestedDevice?.id} relayEdges={relayEdges} pairedChecks={pairedChecks}
       relayIssue={relayIssue} onRefreshRoutes={() => setRouteRefresh(refresh => refresh + 1)}
       onShareDevice={() => onNavigate('remote-execution', 'mesh-share')}
       onAddDevice={() => { setAdding(!adding); setRelayLink(false) }}
@@ -56,7 +55,7 @@ export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPane
           <Button type="button" data-mesh-add="ssh" onClick={() => onNavigate('network-node', 'add-ssh')}>SSH</Button>
           <Button type="button" data-mesh-add="tailcat" onClick={() => onNavigate('network-node', 'add-tailcat')}>Tailcat</Button>
         </div>
-        {relayLink ? <MeshDeviceAccess embedded /> : null}
+        {relayLink ? <MeshDeviceAccess /> : null}
       </div> : null}
       onConnections={hostId => onNavigate('network-node', 'connection', hostId)} />
   </div>

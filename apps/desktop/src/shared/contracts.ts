@@ -2066,6 +2066,7 @@ export type AgentMuxDesktopApi = {
     restoreLocalRuntimeIdentity(): Promise<import('@agentmux/core').SemanticIdentityRecoveryResult>
     prepareMeshIdentity(runtimeId?: string): Promise<import('@agentmux/core/mesh-network').MeshOwner>
     openMeshDevice(target: import('./mesh-device-link').RemoteViewTarget): Promise<import('./mesh-device-link').RemoteViewOpeningResult | undefined>
+    onMeshDeviceConnected(receive: (link: string) => void): () => void
     resolveMeshDeviceLink(url: string): Promise<string>
     createStorageBackup(owner: import('@agentmux/core').AgentMuxRuntimeFence): Promise<import('./storage-recovery').DesktopStorageRecoveryRead>
     importWorkbenchState(value: string): Promise<string>

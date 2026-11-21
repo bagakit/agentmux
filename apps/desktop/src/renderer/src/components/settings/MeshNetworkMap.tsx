@@ -93,7 +93,7 @@ type MeshMapProps = {
   snapshot?: MeshNetworkInspection | undefined; active?: boolean; actions?: ReactNode; reading?: boolean; stale?: boolean
   onGateway?: (() => void) | undefined; savedTargets?: GatewayTargets | undefined; savedIssue?: string | undefined
   hosts?: readonly HostConfig[]; onDevice?: ((hostId: string) => void) | undefined; localClient?: boolean
-  devices?: readonly SavedDevice[]; onEndpointLocation?: ((id: string) => void) | undefined
+  devices?: readonly SavedDevice[]; onSavedDevice?: ((id: string) => void) | undefined; onEndpointLocation?: ((id: string) => void) | undefined
   observedLocations?: ReadonlyMap<string, MeshDeviceLocation> | undefined
   onGeographicViewChange?: ((visible: boolean) => void) | undefined
   peerLocations?: MeshMapLocations | undefined; onPeerLocation?: ((peerId: string) => void) | undefined
@@ -359,7 +359,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     }
   }
   const inspector = selectedDevice ? <SavedDeviceDetails key={selectedDevice.id} device={selectedDevice} location={locationDescription}
-    edit={onEndpointLocation && (() => onEndpointLocation(selectedDevice.id))} clear={() => selectSaved(undefined)} /> : selectedHost ? <SavedConnectionDetails host={selectedHost} onDevice={onDevice} onLocation={onLocation}
+    onView={props.onSavedDevice && (() => props.onSavedDevice?.(selectedDevice.id))} edit={onEndpointLocation && (() => onEndpointLocation(selectedDevice.id))} clear={() => selectSaved(undefined)} /> : selectedHost ? <SavedConnectionDetails host={selectedHost} onDevice={onDevice} onLocation={onLocation}
     location={locationDescription} onClear={() => selectSaved(undefined)} />
     : selected ? <aside className="mesh-explorer__detail" aria-label="Selected network object">
         <header><span className="mesh-explorer__eyebrow">{selected.kind === 'peer' ? 'NETWORK PEER' : selected.kind === 'route' ? 'AVAILABLE ROUTE' : 'ADOPTED CIRCUIT'}</span><Button type="button" onClick={() => select(undefined)}>Clear</Button></header>

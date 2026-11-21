@@ -928,6 +928,7 @@ const mockApi: AgentMuxDesktopApi = {
     restoreLocalRuntimeIdentity: async () => ({ state: 'unchanged' }),
     prepareMeshIdentity: async () => { throw new Error('Separate Mesh identity setup requires AgentMux Desktop.') },
     openMeshDevice: async () => { throw new Error('Opening a device workspace requires AgentMux Desktop.') },
+    onMeshDeviceConnected: () => () => {},
     resolveMeshDeviceLink: async () => { throw new Error('Reading a pinned device link requires AgentMux Desktop.') },
     createStorageBackup: async () => { throw new Error('Backup creation requires the original Desktop Host.') },
     importWorkbenchState: async value => value,

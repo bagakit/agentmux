@@ -13,7 +13,6 @@ export const remoteExecutionSettingsModule = {
   searchTargets: [
     { id: 'mesh-join', title: 'Connect to a Relay Gateway', kind: 'action' },
     { id: 'mesh-share', title: 'Share a device', kind: 'action' },
-    { id: 'mesh-access-work', title: 'Open a device by access link', kind: 'action' },
     { id: 'prepare', title: 'Start cross-device work in Launcher', kind: 'action' },
     { id: 'guide', title: 'Step-by-step remote execution guide', kind: 'info' },
     { id: 'bindings', title: 'Continue existing remote work', kind: 'info' },

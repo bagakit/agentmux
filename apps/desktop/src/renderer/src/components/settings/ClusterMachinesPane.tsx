@@ -1,5 +1,6 @@
 import { sameNodeResourceRevision } from './saved-host-resource-reader'
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { SettingsNavigationRequest } from '../SettingsNavigation'
+import { Fragment, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { SearchInput } from '@agentmux/client-ui/input'
 import devicesArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
@@ -64,11 +65,13 @@ function ConnectionLabel({ icon, title, detail }: { icon: SemanticIconId; title:
   </span>
 }
 
-export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, pairedChecks, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes }: {
+export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, pairedChecks, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes, reveal, deviceId }: {
   hosts: HostConfig[]; active: boolean
   relayEdges?: readonly HostRouteEdge[]
   relayIssue?: string
   devices?: readonly SavedDevice[]
+  reveal?: SettingsNavigationRequest | undefined
+  deviceId?: string | undefined
   pairedChecks?: ReadonlySet<string> | undefined
   addDeviceContent?: ReactNode
   onRefreshRoutes?: () => void
@@ -84,6 +87,10 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   const section = useRef<HTMLElement>(null)
   const [reading, setReading] = useState(false)
   const machines = useMemo(() => clusterMachines(hosts, relayEdges, devices), [hosts, relayEdges, devices])
+  const requestedMachineId = deviceId ? machines.find(machine => machine.devices.some(device => device.id === deviceId))?.id : undefined
+  useLayoutEffect(() => {
+    if (active && requestedMachineId) setExpandedId(requestedMachineId)
+  }, [active, requestedMachineId, reveal])
   const fingerprint = JSON.stringify(machines.map(machine => [machine.id, clusterMachineKey(machine)]))
   useEffect(() => { const changed = () => setVisible(document.visibilityState !== 'hidden'); document.addEventListener('visibilitychange', changed); return () => document.removeEventListener('visibilitychange', changed) }, [])
   const currentMachines = useRef(machines)
@@ -194,6 +201,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   const needle = query.trim().toLocaleLowerCase()
   const shown = originals.filter(item => {
     const { machine, row } = item
+    if (machine.id === requestedMachineId && expandedId === machine.id) return true
     const fields = [machine.label, row?.read?.reply.node.runtimeId ?? '']
     for (const host of machine.hosts) {
       fields.push(host.id, hostConnectionSummary(host))
@@ -210,7 +218,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
         <strong>{deviceCount} {deviceCount === 1 ? 'device' : 'devices'}{unconfirmedLinks ? ` · ${unconfirmedLinks} unconfirmed ${unconfirmedLinks === 1 ? 'link' : 'links'}` : null}</strong>
         <span className="cluster-machines-coverage" role="status">{observed} / {deviceCount} sampled</span>
         {onAddDevice || onShareDevice ? <div className="cluster-machines-hero__actions">
-          {onAddDevice ? <Button variant="primary" className="cluster-add-device" aria-expanded={Boolean(addDeviceContent)} onClick={onAddDevice}>
+          {onAddDevice ? <Button variant="primary" className="cluster-add-device" data-settings-field="add-device" aria-expanded={Boolean(addDeviceContent)} onClick={onAddDevice}>
             <SemanticIcon name="action.add-item" size={14} /> Add device
           </Button> : null}
           {onShareDevice ? <Button onClick={onShareDevice}>Share this device</Button> : null}
@@ -231,6 +239,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
       <div className="cluster-machines-grid">
       {shown.length ? <div className="cluster-machines-column-headings settings-data-column-headings" aria-hidden="true"><span>Device</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Resource status</span></div> : null}
       {shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row}
+        settingsField={machine.id === requestedMachineId ? reveal?.field : undefined}
         pairingVerified={machine.devices.some(device => pairedChecks?.has(device.id))}
         expanded={expandedId === machine.id} onToggle={() => setExpandedId(current => current === machine.id ? undefined : machine.id)}
         openingResult={openingResults[machine.id]} updateOpening={update => setOpeningResults(current => ({ ...current, [machine.id]: update(current[machine.id]) }))}
@@ -239,8 +248,9 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
     </div>
   </section>
 }
-function MachineCard({ machine, row, expanded, pairingVerified, openingResult, updateOpening, onToggle, onRefresh, onConnections }: {
+function MachineCard({ machine, row, expanded, settingsField, pairingVerified, openingResult, updateOpening, onToggle, onRefresh, onConnections }: {
   machine: ClusterMachine; row?: Row | undefined; expanded: boolean; onToggle(): void; onRefresh(): void
+  settingsField?: string | undefined
   pairingVerified: boolean
   openingResult: OpeningObservation | undefined
   updateOpening(update: (current: OpeningObservation | undefined) => OpeningObservation | undefined): void
@@ -320,7 +330,7 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
   return <article className="cluster-machine" data-cluster-host={host?.id ?? machine.id} data-expanded={expanded}>
     <div className="cluster-machine-row">
       <button type="button" className="cluster-machine-disclosure" aria-label={`Details for ${label}`}
-        aria-expanded={expanded} aria-controls={detailsId}
+        data-settings-field={settingsField} aria-expanded={expanded} aria-controls={detailsId}
         aria-describedby={`${detailsId}-cpu ${detailsId}-memory ${detailsId}-storage ${detailsId}-status`} onClick={onToggle}>
         <span className="cluster-machine-identity">
           <span className="cluster-machine-icon" data-local={host?.kind === 'local'}><HostIcon kind={host?.kind ?? 'ssh'} size={17} /></span>

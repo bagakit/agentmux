@@ -1,7 +1,10 @@
 import { meshDeviceMapId, readMeshDeviceLink } from '../../../../shared/mesh-device-link'
+import { api } from '../../lib/api'
 import { setAuthoredWorkbench, useAppStore } from '../../store'
 
 export type SavedDevice = { id: string; serverId: string; runtimeId?: string; alias?: string; routes: { url: string; gateway: string }[] }
+
+export function savedDeviceSettingsField(id: string) { return 'saved-device:' + id }
 
 export function savedMeshDevices(urls: readonly string[], bindings?: Record<string, { runtimeId: string; alias: string }>) {
   const devices = new Map<string, SavedDevice>()
@@ -27,6 +30,13 @@ export function recordSavedDeviceIdentity(link: string, identity: { runtimeId: s
     setAuthoredWorkbench({ meshDeviceLinks: { ...saved, bindings: { ...saved.bindings, [id]: { runtimeId: identity.runtimeId, alias } } } })
   }
   return id
+}
+
+/** A connection event only requests a read. Only the original Node can confirm its binding. */
+export async function verifySavedDeviceIdentity(link: string, signal: AbortSignal): Promise<string | undefined> {
+  if (!useAppStore.getState().meshDeviceLinks.saved.includes(link)) return
+  const reply = await api.nodePublishing.readDevice({ link, method: 'node.inspect' }, signal)
+  if (reply && !signal.aborted) return recordSavedDeviceIdentity(link, reply.node)
 }
 
 /** Stop at the first accepted route for each device, with independent bounded reads across devices. */

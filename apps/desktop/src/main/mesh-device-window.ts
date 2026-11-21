@@ -14,6 +14,7 @@ import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink,
 
 type RemoteViewRuntime = Pick<RuntimeController, 'openRemoteHostView' | 'openRemoteRelayView'>
 type HostedWindow = Awaited<ReturnType<RuntimeController['openRemoteRelayView']>> & { activeTransport?(): 'ssh' | 'tailcat' | null }
+type DeviceConnected = (link: string) => void
 type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
 type DeviceWindow = {
   window: BrowserWindow; loaded: Promise<RemoteViewOpeningReceipt | undefined>; documentUrl: string
@@ -54,15 +55,15 @@ export function existingMeshDeviceWindow(url: string): BrowserWindow | undefined
 }
 
 /** Each endpoint retains its original device credential and workface in this Desktop profile. */
-export async function openMeshDeviceWindow(input: string, directory = join(import.meta.dirname, '../mobile')): Promise<void> {
+export async function openMeshDeviceWindow(input: string, directory = join(import.meta.dirname, '../mobile'), onDeviceConnected?: DeviceConnected): Promise<void> {
   const { url, offer } = readMeshDeviceLink(input)
   const device = meshDeviceMapId(offer)
   if (!windows.get(url)?.explicitLink && deviceWindows.has(device)) {
     const records = [...deviceWindows.get(device) ?? []].filter(record => record.admitted || record.explicitLink)
     const original = await findDeviceWorkface(records, { links: [url] }, AbortSignal.timeout(6000))
-    if (original && focusDeviceWorkface(original)) return
+    if (original && focusDeviceWorkface(original)) { onDeviceConnected?.(url); return }
   }
-  await openDeviceWindow(url, offer.serverId, meshDevicePartition(offer), { link: url }, directory, { device })
+  await openDeviceWindow(url, offer.serverId, meshDevicePartition(offer), { link: url }, directory, { device, onDeviceConnected })
 }
 
 async function readDeviceAdmission(record: DeviceWindow, signal: AbortSignal) {
@@ -171,8 +172,8 @@ function deviceLinks(input: unknown[]) {
 
 function hostWindowId(runtimeId: string, hostId: string) { return 'host:' + JSON.stringify([runtimeId, hostId]) }
 
-export async function openRemoteView(runtime: RemoteViewRuntime, input: unknown, directory = join(import.meta.dirname, '../mobile')): Promise<RemoteViewOpeningReceipt | undefined> {
-  if (typeof input === 'string') { await openMeshDeviceWindow(input, directory); return }
+export async function openRemoteView(runtime: RemoteViewRuntime, input: unknown, directory = join(import.meta.dirname, '../mobile'), onDeviceConnected?: DeviceConnected): Promise<RemoteViewOpeningReceipt | undefined> {
+  if (typeof input === 'string') { await openMeshDeviceWindow(input, directory, onDeviceConnected); return }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose a saved device in Mesh.')
   const target = input as Record<string, unknown>
   const expected = typeof target.expectedRuntimeId === 'string' && target.expectedRuntimeId ? target.expectedRuntimeId : undefined
@@ -317,7 +318,7 @@ export async function openRemoteViewForDevices(...args: Parameters<typeof openRe
 }
 
 async function openDeviceWindow(url: string | undefined, title: string, partition: string, input: Record<string, string>, directory: string,
-  { host, device, opening, selection }: { host?: HostedWindow; device?: string; opening?: DefaultOpening; selection?: CarrierSelection }): Promise<RemoteViewOpeningReceipt | undefined> {
+  { host, device, opening, selection, onDeviceConnected }: { host?: HostedWindow; device?: string; opening?: DefaultOpening; selection?: CarrierSelection; onDeviceConnected?: DeviceConnected | undefined }): Promise<RemoteViewOpeningReceipt | undefined> {
   const existing = url ? windows.get(url) : undefined
   if (existing && (!device || existing.explicitLink) && !existing.window.isDestroyed()) {
     const receipt = await observeRead(existing.loaded, selection?.signal)
@@ -334,7 +335,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     selection.signal.throwIfAborted()
   }
   const window = new BrowserWindow({ title: 'Remote View · ' + title, width: 1060, height: 760, show: false,
-    webPreferences: { partition, ...(host || opening ? { preload: join(import.meta.dirname, '../preload/remote-view.cjs') } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    webPreferences: { partition, ...(host || opening || onDeviceConnected ? { preload: join(import.meta.dirname, '../preload/remote-view.cjs') } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false } })
   let record: DeviceWindow | undefined
   window.once('closed', () => {
     if (url && windows.get(url)?.window === window) windows.delete(url)
@@ -353,6 +354,15 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
   const adoption = selection ? new Promise<boolean>(resolve => { notifyAdoption = resolve }) : undefined
   try {
     const entry = join(directory, 'device.html')
+    if (url && onDeviceConnected) {
+      const contents = window.webContents
+      const entryUrl = pathToFileURL(entry).href
+      contents.ipc.handle('remote-view:device-connected', (event) => {
+        if (event.sender !== contents || event.senderFrame !== contents.mainFrame || event.senderFrame?.url.split('#', 1)[0] !== entryUrl) return
+        contents.ipc.removeHandler('remote-view:device-connected')
+        onDeviceConnected(url)
+      })
+    }
     const hostReady = host?.attach(window, entry, adoption)
     const admitted = opening ? readDeviceOpening(window, entry, opening, adoption) : Promise.resolve(undefined)
     const document = window.loadFile(entry, { hash: new URLSearchParams(input).toString() })

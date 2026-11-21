@@ -537,6 +537,11 @@ const api: AgentMuxPreloadApi = {
     restoreLocalRuntimeIdentity: () => ipcRenderer.invoke('ui:restoreLocalRuntimeIdentity'),
     prepareMeshIdentity: runtimeId => ipcRenderer.invoke('ui:prepareMeshIdentity', runtimeId),
     openMeshDevice: (target: import('../shared/mesh-device-link').RemoteViewTarget) => ipcRenderer.invoke('mesh:openDevice', target),
+    onMeshDeviceConnected: receive => {
+      const listener = (_event: Electron.IpcRendererEvent, link: string) => receive(link)
+      ipcRenderer.on('mesh:deviceConnected', listener)
+      return () => ipcRenderer.removeListener('mesh:deviceConnected', listener)
+    },
     resolveMeshDeviceLink: (url: string) => ipcRenderer.invoke('mesh:resolveDeviceLink', url),
     createStorageBackup: owner => ipcRenderer.invoke('ui:createStorageBackup', owner),
     importWorkbenchState: value => ipcRenderer.invoke('ui:importWorkbenchState', value),

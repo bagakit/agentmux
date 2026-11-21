@@ -19,7 +19,7 @@ export function normalizeSettingsNavigationRequest(request: SettingsNavigationRe
     return { ...request, section: 'network-node', hostId: localId }
   }
   if (section === 'network-node') return request
-  if (field === 'mesh-join' || field === 'mesh-access-work') return { ...request, section: 'remote-execution' }
+  if (field === 'mesh-join') return { ...request, section: 'remote-execution' }
   if (field === 'mesh-configuration' || field === 'mesh-link' || field === 'mesh-device-approval') return { ...request, section: 'network-node' }
   if (field === 'mesh-machines') return { ...request, section: 'devices', hostId: undefined }
   if (field === 'mesh-paths' || (!field && hostId === undefined)) return request

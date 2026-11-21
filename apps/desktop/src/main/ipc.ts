@@ -1135,7 +1135,12 @@ export async function registerIpc(args: {
   const sourceFileReads = registerSourceFilesIpc({ handle: handleWithEvent, runtime: args.runtime })
   const spaceMountReads = registerSpaceMountIpc({ handle: handleWithEvent, runtime: args.runtime, config: () => configOwner.current })
   const meshReads = registerMeshNetworkIpc({ handle: handleWithEvent, call: callUserRpc, ...(args.meshIdentity ? { separate: args.meshIdentity.call } : {}) })
-  handleWithEvent('mesh:openDevice', (_event, target: unknown) => openRemoteViewForDevices(args.runtime, target))
+  handleWithEvent('mesh:openDevice', (event, target: unknown) => {
+    const frame = event.senderFrame
+    return openRemoteViewForDevices(args.runtime, target, undefined, link => {
+      if (frame && !frame.detached && isAppDocumentSender(event, contents, args.appDocumentSources())) frame.send('mesh:deviceConnected', link)
+    })
+  })
   handleWithEvent('mesh:resolveDeviceLink', (_event, url: string) => resolvePinnedMeshDeviceLink(url))
   const nodePublishingReads = registerNodePublishingIpc({ handle: handleWithEvent, deviceLocation: readMeshDeviceLocation, readDevice: readMeshDeviceNode, call: callUserRpc, owner: (target, method, params, context) => args.runtime.callNodeOwner(target, method, params, context) })
   const hostRouteReads = registerHostRoutesIpc({ handle: handleWithEvent, call: (target, method, params, signal) => args.runtime.callHostRoute(target, method, params, signal) })

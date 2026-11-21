@@ -45,7 +45,16 @@ try {
     const link = target.get('link')
     const offer = link ? parseConnectionOfferUrl(link) : undefined
     if (!offer && !opening) throw new Error('此链接缺少设备身份。请从网关复制完整访问链接。')
-    root.render(<MobileConnectionRoot onDeviceClient={bindDesktopNodeLocation} platform={platform} native={false}
+    const notify = (window as Window & { amuxRemoteViewOpening?: { deviceConnected(): Promise<void> } }).amuxRemoteViewOpening
+    let notified = false
+    const bind: typeof bindDesktopNodeLocation = (client, relay, readCurrentWorkface) => {
+      bindDesktopNodeLocation(client, relay, readCurrentWorkface)
+      if (client && notify && !opening && !notified) {
+        notified = true
+        void notify.deviceConnected().catch(() => {})
+      }
+    }
+    root.render(<MobileConnectionRoot onDeviceClient={bind} platform={platform} native={false}
       {...(offer ? { offer } : {})} {...(opening ? { desktopOpening: desktopDeviceOpening(opening) } : {})}
       deviceAccess={(retry, connected) => <DeviceAccess retry={retry} connected={connected} />} />)
   }

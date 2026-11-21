@@ -1,5 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MeshPathsPane } from './MeshPathsPane'
+import { savedDeviceSettingsField } from './saved-mesh-devices'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
 import './cluster-settings.css'
@@ -13,6 +14,7 @@ export function MeshSettingsPane({ config, active, onNavigate }: SettingsPanePro
     </div>
     <MeshPathsPane key={separateRuntimeId ?? 'original'} separateRuntimeId={separateRuntimeId} active={active}
       hosts={config.hosts} locations={config.meshMapLocations} onDevice={hostId => onNavigate('network-node', 'connection', hostId)}
+      onSavedDevice={id => onNavigate('devices', savedDeviceSettingsField(id))}
       onGateway={() => onNavigate('network-node', separateRuntimeId ? 'mesh-separate-gateway' : 'mesh-configuration')} />
   </div>
 }

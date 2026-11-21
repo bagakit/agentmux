@@ -1,8 +1,5 @@
-import { useState } from 'react'
 import type { Node, NodeProps } from '@xyflow/react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { savedDeviceLinkTarget } from '../../../../shared/mesh-device-link'
-import { api } from '../../lib/api'
 import { MeshPorts } from './MeshSavedConnections'
 import type { SavedDevice } from './saved-mesh-devices'
 
@@ -17,24 +14,15 @@ export function SavedDeviceNode({ data }: NodeProps<DeviceNode>) {
   </button></>
 }
 
-export function SavedDeviceDetails({ device, location, edit, clear }: {
-  device: SavedDevice; location: string; edit?: (() => void) | undefined; clear(): void
+export function SavedDeviceDetails({ device, location, edit, clear, onView }: {
+  device: SavedDevice; location: string; edit?: (() => void) | undefined; clear(): void; onView?: (() => void) | undefined
 }) {
-  const [error, setError] = useState('')
-  async function open(url: string) {
-    setError('')
-    try {
-      const receipt = await api.ui.openMeshDevice(savedDeviceLinkTarget(url, device.runtimeId))
-      if (receipt && 'unavailable' in receipt) setError(receipt.unavailable)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
-  }
   return <aside className="mesh-explorer__detail" aria-label="Selected device endpoint">
     <header><span className="mesh-explorer__eyebrow">Device endpoint</span><Button type="button" onClick={clear}>Clear</Button></header>
     <h4>{device.serverId}</h4><p>{location || 'Location unknown'}</p>
     <div className="mesh-explorer__detail-actions">
       {edit && <Button type="button" onClick={edit}>{location ? 'Edit map location' : 'Set map location'}</Button>}
-      {device.routes.map(route => <Button key={route.url} type="button" onClick={() => void open(route.url)}>Open via {route.gateway}</Button>)}
+      {onView && <Button type="button" onClick={onView}>View in Devices</Button>}
     </div>
-    {error && <p role="alert">{error}</p>}
   </aside>
 }

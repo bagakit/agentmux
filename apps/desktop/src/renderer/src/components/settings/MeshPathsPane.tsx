@@ -13,13 +13,14 @@ import { useAppStore } from '../../store'
 import './mesh-paths.css'
 
 /** The mesh-paths discovery address opens the continuous Mesh overview, never a second network owner. */
-export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onGateway, onDevice }: {
+export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onGateway, onDevice, onSavedDevice }: {
   active: boolean
   hosts: readonly HostConfig[]
   locations?: MeshMapLocations | undefined
   separateRuntimeId?: string | undefined
   onGateway: () => void
   onDevice: (hostId: string) => void
+  onSavedDevice: (id: string) => void
 }) {
   const [editingLocation, editLocation] = useState<MapAnnotationTarget>()
   const peerLocations = useAppStore(state => state.config?.meshNetworkMapLocations)
@@ -90,7 +91,7 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
     <div ref={locationEditor} hidden={editingLocation === undefined}>
       <MeshLocationsPanel targets={targets} peerLocations={peerLocations} locations={locations} active={active} editing={editingLocation} onEdit={editLocation} />
     </div>
-    <MeshNetworkMap devices={devices} onEndpointLocation={id => editLocation(targets.find(t => t.field === 'meshNetworkMapLocations' && t.key === id))}
+    <MeshNetworkMap devices={devices} onSavedDevice={onSavedDevice} onEndpointLocation={id => editLocation(targets.find(t => t.field === 'meshNetworkMapLocations' && t.key === id))}
       onGeographicViewChange={setGeographicVisible} observedLocations={observedLocations} snapshot={snapshot} active={active && visible} actions={actions} localClient
       hosts={savedHosts} locations={locations} onLocation={editHost} onPeerLocation={editPeer} peerLocations={peerLocations} onDevice={onDevice} onGateway={onGateway} savedTargets={savedTargets} savedIssue={savedIssue} reading={busy && !snapshot} stale={Boolean(issue && snapshot)} />
   </section>

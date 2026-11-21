@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 
 contextBridge.exposeInMainWorld('amuxRemoteViewOpening', {
+  deviceConnected: () => ipcRenderer.invoke('remote-view:device-connected'),
   admitted: (runtimeId: string, link: string, failures: ConnectionFailure<number>[]) => ipcRenderer.invoke('remote-view:admitted', runtimeId, link, failures),
   observeFailures: (failures: ConnectionFailure<number>[]) => ipcRenderer.invoke('remote-view:opening-phases', failures),
   unavailable: (message: string, failures?: ConnectionFailure<number>[]) => ipcRenderer.invoke('remote-view:opening-unavailable', message, failures),

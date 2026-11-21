@@ -4,7 +4,6 @@ import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import meshArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
 import workArt from '@agentmux/client-ui/brand/illustrations/concepts/remote-project-agent.jpg'
 import { MeshNetworkSettings } from '../MeshNetworkSettings'
-import { MeshDeviceAccess } from '../MeshDeviceAccess'
 import { RemoteExecutionSettingsPane } from '../RemoteExecutionSettingsPane'
 import type { SettingsPaneProps } from '../settings-catalog'
 import { useSettingsDetailHeading } from '../use-settings-detail-heading'
@@ -14,7 +13,7 @@ import '../cluster-settings.css'
 const tasks = [
   { id: 'mesh-join', title: 'Connect to a Relay Gateway', description: 'Join a network using a code from its operator.', Icon: semanticIconComponent('object.topology') },
   { id: 'mesh-share', title: 'Share a device', description: 'Create an access link, then approve the other device.', Icon: semanticIconComponent('object.node') },
-  { id: 'mesh-access-work', title: 'Open a device', description: 'Use a saved device or an access link to open its workspace.', Icon: semanticIconComponent('object.host') },
+  { id: 'open-device', title: 'Open a device', description: 'Use a saved device or an access link to open its workspace.', Icon: semanticIconComponent('object.host') },
   { id: 'prepare', title: 'Start cross-device work', description: 'Choose where your project lives and where the Agent runs.', Icon: semanticIconComponent('object.agent') },
   { id: 'bindings', title: 'Continue existing work', description: 'Return to an original Session on a connected machine.', Icon: semanticIconComponent('object.folder') },
 ] as const
@@ -31,7 +30,6 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     && !config.hosts.some(host => host.kind === 'local' && host.id === navigationRequest.hostId) ? navigationRequest.hostId : undefined
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set())
   const showJoin = field === 'mesh-join' && !remoteHost
-  const showAccess = field === 'mesh-access-work'
   const showShare = field === 'mesh-share'
   const home = !task && !work
   const lastTask = useRef<string | undefined>(undefined)
@@ -74,7 +72,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
           <Button type="button" variant="primary" data-quick-task="mesh-join" onClick={() => go('mesh-join')}>Connect to a Relay Gateway</Button></div>
       </header>
       <div className="cluster-task-grid" aria-label="Quick tasks">
-        {tasks.slice(1).map(({ id, title, description, Icon }) => <button key={id} type="button" data-quick-task={id} onClick={() => go(id)}>
+        {tasks.slice(1).map(({ id, title, description, Icon }) => <button key={id} type="button" data-quick-task={id} onClick={() => id === 'open-device' ? onNavigate('devices') : go(id)}>
           <span className="cluster-task-icon"><Icon size={20} /></span>
           <span><strong>{title}</strong><small>{description}</small></span><span className="cluster-task-arrow" aria-hidden="true">↗</span>
         </button>)}
@@ -93,10 +91,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     </section> : null}
     <div hidden={!showJoin} inert={!showJoin} className="cluster-panel">
       {showJoin || visited.has('mesh-join') ? <MeshNetworkSettings join active={active && showJoin}
-        onDone={() => onNavigate('hosts')} onAccess={() => go('mesh-access-work')} onManage={() => onNavigate('network-node', separateRuntimeId ? 'mesh-separate-gateway' : 'mesh-configuration')} /> : null}
-    </div>
-    <div hidden={!showAccess} inert={!showAccess} className="cluster-panel" data-settings-field="mesh-access-work">
-      {showAccess || visited.has('mesh-access-work') ? <MeshDeviceAccess /> : null}
+        onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')} onManage={() => onNavigate('network-node', separateRuntimeId ? 'mesh-separate-gateway' : 'mesh-configuration')} /> : null}
     </div>
     {showShare ? <section className="cluster-panel cluster-task-content" data-settings-field="mesh-share">
       <header className="cluster-landing cluster-landing--compact"><img src={meshArt} width="1100" height="619" alt="" draggable={false} />
@@ -108,7 +103,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
         <li><div><strong>Approve the device’s public key</strong><p>Open the link on the other Mac and copy its public key. Return to the sharing device, paste that key into its approvals and save.</p></div>
           <Button type="button" onClick={() => onNavigate('network-node', 'mesh-device-approval')}>Open device approvals</Button></li>
         <li><div><strong>Open the workspace</strong><p>On the accessing Mac, retry the same link after the owner confirms the key.</p></div>
-          <Button type="button" onClick={() => go('mesh-access-work')}>Open a device</Button></li>
+          <Button type="button" onClick={() => onNavigate('devices')}>Open a device</Button></li>
       </ol>
       <Button type="button" onClick={() => go('mesh-join')}>Need a gateway? Open connection guide</Button>
     </section> : null}
