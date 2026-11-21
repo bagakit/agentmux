@@ -241,7 +241,7 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 | Browser | 90 秒 | 5 分钟内最多 3 个 | 不可见、native owner 存在、可重建且未受保护，覆盖全部导航位置，受 `browser.automaticMemoryRelease` 控制。见[闲置回收覆盖全部导航位置](../design/behavior/browser-workface.md#browser-工作面-1) |
 
 - 隐藏时长从 Region 隐藏时起算。Monaco 回到当前导航上下文时重新计时，Browser 继续原计时。
-- 符合释放资格且超过热保留时长的资源可以释放。热保留期内按最近隐藏、最近激活排序，超出数量上限的资源也可以释放。
+- 符合释放资格且超过热保留时长的资源直接进入对应类型的释放结果。只有仍在热保留期、需要竞争名额的资源按最近隐藏和最近激活排序，超出数量上限的也可释放。协调器将两类结果直接交给原工作面。
 - 资源测量暂停释放，结束后有 30 秒冷却期，工作面重新可见时清除冷却期。[SurfaceMemoryBudgetCoordinator](../../apps/desktop/src/renderer/src/lib/surface-memory-budget-coordinator.tsx) 只在下一个截止时刻唤醒。
 
 ## 5. Attachment 回放、历史只读与尺寸同步
