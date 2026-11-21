@@ -1,6 +1,7 @@
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { isAbsolute } from 'node:path'
+import { isObjectId } from './object-id.js'
 import type { AgentMuxStorageRecovery, RecoveryGeneration, RecoveryGap, RecoveryStatus, RecoverySourceMember, RecoveryRestoreMember, RecoveryPreparation } from './storage-recovery.js'
 import type { RestorePreflight, RestoreObservation } from './storage-restore.js'
 
@@ -18,7 +19,7 @@ export type StorageRecoveryParamsMap = {
   'storage.backup.inspect': { generationId: string }
   'storage.recovery.status': Record<string, never>
   'storage.source.capture': { captureId: string }
-  'storage.source.release': { captureId: string }
+  'storage.source.release': StorageRecoveryLease
   'storage.source.inspect': Record<string, never>
   'storage.source.prepare': { captureId: string; members: RecoveryRestoreMember[] }
   'storage.source.restore': { member: RecoveryRestoreMember }
@@ -35,7 +36,7 @@ export type StorageRecoveryResultMap = {
   'storage.source.capture': StorageRecoveryExport
   'storage.source.release': { released: boolean }
   'storage.source.inspect': { revision: string }
-  'storage.source.prepare': { captureId: string; result: RecoveryPreparation }
+  'storage.source.prepare': StorageRecoveryLease & { result: RecoveryPreparation }
   'storage.source.restore': { outcome: 'restored' | 'same' | 'conflict' }
   'storage.restore.preflight': { operation: RestoreObservation }
   'storage.restore.apply': { operation: RestoreObservation }
@@ -45,12 +46,13 @@ export type StorageRecoveryResultMap = {
 /** Borrow the original owner; no public path, source, manifest or signing material is accepted. */
 export type StorageRecoveryPort = Pick<AgentMuxStorageRecovery, 'capture' | 'list' | 'inspect' | 'status' | 'restorePreflight' | 'restoreApply' | 'restoreInspect' | 'importSessionBackup'>
 /** Private local source bridge only; these paths never enter public backup metadata. */
-export type StorageRecoveryExport = { captureId: string; revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[] }
+export type StorageRecoveryLease = { captureId: string; leaseId: string }
+export type StorageRecoveryExport = StorageRecoveryLease & { revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[] }
 export type StorageRecoveryExportsPort = {
   inspect(): Promise<{ revision: string }>
   capture(captureId: string): Promise<StorageRecoveryExport>
-  release(captureId: string): Promise<{ released: boolean }>
-  prepare(captureId: string, members: RecoveryRestoreMember[]): Promise<{ captureId: string; result: RecoveryPreparation }>
+  release(lease: StorageRecoveryLease): Promise<{ released: boolean }>
+  prepare(captureId: string, members: RecoveryRestoreMember[]): Promise<StorageRecoveryResultMap['storage.source.prepare']>
   restore(member: RecoveryRestoreMember): Promise<'restored' | 'same' | 'conflict'>
 }
 export function isStorageRecoveryMethod(method: string): method is StorageRecoveryMethod { return Object.hasOwn(STORAGE_RECOVERY_METHODS, method) }
@@ -59,9 +61,14 @@ function identifier(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(value)) throw new AgentMuxError('An exact recovery generation ID is required.', code)
   return value
 }
+function lease(value: Record<string, unknown>, code = 'CONTROL_PROTOCOL_ERROR'): StorageRecoveryLease {
+  if (!isObjectId(value.leaseId)) throw new AgentMuxError('An exact Desktop storage export lease is required.', code)
+  return { captureId: identifier(value.captureId, code), leaseId: value.leaseId }
+}
 function string(value: unknown): string { if (typeof value !== 'string' || !value || value.includes('\0')) return invalid(); return value }
 function count(value: unknown): number { if (!Number.isSafeInteger(value) || (value as number) < 0) return invalid(); return value as number }
 export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(method: M, value: unknown): StorageRecoveryParamsMap[M] {
+  if (method === 'storage.source.release') return lease(rpcRecord(value, ['captureId', 'leaseId']), 'INVALID_CONTROL_REQUEST') as StorageRecoveryParamsMap[M]
   if (method === 'storage.source.prepare') {
     const p = rpcRecord(value, ['captureId', 'members'])
     if (!Array.isArray(p.members)) throw new AgentMuxError('Select the exact frozen original source members.', 'INVALID_CONTROL_REQUEST')
@@ -89,7 +96,7 @@ export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(meth
       ...(p.selectors === undefined ? {} : { selectors: (p.selectors as unknown[]).map(item => { const s = rpcRecord(item, ['sourceId', 'memberId']); return { sourceId: string(s.sourceId), memberId: string(s.memberId) } }) }),
       ...(p.inputs === undefined ? {} : { inputs: (() => { if (!Array.isArray(p.inputs)) throw new AgentMuxError('Original input selectors must be an array.', 'INVALID_CONTROL_REQUEST'); return p.inputs.map(item => { const s = rpcRecord(item, ['agentSessionId', 'runId', 'submissionId']); return { agentSessionId: string(s.agentSessionId), runId: string(s.runId), submissionId: string(s.submissionId) } }) })() }) } as StorageRecoveryParamsMap[M]
   }
-  const source = method === 'storage.source.capture' || method === 'storage.source.release'
+  const source = method === 'storage.source.capture'
   const p = rpcRecord(value, method === 'storage.backup.inspect' ? ['generationId'] : source ? ['captureId'] : [])
   return (method === 'storage.backup.inspect' ? { generationId: identifier(p.generationId, 'INVALID_CONTROL_REQUEST') }
     : source ? { captureId: identifier(p.captureId, 'INVALID_CONTROL_REQUEST') } : {}) as StorageRecoveryParamsMap[M]
@@ -155,9 +162,9 @@ function status(value: unknown): RecoveryStatus {
 }
 export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(method: M, value: unknown, params: StorageRecoveryParamsMap[M]): StorageRecoveryResultMap[M] {
   if (method === 'storage.source.prepare') {
-    const p = rpcRecord(value, ['captureId', 'result'], 'CONTROL_PROTOCOL_ERROR'), input = params as StorageRecoveryParamsMap['storage.source.prepare']
+    const p = rpcRecord(value, ['captureId', 'leaseId', 'result'], 'CONTROL_PROTOCOL_ERROR'), input = params as StorageRecoveryParamsMap['storage.source.prepare']
     if (p.captureId !== input.captureId) return invalid()
-    return { captureId: identifier(p.captureId), result: preparation(p.result, input.members) } as StorageRecoveryResultMap[M]
+    return { ...lease(p), result: preparation(p.result, input.members) } as StorageRecoveryResultMap[M]
   }
   if (method === 'storage.source.restore') {
     const p = rpcRecord(value, ['outcome'], 'CONTROL_PROTOCOL_ERROR')
@@ -180,11 +187,11 @@ export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(meth
     return { revision: string(p.revision) } as StorageRecoveryResultMap[M]
   }
   if (method === 'storage.source.capture') {
-    const p = rpcRecord(value, ['captureId', 'revision', 'members', 'gaps'], 'CONTROL_PROTOCOL_ERROR')
+    const p = rpcRecord(value, ['captureId', 'leaseId', 'revision', 'members', 'gaps'], 'CONTROL_PROTOCOL_ERROR')
     if (p.captureId !== (params as StorageRecoveryParamsMap['storage.source.capture']).captureId || !Array.isArray(p.members) || !Array.isArray(p.gaps)) return invalid()
     const members = p.members.map(value => sourceMember(value))
     if (new Set(members.map(member => member.id)).size !== members.length) return invalid()
-    return { captureId: identifier(p.captureId), revision: string(p.revision), members, gaps: p.gaps.map(gap) } as StorageRecoveryResultMap[M]
+    return { ...lease(p), revision: string(p.revision), members, gaps: p.gaps.map(gap) } as StorageRecoveryResultMap[M]
   }
   if (method === 'storage.source.release') {
     const p = rpcRecord(value, ['released'], 'CONTROL_PROTOCOL_ERROR')

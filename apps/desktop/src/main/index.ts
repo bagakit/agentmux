@@ -117,7 +117,8 @@ function startPrimaryInstance(): void {
   const workbenchWindowStore = new WorkbenchWindowStore(join(app.getPath('userData'), 'workbench-windows.json'))
   const workbenchCloseOwner = new WorkbenchCloseOwner(workbenchUserState)
   const storageRecoveryExports = new DesktopStorageRecoveryExports(workbenchUserState.path + '.recovery-exports',
-    () => [workbenchUserState.recoverySource(), workbenchWindowStore.recoverySource(), workbenchCloseOwner.recoverySource()])
+    () => [workbenchUserState.recoverySource(), workbenchWindowStore.recoverySource(), workbenchCloseOwner.recoverySource()], { exclusiveRecoveryOwner: true })
+  void storageRecoveryExports.start().catch(() => {})
   // Observe original sources once before any default document/window load.
   const storePath = desktopAgentSessionStorePath()
   const runtimeLocation = { storePath, stateDirectory: dirname(storePath) }
@@ -138,9 +139,9 @@ function startPrimaryInstance(): void {
   const scratchTopics = new ScratchTopics()
   const configStore = new ConfigStore()
   const sessionStore = new AgentMuxFileAgentSessionStore(storePath)
-  const runtime = new RuntimeController(
   const connectHost = configuredDesktopAgentMuxHost(configStore.filePath, process.env.AGENTMUX_DESKTOP_USER_DATA === undefined
     ? join(homedir(), '.agentmux', 'connectors') : join(app.getPath('userData'), 'connectors'), app.isPackaged)
+  const runtime = new RuntimeController(
     sessionStore, connectHost, scratchTopics
   )
   const applicationAccess = createDesktopApplicationAccessOwner(runtime, join(app.getPath('userData'), 'application-access.sqlite'))

@@ -86,12 +86,13 @@ function metadata(database: DatabaseSync): Metadata {
     ...(typeof row.archive_receipt === 'string' ? JSON.parse(row.archive_receipt) as ArchiveReceipt : {}) }
 }
 
-function databaseAt(path: string, incarnation?: string): DatabaseSync {
+function databaseAt(path: string, incarnation?: string, readOnly = false): DatabaseSync {
   const url = pathToFileURL(path)
-  url.searchParams.set('mode', 'rw')
-  const database = new DatabaseSync(url)
+  url.searchParams.set('mode', readOnly ? 'ro' : 'rw')
+  const database = new DatabaseSync(url, { readOnly })
   try {
-    database.exec('PRAGMA busy_timeout = 0; PRAGMA synchronous = EXTRA; PRAGMA trusted_schema = OFF')
+    database.exec('PRAGMA busy_timeout = 0; PRAGMA trusted_schema = OFF')
+    if (!readOnly) database.exec('PRAGMA synchronous = EXTRA')
     if (database.prepare('PRAGMA application_id').get()?.application_id !== applicationId ||
         database.prepare('PRAGMA user_version').get()?.user_version !== version ||
         incarnation !== undefined && metadata(database).incarnation !== incarnation) throw unavailable()
@@ -294,9 +295,9 @@ export class WorkbenchUserDatabase {
     this.incarnation = incarnation
   }
 
-  private async use<T>(action: (database: DatabaseSync) => T): Promise<T> {
+  private async use<T>(action: (database: DatabaseSync) => T, readOnly = false): Promise<T> {
     const expected = await this.acknowledged()
-    const database = databaseAt(this.path, expected)
+    const database = databaseAt(this.path, expected, readOnly)
     try { return action(database) } finally { database.close() }
   }
 
@@ -316,8 +317,8 @@ export class WorkbenchUserDatabase {
     return result
   }
 
-  readMetadata(): Promise<Metadata> {
-    return this.use(metadata)
+  readMetadata(options?: { readOnly: true }): Promise<Metadata> {
+    return this.use(metadata, options?.readOnly)
   }
 
   async write(value: string, document: Document): Promise<Metadata> {

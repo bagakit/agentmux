@@ -1263,7 +1263,7 @@ export class AgentMuxRpcService {
           : method === 'storage.source.capture' ? await exports.capture(captureId)
           : method === 'storage.source.prepare' ? await exports.prepare(captureId, (input as StorageRecoveryParamsMap['storage.source.prepare']).members)
           : method === 'storage.source.restore' ? { outcome: await exports.restore((input as StorageRecoveryParamsMap['storage.source.restore']).member) }
-          : await exports.release(captureId)
+          : await exports.release(input as StorageRecoveryParamsMap['storage.source.release'])
         return parseStorageRecoveryResult(method, result, input) as AgentMuxRpcResult<M>
       }
       const owner = this.ports.storageRecovery

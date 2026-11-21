@@ -84,7 +84,16 @@ export class WorkbenchUserStateStore {
       { id: 'file-view-reading', directory: this.path + '.file-view-reading', accepts: (name: string) => /^[a-f0-9]{64}\.json$/u.test(name) }
     ]
     return { id, ownedPaths: [this.path, this.databasePath, ...namespaces.map(value => value.directory)],
-      inspect: async () => inspectWorkbenchRecoveryFiles([{ id: 'document', target: await this.recoveryPath() }], namespaces), capture: async directory => {
+      inspect: async () => {
+        const target = await this.recoveryPath()
+        const files = await inspectWorkbenchRecoveryFiles([{ id: 'document', target }], namespaces)
+        if (target !== this.databasePath) return files
+        // Original SQLite commits do not necessarily advance the main file stamp.
+        const revision = await this.database.readMetadata({ readOnly: true }).then(
+          ({ incarnation, contentDigest }) => [incarnation, contentDigest],
+          error => [null, (error as NodeJS.ErrnoException).code ?? 'RECOVERY_SOURCE_UNAVAILABLE'])
+        return digest(JSON.stringify([files, revision]))
+      }, capture: async directory => {
       const target = await this.queue(() => this.recoveryPath())
       const root = target === this.databasePath ? await this.captureDatabase(directory) : await captureWorkbenchRecoveryFiles(id, directory, files)
       // Independent atomic members have their own cuts; a stalled auxiliary
