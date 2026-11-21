@@ -2852,17 +2852,21 @@ export class RuntimeController {
     return host.client
   }
 
-  openRemoteHostView(hostId: string, expectedRuntimeId?: string) {
+  async openRemoteHostView(hostId: string, expectedRuntimeId?: string, signal?: AbortSignal) {
     if (hostId === 'local' || this.hosts.get(hostId)?.config.kind !== 'ssh') {
       throw new AgentMuxError('Choose a saved remote device in Mesh.', 'UNKNOWN_HOST')
     }
     const client = this.configuredClient(hostId)
-    return remoteHostView(client, () => this.hosts.get(hostId)?.client === client && !this.hostReconfigurationReservations.has(hostId), expectedRuntimeId)
+    const view = await remoteHostView(client, () => this.hosts.get(hostId)?.client === client && !this.hostReconfigurationReservations.has(hostId), expectedRuntimeId, signal)
+    return { ...view, activeTransport: () => {
+      const observation = hostTransportSnapshot(client)
+      return observation?.state === 'connected' ? observation.transport : null
+    } }
   }
 
-  openRemoteRelayView(edgeId: string, expectedRuntimeId: string) {
+  openRemoteRelayView(edgeId: string, expectedRuntimeId: string, signal?: AbortSignal) {
     const client = this.configuredClient('local')
-    return remoteRelayHostView(client, () => this.hosts.get('local')?.client === client && !this.hostReconfigurationReservations.has('local'), edgeId, expectedRuntimeId)
+    return remoteRelayHostView(client, () => this.hosts.get('local')?.client === client && !this.hostReconfigurationReservations.has('local'), edgeId, expectedRuntimeId, signal)
   }
 
   async callOriginalCore<M extends AgentMuxRpcMethod>(hostId: string, method: M, params: AgentMuxRpcParams<M>,

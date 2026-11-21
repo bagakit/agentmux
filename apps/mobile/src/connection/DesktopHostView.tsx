@@ -11,7 +11,7 @@ import './startup.css'
 type Reply<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
 type InputAccess = Pick<HostRouteWorkfaceAccess, 'promptInput' | 'terminalInput'>
 type RemoteHostViewBridge = {
-  ready(owner: AgentMuxRuntimeFence | null, token?: string, issue?: string): Promise<void>
+  ready(owner: AgentMuxRuntimeFence | null, token?: string, issue?: string): Promise<boolean>
   inputAccess(token: string, owner: AgentMuxRuntimeFence): Promise<Reply<InputAccess>>
   request(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<unknown>>
   subscribe(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<void>>
@@ -74,8 +74,8 @@ function remoteHostRpc(bridge: RemoteHostViewBridge) {
     inputAccess: (owner: AgentMuxRuntimeFence, signal: AbortSignal) => read(id => bridge.inputAccess(id, owner), signal) }
 }
 
-export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
-  bridge: RemoteHostViewBridge; runtimeId: string; platform: ClientUiPlatform; signed?: boolean
+export function DesktopHostView({ bridge, runtimeId, platform, signed, confirm }: {
+  bridge: RemoteHostViewBridge; runtimeId: string; platform: ClientUiPlatform; signed?: boolean; confirm?: boolean
 }) {
   const [retry, setRetry] = useState(0)
   const [App, setApp] = useState<(typeof import('../MobileApp'))['MobileApp']>()
@@ -116,7 +116,7 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
       release = owned.onEvent(event => {
         if (event.type !== 'connection-state' || event.observationOrigin.boundary !== 'consumer-core') return
         if (event.state === 'restored') {
-          if (signed && owned) void bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader()).catch(() => {})
+          if (owned) void bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader()).catch(() => {})
           show(connected)
           if (initialReady) readAccess()
         } else {
@@ -126,13 +126,22 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
             ...(event.diagnostic ? { issue: event.diagnostic.code + ' · ' + event.diagnostic.message } : {}) })
         }
       })
-      try { await getDeviceWorkface().confirmHost({ origin: location.origin, hostId: runtimeId }) }
-      catch { workfaceIssue = 'The device connection is available. Saving this window’s workface could not be confirmed.' }
-      controller.signal.throwIfAborted()
-      setClient(owned)
-      setApp(() => module.MobileApp)
+      const client = owned
+      async function showWorkface() {
+        try { await getDeviceWorkface().confirmHost({ origin: location.origin, hostId: runtimeId }) }
+        catch { workfaceIssue = 'The device connection is available. Saving this window’s workface could not be confirmed.' }
+        controller.signal.throwIfAborted()
+        setClient(client)
+        setApp(() => module.MobileApp)
+      }
+      if (!confirm) await showWorkface()
       await owned.connect()
-      if (signed) await bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader())
+      const ready = bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader())
+      if (confirm) {
+        if (!await ready) { await owned.dispose(); return }
+        await showWorkface()
+      } else if (signed) await ready
+      else void ready.catch(() => {})
       initialReady = true
       show(connected)
       readAccess()
@@ -142,12 +151,12 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
     void connect().catch(cause => {
       if (!controller.signal.aborted) {
         const issue = cause instanceof Error ? cause.message : String(cause)
-        if (signed) void bridge.ready(null, undefined, issue).catch(() => {})
+        void bridge.ready(null, undefined, issue).catch(() => {})
         setConnection({ state: 'unavailable', message: 'The saved device connection is unavailable.', issue })
       }
     })
     return () => { controller.abort(); refreshInputAccess.current = undefined; release?.(); void owned?.dispose() }
-  }, [bridge, platform, retry, runtimeId, signed])
+  }, [bridge, platform, retry, runtimeId, signed, confirm])
   const inspectInput = signed && connection.state === 'connected'
   const panel = inspectInput ? <button type="button" onClick={() => refreshInputAccess.current?.()}>Check input access</button>
     : <button type="button" onClick={() => setRetry(value => value + 1)}>Check connection again</button>

@@ -1,11 +1,14 @@
 import { parseConnectionLinkUrl, parseConnectionOfferUrl } from '@agentmux/relay/offer'
 import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 
+export type RemoteViewCandidate = { hostId: string } | { relayEdgeId: string } | { deviceLinks: string[] }
 export type RemoteViewTarget = string | { hostId: string; expectedRuntimeId?: string } | { relayEdgeId: string; expectedRuntimeId: string }
   | { deviceLinks: string[]; expectedRuntimeId?: string }
+  | { candidates: RemoteViewCandidate[]; expectedRuntimeId: string }
 export type RemoteViewOpeningReceipt = { runtimeId: string; link: string; failures?: ConnectionFailure<number>[] }
+export type RemoteViewSelection = { runtimeId: string; candidate: number; link?: string; transport?: 'ssh' | 'tailcat'; failures?: ConnectionFailure<number>[] }
 export type RemoteViewOpeningFailure = { unavailable: string; failures: ConnectionFailure<number>[] }
-export type RemoteViewOpeningResult = RemoteViewOpeningReceipt | RemoteViewOpeningFailure
+export type RemoteViewOpeningResult = RemoteViewOpeningReceipt | RemoteViewSelection | RemoteViewOpeningFailure
 
 export function readPinnedMeshDeviceLink(input: string) {
   const url = new URL(input.trim())

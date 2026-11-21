@@ -33,11 +33,12 @@ function originalRpc(client: DesktopRuntimeClient, fence?: () => AgentMuxRuntime
 }
 
 /** Resolve the saved direct hop without borrowing its separately paired device identity. */
-export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurrent: () => boolean, edgeId: string, expectedRuntimeId: string) {
+export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurrent: () => boolean, edgeId: string, expectedRuntimeId: string, signal?: AbortSignal) {
   const raw = originalRpc(client)
-  const { owner: source } = await raw.call('runtime.owner.identity', {})
+  const options = signal ? { signal } : {}
+  const { owner: source } = await raw.call('runtime.owner.identity', {}, options)
   let sourceFence: AgentMuxRuntimeFence = { runtimeId: source.runtimeId, ownerInstanceId: source.ownerInstanceId }
-  const { actor, routes } = await raw.call('route.choices', {}, { runtimeFence: sourceFence })
+  const { actor, routes } = await raw.call('route.choices', {}, { runtimeFence: sourceFence, ...options })
   const matches = routes.filter(({ agentTarget: { runtimeId, adoptedRoute } }) => runtimeId === expectedRuntimeId &&
     adoptedRoute.source.runtimeId === source.runtimeId && adoptedRoute.hops.length === 1 &&
     adoptedRoute.hops[0]?.kind === 'relay' && adoptedRoute.hops[0].edgeId === edgeId)
@@ -67,18 +68,18 @@ export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurren
     },
     subscribe: (method, params, handlers) => routed.subscribe(method, params, handlers),
   }
-  const { owner } = await routed.call('runtime.owner.identity', { expectedRuntimeId })
+  const { owner } = await routed.call('runtime.owner.identity', { expectedRuntimeId }, options)
   const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
-  const observed = await readAccess(fence)
+  const observed = await readAccess(fence, signal)
   if (!observed.events) throw new AgentMuxError('The original Relay receiver has not granted the workface reader.', 'HOST_ROUTE_NOT_DELEGATED')
   const key = createHash('sha256').update(JSON.stringify([id, actor, adoptedRoute])).digest('hex')
   return remoteHostWorkface(rpc, isCurrent, owner, expectedRuntimeId, { key, readAccess })
 }
 
 /** Bind the packaged workface to the selected and already authenticated original Host. */
-export async function remoteHostView(client: DesktopRuntimeClient, isCurrent: () => boolean, expectedRuntimeId?: string) {
+export async function remoteHostView(client: DesktopRuntimeClient, isCurrent: () => boolean, expectedRuntimeId?: string, signal?: AbortSignal) {
   const rpc = originalRpc(client)
-  const { owner } = await rpc.call('runtime.owner.identity', expectedRuntimeId ? { expectedRuntimeId } : {})
+  const { owner } = await rpc.call('runtime.owner.identity', expectedRuntimeId ? { expectedRuntimeId } : {}, signal ? { signal } : {})
   return remoteHostWorkface(rpc, isCurrent, owner, expectedRuntimeId)
 }
 
@@ -95,10 +96,10 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
       'This saved connection no longer resolves to the original device. Check the connection in Mesh.', 'RUNTIME_OWNER_MISMATCH')
   }
   assertCurrent()
-  function attach(window: BrowserWindow, entry: string) {
+  function attach(window: BrowserWindow, entry: string, adopted?: Promise<boolean>) {
     const contents = window.webContents, ipc = contents.ipc, reads = new SessionHistoryReadOwners()
     let admit: (() => void) | undefined, refuse: ((cause: AgentMuxError) => void) | undefined
-    const ready = signed ? new Promise<void>((resolve, reject) => { admit = resolve; refuse = reject }) : undefined
+    const ready = signed || adopted ? new Promise<void>((resolve, reject) => { admit = resolve; refuse = reject }) : undefined
     const entryUrl = pathToFileURL(entry).href
     const verify = (event: IpcMainInvokeEvent) => {
       const frame = event.senderFrame
@@ -185,15 +186,16 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
           return { promptInput, terminalInput }
         })
       }))
-    if (ready) ipc.handle('remote-view:host-ready', (event, observed: AgentMuxRuntimeFence | null, token: string | undefined, issue?: string) => {
+    ipc.handle('remote-view:host-ready', (event, observed: AgentMuxRuntimeFence | null, token: string | undefined, issue?: string) => {
       verify(event)
       if (!observed || observed.runtimeId !== runtimeId || observed.ownerInstanceId !== ownerInstanceId ||
         eventsOwner !== ownerInstanceId || !eventsToken || token !== eventsToken) {
         refuse?.(new AgentMuxError(typeof issue === 'string' && issue ? issue : 'The original workface state could not be confirmed.', 'CONTROL_UNAVAILABLE'))
-        return
+        return false
       }
       confirmedOwner = ownerInstanceId
       admit?.()
+      return adopted ?? true
     })
     window.once('closed', () => { reads.dispose(); refuse?.(new AgentMuxError('The Remote View opening was cancelled.', 'CONTROL_CANCELLED')) })
     return ready

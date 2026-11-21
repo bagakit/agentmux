@@ -5,7 +5,7 @@ import type { DesktopNodePublishingPort } from '../../../../shared/node-publishi
 import type { SavedDevice } from './MeshSavedDevices'
 
 type RelaySource = Pick<HostRouteEdge, 'edgeId' | 'label'> & { runtimeId: string }
-export type ClusterMachine = { id: string; label: string; host?: HostConfig; relay?: RelaySource; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }
+export type ClusterMachine = { id: string; label: string; runtimeId?: string; host?: HostConfig; relay?: RelaySource; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }
 export type ClusterResourceRead = { reply: NodeResources; access: 'private' | 'published'; relayEdgeId?: string; privateIssue?: string; hostIssue?: string }
 export function clusterHostKey({ label: _label, ...host }: HostConfig): string { return JSON.stringify(host) }
 export function clusterMachineKey({ host, relay }: ClusterMachine): string {
@@ -19,7 +19,7 @@ export function clusterMachines(hosts: readonly HostConfig[], edges: readonly Ho
     const id = JSON.stringify(runtimeId ? ['runtime', runtimeId] : [kind, key])
     let item = rows.get(id)
     if (!item) {
-      item = { id, label, hosts: [], relays: [], devices: [] }
+      item = { id, label, ...(runtimeId ? { runtimeId } : {}), hosts: [], relays: [], devices: [] }
       rows.set(id, item)
     }
     return item

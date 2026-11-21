@@ -7,7 +7,7 @@ import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import type { HostConfig } from '../../../../shared/contracts'
-import type { RemoteViewOpeningResult, RemoteViewTarget } from '../../../../shared/mesh-device-link'
+import type { RemoteViewCandidate, RemoteViewOpeningResult, RemoteViewTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { setAuthoredWorkbench } from '../../store'
 import { connectionFailureLabel, hostConnectionSummary, hostTransportLabel } from '../../lib/host-transport'
@@ -18,6 +18,7 @@ import type { SavedDevice } from './MeshSavedDevices'
 import './cluster-machines.css'
 
 type Row = { key: string; phase: 'queued' | 'reading' | 'observed' | 'unavailable' | 'idle'; read?: ClusterResourceRead; lastSample?: NodeResourceSample | undefined; frames: NodeSampleFrame[]; issue?: string | undefined; completedAt?: number }
+type OpeningObservation = { operation: symbol; intent: string; pending: boolean; result?: RemoteViewOpeningResult; issue?: string }
 const bytes = (n: number) => { const unit = n >= 1024 ** 4 ? 'TiB' : 'GiB'; return `${(n / (unit === 'TiB' ? 1024 ** 4 : 1024 ** 3)).toFixed(1)} ${unit}` }
 const partialSample = (sample: NodeResourceSample) => [sample.cpu, sample.memory, sample.filesystem, sample.system].some(metric => metric.state === 'unavailable')
 const when = (at: number) => new Date(at).toLocaleTimeString()
@@ -56,6 +57,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   const request = useRef<(hostId?: string) => void>(() => {})
   const [expandedId, setExpandedId] = useState<string>()
   const [query, setQuery] = useState(''), [filter, setFilter] = useState<DeviceStatusFilter>('all')
+  const [openingResults, setOpeningResults] = useState<Record<string, OpeningObservation | undefined>>({})
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
   const section = useRef<HTMLElement>(null)
   const [reading, setReading] = useState(false)
@@ -203,19 +205,22 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
       {shown.length ? <div className="cluster-machines-column-headings settings-data-column-headings" aria-hidden="true"><span>Device</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Resource status</span></div> : null}
       {shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row}
         expanded={expandedId === machine.id} onToggle={() => setExpandedId(current => current === machine.id ? undefined : machine.id)}
+        openingResult={openingResults[machine.id]} updateOpening={update => setOpeningResults(current => ({ ...current, [machine.id]: update(current[machine.id]) }))}
         onRefresh={() => request.current(machine.id)} onConnections={onConnections} />)}</div>
       {!shown.length ? <p className="cluster-machines-empty">{machines.length ? `No saved devices match this filter. ${machines.length} saved connections remain available.` : 'No saved connections yet.'}{needle ? <> <Button type="button" onClick={() => setQuery('')}>Clear filter</Button></> : null}</p> : null}
     </div>
   </section>
 }
-function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnections }: {
+function MachineCard({ machine, row, expanded, openingResult, updateOpening, onToggle, onRefresh, onConnections }: {
   machine: ClusterMachine; row?: Row | undefined; expanded: boolean; onToggle(): void; onRefresh(): void
+  openingResult: OpeningObservation | undefined
+  updateOpening(update: (current: OpeningObservation | undefined) => OpeningObservation | undefined): void
   onConnections?: ((hostId: string) => void) | undefined
 }) {
   const { host, relay, label } = machine
   const detailsId = useId()
-  const [opening, setOpening] = useState(false), [openIssue, setOpenIssue] = useState('')
-  const [openingResult, setOpeningResult] = useState<{ links: string; expectedRuntimeId?: string; result: RemoteViewOpeningResult }>()
+  const opening = openingResult?.pending === true
+  const openIssue = openingResult?.issue
   const device = machine.devices[0]
   const deviceRoutes = device ? uniqueDeviceRoutes(device) : []
   const primaryLink = deviceRoutes[0]?.url
@@ -223,34 +228,52 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
   function hostTarget(connection: Extract<HostConfig, { kind: 'ssh' }>) {
     return { hostId: connection.id, ...(connection.runtimeId ? { expectedRuntimeId: connection.runtimeId } : {}) }
   }
-  const target: RemoteViewTarget | undefined = device && primaryLink
+  const carriers: { target: RemoteViewCandidate; label: string }[] = [
+    ...machine.hosts.flatMap(connection => connection.kind === 'ssh'
+      ? [{ target: { hostId: connection.id }, label: hostTransportLabel(connection) }] : []),
+    ...machine.relays.map(connection => ({ target: { relayEdgeId: connection.edgeId }, label: connection.label + ' · Relay' })),
+    ...machine.devices.map(saved => {
+      const routes = uniqueDeviceRoutes(saved)
+      return { target: { deviceLinks: routes.map(route => route.url) },
+        label: routes.length === 1 ? routes[0]!.gateway : 'Saved device access links' }
+    }).filter(entry => entry.target.deviceLinks.length > 0),
+  ]
+  const mixed = Boolean(machine.runtimeId && carriers.length > 1)
+  const target: RemoteViewTarget | undefined = mixed && machine.runtimeId
+    ? { expectedRuntimeId: machine.runtimeId, candidates: carriers.map(entry => entry.target) }
+    : device && primaryLink
     ? { deviceLinks, ...(device.runtimeId ? { expectedRuntimeId: device.runtimeId } : {}) }
     : host?.kind === 'ssh'
     ? hostTarget(host)
     : relay ? { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId } : undefined
-  const observation = openingResult && device && openingResult.links === JSON.stringify(deviceLinks) ? openingResult : undefined
-  const failedOpening = observation && 'unavailable' in observation.result && device?.runtimeId === observation.expectedRuntimeId
-    ? observation.result : undefined
-  const observedOpening = observation && 'link' in observation.result && (!device?.runtimeId || device.runtimeId === observation.result.runtimeId)
-    ? observation.result : undefined
+  const observation = openingResult?.intent === JSON.stringify(target) ? openingResult?.result : undefined
+  const failedOpening = observation && 'unavailable' in observation ? observation : undefined
+  const observedOpening = observation && 'runtimeId' in observation && (!machine.runtimeId || machine.runtimeId === observation.runtimeId)
+    ? observation : undefined
+  const routeLabels = mixed ? carriers.map(entry => entry.label) : deviceRoutes.map(route => route.gateway)
+  const usedCarrier = observedOpening && (machine.devices.flatMap(saved => saved.routes).find(route => route.url === observedOpening.link)?.gateway
+    ?? ('candidate' in observedOpening ? (observedOpening.transport === 'ssh' ? 'SSH' : observedOpening.transport === 'tailcat'
+      ? 'Tailcat' : routeLabels[observedOpening.candidate]) : undefined))
   async function openRemoteView(original: RemoteViewTarget) {
-    setOpening(true); setOpenIssue(''); setOpeningResult(undefined)
+    const operation = Symbol()
+    const intent = JSON.stringify(original)
+    const finish = (result?: RemoteViewOpeningResult, issue?: string) => updateOpening(current => current?.operation === operation
+      ? { operation, intent, pending: false, ...(result ? { result } : {}), ...(issue ? { issue } : {}) } : current)
+    updateOpening(() => ({ operation, intent, pending: true }))
     try {
       const receipt = await api.ui.openMeshDevice(original)
-      if (!device || !receipt || 'link' in receipt && !device.routes.some(route => route.url === receipt.link)) return
-      if (typeof original === 'object' && 'deviceLinks' in original) {
-        setOpeningResult({ links: JSON.stringify(original.deviceLinks), result: receipt,
-          ...(original.expectedRuntimeId ? { expectedRuntimeId: original.expectedRuntimeId } : {}) })
-      }
-      if ('unavailable' in receipt) return
+      finish(receipt)
+      if (!receipt || 'unavailable' in receipt || !receipt.link) return
+      const usedLink = receipt.link
+      const linkedDevice = machine.devices.find(saved => saved.routes.some(route => route.url === usedLink))
+      if (!linkedDevice) return
       setAuthoredWorkbench(state => {
         const links = state.meshDeviceLinks
-        if (!links.saved.includes(receipt.link) || links.bindings?.[device.id]) return state
-        return { meshDeviceLinks: { ...links, bindings: { ...links.bindings, [device.id]: { runtimeId: receipt.runtimeId, alias: label } } } }
+        if (!links.saved.includes(usedLink) || links.bindings?.[linkedDevice.id]) return state
+        return { meshDeviceLinks: { ...links, bindings: { ...links.bindings, [linkedDevice.id]: { runtimeId: receipt.runtimeId, alias: label } } } }
       })
     }
-    catch (cause) { setOpenIssue(cause instanceof Error ? cause.message : String(cause)) }
-    finally { setOpening(false) }
+    catch (cause) { finish(undefined, cause instanceof Error ? cause.message : String(cause)) }
   }
   const reply = row?.read?.reply, sample = reply?.status === 'available' ? reply.sample : reply?.status === 'unavailable' ? row?.lastSample : undefined
   const point = nodeTrendPoints(row?.frames ?? []).at(-1)
@@ -295,11 +318,11 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
     {(openIssue || failedOpening) && <div className="settings-inline-error cluster-machine-error" role="status">
       <strong>{label}</strong> · {failedOpening?.unavailable ?? openIssue}
       {failedOpening && <dl aria-label="Remote View connection stages" className="cluster-machine-facts">
-        {deviceRoutes.map((route, index) => {
+        {routeLabels.map((route, index) => {
           const phases = failedOpening.failures.filter(failure => failure.candidate === index)
-          return <Fragment key={route.url}>
-            <dt>{route.gateway}</dt>
-            {phases.length ? phases.map(failure => <dd key={failure.phase}>{connectionFailureLabel(failure)}</dd>) : <dd>Stage unconfirmed</dd>}
+          return <Fragment key={index}>
+            <dt>{route}</dt>
+            <dd>{phases.length ? phases.map(connectionFailureLabel).join(' · ') : 'Stage unconfirmed'}</dd>
           </Fragment>
         })}
       </dl>}
@@ -309,12 +332,12 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
         <div className="cluster-machine-detail-grid">
           <section aria-label="Connections">
             <h4>Connections</h4>
-            {observedOpening && device ? <dl aria-label="Remote View opening" className="cluster-machine-facts">
-              <dt>Remote View used</dt><dd>{device.routes.find(route => route.url === observedOpening.link)?.gateway}</dd>
+            {observedOpening && usedCarrier ? <dl aria-label="Remote View opening" className="cluster-machine-facts">
+              <dt>Remote View used</dt><dd>{usedCarrier}</dd>
               {observedOpening.failures?.map(failure => {
-                const route = deviceRoutes[failure.candidate]
+                const route = routeLabels[failure.candidate]
                 return route && <Fragment key={failure.candidate + ':' + failure.phase}>
-                  <dt>{route.gateway}</dt><dd>{connectionFailureLabel(failure)}</dd>
+                  <dt>{route}</dt><dd>{connectionFailureLabel(failure)}</dd>
                 </Fragment>
               })}
             </dl> : null}
@@ -323,18 +346,19 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
                 <span><strong>{hostTransportLabel(connection)}</strong><small>{hostConnectionSummary(connection)}</small></span>
                 <div className="cluster-machine-path-actions">
                   {onConnections ? <Button data-manage-connection={connection.id} aria-label={`Manage ${connection.label}`} onClick={() => onConnections(connection.id)}>Manage</Button> : null}
-                  {connection.kind === 'ssh' && (connection !== host || primaryLink) ? <Button disabled={opening}
+                  {connection.kind === 'ssh' && (mixed || connection !== host || primaryLink) ? <Button disabled={opening}
                     onClick={() => void openRemoteView(hostTarget(connection))}>Remote View via {hostTransportLabel(connection)}</Button> : null}
                 </div>
               </li>)}
               {machine.relays.map(connection => <li className="cluster-machine-path" key={connection.edgeId}>
                 <span><strong>Relay</strong><small>{connection.label}{connected === connection.edgeId ? ' · Relay connected' : ''}</small></span>
-                {connection !== relay || host || primaryLink ? <Button disabled={opening}
-                  onClick={() => void openRemoteView({ relayEdgeId: connection.edgeId, expectedRuntimeId: connection.runtimeId })}>Remote View</Button> : null}
+                {mixed || connection !== relay || host || primaryLink ? <Button disabled={opening} aria-label={`Remote View via ${connection.label} (Relay)`}
+                  onClick={() => void openRemoteView({ relayEdgeId: connection.edgeId, expectedRuntimeId: connection.runtimeId })}>Remote View via Relay</Button> : null}
               </li>)}
               {machine.devices.flatMap(device => uniqueDeviceRoutes(device).map(route => <li key={route.url} className="cluster-machine-path">
                 <span><strong>Relay access link</strong><small>{route.gateway}</small></span>
-                {deviceLinks.length > 1 || route.url !== primaryLink ? <Button disabled={opening} onClick={() => void openRemoteView(route.url)}>Remote View</Button> : null}
+                {mixed || deviceLinks.length > 1 || route.url !== primaryLink ? <Button disabled={opening}
+                  aria-label={`Remote View via ${route.gateway}`} onClick={() => void openRemoteView(route.url)}>Remote View via link</Button> : null}
               </li>))}
             </ul>
           </section>
