@@ -34,7 +34,7 @@ const cases: Array<[string, DemandRecord, GoalStage]> = [
   ['open decisions', { ...base, alignment: alignment({ confirmedAt: null, openQuestions: ['Which host?'] }) }, 'define'],
   ['no success criteria', { ...base, alignment: alignment({ confirmedAt: null, criteria: [] }) }, 'define'],
   ['proposal ready to confirm', { ...base, alignment: alignment({ confirmedAt: null }) }, 'you'],
-  ['agreed, no report', { ...base, alignment: alignment() }, 'agents'],
+  ['agreed, Supervisor responsible for missing report', { ...base, alignment: alignment(), supervisorSessionId: 'manager' }, 'agents'],
   ['report ready for review', { ...base, alignment: alignment(), grounding: grounding(['met', 'met']) }, 'you'],
   ['report with explained gaps', { ...base, alignment: alignment(), grounding: grounding(['met', 'gap']) }, 'you'],
   ['report with unknown results', { ...base, alignment: alignment(), grounding: grounding(['met', 'unknown']) }, 'attention'],
@@ -111,7 +111,7 @@ describe('the same typed current source and original work reading budget', () =>
       patrolObservations: [{ operationId: request.operationId, state: 'prepared', reason: 'readiness-unconfirmed' }],
       planState: { revision: 1, done: 1, total: 1, next: [], nodes: [] } }
     expect(goalNextStepFact(goal), 'A prepared inspection cannot replace an existing Goal evidence gap').toEqual({
-      stage: 'you', mark: 'unknown', text: 'Your turn · Review 1 unverified result', source: { kind: 'results', submissionId: 'report', revision: 1 }
+      stage: 'you', mark: 'unknown', text: 'Your turn · Review 1 unverified result', source: { kind: 'results', submissionId: 'report', revision: 1 }, action: 'review-results'
     })
     expect(goalNextStepFact({ ...goal, status: 'in_progress', planState: { ...goal.planState!, done: 0 } }).source)
       .toEqual({ kind: 'patrol', operationId: request.operationId })
@@ -137,10 +137,23 @@ describe('the same typed current source and original work reading budget', () =>
     expect(goalNextStepFact(rework)).toMatchObject({ text: 'Changes requested · Continue this Ticket',
       source: { kind: 'delegation', operationId: delegation.operationId } })
     const passed = { ...original, status: 'in_review' as const, planState: { ...planState, done: 1, nodes: [{ ...node, state: 'done' as const }] } }
-    expect(goalNextStepFact(passed)).toEqual({ stage: 'you', text: 'Your turn · Review results', source: { kind: 'results', submissionId: 'report', revision: 1 } })
+    expect(goalNextStepFact(passed)).toEqual({ stage: 'you', text: 'Your turn · Review results', source: { kind: 'results', submissionId: 'report', revision: 1 }, action: 'review-results' })
     const { grounding: _report, ...unreported } = passed
-    expect(goalNextStepFact(unreported)).toEqual({ stage: 'agents', text: 'Plan complete · Awaiting result report', source: { kind: 'goal' } })
+    expect(goalNextStepFact(unreported)).toEqual({ stage: 'attention', text: 'Plan complete · Awaiting result report', source: { kind: 'goal' }, action: 'handoff' })
     expect(goalDelegationRows(passed).map(row => row.delegation.operationId)).toEqual(['previous-attempt', delegation.operationId])
     expect(goalNextStepFact(original).source).toMatchObject({ kind: 'delegation', operationId: 'previous-attempt' })
   })
+})
+
+it('prioritizes a current result decision over an unconfirmed historical Start without a plan', () => {
+  const goal = { ...base, status: 'in_review' as const, alignment: alignment(), grounding: grounding(['met', 'gap']), dispatches: [start] }
+  expect(goalNextStepFact(goal)).toMatchObject({ stage: 'you', action: 'review-results', source: { kind: 'results', submissionId: 'report' } })
+  expect(goalNextStepFact({ ...goal, status: 'in_progress', grounding: undefined })).toMatchObject({ stage: 'unknown', source: { kind: 'start', operationId: start.operationId } })
+})
+
+it('offers verification when an agreed Goal has neither a Supervisor nor a usable report', () => {
+  const goal = { ...base, alignment: alignment() }
+  expect(goalNextStepFact({ ...goal, status: 'in_progress' })).toMatchObject({ stage: 'attention', action: 'handoff' })
+  expect(goalNextStepFact({ ...goal, status: 'in_progress', supervisorSessionId: 'manager' })).toMatchObject({ stage: 'agents', text: 'Goal agreed · No result report' })
+  expect(goalNextStepFact({ ...goal, status: 'in_review', grounding: grounding(['met']) })).toMatchObject({ stage: 'attention', action: 'handoff' })
 })

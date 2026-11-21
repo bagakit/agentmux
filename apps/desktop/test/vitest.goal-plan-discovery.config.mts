@@ -7,12 +7,12 @@ const repository = resolve(import.meta.dirname, '../../..')
 const owners = new Set([
   'apps/desktop/test/goal-plan-discovery-product.test.tsx', 'apps/desktop/test/helpers/host-goal-discussion-fixture.ts', 'apps/desktop/test/helpers/host-goal-transport.ts',
   'apps/desktop/src/renderer/src/components/GlobalBoardSurface.tsx',
-  'apps/desktop/src/renderer/src/components/GoalDetail.tsx',
+  'apps/desktop/src/renderer/src/components/GoalDetail.tsx', 'apps/desktop/src/renderer/src/components/GoalAgentPicker.tsx',
   'apps/desktop/src/renderer/src/components/GoalPlanGraph.tsx', 'apps/desktop/src/renderer/src/lib/goal-delegation-work.ts',
   'apps/desktop/src/renderer/src/lib/global-demand-board.ts',
   'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/lib/desktop-user-state.ts', 'apps/desktop/src/renderer/src/lib/launcher-state.ts',
   'apps/host/src/goals.ts', 'apps/host/src/goal-discussions.ts',
-  'apps/host/src/goal-delegation-owner.ts', 'apps/host/src/goal-projection.ts',
+  'apps/host/src/goal-delegation-owner.ts', 'apps/host/src/goal-patrol-owner.ts', 'apps/host/src/goal-projection.ts',
   'apps/host/src/goal-pmo-origin.ts', 'apps/host/src/goal-participation-owner.ts',
   'packages/demand/src/demand-store.ts', 'packages/demand/src/goal-plan.ts',
   'packages/core/src/public-rpc-service.ts', 'packages/core/src/public-rpc.ts'

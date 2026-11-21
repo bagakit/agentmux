@@ -700,6 +700,107 @@ it('Mote closeout uses the original human handoff through the mounted board, Cor
   expect((await fixture.host.demands.get(goalId))?.closures).toHaveLength(1)
 })
 
+async function saveUnconfirmedOriginal(goalId: string, originalSupervisor: string) {
+  const original = { operationId: 'original-theme-start', execution: 'finite' as const,
+    hostId: 'local', agentSessionId: originalSupervisor, runId: 'original-theme-run',
+    prompt: 'The original theme request' }
+  await seedStoredDemand(fixture.host.demands, { id: goalId, title: 'Reconcile the theme delivery', description: originalDescription,
+    status: 'in_progress', supervisorSessionId: originalSupervisor, assigneeSessionIds: [originalSupervisor] })
+  await fixture.host.demands.prepareDispatch(goalId, original)
+  await fixture.host.demands.recordDispatchPhase(goalId, original.operationId, { stage: 'confirmed',
+    receipt: { kind: 'core-prompt', itemId: `prompt:${original.operationId}`, createdAt: 3 } })
+  const before = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  await useAppStore.getState().refreshDemand(goalId)
+  const { refreshGoalDelegations } = await import('../src/renderer/src/lib/goal-delegation-work')
+  await refreshGoalDelegations(goalId)
+  return before
+}
+
+it('Mote closeout reconciles an unconfirmed original execution from the board without replaying it', async () => {
+  const goalId = 'discovery', originalSupervisor = 'missing-theme-supervisor'
+  const before = await saveUnconfirmedOriginal(goalId, originalSupervisor)
+  useAppStore.setState(state => ({ selectedDemandId: null, config: { ...state.config!, goals: { ...state.config!.goals, defaultView: 'board' } } }))
+  await mount()
+  const row = () => container.querySelector('[data-demand-id="discovery"]')
+  const action = () => row()?.parentElement?.querySelector<HTMLButtonElement>('[data-goal-closeout-handoff] button')
+  expect(row()?.textContent).toContain('Original execution unconfirmed · Needs verification')
+  expect(action()?.textContent).toBe('Hand off to Mote')
+  await act(async () => { action()!.click(); await fixture.host.settle() })
+  await vi.waitFor(() => expect(action()?.textContent, row()?.parentElement?.textContent ?? '').toMatch(/^Open .*discussion$/), { timeout: 5000 })
+  const saved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(saved).toMatchObject({ status: 'in_progress', workRound: before.workRound, supervisorSessionId: originalSupervisor, dispatches: before.dispatches,
+    closeoutHandoff: { operationId: expect.any(String), delivery: 'confirmed' } })
+  expect(saved.closures).toBeUndefined()
+  expect(useAppStore.getState().selectedDemandId).toBeNull()
+  expect(action()?.textContent).toMatch(/^Open .*discussion$/)
+  const writes = fixture.core.writes.length
+  const handoff = saved.closeoutHandoff!
+  const checked = await cli(['goal', 'discuss', '--goal', goalId, '--mode', 'closeout', '--basis', handoff.basis, '--operation-id', handoff.operationId])
+  expect(checked.code, checked.stderr + checked.stdout).toBe(0)
+  expect(fixture.core.writes).toHaveLength(writes)
+})
+
+it('opens the original proposal for confirmation directly from the Goal row', async () => {
+  await save(true, null)
+  await act(async () => useAppStore.getState().setSelectedDemand(null))
+  const action = container.querySelector<HTMLButtonElement>('[data-goal-next-entry="discovery"]')
+  expect(action?.textContent).toBe('Review proposal')
+  await act(async () => action!.click())
+  const disclosure = container.querySelector<HTMLDetailsElement>('.goal-review__disclosure')
+  expect(disclosure?.open).toBe(true)
+  expect(disclosure?.textContent).toContain(proposal.criteria[0]!.text)
+  expect(container.querySelector('[data-goal-confirm]')).not.toBeNull()
+  expect((await fixture.host.demands.get('discovery'))!.alignment?.confirmedAt).toBeNull()
+  expect(fixture.host.executed('demand.discuss')).toEqual([])
+})
+
+it('lets a person assign and inspect through the selected original Supervisor', async () => {
+  const goalId = 'discovery', originalSupervisor = 'missing-theme-supervisor'
+  const original = await saveUnconfirmedOriginal(goalId, originalSupervisor)
+  await nativeState('done')
+  const sid = fixture.primary.agentSessionId
+  const agent = useAppStore.getState().sessions.find(item => item.kind === 'agent' && item.control.agentSessionId === sid)
+  expect(agent?.kind).toBe('agent')
+  if (!agent || agent.kind !== 'agent') throw Error('The real picker needs a current Supervisor candidate')
+  const target = { hostId: agent.control.hostId, agentSessionId: sid, runId: agent.control.run.runId }
+  useAppStore.setState({ selectedDemandId: goalId })
+  await mount()
+  const choose = container.querySelector<HTMLButtonElement>('.goal-handoff-options .goals-detail__current-work')
+  expect(choose?.textContent).toBe('Choose Supervisor to inspect')
+  await act(async () => choose!.click())
+  const dialog = document.querySelector('.goal-agent-picker')!
+  const row = dialog.querySelector<HTMLInputElement>(`[data-session-id="${sid}"] input`)!
+  await act(async () => row.click())
+  const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  expect(submit.textContent).toBe('Assign and inspect')
+  expect(submit.disabled).toBe(false)
+  await act(async () => { submit.click(); await fixture.host.settle() })
+  let saved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  await vi.waitFor(async () => {
+    saved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+    expect(saved.patrols?.some(patrol => patrol.attempts.some(attempt => attempt.target.runId === target.runId))).toBe(true)
+  }, { timeout: 10_000 })
+  expect(saved).toMatchObject({ supervisorSessionId: sid, assigneeSessionIds: [originalSupervisor, sid], dispatches: original.dispatches })
+  const patrol = saved.patrols!.at(-1)!
+  expect(patrol.attempts[0]?.target).toMatchObject(target)
+  expect(useAppStore.getState().selectedDemandId).toBe(goalId)
+  await vi.waitFor(async () => {
+    const work = await fixture.host.rpc.call('goal.delegations', { goalId })
+    expect(work.patrolObservations?.find(item => item.operationId === patrol.operationId)?.state).toBe('delivered')
+  }, { timeout: 10_000 })
+  const writes = [...fixture.core.writes]
+  expect(writes.length).toBeGreaterThan(0)
+  const sameOperation = await cli(['goal', 'patrol', '--goal', goalId, '--operation-id', patrol.operationId, '--expect-supervisor', JSON.stringify(target)])
+  expect(sameOperation.code, sameOperation.stderr + sameOperation.stdout).toBe(0)
+  await expect(fixture.host.rpc.call('goal.patrol', { goalId, operationId: patrol.operationId,
+    expectedSupervisor: { ...target, runId: 'another-run' } })).rejects.toThrow(/original operation belongs to another/)
+  await fixture.host.rpc.call('goal.update', { goalId, patch: { supervisorSessionId: originalSupervisor } })
+  await expect(fixture.host.rpc.call('goal.patrol', { goalId, operationId: 'redirected-inspection', expectedSupervisor: target }))
+    .rejects.toThrow(/chosen Supervisor changed/)
+  expect(fixture.core.writes).toEqual(writes)
+  expect((await fixture.host.demands.get(goalId))!.patrols?.map(item => item.operationId)).toEqual([patrol.operationId])
+})
+
 it('Mote closeout continues a proven unsubmitted input on the same Session and revokes moved scope', async () => {
   const goalId = 'discovery'
   await seedStoredDemand(fixture.host.demands, { id: goalId, title: 'Recover the pending verification', status: 'done' })

@@ -12,6 +12,10 @@ function sample() {
   const start = { operationId: 'open-document', execution: 'finite', hostId: 'workstation', agentSessionId: 'navigation-editor',
     runId: 'original-navigation-run', stage: 'confirmed', prompt, preparedAt: createdAt, submittedAt: createdAt,
     receipt: { kind: 'core-prompt', itemId: 'document-request-receipt', createdAt } }
+  const themeStart = { ...start, operationId: 'verify-theme-delivery', hostId: 'local', agentSessionId: 'original-theme-owner',
+    runId: 'original-theme-run', receipt: { ...start.receipt, itemId: 'original-theme-receipt' } }
+  const needsVerification = { ...base, id: 'theme-delivery', title: 'Verify the theme delivery', status: 'in_progress',
+    supervisorSessionId: themeStart.agentSessionId, dispatches: [themeStart], closureBasis: 'original-theme-basis' }
   const review = { ...base, id: 'review-recovery', title: 'Check the restored workspace', status: 'in_review', alignment: {
     summary: 'Open the same workspace with its unsent changes.', revision: 1, confirmedAt: createdAt, openQuestions: [],
     criteria: [{ id: 'restored', text: 'The original workspace and its drafts reopen.' }]
@@ -32,6 +36,7 @@ function sample() {
   const inventory = [
     { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done', closureBasis: 'document-closeout' },
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
+    needsVerification,
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
     review, unverifiedReview, retained, archived,
     { ...base, id: 'handed-off-closeout', title: 'Verify the saved work', status: 'in_progress', closureBasis: 'active-closeout',
@@ -41,8 +46,12 @@ function sample() {
   ]
   const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: goal.updatedAt,
     delegations: [], diskDurability: 'confirmed', dispatches: goal.dispatches ?? [] }]))
+  observations[needsVerification.id].startObservations = [{ operationId: themeStart.operationId, responsibility: 'observation-unknown',
+    input: { state: 'unknown', retainedReceipt: themeStart.receipt } }]
+  observations[needsVerification.id].responsibility = { scope: '{}', observedAt: createdAt, executions: [],
+    supervisor: { agentSessionId: themeStart.agentSessionId, state: 'unknown', reason: 'The original Host binding is unconfirmed.' } }
   return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: review.id, unverifiedReviewGoal: unverifiedReview.id,
-    retainedGoal: retained.id, archivedGoal: archived.id }
+    retainedGoal: retained.id, archivedGoal: archived.id, needsVerification: needsVerification.id }
 }
 
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -56,7 +65,7 @@ const pressEnter = async session => {
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) => {
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
-  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal } = input
+  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal, needsVerification } = input
   const original = inventory.find(goal => goal.id === startGoal)?.dispatches.find(start => start.execution === 'finite' && typeof start.prompt === 'string')
   const done = inventory.find(goal => goal.id === unverifiedGoal)
   assert.ok(original && done?.status === 'done' && !done.grounding && !done.alignment)
@@ -229,6 +238,29 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await take(width + '-' + theme + '-finished-and-history', width)
       await click(q(all))
     }
+    if (needsVerification) {
+      const row = q(goalRow(needsVerification))
+      await evaluate(`${row}.parentElement.scrollIntoView({block:'nearest', inline:'start'})`)
+      await paint()
+      assert.match(await evaluate(`${row}.textContent`), /Original execution unconfirmed · Needs verification/)
+      assert.equal(await evaluate(`${row}.parentElement.querySelector('[data-goal-closeout-handoff] button')?.textContent`), 'Hand off to Mote')
+      assert.ok(await evaluate(`${row}.parentElement.getBoundingClientRect().bottom <= ${q('.goals-collection')}.getBoundingClientRect().bottom`),
+        'The entire verification card and its action can scroll into view')
+      await take(width + '-' + theme + '-verification-card', width)
+      await open(needsVerification)
+      assert.equal(await evaluate(q(detail + ' [data-goal-closeout-handoff] button') + '?.textContent'), 'Hand off to Mote')
+      assert.equal(await evaluate(q(detail + ' .goals-detail__current-work') + '?.textContent'), 'View original execution')
+      await take(width + '-' + theme + '-verification-detail', width)
+      const choose = q(detail + ' .goal-handoff-options .goals-detail__current-work')
+      assert.equal(await evaluate(choose + '?.textContent'), 'Choose Supervisor to inspect')
+      await click(choose)
+      const picker = q('.goal-agent-picker')
+      await waitFor(`${picker}?.querySelector('button[type="submit"]')?.textContent === 'Assign and inspect'`)
+      await take(width + '-' + theme + '-verification-picker', width)
+      await click(q('.goal-agent-picker [aria-label="Close Agent picker"]'))
+      await waitFor(`!${picker}`)
+      await back()
+    }
     if (reviewGoal) {
       await click(q('[data-goal-flow-stage="you"]'))
       const row = q(goalRow(reviewGoal)), report = q('[data-goal-grounding-submission="original-recovery-report"]')
@@ -236,11 +268,14 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       const unverifiedRow = unverifiedReviewGoal && q(goalRow(unverifiedReviewGoal))
       if (unverifiedRow) assert.ok(await evaluate(`${unverifiedRow}.dataset.goalRowStage === 'you' && ${unverifiedRow}.textContent.includes('Your turn · Review 1 unverified result')`))
       await take(width + '-' + theme + '-review-card', width)
-      await open(reviewGoal)
+      const reviewButton = `${row}.parentElement.querySelector('.goal-next-action button')`
+      assert.equal(await evaluate(`${reviewButton}?.textContent`), 'Review results')
+      await click(reviewButton)
+      await waitFor(q(detail) + '?.dataset.goalDetailId === ' + JSON.stringify(reviewGoal))
       await waitFor(`document.activeElement === ${report} && ${report}?.querySelector('[data-goal-finish]') !== null`)
       await take(width + '-' + theme + '-review-result', width)
       await back()
-      await waitFor(`document.activeElement === ${row}`)
+      await waitFor(`document.activeElement === ${reviewButton}`)
       if (unverifiedRow) {
         const unverifiedReport = q('[data-goal-grounding-submission="unverified-recovery-report"]')
         await open(unverifiedReviewGoal)
