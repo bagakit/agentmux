@@ -22,7 +22,7 @@ export const SETTINGS_GROUPS = [
   { id: 'preferences', icon: 'object.settings-preferences', title: 'Preferences', description: 'Your profile and everyday defaults.' },
   { id: 'cluster', icon: 'object.settings-cluster', title: 'Cluster', description: 'Connect your devices, publish resources and work across machines.' },
   { id: 'agents', icon: 'object.settings-agents', title: 'Agents', description: 'Agent CLIs, derived actions and session recovery.' },
-  { id: 'mote', icon: 'object.mote', title: 'Mote', description: 'Your collaborators and how they grow.' },
+  { id: 'mote', icon: 'object.mote', title: 'Mote', description: 'Your collaborators, their Threads, and how they grow.' },
   { id: 'work', icon: 'object.settings-work', title: 'Work', description: 'Organize work, focus attention and pursue goals.' },
   { id: 'know', icon: 'object.settings-know', title: 'Know', description: 'Develop topics, explore sources and keep notes.' },
   { id: 'browser-use', icon: 'object.settings-browser-use', title: 'Browser use', description: 'Browsing and Agent interaction.' },

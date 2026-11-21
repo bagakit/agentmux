@@ -1,0 +1,38 @@
+.mote-thread-settings { container: mote-thread-settings / inline-size; }
+.mote-thread-settings__kinds {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+.mote-thread-settings__kind {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+  gap: var(--sp-5);
+  align-items: start;
+  padding: var(--sp-6);
+}
+.mote-thread-settings__kind + .mote-thread-settings__kind { border-top: 1px solid var(--line-soft); }
+.mote-thread-settings__kind header { display: flex; align-items: center; gap: var(--sp-4); min-width: 0; }
+.mote-thread-settings__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 35px;
+  height: 35px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.mote-thread-settings h3 { margin: 0; color: var(--text); font-weight: 620; font-size: var(--fs-title); }
+.mote-thread-settings__kind header div > span { display: block; margin-top: var(--sp-1); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.35; }
+.mote-thread-settings p { margin: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; }
+.mote-thread-settings__details ul { display: flex; gap: var(--sp-2) var(--sp-4); flex-wrap: wrap; margin: var(--sp-2) 0 0; padding: 0; list-style: none; }
+.mote-thread-settings__details li { color: var(--text-2); font-size: var(--fs-meta); }
+.mote-thread-settings__details li + li::before { content: '·'; margin-inline-end: var(--sp-4); color: var(--text-3); }
+.mote-thread-settings__destination { display: flex; gap: var(--sp-6); align-items: start; justify-content: space-between; }
+.mote-thread-settings__destination h3 { margin-bottom: var(--sp-2); }
+.mote-thread-settings__destination button { flex: none; }
+@container mote-thread-settings (max-width: 440px) {
+  .mote-thread-settings__kind { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-5); }
+  .mote-thread-settings__destination { align-items: start; flex-direction: column; gap: var(--sp-4); }
+}

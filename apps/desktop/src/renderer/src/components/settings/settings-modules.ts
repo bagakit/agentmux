@@ -28,6 +28,7 @@ import { spaceSettingsModule } from './modules/space'
 import { goalsSettingsModule } from './modules/goals'
 import { topicSettingsModule, motePromotionSettingsModule } from './modules/topic'
 import { moteSettingsModule } from './modules/mote'
+import { moteThreadsSettingsModule } from './modules/mote-threads'
 import { surveySettingsModule } from './modules/survey'
 import { notesSettingsModule } from './modules/notes'
 import { continuitySettingsModule } from './modules/continuity'
@@ -53,6 +54,7 @@ export const settingsModules = [
   automationSettingsModule,
   promptsSettingsModule,
   moteSettingsModule,
+  moteThreadsSettingsModule,
   motePromotionSettingsModule,
   spaceSettingsModule,
   focusSettingsModule,
