@@ -108,6 +108,8 @@ type RuntimeHost = {
   config: HostConfig
   unsubscribe: () => void
   historyObservationDisposers: Set<() => void>
+  activeOperations: number
+  operationRevision: number
 }
 
 type PreparedRuntimeHost = {
@@ -476,7 +478,6 @@ export class RuntimeController {
   // timed-out pane is recreated; a client deadline must not accumulate transient attachments.
   private readonly sessionReplayReads = new Map<string, Promise<SessionReplayResult>>()
   private readonly rendererGenerations = new Map<number, number>()
-  private readonly hostOperations = new Map<string, Set<Promise<void>>>()
   private readonly hostReconfigurationReservations = new Set<string>()
   private readonly executorConfigReservations = new Set<string>()
   private readonly admittedExecutorLaunches = new Map<string, number>()
@@ -564,6 +565,7 @@ export class RuntimeController {
   }
 
   async prepare(config: AppConfig): Promise<RuntimePreparation> {
+    const previousSignatures = this.hostSignatures
     const nextSignatures = signatures(config)
     for (const next of config.hosts) {
       if (next.kind !== 'ssh' || !next.runtimeId) continue
@@ -597,22 +599,16 @@ export class RuntimeController {
     })
     const retainedHostIds = new Set([...launcherHostIds, ...routeUpdates.map(update => update.config.id)])
     const removedHostIds = [...this.hostSignatures.keys()].filter((id) => !nextSignatures.has(id))
-    const reservedHostIds = [...new Set([
+    const retiringHostIds = [
       ...removedHostIds,
       ...changed.flatMap((host) => this.hosts.has(host.id) && !retainedHostIds.has(host.id) ? [host.id] : [])
-    ])]
-    const acquiredHostIds: string[] = []
-    for (const hostId of reservedHostIds) {
-      if (this.hostReconfigurationReservations.has(hostId)) {
-        for (const acquired of acquiredHostIds) this.hostReconfigurationReservations.delete(acquired)
-        throw new Error(`Runtime host reconfiguration is already in progress: ${hostId}`)
-      }
-      this.hostReconfigurationReservations.add(hostId)
-      acquiredHostIds.push(hostId)
+    ]
+    const changingHostIds = [...retiringHostIds, ...routeUpdates.map(update => update.config.id)]
+    this.assertHostsIdle(changingHostIds)
+    const preparation: RuntimePreparation = {
+      hosts: [], removedHostIds, hostSignatures: nextSignatures, reservedHostIds: [], launcherUpdates, routeUpdates
     }
     try {
-      await Promise.all(reservedHostIds.map(async (hostId) => await this.waitForHostQuiescence(hostId)))
-      await this.assertConfigurable(nextSignatures, retainedHostIds)
       const results = await Promise.allSettled(changed.map(async host => {
         const route = routeUpdates.find(update => update.config.id === host.id)
         if (route) {
@@ -637,16 +633,25 @@ export class RuntimeController {
         return undefined
       }))
       const prepared = results.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : [])
+      preparation.hosts = prepared
       const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
-      if (errors.length > 0) {
-        try {
-          await disposePrepared(prepared)
-        } catch (cleanupError) {
-          throw new AggregateError([...errors, cleanupError], 'Runtime preparation and cleanup both failed.')
-        }
-        if (errors.length === 1) throw errors[0]
-        throw new AggregateError(errors, 'Multiple Runtime hosts failed preparation.')
+      if (errors.length === 1) throw errors[0]
+      if (errors.length > 1) throw new AggregateError(errors, 'Multiple Runtime hosts failed preparation.')
+
+      this.assertHostsIdle(changingHostIds)
+      const observedOperationRevisions = retiringHostIds.map(id => this.hosts.get(id)?.operationRevision)
+      if (retiringHostIds.length > 0) await this.assertConfigurable(retiringHostIds, nextSignatures)
+      if (this.hostSignatures !== previousSignatures) {
+        throw new AgentMuxError('Runtime Host configuration changed during preparation. Retry the edit against the current Host.', 'RUNTIME_OWNER_CHANGED')
       }
+      // Retiring a route requires current Run and durable reference facts. A local operation
+      // admitted while reading them may have changed those facts even if it already settled.
+      for (const [index, id] of retiringHostIds.entries()) {
+        if (this.hosts.get(id)?.operationRevision !== observedOperationRevisions[index]) {
+          throw new AgentMuxError(`Runtime host ${id} received work during the configuration check. Retry this edit.`, 'SETTING_RESOURCE_IN_USE')
+        }
+      }
+      this.assertHostsIdle(changingHostIds)
       const candidates = [...this.hosts.entries()].filter(([id]) => nextSignatures.has(id) &&
         !prepared.some(host => host.id === id)).map(([id, host]) => ({ id, ...host, warning: this.endpointWarnings.get(id) }))
       const runtimeBindings = new Map([...candidates, ...prepared].flatMap(host => {
@@ -659,19 +664,15 @@ export class RuntimeController {
         hosts: config.hosts.map(host => host.kind === 'ssh' && runtimeBindings.has(host.id)
           ? { ...host, runtimeId: runtimeBindings.get(host.id)! } : host)
       }
-      return {
-        hosts: prepared,
-        removedHostIds,
-        hostSignatures: signatures(boundConfig),
-        reservedHostIds,
-        launcherUpdates,
-        routeUpdates,
-        runtimeBindings,
-        configs: boundConfig.hosts
-      }
+      preparation.hostSignatures = signatures(boundConfig)
+      preparation.runtimeBindings = runtimeBindings
+      preparation.configs = boundConfig.hosts
+      for (const hostId of changingHostIds) this.hostReconfigurationReservations.add(hostId)
+      preparation.reservedHostIds = changingHostIds
+      return preparation
     } catch (error) {
-      await Promise.allSettled(routeUpdates.map(async update => { await update.candidate?.dispose(); await update.executionHost?.dispose() }))
-      for (const hostId of reservedHostIds) this.hostReconfigurationReservations.delete(hostId)
+      try { await this.discard(preparation) }
+      catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Runtime preparation and cleanup both failed.') }
       throw error
     }
   }
@@ -705,7 +706,7 @@ export class RuntimeController {
         const unsubscribe = prepared.client.onEvent((event) => {
           if (this.hosts.get(prepared.id)?.client === prepared.client) this.publish(prepared.id, event)
         }, { observeMessages: true })
-        this.hosts.set(prepared.id, { ...prepared, unsubscribe, historyObservationDisposers: new Set() })
+        this.hosts.set(prepared.id, { ...prepared, unsubscribe, historyObservationDisposers: new Set(), activeOperations: 0, operationRevision: 0 })
         if (prepared.warning) this.endpointWarnings.set(prepared.id, prepared.warning)
         else this.endpointWarnings.delete(prepared.id)
       }
@@ -735,14 +736,13 @@ export class RuntimeController {
   }
 
   async discard(preparation: RuntimePreparation): Promise<void> {
-    try {
-      await disposePrepared(preparation.hosts)
-      await Promise.all((preparation.routeUpdates ?? []).map(async update => { await update.candidate?.dispose(); await update.executionHost?.dispose() }))
-    } finally {
-      for (const hostId of preparation.reservedHostIds) {
-        this.hostReconfigurationReservations.delete(hostId)
-      }
-    }
+    for (const hostId of preparation.reservedHostIds) this.hostReconfigurationReservations.delete(hostId)
+    const cleanup = await Promise.allSettled([
+      disposePrepared(preparation.hosts),
+      ...(preparation.routeUpdates ?? []).flatMap(update => [update.candidate?.dispose(), update.executionHost?.dispose()])
+    ])
+    const errors = cleanup.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    if (errors.length > 0) throw new AggregateError(errors, 'Failed to discard prepared Runtime configuration.')
   }
 
   attach(client: WebContents): () => void {
@@ -2427,19 +2427,21 @@ export class RuntimeController {
 
   private async terminalControlIntent(control: Extract<SessionControl, { kind: 'terminal' }>, action: 'terminal-stop' | 'terminal-interrupt', operationId: string): Promise<import('@agentmux/core').TerminalControlReceipt> {
     if (control.runId !== control.run.runId) throw new AgentMuxError('The raw Terminal control has conflicting Run identities.', 'INVALID_CONTROL_REQUEST')
-    const client = await this.connectedClient(control.hostId, 'raw-input')
-    // Read the admitted original first: this path needs no Native activation,
-    // current Run or new owner identity merely to return a lost result.
-    const original = await callOriginalDesktopHost(client, 'terminal.operation.inspect', { hostId: 'local', run: control.run, operationId }, { transport: 'unix' })
-    let receipt = original.operation
-    if (receipt && receipt.action !== action) throw new AgentMuxError('The original operation is another raw control action.', 'RUN_CONTROL_OPERATION_CONFLICT')
-    if (!receipt) {
-      const native = await client.terminalCreationRuntimeIdentity()
-      receipt = await callOriginalDesktopHost(client, action === 'terminal-stop' ? 'terminal.stop' : 'terminal.interrupt', {
-        target: { hostId: 'local', runtimeId: native.runtimeId, run: { ...control.run } }, ownerInstanceId: native.instanceId, operationId
-      }, { transport: 'unix' })
-    }
-    return receipt
+    return await this.trackHostOperation(control.hostId, async () => {
+      const client = await this.connectedClient(control.hostId, 'raw-input')
+      // Read the admitted original first: this path needs no Native activation,
+      // current Run or new owner identity merely to return a lost result.
+      const original = await callOriginalDesktopHost(client, 'terminal.operation.inspect', { hostId: 'local', run: control.run, operationId }, { transport: 'unix' })
+      let receipt = original.operation
+      if (receipt && receipt.action !== action) throw new AgentMuxError('The original operation is another raw control action.', 'RUN_CONTROL_OPERATION_CONFLICT')
+      if (!receipt) {
+        const native = await client.terminalCreationRuntimeIdentity()
+        receipt = await callOriginalDesktopHost(client, action === 'terminal-stop' ? 'terminal.stop' : 'terminal.interrupt', {
+          target: { hostId: 'local', runtimeId: native.runtimeId, run: { ...control.run } }, ownerInstanceId: native.instanceId, operationId
+        }, { transport: 'unix' })
+      }
+      return receipt
+    })
   }
 
   async interrupt(control: SessionControl | AgentInputTarget): Promise<void> {
@@ -2685,8 +2687,8 @@ export class RuntimeController {
     // 排在后面的 resize 找不到 owner，直接 revoke（这条性质原先靠「停止占着队列」间接成立，
     // 现在直接写出来）；而一次没回执的停止也不会让这一格永远顶着一个已经作废的附着。
     this.forgetSessionAttachmentOwner(attachmentKey)
-    const client = await this.connectedClient(control.hostId, 'runtime')
-    if (control.kind === 'agent') {
+    return await this.trackHostOperation(control.hostId, async () => {
+      const client = await this.connectedClient(control.hostId, 'runtime')
       try {
         return await client.stopAgent(control.agentSessionId, control.run, operationId === undefined ? {} : { operationId })
       } catch (error) {
@@ -2697,8 +2699,7 @@ export class RuntimeController {
         throw Object.assign(error, { stopOperationId: operationId,
           ...(inspection?.operationIdMatched && inspection.failure ? { stopStage: inspection.failure.stage } : {}) })
       }
-    }
-    return undefined
+    })
   }
 
   async dispose(): Promise<void> {
@@ -2721,8 +2722,7 @@ export class RuntimeController {
       this.sessionAttachmentLeases.clear()
       this.sessionAttachmentTails.clear()
       this.rendererGenerations.clear()
-      this.hostOperations.clear()
-      this.hostSignatures.clear()
+      this.hostSignatures = new Map()
       this.endpointWarnings.clear()
       this.observationWarnings.clear()
       this.terminalColorQueryRemainders.clear()
@@ -2801,9 +2801,10 @@ export class RuntimeController {
     }
   }
 
-  private async assertConfigurable(nextSignatures: ReadonlyMap<string, string>, launcherHostIds: ReadonlySet<string>): Promise<void> {
-    for (const [hostId, host] of this.hosts) {
-      if (nextSignatures.get(hostId) === this.hostSignatures.get(hostId) || launcherHostIds.has(hostId)) continue
+  private async assertConfigurable(retiringHostIds: readonly string[], nextSignatures: ReadonlyMap<string, string>): Promise<void> {
+    for (const hostId of retiringHostIds) {
+      const host = this.hosts.get(hostId)
+      if (!host) continue
       // This local connection draft has no saved binding, adopted Runtime or
       // Session projection. Correcting or removing it must not require the old
       // route to connect first; this says nothing about other work on the remote.
@@ -3493,27 +3494,25 @@ export class RuntimeController {
     if (this.hostReconfigurationReservations.has(hostId)) {
       throw new Error(`Runtime host is being reconfigured: ${hostId}`)
     }
-    const result = operation()
-    const settled = result.then(() => {}, () => {})
-    const operations = this.hostOperations.get(hostId) ?? new Set<Promise<void>>()
-    operations.add(settled)
-    this.hostOperations.set(hostId, operations)
+    const host = this.hosts.get(hostId)
+    if (host) {
+      host.activeOperations++
+      host.operationRevision++
+    }
     try {
-      return await result
+      return await operation()
     } finally {
-      operations.delete(settled)
-      if (operations.size === 0 && this.hostOperations.get(hostId) === operations) {
-        this.hostOperations.delete(hostId)
-      }
+      if (host) host.activeOperations--
     }
   }
 
-  private async waitForHostQuiescence(hostId: string): Promise<void> {
-    const lifecycle = [...(this.hostOperations.get(hostId) ?? [])]
-    const attachments = [...this.sessionAttachmentTails.entries()].flatMap(([key, tail]) => (
-      sessionAttachmentHostId(key) === hostId ? [tail] : []
-    ))
-    await Promise.all([...lifecycle, ...attachments])
+  private assertHostsIdle(hostIds: readonly string[]): void {
+    for (const hostId of hostIds) {
+      if (this.hostReconfigurationReservations.has(hostId) || this.hosts.get(hostId)?.activeOperations ||
+          [...this.sessionAttachmentTails.keys()].some(key => sessionAttachmentHostId(key) === hostId)) {
+        throw new AgentMuxError(`Runtime host ${hostId} has work in progress. Retry this edit after it settles.`, 'SETTING_RESOURCE_IN_USE')
+      }
+    }
   }
 
   private async sessionByTarget(
