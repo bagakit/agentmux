@@ -324,9 +324,11 @@ describe('#660 resizeAgent 作废屏幕证据之后要重挂在途的 readiness 
     // 起点自检钉住前提真的成立（Run 真换了），否则这条会退化成与判据 A 同形而恒绿。
     const fixture = await resizeClient(PENDING_READINESS)
     await armPendingObservation(fixture)
+    const originalGeneration = fixture.state.screenEvidence.generation(AGENT_SESSION_ID)
     fixture.swapRunDuringResize('resize-run-2')
 
-    await fixture.client.resizeAgent(AGENT_SESSION_ID, { runId: RUN_ID }, 120, 40)
+    await expect(fixture.client.resizeAgent(AGENT_SESSION_ID, { runId: RUN_ID }, 120, 40))
+      .resolves.toEqual({ runId: RUN_ID, cols: 120, rows: 40 })
     await new Promise((resolve) => setTimeout(resolve, 0))
 
     expect(
@@ -337,6 +339,7 @@ describe('#660 resizeAgent 作废屏幕证据之后要重挂在途的 readiness 
       fixture.observeCalls(),
       '给已经换掉的 Run 重挂了观察：那条 readiness 归新 Run 的握手路径管，两条会互相取消'
     ).toBe(1)
+    expect(fixture.state.screenEvidence.generation(AGENT_SESSION_ID)).toBe(originalGeneration)
   })
 
   it('Session 在 resize 期间退场时安静跳过——一次已经成功的 resize 不该改口说 UNKNOWN_AGENT_SESSION', async () => {
