@@ -55,15 +55,15 @@ afterEach(async () => { await act(async () => useNotebookLibrary.setState(initia
 function addTodaysDaily() {
   const daily = recallDailyAddress()
   const catalog = useNotebookLibrary.getState().state!
-  const movedPath = 'journal/today.note.md'
-  const savedDaily = { ...page, noteId: daily.noteId, title: daily.title, notebookId: DEFAULT_NOTEBOOK_ID,
+  const movedPath = 'journal/today.note.md', noteId = 'independent-journal'
+  const savedDaily = { ...page, noteId, title: 'Renamed journal', journalDay: daily.day, notebookId: DEFAULT_NOTEBOOK_ID,
     resource: { ...page.resource, path: movedPath } }
   delete savedDaily.workface
-  useNotebookLibrary.setState({ state: { ...catalog, pages: { ...catalog.pages, [daily.noteId]: savedDaily } } })
+  useNotebookLibrary.setState({ state: { ...catalog, pages: { ...catalog.pages, [noteId]: savedDaily } } })
   const readDaily = { ...saved, path: movedPath,
-    content: serializeNoteDocument(newNoteDocument('Original daily body', daily.noteId, 'daily-block')) }
-  vi.mocked(api.notebooks.content).mockResolvedValue({ noteId: daily.noteId, resource: savedDaily.resource,
-    status: 'read', actualNoteId: daily.noteId, revision: readDaily.revision, blockIds: ['daily-block'], content: readDaily.content })
+    content: serializeNoteDocument({ ...newNoteDocument('Original daily body', noteId, 'daily-block'), journalDay: daily.day }) }
+  vi.mocked(api.notebooks.content).mockResolvedValue({ noteId, resource: savedDaily.resource,
+    status: 'read', actualNoteId: noteId, revision: readDaily.revision, blockIds: ['daily-block'], content: readDaily.content })
   vi.mocked(api.files.read).mockImplementation(async (_, target) => ({ status: 'read', document: target === movedPath ? readDaily : saved }))
   return savedDaily
 }

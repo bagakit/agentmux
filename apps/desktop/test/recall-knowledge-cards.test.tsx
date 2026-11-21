@@ -15,7 +15,8 @@ import { installConversationReading } from '../../mobile/test/conversation-readi
 import { FileResourceOwner } from '../../host/src/file-resource'
 import { api } from '../src/renderer/src/lib/api'
 import { checkRecallCard, saveRecallCard } from '../src/renderer/src/lib/recall-card-capture'
-import { createRecallDaily, recallDailyAddress } from '../src/renderer/src/lib/recall-daily'
+import { createRecallDaily, newRecallDailyNote, recallDailyAddress } from '../src/renderer/src/lib/recall-daily'
+import { copyRecallLink } from '../src/renderer/src/lib/recall-object-links'
 import { recallBacklinks } from '../src/renderer/src/lib/recall-card-navigation'
 import { restoreRecallCardIntents } from '../src/renderer/src/lib/recall-card-intent'
 import { ConversationRecallCard } from '../src/renderer/src/components/ConversationRecallCard'
@@ -95,12 +96,13 @@ function registerTestDaily(offset: number, content: string) {
   const old = new Date(date)
   old.setDate(date.getDate() + offset)
   const daily = recallDailyAddress(old)
-  const note = newNoteDocument(content, daily.noteId, 'journal-body', daily.title)
+  const noteId = 'journal-fixture-' + offset
+  const note = { ...newNoteDocument(content, noteId, 'journal-body', 'Journal fixture'), journalDay: daily.day }
   files.set(daily.path, serializeNoteDocument(note))
-  catalog = applyNotebookChange(catalog, { expectedRevision: catalog.revision, operationId: daily.noteId,
-    change: { kind: 'register', notebookId: DEFAULT_NOTEBOOK_ID, noteId: daily.noteId, title: daily.title,
+  catalog = applyNotebookChange(catalog, { expectedRevision: catalog.revision, operationId: noteId,
+    change: { kind: 'register', notebookId: DEFAULT_NOTEBOOK_ID, noteId, title: 'Journal fixture', journalDay: daily.day,
       resource: resource(daily.path), workface } }, actor, old.getTime())
-  return { ...daily, note }
+  return { ...daily, noteId, note }
 }
 async function display(node: ReactNode) {
   if (!root) {
@@ -209,12 +211,19 @@ it('creates one default Daily per local day and appends different cards to its o
   const second = await saveRecallCard({ ...card, id: 'another-reading-point' }, null, date)
   expect(first.page.resource).toEqual(second.page.resource)
   expect(first.page.noteId).toBe(second.page.noteId)
+  expect(first.page.noteId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+  expect(second.page.journalDay).toBe(recallDailyAddress(date).day)
   expect(second.page.notebookId).toBe(DEFAULT_NOTEBOOK_ID)
   expect(second.page.resource.path).toMatch(/^Daily-\d{4}-\d{2}-\d{2}\.note\.md$/u)
   expect(api.files.createPublic).toHaveBeenCalledTimes(1)
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   const content = readNoteDocument(files.get(second.page.resource.path)!)
+  expect(content).toMatchObject({ note: { noteId: first.page.noteId, journalDay: second.page.journalDay } })
   expect(content.status === 'valid' && recallCardBlocks(content.note.content)).toHaveLength(2)
+  const library = { libraryId: 'original-library', state: catalog }, clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  vi.spyOn(api.notebooks, 'content').mockImplementation((noteId, options) => observeNotebookLibraryContent(library, originalObservation, noteId, options))
+  await expect(copyRecallLink(first.page.noteId, first.blockId, first.page.resource)).resolves.toBe(true)
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith('amux://recall/' + first.page.noteId + '/block/' + first.blockId + '?library=original-library')
   const tomorrow = new Date(date); tomorrow.setDate(date.getDate() + 1)
   const third = await saveRecallCard(card, null, tomorrow)
   expect(third.page.noteId).not.toBe(first.page.noteId)
@@ -621,7 +630,7 @@ it('keeps overlapping requests for two destinations distinct', async () => {
   await expect(first).resolves.toMatchObject({ page: { noteId: selected.noteId } })
   await secondResult
   expect(api.files.createPublic).not.toHaveBeenCalled()
-  await expect(saveRecallCard(card, null, date)).resolves.toMatchObject({ page: { noteId: recallDailyAddress(date).noteId } })
+  await expect(saveRecallCard(card, null, date)).resolves.toMatchObject({ page: { journalDay: recallDailyAddress(date).day } })
 })
 
 it('writes an explicitly selected nested Note using the original Zone-relative address', async () => {
@@ -657,6 +666,66 @@ it('continues the same Daily after the original file and catalog entry move', as
   expect(files.has(from.path)).toBe(false)
   const moved = readNoteDocument(files.get(to.path)!)
   expect(moved.status === 'valid' && recallCardBlocks(moved.note.content)).toHaveLength(2)
+})
+
+it('joins the confirmed winner of simultaneous Daily creation and appends the card once', async () => {
+  const slot = recallDailyAddress(date), winner = newRecallDailyNote(slot.day, 'other-client-note', 'winner-intro')
+  vi.mocked(api.files.createPublic).mockImplementationOnce(async input => {
+    await originalFiles.create({ ...input, content: serializeNoteDocument(winner) })
+    return originalFiles.create(input)
+  })
+  const result = await saveRecallCard(card, null, date)
+  expect(result.page).toMatchObject({ noteId: winner.noteId, journalDay: slot.day, resource: resource(slot.path) })
+  expect(api.files.createPublic).toHaveBeenCalledTimes(1)
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
+  const saved = readNoteDocument(files.get(slot.path)!)
+  expect(saved.status === 'valid' && recallCardBlocks(saved.note.content)).toEqual([{ blockId: result.blockId, card }])
+})
+
+it('keeps a lost first capture bound to the minted Note ID as well as the card ID', async () => {
+  const slot = recallDailyAddress(date)
+  vi.mocked(api.files.createPublic).mockImplementationOnce(async input => {
+    await originalFiles.create(input)
+    throw new Error('The original reply was lost')
+  })
+  await expect(saveRecallCard(card, null, date)).rejects.toThrow('original reply was lost')
+  const intent = Object.values(workbench.useAppStore.getState().recallCardIntents)[0]!
+  const original = files.get(slot.path)!, header = readNoteDocument(original)
+  expect(header).toMatchObject({ note: { noteId: intent.location.noteId, journalDay: slot.day } })
+  files.set(slot.path, original.replace(JSON.stringify(intent.location.noteId), JSON.stringify('different-note')))
+  await expect(checkRecallCard(card, intent.operationId)).rejects.toThrow('original Note identity')
+  files.set(slot.path, original)
+  await expect(checkRecallCard(card, intent.operationId)).resolves.toMatchObject({
+    page: { noteId: intent.location.noteId, journalDay: slot.day }, blockId: intent.operationId
+  })
+  expect(api.files.createPublic).toHaveBeenCalledTimes(1)
+  expect(api.files.writePublic).not.toHaveBeenCalled()
+})
+
+it('holds an ambiguous journal day while each original Note remains available for explicit capture', async () => {
+  const first = registerTestDaily(0, 'One journal original.')
+  const secondId = 'another-journal', secondPath = 'another-journal.note.md'
+  const second = newRecallDailyNote(first.day, secondId, 'another-intro')
+  files.set(secondPath, serializeNoteDocument(second))
+  await api.notebooks.apply({ expectedRevision: catalog.revision, operationId: 'register-competing-journal',
+    change: { kind: 'register', noteId: secondId, journalDay: first.day, title: 'Another journal', resource: resource(secondPath), workface } })
+  await expect(saveRecallCard(card, null, date)).rejects.toThrow('Several Notes claim this journal day')
+  await expect(createRecallDaily(date)).rejects.toThrow('Several Notes claim this journal day')
+  expect(api.files.createPublic).not.toHaveBeenCalled()
+  expect(api.files.writePublic).not.toHaveBeenCalled()
+  await expect(saveRecallCard(card, catalog.pages[secondId]!, date)).resolves.toMatchObject({ page: { noteId: secondId } })
+  expect(files.get(first.path)).toBe(serializeNoteDocument(first.note))
+})
+
+it('continues an existing date-ID Daily without rekeying its saved file or withholding it after rename', async () => {
+  const { day } = recallDailyAddress(date)
+  const noteId = 'daily-' + day, relocated = 'journal/original-day.note.md', title = 'A renamed older journal'
+  files.set(relocated, serializeNoteDocument(newNoteDocument('Original journal', noteId, 'original-intro', title)))
+  await api.notebooks.apply({ expectedRevision: catalog.revision, operationId: 'register-legacy-journal',
+    change: { kind: 'register', noteId, title, resource: resource(relocated), workface } })
+  await expect(createRecallDaily(date)).resolves.toMatchObject({ noteId, title })
+  await expect(saveRecallCard(card, null, date)).resolves.toMatchObject({ page: { noteId, resource: resource(relocated) } })
+  expect(api.files.createPublic).not.toHaveBeenCalled()
 })
 
 it('permits choosing another destination after the first Note cannot be read', async () => {

@@ -19,9 +19,9 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/co
 const roots:string[]=[],servers:AgentMuxControlServer[]=[],children:ReturnType<typeof spawn>[]=[],fileOwners:WorkspaceFiles[]=[]
 afterEach(async()=>{for(const child of children.splice(0))if(child.exitCode===null)child.kill();for(const server of servers.splice(0))await server.stop();for(const files of fileOwners.splice(0))files.dispose();for(const root of roots.splice(0))await rm(root,{recursive:true,force:true})})
 const actor={kind:'user' as const,id:'person'}
-async function fixture(){
+async function fixture(workspaceId = 'notes'){
   const root=await realpath(await mkdtemp(join(tmpdir(),'amx-title-')));roots.push(root)
-  const workspace:WorkspaceRecord={id:'notes',hostId:'local',path:root,name:'Private Notes',kind:'folder'},resource={hostId:'local',workspaceId:'notes',workspacePath:root,path:'page.note.md'}
+  const workspace:WorkspaceRecord={id:workspaceId,hostId:'local',path:root,name:'Private Notes',kind:'folder'},resource={hostId:'local',workspaceId,workspacePath:root,path:'page.note.md'}
   const files=new WorkspaceFiles(()=>({kind:'local'} as ExecutionHost));fileOwners.push(files)
   let titleWriter!:NoteTitleFileWriter,writes=0
   const title:NoteTitlePort={inspect:id=>titleWriter.inspect(id),write:intent=>{writes++;return titleWriter.write(workspace,intent)},current:(id,r)=>titleWriter.current(workspace,id,r)}
@@ -38,7 +38,7 @@ async function titleProcessBundle(root:string):Promise<string>{
   await symlink(resolve('apps/desktop/node_modules'),join(root,'node_modules'),'dir')
   const source=`import {AgentMuxNotebookStore} from '@agentmux/core/notebook-store';
 import {WorkspaceFiles} from './apps/desktop/src/main/workspace-files.ts';
-import {NoteTitleFileWriter} from './apps/desktop/src/main/note-title-file-writer.ts';
+import {NoteTitleFileWriter} from './apps/host/src/note-title-file-writer.ts';
 const [catalog,workspaceJSON,inputJSON,actorJSON,paused]=process.argv.slice(2),workspace=JSON.parse(workspaceJSON),files=new WorkspaceFiles(()=>({kind:'local'}));
 let writer;const store=new AgentMuxNotebookStore(catalog,undefined,{title:{inspect:id=>writer.inspect(id),current:(id,r)=>writer.current(workspace,id,r),write:async intent=>{if(paused==='yes'){process.send({phase:'writing'});await new Promise(ok=>process.once('message',ok));}return writer.write(workspace,intent);}}});writer=new NoteTitleFileWriter(files,store);
 process.send({phase:'ready'});await new Promise(ok=>process.once('message',ok));
@@ -58,6 +58,50 @@ function startTitleProcess(bundle:string,f:Awaited<ReturnType<typeof fixture>>,i
   return{child,started,writing,result,start:()=>child.send('start'),release:()=>child.connected&&child.send('release')}
 }
 const titleOf=(raw:string)=>{const header=readNoteMarkdownHeader(raw);if(header.status!=='valid')throw Error(header.message);return header.title}
+
+it('publishes journal metadata through the CLI from the saved Note, and holds an already-claimed day at Files', async () => {
+  const f = await fixture('__notes__')
+  const noteId = 'independent-daily', blockId = 'journal-body'
+  const day = new Date(0).toISOString().slice(0, 10), nextDay = new Date(86_400_000).toISOString().slice(0, 10)
+  const resource = { ...f.resource, path: 'renamed-journal.note.md' }, attempted = 'second-journal.note.md'
+  const observation = new NotebookObservationOwner({ workspace: id => id === f.workspace.id ? f.workspace : undefined, files: f.files })
+  const writer = new NoteFileWriter(f.files, undefined, f.store)
+  const original = { ...newNoteDocument('Saved in its own file', noteId, blockId, 'Journal original'), journalDay: day }
+  await expect(writer.write(f.workspace, { path: resource.path, expectedRevision: null, content: serializeNoteDocument(original) }, { actor }))
+    .resolves.toMatchObject({ status: 'written' })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'journal-rpc.sock'), coreClients: () => [], notebookStore: f.store, notebookObservation: observation })
+  servers.push(server); await server.start()
+  const env = objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path })
+  const apply = async (change: NotebookWrite['change'], operation: string) => runCompiledObjectCli([
+    'notebook', 'apply', '--revision', String((await f.store.read()).revision), '--operation-id', operation, '--change-json', JSON.stringify(change)
+  ], env)
+  const register = { kind: 'register' as const, noteId, title: original.title!, resource }
+  const fake = await apply({ ...register, journalDay: nextDay }, 'wrong-day')
+  expect(JSON.parse(fake.stderr).error.code).toBe('NOTEBOOK_JOURNAL_UNCONFIRMED')
+  expect((await f.store.read()).pages[noteId]).toBeUndefined()
+  const registered = await apply({ ...register, journalDay: day }, 'confirm-journal')
+  expect(registered.code, registered.stderr).toBe(0)
+  expect(JSON.parse(registered.stdout).result.state.pages[noteId]).toMatchObject({ noteId, journalDay: day, resource })
+
+  const second = { ...original, noteId: 'second-independent-daily' }
+  await expect(writer.write(f.workspace, { path: attempted, expectedRevision: null, content: serializeNoteDocument(second) }, { actor }))
+    .resolves.toMatchObject({ status: 'error', code: 'NOTEBOOK_JOURNAL_SLOT_OCCUPIED' })
+  await expect(readFile(join(f.root, attempted))).rejects.toMatchObject({ code: 'ENOENT' })
+  const renamed = await apply({ kind: 'rename-page', noteId, title: 'New title' }, 'rename-journal')
+  expect(renamed.code, renamed.stderr).toBe(0)
+  const moved = await writer.read(f.workspace, resource.path)
+  if (moved.status !== 'read') throw Error('Expected the saved journal.')
+  expect(readNoteMarkdownHeader(moved.document.content)).toMatchObject({ noteId, title: 'New title', journalDay: day })
+
+  const source = moved.document.content.replace(JSON.stringify(day), JSON.stringify(nextDay))
+  await expect(writer.write(f.workspace, { path: resource.path, expectedRevision: moved.document.revision, content: source }, { actor }))
+    .resolves.toMatchObject({ status: 'written' })
+  expect((await f.store.read()).pages[noteId]).toMatchObject({ noteId, title: 'New title', journalDay: nextDay, resource })
+  const scanned = await runCompiledObjectCli(['notebook', 'scan', '--workspace', f.workspace.id, '--path', '.'], env)
+  expect(scanned.code, scanned.stderr).toBe(0)
+  expect(JSON.parse(scanned.stdout).result.pages).toContainEqual(expect.objectContaining({ noteId, journalDay: nextDay }))
+})
+
 describe('file title is authoritative through original Notebook apply',()=>{
   it('renames via actual CLI and original file/history owner, keeps unanchored body exact, and exposes typed operation inspection',async()=>{
     const f=await fixture(),server=new AgentMuxControlServer({socketPath:join(f.root,'rpc.sock'),coreClients:()=>[],notebookStore:f.store});servers.push(server);await server.start()
