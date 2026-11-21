@@ -132,6 +132,10 @@ CODEX_HOME="$private_seed" pnpm test:real-codex # 显式使用独立 seed，与�
 pnpm check           # typecheck + fast + native + all builds
 ```
 
+对话连续读取用 [独立 Electron 验证](../../apps/desktop/scripts/verify-conversation-progressive-reading.mjs) 核对原 Session、Run、草稿和选区。首读与旧页成本从准确的候选工作树依次执行 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --continuity-sample <证据目录>`，在长正文和密集折叠过程里核对同一套测量点。结果保留原记录、Core 页回执、实际 DOM、Renderer 长任务和翻页请求数。
+
+将相同 fixture 和 Electron 版本的原基线与候选配成至少三组，交替运行顺序。`node apps/desktop/scripts/verify-conversation-continuity-costs.mjs --input <配对文件>` 读取 JSON 的 `pairs`，每项的 `baseline` 与 `candidate` 指向各自 `receipt.json`。检查器核对实际候选和样本身份，输出首读、追加、回翻、分位数和观察到的波动。热路径的确定性预算仍在 [Core 阅读成本套件](../../packages/core/test/vitest.conversation-reading-cost.config.mts) 证明。
+
 跨设备执行有独立 Gate。本机入口 `node packages/core/scripts/verify-cross-host-execution.mjs --mutations` 编译 Core，运行变异、公开 CLI／RPC 与原生工具样例。双机入口 `node packages/core/scripts/verify-cross-host-execution-remote.mjs --receipt "$receipt"` 消费同一已安装候选和原目标授权，核对两种分端方向的 Reader Gap、性能及 Desktop 重启证据。项目侧 Native 更换可单独用 `--mode executor-recovery --direction remote-agent` 验证，核对原 Agent 和 frontend 的 Run、PID、旧工具效果及新连接的真实文件回包。该模式的结果只覆盖项目在协调器本机的方向，以及原 frontend 接受新 Provider 连接的能力。覆盖范围与原生证据见 [本机 Gate](../../packages/core/scripts/verify-cross-host-execution.mjs)、[双机 Gate](../../packages/core/scripts/verify-cross-host-execution-remote.mjs)和[验收汇合](../../packages/core/scripts/fixtures/cross-host-execution-complete.mjs)。
 
 Claude 原工具连接的项目恢复用 `node packages/core/scripts/verify-project-execution-recovery.mjs --mutations` 单独验证。对同一已编译候选加 `--native` 运行真实 Claude 和私有 Core／ctxmux，核对原 Run、原前端连接、待答写入的显式未确认回执及恢复后的真实文件结果。加 `--physical "$installation"` 重做实际双机故障，安装回执须绑定原测试目标授权。测试只从隔离项目触发故障。物理模式覆盖项目在协调器本机、Agent 在远端的方向。[专项 Gate](../../packages/core/scripts/verify-project-execution-recovery.mjs)
