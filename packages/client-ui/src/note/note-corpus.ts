@@ -18,6 +18,7 @@ export function deriveNoteCorpus(originals: readonly { resource: NoteResource; d
     const original = byPath.get(locationKey(source.location))!, parsed = parseNoteFile(original.document)
     return {
       resource: original.resource, noteId: source.note.noteId, title: source.note.title ?? null, revision: source.revision,
+      ...(source.note.journalDay === undefined ? {} : { journalDay: source.note.journalDay }),
       ...(source.note.kind ? { kind: source.note.kind } : {}), ...(source.blockForwardings.length ? { blockForwardings: [...source.blockForwardings] } : {}),
       unanchoredBlockCount: parsed.status === 'valid' ? parsed.unanchoredBlockCount : 0,
       blocks: [...source.blocks.values()].map(block => ({

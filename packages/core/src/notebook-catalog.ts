@@ -1,3 +1,5 @@
+import { isNoteJournalDay, noteJournalDay } from './note-format-metadata.js'
+
 /** Durable knowledge references. Note bodies remain with their original filesystem owner. */
 export const DEFAULT_NOTEBOOK_ID = 'quick-notes'
 export type NotebookLibrarySnapshot = { libraryId: string | null; state: NotebookState }
@@ -12,7 +14,7 @@ export type NoteSource = { sourceId: string; url: string; title: string | null; 
   operator?: NotebookActor; position?: { zoneId: string; tabId: string; regionId: string } }
 export type Notebook = { notebookId: string; name: string; createdAt: number; workface?: NotebookWorkface }
 export type NotebookPage = { noteId: string; notebookId: string; parentNoteId: string | null; title: string;
-  resource: NoteResource; workface?: NotebookWorkface; createdAt: number; updatedAt: number; archivedAt?: number; sources: NoteSource[];
+  resource: NoteResource; workface?: NotebookWorkface; journalDay?: string; createdAt: number; updatedAt: number; archivedAt?: number; sources: NoteSource[];
   topics: { spaceId: string; topicId?: string }[]; followers?: NotebookFollower[] }
 export type NoteTrailEvent = { eventId: string; operationId: string; noteId: string; at: number; actor: NotebookActor;
   action: 'created' | 'moved' | 'renamed' | 'source-added' | 'organized' | 'relocated' | 'archived' | 'restored' | 'followed' | 'unfollowed';
@@ -25,7 +27,7 @@ export type NotebookChange =
   | { kind: 'delete'; notebookId: string }
   | { kind: 'bind'; notebookId: string; workface: NotebookWorkface }
   | { kind: 'register'; noteId: string; notebookId?: string; parentNoteId?: string | null; title: string;
-      resource: NoteResource; workface?: NotebookWorkface; source?: NoteSource }
+      resource: NoteResource; workface?: NotebookWorkface; journalDay?: string; source?: NoteSource }
   | { kind: 'move'; noteId: string; notebookId: string; parentNoteId: string | null }
   | { kind: 'rename-page'; noteId: string; title: string }
   | { kind: 'archive' | 'restore' | 'follow' | 'unfollow'; noteId: string }
@@ -36,6 +38,10 @@ export type NotebookWrite = { expectedRevision: number; operationId: string; cha
 export type NotebookState = { schemaVersion: 1; revision: number; notebooks: Record<string, Notebook>;
   pages: Record<string, NotebookPage>; trail: NoteTrailEvent[];
   operations: Record<string, { fingerprint: string; actor: NotebookActor }> }
+export const NOTEBOOK_JOURNAL_SLOT_OCCUPIED = 'NOTEBOOK_JOURNAL_SLOT_OCCUPIED'
+export function notebookJournalCandidates(state: NotebookState, day: string): NotebookPage[] {
+  return Object.values(state.pages).filter(page => noteJournalDay(page) === day)
+}
 export type NotebookObservation = { state: NotebookState } | { issue: string }
 export type NotebookApi = { actor(): Promise<NotebookActor>; read(): Promise<NotebookState>; readLibrary(): Promise<NotebookLibrarySnapshot>; apply(input: NotebookWrite): Promise<NotebookState>;
   onChange(listener: (event: NotebookObservation) => void): () => void }
@@ -115,7 +121,8 @@ export function parseNotebookState(value: unknown): NotebookState {
   if (notebooks[DEFAULT_NOTEBOOK_ID]?.name !== DEFAULT_NOTEBOOK_NAME) invalid('The original 随手记 Notebook is missing.')
   for (const [id, n] of Object.entries(notebooks)) { if (object(n, ['notebookId', 'name', 'createdAt', 'workface']).notebookId !== id) invalid('A Notebook identity is ambiguous.'); text(n.name, 'Notebook name'); timestamp(n.createdAt); if(n.workface) workface(n.workface) }
   for (const [id, p] of Object.entries(pages)) {
-    if (object(p, ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'createdAt', 'updatedAt', 'archivedAt', 'sources', 'topics', 'followers']).noteId !== id || !notebooks[p.notebookId]) invalid('A page or Notebook identity is unconfirmed.')
+    if (object(p, ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'journalDay', 'createdAt', 'updatedAt', 'archivedAt', 'sources', 'topics', 'followers']).noteId !== id || !notebooks[p.notebookId]) invalid('A page or Notebook identity is unconfirmed.')
+    if (p.journalDay !== undefined && !isNoteJournalDay(p.journalDay)) invalid('A page has an invalid original journal day.')
     text(p.title, 'page title'); resource(p.resource); timestamp(p.createdAt); timestamp(p.updatedAt); if (p.archivedAt !== undefined) timestamp(p.archivedAt); if(p.workface) workface(p.workface)
     if (!Array.isArray(p.sources) || !Array.isArray(p.topics)) invalid('A page has invalid source or Topic records.')
     if (p.followers !== undefined) {
@@ -154,7 +161,7 @@ export function applyNotebookFileRelocations(state: NotebookState, rows: readonl
 }
 function applyNotebookChangeOwned(state: NotebookState, input: NotebookWrite, recordedBy: NotebookActor, at: number, validate: boolean): NotebookState {
   object(input, ['operationId', 'expectedRevision', 'change'])
-  const fields: Record<string, readonly string[]> = { create: ['notebookId', 'name', 'workface'], rename: ['notebookId', 'name'], delete: ['notebookId'], bind: ['notebookId', 'workface'], register: ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'source'], move: ['noteId', 'notebookId', 'parentNoteId'], 'rename-page': ['noteId', 'title'], archive: ['noteId'], restore: ['noteId'], follow: ['noteId'], unfollow: ['noteId'], source: ['noteId', 'source'], organize: ['noteId', 'topic'], relocate: ['noteId', 'resource', 'from'] }
+  const fields: Record<string, readonly string[]> = { create: ['notebookId', 'name', 'workface'], rename: ['notebookId', 'name'], delete: ['notebookId'], bind: ['notebookId', 'workface'], register: ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'journalDay', 'source'], move: ['noteId', 'notebookId', 'parentNoteId'], 'rename-page': ['noteId', 'title'], archive: ['noteId'], restore: ['noteId'], follow: ['noteId'], unfollow: ['noteId'], source: ['noteId', 'source'], organize: ['noteId', 'topic'], relocate: ['noteId', 'resource', 'from'] }
   const changeKind = object(input.change).kind
   if (!Object.hasOwn(fields, changeKind)) invalid('Unknown Notebook action. Original knowledge is kept.')
   object(input.change, ['kind', ...fields[changeKind]!])
@@ -191,9 +198,11 @@ function applyNotebookChangeOwned(state: NotebookState, input: NotebookWrite, re
     case 'bind': getBook(change.notebookId).workface=workface(change.workface);break
     case 'register': {
       const id=text(change.noteId,'Note ID'),book=getBook(change.notebookId??DEFAULT_NOTEBOOK_ID),old=next.pages[id],r=resource(change.resource)
+      if (change.journalDay !== undefined && !isNoteJournalDay(change.journalDay)) invalid('Registration requires a valid original journal day.')
       if(old){if (change.notebookId !== undefined && change.notebookId !== old.notebookId || change.parentNoteId !== undefined && change.parentNoteId !== old.parentNoteId) invalid('This Note already has a confirmed Notebook location. Use move to change it; original placement is kept.'); if(notebookFingerprint(old.resource)!==notebookFingerprint(r))invalid('This Note ID already has another resource. Use its confirmed relocation operation; original references are kept.');break}
       const parentId=change.parentNoteId??null;parent(next,id,book.notebookId,parentId)
       const p:NotebookPage={noteId:id,notebookId:book.notebookId,parentNoteId:parentId,title:text(change.title,'page title').trim(),resource:r,
+        ...(change.journalDay === undefined ? {} : { journalDay: change.journalDay }),
         ...(change.workface?{workface:workface(change.workface)}:{}),createdAt:at,updatedAt:at,sources:change.source?[source(change.source)]:[],topics:[]};next.pages[id]=p;event(p,'created',null,change.source?{source:p.sources[0]!}:{});break
     }
     case 'move': {

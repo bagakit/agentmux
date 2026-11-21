@@ -37,7 +37,8 @@ export class NoteTitleFileWriter {
       if (header.status !== 'valid') return unknown('invalid', header.message)
       if (header.noteId !== noteId) return unknown('identity-mismatch', 'The file carries another original Note identity.')
       if (header.title === undefined) return unknown('unknown', 'The original file has no self-contained title yet. Save its known title through the original owner.')
-      return { status: 'read', noteId, resource, title: header.title, revision: read.document.revision }
+      return { status: 'read', noteId, resource, title: header.title, revision: read.document.revision,
+        ...(header.journalDay === undefined ? {} : { journalDay: header.journalDay }) }
     } catch (error) { return unknown('unknown', error instanceof Error ? error.message : String(error)) }
   }
   async write(workspace: WorkspaceRecord, input: NoteTitleIntent): Promise<NoteTitleOperation> {

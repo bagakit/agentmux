@@ -2,10 +2,11 @@ import { AgentMuxError } from './errors.js'
 import { noteHistoryRevision, type NoteHistoryReceipt } from './note-history.js'
 import type { NoteResource, NotebookActor } from './notebook-catalog.js'
 import { noteProvenanceResourceKey } from './note-provenance.js'
+import { isNoteJournalDay } from './note-format-metadata.js'
 
 /** A title intent belongs to the existing original file/history owner, not a second journal. */
 export type NoteTitleIntent = { operationId: string; noteId: string; resource: NoteResource; title: string; actor: NotebookActor }
-export type NoteFileTitle = { status: 'read'; noteId: string; resource: NoteResource; title: string; revision: string }
+export type NoteFileTitle = { status: 'read'; noteId: string; resource: NoteResource; title: string; journalDay?: string; revision: string }
   | { status: 'unknown' | 'missing' | 'invalid' | 'identity-mismatch'; noteId: string; resource: NoteResource; reason: string }
 export type NoteTitleOperation = { status: 'absent'; operationId: string }
   | { status: 'unavailable' | 'different-operation'; operationId: string; reason: string }
@@ -52,10 +53,10 @@ export function noteTitleIntentFingerprint(value: NoteTitleIntent): string {
   return noteHistoryRevision(JSON.stringify(['agentmux.note.title.intent.v1', intent.operationId, intent.noteId, noteProvenanceResourceKey(intent.resource), intent.title, intent.actor.kind, intent.actor.id]))
 }
 export function parseNoteFileTitle(value: unknown): NoteFileTitle {
-  const p = object(value, ['status', 'noteId', 'resource', 'title', 'revision', 'reason'])
+  const p = object(value, ['status', 'noteId', 'resource', 'title', 'journalDay', 'revision', 'reason'])
   id(p.noteId); resource(p.resource)
-  if (p.status === 'read') { title(p.title); revision(p.revision); if (p.reason !== undefined) invalid('A confirmed title has no unknown-source reason.') }
-  else if (!member(p.status, ['unknown', 'missing', 'invalid', 'identity-mismatch']) || typeof p.reason !== 'string' || !p.reason || p.title !== undefined || p.revision !== undefined) invalid('The original title observation is malformed.')
+  if (p.status === 'read') { title(p.title); revision(p.revision); if (p.reason !== undefined || p.journalDay !== undefined && !isNoteJournalDay(p.journalDay)) invalid('The original Note header observation is malformed.') }
+  else if (!member(p.status, ['unknown', 'missing', 'invalid', 'identity-mismatch']) || typeof p.reason !== 'string' || !p.reason || p.title !== undefined || p.revision !== undefined || p.journalDay !== undefined) invalid('The original title observation is malformed.')
   return structuredClone(value) as NoteFileTitle
 }
 export function parseNoteTitleOperation(value: unknown, operationId: string): NoteTitleOperation {

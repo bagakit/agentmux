@@ -3690,12 +3690,14 @@ export class AgentMuxRpcService {
     const fields = NATIVE_FIELDS[method as keyof typeof NATIVE_FIELDS]
     if (!fields) throw new AgentMuxError('Unknown RPC method.', 'RPC_METHOD_NOT_FOUND')
     rpcRecord(p, fields)
+    const change = method === 'notebook.apply' && p.change !== null && typeof p.change === 'object' && !Array.isArray(p.change)
+      ? p.change as Record<string, unknown> : undefined
     const needsTitleOwner = !this.notebooks.hasTitleOwner() && (method === 'notebook.inspect' && typeof p.operationId === 'string' ||
-      method === 'notebook.apply' && p.change !== null && typeof p.change === 'object' && !Array.isArray(p.change) && (p.change as Record<string, unknown>).kind === 'rename-page')
+      change?.kind === 'rename-page' || change?.kind === 'register' && change.journalDay !== undefined)
     let unavailableTitleObservation: string | undefined
     if (needsTitleOwner && this.ports.forwardControl) {
-      // The headless Host borrows the same Desktop file/history owner; it never
-      // creates a metadata-only title success or retries an unavailable local owner elsewhere.
+      // The headless Host borrows the original file/header owner for changes
+      // that require observing saved Markdown.
       try { return parseRpcNativeResult(method, await this.ports.forwardControl(method, p as AgentMuxRpcParams<M>, context), p, context.caller) as AgentMuxRpcResult<M> }
       catch (error) {
         context.signal?.throwIfAborted()

@@ -9,7 +9,7 @@ import type { WorkspaceFileReadResult, WorkspaceFileWriteInput, WorkspaceFileWri
 import type { WorkspaceFiles } from './content-types.js'
 
 import { prepareNoteWikiLinks, bindNoteWikiLink } from '@agentmux/client-ui/note/note-wikilinks'
-import type { NotebookState } from '@agentmux/core/notebook-catalog'
+import { NOTEBOOK_JOURNAL_SLOT_OCCUPIED, notebookJournalCandidates, type NotebookState } from '@agentmux/core/notebook-catalog'
 import type { NotebookObservationOwner } from './notebook-observation-owner.js'
 import type { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import type { NoteProvenanceSnapshot, NoteBlockProvenance } from '@agentmux/core/note-provenance'
@@ -19,6 +19,7 @@ import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { NoteHistoryActions, type NoteHistoryWriteAction } from './note-history-actions.js'
 import type { NoteTitleProjection } from '@agentmux/core/note-title'
 import { mergeNoteTextInWorker } from '@agentmux/core/note-merge-node'
+import { NOTES_WORKSPACE_ID } from './notes-library.js'
 
 const resourceOf = (workspace: WorkspaceRecord, path: string) => ({ hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path })
 function blockMetadata(note: NoteDocument): Record<string, NoteBlockProvenance> {
@@ -107,6 +108,18 @@ export class NoteFileWriter {
       ? { status: 'error', code: 'NOTE_SUBMISSION_UNSUPPORTED', message: 'Baseline-aware submissions apply to original Note Markdown files. Ordinary file revision saves remain available.' }
       : this.writeOrdinaryFile(workspace, input, context)
     let candidate = readNoteDocument(input.content)
+    // Called under the original Notes lease. The catalog also covers a Daily
+    // whose file was moved away from its default creation path.
+    if (input.expectedRevision === null && workspace.id === NOTES_WORKSPACE_ID && candidate.status === 'valid' && candidate.note.journalDay) {
+      try {
+        const catalog = await this.metadata?.read?.()
+        if (!catalog) throw new Error('The original Notebook directory is unavailable.')
+        if (notebookJournalCandidates(catalog, candidate.note.journalDay).length)
+          return { status: 'error', code: NOTEBOOK_JOURNAL_SLOT_OCCUPIED, message: 'The original library already has a Note for this journal day. Read its confirmed entry before saving.' }
+      } catch (error) {
+        return { status: 'unknown', code: 'NOTEBOOK_JOURNAL_UNCONFIRMED', message: 'The journal day could not be checked before creation. Keep the original target and refresh the Notebook. ' + (error instanceof Error ? error.message : String(error)) }
+      }
+    }
     let requestFingerprint: string | undefined, submissionBaseline: NoteDocument | undefined, submissionNoteId: string | undefined
     if (enhanced) {
       if (typeof input.operationId !== 'string' || !input.operationId || /[\0\r\n]/u.test(input.operationId) || (!creating && (typeof input.baseContent !== 'string' || input.expectedRevision === null || noteHistoryRevision(input.baseContent) !== input.expectedRevision))) {

@@ -1,11 +1,12 @@
 import { AgentMuxError } from './errors.js'
 import type { NoteResource } from './notebook-catalog.js'
 import { resolveObservedNoteBlock, type NoteBlockForwarding, type NoteGraphOccurrence, type NoteGraphTarget } from './notebook-observation.js'
+import { isNoteJournalDay } from './note-format-metadata.js'
 
 /** A bounded, read-only projection of original files, independent of the durable App catalog. */
 export type NoteCorpusParams = { workspaceId: string; path: string; maxFiles?: number; maxDirectories?: number; maxBytes?: number; query?: string; limit?: number }
 export type NoteCorpusBlock = { blockId: string; type: string; text: string; headingLevel?: number }
-export type NoteCorpusPage = { resource: NoteResource; noteId: string; title: string | null; kind?: 'shared-block'; revision: string; blocks: NoteCorpusBlock[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount: number }
+export type NoteCorpusPage = { resource: NoteResource; noteId: string; title: string | null; journalDay?: string; kind?: 'shared-block'; revision: string; blocks: NoteCorpusBlock[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount: number }
 export type NoteCorpusReference = { source: { noteId: string; blockId: string }; sourceResource: NoteResource; revision: string; target: NoteGraphTarget; occurrence: NoteGraphOccurrence; mode: 'reference' | 'embed' | 'link'; resolution: 'resolved' | 'ambiguous' | 'missing' | 'unknown'; query?: string }
 export type NoteCorpusHit = { resource: NoteResource; noteId: string; title: string | null; blockId: string | null; revision: string; excerpt: string; match: { from: number; to: number } }
 export type NoteCorpusResult = {
@@ -46,7 +47,8 @@ export function parseNoteCorpusResult(value: unknown, input: NoteCorpusParams): 
     if (typeof c.limited !== 'boolean') bad('Corpus coverage is unconfirmed.')
     for (const issue of array(c.issues)) { const i = object(issue,['path','kind','message']); relative(i.path); text(i.message); if (!member(i.kind, ['unreadable','invalid','symlink','budget','mapping'])) bad('Unknown corpus issue.') }
     const pages = array(p.pages).map(v => {
-      const page = object(v,['resource','noteId','title','kind','revision','blocks','blockForwardings','unanchoredBlockCount']); within(resource(page.resource)); text(page.noteId); revision(page.revision); if (page.title !== null) text(page.title); count(page.unanchoredBlockCount); if (page.kind !== undefined && page.kind !== 'shared-block') bad('Invalid shared file kind.')
+      const page = object(v,['resource','noteId','title','journalDay','kind','revision','blocks','blockForwardings','unanchoredBlockCount']); within(resource(page.resource)); text(page.noteId); revision(page.revision); if (page.title !== null) text(page.title); count(page.unanchoredBlockCount); if (page.kind !== undefined && page.kind !== 'shared-block') bad('Invalid shared file kind.')
+      if (page.journalDay !== undefined && (!isNoteJournalDay(page.journalDay) || page.kind !== undefined)) bad('Invalid original journal day.')
       const ids = new Set<string>()
       for (const v of array(page.blocks)) { const b = object(v,['blockId','type','text','headingLevel']); text(b.blockId); text(b.type); if (typeof b.text !== 'string' || ids.has(String(b.blockId))) bad('Invalid corpus block.'); ids.add(String(b.blockId)); if (b.headingLevel !== undefined && (b.type !== 'heading' || count(b.headingLevel,6) < 1)) bad('Invalid corpus heading.') }
       if (page.blockForwardings !== undefined) for (const item of array(page.blockForwardings)) { const forward = object(item,['blockId','includeBlockId','noteId']); text(forward.blockId); text(forward.includeBlockId); text(forward.noteId); if (!ids.has(String(forward.includeBlockId)) || forward.blockId === forward.includeBlockId) bad('A forwarded address has no original include owner.') }

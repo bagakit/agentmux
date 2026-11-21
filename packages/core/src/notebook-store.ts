@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxNotesStorage, defaultNotesDirectory, withNotesStorageFileLock } from './notes-storage.js'
 import { AgentMuxError } from './errors.js'
-import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
+import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookPage, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
 import { NOTEBOOK_ROOT_NAME, notebookFileRoot, notebookFileAuthorityPaths, notebookFilesLocated, initializeNotebookFiles, readNotebookFiles, readNotebookLibrary, readNotebookProvenance, writeNotebookFiles, readNotebookHistory, writeNotebookHistory, readNotebookHistoryProvenance, readNotebookHistoryOperation, readNotebookHistoryBatch, planNotebookFileRelocation, parseNotebookFileRelocationPlan, notebookFileRelocationRows, notebookFileResourceIdentities, readNotebookFileDeleteSnapshots, type NotebookFileDeleteSnapshotQuery, type NotebookFileDeleteSnapshotPage, type NotebookFileResourceIdentity, type NotebookFileRelocationPlan } from './notebook-files.js'
 import { parseNoteProvenanceWrite, type NoteProvenanceQuery, type NoteProvenanceSnapshot, type NoteProvenanceWrite } from './note-provenance.js'
 import { parseNoteFileTitle, parseNoteTitleIntent, parseNoteTitleOperation, type NoteTitlePort, type NoteTitleIntent, type NoteTitleOperation, type NoteFileTitle, type NoteTitleProjection, type NoteTitleInspection } from './note-title.js'
@@ -19,6 +19,14 @@ export { parseNotebookFileRelocationPlan, type NotebookFileRelocationPlan, type 
 /** The stable original catalog lock also serializes attribution and directory publication. */
 export async function withNotebookFileLock<T>(path: string, work: () => Promise<T>): Promise<T> {
   return withNotesStorageFileLock(path, work)
+}
+function matchesFileHeader(page: NotebookPage, header: Extract<NoteFileTitle, { status: 'read' }>): boolean {
+  return page.title === header.title && page.journalDay === header.journalDay
+}
+function projectFileHeader(page: NotebookPage, header: Extract<NoteFileTitle, { status: 'read' }>): void {
+  page.title = header.title
+  if (header.journalDay === undefined) delete page.journalDay
+  else page.journalDay = header.journalDay
 }
 /** One durable local-file metadata owner. Original Markdown bodies remain with Files. */
 export class AgentMuxNotebookStore {
@@ -205,9 +213,9 @@ export class AgentMuxNotebookStore {
         if (existing && (existing.fingerprint !== fingerprint || notebookFingerprint(existing.actor) !== notebookFingerprint(actor))) this.titleFailure('This catalog identity already records another request or actor.', 'NOTE_TITLE_OPERATION_CONFLICT')
         const current = await this.fileTitle(page.noteId, page.resource)
         if (current.status !== 'read') this.titleFailure('The file title operation committed, but its current original title is not confirmed.', 'NOTE_TITLE_PROJECTION_UNCONFIRMED')
-        if (existing && page.title === current.title) return before.state
+        if (existing && matchesFileHeader(page, current)) return before.state
         const next = parseNotebookState(before.state)
-        next.pages[page.noteId]!.title = current.title
+        projectFileHeader(next.pages[page.noteId]!, current)
         // This is an observation/acknowledgement, not a second rename journal or forged author trail.
         next.operations[input.operationId] = { fingerprint, actor: structuredClone(actor) }
         next.revision++
@@ -233,9 +241,10 @@ export class AgentMuxNotebookStore {
           const current = await this.fileTitle(noteId, original)
           if (current.status !== 'read') return { status: 'unconfirmed', noteId, resource: original, code: 'source-unconfirmed', message: 'The current original file title is ' + current.status + '.' }
           let revision = before.state.revision
-          if (page.title !== current.title) {
+          if (!matchesFileHeader(page, current)) {
             const next = parseNotebookState(before.state)
-            next.pages[noteId]!.title = current.title; next.revision++
+            projectFileHeader(next.pages[noteId]!, current)
+            next.revision++
             revision = (await this.publishCatalog(before.state, next)).revision
           }
           return { status: 'projected', noteId, resource: original, revision: current.revision, title: current.title, catalogRevision: revision }
@@ -267,6 +276,12 @@ export class AgentMuxNotebookStore {
       if (this.storage && await this.storage.fileAuthorityEstablished() && !await readNotebookFiles(this.path, false)) throw new AgentMuxError('The confirmed original Notebook file root is missing. Original files are retained.', 'NOTEBOOK_READ_UNCONFIRMED')
       const before = await initializeNotebookFiles(this.path, this.legacyPath, !!this.storage && await this.storage.catalogEstablished())
       const next = applyNotebookChange(before.state, input, actor, Date.now())
+      if (next !== before.state && input.change.kind === 'register' && input.change.journalDay !== undefined) {
+        const header = await this.fileTitle(input.change.noteId, input.change.resource)
+        if (header.status !== 'read' || header.journalDay !== input.change.journalDay)
+          throw new AgentMuxError('The saved Note does not confirm the requested journal day. Keep the file and check its original Markdown before registering it.', 'NOTEBOOK_JOURNAL_UNCONFIRMED')
+        projectFileHeader(next.pages[input.change.noteId]!, header)
+      }
       if (next !== before.state) await durableWriteFile(this.path + '.previous', JSON.stringify(before.state) + '\n', { requireDirectorySync: true })
       const relocation = next !== before.state && input.change.kind === 'relocate'
         ? { noteId: input.change.noteId, from: before.state.pages[input.change.noteId]!.resource, to: next.pages[input.change.noteId]!.resource }

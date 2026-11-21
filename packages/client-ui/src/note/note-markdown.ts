@@ -327,7 +327,9 @@ function noteBodyBlocks(source: string): JSONContent[] {
 export function parseNoteMarkdown(raw: string): NoteDocument {
   const header = readNoteMarkdownHeader(raw)
   if (header.status !== 'valid') throw new Error(header.message)
-  return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }), ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body) } }
+  return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }),
+    ...(header.journalDay === undefined ? {} : { journalDay: header.journalDay }),
+    ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body) } }
 }
 
 const messageMarkdownTypes = new Set([
@@ -478,5 +480,6 @@ export function serializeNoteDocument(note: NoteDocument): string {
   } } as StringifyOptions).use(remarkGfm).use(remarkDirective).use(remarkMath)
   const body = compiler.stringify(tree as never)
   const shared = (note.kind ? `kind: ${note.kind}\n` : '') + (note.origin ? 'origin:\n' + Object.entries(note.origin).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}\n`).join('') : '')
-  return `---\nschema: ${NOTE_MARKDOWN_SCHEMA}\nnote-id: ${JSON.stringify(note.noteId)}\n${note.title === undefined ? '' : `title: ${JSON.stringify(note.title)}\n`}${shared}---\n\n${body}`
+  const journal = note.journalDay === undefined ? '' : `journal-day: ${JSON.stringify(note.journalDay)}\n`
+  return `---\nschema: ${NOTE_MARKDOWN_SCHEMA}\nnote-id: ${JSON.stringify(note.noteId)}\n${note.title === undefined ? '' : `title: ${JSON.stringify(note.title)}\n`}${journal}${shared}---\n\n${body}`
 }

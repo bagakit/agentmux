@@ -4,12 +4,14 @@ import { NOTE_BLOCK_TYPES, noteBlockNeedsAddress, noteContentSchema } from './no
 import { readNoteBlockProvenance } from './note-provenance.js'
 import { parseNoteLinkTarget, parseNoteWikiQuery } from '@agentmux/core/note-links'
 import { isNoteWorkspaceRelativePath, parseNoteSharedMetadata } from '@agentmux/core/note-format'
+import { isNoteJournalDay } from '@agentmux/core/note-format-metadata'
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const identity = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 
 export function validateNoteDocument(value: unknown, allowUnanchored = false): number {
     if (!record(value) || value.schema !== NOTE_SCHEMA || !identity(value.noteId) || !record(value.content) || value.content.type !== 'doc') throw new Error('The Note schema or identity is missing or unsupported.')
     if (value.title !== undefined && (typeof value.title !== 'string' || !value.title.trim() || /[\0\r\n]/u.test(value.title))) throw new Error('The Note title must be nonempty single-line text.')
+    if (value.journalDay !== undefined && (!isNoteJournalDay(value.journalDay) || value.kind !== undefined)) throw new Error('A journal day must be a valid calendar date on an ordinary Note.')
     parseNoteSharedMetadata(value)
     const blocks = new Set<string>(), references = new Set<string>(); let unanchored = 0
     const visit = (node: unknown, insideCard: boolean): void => {
