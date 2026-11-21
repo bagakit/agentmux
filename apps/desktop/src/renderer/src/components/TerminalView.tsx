@@ -1963,7 +1963,7 @@ function TerminalViewOwner({
         observationPending = refresh
         const result = await observeTerminalAttachment(refresh
           ? sessions.refreshAttachment(session.control, attachmentId, cursor)
-          : sessions.attach(session.control, 0), observationLifetime.signal, attachmentId, id => sessions.detach(id))
+          : sessions.attach(session.control, 0), observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))
         if (disposed) {
           if (attachmentId === null) await sessions.detach(result.attachmentId)
           return
