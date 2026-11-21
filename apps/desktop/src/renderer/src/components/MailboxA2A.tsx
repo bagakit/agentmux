@@ -173,8 +173,7 @@ export function MailboxA2A(props: Props) {
       {deliveryReason ? <p className="composer-mailbox__risk">{observed?.otherNotification ? 'Other notification: ' : observed?.priorInbox ? 'Prior inbox observation: ' : ''}{deliveryReason}</p> : null}
     </>}
   </article>
-  return <>{issues}<div className="composer-mailbox__reading-tools"><span>{direction === 'incoming' ? 'Other Agents → this Agent' : 'This Agent → other Agents'} · {items.length} loaded</span>
-    <button type="button" className="composer-tool" disabled={props.loading} onClick={() => void props.refresh()}>Refresh</button></div>
+  return <>{issues}
     {items.length ? <ol className="composer-mailbox__messages" aria-label={direction === 'incoming' ? 'Original A2A incoming messages' : 'Original A2A outgoing messages'}>
       {recent.map(item => {
         const speaker = { role: 'agent' as const, id: peerId(item) }

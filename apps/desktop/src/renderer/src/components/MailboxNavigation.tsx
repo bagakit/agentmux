@@ -5,12 +5,11 @@ import { LiquidSelectionSurface } from './LiquidSelectionSurface'
 type MailboxTab<Key extends string> = { key: Key; label: string; description: string; icon: ReactNode; count: number }
 
 /** Available pages and counts belong to the host; this component only arranges navigation. */
-export function MailboxNavigation<Key extends string>({ id, items, selected, onSelect, active = true, secondary = false, label = 'Mailbox folders' }: {
-  secondary?: boolean; label?: string
+export function MailboxNavigation<Key extends string>({ id, items, selected, onSelect, active = true }: {
   id: string; items: readonly MailboxTab<Key>[]; selected: Key; onSelect(key: Key): void; active?: boolean
 }) {
-  return <Tabs className={secondary ? 'composer-mailbox__folders composer-mailbox__folders--secondary' : 'composer-mailbox__folders'}
-    aria-label={label} value={selected} onValueChange={onSelect} options={items.map(item => ({
+  return <Tabs className="composer-mailbox__folders"
+    aria-label="Mailbox folders" value={selected} onValueChange={onSelect} options={items.map(item => ({
       value: item.key,
       panelId: `${id}-${item.key}`,
       button: { id: `${id}-${item.key}-tab`, title: item.description, 'aria-label': item.description, 'data-mailbox-folder': item.key },

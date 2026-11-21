@@ -38,7 +38,7 @@ import { useSessionUserMessages } from '../lib/session-user-messages'
 import { useSessionMessages, type SessionMailReading } from '../lib/use-session-messages'
 import { MailboxA2A } from './MailboxA2A'
 import { useMailboxNotifications } from '../lib/use-mailbox-notifications'
-import { MailboxWorkspaceNavigation, isAgentMessageFolder, type MailboxFolder as Folder, type AgentMessageFolder } from './MailboxWorkspaceNavigation'
+import { MailboxDirectionBar, MailboxWorkspaceNavigation, isMailboxDirection, type MailboxFolder as Folder, type MailboxDirection } from './MailboxWorkspaceNavigation'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
@@ -262,7 +262,9 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
     return () => document.removeEventListener('keydown', dismissPreview, true)
   }, [open, visible, document])
   const [folder, setFolder] = useState<Folder>('inbox')
-  const agentFolder = useRef<AgentMessageFolder>('inbox')
+  const agentFolder = useRef<MailboxDirection>('inbox')
+  const collaborationEntry = useRef<HTMLButtonElement>(null)
+  const collaborationBack = useRef<HTMLButtonElement>(null)
   const automationEntry = useRef<HTMLButtonElement>(null)
   const automationReturn = useRef<{ scope: string; folder: Folder; scroll: number; selection: MailboxSelection | null } | null>(null)
   const automationFocus = useRef<'back' | 'entry' | null>(null)
@@ -332,7 +334,10 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   const explicitUserReveal = useRef<{ scope: string; operationId: string } | null>(null)
   const back = useRef<HTMLButtonElement>(null)
   const positions = useRef<Partial<Record<Folder, { scroll: number; key: string }>>>({})
-  const focusAfter = useRef<'back' | 'row' | null>(null)
+  const directionReading = useRef<Partial<Record<MailboxDirection, { scroll: number; selection: MailboxSelection | null }>>>({})
+  const viewportAfter = useRef<number | null>(null)
+  const lastDetail = useRef<MailboxSelection | null>(null)
+  const focusAfter = useRef<'back' | 'row' | 'collaboration-back' | 'collaboration-entry' | null>(null)
   const lastReadingFocus = useRef<Element | null>(null)
   function selectRecord(key: string, event: MouseEvent<HTMLButtonElement>) {
     positions.current[folder] = { scroll: body.current?.scrollTop ?? 0, key }
@@ -342,12 +347,26 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   }
   function leaveRecord(event: MouseEvent<HTMLButtonElement>) {
     focusAfter.current = document.activeElement === event.currentTarget ? 'row' : null
+    viewportAfter.current = positions.current[folder]?.scroll ?? 0
     setSelection(null)
   }
   function chooseFolder(next: Folder) {
-    if (isAgentMessageFolder(next)) agentFolder.current = next
-    focusAfter.current = null; setSelection(null); setFolder(next)
-    if (body.current) body.current.scrollTop = 0
+    if (next === folder) return
+    if (isMailboxDirection(folder)) directionReading.current[folder] = { scroll: body.current?.scrollTop ?? 0, selection }
+    const saved = isMailboxDirection(next) ? directionReading.current[next] : undefined
+    if (isMailboxDirection(next)) agentFolder.current = next
+    focusAfter.current = null
+    viewportAfter.current = saved?.scroll ?? 0
+    setSelection(saved?.selection ?? null)
+    setFolder(next)
+  }
+  function openCollaboration() {
+    chooseFolder('collaboration')
+    focusAfter.current = 'collaboration-back'
+  }
+  function returnFromCollaboration() {
+    chooseFolder(agentFolder.current)
+    focusAfter.current = 'collaboration-entry'
   }
   function openAutomation(event: MouseEvent<HTMLButtonElement>) {
     automationReturn.current = { scope, folder, selection, scroll: body.current?.scrollTop ?? 0 }
@@ -358,6 +377,7 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
     const origin = automationReturn.current?.scope === scope ? automationReturn.current : null
     automationFocus.current = 'entry'
     chooseFolder(origin?.folder ?? 'user')
+    viewportAfter.current = origin?.scroll ?? 0
     setSelection(origin?.selection ?? null)
   }
 
@@ -552,26 +572,33 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       previousScope.current = scope
       setQueueEditingId(null)
       const ownedFocus = document.activeElement === document.body && lastReadingFocus.current && !lastReadingFocus.current.isConnected
-      positions.current = {}; lastReadingFocus.current = null; focusAfter.current = null
-      agentFolder.current = 'inbox'; automationReturn.current = null; automationFocus.current = null
+      positions.current = {}; directionReading.current = {}; lastReadingFocus.current = null; focusAfter.current = null
+      viewportAfter.current = null; lastDetail.current = null
+      agentFolder.current = isMailboxDirection(folder) ? folder : 'inbox'
+      automationReturn.current = null; automationFocus.current = null
       if (body.current) body.current.scrollTop = 0
       if (selection) setSelection(null)
-      if (ownedFocus) (document.getElementById(`${id}-${folder}-tab`) ?? popover.current?.querySelector<HTMLButtonElement>('[aria-label="Back to messages"]'))?.focus({ preventScroll: true })
+      if (ownedFocus) (document.getElementById(`${id}-${folder}-tab`) ?? collaborationBack.current ?? popover.current?.querySelector<HTMLButtonElement>('[aria-label="Back to messages"]'))?.focus({ preventScroll: true })
       return
     }
     if (selection && !detail && !selectedQueue && visible && documentVisible && !archive.loading) {
       if (document.activeElement === document.body && lastReadingFocus.current) focusAfter.current = 'row'
+      viewportAfter.current = positions.current[folder]?.scroll ?? 0
       setSelection(null)
+      return
     }
     if (!open) { focusAfter.current = null; return }
     const target = focusAfter.current
     focusAfter.current = null
-    if (detail) {
-      if (body.current) body.current.scrollTop = 0
-      if (target === 'back') back.current?.focus({ preventScroll: true })
-    } else if (target === 'row') {
+    const scroll = viewportAfter.current ?? (detail && selection !== lastDetail.current ? 0 : null)
+    viewportAfter.current = null
+    lastDetail.current = detail ? selection : null
+    if (body.current && scroll !== null) body.current.scrollTop = scroll
+    if (target === 'back') back.current?.focus({ preventScroll: true })
+    if (target === 'collaboration-back') collaborationBack.current?.focus({ preventScroll: true })
+    if (target === 'collaboration-entry') (collaborationEntry.current ?? document.getElementById(`${id}-${folder}-tab`))?.focus({ preventScroll: true })
+    if (target === 'row') {
       const saved = positions.current[folder]
-      if (body.current && saved) body.current.scrollTop = saved.scroll
       const row = saved ? Array.from(body.current?.querySelectorAll<HTMLButtonElement>('button[data-record-key]') ?? []).find(row => row.dataset.recordKey === saved.key) : null
       ;(row ?? document.getElementById(`${id}-${folder}-tab`))?.focus({ preventScroll: true })
     }
@@ -581,7 +608,6 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
     }
     if (folder !== 'progress' && automationFocus.current === 'entry') {
       automationFocus.current = null
-      if (body.current) body.current.scrollTop = automationReturn.current?.scope === scope ? automationReturn.current.scroll : 0
       automationEntry.current?.focus({ preventScroll: true })
     }
   }, [open, detail, selectedQueue, selection, scope, folder, id, visible, documentVisible, archive.loading])
@@ -626,6 +652,8 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   }, [open, visible, scope, popoverNode])
   const motion = useMailboxMotion(popover, dock, open, visible, scope)
   const readingMounted = open || motion.retaining
+  const collaborationAvailable = Boolean(effectiveControl || originalMail)
+  const directionWindow = folder === 'outbox' ? outgoingWindow : incomingWindow
   // Retain the original reading DOM through exit paint so its native anchor baseline
   // cannot jump; native closed/inert state and delivery facts already apply immediately.
   useEffect(() => { if (!readingMounted) setSelection(null) }, [readingMounted])
@@ -665,11 +693,20 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       </span>
     </button>
     <div ref={attachPopover} id={id} popover="auto" className="composer-mailbox" aria-label="Mailbox" data-view={folder === 'progress' ? 'automation' : 'messages'}
+      data-agent-reading={isMailboxDirection(folder) || folder === 'collaboration' ? '' : undefined}
       data-state={open && visible ? 'open' : 'closed'} inert={!open || !visible}
       onBeforeToggle={event => {
         if (event.target !== event.currentTarget) return
         if (event.newState === 'open' && suspension.current?.scope !== scope) {
-          setFolder(requestedFolder.current ?? openFolder()); requestedFolder.current = null
+          const requested = requestedFolder.current
+          const next = requested ?? openFolder()
+          requestedFolder.current = null
+          agentFolder.current = isMailboxDirection(next) ? next : 'inbox'
+          directionReading.current = {}
+          positions.current = {}
+          viewportAfter.current = 0
+          if (!requested) setSelection(null)
+          setFolder(next)
           if (!preview.current) setViewed(true)
         }
         event.currentTarget.inert = event.newState !== 'open'
@@ -700,25 +737,35 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       <div className="composer-mailbox__heading">
         {folder === 'progress' ? <button type="button" className="composer-tool" aria-label="Back to messages" title="Back to messages"
           onClick={returnToMessages}><ThemeNavigationBackIcon size={15} /></button> : null}
+        {folder === 'collaboration' ? <button ref={collaborationBack} type="button" className="composer-tool"
+          aria-label="Back to Agent messages" title="Back to Agent messages" onClick={returnFromCollaboration}>
+          <ThemeNavigationBackIcon size={15} aria-hidden="true" />
+        </button> : null}
         {folder === 'progress' ? <ThemeObjectAutomationIcon className="composer-mailbox__heading-icon" size={15} aria-hidden="true" /> : <ThemeObjectMailIcon className="composer-mailbox__heading-icon" size={15} aria-hidden="true" />}
         <div className="composer-mailbox__heading-text">
-          <strong>{folder === 'progress' ? 'Automation' : 'Messages'}</strong>
+          <strong>{folder === 'progress' ? 'Automation' : folder === 'collaboration' ? 'Collaboration' : 'Messages'}</strong>
           <span className="composer-mailbox__subject" title={mailboxSessionId}>{mailboxSessionId ? reading?.describeSpeaker?.({ role: 'agent', id: mailboxSessionId }, 18)?.name || mailboxSessionId : 'Agent unknown'}</span>
         </div>
         <button type="button" className="composer-tool" aria-label="Close mailbox" popoverTarget={id} popoverTargetAction="hide"
           onClick={() => trigger.current!.focus({ preventScroll: true })}><ThemeActionCloseIcon size={14} /></button></div>
-      {folder !== 'progress' ? <MailboxWorkspaceNavigation id={id} folder={folder} agentFolder={agentFolder.current}
-        onSelect={chooseFolder} unread={unread} pending={pendingCount} notices={system.unread.length} collaboration={Boolean(effectiveControl || originalMail)}
-        active={(open || motion.retaining) && visible && documentVisible} /> : null}
+      {folder !== 'progress' && folder !== 'collaboration' ? <MailboxWorkspaceNavigation id={id} folder={folder} agentFolder={agentFolder.current}
+        onSelect={chooseFolder} unread={unread} pending={pendingCount} notices={system.unread.length}
+        active={readingMounted && visible && documentVisible} /> : null}
+      {isMailboxDirection(folder) ? <MailboxDirectionBar id={id} direction={folder} onSelect={chooseFolder}
+        collaboration={collaborationAvailable ? openCollaboration : undefined} collaborationEntry={collaborationEntry}
+        refresh={canReadMessages && !detail ? { loading: directionWindow.loading, run: () => void directionWindow.refresh() } : undefined} /> : null}
       {detail ? <div className="composer-mailbox__back"><button ref={back} type="button" className="composer-tool" aria-label={`Back to ${folderLabels[folder]}`} title={`Back to ${folderLabels[folder]}`} onClick={leaveRecord}><ThemeNavigationBackIcon size={14} aria-hidden="true" /><span>{folderLabels[folder]}</span></button></div> : null}
       <div ref={body} className="composer-mailbox__content" onFocusCapture={event => { lastReadingFocus.current = event.target }}>
-      <div id={`${id}-agents`} role="tabpanel" aria-labelledby={`${id}-agents-tab`} hidden={!isAgentMessageFolder(folder)}>
+      <div id={`${id}-agents`} role="tabpanel" aria-labelledby={`${id}-agents-tab`} hidden={!isMailboxDirection(folder)}>
       {(['inbox', 'outbox'] as const).map(name => {
         const window = name === 'inbox' ? incomingWindow : outgoingWindow
-        return <div key={name} id={`${id}-${name}`} role="tabpanel" aria-labelledby={`${id}-${name}-tab`} hidden={folder !== name}>
-          {readingMounted && folder === name ? canReadMessages ? <MailboxA2A reference={messageReference} readingIdentity={originalMail?.identity}
+        const current = folder === name
+        // Keep only an already opened detail mounted, so a return restores its real scroll extent.
+        const saved = previousScope.current === scope ? directionReading.current[name]?.selection : null
+        return <div key={name} id={`${id}-${name}`} role="tabpanel" aria-labelledby={`${id}-${name}-tab`} hidden={!current}>
+          {readingMounted && (current || saved) ? canReadMessages ? <MailboxA2A reference={messageReference} readingIdentity={originalMail?.identity}
             direction={name === 'inbox' ? 'incoming' : 'outgoing'} items={name === 'inbox' ? incoming : outgoing}
-            selectedKey={wanted} active={open && visible} loading={window.loading} error={window.error} observationError={window.observationError}
+            selectedKey={current ? wanted : saved?.key ?? null} active={current && open && visible} loading={window.loading} error={window.error} observationError={window.observationError}
             nextCursor={window.nextCursor} refresh={window.refresh} loadEarlier={window.loadEarlier} readMessage={readMessage}
             onOpen={selectRecord} reading={messageReading} onCopy={onCopyQueued}
             {...(originalMail ? {} : { renderNotification: (message: AgentMuxMessageMetadata | DurableAgentMuxMessage) => notifications.render(message, window.refresh, reading?.describeSpeaker?.({ role: 'agent', id: message.envelope.recipientSessionId! }, 18)?.name || message.envelope.recipientSessionId!), notificationAttempt: notifications.attempt })}
@@ -727,9 +774,11 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
             : <MailboxEmpty title="The original Agent and Host are not yet known" /> : null}
         </div>
       })}
-      {effectiveControl || originalMail ? <div id={`${id}-collaboration`} role="tabpanel" aria-labelledby={`${id}-collaboration-tab`} hidden={folder !== 'collaboration'}>
-        {readingMounted && folder === 'collaboration' ? <MailboxCollaboration key={scope} {...(originalMail ? { originalMail } : { control: effectiveControl! })} active={open && visible} reading={messageReading} onCopy={onCopyQueued} /> : null}
-      </div> : null}
+      </div>
+      <div id={`${id}-collaboration`} role="region" aria-label="Collaboration" hidden={folder !== 'collaboration'}>
+        {readingMounted && folder === 'collaboration' ? collaborationAvailable
+          ? <MailboxCollaboration key={scope} {...(originalMail ? { originalMail } : { control: effectiveControl! })} active={open && visible} reading={messageReading} onCopy={onCopyQueued} />
+          : <MailboxEmpty title="The original Agent and Host are not yet known" /> : null}
       </div>
       <div id={`${id}-user`} role="tabpanel" aria-labelledby={`${id}-user-tab`} aria-busy={Boolean(inputHistory?.history.loading || inputMailbox.loading || archive.loading)} hidden={folder !== 'user'}>
         {readingMounted && folder === 'user' ? <>

@@ -145,12 +145,11 @@ export function MailboxCollaboration({ control, originalMail, active, reading, o
   })
   const refreshControl = <button type="button" className="composer-tool" aria-label="Refresh records" title="Refresh records" aria-busy={loadingList || loadingDetail} onClick={refresh}>Refresh</button>
   return <section ref={root} className="mailbox-collaboration" aria-label="Supervised collaboration records">
-    {!selected ? <div className="mailbox-collaboration__heading"><strong>Supervised collaboration</strong>{refreshControl}</div> : null}
-    {!selected ? <details className="mailbox-collaboration__help"><summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />About these records</summary>
+    {!selected ? <div className="mailbox-collaboration__heading"><details className="mailbox-collaboration__help"><summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />About these records</summary>
       <p className="mailbox-collaboration__hint">Original supervised messages only. Other Agent messages remain in Received and Sent. Search covers the loaded list; load more records to extend it.</p>
-    </details> : null}
+    </details>{refreshControl}</div> : null}
     {listIssue ? <MailboxSourceNotice title="Collaboration list is unconfirmed" message={listIssue.message} action="Retry collaboration list" onAction={() => void loadPage(listIssue.cursor, listIssue.pages, listIssue.extend)} /> : null}
-    {selected ? <><div className="mailbox-collaboration__actions"><button ref={back} type="button" className="composer-tool" aria-label="Back to collaboration" title="Back to collaboration" onClick={leave}>Back</button>
+    {selected ? <><div className="mailbox-collaboration__actions"><button ref={back} type="button" className="composer-tool" onClick={leave}>Back to records</button>
       {refreshControl}{original ? <span className="mailbox-collaboration__evidence"><ContentCopyButton label="Copy collaboration evidence" text={evidenceText} identity={evidenceIdentity} /></span> : null}</div>
       {detailIssue ? <MailboxSourceNotice title="Original record read is unconfirmed" message={detailIssue} action="Retry original record" onAction={() => void loadDetail(selected)} /> : null}
       {original ? <article data-dispatch-source={selected}>
