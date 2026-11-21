@@ -56,9 +56,13 @@ describe('local package configuration and admission', () => {
     await expect(adding).resolves.toMatchObject({ operation: 'toolkit.add', definition: { kind: 'package' } })
     const result = await adding
     expect(result.operation).toBe('toolkit.add'); expect(config.toolkit!.tools![0]).toEqual(inline)
-    expect(config.toolkit!.tools![1]).toMatchObject({ kind: 'package', packagePath: f.source, workspacePath: tmpdir() })
+    expect(config.toolkit!.tools![1]).toMatchObject({ kind: 'package', packagePath: f.source, workspacePath: join(tmpdir(), '.agentmux') })
     expect(JSON.parse(await readFile(join(f.root, 'config.json'), 'utf8')).toolkit.tools[1]).not.toHaveProperty('script')
     expect(await new ConfigStore(join(f.root, 'config.json')).get()).toEqual(config)
+    await expect(executeToolkitConfig({ operation: 'toolkit.update', toolId: id, changes: { showStatusMetric: true }, expected: { showStatusMetric: false } }, owner))
+      .resolves.toMatchObject({ operation: 'toolkit.update', definition: { kind: 'package', showStatusMetric: true } })
+    const savedPackage = config.toolkit!.tools![1] as ToolkitPackageConfiguration
+    expect((await captureToolkitPackage(savedPackage)).definition.showStatusMetric).toBe(true)
     const before = await readFile(join(f.root, 'config.json'), 'utf8')
     await expect(executeToolkitConfig({ operation: 'toolkit.update', toolId: id, changes: { enabled: false }, expected: { enabled: false } }, owner)).rejects.toMatchObject({ code: 'CONFIG_CONFLICT' })
     expect(await readFile(join(f.root, 'config.json'), 'utf8')).toBe(before)

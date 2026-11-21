@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const scope = process.argv[2]
+const renderer = 'apps/desktop/test/toolkit-status-metrics.test.tsx'
+const owners = {
+  builtins: ['apps/desktop/test/host-resource-public.test.ts', 'apps/desktop/test/toolkit-phone-result-chain.test.tsx'],
+  custom: ['apps/desktop/test/toolkit-custom-document.test.ts', 'apps/desktop/test/toolkit-local-package.test.ts'],
+  agent: []
+}
+assert.ok(Object.hasOwn(owners, scope), 'Choose a Toolkit metric verification scope')
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+function run(files, pattern, mutation) {
+  const args = ['exec', 'vitest', 'run', '--config', 'apps/desktop/test/toolkit-status-metrics.config.mts', ...files]
+  if (pattern) args.push('-t', pattern)
+  const result = spawnSync('pnpm', args, { cwd: root, encoding: 'utf8',
+    env: { ...process.env, AGENTMUX_STATUS_METRIC_MUTATION: mutation ?? '' }, maxBuffer: 8 * 1024 * 1024 })
+  assert.ifError(result.error)
+  const output = result.stdout + result.stderr
+  process.stdout.write(output)
+  if (!mutation) {
+    assert.equal(result.status, 0)
+    assert.match(output, /Tests\s+\d+ passed/u)
+  } else {
+    assert.equal(result.status, 1)
+    assert.match(output, /TOOLKIT_STATUS_METRIC_MUTATED=/u)
+    assert.match(output, /AssertionError/u)
+    assert.match(output, /1 failed/u)
+  }
+}
+
+run([renderer], scope)
+run([renderer], scope, scope)
+run([renderer], scope)
+if (owners[scope].length) run(owners[scope])
+if (scope === 'agent') {
+  const result = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout', '45000', 'packages/core/test/native-turn-summary.test.ts',
+    '-t', 'preserves exact native turn snapshots'], { cwd: root, stdio: 'inherit' })
+  assert.ifError(result.error)
+  assert.equal(result.status, 0)
+}

@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict'
+import { relative } from 'node:path'
+import base from '../scripts/fixtures/settings-overview/vitest.config.mts'
+
+const mutations: Record<string, { path: string; before: string; after: string }> = {
+  builtins: {
+    path: 'apps/desktop/src/renderer/src/components/performance/PerformancePanel.tsx',
+    before: 'metrics={showMetrics ? metrics : undefined}',
+    after: 'metrics={undefined}'
+  },
+  custom: {
+    path: 'apps/desktop/src/renderer/src/components/toolkit/custom-status-metric.ts',
+    before: 'const result = scriptStatusMetric(preferred.document.statusMetric,',
+    after: 'const result = scriptStatusMetric({ ...preferred.document.statusMetric, value: null },'
+  },
+  agent: {
+    path: 'apps/desktop/src/renderer/src/components/toolkit/agent-turn-throughput.ts',
+    before: "item.turnId !== completion.turnId || item.metrics?.scope !== 'turn'",
+    after: "item.metrics?.scope !== 'turn'"
+  }
+}
+const mutation = process.env.AGENTMUX_STATUS_METRIC_MUTATION
+assert.ok(!mutation || Object.hasOwn(mutations, mutation), 'Known Toolkit status metric mutation')
+const edit = mutation ? mutations[mutation] : undefined
+
+export default { ...base, esbuild: { jsx: 'automatic' as const },
+  plugins: [{ name: 'toolkit-status-metric-mutation', enforce: 'pre' as const, transform(source: string, id: string) {
+    if (!edit || relative(base.root!, id.split('?')[0]!) !== edit.path) return
+    assert.equal(source.split(edit.before).length, 2, 'Unique owning consumer mutation')
+    process.stderr.write('TOOLKIT_STATUS_METRIC_MUTATED=' + edit.path + '\n')
+    return source.replace(edit.before, edit.after)
+  } }],
+  test: { ...base.test, passWithNoTests: false, include: [
+    'apps/desktop/test/toolkit-status-metrics.test.tsx',
+    'apps/desktop/test/host-resource-public.test.ts',
+    'apps/desktop/test/toolkit-custom-document.test.ts',
+    'apps/desktop/test/toolkit-local-package.test.ts',
+    'apps/desktop/test/toolkit-phone-result-chain.test.tsx',
+  ] }
+}

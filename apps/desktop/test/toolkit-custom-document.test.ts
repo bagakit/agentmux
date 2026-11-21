@@ -2,16 +2,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { once } from 'node:events'
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import type { Socket } from 'node:net'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 vi.mock('electron', () => ({ app: { getPath: () => process.cwd(), getAppPath: () => process.cwd() } }))
 import { connectToolkitResultChannel } from '../../../packages/core/src/toolkit-result-channel.js'
 import { AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS, parseToolkitSnapshot, type ToolkitResultDocument, type ToolkitScriptSnapshot, type ToolkitToolDefinition, type ToolkitToolConfiguration } from '@agentmux/core/control'
-import { DEFAULT_CONFIG } from '../src/main/config-store.js'
+import { ConfigStore, DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { ConfigOwner } from '../src/main/config-owner.js'
 import { CustomToolkitOwner } from '../src/main/toolkit-custom-owner.js'
 import type { ToolkitRunPort } from '../src/main/toolkit-run-port.js'
 import type { AgentMuxClientEvent, AgentMuxRunAttachment } from '@agentmux/core'
+import { AgentMuxControlServer } from '../../../packages/core/src/control-host.js'
+import { compileRendererProfileCli } from '../../../packages/core/test/helpers/renderer-profile-cli.js'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { desktopToolkitPublicPort } from './helpers/desktop-toolkit-public-port.js'
+import { executeToolkitConfig } from '../src/main/toolkit-config.js'
+import { executeSettingsControl } from '../src/main/settings-control.js'
 
 const definition = { id: 'document-tool', revision: 'revision', name: 'Document', icon: 'terminal', enabled: true,
   statusBar: 'icon', workspacePath: fixturePath('document-workspace'), script: 'ordinaryScript()', args: [], display: { script: 'displayScript()', args: [] } } satisfies ToolkitToolDefinition
@@ -55,6 +64,48 @@ function fixture(producer?: (env: Record<string, string>, run: Run) => Promise<v
 }
 
 describe('Custom Toolkit dedicated documents', () => {
+  it('gives the compiled Toolkit CLI the original authenticated status metric', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'amx-status-metric-'))
+    cleanup.push(() => rm(directory, { recursive: true, force: true }))
+    const statusMetric = { label: 'Quota', value: 0, unit: '%' }
+    const original = { ...document, statusMetric }
+    const f = fixture(async env => { await writeDocument(env, JSON.stringify(original) + '\n') })
+    const result = script(await f.owner.run(definition.id, f.input(), new AbortController().signal))
+    const config = new ConfigStore(join(directory, 'config.json'))
+    let saved = await config.save({ ...structuredClone(DEFAULT_CONFIG), toolkit: { tools: [definition] } })
+    const owner = new ConfigOwner({ read: () => saved, save: next => config.save(next), publish: next => { saved = next } })
+    const server = new AgentMuxControlServer({ socketPath: join(directory, 'control.sock'), coreClients: () => [],
+      execute: request => {
+        if (request.operation === 'settings.get' || request.operation === 'settings.set') return executeSettingsControl(request, owner)
+        throw new Error('Unexpected public control fixture request.')
+      },
+      toolkit: desktopToolkitPublicPort({
+        execute: async request => {
+          if (request.operation === 'toolkit.update') return executeToolkitConfig(request, owner)
+          if (request.operation !== 'toolkit.get') throw new Error('This receipt fixture is read-only.')
+          return { operation: request.operation, snapshot: await f.owner.get(request.toolId) }
+        },
+        subscribe: (id, read, end, signal, options) => f.owner.subscribe(id, read, end, signal, options)
+      }) })
+    await server.start()
+    cleanup.push(() => server.stop())
+    const cli = await compileRendererProfileCli(process.cwd(), directory, {})
+    const call = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [cli, ...args], {
+      env: objectCliEnvironment(directory), timeout: 10_000 })).stdout)
+    expect(await call('toolkit', 'inspect', definition.id)).toMatchObject({ ok: true, result: { snapshot: { latestConfirmed: {
+      executionId: result.latestConfirmed?.executionId, document: original
+    } } } })
+    const input = join(directory, 'update.json')
+    await writeFile(input, JSON.stringify({ changes: { showStatusMetric: true }, expected: { showStatusMetric: false } }))
+    expect(await call('toolkit', 'update', definition.id, '--input', input)).toMatchObject({ ok: true, result: { definition: { showStatusMetric: true } } })
+    expect(await call('settings', 'inspect', 'toolkit.performance.statusMetrics')).toMatchObject({ ok: true, result: { entries: expect.arrayContaining([
+      expect.objectContaining({ key: 'toolkit.performance.statusMetrics.cpu', value: false })
+    ]) } })
+    expect(await call('settings', 'set', 'toolkit.performance.statusMetrics.cpu', 'true')).toMatchObject({ ok: true, result: { entry: { value: true } } })
+    expect((await config.readSaved()).toolkit).toMatchObject({ performance: { statusMetrics: { cpu: true } }, tools: [{ showStatusMetric: true }] })
+    expect(f.port.create).toHaveBeenCalledOnce()
+  }, 30_000)
+
   it('binds an early complete authenticated document to the original Run and retains all terminal diagnostics', async () => {
     const f = fixture(async env => { expect(env.EXISTING_ENV).toBe('kept'); await writeDocument(env) })
     const value = script(await f.owner.run(definition.id, f.input(), new AbortController().signal))
