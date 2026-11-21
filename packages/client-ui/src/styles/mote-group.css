@@ -139,7 +139,7 @@
 .mote-group__exchange-summary { min-inline-size: 0; }
 .mote-group__exchange-preview { min-inline-size: 0; overflow: hidden; }
 .mote-group__exchange-preview > span:last-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-.mote-group__exchange-summary > small { flex: none; }
+.mote-group__exchange-summary > :not(.mote-group__exchange-preview) { flex: none; }
 .mote-group__exchange-summary .mote-group-avatar { inline-size: 15px; block-size: 15px; font-size: 8px; }
 .mote-group__progress-summary :is([data-status="working"], [data-status="pending"])::before {
   content: ''; display: inline-block; inline-size: 4px; block-size: 4px; margin-inline-end: 4px; vertical-align: .2em;

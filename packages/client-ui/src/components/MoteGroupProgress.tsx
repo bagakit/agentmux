@@ -102,10 +102,10 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
       {phases.flatMap(phase => counts.has(phase)
       ? [<span key={phase} data-status={phase}><span>{counts.get(phase)} 位成员</span>{milestones[phase][0]}</span>] : [])}
       {latest ? <span className="mote-group__exchange-summary">
-        <span className="mote-group__exchange-preview">
+        {deliveries.length ? <span>讨论</span> : <span className="mote-group__exchange-preview">
           <MoteGroupMemberAvatar member={peer(latest.senderMoteId)} render={renderAvatar} size="small" />
           <span>{peer(latest.senderMoteId).name} → {peer(latest.recipientMoteId).name}</span>
-        </span>
+        </span>}
         <small>{discussionState[latest.state]}</small>
         {exchanges.length > 1 ? <small>+{exchanges.length - 1}</small> : null}
       </span> : null}
