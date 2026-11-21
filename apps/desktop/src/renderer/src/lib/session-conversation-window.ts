@@ -5,12 +5,13 @@ import { describeConversationWindow, projectConversationWindow } from '@agentmux
 import { CONVERSATION_MAX_WINDOW_RECORDS, type ConversationItemRef, type ConversationReadOptions, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { api } from './api'
 import type { SessionHistoryReference } from '../../../shared/contracts'
+import type { ConversationReadApi } from '../../../shared/conversation-read'
 import { nativeSourceKey, type AgentNativeSourceFacts } from '../../../shared/agent-native-source'
 import { desktopConversationDiagnostics } from './conversation-diagnostic-options'
 import type { ReadingDiagnosticReason } from '@agentmux/core/reading-diagnostic'
 
 export type ConversationReading = {
-  port?: typeof api.conversation
+  port?: ConversationReadApi
   reference: SessionHistoryReference
   /** A live Run fences the window; a retired Session needs no invented Run. */
   identity: string

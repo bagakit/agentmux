@@ -1,6 +1,6 @@
 import type { AgentTimelineSnapshot } from '@agentmux/core'
 import type { SessionHistoryReference } from '../../../shared/contracts'
-import type { api } from './api'
+import type { ConversationReadApi } from '../../../shared/conversation-read'
 import type { FocusNameEditor } from './focus-name-edit'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { SourceAgentLocation, SpaceMountRecord } from '../../../shared/space-mount'
@@ -30,6 +30,6 @@ export type FocusContextAccess = {
   rename?: FocusNameEditor
   /** A bounded reading request, supplied only by the original conversation owner. */
   readConversation?(): Promise<void>
-  conversationPort?: typeof api.conversation
+  conversationPort?: ConversationReadApi
   conversationReference?: SessionHistoryReference
 }

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import type { AgentSessionControl, SessionHistoryReference } from '../../../shared/contracts'
+import type { ConversationReadApi } from '../../../shared/conversation-read'
 import { api } from './api'
 import { desktopConversationDiagnostics } from './conversation-diagnostic-options'
 
 export type AgentSessionControlInput = AgentSessionControl
-export function useSessionUserMessages(control?: AgentSessionControlInput, options?: { enabled?: boolean; initialInputs?: number; reading?: { reference: SessionHistoryReference; port: typeof api.conversation; identity: string } }) {
+export function useSessionUserMessages(control?: AgentSessionControlInput, options?: { enabled?: boolean; initialInputs?: number; reading?: { reference: SessionHistoryReference; port: ConversationReadApi; identity: string } }) {
   const reference = options?.reading?.reference ?? control
   const enabled = (options?.enabled ?? true) && Boolean(reference), target = options?.initialInputs ?? 0
   const key = options?.reading?.identity ?? (control ? JSON.stringify([control.hostId, control.agentSessionId, control.run.runId]) : '')

@@ -45,6 +45,7 @@ import { FocusTimelineRulerSettings, type FocusDateChoice } from './FocusTimelin
 import { createFocusTimeFormatters, focusDateCandidates, focusRulerLabels, focusRulerTicks, focusUtcOffset, resolvedFocusTimeZone, type FocusTimeFormatters } from '../lib/focus-timeline-ruler'
 import { useFocusHistorySources, type FocusHistoryCatalogue } from '../lib/focus-history-sources'
 import { api } from '../lib/api'
+import type { ConversationReadApi } from '../../../shared/conversation-read'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { focusLanesByContext, uniqueFocusLane, type FocusHierarchyFacts, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
@@ -134,7 +135,7 @@ type LatestInputs = { messages: readonly ConversationRecord[]; loading: boolean;
 const EMPTY_LATEST_INPUTS: LatestInputs = { messages: [], loading: false, error: null, observationError: null, windowFrozen: false, windowIncomplete: false, refresh: async () => {} }
 type NativeWindow = {
   scope: string; reference: SessionHistoryReference | undefined
-  port?: typeof api.conversation; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined
+  port?: ConversationReadApi; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined
   frame?: ConversationWindowSnapshot | undefined
   page: AgentSessionHistoryPage | null; timeline: AgentTimelineSnapshot | undefined; messages: readonly ConversationRecord[]
   work: FocusWorkFacts | null; loading: boolean; error: string | null; capturedError: string | null; rotated: boolean; read: boolean
@@ -148,7 +149,7 @@ const EMPTY_READING_WINDOW: ReadingWindow = { partitions: EMPTY_READING_PARTITIO
 
 /** Each admitted Context keeps one original public view. Inactive leaves park it without reads. */
 const FocusInputSource = memo(function FocusInputSource({ reference, port, runtimeId, presentationReference, scope, active, historical, pinned, onChange }: {
-  reference: SessionHistoryReference; port: typeof api.conversation; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined; scope: string; active: boolean; historical: boolean; pinned: ConversationRecord | undefined; onChange(part: NativeWindow): void
+  reference: SessionHistoryReference; port: ConversationReadApi; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined; scope: string; active: boolean; historical: boolean; pinned: ConversationRecord | undefined; onChange(part: NativeWindow): void
 }) {
   const previous = useRef<readonly ConversationRecord[]>([])
   const view = useConversationView(port, reference, active, { identity: scope,
@@ -181,7 +182,7 @@ const FocusInputSource = memo(function FocusInputSource({ reference, port, runti
 })
 
 /** Presentation retention of whole accepted frames, never a private native/captured merge. */
-function useFocusInputWindow(control: SessionHistoryReference | undefined, port: typeof api.conversation | undefined, runtimeId: string | null | undefined, presentationReference: SessionHistoryReference | undefined, scope: string, enabled: boolean, historical: boolean, pinned: ConversationRecord | undefined) {
+function useFocusInputWindow(control: SessionHistoryReference | undefined, port: ConversationReadApi | undefined, runtimeId: string | null | undefined, presentationReference: SessionHistoryReference | undefined, scope: string, enabled: boolean, historical: boolean, pinned: ConversationRecord | undefined) {
   const [window, setWindow] = useState<ReadingWindow>(EMPTY_READING_WINDOW)
   const windowRef = useRef(window); windowRef.current = window
   const pin = useRef(pinned); pin.current = pinned

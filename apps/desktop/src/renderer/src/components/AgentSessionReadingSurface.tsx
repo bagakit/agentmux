@@ -1,6 +1,7 @@
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { useCallback, type ReactNode } from 'react'
 import type { SessionHistoryReference } from '../../../shared/contracts'
+import type { ConversationReadApi } from '../../../shared/conversation-read'
 import { api } from '../lib/api'
 import { ActivityView } from './ActivityView'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
@@ -25,7 +26,7 @@ export function AgentSessionActionSurface({ title, description, returnTrigger, o
 }
 
 export function AgentSessionReadingSurface({ source, label, returnTrigger, onClose, port }: {
-  source: SessionHistoryReference; port?: typeof api.conversation; label: string; returnTrigger?: HTMLElement | null | undefined; onClose(): void
+  source: SessionHistoryReference; port?: ConversationReadApi; label: string; returnTrigger?: HTMLElement | null | undefined; onClose(): void
 }) {
   const readResource = useCallback((input: Parameters<typeof api.sessions.historyResource>[1]) => api.sessions.historyResource(source, input), [source.hostId, source.agentSessionId])
   return <AgentSessionActionSurface title="Conversation history" description={`${label} · ${source.hostId}`} returnTrigger={returnTrigger} onClose={onClose}>
