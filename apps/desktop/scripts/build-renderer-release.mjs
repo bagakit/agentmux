@@ -15,9 +15,13 @@ export async function writeRendererRelease(root) {
   }
   await visit()
   const identity = await payloadUpdateIdentity(root)
-  const id = createHash('sha256').update(JSON.stringify({ identity, files: Object.entries(files).sort() })).digest('hex')
-  const release = { schema: 1, id, identity, files }
+  const release = rendererRelease(identity, files)
   await writeFile(join(directory, 'release.json'), JSON.stringify(release))
-  process.stdout.write(`renderer_release=${id}\n`)
+  process.stdout.write(`renderer_release=${release.id}\n`)
   return release
+}
+
+export function rendererRelease(identity, files) {
+  const id = createHash('sha256').update(JSON.stringify({ identity, files: Object.entries(files).sort() })).digest('hex')
+  return { schema: 1, id, identity, files }
 }
