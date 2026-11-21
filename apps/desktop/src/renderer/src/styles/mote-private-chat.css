@@ -49,6 +49,9 @@
 .mote-chat-activity details > ol { display: grid; gap: var(--sp-3); margin: var(--sp-3) 0; padding-left: var(--sp-4); }
 .mote-chat-person__history { width: 100%; min-width: 0; }
 .mote-chat-person__history > summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-meta); padding-block: var(--sp-2); }
+.mote-chat-generation-picker:empty { display: none; }
+.mote-chat-generation-picker label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--text-2); font-size: var(--fs-meta); }
+.mote-chat-generation-picker select { max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px 6px; background: var(--surface-1); color: var(--text); }
 .mote-chat-history { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-2); }
 .mote-chat-inputs { min-width: 0; border-top: 1px solid var(--line-soft); padding: var(--sp-3); }
 .mote-chat-inputs > header { display: grid; gap: var(--sp-1); margin-bottom: var(--sp-3); }
