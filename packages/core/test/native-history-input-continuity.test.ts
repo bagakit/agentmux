@@ -68,6 +68,24 @@ it('the same history failure does not initialize a Run without a native start fa
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled()
 })
 
+it('admits one exact native input before auxiliary startup or history observation confirms the Run', async () => {
+  const f = await original(false, true)
+  await expect(f.client.sessionHistoryPage('recipient', { refreshNativeSource: true })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_UNAVAILABLE' })
+  const before = (await f.store.readMetadata('recipient'))!
+  expect(before.nativeSourceObservation).toMatchObject({ state: 'unknown', run: f.run })
+  expect(before.hookReceipt).toBeUndefined()
+  const operation = 'native-ready-before-start-hook', key = f.key(operation)
+  await f.submit(operation)
+  await vi.waitFor(async () => expect((await f.client.inspectAgentInput({ key }))?.status).toBe('admitted'))
+  await f.submit(operation)
+  expect(f.send).toHaveBeenCalledExactlyOnceWith('Original logical Query ' + operation, expect.anything(), undefined)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  const after = (await f.store.readMetadata('recipient'))!
+  expect(after.run).toEqual(f.run)
+  expect(after.nativeHandle).toEqual(before.nativeHandle)
+  expect(after.hookReceipt).toBeUndefined()
+})
+
 it('a genuinely changed native target remains refused by its original input owner', async () => {
   const f = await original(true, true)
   f.discover.mockImplementation(async () => ({ handle: { kind: 'provider', providerId: 'grok', sessionId: 'different-native' }, assertCurrent: async () => {} }) as never)

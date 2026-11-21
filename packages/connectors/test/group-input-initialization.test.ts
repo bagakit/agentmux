@@ -20,6 +20,7 @@ async function startingGroup(reason: 'directory-trust' | 'authentication') {
       intentDigest: 'a'.repeat(64), executorInvocationDigest: invocation.digest }, executorInvocation: invocation.value })
   await inner.registry.refresh(current.agentSessionId, current.run)
   inner.kernel.status = vi.fn(async (id: string) => ({ ...f.run(id), program: process.execPath, pid: 21011 }))
+  inner.kernel.readRunEnvironment = vi.fn(async (id: string) => id === current.run.runId ? { HOME: f.root } : undefined)
   const protocol = join(f.root, 'native-initialization.json')
   await writeFile(protocol, JSON.stringify(reason === 'directory-trust' ? { projectTrusted: false } : { account: { state: 'login-required' } }))
   const provider = f.client.providers.get(current.providerId)
@@ -31,9 +32,9 @@ async function startingGroup(reason: 'directory-trust' | 'authentication') {
       expect(value.agentSessionId).toBe(current.agentSessionId); expect(value.run).toEqual(current.run)
       expect(value.env?.HOME).toBe(f.root)
       const observed = JSON.parse(await readFile(protocol, 'utf8'))
-      return observed.projectTrusted === false ? { state: 'pending', reason: 'directory-trust' }
-        : observed.account?.state === 'login-required' ? { state: 'pending', reason: 'authentication' }
-          : { state: 'unknown', reason: 'native-input-unconfirmed' }
+      return observed.projectTrusted === false ? { state: 'pending', reason: 'directory-trust', source: 'native-protocol', scope: 'prerequisite' }
+        : observed.account?.state === 'login-required' ? { state: 'pending', reason: 'authentication', source: 'native-protocol', scope: 'prerequisite' }
+          : { state: 'unknown', reason: 'native-input-unconfirmed', source: 'unavailable', scope: 'unknown' }
     } })
   return { ...f, inner }
 }
@@ -46,8 +47,8 @@ it.each(['directory-trust', 'authentication'] as const)('ordinary group input wa
   await f.inner.inputWaitingRecipients.get(f.input.agentSessionId)?.pending
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.rawInput).not.toHaveBeenCalled()
   expect(original.admissionIntent).toEqual({ kind: 'session-conversation', expectedRun: f.session.run })
-  await vi.waitFor(async () => expect((await f.ingress.inspect({ ingressId: received.ingress.ingressId })).inputReceipt?.control.waiting?.failure?.message)
-    .toContain(`pending (${reason})`))
+  await vi.waitFor(async () => expect((await f.ingress.inspect({ ingressId: received.ingress.ingressId })).inputReceipt?.control.waiting)
+    .toMatchObject({ phase: 'session', reason: 'native-session-starting', initialization: { state: 'pending', reason } }))
   const reopened = new DurableIngressHost(f.options)
   expect((await reopened.dispatch(received.ingress.ingressId)).ingress!.input).toEqual(original)
   expect(submit).toHaveBeenCalledOnce(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
