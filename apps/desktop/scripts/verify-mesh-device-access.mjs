@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -22,13 +22,16 @@ const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 let failed
 try {
+  await symlink(join(root, 'packages/core/node_modules'), join(work, 'node_modules'), 'dir')
   const builder = spawn(process.execPath, [join(dirname(vite), 'bin/vite.js'), 'build', '--outDir', join(work, 'mobile')], { cwd: mobile, stdio: 'inherit' })
   assert.equal((await once(builder, 'exit'))[0], 0, 'Actual device client build')
   const snapshot = await loadMobileSnapshot(join(work, 'mobile'))
   assert(!snapshot.files.has('device.html'), 'The private local document stays outside Web service')
-  await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts')], bundle: true, platform: 'node', format: 'esm',
-    external: ['electron'], outfile: join(work, 'window.mjs') })
+  await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
+    external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main') })
 
+  await build({ entryPoints: [join(root, 'apps/desktop/src/preload/remote-view.ts')], bundle: true, platform: 'node', format: 'cjs',
+    external: ['electron'], outfile: join(work, 'preload/remote-view.cjs') })
   const device = await mobileWebFixture({ nativeRecord: true })
   cleanups.push(device.close)
   const gateway = await headlessFixture({ cli: true })
@@ -79,7 +82,7 @@ try {
   await until(() => readFile(recording, 'utf8'), bytes => bytes.includes('task_complete'), 'Original Provider finished its initial turn')
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url],
+  const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url, device.native.socketPath],
     { env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
   cleanups.push(() => { if (probe.exitCode === null && probe.signalCode === null) probe.kill() })
   const exited = once(probe, 'exit')
@@ -106,7 +109,7 @@ try {
   assert.equal(inspection.status.run.runId, device.session.run.runId)
   assert.equal(inspection.status.run.state, 'running')
   console.log(JSON.stringify({ paired: true, hops: observation.route.hops, originalRunId: inspection.status.run.runId,
-    nativeInputs: submitted.length, draftRestored: true, terminalRead: true, sourceLocationRead: true }))
+    nativeInputs: submitted.length, draftRestored: true, terminalRead: true, sourceLocationRead: true, configuredHostRemoteView: true }))
 } catch (error) {
   failed = error
 } finally {

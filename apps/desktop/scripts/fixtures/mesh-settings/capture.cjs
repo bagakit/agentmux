@@ -17,6 +17,25 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--mesh-device-directory') {
+   await window.loadURL(url + '?scenario=mesh-device-directory')
+   for (let i = 0; i < 120 && !await evaluate("document.querySelectorAll('.cluster-machine').length === 4"); i++) await delay(50)
+   assert.equal(await evaluate("document.querySelectorAll('.cluster-machine').length"), 4)
+   await frame('mesh-devices-wide')
+   await evaluate("document.querySelector('.cluster-add-device').click()")
+   await evaluate("document.querySelector('[data-mesh-add=relay]').click()")
+   await frame('mesh-devices-add-wide')
+   await evaluate("document.querySelector('.cluster-add-device').click()")
+   await evaluate("document.querySelector('[aria-label=\"Remote View for Workshop Mac\"]').click()")
+   await frame('mesh-device-approval-wide')
+   window.setContentSize(530, 810)
+   await evaluate("meshFixture.theme('light')")
+   await frame('mesh-devices-narrow')
+   await evaluate("document.querySelector('[aria-label=\"Cluster machine resources\"] header button:nth-of-type(2)').click()")
+   await frame('mesh-device-share-narrow')
+   receipt.passed = true
+   return
+ }
  if (scenario === '--cluster-frame') {
    const until = async test => {
      for (let i = 0; i < 120; i++) { if (await evaluate(test)) return; await delay(50) }
@@ -51,7 +70,7 @@ app.whenReady().then(async()=>{try{
    await frame('cluster-node-ultrawide')
    receipt.node = await metrics()
    await window.loadURL(url + '?scenario=gateway-join')
-   await click('.cluster-overview-header .primary-button')
+   await click('.mesh-gateway-join-action')
    const code = "document.querySelector('[aria-label=\"Gateway connection code\"]')"
    await until(`${code}?.checkVisibility()`)
    await evaluate(`(() => {
@@ -208,7 +227,7 @@ app.whenReady().then(async()=>{try{
    await window.loadURL(url+'?scenario=initial')
    await until(`document.querySelector(${JSON.stringify(sidebar)})?.checkVisibility() && document.querySelector('.mesh-explorer__canvas')?.checkVisibility()`)
    await frame('mesh-map-and-gateway-navigation')
-   await click('.cluster-overview-header .primary-button')
+   await click('.mesh-gateway-join-action')
    await until(`document.querySelector(${JSON.stringify(sidebar)})?.getAttribute('aria-current') === 'page' && document.querySelector('.mesh-join-landing')?.checkVisibility()`)
    await frame('gateway-wizard-sidebar-selected')
    await click('.settings-sidebar nav [data-settings-target="hosts"]')
@@ -232,14 +251,14 @@ app.whenReady().then(async()=>{try{
    const until = async test => { for (let i=0;i<120;i++) { if (await evaluate(test)) return; await delay(50) }; throw Error(test) }
    const codeField = 'document.querySelector(\'[aria-label="Gateway connection code"]\')'
    const start = async () => {
-     await until("Boolean(document.querySelector('.cluster-overview-header .primary-button'))")
-     await evaluate("document.querySelector('.cluster-overview-header .primary-button').click()")
+     await until("Boolean(document.querySelector('.mesh-gateway-join-action'))")
+     await evaluate("document.querySelector('.mesh-gateway-join-action').click()")
      await until(`Boolean(${codeField})`)
      await evaluate(`(() => { const field=${codeField}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,meshFixture.workflowCode);field.dispatchEvent(new Event('input',{bubbles:true})) })()`)
      await until("document.querySelector('.mesh-peer-preview')?.textContent.includes('gateway.example')")
    }
    await window.loadURL(url+'?scenario=gateway-join')
-   await until("Boolean(document.querySelector('.cluster-overview-header .primary-button'))")
+   await until("Boolean(document.querySelector('.mesh-gateway-join-action'))")
    await frame('gateway-entry-dark')
    await start()
    await until("document.querySelector('.mesh-join-form [type=submit]')?.disabled === false")
@@ -300,8 +319,8 @@ app.whenReady().then(async()=>{try{
    await until("Boolean(document.querySelector('.cluster-overview-header'))")
    window.setContentSize(570,870)
    await window.loadURL(url+'?scenario=runtime-identity');await evaluate('meshFixture.theme("light")')
-   await until("Boolean(document.querySelector('.cluster-overview-header .primary-button'))")
-   await evaluate("document.querySelector('.cluster-overview-header .primary-button').click()")
+   await until("Boolean(document.querySelector('.mesh-gateway-join-action'))")
+   await evaluate("document.querySelector('.mesh-gateway-join-action').click()")
    await until("Boolean(document.querySelector('.mesh-join-identity-flag') && document.querySelector('[aria-label=\"Gateway connection code\"]')?.disabled)")
    await frame('gateway-recovery-light-narrow')
    await evaluate("Array.from(document.querySelectorAll('.mesh-identity-recovery button')).find(button => button.textContent.startsWith('Create a new identity')).click()")

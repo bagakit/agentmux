@@ -9,6 +9,7 @@ process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 const mutant = process.env.AGENTMUX_MESH_HOME_MUTANT
 const mutations: Record<string, [string, string, string]> = {
   'wrong-quick-task': ['MeshSettingsPane.tsx', "onNavigate('remote-execution', 'mesh-join')", "onNavigate('remote-execution', 'mesh-access-work')"],
+  'wrong-remote-view': ['ClusterMachinesPane.tsx', 'api.ui.openMeshDevice(original)', "api.ui.openMeshDevice({ hostId: 'unrelated' })"],
   'wrong-host': ['MeshSettingsPane.tsx', "onNavigate('network-node', 'connection', hostId)", "onNavigate('network-node', 'connection', config.hosts[0]!.id)"],
   'unmount-editor': ['ClusterNodeSettingsPane.tsx', 'shown || visited.has(value) ?', 'shown ?'],
   'duplicate-add': ['HostSettingsPane.tsx', ' || appliedAddRequest.current === addHostRequest.intentId', ''],

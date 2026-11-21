@@ -114,11 +114,22 @@ async function mountInputReview() {
     tailcat: { state: 'listening', address: 'private-review-credential' }
   }) as never
   useAppStore.setState({ config: { ...config, hosts }, providerCatalog: await api.providers.list() })
+  if (state === 'mesh-device-directory') {
+    const relay = { v: 2 as const, serverId: 'review-remote-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'gateway.example', useTls: true } }
+    const url = connectionLinkUrl('https://gateway.example', relay)
+    useAppStore.setState(current => ({ config: { ...current.config!, hosts: [...hosts,
+      { id: 'datacenter', kind: 'ssh', label: 'Compute host, Singapore', hostname: '', transport: 'tailcat', tailcat: { address: 'review-tailcat', keyFile: 'review-key' } }] },
+      meshDeviceLinks: { draft: '', saved: [url] } }))
+    api.nodePublishing.deviceLocation = async () => ({
+      node: { runtimeId: 'relay-review-runtime', ownerInstanceId: 'relay-original', alias: 'Workshop Mac' }, location: null,
+    })
+    api.ui.openMeshDevice = async () => { throw Error('This Mac’s device key needs approval. Ask the owner to approve it in Mesh.') }
+  }
   render(reviewCases[new URLSearchParams(location.search).get('case') ?? ''])
 }
 const workflowCode = meshPeerCode({ identity: { peerId: ids[1]!, publicKey: 'fixture-public-peer', epoch: 1 }, configuration: { ...settings.configuration, networkId: 'work-machines', advertisedIngress: [{ endpoint: 'gateway.example', useTls: true }] } })
 const workflowDeviceCode = meshPeerCode({ identity: { peerId: ids[2]!, publicKey: 'fixture-device-public-peer', epoch: 1 }, configuration: settings.configuration }, false)
-if (state === 'settings-inputs' || state === 'cluster-settings') void mountInputReview()
+if (state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory') void mountInputReview()
 else if (state === 'remote-landing') render({ section: 'remote-execution', field: 'prepare' })
 else if (state === 'gateway-join') void useAppStore.getState().initialize().then(() => {
   const scratch = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Motes', path: '/review/motes' } as AppConfig['workspaces'][number]

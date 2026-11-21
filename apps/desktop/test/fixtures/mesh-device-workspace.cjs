@@ -4,13 +4,13 @@ const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { once } = require('node:events')
 const { writeFile } = require('node:fs/promises')
-const [work, url] = process.argv.slice(2)
+const [work, url, socketPath] = process.argv.slice(2)
 app.setPath('userData', join(work, 'profile'))
 app.on('window-all-closed', () => {})
 
 async function exercise() {
   await app.whenReady()
-  const { openMeshDeviceWindow, existingMeshDeviceWindow } = await import(pathToFileURL(join(work, 'window.mjs')).href)
+  const { openMeshDeviceWindow, existingMeshDeviceWindow, openRemoteView } = await import(pathToFileURL(join(work, 'main/mesh-device-window.mjs')).href)
   const open = () => openMeshDeviceWindow(url, join(work, 'mobile'))
   await Promise.all([open(), open()])
   assert.equal(BrowserWindow.getAllWindows().length, 1)
@@ -77,5 +77,42 @@ async function exercise() {
   await waitFor(`document.querySelector('[aria-label="查看对话"]') || ${editor} || Array.from(document.querySelectorAll('button')).some(x => x.innerText.includes('Original device agent'))`, 'recovered workspace controls')
   await ev(`(() => { const conversation = document.querySelector('[aria-label="查看对话"]'); if (conversation) conversation.click(); else if (!${editor}) Array.from(document.querySelectorAll('button')).find(x => x.innerText.includes('Original device agent'))?.click() })()`)
   await waitFor(`${editor}?.innerText.includes('Retained mesh draft')`, 'original unsent draft reopened')
+  window.destroy()
+  const { remoteHostView } = await import(pathToFileURL(join(work, 'main/remote-host-view.mjs')).href)
+  const { connectAgentMuxRpc } = await import(pathToFileURL(join(work, 'main/public-rpc-client.mjs')).href)
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+  try {
+    // Use the actual authenticated Core transport, with the exact saved-carrier adapter.
+    const original = {
+      forwardRpc: (method, params, context, fence) => rpc.call(method, params, { signal: context.signal, runtimeFence: fence }),
+      subscribeRpc: (method, params, handlers) => rpc.subscribe(method, params, handlers),
+    }
+    const runtime = {
+      openRemoteHostView: (host, expected) => {
+        assert.equal(host, 'fixture-host')
+        return remoteHostView(original, () => true, expected)
+      }
+    }
+    const { owner } = await rpc.call('runtime.owner.identity', {})
+    await assert.rejects(openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: 'wrong-runtime' }, join(work, 'mobile')))
+    const openHost = () => openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: owner.runtimeId }, join(work, 'mobile'))
+    const hostWindow = () => existingMeshDeviceWindow('host:' + owner.runtimeId)
+    await openHost()
+    window = hostWindow()
+    await waitFor("document.body.innerText.includes('Original device agent')", 'configured Host original Session')
+    assert.equal(await ev("document.body.innerText.includes('复制访问公钥')"), false)
+    const blocked = await ev("window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.owner.shutdown', {})")
+    assert.equal(blocked.error.code, 'CONTROL_PERMISSION_DENIED')
+    await clickText('Original device agent')
+    await waitFor("document.body.innerText.includes('Original mobile conversation context')", 'configured Host original conversation')
+    await ev(`(${editor}.focus(), document.execCommand('insertText', false, 'Retained configured Host draft'))`)
+    await waitFor("Object.keys(localStorage).some(key => localStorage.getItem(key).includes('Retained configured Host draft'))", 'configured Host durable draft')
+    window.destroy()
+    await openHost()
+    window = hostWindow()
+    await waitFor(`${editor}?.innerText.includes('Retained configured Host draft')`, 'configured Host draft after reopening')
+    await capture('configured-host-remote-view')
+  } finally { await rpc.dispose() }
+
 }
 exercise().then(() => app.exit(0), error => { console.error(error); app.exit(1) })
