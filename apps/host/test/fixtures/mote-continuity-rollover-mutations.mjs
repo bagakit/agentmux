@@ -3,11 +3,12 @@ const sources = new Set(['packages/core/src/mote/main-period.ts','packages/core/
 const service = 'packages/core/src/public-rpc-service.ts'
 export const mutations = {
   'source-clock-ordered': ['packages/core/src/mote/main-period.ts', '!Number.isSafeInteger(evidence.observedAt)||Number(evidence.observedAt)<0)', '!Number.isSafeInteger(evidence.observedAt)||Number(evidence.observedAt)<0||Number(evidence.observedAt)>Number(p.evaluatedAt))', '^a source Host clock ahead'],
-  'unavailable-path-removed': [service, "if(originalMain&&original&&continuity?.kind==='unavailable'", "if(false&&originalMain&&original&&continuity?.kind==='unavailable'", '^the exact unavailable owner'],
-  'automatic-opt-in-forgotten': [service, 'const policy=preference.defaults.conversationRollover', "const policy={kind:'idle' as const,idleMs:86400000}", 'keep-current never|unconfigured never'],
-  'fresh-ended-forgotten': [service, "['exited','interrupted'].includes(observed.run.state)", 'true', '^fresh-running cannot'],
-  'fresh-native-forgotten': [service, '!current.nativeHandle&&!current.observedNativeHandle&&!current.nativeSourceObservation&&', '', '^fresh-native cannot'],
-  'unknown-start-forgotten': [service, '!Object.values(current.continuityOperations??{}).some(operation=>operation.previousRun.runId===queryInputKey.expectedRun.runId&&unconfirmedMoteMainEntryOperation(operation))', 'true', '^unknown-start cannot'],
+  'unavailable-path-removed': [service, 'if (originalMain && original && (unavailableReceipt ||', 'if (false && originalMain && original && (unavailableReceipt ||', '^the exact unavailable owner'],
+  'fault-coupled-to-idle': [service, 'if (originalMain && original && (unavailableReceipt ||', "if (policy?.kind==='idle' && originalMain && original && (unavailableReceipt ||", 'automatic continuation with unconfigured'],
+  'first-send-needs-prior-receipt': [service, 'if (originalMain && original && (unavailableReceipt ||', 'if (originalMain && original && unavailableReceipt && (unavailableReceipt ||', '^the first new Query'],
+  'fresh-ended-forgotten': [service, "(run.state === 'exited' || run.state === 'interrupted')", 'true', '^fresh-running cannot'],
+  'fresh-native-forgotten': [service, '!current.nativeHandle && !current.observedNativeHandle && !current.nativeSourceObservation &&', '', '^fresh-native cannot'],
+  'unknown-start-forgotten': [service, '!Object.values(current.continuityOperations ?? {}).some(operation =>\n              operation.previousRun.runId === run.runId && unconfirmedMoteMainEntryOperation(operation))', 'true', '^unknown-start cannot'],
   'old-route-forgotten': [service, 'let route = await journal.readMoteMainInputRoute(main.identity,operationId)', 'let route = submit ? null : await journal.readMoteMainInputRoute(main.identity,operationId)', '^the exact unavailable owner'],
   'creation-revalidation-forgotten': [service, 'const decision=main&&await this.evaluateMoteRollover(main,key,journal,context)', "const decision={status:'due',decision:intent.rollover}", '^creation rejects a decision after the original native changes']
 }

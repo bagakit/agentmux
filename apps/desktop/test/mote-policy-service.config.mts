@@ -5,9 +5,7 @@ import {relative,resolve} from 'node:path'
 import base from './vitest.mote-context.config.mts'
 const root=resolve(import.meta.dirname,'../../..'),mutant=process.env.MOTE_POLICY_MUTANT
 const variants:Record<string,{file:string;edits:Array<[string,string]>}>={
-  'borrow-settings':{file:'lib/mote-main-service.ts',edits:[["if (scope.issue || saved?.status !== 'saved' || !current || saved.version !== main.documentRevision ||","if (saved?.status !== 'saved' || !current || false && (scope.issue || saved.version !== main.documentRevision ||"],["moteMainRoleRevision(saved.defaults, saved.version ?? null) !== main.roleRevision) return", "moteMainRoleRevision(saved.defaults, saved.version ?? null) !== main.roleRevision)) return"]]},
-  'missing-is-automatic':{file:'lib/mote-main-service.ts',edits:[["!policy ? 'unconfigured'", "!policy ? 'automatic'"]]},
-  'enabled-is-executing':{file:'lib/mote-main-service.ts',edits:[["已开启自动接续。新问题由保存的策略决定是否切换。", "正在切换到新的主 Agent。"]]},
+  'enabled-is-executing':{file:'lib/mote-main-service.ts',edits:[["可直接发送新消息，系统会核对原会话并接续。", "正在切换到新的主 Agent。"]]},
   'duplicate-original-faults':{file:'components/SessionPane.tsx',edits:[["moteMainService: Boolean(moteWorkface?.mainService", "moteMainService: Boolean(false && moteWorkface?.mainService"]]},
   'hide-original-actions':{file:'components/ActivityView.tsx',edits:[["!moteConversation || moteMainService ? readingAction", "!moteConversation ? readingAction"]]},
   'forget-creation-progress':{file:'components/MoteMainActions.tsx',edits:[["onPendingCreation?.(pendingCreations)","onPendingCreation?.([])"]]},

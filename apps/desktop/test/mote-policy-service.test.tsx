@@ -55,7 +55,7 @@ it('the current Main uses one common service state and one manual action while o
   const calls=setup(),container=await mounted()
   await vi.waitFor(()=>expect(container.querySelector('[data-mote-main-service] .service-window')).not.toBeNull())
   const service=container.querySelector('[data-mote-main-service]')!
-  expect(service.textContent).toContain('尚未配置自动接续')
+  expect(service.textContent).toContain('可直接发送新消息')
   expect([...service.querySelectorAll('button')].map(e=>e.textContent)).toEqual(['继续新对话'])
   expect(service.querySelector('.primary-button')).toBeNull()
   const reader=container.querySelector('.activity-feed[data-mote-conversation="true"]')!
@@ -69,16 +69,6 @@ it('the current Main uses one common service state and one manual action while o
   expect(calls.open).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled();expect(calls.ensure).not.toHaveBeenCalled()
 })
 
-it('saved automatic policy explains the next new question without inventing a switch or starting work',async()=>{
-  const calls=setup('automatic'),container=await mounted()
-  await vi.waitFor(()=>expect(container.querySelector('[data-mote-main-service]')?.textContent).toContain('已开启自动接续'))
-  const service=container.querySelector('[data-mote-main-service]')!
-  expect(service.textContent).toContain('新问题由保存的策略决定是否切换')
-  expect(service.textContent).not.toContain('正在')
-  expect(service.querySelectorAll('button').length).toBe(0)
-  expect(calls.open).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled();expect(calls.ensure).not.toHaveBeenCalled()
-})
-
 it('keep-current offers one explicit new conversation and preserves the original draft and unknown query',async()=>{
   const calls=setup('keep-current')
   const key=moteEntryDraftKey({workspace:scratchWorkspace,topic:moteTopics[0]!,rootPath:scratchTopicLogicalPath(scratchWorkspace,moteTopics[0]!)!})
@@ -86,22 +76,12 @@ it('keep-current offers one explicit new conversation and preserves the original
   const old={operationId:'original-query',text:'Old question waiting for the original Agent',status:'deferred',runId:defaultAgent.control.run.runId,promptCondition:null,inputIntakeStarted:true,error:'Original reply unknown'}
   useAppStore.setState({agentSteerQueues:{[defaultAgent.id]:[old as any]}})
   const container=await mounted()
-  await vi.waitFor(()=>expect(container.querySelector('[data-mote-main-service]')?.textContent).toContain('已设为保留当前对话'))
+  await vi.waitFor(()=>expect(container.querySelector('[data-mote-main-service]')?.textContent).toContain('可直接发送新消息'))
   await act(async()=>button(container.querySelector('[data-mote-main-service]')!,'继续新对话')!.click())
   await vi.waitFor(()=>expect(container.textContent).toContain('旧对话和未确认的消息留在原处'))
   expect(useLauncherState.getState().drafts[key]?.prompt).toBe('Original unsent draft')
   expect(useAppStore.getState().agentSteerQueues[defaultAgent.id]).toEqual([old])
   expect(calls.open).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled()
-})
-
-it('unconfirmed settings offer the original settings read rather than claiming automatic is enabled',async()=>{
-  const calls=setup('unconfirmed'),container=await mounted()
-  await vi.waitFor(()=>expect(container.querySelector('[data-mote-main-service]')?.textContent).toContain('接续设置尚未确认'))
-  const service=container.querySelector('[data-mote-main-service]')!
-  expect(service.textContent).not.toContain('已开启')
-  await act(async()=>button(service,'核对接续设置')!.click())
-  await vi.waitFor(()=>expect(document.querySelector('.mote-quick-mode-dialog')).not.toBeNull())
-  expect(calls.open).not.toHaveBeenCalled();expect(calls.ensure).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled()
 })
 
 it('background recovery stays in the Main actions and reads only the original Run',async()=>{
@@ -144,15 +124,17 @@ it('an unknown original creation opens its existing progress and never creates a
   expect(calls.open).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled();expect(calls.ensure).not.toHaveBeenCalled()
 })
 
-it.each(['role','document','position'] as const)('a saved automatic policy with a different %s does not describe this Main as automatic',async(kind)=>{
-  const calls=setup('automatic'),topic=calls.topics[0]!
-  topic.quickMode={status:'saved',version:kind==='document'?'different-document':'original-file',defaults:{...calls.defaults,
-    ...(kind==='role'?{conversationRevision:'different-role'}:{}),...(kind==='position'?{conversation:{...reference,regionId:'different-region'}}:{})}}
-  const container=await mounted()
-  await vi.waitFor(()=>expect(container.querySelector('[data-mote-main-service]')?.textContent).toContain('接续设置尚未确认'))
-  expect(container.querySelector('[data-mote-main-service]')?.textContent).not.toContain('已开启自动接续')
-  expect(button(container.querySelector('[data-mote-main-service]')!,'核对接续设置')).toBeDefined()
-  expect(calls.open).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled()
+it.each(['automatic', 'unconfirmed'] as const)('the %s idle preference never authorizes background replacement', async policy => {
+  const calls = setup(policy), container = await mounted()
+  const service = await vi.waitFor(() => {
+    const element = container.querySelector('[data-mote-main-service]')
+    expect(element?.textContent).toContain('可直接发送新消息')
+    return element!
+  })
+  expect(service.textContent).not.toContain('正在切换')
+  expect(calls.open).not.toHaveBeenCalled()
+  expect(calls.send).not.toHaveBeenCalled()
+  expect(calls.ensure).not.toHaveBeenCalled()
 })
 
 it('the original typed unavailable decision reaches the full App new-question surface without mislabelling it as idle',async()=>{
@@ -164,7 +146,7 @@ it('the original typed unavailable decision reaches the full App new-question su
     evaluatedAt:2,queryOperationId:operationId,creationOperationId:'new-query-creation'}
   const container=await mounted()
   await act(async()=>useAppStore.setState({agentSteerQueues:{[defaultAgent.id]:[old,{...old,operationId,text:'A separately new question',mainRollover}] as any}}))
-  await vi.waitFor(()=>expect(container.textContent).toContain('保存的接续策略为这条新问题选择新对话'))
+  await vi.waitFor(()=>expect(container.textContent).toContain('上一轮无法恢复，这条新消息由新对话接续'))
   expect(container.textContent).not.toContain('空闲策略承接原输入')
   expect(useAppStore.getState().agentSteerQueues[defaultAgent.id]?.[0]).toEqual(old)
   expect(calls.open).not.toHaveBeenCalled();expect(calls.send).not.toHaveBeenCalled()

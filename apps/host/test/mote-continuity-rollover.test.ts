@@ -21,7 +21,7 @@ vi.mock('node:child_process', async importOriginal => {
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 async function facts(value: unknown) { if (process.env.MOTE_POLICY_FACTS) await appendFile(process.env.MOTE_POLICY_FACTS, JSON.stringify(value) + '\n') }
-async function fixture(policy: 'idle' | 'keep-current' | 'unconfigured' = 'idle') {
+async function fixture(policy: 'idle' | 'keep-current' | 'unconfigured' = 'idle', observeRecovery: boolean | 'previous-attachment' = true) {
   const f = await createMoteConversationStartFixture({ providerId: 'claude' }); closes.push(f.close)
   await facts({ scenario: 'private-root', root: f.h.root })
   await f.start('original-main'); await f.settledSetup('original-main')
@@ -44,7 +44,10 @@ async function fixture(policy: 'idle' | 'keep-current' | 'unconfigured' = 'idle'
   const { recovery: _recovery, ...oldSubmit } = old
   await f.rpc.call('space.mote.dialogue.input.submit', oldSubmit)
   let original = await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: old.input.operationId })
-  await vi.waitFor(async () => { original = await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: old.input.operationId }); expect(original.input?.status).toBe('unknown') })
+  const observer = f.h.inner.inputWaitingRecipients.get(session.agentSessionId)?.pending
+  if (observer) await observer
+  original = await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: old.input.operationId })
+  expect(original.input?.status).toBe('unknown')
   f.h.inner.kernel.input = input
   const before = (await f.h.store.readMetadata(session.agentSessionId))!
   const { nativeHandle: _native, nativeBinding: _binding, nativeSourceObservation: _source, nativeConfirmation: _confirmation, observedNativeHandle: _observed, nativeTurnEnds: _ends, nativeInteractionEnds: _interactions, nativeSubagents: _subagents, currentActivity: _activity, recoveryActivity: _recoveryActivity, ...withoutNative } = before
@@ -54,8 +57,14 @@ async function fixture(policy: 'idle' | 'keep-current' | 'unconfigured' = 'idle'
   f.h.inner.kernel.status = vi.fn(async (id: string) => id === session.run.runId && ended
     ? { ...await status(id), state: { type: 'exited', code: 0, signal: null }, acceptedInputBytes: null } : await status(id))
   const entry = { target: f.target, expectedRoleRevision: main.roleRevision!, reference: main.current!, expectedRun: session.run, operationId: 'original-unavailable-entry' }
-  const source = await f.rpc.call('space.mote.dialogue.recovery.ensure', entry)
-  expect(source.operation).toMatchObject({ kind: 'unavailable', reason: 'native-handle-unavailable', previousRun: session.run, evidence: { kind: 'run-ended' } })
+  if (observeRecovery === 'previous-attachment') {
+    ended = false
+    const attached = await f.rpc.call('space.mote.dialogue.recovery.ensure', { ...entry, operationId: 'previous-main-attachment' })
+    expect(attached.operation?.kind).toBe('reattachable')
+    ended = true
+  }
+  const source = observeRecovery === true ? (await f.rpc.call('space.mote.dialogue.recovery.ensure', entry)).operation : null
+  if (observeRecovery === true) expect(source).toMatchObject({ kind: 'unavailable', reason: 'native-handle-unavailable', previousRun: session.run, evidence: { kind: 'run-ended' } })
   const cli = (args: string[], value?: unknown, managed = false) => runSourceObjectCli(['--endpoint', 'unix:' + f.server.path, ...args], objectCliEnvironment(f.h.root, managed ? {
     AGENTMUX_AGENT_SESSION_ID: 'source', AGENTMUX_AGENT_CAPABILITY: f.h.capability
   } : {}), value === undefined ? '' : JSON.stringify(value), 30000, new URL('./fixtures/mote-continuity-rollover-loader.mjs', import.meta.url))
@@ -66,11 +75,11 @@ async function fixture(policy: 'idle' | 'keep-current' | 'unconfigured' = 'idle'
         sourceOperationId: decision.creationOperationId + ':source', bindOperationId: decision.creationOperationId + ':bind', handover: true, rollover: decision,
         deferredInput: { operationId: request.input.operationId, prompt: request.input.prompt } } })
   }
-  return { ...f, mainSnapshot: main, session, source: source.operation!, entry, query, old: oldSubmit, original, savePolicy, cli, open, setEnded: (value: boolean) => { ended = value } }
+  return { ...f, mainSnapshot: main, session, source: source!, entry, query, old: oldSubmit, original, savePolicy, cli, open, setEnded: (value: boolean) => { ended = value } }
 }
 
-it('the exact unavailable owner gives only a new Query one automatic decision and public CLI setup binds it without replaying the old unknown Query', async () => {
-  const f = await fixture(), query = f.query('new-after-unavailable'), starts = f.h.started.length, writes = f.h.inner.kernel.input.mock.calls.length
+it.each(['unconfigured', 'keep-current', 'idle'] as const)('the exact unavailable owner gives a new Query automatic continuation with %s idle settings', async policy => {
+  const f = await fixture(policy), query = f.query('new-after-unavailable'), starts = f.h.started.length, writes = f.h.inner.kernel.input.mock.calls.length
   await f.rpc.call('space.mote.dialogue.read', { target: f.target }); await f.rpc.call('space.mote.dialogue.recovery.inspect', f.entry)
   expect(f.h.started).toHaveLength(starts); expect(f.h.inner.kernel.input).toHaveBeenCalledTimes(writes)
   const cli = await f.cli(['space', 'mote', 'dialogue', 'input', 'submit', '--input', '-'], query)
@@ -80,7 +89,7 @@ it('the exact unavailable owner gives only a new Query one automatic decision an
   expect(due.route).toBeNull(); expect(due.recovery).toBeUndefined()
   const decision = due.rollover.decision
   expect(decision).toMatchObject({ queryInputKey: { kind: 'prompt', agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: query.input.operationId },
-    policy: { kind: 'continuity-unavailable', idleMs: 86400000 }, continuity: { operationId: f.source.operationId, previousRun: f.session.run, reason: 'native-handle-unavailable', evidence: f.source.evidence } })
+    policy: { kind: 'continuity-unavailable' }, continuity: { operationId: f.source.operationId, previousRun: f.session.run, reason: 'native-handle-unavailable', evidence: f.source.evidence } })
   expect(parseMoteMainRolloverDecision(decision)).toEqual(decision)
   expect((await f.rpc.call('space.mote.dialogue.input.submit', query)).rollover?.decision?.creationOperationId).toBe(decision.creationOperationId)
   expect(await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: query.input.operationId })).toEqual({ route: null, record: null, input: null })
@@ -105,13 +114,47 @@ it('the exact unavailable owner gives only a new Query one automatic decision an
   await facts({ scenario: 'public-unavailable-rollover', root: f.h.root, source: f.source, due, bound, oldBefore: f.original, oldAfter: await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: f.old.input.operationId }), startsBefore: starts, startsAfter: f.h.started.length, writesBefore: writes, writesAfter: after })
 })
 
-it.each(['keep-current', 'unconfigured'] as const)('%s never turns unavailable into automatic replacement', async policy => {
-  const f = await fixture(policy), query = f.query('new-with-' + policy), starts = f.h.started.length
-  const result = await f.rpc.call('space.mote.dialogue.input.submit', query)
-  expect(result.disposition).toBeUndefined(); expect(result.rollover?.status).toBe('keep-current')
-  expect(result.route?.reference).toEqual(f.mainSnapshot.current)
-  expect(f.h.started).toHaveLength(starts); expect((await f.main.readCurrentMoteMain(f.target)).current).toEqual(f.mainSnapshot.current)
-  expect(await f.rpc.call('space.mote.dialogue.input.submit', f.old)).toEqual(f.original)
+it.each(['unchanged', 'late receipt', 'previous-attachment'] as const)('the first new Query can continue with %s recovery facts', async scenario => {
+  const f = await fixture('unconfigured', scenario === 'previous-attachment' ? scenario : false)
+  const query = f.query('first-send-after-exit'), starts = f.h.started.length, writes = f.h.inner.kernel.input.mock.calls.length
+  const original = await f.h.client.readAgentSession(f.session.agentSessionId)
+  expect(original?.continuity?.kind).toBe(scenario === 'previous-attachment' ? 'reattachable' : undefined)
+  const due = await f.rpc.call('space.mote.dialogue.input.submit', query)
+  expect(due.disposition).toBe('rollover-required')
+  expect(due.route).toBeNull()
+  expect(f.h.started).toHaveLength(starts)
+  expect(f.h.inner.kernel.input).toHaveBeenCalledTimes(writes)
+  if (scenario === 'late receipt') {
+    const receipt = await f.rpc.call('space.mote.dialogue.recovery.ensure', f.entry)
+    expect(receipt.operation?.kind).toBe('unavailable')
+  }
+  const decision = due.rollover!.decision!
+  expect((await f.open(decision, query)).outcome).toBe('opened')
+  const bound = await f.settledSetup(decision.creationOperationId)
+  expect(bound.binding).toBe('confirmed')
+  expect(bound.deferredInput?.route?.key.submissionId).toBe(query.input.operationId)
+  expect(await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: f.old.input.operationId })).toEqual(f.original)
+  expect(f.h.started).toHaveLength(starts + 1)
+})
+
+it('a first send treats an unreadable lifecycle reservation as unknown', async () => {
+  const f = await fixture('unconfigured', false), query = f.query('uncertain-first-send')
+  const starts = f.h.started.length
+  vi.spyOn(f.h.store, 'readLifecycleReservation').mockRejectedValue(new Error('Original lifecycle read failed'))
+  const result = await f.rpc.call('space.mote.dialogue.input.submit', query).catch(error => ({ error }))
+  expect('disposition' in result ? result.disposition : undefined).toBeUndefined()
+  expect(f.h.started).toHaveLength(starts)
+  expect((await f.main.readCurrentMoteMain(f.target)).current).toEqual(f.mainSnapshot.current)
+})
+
+it('an exact original turn condition cannot turn into a new Main query', async () => {
+  const f = await fixture('unconfigured'), query = f.query('conditional-original-send')
+  const { recovery: _recovery, input: { admissionIntent: _intent, ...original }, ...target } = query
+  const result = await f.rpc.call('space.mote.dialogue.input.submit',
+    { ...target, input: { ...original, afterSubmissionId: f.old.input.operationId } }).catch(error => ({ error }))
+  expect('disposition' in result ? result.disposition : undefined).toBeUndefined()
+  expect((await f.main.readCurrentMoteMain(f.target)).current).toEqual(f.mainSnapshot.current)
+  expect(f.h.started).toHaveLength(1)
 })
 
 it.each(['run-unknown', 'other-receipt', 'other-role', 'provider-unavailable', 'unknown-start', 'fresh-running', 'fresh-native', 'fresh-status-gap'] as const)(
@@ -119,15 +162,15 @@ it.each(['run-unknown', 'other-receipt', 'other-role', 'provider-unavailable', '
     const f = await fixture(), starts = f.h.started.length, query = f.query('new-with-' + variant)
     if (variant === 'fresh-running') {
       const status = f.h.client.statusAgent.bind(f.h.client)
-      vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async id => {
-        const result = await status(id)
+      vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async (id, options) => {
+        const result = await status(id, options)
         return id !== f.session.agentSessionId ? result : { ...result, run: { ...result.run, state: 'running' as const } }
       })
     } else if (variant === 'fresh-native' || variant === 'fresh-status-gap') {
       const status = f.h.client.statusAgent.bind(f.h.client)
-      vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async id => {
+      vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async (id, options) => {
         if (id === f.session.agentSessionId && variant === 'fresh-status-gap') throw new Error('Original Runtime observation unavailable')
-        const result = await status(id)
+        const result = await status(id, options)
         return id !== f.session.agentSessionId ? result : { ...result, session: { ...result.session,
           nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'later-original-native-source' } } }
       })
@@ -147,8 +190,8 @@ it.each(['run-unknown', 'other-receipt', 'other-role', 'provider-unavailable', '
       })
       if (variant === 'unknown-start') {
         const status = f.h.client.statusAgent.bind(f.h.client)
-        vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async id => {
-          const result = await status(id)
+        vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async (id, options) => {
+          const result = await status(id, options)
           return id !== f.session.agentSessionId ? result : { ...result, session: { ...result.session, continuityOperations: { ...result.session.continuityOperations,
             'original-unknown-start': { ...f.source, operationId: 'original-unknown-start', kind: 'starting' as const, reason: 'operation-unconfirmed' } } } }
         })
@@ -164,13 +207,12 @@ it.each(['run-unknown', 'other-receipt', 'other-role', 'provider-unavailable', '
     expect(old).toEqual(f.original)
   })
 
-it.each(['policy', 'role', 'running', 'native', 'query-claimed'] as const)('creation rejects a decision after the original %s changes', async variant => {
+it.each(['role', 'running', 'native', 'query-claimed'] as const)('creation rejects a decision after the original %s changes', async variant => {
   const f = await fixture(), query = f.query('new-before-' + variant), due = await f.rpc.call('space.mote.dialogue.input.submit', query)
   expect(due.disposition).toBe('rollover-required')
   const decision = due.rollover!.decision!, starts = f.h.started.length
   const frozen = moteMainBaseline(moteQuickBaseline(await f.rpc.call('space.mote.preferences.read', { kind: 'quick', target: f.target }))!)
-  if (variant === 'policy') await f.savePolicy('keep-current', 'later-policy')
-  else if (variant === 'role') {
+  if (variant === 'role') {
     const read = await f.rpc.call('space.mote.preferences.read', { kind: 'quick', target: f.target }), baseline = moteQuickBaseline(read)!
     const { conversation: _conversation, ...values } = baseline.defaults
     expect((await f.rpc.call('space.mote.preferences.save', { kind: 'quick', target: f.target, operationId: 'later-role', baseline, values,
@@ -178,8 +220,8 @@ it.each(['policy', 'role', 'running', 'native', 'query-claimed'] as const)('crea
   } else if (variant === 'running') f.setEnded(false)
   else if (variant === 'native') {
     const status = f.h.client.statusAgent.bind(f.h.client)
-    vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async id => {
-      const result = await status(id)
+    vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async (id, options) => {
+      const result = await status(id, options)
       return id !== f.session.agentSessionId ? result : { ...result, session: { ...result.session,
         nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-appeared-before-creation' } } }
     })
@@ -216,7 +258,7 @@ it('strict public decision and person creation keep source and caller authority 
   expect(denied.code).not.toBe(0); expect(denied.stdout + denied.stderr).toContain('CONTROL_PERMISSION_DENIED')
   expect(f.h.started).toHaveLength(starts)
   const help = await f.cli(['space', 'mote', 'dialogue', 'input', 'submit', '--help'])
-  expect(help.code).toBe(0); expect(help.stdout).toContain('continuity-unavailable'); expect(help.stdout).toContain('Keep-current/unconfigured')
+  expect(help.code).toBe(0); expect(help.stdout).toContain('continuity-unavailable'); expect(help.stdout).toContain('independently of idle rotation')
 })
 
 it('a source Host clock ahead does not invalidate the exact unavailable receipt or creation revalidation', async () => {
@@ -230,7 +272,7 @@ it('a source Host clock ahead does not invalidate the exact unavailable receipt 
     return value
   }
   vi.spyOn(f.h.client, 'readAgentSession').mockImplementation(async id => { const value = await read(id); return value && sourceClock(value) })
-  vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async id => { const value = await status(id); return { ...value, session: sourceClock(value.session) } })
+  vi.spyOn(f.h.client, 'statusAgent').mockImplementation(async (id, options) => { const value = await status(id, options); return { ...value, session: sourceClock(value.session) } })
   const query = f.query('new-from-ahead-clock'), due = await f.rpc.call('space.mote.dialogue.input.submit', query)
   expect(due.disposition).toBe('rollover-required')
   const decision = due.rollover!.decision!

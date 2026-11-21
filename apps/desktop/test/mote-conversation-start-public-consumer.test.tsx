@@ -150,13 +150,28 @@ it('a message held while the role owner was read goes out once as the welcome\'s
   expect(f.open).toHaveBeenCalledOnce(); expect(f.h.started).toHaveLength(1)
 }, 45_000)
 
-async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference) {
+async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference, ended = false) {
   const f = await originalWelcome('claude')
-  await f.start('auto-original-main', 'Original human query before the native turn')
-  await f.setup('auto-original-main')
-  const idle = await f.qualifyMainIdle(1), reference = idle.snapshot.current!, native = idle.session!
-  expect(native.currentActivity?.state).toBe('idle')
-  const session = { ...moteAgent(reference.sessionId, null, 'waiting'), providerId: 'claude', executorId: 'saved', workspacePath: native.workspacePath,
+  await f.start('auto-original-main', ended ? undefined : 'Original human query before the native turn')
+  await f.settledSetup('auto-original-main')
+  const idle = ended
+    ? { snapshot: await f.main.readCurrentMoteMain(f.target), session: null }
+    : await f.qualifyMainIdle(1)
+  const reference = idle.snapshot.current!
+  const native = idle.session ?? (await f.h.client.readAgentSession(reference.sessionId))!
+  if (ended) {
+    const metadata = (await f.h.store.readMetadata(native.agentSessionId))!
+    const { nativeHandle: _handle, nativeConfirmation: _confirmation, nativeBinding: _binding, ...withoutLocator } = metadata
+    await f.h.store.compareAndSwapMetadata(metadata, withoutLocator)
+    await f.h.inner.registry.load('local')
+    const status = f.h.inner.kernel.status
+    f.h.inner.kernel.status = vi.fn(async (runId: string) => {
+      const observed = await status(runId)
+      return runId === native.run.runId ? { ...observed, state: { type: 'exited', code: 0, signal: null } } : observed
+    })
+  } else expect(native.currentActivity?.state).toBe('idle')
+  const session = { ...moteAgent(reference.sessionId, null, 'waiting'), ...(ended ? { processState: 'exited' as const } : {}),
+    providerId: 'claude', executorId: 'saved', workspacePath: native.workspacePath,
     control: { kind: 'agent' as const, hostId: reference.hostId, agentSessionId: reference.sessionId, run: native.run } }
   const topic = await topicAt(f.scope.workspace, dirname(f.path))
   expect(topic).not.toBeNull()
@@ -164,7 +179,9 @@ async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference) {
   const operationId = 'actual_ui_auto_query', prompt = 'Carry this original new Query to the next bound Main'
   const binding = { expectedRun: native.run, admissionIntent: { kind: 'manual-actor' as const } }
   const queue = { operationId, text: prompt, enqueuedAt: Date.now(), status: 'queued' as const, origin: 'manual' as const,
-    sourceChannel: 'api' as const, runId: native.run.runId, promptCondition: null, directInputBinding: binding, directInputControl: session.control,
+    sourceChannel: 'api' as const, runId: native.run.runId, promptCondition: null,
+    ...(ended ? { resumeInputIntent: { control: session.control, input: { submissionId: operationId, prompt, authorHuman: true, sourceChannel: 'api' as const } } }
+      : { directInputBinding: binding, directInputControl: session.control }),
     moteMain: { target: f.target, expectedRoleRevision: idle.snapshot.roleRevision! },
     ...(focusTask ? { focusTask, agentMuxNote: agentInputGuidance({ moteGuidance: true, focusTask }) } : {}) }
   useAppStore.setState({ tabs: projected.tabs as never, layouts: projected.layouts, sessions: [session],
@@ -172,7 +189,7 @@ async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference) {
     agentSteerQueues: { [session.id]: [queue] }, agentComposerDrafts: { [session.id]: 'Separate original unsent composer draft' } })
   // Execute the original Main method. Only operation tracking/transport connect to the isolated real Host.
   const controller = Object.create(RuntimeController.prototype) as RuntimeController
-  Object.assign(controller, { trackHostOperation: (_host: unknown, call: () => unknown) => call(),
+  Object.assign(controller, { trackHostOperation: (_host: unknown, call: () => unknown) => call(), connectedClient: async () => f.h.client,
     callOriginalCore: (_host: unknown, method: string, input: unknown) => f.rpc.call(method as never, input as never) })
   const envelopes: Awaited<ReturnType<typeof sessionInputWriteResult>>[] = []
   vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (_control, key) => (await f.rpc.call('agent.input.inspect', { key })).input ?? null)
@@ -180,13 +197,15 @@ async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference) {
     const envelope = await sessionInputWriteResult(() => controller.submitPrompt(control, text, id, condition, undefined, choice, human, note, channel))
     envelopes.push(envelope); return unwrapSessionInputWriteResult(envelope)
   })
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation((control, workspace, id, request) =>
+    controller.recoverSession(control, useAppStore.getState().config!, workspace, id, request))
   const before = f.h.inner.kernel.input.mock.calls.length
   let dispatchIssue: unknown
   await useAppStore.getState().sendQueuedAgentSteer(session.id, operationId).catch(error => { dispatchIssue = error })
-  expect(submit).toHaveBeenCalledOnce()
+  expect(ended ? recover : submit).toHaveBeenCalledOnce()
   const due = useAppStore.getState().agentSteerQueues[session.id]![0]!
   expect(due.mainRollover?.queryOperationId, JSON.stringify({ due, envelopes, dispatchIssue })).toBe(operationId)
-  expect(envelopes[0]?.ok).toBe(false)
+  if (!ended) expect(envelopes[0]?.ok).toBe(false)
   expect(f.h.inner.kernel.input).toHaveBeenCalledTimes(before)
   expect(dispatchIssue).toBeUndefined()
   expect(due.error).toBeUndefined(); expect(due.logId).toBeUndefined()
@@ -196,8 +215,9 @@ async function originalAutomatic(focusTask?: AgentMuxFocusTaskReference) {
   return { f, idle, reference, native, session, topic: topic!, operationId, prompt, before, due, node, binding }
 }
 
-it('actual Desktop ordered queue and Composer carry an original Core native-idle rollover into real no-input Host binding before Query delivery', async () => {
-  const { f, reference, native, session, operationId, prompt, before, due, node } = await originalAutomatic()
+it.each(['native-idle', 'confirmed end'] as const)('actual Desktop queue delivers the new Main query exactly once after %s', async cause => {
+  const { f, reference, native, session, operationId, prompt, before, due, node } = await originalAutomatic(undefined, cause === 'confirmed end')
+  expect(due.mainRollover?.policy.kind).toBe(cause === 'native-idle' ? 'idle' : 'continuity-unavailable')
   let resume!: () => void
   const held = new Promise<void>(resolve => { resume = resolve })
   closes.push(() => resume())
