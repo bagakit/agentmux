@@ -10,6 +10,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { HostConfig } from '../../../../shared/contracts'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { api } from '../../lib/api'
+import { connectionFailureLabel } from '../../lib/host-transport'
 import './host-runtime-panel.css'
 
 const RefreshIcon = semanticIconComponent('action.refresh')
@@ -146,6 +147,7 @@ export function HostRuntimePanel({ host, committed, active, ownerTarget }: { hos
     return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer) }
   }, [target, committedTarget, host.id, active, saved, visible, revision])
   const current = state.target === target ? state.current : undefined
+  const transport = current?.remoteTransport
   const retained = state.target === target ? state.confirmed : undefined
   const owner = value(retained?.owner), native = value(retained?.nativeIdentity), diagnostic = value(retained?.diagnostics), resources = value(retained?.resources)
   const busy = active && visible && saved && state.target === target && state.busy === true
@@ -179,6 +181,10 @@ export function HostRuntimePanel({ host, committed, active, ownerTarget }: { hos
       <details className="host-runtime__details" data-diagnostics><summary>Service identities &amp; capabilities</summary>
         <dl>
           <div><dt>Host route</dt><dd><code>{host.id}</code></dd></div>
+          {transport?.transport ? <div><dt>{transport.state === 'connected' ? 'Active transport' : 'Last confirmed transport'}</dt>
+            <dd>{transport.transport === 'ssh' ? 'SSH' : 'Tailcat'}</dd></div> : null}
+          {transport?.failures?.map(failure => <div key={failure.candidate + failure.phase}><dt>{failure.candidate === 'ssh' ? 'SSH' : 'Tailcat'}</dt>
+            <dd>{connectionFailureLabel(failure)}</dd></div>)}
           {host.kind === 'ssh' ? <div><dt>Runtime binding</dt><dd><code>{host.runtimeId ?? 'Not confirmed'}</code></dd></div> : null}
           <div><dt>Semantic Runtime</dt><dd><code>{owner?.runtimeId ?? 'Unconfirmed'}</code></dd></div>
           <div><dt>Core instance</dt><dd><code>{owner?.ownerInstanceId ?? 'Unconfirmed'}</code></dd></div>

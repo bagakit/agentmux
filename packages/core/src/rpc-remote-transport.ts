@@ -43,13 +43,21 @@ export class AgentMuxRpcRemoteTransport {
       this.channels.add(value)
       return value
     }
+    const establish = async (candidate: 'ssh' | 'tailcat', value: AgentMuxRpcStdioProcessTransport) => {
+      try { await value.establish() }
+      catch (error) {
+        if (!this.closed) this.observation.failures = [...(this.observation.failures ?? []), { candidate, phase: 'transport',
+          outcome: error instanceof AgentMuxError && error.code === 'CONTROL_TIMEOUT' ? 'unconfirmed' : 'failed' }]
+        throw error
+      }
+    }
     this.selection = (async () => {
       let chosen: AgentMuxRpcStdioProcessTransport
       let transport: 'ssh' | 'tailcat' = endpoint.transport, fallback = false
       if (endpoint.transport === 'tailcat') chosen = channel('tailcat', agentMuxRpcTailcatArguments(endpoint))
       else {
         chosen = channel('ssh', sshArgs!, endpoint.socketPath)
-        try { await chosen.establish() }
+        try { await establish('ssh', chosen) }
         catch (error) {
           if (this.closed || !endpoint.tailcat || !(error instanceof AgentMuxError) ||
               !['CONTROL_UNAVAILABLE', 'CONTROL_CONNECTION_FAILED', 'CONTROL_TIMEOUT'].includes(error.code)) throw error
@@ -58,11 +66,11 @@ export class AgentMuxRpcRemoteTransport {
           transport = 'tailcat'; fallback = true
         }
       }
-      await chosen.establish()
+      if (transport === 'tailcat') await establish('tailcat', chosen)
       if (this.closed) throw new AgentMuxError('RPC connection was disposed before dispatch.', 'CONTROL_CANCELLED')
       if (!this.channels.has(chosen)) throw new AgentMuxError('The remote channel closed during establishment. Its owner and Runs were retained.', 'CONTROL_UNAVAILABLE')
       this.selected = chosen
-      this.observation = { state: 'connected', transport, fallback, establishedAt: Date.now() }
+      this.observation = { ...this.observation, state: 'connected', transport, fallback, establishedAt: Date.now() }
       return chosen
     })()
     void this.selection.catch(() => { this.observation.state = 'disconnected'; this.onClose() })
@@ -111,7 +119,10 @@ export class AgentMuxRpcRemoteTransport {
     }
   }
   /** Read only local carrier facts; never establish a channel or send a request. */
-  remoteTransportObservation(): RemoteTransportObservation { return { ...this.observation, observedAt: Date.now() } }
+  remoteTransportObservation(): RemoteTransportObservation {
+    const { failures, ...observation } = this.observation
+    return { ...observation, observedAt: Date.now(), ...(failures ? { failures: failures.map(failure => ({ ...failure })) } : {}) }
+  }
   async open(request: JSONRPCRequest, receive: (frame: unknown) => void, end: (error?: Error) => void,
     signal: AbortSignal, dispatch: () => void, options: { cancelOpening?: boolean; runtimeId?: string } = {}): Promise<{ dispose(): Promise<void> }> {
     let channel: AgentMuxRpcStdioProcessTransport
