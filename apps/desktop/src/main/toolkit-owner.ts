@@ -10,7 +10,7 @@ import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, parseMetricsObservation, AGENTMUX_C
 import { ToolkitFailureCapture, toolkitFailureError, parseToolkitPerformanceFailure, parseToolkitPerformanceFailureDetails,
   type ToolkitPerformanceIssue, type ToolkitPerformanceFailure, type ToolkitPerformanceFailureDetails, type ToolkitPerformanceFailureStage } from '@agentmux/core/toolkit-performance-failure'
 import { readPerformanceScript, type PerformanceLaunch } from './toolkit-asset.js'
-import { bundledToolkitTools, bundledToolkitScript } from './toolkit-bundled.js'
+import { bundledToolkitIds, bundledToolkitTool, bundledToolkitTools, bundledToolkitScript } from './toolkit-bundled.js'
 import type { ToolkitRunPort } from './toolkit-run-port.js'
 import { CustomToolkitOwner } from './toolkit-custom-owner.js'
 import { executeToolkitConfig, prepareToolkitConfig, toolkitTools } from './toolkit-config.js'
@@ -679,13 +679,13 @@ export class ToolkitOwner implements AgentMuxToolkitPort {
     inspectTuiCreation?(prepared: AgentMuxPreparedTerminal, includeRetirementBlocker?: true): Promise<TerminalCreationInspection>
     retireTuiCreation?(prepared: AgentMuxPreparedTerminal, runtimeId: string): Promise<TerminalCreationInspection>
     enabled(): boolean; config: ConfigOwner; receiptPath: string; mainPid?: number; now?: () => number }) {
-    const receipts = new ToolkitReceiptStore(args.receiptPath, () => ['performance', ...bundledToolkitTools(args.launch(), args.config.current).map(tool => tool.id), ...toolkitTools(args.config.current).map(tool => tool.id)])
+    const receipts = new ToolkitReceiptStore(args.receiptPath, () => ['performance', ...bundledToolkitIds, ...toolkitTools(args.config.current).map(tool => tool.id)])
     this.performance = new PerformanceToolkitOwner({ ...args, receipts, failures: new PerformanceFailureStore(join(dirname(args.receiptPath), 'toolkit-performance-failure.json')) })
     const launch = args.launch()
     this.custom = new CustomToolkitOwner({ config: args.config, openRunPort: args.openRunPort,
       ...(args.inspectTuiCreation ? { inspectTuiCreation: args.inspectTuiCreation } : {}),
       ...(args.retireTuiCreation ? { retireTuiCreation: args.retireTuiCreation } : {}),
-      runner: launch.runner, env: launch.env, snapshotRoot: join(dirname(args.receiptPath), 'toolkit-snapshots'), bundled: () => bundledToolkitTools(args.launch(), args.config.current), ...(args.now ? { now: args.now } : {}),
+      runner: launch.runner, env: launch.env, snapshotRoot: join(dirname(args.receiptPath), 'toolkit-snapshots'), bundled: { ids: bundledToolkitIds, get: (current, id) => bundledToolkitTool(args.launch(), current, id) }, ...(args.now ? { now: args.now } : {}),
       receipts })
   }
   prepareConfig(current: AppConfig, next: AppConfig): Promise<AppConfig> {

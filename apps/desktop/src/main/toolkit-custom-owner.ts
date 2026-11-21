@@ -49,12 +49,12 @@ export class CustomToolkitOwner {
   constructor(private readonly args: { config: ConfigOwner; receipts: Pick<ToolkitReceiptStore, 'read' | 'save'>
     inspectTuiCreation?(prepared: AgentMuxPreparedTerminal, includeRetirementBlocker?: true): Promise<TerminalCreationInspection>
     retireTuiCreation?(prepared: AgentMuxPreparedTerminal, runtimeId: string): Promise<TerminalCreationInspection>
-    openRunPort(): Promise<ToolkitRunPort>; runner: string; env: Record<string, string>; snapshotRoot?: string; bundled?: () => ToolkitToolDefinition[]; now?: () => number }) {}
+    openRunPort(): Promise<ToolkitRunPort>; runner: string; env: Record<string, string>; snapshotRoot?: string; bundled?: { ids: readonly string[]; get(current: AppConfig, id: string): ToolkitToolDefinition | undefined }; now?: () => number }) {}
   private now() { return (this.args.now ?? Date.now)() }
-  private configurations() { return [...(this.args.bundled?.() ?? []), ...toolkitTools(this.args.config.current)] }
+  private configuredIds() { return new Set([...(this.args.bundled?.ids ?? []), ...toolkitTools(this.args.config.current).map(tool => tool.id)]) }
   private configuration(id: string) { return this.configurationFrom(this.args.config.current, id) }
   private configurationFrom(current: AppConfig, id: string) {
-    return this.args.bundled?.().find(tool => tool.id === id) ?? findToolkitTool(current, id)
+    return this.args.bundled?.get(current, id) ?? findToolkitTool(current, id)
   }
   private newTool(id: string, parent: Tool | null = null): Tool {
     return { id, parent, display: null, displayReaders: 0, saving: Promise.resolve(), successful: null, evaluationRequest: null, loading: null,
@@ -119,7 +119,7 @@ export class CustomToolkitOwner {
     for (const lease of [...tool.leases]) try { lease.snapshot(value) } catch { lease.release() }
   }
   configurationChanged() {
-    const ids = new Set(this.configurations().map(tool => tool.id))
+    const ids = this.configuredIds()
     for (const [id, tool] of this.tools) {
       if (ids.has(id)) { if (tool.leases.size) this.publish(tool); continue }
       if (tool.admission) continue
@@ -158,7 +158,7 @@ export class CustomToolkitOwner {
           expectedLatestExecutionId: tool.latest?.executionId ?? null }, null, new AbortController().signal)
       } catch (error) {
         // A concurrent explicit admission owns its own state, including any unknown outcome.
-        if (tool && !tool.admission && this.configurations().some(value => value.id === id)) {
+        if (tool && !tool.admission && this.configuredIds().has(id)) {
           tool.loadError = 'Tool startup is unconfirmed: ' + message(error)
           this.publish(tool)
         }

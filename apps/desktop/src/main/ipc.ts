@@ -476,7 +476,6 @@ export async function registerIpc(args: {
       }
       config = saved
       args.window.setBackgroundColor(resolveTheme(saved.appearance, nativeTheme.shouldUseDarkColors).variant.colors.background)
-      toolkit.configurationChanged()
       releaseExecutorConfigEdit?.()
       releaseExecutorConfigEdit = undefined
       if (paletteChanged) {
@@ -503,6 +502,7 @@ export async function registerIpc(args: {
     retireTuiCreation: (prepared, runtimeId) => args.runtime.retireToolkitTuiCreation(prepared, runtimeId),
     config: configOwner, receiptPath: join(app.getPath('userData'), 'toolkit-receipts.json'),
     enabled: () => resolvePerformancePreferences(configOwner.current).enabled })
+  const releaseToolkitConfiguration = configOwner.subscribe(() => toolkit.configurationChanged())
   void toolkit.load().catch(error => process.stderr.write('Toolkit loading remains unconfirmed: ' + String(error) + '\n'))
   const files = args.workspaceFiles ?? new WorkspaceFiles((id) => args.runtime.executionHost(id), {
     primaryMoteWorkspace: async () => config.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
@@ -3012,7 +3012,7 @@ export async function registerIpc(args: {
       { owner: 'goal-change-reader', dispose: disposeGoalChanges },
       { owner: 'notebook', dispose: () => { notebookObservation.requests.dispose(); disposeNotebook() } },
       { owner: 'toolkit-ipc', dispose: () => disposeToolkitIpc() },
-      { owner: 'toolkit', dispose: () => toolkit.dispose() },
+      { owner: 'toolkit', dispose: () => { releaseToolkitConfiguration(); return toolkit.dispose() } },
       { owner: 'spatial-links', dispose: () => args.spatialLinks?.unavailable() },
       { owner: 'web-links', dispose: () => args.webLinks?.unavailable() },
       { owner: 'web-files', dispose: () => args.webFiles?.unavailable() },
