@@ -23,6 +23,7 @@ export default defineConfig({ ...owning, root,
   esbuild: source.esbuild,
   resolve: { alias: [
     { find: '@agentmux/identity/runtime-source', replacement: resolve(root, 'packages/identity/dist/runtime-source.js') },
+    { find: /^@agentmux\/client-ui\/patterns\/(.*)$/, replacement: resolve(root, 'packages/client-ui/src/patterns/$1') },
     { find: /^@agentmux\/client-ui\/components\/(.*)$/, replacement: resolve(root, 'packages/client-ui/src/components/$1') },
     { find: /^@agentmux\/client-ui\/terminal\/(.*)$/, replacement: resolve(root, 'packages/client-ui/src/terminal/$1') },
     { find: /^@agentmux\/client-ui\/note\/(.*)$/, replacement: resolve(root, 'packages/client-ui/src/note/$1') },
@@ -47,6 +48,6 @@ export default defineConfig({ ...owning, root,
   } }] : [],
   // This gate consumes workspace source; compiled CLI proof keeps its own freshness guard.
   test: { ...owning.test, globalSetup: [], exclude: defaultExclude,
-    include: ['packages/core/test/agent-session-continuity.test.ts', 'apps/desktop/test/session-continuity-consumers.test.ts'],
+    include: ['packages/core/test/agent-session-continuity.test.ts', 'apps/desktop/test/session-continuity-consumers.test.ts', 'apps/desktop/test/continuity-failure-notice.test.ts'],
     passWithNoTests: false, maxWorkers: 1 }
 })

@@ -21,6 +21,11 @@ import { recoveryCandidateSession } from '../src/renderer/src/store.js'
 // a retry button on a permanently-unresumable Agent promises something that cannot happen.
 
 describe('continuity failure classes', () => {
+  it('offers the original conversation again when the Runtime confirmed no Start', () => {
+    const notice = classifyContinuityFailure('unavailable', 'start-not-applied')
+    expect(notice).toMatchObject({ title: 'Recovery did not start', remedy: { kind: 'retry' }, actionLabel: 'Resume original conversation' })
+  })
+
   it('says a Provider that cannot resume is permanent, and offers a new Agent', () => {
     const notice = classifyContinuityFailure('unavailable', 'provider-resume-unsupported')
 

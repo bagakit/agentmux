@@ -84,8 +84,8 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider] }), inner = client as any
     Object.defineProperty(inner.hookServer, 'port', { value: 0 }); await client.connect()
     const events: any[] = []; client.onEvent((event: any) => { if (event.type === 'agent-error') events.push(event) })
-    const value = { store, client, inner, events, nativeStart: inner.kernel.start.bind(inner.kernel), nativeList: inner.kernel.list.bind(inner.kernel),
-      start: vi.spyOn(inner.kernel, 'start'), stop: vi.spyOn(inner.kernel, 'stop'), input: vi.spyOn(inner.kernel, 'input') }
+    const value = { store, client, inner, events, nativeStart: inner.kernel.startPrepared.bind(inner.kernel), nativeList: inner.kernel.list.bind(inner.kernel),
+      start: vi.spyOn(inner.kernel, 'startPrepared'), stop: vi.spyOn(inner.kernel, 'stop'), input: vi.spyOn(inner.kernel, 'input') }
     clients.push(value); return value
   }
   const original = await reader()
@@ -98,7 +98,8 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
       await value.client.dispose()
     }
   })
-  const ended = await original.nativeStart({ operationKey: 'original-seed', program: process.execPath, args: ['-e', 'process.exit(0)'], cwd: root, env: {} })
+  const ended = await original.nativeStart(original.inner.kernel.prepareStart({ operationKey: 'original-seed', program: process.execPath,
+    args: ['-e', 'process.exit(0)'], cwd: root, env: {} }), 'original-seed')
   await vi.waitFor(async () => expect((await original.inner.kernel.status(ended.runId)).state.type).toBe('exited'), { timeout: 5000 })
   const activityAt = Date.now()
   const previous: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-session', providerId: provider.id, executorId: 'configured-resume',
@@ -121,7 +122,18 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
   const correlation = async () => (await original.store.loadResumeCorrelation(previous.agentSessionId, agentLifecycleOperationIdentity('resume', previous.agentSessionId, request.operationId))) ?? undefined
   const recover = (policy = {}, owner = original) => owner.client.ensureAgentContinuity({ agentSessionId: previous.agentSessionId, expectedRun: previous.run,
     operationId: 'automatic-root', trigger: 'startup', policy: { retryInitialDelayMs: 40, retryMaxDelayMs: 100, retryMaxAttempts: 3, ...policy } as any })
-  return { ...original, root, previous, request, provider, reader, resume, replay, write, noReplacement, correlation, recover, program, storePath, clients }
+  const hostedReader = async () => {
+    const hosted = new core.AgentMuxHostedRuntimeService(original.client, original.store.path, () => ({ runtimeId: 'supervision-runtime', ownerInstanceId: 'supervision-owner', protocolVersion: 2,
+      processId: process.pid, ctxmux: original.client.runtimeIdentity(), availability: 'connected' }))
+    cleanups.push(() => hosted.dispose())
+    const socketPath = join(root, 'control.sock')
+    const server = new core.AgentMuxControlServer({ socketPath, coreClients: () => [{ hostId: 'local', client: original.client }], hostedRuntime: () => hosted })
+    await server.start(); cleanups.push(() => server.stop())
+    const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }); cleanups.push(() => rpc.dispose())
+    const client = await core.connectHostedAgentMux({ rpc }); cleanups.push(() => client.dispose())
+    return { client }
+  }
+  return { ...original, root, previous, request, provider, reader, resume, replay, write, noReplacement, correlation, recover, hostedReader, program, storePath, clients }
 }
 
 it.each(['immediate', 'deferred'] as const)('supervises the original automatic intent with %s exit after a confirmed nonzero recovery exit without replaying its input', async mode => {
@@ -136,12 +148,54 @@ it.each(['immediate', 'deferred'] as const)('supervises the original automatic i
   const current = f.client.agentSession(f.previous.agentSessionId), root = current.continuityOperations!['automatic-root']!
   expect(current.agentSessionId).toBe(f.previous.agentSessionId); expect(current.nativeHandle).toEqual(f.previous.nativeHandle)
   expect(root.supervision).toMatchObject({ attemptCount: 2, attemptLimit: 4, phase: 'observing' })
-  expect(f.start.mock.calls[0]![0].args.length).toBe(3); expect(f.start.mock.calls[1]![0].args.length).toBe(3)
+  for (const [spec] of f.start.mock.calls) expect(f.inner.kernel.originalInvocation(spec).args).toEqual(['-e', f.program, 'original-native'])
   expect(f.input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
   await f.write(current)
 })
 
 const rootOf = (session: AgentMuxAgentSession) => session.continuityOperations!['automatic-root']!
+
+it('retries a pre-spawn Runtime refusal using a new attempt of the original recovery', async () => {
+  const f = await fixture()
+  await writeFile(join(f.root, 'attempted'), 'yes')
+  const reader = await f.hostedReader()
+  const start = f.start
+  start.mockImplementationOnce((_request: unknown, operationId: string) => {
+    throw new core.AgentMuxError('The native metadata replacement is occupied.', 'CTXMUX_backend_unavailable', undefined, undefined, undefined,
+      { operationId, disposition: 'not_applied' })
+  })
+
+  const first = await f.recover({}, reader)
+  expect(first).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied', continuity: { errorCode: 'CTXMUX_backend_unavailable' } })
+  expect(await f.recover({}, reader)).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied' })
+  await vi.waitFor(async () => expect((await f.client.statusAgent(f.previous.agentSessionId)).run.state).toBe('running'), { timeout: 5000 })
+  const recovered = await f.store.readMetadata(f.previous.agentSessionId)
+  const root = rootOf(recovered!)
+  expect(recovered).toMatchObject({ agentSessionId: f.previous.agentSessionId, nativeHandle: f.previous.nativeHandle })
+  expect(root).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied', supervision: { attemptCount: 2 } })
+  expect(recovered!.run).not.toEqual(f.previous.run)
+  expect(start).toHaveBeenCalledTimes(2)
+  expect(start.mock.calls[1]![1]).not.toBe(start.mock.calls[0]![1])
+  expect(f.stop).not.toHaveBeenCalled()
+  expect(f.input).not.toHaveBeenCalled()
+  await f.write(recovered!)
+})
+
+it.each([undefined, 'wrong-key'])('observes the original Start without dispatching again when its exact refusal is missing (%s)', async invalidKey => {
+  const f = await fixture()
+  const start = f.start
+  start.mockImplementationOnce(() => {
+    throw new core.AgentMuxError('A Start response was lost.', 'CTXMUX_backend_unavailable', undefined, undefined, undefined,
+      invalidKey ? { operationId: invalidKey, disposition: 'not_applied' } : undefined)
+  })
+
+  expect(await f.recover({ recheckIntervalMs: 20 })).toMatchObject({ kind: 'pending', reason: 'operation-unconfirmed' })
+  await phase(f, 'paused')
+  expect(start).toHaveBeenCalledOnce()
+  expect((await f.store.readLifecycleReservation(f.previous.agentSessionId))?.kind).toBe('resume')
+  expect((await f.store.readMetadata(f.previous.agentSessionId))?.run).toEqual(f.previous.run)
+})
+
 async function phase(f: Awaited<ReturnType<typeof fixture>>, expected: string) {
   await vi.waitFor(async () => {
     const saved = await f.store.readMetadata(f.previous.agentSessionId)
@@ -256,7 +310,8 @@ it('pauses at the frozen total attempt limit without resetting input or policy',
   const root = await phase(f, 'paused')
   expect(root.supervision).toMatchObject({ attemptCount: 3, attemptLimit: 3, reason: 'retry-budget-exhausted' })
   expect(root.policy.retryMaxAttempts).toBe(2); expect(f.start).toHaveBeenCalledTimes(3)
-  expect(root.launchInput).toBeUndefined(); expect(root.recoveryInputs).toEqual({ reminder: '', continuation: '' }); expect(f.start.mock.calls.slice(1).every((call: any[]) => call[0].args.length === 3)).toBe(true)
+  expect(root.launchInput).toBeUndefined(); expect(root.recoveryInputs).toEqual({ reminder: '', continuation: '' })
+  for (const [spec] of f.start.mock.calls.slice(1)) expect(f.inner.kernel.originalInvocation(spec).args).toEqual(['-e', f.program, 'original-native'])
   expect(f.input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
 })
 it('freezes deterministic backoff before dispatch and keeps its original schedule on read-only refresh', async () => {
@@ -436,15 +491,8 @@ it('a new Core process resumes the durable original schedule and counter with co
 })
 it('existing Hosted ensure and actual inspect/refresh CLI expose original process and attempt facts', async () => {
   if (!process.env.AGENTMUX_TEST_OBJECT_CLI) throw new Error('This public proof requires the source-bound compiled CLI gate entry.')
-  const f = await fixture(), hosted = new core.AgentMuxHostedRuntimeService(f.client, f.store.path, () => ({ runtimeId: 'supervision-runtime', ownerInstanceId: 'supervision-owner', protocolVersion: 2,
-    processId: process.pid, ctxmux: f.client.runtimeIdentity(), availability: 'connected' }))
-  cleanups.push(() => hosted.dispose())
-  const server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }], hostedRuntime: () => hosted })
-  await server.start(); cleanups.push(() => server.stop())
-  const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(f.root, 'control.sock') } }); cleanups.push(() => rpc.dispose())
-  const reader = await core.connectHostedAgentMux({ rpc }); cleanups.push(() => reader.dispose())
-  const first = await reader.ensureAgentContinuity({ agentSessionId: f.previous.agentSessionId, expectedRun: f.previous.run,
-    operationId: 'automatic-root', trigger: 'startup', policy: { retryInitialDelayMs: 40, retryMaxDelayMs: 100, retryMaxAttempts: 3 } })
+  const f = await fixture(), reader = await f.hostedReader()
+  const first = await f.recover({}, reader)
   expect(first.kind).toBe('resumed')
   await vi.waitFor(async () => {
     const current = (await f.store.readMetadata(f.previous.agentSessionId))!

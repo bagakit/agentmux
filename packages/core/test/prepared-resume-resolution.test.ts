@@ -409,7 +409,7 @@ it('explicit resolution leaves an independent healthy Session and its real input
   expect(f.stop).not.toHaveBeenCalled()
 })
 
-it('explicit resolution reports a successor Start confirmed not applied after handoff with its code, not a code-less pending', async () => {
+it('explicit resolution retains a refused successor while preserving the predecessor’s unknown Start', async () => {
   const f = await fixture()
   f.start.mockRejectedValueOnce(new Error('Unknown original Start'))
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
@@ -421,8 +421,12 @@ it('explicit resolution reports a successor Start confirmed not applied after ha
   const manual = { agentSessionId: f.previous.agentSessionId, expectedRun: f.previous.run, operationId: 'handoff-not-applied', trigger: 'manual', args: f.request.args, env: f.request.env }
   const result = await f.client.ensureAgentContinuity(manual)
   expect(f.start).toHaveBeenCalledTimes(2); expect(f.start.mock.calls[1]![1]).toBe(successorKey)
-  expect(result).toMatchObject({ kind: 'pending', continuity: { kind: 'pending', errorCode: 'CTXMUX_io', resolution: { outcome: 'retired' } } })
-  expect((await f.store.readMetadata(f.previous.agentSessionId))!.continuity).toMatchObject({ errorCode: 'CTXMUX_io', error: expect.stringContaining('Controlled Runtime refusal') })
+  expect(result).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied', continuity: { kind: 'unavailable', errorCode: 'CTXMUX_io', resolution: { outcome: 'retired' } } })
+  const saved = (await f.store.readMetadata(f.previous.agentSessionId))!
+  expect(saved.continuity).toMatchObject({ errorCode: 'CTXMUX_io', error: expect.stringContaining('Controlled Runtime refusal') })
+  expect(saved.continuityOperations?.[f.request.operationId]?.reason).not.toBe('start-not-applied')
+  expect(await f.client.ensureAgentContinuity(manual)).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied' })
+  expect(f.start).toHaveBeenCalledTimes(2)
   // The original Session keeps its Run and native identity; a new manual intent can still continue it.
   const continued = await f.client.ensureAgentContinuity({ ...manual, operationId: 'after-not-applied' })
   expect(continued.kind).toBe('resumed'); expect(f.inputCount()).toBe(0)

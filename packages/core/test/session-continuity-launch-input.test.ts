@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { defineRun } from '@ctxmux/sdk'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxClient as SourceClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore as SourceStore } from '../src/agent-session-store.js'
 import { AgentMuxError as SourceError } from '../src/errors.js'
@@ -39,6 +41,15 @@ async function fixture(options: { providerId?: 'codex' | 'claude' | 'gemini'; lo
     ? { ...h.run(id), state: { type: 'exited', code: 0, signal: null } } : currentRun())
   core.kernel.list = vi.fn(async () => options.noRun ? [] : started.length ? [currentRun()] : [])
   core.kernel.inspectCreation = vi.fn(async (operationKey: string) => options.noRun || started[0]?.operationKey !== operationKey ? null : currentRun())
+  core.kernel.creationRuntimeIdentity = () => ({ buildIdentity: 'fixture', protocolVersion: 1, instanceId: 'fixture-runtime', runtimeId: 'original-persistent-runtime' })
+  core.kernel.prepareStart = (spec: { program: string; args: string[]; env: Record<string, string>; cwd: string; cols?: number; rows?: number }) =>
+    defineRun(spec.program, { args: spec.args, env: spec.env, cwd: spec.cwd, initialSize: { cols: spec.cols ?? 80, rows: spec.rows ?? 24 } })
+  core.kernel.startPrepared = (spec: object, operationKey: string) => core.kernel.start({ ...spec, operationKey })
+  core.kernel.inspectPreparedStart = async (spec: { program: string; args: string[] }, operationKey: string) => {
+    const run = await core.kernel.inspectCreation(operationKey)
+    if (run && (run.program !== spec.program || !isDeepStrictEqual(run.args, spec.args))) throw new AgentMuxError('The fixture returned different prepared arguments.', 'PREPARED_START_UNCONFIRMED')
+    return run
+  }
   core.kernel.start = vi.fn(async (spec: any) => {
     if (options.failedStart) throw new AgentMuxError('Start rejected before creating a Run', 'CTXMUX_START_REJECTED', undefined, undefined, undefined,
       { operationId: spec.operationKey, disposition: 'not_applied' })
@@ -49,7 +60,8 @@ async function fixture(options: { providerId?: 'codex' | 'claude' | 'gemini'; lo
   core.probePreparedAgent = vi.fn(async () => ({ providerId, executable: provider.executable, installed: true, capabilities: provider.catalog.capabilities }))
   core.ensureTerminalHandshakeOrDegrade = async (session: any) => session
   core.hookServer.isRunning = () => true
-  core.hookServer.createBinding = () => ({ bindingId: 'binding'.padEnd(43, 'B'), endpoint: { url: 'http://127.0.0.1:0', token: 'token'.padEnd(43, 'T') }, bindRun: async () => {}, close: async () => {} })
+  core.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId,
+    endpoint: { url: 'http://127.0.0.1:0', token: 'token'.padEnd(43, 'T') }, bindRun: async () => {}, close: async () => {} })
   vi.spyOn(core.screenEvidence, 'wait').mockResolvedValue(1)
   await core.registry.update('recipient', previousRun, (value: AgentMuxStoredAgentSession) => {
     const observedAt = Math.max(value.updatedAt + 1, Date.now())
@@ -170,8 +182,11 @@ it('allows a distinct explicit intent after a confirmed not-applied Start withou
   try {
     h.core.kernel.start.mockImplementationOnce(async (spec: any) => { throw new AgentMuxError('Original Start was not applied', 'START_REJECTED', undefined, undefined, undefined,
       { operationId: spec.operationKey, disposition: 'not_applied' }) })
-    expect((await h.client.ensureAgentContinuity(h.request)).kind).toBe('pending')
-    expect(h.op()!.launchInput?.state).toBe('not-applied')
+    const refused = await h.client.ensureAgentContinuity(h.request)
+    expect(refused, refused.continuity?.error).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied' })
+    expect(h.op()!.launchInput).toMatchObject({ state: 'not-applied', input: fresh })
+    expect(await h.client.ensureAgentContinuity(h.request)).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied' })
+    expect(h.started).toHaveLength(0)
     const next = { ...h.request, operationId: 'explicit-new-op', input: { ...fresh, submissionId: 'explicit-new-input', prompt: 'Explicit new body' } }
     expect((await h.client.ensureAgentContinuity(next)).kind).toBe('resumed')
     expect(h.started).toHaveLength(1); expect(h.started[0].args).toContain(composeAgentResumePrompt(next.input.prompt, next.input.agentMuxNote).text)
