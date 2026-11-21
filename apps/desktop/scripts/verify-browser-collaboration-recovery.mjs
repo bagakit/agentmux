@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { writeRendererRelease } from './build-renderer-release.mjs'
+import { rendererRelease } from './build-renderer-release.mjs'
+import { copyRuntimePayload, inspectRuntimeApplicationPayload } from './runtime-application-payload.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
@@ -42,16 +44,19 @@ async function run(label, command, args, extraEnv = {}) {
   } finally { await log.close() }
 }
 
-async function restart(label, renderer, file, digest, expectedFailure) {
+let canRemovePayload = true
+async function restart(label, payload, file, digest, expectedFailure) {
+  canRemovePayload = false
   const output = join(evidence, label + '.json')
   const code = await run(label, process.execPath, [join(import.meta.dirname, 'verify-browser-recovery-restart.mjs'), '--case-collaboration'],
-    { AGENTMUX_BROWSER_COLLABORATION_RECEIPT: output })
+    { AGENTMUX_BROWSER_COLLABORATION_RECEIPT: output, AGENTMUX_BROWSER_COLLABORATION_PAYLOAD: payload })
   const result = JSON.parse(await readFile(output, 'utf8'))
   assert.equal(result.sourceCommit, candidate)
   assert.deepEqual(result.cleanup.errors, [], label)
   assert.equal(result.cleanup.privateProcessesReaped, true)
   assert.equal(result.cleanup.temporaryRootRemoved, true)
-  assert.equal(result.identityBefore[renderer + file], digest, 'The real App must load the exact compiled renderer.')
+  canRemovePayload = true
+  assert.equal(result.identityBefore['apps/desktop/out/renderer/' + file], digest, 'The real App must load the exact compiled renderer.')
 
   if (expectedFailure) {
     assert.equal(code, 1, label)
@@ -69,28 +74,30 @@ async function restart(label, renderer, file, digest, expectedFailure) {
   }
 }
 
-const renderer = 'apps/desktop/out/renderer/'
-const releasePath = join(root, renderer, 'release.json')
+let payload
 try {
   assert.equal(await run('desktop-build', 'pnpm',
     ['--config.enable-pre-post-scripts=true', '--filter', '@agentmux/desktop', 'build'],
     { NODE_OPTIONS: process.env.NODE_OPTIONS }), 0, 'See desktop-build.log.')
   assertCurrentSource()
+  payload = await mkdtemp(join(tmpdir(), 'amux-browser-payload-'))
+  await copyRuntimePayload(await inspectRuntimeApplicationPayload(root), payload, { commit: candidate, tree: receipt.tree })
+  const renderer = join(payload, 'out/renderer'), releasePath = join(renderer, 'release.json')
   const releaseBytes = await readFile(releasePath)
   const release = JSON.parse(releaseBytes)
   const matches = []
   for (const file of Object.keys(release.files).filter(name => name.startsWith('assets/') && name.endsWith('.js'))) {
-    const bytes = await readFile(join(root, renderer, file), 'utf8')
+    const bytes = await readFile(join(renderer, file), 'utf8')
     if (bytes.includes('function partializeAppState')) matches.push({ file, bytes })
   }
   assert.equal(matches.length, 1, 'The normal build must publish one Workbench Renderer bundle.')
   const { file, bytes } = matches[0]
-  const bundlePath = join(root, renderer, file), original = sha(bytes)
+  const bundlePath = join(renderer, file), original = sha(bytes)
   assert.equal(release.files[file], original)
   const anchor = /const state\d* = \{ \.\.\.current\d*, \.\.\.persisted \};/gu
   assert.equal([...bytes.matchAll(anchor)].length, 1, 'The actual Workbench hydration join must occur exactly once.')
   receipt.renderer = { release: release.id, file, original, restored: false, mutations: [] }
-  await restart('ordinary-restart', renderer, file, original)
+  await restart('ordinary-restart', payload, file, original)
   const mutations = [
     { id: 'draft', injection: 'browserOpinionDrafts: {}',
       assertion: /Original draft and exact processed image survive normal quit/u },
@@ -103,9 +110,9 @@ try {
       const digest = sha(served)
       assert.notEqual(digest, original)
       await writeFile(bundlePath, served)
-      const changedRelease = await writeRendererRelease(root)
-      assert.equal(changedRelease.files[file], digest)
-      await restart('join-' + id, renderer, file, digest, assertion)
+      const changedRelease = rendererRelease(release.identity, { ...release.files, [file]: digest })
+      await writeFile(releasePath, JSON.stringify(changedRelease))
+      await restart('join-' + id, payload, file, digest, assertion)
       receipt.renderer.mutations.push({ id, digest, result: 'owning-assertion-red' })
     }
   } finally {
@@ -113,12 +120,21 @@ try {
     await writeFile(releasePath, releaseBytes)
     receipt.renderer.restored = true
   }
-  await restart('join-restored', renderer, file, original)
+  await restart('join-restored', payload, file, original)
   assertCurrentSource()
   receipt.passed = true
 } catch (error) {
   receipt.failure = error.stack ?? String(error)
 } finally {
+  receipt.payloadRemoved = false
+  if (payload && canRemovePayload) {
+    try { await rm(payload, { recursive: true }); receipt.payloadRemoved = true }
+    catch (error) { receipt.cleanupFailure = error.message }
+  }
+  if (payload && !receipt.payloadRemoved) {
+    receipt.retainedPayload = payload
+    receipt.passed = false
+  }
   await writeFile(join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
 }
 process.stdout.write(JSON.stringify({ passed: receipt.passed, evidence, failure: receipt.failure }) + '\n')

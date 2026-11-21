@@ -21,7 +21,9 @@ const desktopRoot = join(repositoryRoot, 'apps/desktop')
 const privateCase = process.argv.includes('--case-private')
 const collaborationCase = process.argv.includes('--case-collaboration')
 const collaborationReceipt = process.env.AGENTMUX_BROWSER_COLLABORATION_RECEIPT
-assert.ok(!collaborationCase || collaborationReceipt, 'Pass the collaboration runner’s exact receipt path.')
+const collaborationPayload = process.env.AGENTMUX_BROWSER_COLLABORATION_PAYLOAD
+assert.ok(!collaborationCase || (collaborationReceipt && collaborationPayload),
+  'Pass the collaboration runner’s exact receipt and payload paths.')
 const zoomCase = process.argv.includes('--case-zoom')
 const taskDataCase = process.argv.includes('--case-task-data-outcomes')
 const dailyCase = process.argv.includes('--case-daily-workface')
@@ -31,7 +33,8 @@ const privateApp = process.env.AGENTMUX_BROWSER_PRIVATE_APP ? resolve(process.en
 assert.ok(!privateApp || privateCase, 'The optional qualification App belongs only to the private Browser case')
 const qualificationRoot = privateApp ? resolve(privateApp, '../../../../..') : repositoryRoot
 if (privateApp) assert.equal(privateApp, join(qualificationRoot, 'apps/desktop/release/mac/AgentMux.app'), 'Consume the exact qualification release without copying or installing it')
-const packageRoot = privateApp ? join(privateApp, 'Contents/Resources/app') : null
+const packageRoot = privateApp ? join(privateApp, 'Contents/Resources/app') : collaborationCase ? collaborationPayload : null
+const runtimeApplicationRoot = packageRoot ?? desktopRoot
 const coreRoot = packageRoot ? join(packageRoot, 'node_modules/@agentmux/core') : join(repositoryRoot, 'packages/core')
 const mainPath = packageRoot ? join(packageRoot, 'out/main/index.js') : join(desktopRoot, 'out/main/index.js')
 const appExecutable = privateApp ? join(privateApp, 'Contents/MacOS/AgentMux') : null
@@ -333,9 +336,9 @@ async function identity() {
     let source = join(repositoryRoot, name)
     if (packageRoot && name.startsWith('apps/desktop/out/')) source = join(packageRoot, name.slice('apps/desktop/'.length))
     else if (packageRoot && name.startsWith('packages/core/dist/')) source = join(coreRoot, name.slice('packages/core/'.length))
-    else if (packageRoot && !name.startsWith('apps/desktop/scripts/')) source = join(qualificationRoot, name)
+    else if (privateApp && !name.startsWith('apps/desktop/scripts/')) source = join(qualificationRoot, name)
     const bytes = await readFile(source); assert.ok(bytes.length > 0, name)
-    if (packageRoot && (name.startsWith('apps/desktop/out/') || name.startsWith('packages/core/dist/'))) {
+    if (privateApp && (name.startsWith('apps/desktop/out/') || name.startsWith('packages/core/dist/'))) {
       assert.equal(digest(bytes), digest(await readFile(join(qualificationRoot, name))), 'Package bytes must equal the qualification build: ' + name)
     }
     return [name, digest(bytes)]
@@ -367,8 +370,8 @@ async function launch(label) {
   if (bootstrapCase) {
     // Configure the private Electron host before importing the unmodified ordinary Main.
     // Keep the ordinary Desktop application identity; only its persistent paths are private.
-    entryPath = join(desktopRoot, 'out/main/private-' + receipt.case + '-' + label + '.cjs')
-    const bootstrap = `const{app}=require('electron');app.setAppPath(${JSON.stringify(desktopRoot)});${[['home', privateHome], ['appData', join(root, 'app-data')], ['userData', userData], ['sessionData', userData]].map(([name, path]) => `app.setPath(${JSON.stringify(name)},${JSON.stringify(path)});`).join('')}globalThis.__amxPrivatePathsConfigured=true;import(${JSON.stringify(pathToFileURL(mainPath).href)}).catch(error=>{console.error(error);app.exit(1)});`
+    entryPath = join(collaborationCase ? root : join(desktopRoot, 'out/main'), 'private-' + receipt.case + '-' + label + '.cjs')
+    const bootstrap = `const{app}=require('electron');app.setAppPath(${JSON.stringify(runtimeApplicationRoot)});${[['home', privateHome], ['appData', join(root, 'app-data')], ['userData', userData], ['sessionData', userData]].map(([name, path]) => `app.setPath(${JSON.stringify(name)},${JSON.stringify(path)});`).join('')}globalThis.__amxPrivatePathsConfigured=true;import(${JSON.stringify(pathToFileURL(mainPath).href)}).catch(error=>{console.error(error);app.exit(1)});`
     await writeFile(entryPath, bootstrap)
     receipt.privateElectronHosts ??= []
     receipt.privateElectronHosts.push({ label, entry: entryPath, source: bootstrap, sha256: digest(bootstrap), main: mainPath,
@@ -510,7 +513,7 @@ async function launch(label) {
     assert.equal(await realpath(ready.userData), await realpath(userData))
     if(collaborationCase || taskDataCase || dailyCase){assert.equal(ready.appData,join(root,'app-data'));assert.equal(ready.sessionData,userData)}
     if (privateApp) assert.equal(await realpath(ready.appPath), await realpath(packageRoot))
-    if (bootstrapCase) assert.equal(await realpath(ready.appPath), await realpath(desktopRoot), 'The private host must use the ordinary Desktop application root')
+    if (bootstrapCase) assert.equal(await realpath(ready.appPath), await realpath(runtimeApplicationRoot), 'The private host must use the ordinary Desktop application root')
     const release = JSON.parse(await readFile(join(packageRoot ?? desktopRoot, 'out/renderer/release.json'), 'utf8'))
     try { ordinaryInitialization = await waitFor(`${label} ordinary loaded Desktop owner`, async () => {
       alive()
@@ -1112,6 +1115,12 @@ try {
     capture:(probe,label,content,actualPageUrl=pageUrl)=>capture(probe,label,content??(demonstrationCase||taskAssetsCase||taskDownloadCase?'demonstration':overlayCase?'overlay':browserToolsCase?'page':structuredCase?'structured-output':'operations'),actualPageUrl),desktopRoot,userData,workspacePath,repositoryRoot,coreRoot})
   await Promise.all([mkdir(userData,{recursive:true}),mkdir(workspacePath,{recursive:true}),mkdir(codexHome,{recursive:true,mode:0o700}),mkdir(runtimeDirectory,{recursive:true}),...(collaborationCase || taskDataCase || dailyCase?[mkdir(join(root,'app-data'),{recursive:true})]:[])])
   receipt.identityBefore=await identity();receipt.sourceCommit=(await exec('git',['rev-parse','HEAD'],{cwd:qualificationRoot})).stdout.trim()
+  if (collaborationCase) {
+    const source = JSON.parse(await readFile(join(packageRoot, 'package-identity.json'), 'utf8'))
+    assert.equal(source.sourceCommit, receipt.sourceCommit)
+    assert.equal(source.sourceTree, (await exec('git', ['rev-parse', 'HEAD^{tree}'], { cwd: repositoryRoot })).stdout.trim())
+    receipt.payloadIdentity = source
+  }
   if (privateApp) receipt.verifierCommit=(await exec('git',['rev-parse','HEAD'],{cwd:repositoryRoot})).stdout.trim()
   server=createServer((request,response)=>{
     if(privateScenario?.handlePrivateRequest(request,response,receipt))return
@@ -1163,7 +1172,7 @@ try {
     extensionHooks=dailyExtensions.createDailyExtensionHooks({fixture:dailyExtensionFixture,
       confirmNativeReview:dailySupport.createDailyNativeReviewPort({receipt,captureDirectory})})
   }
-  await writeFile(join(userData,'agentmux.config.json'),JSON.stringify({version:9,hosts:[{id:'local',kind:'local',label:'Private local'}],executors:dailyCase?daily.dailyProbeExecutors({coreRoot,codexHome,privateHome}):collaborationCase || taskDataCase?{collaboration:{label:'Recovery collaborator',providerId:'codex',command:join(coreRoot,'test/fixtures/fake-codex-cli.mjs'),args:[],injectAgentMuxGuide:false,env:{AGENTMUX_FAKE_READY_MODE:'working-until-resume',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(codexHome,'sessions'),AGENTMUX_FAKE_NATIVE_PRESERVE:'1',AGENTMUX_FAKE_NATIVE_CONTEXT:'Original retained Browser collaboration conversation'}}}:{},workspaces:[{id:workspaceId,name:workspaceName,hostId:'local',path:workspacePath,kind:'folder'}],appearance:{terminalTheme:'graphite'},browser:{agentAutomation:true,agentControl:{showDiscussion:false},toolbar:{selectElement:true,screenshot:true,devTools:true,viewport:true,saveBookmark:true,more:true}},notifications:{mode:'off'}}))
+  await writeFile(join(userData,'agentmux.config.json'),JSON.stringify({version:9,hosts:[{id:'local',kind:'local',label:'Private local'}],executors:dailyCase?daily.dailyProbeExecutors({coreRoot,codexHome,privateHome}):collaborationCase || taskDataCase?{collaboration:{label:'Recovery collaborator',providerId:'codex',command:join(repositoryRoot,'packages/core/test/fixtures/fake-codex-cli.mjs'),args:[],injectAgentMuxGuide:false,env:{CODEX_HOME:codexHome,AGENTMUX_FAKE_READY_MODE:'working-until-resume',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(codexHome,'sessions'),AGENTMUX_FAKE_NATIVE_PRESERVE:'1',AGENTMUX_FAKE_NATIVE_CONTEXT:'Original retained Browser collaboration conversation'}}}:{},workspaces:[{id:workspaceId,name:workspaceName,hostId:'local',path:workspacePath,kind:'folder'}],appearance:{terminalTheme:'graphite'},browser:{agentAutomation:true,agentControl:{showDiscussion:false},toolbar:{selectElement:true,screenshot:true,devTools:true,viewport:true,saveBookmark:true,more:true}},notifications:{mode:'off'}}))
   if(dailyCase){
     receipt.dailyUserFocusBefore=await dailySupport.readDailyForegroundApplication()
     assert.equal(receipt.dailyUserFocusBefore.activationPolicy,0,'The real GUI fixture needs an ordinary user desktop; no private App was launched.')
