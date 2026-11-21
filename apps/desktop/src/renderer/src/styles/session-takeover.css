@@ -13,8 +13,6 @@
 .session-takeover__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .session-takeover__heading h2 { margin: 0; color: var(--text); font-size: clamp(20px, 2.5vw, 25px); font-weight: 600; line-height: 1.25; letter-spacing: -.035em; }
 .session-takeover__heading p { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; }
-.session-takeover__club-create { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin: 10px 0 18px; }
-.session-takeover__club-create label { display: block; margin-bottom: 4px; color: var(--text-2); font-size: var(--fs-meta); }
 .session-takeover__notice { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.6; }
 .session-takeover__placement { margin-block: 8px 16px; color: var(--text-3); font-size: var(--fs-meta); }
 .session-takeover__placement > summary { padding-block: 8px; cursor: pointer; overflow-wrap: anywhere; }
@@ -48,6 +46,128 @@
 .session-takeover__issue strong { color: var(--text); font-weight: 600; }
 .session-takeover__issue p { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-takeover__issue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.session-takeover--promotion {
+  container: agent-promotion / inline-size;
+  padding: clamp(12px, 3vw, 36px);
+  background: radial-gradient(ellipse at 50% 36%, var(--surface-2), transparent 75%), var(--surface-0);
+}
+.agent-surface:has(> .session-takeover--promotion[data-state='open']:not([hidden])) > .agent-region-header-home {
+  visibility: hidden;
+}
+.session-takeover--promotion .session-takeover__content {
+  width: min(752px, 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  box-shadow: var(--elev-2);
+}
+.session-takeover--promotion .session-takeover__heading {
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  min-block-size: 244px;
+  margin: 0;
+  padding: 24px clamp(16px, 4cqi, 32px);
+  overflow: hidden;
+  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+  color: #f6f5ee;
+  background: linear-gradient(115deg, #222520, #111210 74%);
+}
+.session-takeover__promotion-art {
+  position: absolute;
+  inset: 50% 0 auto auto;
+  inline-size: min(68%, 434px);
+  block-size: auto;
+  transform: translateY(-50%);
+  mask-image: linear-gradient(90deg, transparent, black 36%),
+    linear-gradient(180deg, transparent, black 8%, black 95%, transparent);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+.session-takeover--promotion .session-takeover__heading-copy { position: relative; }
+.session-takeover__promotion-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block-end: 12px;
+  color: #decba7;
+  font: 550 var(--fs-meta)/1.4 var(--font-mono);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.session-takeover--promotion .session-takeover__heading h2 {
+  max-inline-size: 14ch;
+  color: inherit;
+  font-size: clamp(28px, 6.8cqi, 53px);
+  font-weight: 610;
+  letter-spacing: -.064em;
+  line-height: .99;
+  text-wrap: balance;
+}
+.session-takeover--promotion .session-takeover__heading p {
+  max-inline-size: 26ch;
+  margin-block-start: 12px;
+  color: #cacdc1;
+  font-size: var(--fs-prose);
+  text-wrap: balance;
+}
+.session-takeover--promotion .session-takeover__cancel {
+  position: absolute;
+  inset: 12px 12px auto auto;
+  color: #eeeae2;
+  background: #272a25;
+}
+.session-takeover--promotion .session-takeover__cancel:hover { background: #42463d; }
+.session-takeover--promotion .session-takeover__body { padding: 18px clamp(16px, 4cqi, 32px); }
+.session-takeover--promotion .session-takeover__origin {
+  padding-block-end: 14px;
+  margin-block-end: 16px;
+  border-block-end: 1px solid var(--line-soft);
+  color: var(--text-2);
+}
+.session-takeover--promotion .session-takeover__origin > .session-takeover__from { flex: none; color: var(--text-3); }
+.session-takeover--promotion .session-takeover__origin > span[title] { font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.session-takeover--promotion .selection-field { min-block-size: 36px; }
+.session-takeover--promotion .session-takeover__placement { margin-block: 4px 12px; }
+.session-takeover__club-create {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(98px, max-content) max-content;
+  align-items: end;
+  gap: 10px;
+  margin-block: 0 16px;
+  padding-block-start: 14px;
+  border-block-start: 1px solid var(--line-soft);
+}
+.session-takeover__club-intro h3 { margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 620; }
+.session-takeover__club-intro p, .session-takeover__club-blocked {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+}
+.session-takeover__club-create label { display: block; margin-block-end: 4px; color: var(--text-2); font-size: var(--fs-meta); }
+.session-takeover__club-create > button { min-block-size: 36px; text-align: start; }
+.session-takeover__club-create > button:disabled { opacity: 1; color: var(--text-2); background: var(--surface-2); box-shadow: var(--hl); }
+.session-takeover__club-blocked { grid-column: 1 / -1; margin: 0; }
+.session-takeover--promotion .session-takeover__issue { margin-block: 0 14px; }
+.session-takeover__promotion-history { margin-block-start: 12px; border-block-start: 1px solid var(--line-soft); }
+.session-takeover__promotion-history:empty { display: none; }
+.session-takeover__promotion-history .session-takeover__retained { margin: 0; }
+.session-takeover__promotion-history .session-takeover__retained > summary { color: var(--text-2); }
+@container agent-promotion (max-width: 590px) {
+  .session-takeover--promotion .session-takeover__heading { min-block-size: 184px; }
+  .session-takeover--promotion .session-takeover__heading-copy { max-inline-size: 58%; }
+  .session-takeover__club-create { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .session-takeover__club-intro { grid-column: 1 / -1; }
+}
+@container agent-promotion (max-width: 350px) {
+  .session-takeover--promotion .session-takeover__heading { min-block-size: 156px; padding-block: 16px; }
+  .session-takeover--promotion .session-takeover__heading-copy { max-inline-size: 58%; }
+  .session-takeover__promotion-art { inline-size: 64%; }
+  .session-takeover__club-create { grid-template-columns: minmax(0, 1fr); }
+}
+
 @keyframes takeover-enter { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes takeover-leave { to { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .session-takeover, .session-takeover__content { animation: none !important; } }
