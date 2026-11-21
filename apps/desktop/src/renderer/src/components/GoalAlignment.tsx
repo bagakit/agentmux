@@ -109,7 +109,9 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <button type="button" className={!failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary-button' : 'small-button'} data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>{motePending === 'grounding' ? 'Sending request…' : recipient.requestLabel('grounding')}</button> : null
   const unknownDecision = grounding?.unknownDecision
   const closingReasons = new Map(unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
-  const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' : 'Accepted by you' : stale ? 'Report needs updating' : 'Agent report · Not accepted yet'
+  const needsDecision = demand.status === 'in_review' && (canCloseWithUnknown || gapIssue === null)
+  const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' : 'Accepted by you'
+    : stale ? 'Report needs updating' : needsDecision ? 'Your decision needed' : 'Agent report · Not accepted yet'
   const reportState = accepted ? unknownDecision ? 'closed-unverified' : hasGaps ? 'accepted-with-gaps' : 'accepted' : stale ? 'stale' : 'reported'
   const reportActions = grounding ? <>
     {!accepted && !stale && resultExplanation ? <p className="goals-condition">{canCloseWithUnknown ? 'Request another check, or close the Goal if the missing evidence cannot be recovered.' : resultExplanation}</p> : null}

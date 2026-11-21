@@ -81,7 +81,7 @@ function BoardNextOwner({ row, demand }: { row: GoalResponsibilityRow; demand: D
 }
 
 /** One Goal reading unit shared by the list and board. */
-export function GoalRow({ demand, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: () => void; compact?: boolean }) {
+export function GoalRow({ demand, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: (row: HTMLDivElement, section?: 'results') => void; compact?: boolean }) {
   const teamDescriptionId = useId(), freshnessId = useId()
   const inHistory = freshness?.stage === 'history'
   const descriptions = [freshness ? freshnessId : undefined, demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined].filter(Boolean).join(' ') || undefined
@@ -109,16 +109,18 @@ export function GoalRow({ demand, freshness, selected, selectedSessionId, acknow
   const fact = goalNextStepFact(demand, retainedStart)
   const nextStep = acknowledgementFailed ? 'Acknowledgement unconfirmed' : fact.text
   const stage = acknowledgementFailed ? 'you' : fact.stage
+  const review = !acknowledgementFailed && fact.stage === 'you' && fact.source.kind === 'results'
+  const select = () => { if (anchor.current) onSelect(anchor.current, review ? 'results' : undefined) }
   const original = board && !acknowledgementFailed ? boardExecution(fact.source) : undefined
   const responsibility = original && demand.responsibility?.executions.find(row => sameDemandExecution(original, row.execution))
-  const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`} data-demand-id={demand.id} data-demand-status={demand.status} data-goal-freshness={freshness?.stage} {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={descriptions} aria-label={`Open goal ${demand.title}. ${nextStep}`} onClick={onSelect} onKeyDown={(event) => {
+  const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`} data-demand-id={demand.id} data-demand-status={demand.status} data-goal-freshness={freshness?.stage} {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={descriptions} aria-label={review ? `Review results for ${demand.title}. ${nextStep}` : `Open goal ${demand.title}. ${nextStep}`} onClick={select} onKeyDown={(event) => {
     if (event.target !== event.currentTarget) return
     if (board && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
       event.preventDefault()
       const node = event.currentTarget, rect = node.getBoundingClientRect()
       node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: rect.left + 8, clientY: rect.bottom }))
     }
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect() }
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select() }
   }}>
     <GoalStageMark stage={acknowledgementFailed ? stage : fact.mark ?? stage} cancelled={demand.status === 'cancelled'} />
     <div className="goals-row__copy">

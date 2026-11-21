@@ -244,10 +244,16 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
     return () => { detail.removeEventListener('scroll', scheduleReadingSection); observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame) }
   }, [demand.id, showSupervisor, hasActivity])
   useLayoutEffect(() => {
-    if (!readingEntry || readingEntry.phase !== 'ready' || readingEntry.section !== 'plan' || readingEntry.goalId !== demand.id || revealedEntry.current === readingEntry.token) return
+    if (!readingEntry || readingEntry.phase !== 'ready' || !readingEntry.section || readingEntry.goalId !== demand.id || revealedEntry.current === readingEntry.token) return
     const state = useAppStore.getState()
-    if (state.mainSurface !== 'board' || state.selectedDemandId !== demand.id || state.goalReadingEntry?.token !== readingEntry.token || !planRef.current) return
+    if (state.mainSurface !== 'board' || state.selectedDemandId !== demand.id || state.goalReadingEntry?.token !== readingEntry.token) return
     if (readingEntry.runtimeId !== undefined && readingEntry.runtimeId !== demand.address?.runtimeId || readingEntry.namespace !== undefined && readingEntry.namespace !== demand.address?.namespace) return
+    if (readingEntry.section === 'results') {
+      const current = goalNextStepFact(demand, retainedStart)
+      if (current.stage === 'you' && current.source.kind === 'results' && !acknowledgementFeedback.failure) revealGoalReview(false)
+      return
+    }
+    if (!planRef.current) return
     revealedEntry.current = readingEntry.token
     if (readingEntry.ticketNodeId) setPlanReveal({ target: { nodeId: readingEntry.ticketNodeId } })
     revealWork(planRef.current, false)
@@ -296,7 +302,7 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
   const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.text
   const missingDoneReport = demand.status === 'done' && !demand.grounding
   const readReport = Boolean(demand.grounding) && (fact.source.kind === 'results' || fact.source.kind === 'definition' && !demand.alignment)
-  const reviewResults = demand.status === 'in_review' && readReport
+  const reviewResults = fact.stage === 'you' && fact.source.kind === 'results'
   const readDefinition = Boolean(demand.alignment) && (fact.source.kind === 'definition' || missingDoneReport && !demand.alignment?.confirmedAt)
   const reviewFromPlan = readDefinition && fact.stage === 'you' && projection.revision !== null && visibleSection === 'plan' && !showSupervisor && !acknowledgementFeedback.failure
   const requestFeedback = moteError ? <div className="goals-service" role="status">

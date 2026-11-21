@@ -1547,9 +1547,9 @@ export type AppState = GitReadingActions & {
   focusPmoSession(id: string | null): void
   selectedDemandId: string | null
   /** One transient reading intent; neither business state nor a persisted navigation queue. */
-  goalReadingEntry: { goalId: string; runtimeId?: string; namespace?: string; section?: 'plan'; ticketNodeId?: string; phase: 'pending' | 'ready'; token: string } | null
+  goalReadingEntry: { goalId: string; runtimeId?: string; namespace?: string; section?: 'plan' | 'results'; ticketNodeId?: string; phase: 'pending' | 'ready'; token: string } | null
   demandArrangement: DemandArrangement
-  setSelectedDemand(id: string | null): void
+  setSelectedDemand(id: string | null, section?: 'results'): void
   setDemandArrangement(arrangement: DemandArrangement): void
   openDemandPmo(demandId: string, onReceipt?: (receipt: GoalPmoReceipt) => void): Promise<string>
   requestDemandPmoTask(demandId: string, mode: GoalDiscussionTaskMode, options?: { newRequest?: boolean; creationOperationId?: string | undefined; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null>
@@ -10250,8 +10250,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { agentFocus: focusPmo(state.agentFocus, id) }
     })
   },
-  setSelectedDemand(id) {
-    set({ selectedDemandId: id, goalReadingEntry: null })
+  setSelectedDemand(id, section) {
+    set({ selectedDemandId: id, goalReadingEntry: id && section ? { goalId: id, section, phase: 'ready', token: mintObjectId() } : null })
   },
   setDemandArrangement(arrangement) {
     set({ demandArrangement: arrangement })

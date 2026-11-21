@@ -139,9 +139,9 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   if (grounding.alignmentRevision !== alignment.revision) return { stage: 'attention', text: 'Results need updating', source: resultSource }
   const gapsAllowed = planReview ? planReview === 'awaiting-acceptance' : groundingAcceptanceIssue(alignment, grounding, true) === null
   const hasGaps = grounding.checks.some(check => check.outcome === 'gap')
-  if (gapsAllowed) return { stage: 'you', text: hasGaps ? 'Results have known gaps' : 'Results ready for review', source: resultSource }
+  if (gapsAllowed) return { stage: 'you', text: hasGaps ? 'Your turn · Review reported gaps' : 'Your turn · Review results', source: resultSource }
   const unverified = goalUnknownResultsForClosure(demand).length
-  if (unverified) return { stage: 'you', mark: 'unknown', text: `Review results · ${unverified} unverified`, source: resultSource }
+  if (unverified) return { stage: 'you', mark: 'unknown', text: `Your turn · Review ${unverified} unverified ${unverified === 1 ? 'result' : 'results'}`, source: resultSource }
   return { stage: 'attention', text: 'Results need checking', source: resultSource }
 }
 

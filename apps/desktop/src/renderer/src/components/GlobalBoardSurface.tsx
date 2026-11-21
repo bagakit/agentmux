@@ -135,9 +135,17 @@ export function GlobalBoardSurface() {
   function clearConditions() { setStageFilter(null); setQuery(''); setStatusFilter('all'); setProjectFilter('all'); setRoutingFilter('all'); setAssigneeFilter('all'); setFiltersOpen(false); queueMicrotask(() => searchRef.current?.focus()) }
 
   function closeDetail() {
-    const row = selectedRowRef.current ?? surfaceRef.current?.querySelector<HTMLElement>('[data-demand-id][aria-pressed="true"]')
+    const row = selectedRowRef.current
+    const rowId = row?.dataset.demandId ?? selectedDemandId
     selectedRowRef.current = null
-    setSelectedDemand(null); queueMicrotask(() => { if (row?.isConnected) row.focus(); else newGoalRef.current?.focus() })
+    setSelectedDemand(null)
+    requestAnimationFrame(() => {
+      const { mainSurface, selectedDemandId: currentGoal } = useAppStore.getState()
+      if (mainSurface !== 'board' || currentGoal !== null) return
+      const restored = row?.isConnected ? row : rowId ? surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(rowId)}"]`) : null
+      if (restored) restored.focus()
+      else newGoalRef.current?.focus()
+    })
   }
   async function openMote(demandId: string, mode?: 'grill' | 'grounding' | 'plan') {
     if (moteRequests.current.has(demandId)) return
@@ -159,7 +167,7 @@ export function GlobalBoardSurface() {
     if (projectFilter !== 'all' && !project) setProjectFilter('all')
     void startDirectGoal(project)
   }
-  function renderRow(demand: DemandProjection) { return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={() => { selectedRowRef.current = document.activeElement as HTMLElement; setSelectedDemand(demand.id) }} /> }
+  function renderRow(demand: DemandProjection) { return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} /> }
 
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('.goals-collection [data-demand-id]')
