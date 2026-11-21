@@ -9167,9 +9167,10 @@ export class AgentMuxClient {
       admissionIntent.kind === 'manual-actor' ? { currentTerminal: true } : admissionIntent.kind === 'session-conversation' || input.execution === undefined ? undefined : { execution: input.execution })
     const retainedQualification = inputControl?.handoff?.carrier.kind === 'pty' ? inputControl.handoff.carrier.qualification : undefined
     const qualifyTransport = retainedQualification !== undefined || admissionIntent.kind === 'exact-condition' && input.execution === 'immediate' &&
+      ordinaryPlan.kind === 'render-then-submit' && ordinaryPlan.prepare !== undefined &&
       provider.catalog.capabilities.promptExecution?.immediate === 'interrupt-before-input'
     const protocolInput: AgentPromptProtocolInputBoundary = {
-      trackTerminalReplies: admissionIntent.kind !== 'manual-actor' || qualifyTransport, invalid: false
+      requiresFrozenCursor: qualifyTransport, invalid: false
     }
     let releasePreparationObservation: ((next?: AbortController) => void) | undefined
     let preparationStarted = false
@@ -12542,7 +12543,7 @@ export class AgentMuxClient {
       if (source === 'terminal-protocol' || mousePreparation) {
         protocolObservers = [...(this.agentInputLanes.get(requestedSession.agentSessionId)?.renderObservations ?? [])]
           .filter(observation => sameRun(observation.run, requestedSession.run) && observation.protocolInput &&
-            (mousePreparation ? !observation.protocolInput.preclaim?.claimStarted : observation.protocolInput.trackTerminalReplies))
+            (mousePreparation ? !observation.protocolInput.preclaim?.claimStarted : observation.protocolInput.requiresFrozenCursor))
         for (const observation of protocolObservers) protocolInputs.add(observation.protocolInput!)
       }
       preempted = true
@@ -12663,7 +12664,7 @@ export class AgentMuxClient {
             range.endByte - range.startByte !== Buffer.byteLength(data) ||
             (!dispatch && range.startByte !== expectedByte) ||
             previous && (previous.processId !== run.pid ||
-              (protocol.trackTerminalReplies ? previous.endByte !== range.startByte : previous.endByte > range.startByte))) {
+              (protocol.requiresFrozenCursor ? previous.endByte !== range.startByte : previous.endByte > range.startByte))) {
           protocol.invalid = true
         } else {
           // The native writer's exact range can establish the first known
@@ -12919,27 +12920,29 @@ export class AgentMuxClient {
         ? observePromptInput(rawInput.signal, () => this.requireCurrentAgentRun(session))
         : observePromptInput(preparationSignal, () => this.requireCurrentAgentRun(session)))
       if (channel) this.assertAgentRun(session, run)
-      if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted && protocolInput.trackTerminalReplies) {
+      if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted && protocolInput.requiresFrozenCursor) {
         protocolInput.origin ??= { inputByte: run.acceptedInputBytes, processId: run.pid }
       }
       preparationSignal.throwIfAborted()
       rawInput?.check()
       if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted) {
-        const { acknowledged, origin, invalid, pending, trackTerminalReplies } = protocolInput
+        const { acknowledged, origin, invalid, pending, requiresFrozenCursor } = protocolInput
         const cursor = run.acceptedInputBytes
-        // Prepared transports need continuous evidence through their frozen cursor.
-        // A manual Send checks its own mouse receipts and starts at the live cursor.
+        const sameProcess = acknowledged !== undefined && origin?.processId === run.pid && acknowledged.processId === run.pid
+        // Only a prepared terminal action needs the terminal reply ledger. Other
+        // inputs wait for the lane to yield but only check their own mouse reports.
         const rangeMismatch = acknowledged !== undefined &&
-          (acknowledged.processId !== run.pid || origin?.processId !== run.pid ||
-            origin.inputByte === null ||
+          (!sameProcess || origin?.inputByte == null ||
             acknowledged.endByte > origin.inputByte && acknowledged.startByte > origin.inputByte ||
-            cursor === null || (trackTerminalReplies
+            cursor === null || (requiresFrozenCursor
               ? Math.max(origin.inputByte, acknowledged.endByte) !== cursor : acknowledged.endByte > cursor))
         if (invalid || pending || rangeMismatch) throw new AgentMuxError(
           'The original preparation protocol input receipt is unconfirmed; the original input and terminal are kept.',
           'AGENT_PROMPT_INPUT_UNCONFIRMED',
-          JSON.stringify({ stage: 'preparation-receipt', invalid, pending: pending ?? 0, rangeMismatch, trackTerminalReplies,
-            originByte: origin?.inputByte ?? null, confirmedThroughByte: acknowledged?.endByte ?? null, currentRunByte: cursor }))
+          JSON.stringify({ stage: 'preparation-receipt', invalid, pending: pending ?? 0, rangeMismatch, requiresFrozenCursor,
+            originByte: origin?.inputByte ?? null, firstConfirmedByte: acknowledged?.startByte ?? null,
+            confirmedThroughByte: acknowledged?.endByte ?? null, currentRunByte: cursor,
+            sameProcess: acknowledged ? sameProcess : null }))
       }
       completePromptPreparationPhase(protocolInput)
       if (run.state.type !== 'running') {
