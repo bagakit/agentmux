@@ -15,7 +15,7 @@ const initial = useAppStore.getState(), sid = 'pending-send-session', runId = 'p
 const idle: Extract<SessionSnapshot, { kind: 'agent' }> = { id: sid, kind: 'agent', providerId: 'codex', executorId: 'codex', hostId: 'local',
   workspacePath: _hygiene_fixturePath('private'), label: 'Original', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, promptSubmissionPredecessor: null,
   processState: 'running', status: { state: 'done', source: 'native-hook', observedAt: 1 }, latestOutputBytes: 0,
-  capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: true, replyCorrelation: 'none', promptExecution: { immediate: 'native-steer' } },
+  capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: true, replyCorrelation: 'none', promptExecution: { immediate: 'terminal-submit' } },
   control: { kind: 'agent', hostId: 'local', agentSessionId: sid, run: { runId } } }
 const pending = (id = 'first-request'): typeof idle => ({ ...idle, status: { state: 'waiting', source: 'native-hook', observedAt: 2 },
   pendingInteraction: { kind: 'permission', id, agentSessionId: sid, title: 'Allow command?', options: [{ id: 'allow', label: 'Allow', kind: 'allow-once' }],
@@ -45,7 +45,8 @@ afterEach(async () => { await useAppStore.getState().flushAgentSteerQueue(sid); 
 
 it('Send while a request is pending keeps the message unbound in the queue and writes nothing', async () => {
   // Guard against a vacuous pass: the request really is pending in the store this send reads.
-  expect(useAppStore.getState().sessions[0]?.kind === 'agent' && useAppStore.getState().sessions[0].pendingInteraction?.id).toBe('first-request')
+  const original = useAppStore.getState().sessions[0]
+  expect(original?.kind === 'agent' && original.pendingInteraction?.id).toBe('first-request')
   const failures: unknown[] = []
   expect(useAppStore.getState().send(sid, 'use the second option', error => failures.push(error), 'manual')).toBe(true)
   await useAppStore.getState().flushAgentSteerQueue(sid)
@@ -152,21 +153,33 @@ it('a message already bound to direct input before the request opened goes to Co
   // Bound with no request in sight, then a card opens before the drain reaches it. Only Core can now say
   // what happened to that input, so the queue must not park it as if it would wake by itself.
   useAppStore.setState({ sessions: [idle] })
-  let opened = false
-  vi.mocked(api.sessions.inspectInput).mockImplementation(async () => { opened = true; return null as never })
+  vi.mocked(api.sessions.submitPrompt).mockImplementationOnce(async (_target, _text, submissionId, binding) => {
+    const original = useAppStore.getState().sessions[0]
+    expect(original).toMatchObject({ pendingInteraction: { id: 'opened-after-bind' }, control: idle.control })
+    const key = { kind: 'prompt' as const, agentSessionId: sid, expectedRun: binding!.expectedRun, submissionId: submissionId! }
+    const ref = { key, waitGeneration: 1 }
+    return { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
+      control: { ref, state: 'enabled', at: 3, waiting: { phase: 'input-environment', reason: 'original-input-unconfirmed',
+        wake: 'explicit-rejoin' } } } as never
+  })
   useAppStore.getState().send(sid, 'bound before the card', () => {}, 'manual')
   useAppStore.setState({ sessions: [pending('opened-after-bind')] })
   await useAppStore.getState().flushAgentSteerQueue(sid)
-  expect(opened).toBe(true)
-  expect(queue()[0]?.directInputBinding).toBeDefined()
+  expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
+  expect(queue()[0]).toMatchObject({ directInputBinding: { expectedRun: { runId } },
+    inputReceipt: { status: 'waiting', control: { waiting: { wake: 'explicit-rejoin' } } } })
 })
 
-it('without a pending request Send still binds the direct input path', async () => {
+it('without a pending request fresh Send gives Core its exact direct input in one call', async () => {
   useAppStore.setState({ sessions: [idle] })
+  const unavailable = vi.mocked(api.sessions.inspectInput).mockRejectedValueOnce(new Error('Independent receipt reader unavailable'))
   useAppStore.getState().send(sid, 'plain send', undefined, 'manual')
   await useAppStore.getState().flushAgentSteerQueue(sid)
-  // The direct path asks Core for the original input first; that is the binding this change withholds.
-  expect(api.sessions.inspectInput).toHaveBeenCalled()
+  expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(api.sessions.submitPrompt).mock.calls[0]!.slice(0, 4)).toEqual([
+    idle.control, 'plain send', expect.any(String), expect.objectContaining({ expectedRun: { runId } })
+  ])
+  expect(unavailable).not.toHaveBeenCalled()
 })
 
 const queuedNative = (): typeof idle => ({ ...pending(), nativeHandle: { kind: 'provider', providerId: idle.providerId, sessionId: 'original-native' },
@@ -207,11 +220,22 @@ it('new native queue capability never drains old after-request messages in the b
   useAppStore.getState().send(sid, 'old parked message', undefined, 'manual')
   await useAppStore.getState().flushAgentSteerQueue(sid)
   useAppStore.setState({ sessions: [queuedNative()] })
+  vi.mocked(api.sessions.refresh).mockResolvedValue(queuedNative())
   await useAppStore.getState().flushAgentSteerQueue(sid)
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
-  expect(queue()[0]!.directInputBinding).toBeUndefined()
-  await useAppStore.getState().sendQueuedAgentSteer(sid, queue()[0]!.operationId)
-  // The existing attempt already owns its after-request condition; even explicit resend
-  // cannot silently replace that frozen plan with the new carrier.
+  const original = queue()[0]!
+  expect(original.directInputBinding).toBeUndefined()
+  const observed = await Promise.allSettled([useAppStore.getState().sendQueuedAgentSteer(sid, original.operationId)])
+  // The existing item already owns its after-request condition. Selecting it again
+  // must keep that condition even when the original provider now reports a native queue.
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  expect(observed).toEqual([{ status: 'fulfilled', value: 'unconfirmed' }])
+  expect(queue()).toEqual([original])
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ pendingInteraction: { id: 'first-request' }, control: idle.control })
+
+  vi.mocked(api.sessions.refresh).mockResolvedValue(idle)
+  clearInteraction()
+  await vi.waitFor(() => expect(queue()).toEqual([]))
+  expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(api.sessions.submitPrompt).mock.calls[0]!.slice(0, 3)).toEqual([idle.control, original.text, original.operationId])
 })
