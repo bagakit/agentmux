@@ -2,7 +2,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { WorkspaceRecord } from '../../../shared/contracts'
-import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { moteArchiveIssue, PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchMoteTopics } from '../lib/scratch-topic-snapshots'
 import { api } from '../lib/api'
@@ -38,7 +38,7 @@ export function LauncherMoteAction({ workspace, prompt, sourceTabId, sourceRegio
   const archive = useMoteArchiveAction(scratch)
   const moteName = selectedMote?.title ?? 'Saved Mote'
   const directoryIssue = directoryError ?? (topics !== null && !selectedMote ? 'The selected Mote was not found in the current directory read.' : null)
-  const archiveIssue = selectedMote?.moteArchive?.state === 'unknown' ? selectedMote.moteArchive.issue : null
+  const archiveIssue = moteArchiveIssue(selectedMote)
   const [pending, setPending] = useState(false), [issue, setIssue] = useState<string | null>(null), [submittedFor, setSubmittedFor] = useState<string | null>(null)
   const [submission, setSubmission] = useState<'queued' | 'submitted'>('queued')
   const inFlight = useRef(false)

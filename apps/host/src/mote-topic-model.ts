@@ -86,6 +86,8 @@ export type ScratchTopicSnapshot = {
   soul?: { path: string; content: string; version: string }
   quickMode?: MoteQuickMode
   moteArchive?: MoteArchiveState
+  /** Current observation when a client retained the last confirmed archive receipt. */
+  moteArchiveIssue?: string
   readError?: string
   collaborators: ScratchTopicCollaborator[]
   wiki?: TopicWikiSnapshot

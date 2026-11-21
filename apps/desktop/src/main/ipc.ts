@@ -1725,7 +1725,7 @@ export async function registerIpc(args: {
   handleWithEvent('spatial:read',async event=>{return spatialState.readForLayout()})
   handleWithEvent('spatial:owner', async () => await callUserRpc('runtime.owner.identity', {}))
   handleWithEvent('spatial:openAgent', async (event, input: import('@agentmux/core').AgentMuxRpcParams<'agent.open'>) => {
-    return await callUserRpc('agent.open', input)
+    return await ipcResult(() => callUserRpc('agent.open', input))
   })
   handleWithEvent('spatial:inspectOperation', async (event, input: import('@agentmux/core').AgentMuxRpcParams<'space.inspect'>) => {
     return await callUserRpc('space.inspect', input)

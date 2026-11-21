@@ -297,6 +297,8 @@ import type {
 } from '../../shared/git-contracts'
 import {
   isScratchTopicId,
+  moteArchiveIssue,
+  observeMoteArchive,
   PMO_TEAMS_TOPIC_ID,
   MOTE_COORDINATION_ROLE,
   SCRATCH_WORKSPACE_ID,
@@ -11566,15 +11568,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // A failed file read is no new identity fact. Keep the last complete object,
         // with the read failure alongside it rather than guessing away its SOUL.
         if (topic.readError && previousTopic) {
-          const { soul, moteArchive, ...retainedIdentity } = previousTopic
+          const { soul, moteArchive: _archive, moteArchiveIssue: _archiveIssue, ...retainedIdentity } = previousTopic
           return { ...retainedIdentity, readError: topic.readError,
             ...(topic.kind ? { kind: topic.kind } : {}),
             ...(topic.kind !== 'topic' && (topic.soul ?? soul) ? { soul: topic.soul ?? soul! } : {}),
-            ...(topic.kind !== 'topic' && (topic.moteArchive ?? moteArchive) ? { moteArchive: topic.moteArchive ?? moteArchive! } : {}) }
+            ...(topic.kind === 'topic' ? {} : observeMoteArchive(topic.moteArchive, previousTopic, topic.readError)) }
         }
         // Archive read failure is advisory; it neither erases SOUL nor revives an archived Mote.
-        return topic.moteArchive?.state === 'unknown' && previousTopic?.moteArchive?.state !== 'unknown' && previousTopic?.moteArchive
-          ? { ...topic, moteArchive: previousTopic.moteArchive } : topic
+        return topic.moteArchive?.state === 'unknown' ? { ...topic, ...observeMoteArchive(topic.moteArchive, previousTopic) } : topic
       })
       if (targetId) {
         const updated = facts.find(topic => topic.id === targetId)
@@ -11598,7 +11599,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const discoveryError = targetId ? get().scratchTopicSnapshots[workspaceId]?.discoveryError ?? null
         : topics.issues?.join(' · ') || null
       const errors = [...discoveryError ? [discoveryError] : [], ...facts.flatMap(topic => topic.readError ? [`${topic.title}: ${topic.readError}`] :
-        topic.moteArchive?.state === 'unknown' ? [`${topic.title}: Archive state unconfirmed · ${topic.moteArchive.issue}`] : [])]
+        moteArchiveIssue(topic) ? [`${topic.title}: Archive state unconfirmed · ${moteArchiveIssue(topic)}`] : [])]
       set(current => ({ scratchTopicSnapshots: { ...current.scratchTopicSnapshots, [workspaceId]: {
         scope, revision, topics: facts, discoveryError, error: errors.length ? errors.join(' · ') : null, reading: false
       } } }))
@@ -11609,7 +11610,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const facts = held?.topics?.map(topic => topic.id === targetId ? { ...topic, readError: presentError(error) } : topic) ?? null
         const discoveryError = targetId ? held?.discoveryError ?? null : presentError(error)
         const errors = [...discoveryError ? [discoveryError] : [], ...facts?.flatMap(topic => topic.readError ? [`${topic.title}: ${topic.readError}`] :
-          topic.moteArchive?.state === 'unknown' ? [`${topic.title}: Archive state unconfirmed · ${topic.moteArchive.issue}`] : []) ?? [],
+          moteArchiveIssue(topic) ? [`${topic.title}: Archive state unconfirmed · ${moteArchiveIssue(topic)}`] : []) ?? [],
           ...(targetId && !facts?.some(topic => topic.id === targetId) ? [presentError(error)] : [])]
         return { scratchTopicSnapshots: { ...current.scratchTopicSnapshots, [workspaceId]: {
           scope, revision, topics: facts, discoveryError, error: errors.join(' · ') || null, reading: false
@@ -11650,7 +11651,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const mayPublish = latestFact?.state !== 'unknown' && latestFact?.version === expectedVersion
         return { workspaceFileRevisions: revision,
           ...(latest?.scope === scope ? { scratchTopicSnapshots: { ...current.scratchTopicSnapshots, [workspaceId]: {
-            ...latest, revision: revision[workspaceId]!, topics: latest.topics?.map(item => item.id === topicId && mayPublish ? { ...item, moteArchive: fact } : item) ?? null
+            ...latest, revision: revision[workspaceId]!, topics: latest.topics?.map(item => {
+              if (item.id !== topicId || !mayPublish) return item
+              const { moteArchiveIssue: _issue, ...original } = item
+              return { ...original, moteArchive: fact }
+            }) ?? null
           } } } : {}) }
       })
       if (get().config?.workspaces.some(item => item.id === workspaceId && scratchTopicsScope(item) === scope))

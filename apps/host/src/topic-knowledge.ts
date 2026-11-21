@@ -10,6 +10,7 @@ import { AgentMuxError, type AgentMuxRpcCallContext, type TopicCategory, type Kn
   type TopicSearchRecord, type TopicSearchObservation } from '@agentmux/core'
 import type { WorkspaceRecord } from './content-types.js'
 import { directoryIdentity } from './mote-model.js'
+import { isMoteDirectoryEntry, moteArchiveIssue, moteDirectoryTopics, type MoteDirectoryView } from './mote-directory.js'
 import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from './topic-categories.js'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath,
   scratchTopicStorageRoots, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_TOPIC_WIKI_STATE_PATH, type ScratchTopicSnapshot, type ScratchTopicList } from './mote-topic-model.js'
@@ -209,10 +210,9 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     await syncDirectory(await regularDirectory(directory))
     await syncDirectory(scratchTopicStorageRoots(this.scope().path).topics)
   }
-  private isMote(topic: ScratchTopicSnapshot): boolean { return topic.id === PMO_TEAMS_TOPIC_ID || topic.soul !== undefined || topic.moteArchive !== undefined }
   private async requireTopic(topicId: string): Promise<ScratchTopicSnapshot | null> {
     const topic = await this.scratch.read(this.scope(), topicId)
-    if (topic && this.isMote(topic)) throw new AgentMuxError('Choose an ordinary knowledge Topic. This target is a Mote; its original content and work remain available.', 'TOPIC_TARGET_IS_MOTE')
+    if (topic && isMoteDirectoryEntry(topic)) throw new AgentMuxError('Choose an ordinary knowledge Topic. This target is a Mote; its original content and work remain available.', 'TOPIC_TARGET_IS_MOTE')
     return topic
   }
   /** Missing personality metadata cannot override an original Core Mote identity. */
@@ -413,11 +413,11 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     const exact = topicId ? await this.scratch.read(this.scope(), topicId) : null
     if (topicId && !exact) throw new AgentMuxError('The exact Topic does not exist. Choose existing exact Topic or Mote content before searching its knowledge.', 'TOPIC_NOT_FOUND')
     let promoted = new Set<string>()
-    if (discovery?.some(topic => this.isMote(topic))) {
+    if (discovery?.some(isMoteDirectoryEntry)) {
       try { promoted = new Set(await this.spatialPort().promotedTopicIds()) }
       catch (cause) { unavailable.push(issue(cause)) }
     }
-    const topics = topicId ? [exact!] : discovery!.filter(topic => !this.isMote(topic) || promoted.has(topic.id))
+    const topics = topicId ? [exact!] : discovery!.filter(topic => !isMoteDirectoryEntry(topic) || promoted.has(topic.id))
     for (const topic of topics) {
       context?.signal?.throwIfAborted()
       if (!this.canContinue(topic, budget, entries.length + documents.length, limit, unavailable)) break
@@ -509,14 +509,19 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
         const category = categories.find(item => item.categoryId === p.categoryId)
         if (p.categoryId && (!category || category.readError)) throw new AgentMuxError('The exact Topic Category is unavailable. Existing Topics remain available through topic ls.', 'TOPIC_CATEGORY_UNAVAILABLE')
         const snapshots = await this.listTopicSnapshots()
+        const moteView = p.motes as MoteDirectoryView | undefined
         const topics: KnowledgeTopic[] = []
         const unavailable = (snapshots.issues ?? []).map(message => issue(new AgentMuxError(message, 'TOPIC_SCOPE_UNCONFIRMED')))
-        for (const snapshot of snapshots) {
+        for (const snapshot of moteView ? moteDirectoryTopics(snapshots, moteView) : snapshots) {
           if (p.topicId && snapshot.id !== p.topicId) continue
           try {
             const topic = this.topicFact(snapshot, await this.spatialPort().inspect(snapshot))
-            if ((!this.isMote(snapshot) || topic.categorySpaceIds.length > 0 || p.topicId) && (!category || topic.categorySpaceIds.includes(category.spaceId))) topics.push(topic)
-            if (snapshot.readError) unavailable.push(issue(new Error(snapshot.readError), snapshot.id))
+            if ((!category || topic.categorySpaceIds.includes(category.spaceId)) &&
+              (moteView || !isMoteDirectoryEntry(snapshot) || topic.categorySpaceIds.length > 0 || p.topicId)) {
+              topics.push(moteView ? { ...topic, contentKind: 'mote', archiveState: snapshot.moteArchive?.state ?? 'unknown' } : topic)
+            }
+            const readIssue = snapshot.readError ?? (moteView ? moteArchiveIssue(snapshot) : undefined)
+            if (readIssue) unavailable.push(issue(new Error(readIssue), snapshot.id))
           } catch (error) { unavailable.push(issue(error, snapshot.id)) }
         }
         result = { topics, unavailable }; break

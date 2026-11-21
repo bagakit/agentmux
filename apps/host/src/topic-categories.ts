@@ -2,13 +2,14 @@ import type { TopicCategory, AgentMuxSpaceFact } from '@agentmux/core/control'
 import type { AgentMuxSpatialGraph, SpatialJson } from '@agentmux/core/spatial-graph'
 import type { WorkspaceRecord } from './content-types.js'
 import type { ScratchTopicSnapshot } from './mote-topic-model.js'
-import { PMO_TEAMS_TOPIC_ID, scratchTopicIdentityPath } from './mote-topic-model.js'
+import { scratchTopicIdentityPath } from './mote-topic-model.js'
+import { isMoteDirectoryEntry } from './mote-directory.js'
 import { directoryIdentity, homeZoneId } from './mote-model.js'
 type SpaceZoneBindings = Record<string, { topicId?: string; contentKind?: string }>
 
 export const UNCLASSIFIED_TOPIC_CATEGORY_ID = '00000000-0000-4000-8000-000000000000'
 export function isKnowledgeTopic(topic: ScratchTopicSnapshot): boolean {
-  return topic.id !== PMO_TEAMS_TOPIC_ID && topic.soul === undefined && topic.moteArchive === undefined
+  return !isMoteDirectoryEntry(topic)
 }
 /** A temporary Host metadata gap does not erase a confirmed original Mote identity. */
 export function isKnowledgeTopicInBindings(topic: ScratchTopicSnapshot, bindings: SpaceZoneBindings): boolean {

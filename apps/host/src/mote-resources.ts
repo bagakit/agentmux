@@ -6,6 +6,8 @@ import { MOTE_QUICK_MODE_PATH, parseMoteQuickMode, type MoteQuickMode } from './
 import { directoryIdentity, homeZoneId } from './mote-model.js'
 import { constants, lstat, mkdir, open, readFile, readdir, realpath, stat, unlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { setTimeout as delay } from 'node:timers/promises'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import { ensureScratchStorageRoot, resolveScratchTopicDirectory, scratchDirectoryAddress, scratchDirectoryIdentity, scratchStorageTopicIds, scratchIdentityContext, scratchConfirmedDirectoryPaths, type ScratchStorageIds } from './mote-directories.js'
 import { DirectoryIdentityUpgradeRequiredError, normalizeDirectoryIdentity, retainDirectoryIdentity, inspectDirectoryIdentity, moteDirectoryName, type DirectoryIdentityWriteOptions } from './mote-directory-identity.mjs'
@@ -254,8 +256,22 @@ export type PreparedScratchAgentTopic = {
   identityCreated: boolean
 }
 
-// Several owners in one process reach the same Scratch files, so their write queues are process-wide.
-const moteStateWrites = new Map<string, Promise<unknown>>()
+// Desktop and Headless Host reach the same Scratch files in separate processes.
+async function withMoteArchiveLock<T>(directory: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const metadata = join(directory, '.agentmux')
+  await ensureDirectory(metadata)
+  const handle = await open(join(metadata, 'mote-state.lock'), constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW, 0o600)
+  try {
+    if (!(await handle.stat()).isFile()) throw new AgentMuxError('The original Mote archive lock is unavailable.', 'MOTE_ARCHIVE_ORDER_UNCONFIRMED')
+    const native = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
+    while (!native.tryLock(handle.fd)) {
+      await delay(10, undefined, { signal })
+    }
+    signal?.throwIfAborted()
+    return await work()
+  } finally { await handle.close() }
+}
+// Several owners in one process reach the same Scratch files, so these queues are process-wide.
 const titleWrites = new Map<string, Promise<unknown>>()
 const pendingEnsures = new Map<string, Promise<ScratchTopicSnapshot>>()
 const pendingBehaviorScaffolds = new Set<string>()
@@ -284,39 +300,36 @@ export class ScratchTopics {
     }
   }
 
-  protected async avatarMoteDirectory(workspace: WorkspaceRecord, topicId: string): Promise<string> {
-    requireScratchWorkspace(workspace)
-    const resolved = await resolveScratchTopicDirectory(workspace.path, topicId)
-    if (!resolved) throw new Error('Choose an existing Mote for its avatar.')
+  private async requireMoteDirectory(directory: string, topicId: string): Promise<void> {
     if (topicId !== PMO_TEAMS_TOPIC_ID) {
-      const soul = await lstat(join(resolved, MOTE_SOUL_PATH))
-      if (!soul.isFile() || soul.isSymbolicLink()) throw new Error('Choose an existing Mote for its avatar.')
+      const soul = await lstat(join(directory, MOTE_SOUL_PATH))
+      if (!soul.isFile() || soul.isSymbolicLink()) throw new Error('Choose an existing Mote.')
     }
-    return resolved
   }
 
-  protected async requireAvatarObject(workspace: WorkspaceRecord, topicId: string, objectKey: string): Promise<void> {
+  private async originalObjectDirectory(workspace: WorkspaceRecord, topicId: string, objectKey: string): Promise<string> {
     requireScratchWorkspace(workspace)
     const directory = await resolveScratchTopicDirectory(workspace.path, topicId)
     const identity = directory ? await this.identityFact(workspace, topicId, directory) : {}
     if (identity.readError && !identity.identityDirectoryPath) throw new Error(identity.readError)
     if (!directory || !identity.identityDirectoryPath || directoryIdentity(workspace.hostId, identity.identityDirectoryPath) !== objectKey) {
-      throw new Error('This original object directory changed while editing. Reopen its avatar editor to use the current object.')
+      throw new Error('This original object directory changed. Refresh the same object before retrying.')
     }
+    return directory
   }
 
   /** Bounded original Mote proof shared by native appearance and the original image owner. */
   async avatarTargetDirectory(workspace: WorkspaceRecord, topicId: string, objectKey: string): Promise<string> {
-    await this.requireAvatarObject(workspace, topicId, objectKey)
-    return await this.avatarMoteDirectory(workspace, topicId)
+    const directory = await this.originalObjectDirectory(workspace, topicId, objectKey)
+    await this.requireMoteDirectory(directory, topicId)
+    return directory
   }
 
   /** Exact appearance reads need neither the Wiki nor a full library/collaborator snapshot. */
   async topicAppearanceIdentity(workspace: WorkspaceRecord, topicId: string, objectKey: string): Promise<
     Pick<ScratchTopicSnapshot, 'id' | 'directoryPath' | 'identityDirectoryPath'> & { physicalDirectoryPath: string }> {
-    await this.requireAvatarObject(workspace, topicId, objectKey)
-    const directory = await resolveScratchTopicDirectory(workspace.path, topicId)
-    if (!directory || topicId === PMO_TEAMS_TOPIC_ID) throw new Error('Choose an existing ordinary Topic for its image.')
+    const directory = await this.originalObjectDirectory(workspace, topicId, objectKey)
+    if (topicId === PMO_TEAMS_TOPIC_ID) throw new Error('Choose an existing ordinary Topic for its image.')
     const context = await scratchIdentityContext(workspace.path, topicId)
     if (context.roots.motes.includes(dirname(directory))) throw new Error('This target is a Mote. Its original avatar remains available.')
     try {
@@ -360,18 +373,15 @@ export class ScratchTopics {
     expectedVersion: string): Promise<MoteArchiveState & { state: 'active' | 'archived' }> {
     if (topicId === PMO_TEAMS_TOPIC_ID) throw new Error('The primary Mote cannot be archived.')
     if (typeof archived !== 'boolean') throw new Error('Choose Archive or Restore explicitly.')
-    await this.requireAvatarObject(workspace, topicId, objectKey)
-    const directory = await this.avatarMoteDirectory(workspace, topicId)
-    // Only concurrent mutations of this actual directory are serialized. No persistent registry.
-    const previous = moteStateWrites.get(directory)
-    const job = Promise.resolve(previous).catch(() => {}).then(async () => {
-      await this.requireAvatarObject(workspace, topicId, objectKey)
-      if (await this.avatarMoteDirectory(workspace, topicId) !== directory) throw new Error('The original Mote directory changed.')
+    const directory = await this.originalObjectDirectory(workspace, topicId, objectKey)
+    await this.requireMoteDirectory(directory, topicId)
+    return await withMoteArchiveLock(directory, async () => {
+      if (await this.originalObjectDirectory(workspace, topicId, objectKey) !== directory) throw new Error('The original Mote directory changed.')
+      await this.requireMoteDirectory(directory, topicId)
       const observed = await this.observeMoteArchive(directory, topicId)
       const current = observed.archive
       if (current.state === 'unknown') throw new Error('Mote archive state is unconfirmed: ' + current.issue)
       if (current.version !== expectedVersion) throw new Error('Mote archive state changed. Refresh this Mote before retrying.')
-      await ensureDirectory(join(directory, '.agentmux'))
       const version = mintObjectId()
       const saved = await this.files.writeContent(workspace, {
         path: join(scratchTopicDirectoryName(topicId), MOTE_STATE_PATH),
@@ -388,9 +398,17 @@ export class ScratchTopics {
         throw new Error('The archive write could not be confirmed. Refresh this Mote to inspect its saved state.')
       return confirmed
     })
-    moteStateWrites.set(directory, job)
-    try { return await job }
-    finally { if (moteStateWrites.get(directory) === job) moteStateWrites.delete(directory) }
+  }
+
+  /** Hold the original directory's archive ordering only through the caller's durable admission. */
+  async withMoteArchiveForAdmission<T>(workspace: WorkspaceRecord, topicId: string, objectKey: string,
+    admit: (observed: MoteArchiveState) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const directory = await this.originalObjectDirectory(workspace, topicId, objectKey)
+    return await withMoteArchiveLock(directory, async () => {
+      if (await this.originalObjectDirectory(workspace, topicId, objectKey) !== directory)
+        throw new AgentMuxError('The original Mote directory changed. Refresh the same destination.', 'MOTE_ARCHIVE_ORDER_UNCONFIRMED')
+      return await admit(await this.readMoteArchive(directory, topicId))
+    }, signal)
   }
 
   /** Current cwd only: no library scan, guessed hash ID, or saved Session change. */

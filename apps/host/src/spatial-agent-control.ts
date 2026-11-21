@@ -3,7 +3,7 @@ import { takeoverCancellationRecord } from '@agentmux/core/agent-takeover'
 import { assertAgentInputEpoch, optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { takeoverRequiresPromotion } from '@agentmux/core/agent-takeover'
 import { handsonBackgroundCandidate } from '@agentmux/core/mote-dialogue'
-import { assertPromotionEnabled } from './promotion-policy.js'
+import { admitPromotionToMote, assertPromotionEnabled, promotionMoteTarget } from './promotion-policy.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, spatialCatalog, selectSpatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
   type AgentMuxRpcServiceOptions, type AgentMuxSpatialStateStore, type AgentMuxControlResult, type AgentMuxHostAgentCreateInput } from '@agentmux/core'
@@ -199,9 +199,26 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       throw new AgentMuxError('This original Takeover was cancelled. Its original work is retained.', 'AGENT_TAKEOVER_CANCELLED')
     }
     let takeover: AgentMuxRpcCallContext['agentTakeover']
+    let promotionTarget: ReturnType<typeof promotionMoteTarget>
+    let archiveIssue: string | undefined
+    const withArchiveObservation = <T extends AgentMuxSpaceMutationReport>(report: T): T => archiveIssue === undefined ? report : {
+      ...report, issues: [...report.issues, { step: 'observation', code: 'MOTE_ARCHIVE_OBSERVATION_UNCONFIRMED',
+        message: archiveIssue, recovery: 'Refresh the original Mote directory to confirm archive status.' }]
+    }
     const assertTakeover = async (admission: Parameters<NonNullable<Parameters<AgentMuxSpatialStateStore['admitAgentOpen']>[1]>>[0]) => {
       if (!takeover) return
-      if (takeoverRequiresPromotion(admission.graph, admission.record.address, takeover.preparation.source)) await assertPromotionEnabled(options.configurationPath)
+      const source = takeover.preparation.source
+      if (source.organization?.kind === 'mote') return
+      const currentTarget = promotionMoteTarget(admission.graph, admission.record.address)
+      if (currentTarget?.spaceId !== promotionTarget?.spaceId || currentTarget?.topicId !== promotionTarget?.topicId)
+        throw new AgentMuxError('The original Mote changed before admission. Refresh the chosen destination and retry.', 'MOTE_ARCHIVE_ORDER_UNCONFIRMED')
+      if (currentTarget || takeoverRequiresPromotion(admission.graph, admission.record.address, source)) await assertPromotionEnabled(options.configurationPath)
+    }
+    const withTakeoverAdmission = async <T>(opening: AgentMuxSpatialAgentOpenRequest, commit: () => Promise<T>): Promise<T> => {
+      if (!promotionTarget) return await commit()
+      return await admitPromotionToMote(options.configurationPath, topics, promotionTarget,
+        async () => { const current = await options.spatial.read(); return Boolean(current && spatialAgentOpenRecord(current.graph, opening.requestId)) },
+        commit, issue => { archiveIssue = issue }, context.signal)
     }
     if (request.operation === 'agent.open' && request.content.kind === 'takeover-agent') {
       const previous = state ? spatialAgentOpenRecord(state.graph, request.requestId) : null
@@ -226,7 +243,9 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       if (!takeover || takeover.requestId !== request.requestId || takeover.requestDigest !== spatialAgentOpenDigest(request)) throw new AgentMuxError('The original Core Takeover preparation is unavailable. Keep the source and exact request.', 'CONTROL_UNAVAILABLE')
       const targetGraph = state!.graph, targetDestination = request.destination
       const targetZone = targetDestination.zoneId ?? targetGraph.tabs.find(tab => tab.tabId === targetDestination.tabId || tab.regionIds.includes(targetDestination.regionId ?? ''))?.zoneId ?? null
-      if (takeoverRequiresPromotion(targetGraph, { spaceId: request.destination.spaceId ?? null, zoneId: targetZone }, takeover.preparation.source)) await assertPromotionEnabled(options.configurationPath)
+      const targetAddress = { spaceId: targetDestination.spaceId ?? null, zoneId: targetZone }
+      if (takeover.preparation.source.organization?.kind !== 'mote') promotionTarget = promotionMoteTarget(targetGraph, targetAddress)
+      if (promotionTarget || takeoverRequiresPromotion(targetGraph, targetAddress, takeover.preparation.source)) await assertPromotionEnabled(options.configurationPath)
       request = { ...request, content: { ...(request.content.agentTarget ? { agentTarget: request.content.agentTarget } : {}), kind: 'new-agent', executorId: request.content.executorId, ...parseAgentOpenLaunchFields(request.content), prompt: takeover.prompt } }
     }
     if (isSpatialAgentAssociation(request)) {
@@ -236,7 +255,9 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
     }
     if (request.content.kind === 'new-agent' && request.content.agentTarget && (takeover || isHeadlessSpatialAgentOpen(request, state?.graph))) {
       if (!state) throw new AgentMuxError('The original spatial document is unavailable. Keep the chosen Space and original request.', 'SPATIAL_STATE_ABSENT')
-      return await openSpatialAgentTarget({ ...options, reconcile, descriptor: regionDescriptor, assertTakeover }, request as Parameters<typeof openSpatialAgentTarget>[1], state, context)
+      const admitAgentOpen: AgentMuxSpatialStateStore['admitAgentOpen'] = input =>
+        withTakeoverAdmission(input.request, () => options.spatial.admitAgentOpen(input, assertTakeover))
+      return withArchiveObservation(await openSpatialAgentTarget({ ...options, reconcile, descriptor: regionDescriptor, admitAgentOpen }, request as Parameters<typeof openSpatialAgentTarget>[1], state, context))
     }
     const candidate = takeover ? { ...request, destination: { ...request.destination, displayWorkspaceId: undefined, groupId: undefined } } : handsonBackgroundCandidate(request, context.handsonPlacement)
     // A Takeover's explicit display IDs are Core topology, never native focus or an execution override.
@@ -307,9 +328,11 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       }
       note = [prepared?.prompt, platformContext, configuredProfileAgentContext(object(raw) ? raw.profile : undefined), takeover?.agentMuxNote].filter(Boolean).join('\n\n')
     }
-    if (takeover) await prepareContext()
-    context.signal?.throwIfAborted(); await context.assertCurrent?.()
-    const admission = await options.spatial.admitAgentOpen({ request, agentSessionId, ...(takeover ? { takeover: { preparation: takeover.preparation, requestDigest: takeover.requestDigest, sourceAgentMuxNote: note, ...(prepared ? { optionalContext: prepared.optionalContext } : {}) } } : {}), execution: frozenExecution, regionResource: regionDescriptor({ agentSessionId, execution: frozenExecution }, 'launching') }, assertTakeover)
+    const admission = await withTakeoverAdmission(request, async () => {
+      if (takeover) await prepareContext()
+      context.signal?.throwIfAborted(); await context.assertCurrent?.()
+      return options.spatial.admitAgentOpen({ request, agentSessionId, ...(takeover ? { takeover: { preparation: takeover.preparation, requestDigest: takeover.requestDigest, sourceAgentMuxNote: note, ...(prepared ? { optionalContext: prepared.optionalContext } : {}) } } : {}), execution: frozenExecution, regionResource: regionDescriptor({ agentSessionId, execution: frozenExecution }, 'launching') }, assertTakeover)
+    })
     try {
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
       if (!takeover) await prepareContext()
@@ -330,8 +353,8 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
         observed.issues.push({ step: 'context', code: 'EXECUTOR_CONFIGURATION_UNAVAILABLE', message: 'The original Profile configuration could not be confirmed. The registered Executor and its original Run remain available.', recovery: 'Check the original Host configuration; no replacement settings were selected.' })
         if (observed.agent) observed.outcome = 'partial'
       }
-      return { operation: 'agent.open', ...observed }
-    } catch (error) { return { operation: 'agent.open', ...await reconcile(admission.record, context, error) } }
+      return { operation: 'agent.open', ...withArchiveObservation(observed) }
+    } catch (error) { return { operation: 'agent.open', ...withArchiveObservation(await reconcile(admission.record, context, error)) } }
   }, { describe: () => ({ ordinaryLaunch: { revision: 1 as const, destination: 'source-zone-background' as const }, externalAssociation: 1 as const, takeover: 1 as const }),
     cancelTakeover: (input: import('@agentmux/core/agent-takeover').AgentTakeoverCancellationInput, context: AgentMuxRpcCallContext, inspectOnly?: boolean, actor?: {kind:'user'|'device';id:string}) => cancelOriginalTakeover(options, input, context, inspectOnly, actor),
     describeExecution: async (input: import('@agentmux/core/agent-open-contract').AgentOpenExecutionSelector, context: AgentMuxRpcCallContext) => {

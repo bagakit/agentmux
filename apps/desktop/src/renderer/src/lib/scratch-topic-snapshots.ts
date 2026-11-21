@@ -1,5 +1,5 @@
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
-import { PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
+import { isMoteDirectoryEntry, moteDirectoryTopics, PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
 
 /** Latest filesystem read; never persisted or copied into Tab/Session identity. */
 export type ScratchTopicsSnapshot = {
@@ -32,15 +32,15 @@ const DEFAULT_MOTE: ScratchTopicSnapshot = {
 
 /** The same directory objects are used by Space and the footer chooser. */
 export function scratchMoteTopics(topics: readonly ScratchTopicSnapshot[] | null | undefined): readonly ScratchTopicSnapshot[] {
-  return [topics?.find(topic => topic.id === PMO_TEAMS_TOPIC_ID) ?? DEFAULT_MOTE,
-    ...(topics?.filter(topic => topic.id !== PMO_TEAMS_TOPIC_ID && (topic.kind === 'mote' || topic.kind === undefined && (topic.soul !== undefined || topic.moteArchive !== undefined))) ?? [])]
+  const all = moteDirectoryTopics(topics ?? [], 'all')
+  return [all.find(topic => topic.id === PMO_TEAMS_TOPIC_ID) ?? DEFAULT_MOTE, ...all.filter(topic => topic.id !== PMO_TEAMS_TOPIC_ID)]
 }
 
 export function scratchTopicKind(topicId: string, topics: readonly ScratchTopicSnapshot[] | null | undefined): 'mote' | 'topic' | 'unknown' {
   if (topicId === PMO_TEAMS_TOPIC_ID) return 'mote'
   const topic = topics?.find(topic => topic.id === topicId)
   if (!topic) return 'unknown'
-  if (topic.kind === 'mote' || topic.kind === undefined && (topic.soul !== undefined || topic.moteArchive !== undefined)) return 'mote'
+  if (isMoteDirectoryEntry(topic)) return 'mote'
   return topic.readError ? 'unknown' : 'topic'
 }
 

@@ -9,7 +9,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
-import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
+import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, isArchivedPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
 import type { AgentOperationFeedback } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
@@ -17,12 +17,13 @@ import { useAppStore } from '../store'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { AgentAvatar } from './AgentAvatar'
 import { SelectionField } from './SelectionField'
+import { MotePicker } from './MotePicker'
 import { agentNewTabDestinations } from '../lib/agent-new-tab-destination'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { originalTopicAddress } from '../../../shared/space-addresses'
-import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { isMoteNewTarget, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { AgentPromotionRecovery } from './AgentPromotionRecovery'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { homeZoneId } from '../../../shared/space-addresses'
@@ -53,6 +54,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const originals = useAgentOperations(source.derived || !source.hostId ? null : subject)
   const operations = useMemo(() => originals.filter((operation): operation is Extract<AgentOperationFeedback, { kind: 'takeover' }> =>
     operation.kind === 'takeover' && operation.phase !== 'succeeded' && operation.phase !== 'cancelled' &&
+    !(operation.phase === 'failed' && operation.canContinue === false) &&
     Boolean(operation.takeoverSource.clubPreparation || operation.takeoverSource.coreRequest)), [originals])
   const facts = useAppStore(useShallow(state => ({ tabs: state.tabs, layouts: state.layouts, spaceZoneBindings: state.spaceZoneBindings,
     topicCategories: state.topicCategories, projectGroups: state.projectGroups })))
@@ -79,7 +81,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       .flatMap(item => {
         const space = spaces.get(item.destination.spaceId ?? '')
         const topic = space?.topicId ? topicsById.get(space.topicId) : undefined
-        if (promotion && (space?.kind !== 'mote' || topic?.moteArchive?.state === 'archived')) return []
+        if (promotion && (space?.kind !== 'mote' || topic && !isMoteNewTarget(topic))) return []
         return [{ item, space, topic }]
       })
     const titles = new Map<string, number>()
@@ -97,9 +99,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
             ? zone?.directoryPath ?? zone?.zoneId : undefined
           const device = zone?.hostId && zone.hostId !== 'local'
             ? config?.hosts.find(host => host.id === zone.hostId)?.label ?? zone.hostId : undefined
-          const archive = topic?.moteArchive?.state === 'unknown' ? 'Archive status unconfirmed' : undefined
-          const description = [archive, device, location ?? topic?.summary?.trim()].filter(Boolean).join(' · ')
-          return { ...item, label: space.name, description, icon }
+          return { ...item, label: space.name, moteChoice: { value: item.value, label: space.name, topic, location, device, icon } }
         }
         const workspace = config?.workspaces.find(workspace => workspace.id === item.destination.displayWorkspaceId)
         const group = facts.layouts[item.destination.displayWorkspaceId]?.groups.findIndex(group => group.id === item.destination.groupId)
@@ -293,7 +293,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     // A focused choice becomes disabled while submitting. Keep keyboard cancel
     // inside the workface rather than letting Chromium drop focus to BODY.
     surface.current?.querySelector<HTMLButtonElement>('[aria-label="Cancel takeover"]')?.focus({ preventScroll: true })
-    setSelected(id); setBusy(true); setIssue(null)
+    setSelected(id); setBusy(true); setIssue(null); setNotice(null)
     let submittedHere = false
     try {
       const report = await takeOverSession(target ? { ...intent, destination: target } : intent, id,
@@ -307,6 +307,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     }
     catch (error) {
       if (mounted.current && !submitted.current) {
+        if (isArchivedPromotionRefusal(error)) {
+          const { coreRequest: _refused, ...original } = intent
+          setWorkingSource(original); setUnconfirmed(false); setSelected(null)
+          setDestinationKey('')
+          admitted.current = false
+          setNotice(presentError(error))
+          void useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true, selectedMoteId ?? undefined)
+          return
+        }
         setIssue(presentError(error))
         // A retained spatial intent may already have launched. Re-read it rather
         // than resubmitting after a transport/projection failure.
@@ -434,15 +443,17 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     </div>
   </Notice> : null
   const newMote = Boolean(workingSource.coreRequest?.moteMain)
-  const destinationField = !chooseDisplayFirst ? <SelectionField label="Takeover destination"
-    value={promotion && (!destinationKey || selectedMoteArchived) ? null : destinationKey}
+  const destinationDisabled = busy || creatingClub || unconfirmed || closedRequest !== null
+  const chooseDestination = (value: string) => { setDestinationKey(value); setSelected(null) }
+  const destinationField = chooseDisplayFirst ? null : promotion ? <MotePicker label="Takeover destination"
+    choices={destinations.flatMap(item => item.moteChoice ? [item.moteChoice] : [])}
+    value={selectedMoteArchived ? null : destinationKey || null} menuBoundary={takeoverBoundary}
+    onValueChange={chooseDestination} disabled={destinationDisabled} /> : <SelectionField label="Takeover destination"
+    value={destinationKey}
     missingOptionLabel="Selected destination unavailable"
     missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers."
-    onValueChange={value => { setDestinationKey(value); setSelected(null) }} disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
-    {...(promotion ? { appearance: 'identity' as const, searchable: true, menuBoundary: takeoverBoundary,
-      placeholder: 'Choose an existing Mote', searchPlaceholder: 'Find a Mote…',
-      emptyMessage: destinations.length ? 'No Motes match your search.' : 'No existing Motes are available here.' } : {})}
-    options={promotion ? destinations : [{ value: '', label: 'Choose a destination' }, ...destinations]} /> : null
+    onValueChange={chooseDestination} disabled={destinationDisabled}
+    options={[{ value: '', label: 'Choose a destination' }, ...destinations]} />
   const placementField = <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
     <SelectionField label="Takeover display location" value={placementKey} missingOptionLabel="Selected display location unavailable" onValueChange={value => { setPlacementKey(value); setSelected(null) }}
       disabled={busy || creatingClub || unconfirmed || closedRequest !== null}

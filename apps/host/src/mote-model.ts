@@ -1,4 +1,5 @@
 export * from './mote-topic-model.js'
+export * from './mote-directory.js'
 export * from './mote-quick-mode.js'
 export * from './mote-behavior.js'
 export * from './mote-behavior-legacy.js'

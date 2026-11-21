@@ -1,7 +1,7 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useMemo } from 'react'
 import type { ScratchTopicSnapshot } from '../../../shared/contracts'
-import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { moteDirectoryTopics, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
 import { topicSpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -27,7 +27,7 @@ export function MoteActionChooser({ motes, topicId, pending, onSelect, active = 
   newAgent?: MoteChooserNewAgent | undefined; menuContainer?: HTMLElement | null | undefined
 }) {
   const selectedMote = motes.find(mote => mote.id === topicId)
-  const availableMotes = motes.filter(mote => mote.moteArchive?.state !== 'archived')
+  const availableMotes = moteDirectoryTopics(motes, 'new-targets')
   const moteName = selectedMote?.title ?? 'Saved Mote'
   const recipientName = newAgent?.selected ? newAgent.label ?? 'New Agent' : moteName
   return newAgent || availableMotes.length > 1 || !availableMotes.some(mote => mote.id === topicId) ? <DropdownMenu.Root><DropdownMenu.Trigger className="launcher-mote__target" aria-label={`${newAgent ? 'Choose recipient' : 'Choose Mote'}: ${recipientName}`} title={recipientName} disabled={pending}>{newAgent?.selected ? <AgentIcon size={18} /> : <LauncherMoteAvatar mote={selectedMote} topicId={topicId} active={active} />}<span className="launcher-mote__name">{recipientName}</span><ThemeNavigationDownIcon size={12} /></DropdownMenu.Trigger><DropdownMenu.Portal {...(menuContainer ? { container: menuContainer } : {})}><DropdownMenu.Content className="tab-context-menu composer-menu" side="top" align="start">{availableMotes.map(mote => <DropdownMenu.Item key={mote.id} className="tab-context-menu__item" onSelect={() => onSelect(mote.id)}><LauncherMoteAvatar mote={mote} topicId={mote.id} active={active} /><span>{mote.title}</span>{!newAgent?.selected && mote.id === topicId ? <span aria-label="Selected Mote"><ThemeStatusSelectedIcon size={12} /></span> : null}</DropdownMenu.Item>)}{availableMotes.length === 0 ? <DropdownMenu.Item className="tab-context-menu__item" disabled>No active Motes</DropdownMenu.Item> : null}{newAgent ? <><DropdownMenu.Separator className="tab-context-menu__separator" /><DropdownMenu.Item className="tab-context-menu__item" onSelect={newAgent.onSelect}><AgentIcon size={18} /><span>{newAgent.label ?? 'New Agent'}</span>{newAgent.selected ? <span aria-label="Selected recipient"><ThemeStatusSelectedIcon size={12} /></span> : null}</DropdownMenu.Item></> : null}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root> : <span className="launcher-mote__target" title={moteName}><LauncherMoteAvatar mote={selectedMote} topicId={topicId} active={active} /><span className="launcher-mote__name">{moteName}</span></span>

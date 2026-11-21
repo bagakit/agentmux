@@ -17,7 +17,7 @@ export async function openSpatialAgentTarget(options: {
   runtime(): AgentMuxHeadlessRuntime
   reconcile(record: AgentMuxSpatialAgentOpenRecord, context: AgentMuxRpcCallContext, issue?: unknown, originalRequest?: AgentMuxSpatialAgentOpenRequest): Promise<AgentMuxSpaceMutationReport>
   descriptor(record: Pick<AgentMuxSpatialAgentOpenRecord, 'agentSessionId' | 'execution' | 'placement'>, phase: 'launching' | 'attached'): import('@agentmux/core/spatial-state').SpatialJson
-  assertTakeover?: NonNullable<Parameters<AgentMuxSpatialStateStore['admitAgentOpen']>[1]>
+  admitAgentOpen?: AgentMuxSpatialStateStore['admitAgentOpen']
   agentMuxContext?(request: AgentMuxSpatialAgentOpenRequest): Promise<string | undefined>
 }, request: NewAgentRequest, state: AgentMuxSpatialState, context: AgentMuxRpcCallContext) {
   // Same owner boundary as public agent.execution.create: a managed Agent cannot
@@ -106,9 +106,9 @@ export async function openSpatialAgentTarget(options: {
       assertAgentInputEpoch(optionalInputEpoch(await host.client.readAgentInputEpoch()), launch)
     }
     if (!execution.runtimeId || !execution.executorRevision) throw new AgentMuxError('The original target admission has no confirmed execution identity. Keep its request; no new target was chosen.', 'SPATIAL_CREATION_UNCONFIRMED')
-    const admit = () => options.spatial.admitAgentOpen({ request, agentSessionId, placement, execution,
+    const admit = () => (options.admitAgentOpen ?? options.spatial.admitAgentOpen.bind(options.spatial))({ request, agentSessionId, placement, execution,
       ...(context.agentTakeover ? { takeover: { preparation: context.agentTakeover.preparation, requestDigest: context.agentTakeover.requestDigest, ...(note === undefined ? {} : { sourceAgentMuxNote: note }) } } : {}),
-      ...(binding ? { executionBinding: binding } : {}), regionResource: options.descriptor({ agentSessionId, execution, placement }, 'launching') }, options.assertTakeover)
+      ...(binding ? { executionBinding: binding } : {}), regionResource: options.descriptor({ agentSessionId, execution, placement }, 'launching') })
     // Takeover can persist its spatial intent before the Coordinator acknowledges
     // the binding. Recheck the complete saved launch through the same Admit.
     const needsBindingAdmission = !retained && (!previous || Boolean(previous.takeover))

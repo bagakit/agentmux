@@ -8,7 +8,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import type { ScratchTopicSnapshot } from '../../../shared/contracts'
-import { MOTE_SOUL_PATH, PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
+import { MOTE_SOUL_PATH, PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, isMoteNewTarget, moteArchiveIssue, moteDirectoryTopics, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { homeZoneId, originalTopicAddress, spatialSources } from '../../../shared/space-addresses'
 import { api } from '../lib/api'
 import { useScratchTopics } from '../hooks/useScratchTopics'
@@ -339,7 +339,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
   const pinnedMotes = useAppStore(state => state.pinnedItems[SCRATCH_WORKSPACE_ID])
   const pinnedInbox = useAppStore(state => state.pinnedItems[MOTE_INBOX_PIN_SCOPE])
   const rows = useMemo(() => [
-    ...topics.filter(topic => topic.moteArchive?.state !== 'archived' || showArchived).map(topic => {
+    ...(showArchived ? topics : moteDirectoryTopics(topics, 'new-targets')).map(topic => {
       const session = moteRailSession(topic.quickMode?.status === 'saved' ? topic.quickMode.defaults.conversation : undefined)
       const key = moteInboxKey({ kind: 'mote', topicId: topic.id })
       return { kind: 'mote' as const, topic, key, name: topic.title,
@@ -539,7 +539,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
   const groupSelection = floating.groupSelection
   const showingGroup = visible && (creatingGroup || Boolean(groupSelection))
   const { identities: groupMoteIdentities, renderAvatar: renderGroupMoteAvatar } = useDesktopGroupMotes(scratch, motes, visible)
-  const groupCandidates = useMemo(() => groupMoteIdentities.filter(({ topic }) => topic.moteArchive?.state !== 'archived'), [groupMoteIdentities])
+  const groupCandidates = useMemo(() => groupMoteIdentities.filter(({ topic }) => isMoteNewTarget(topic)), [groupMoteIdentities])
   const groupTopicCandidates = useMemo(() => showingGroup && scratch ? (topics ?? []).flatMap(topic => {
     if (scratchTopicKind(topic.id, topics) !== 'topic') return []
     const address = originalTopicAddress(scratch, topic, spaceZoneBindings)
@@ -1044,7 +1044,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       <span>{selectedMote.title} · Archived. The original work surface remains available.</span>
       <Button type="button" disabled={archive.pending === selectedMote.id} onClick={() => void archive.change(selectedMote, false)}>Restore Mote</Button>
     </div> : null}
-    {!showingGroup && !floating.agentTarget ? <MoteArchiveNotice workspaceId={SCRATCH_WORKSPACE_ID} issue={archive.issue ?? (selectedMote?.moteArchive?.state === 'unknown' ? selectedMote.moteArchive.issue : null)} failure={archive.failure} targetName={selectedMote?.title} /> : null}
+    {!showingGroup && !floating.agentTarget ? <MoteArchiveNotice workspaceId={SCRATCH_WORKSPACE_ID} issue={archive.issue ?? moteArchiveIssue(selectedMote)} failure={archive.failure} targetName={selectedMote?.title} /> : null}
     {!showingGroup && !scratch && !floating.agentTarget ? <div role="status" className="workbench-restore-notice">Original Mote retained · Workspace is still restoring</div> : null}
     {readingMote && !floating.agentTarget && (directoryError || !topics || !motes.some(mote => mote.id === target.topicId)) ? <div role="status" className="workbench-restore-notice mote-context-notice">
       <span>{directoryError ? 'Mote directory could not be refreshed: ' + directoryError : 'Mote directory is not confirmed yet.'} The current work surface is retained.</span>

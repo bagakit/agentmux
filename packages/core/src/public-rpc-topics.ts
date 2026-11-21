@@ -14,6 +14,7 @@ export type KnowledgeTopic = {
   workspaceId?: string; contentIdentity?: string;
   title: string; summary: string; categorySpaceIds: string[]; chatIds: string[];
   spatialRevision: number; contentKind?: 'topic' | 'mote'; readError?: string
+  archiveState?: 'active' | 'archived' | 'unknown'
 }
 /** One original promotion; partial receipts retain its explicit continuation identity. */
 export type TopicPromotionReceipt = {
@@ -81,7 +82,7 @@ export type TopicParameterMap = {
   'topic.category.ls': Record<string, never>
   'topic.category.create': { categoryId: string; title: string }
   'topic.category.rename': { categoryId: string; title: string; expectedRevision: string }
-  'topic.ls': { categoryId?: string; topicId?: string }
+  'topic.ls': { categoryId?: string; topicId?: string; motes?: 'all' | 'new-targets' }
   'topic.inspect': { topicId: string }
   'topic.create': { topicId: string; title: string; categoryId?: string }
   'topic.promote.apply': { topicId: string; operationId: string }
@@ -162,7 +163,7 @@ export function parseTopicCategory(value: unknown): TopicCategory {
   return p as TopicCategory
 }
 function parseTopic(value: unknown): KnowledgeTopic {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['topicId','hostId','zoneId','directoryPath','title','summary','categorySpaceIds','chatIds','spatialRevision','contentKind','workspaceId','contentIdentity','readError'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['topicId','hostId','zoneId','directoryPath','title','summary','categorySpaceIds','chatIds','spatialRevision','contentKind','workspaceId','contentIdentity','readError','archiveState'], code)
   topicId(p.topicId, code); string(p.hostId, code); string(p.zoneId, code); string(p.directoryPath, code); string(p.title, code)
   if (typeof p.summary !== 'string') invalid('Topic summary is invalid.', code)
   stringArray(p.categorySpaceIds, code); stringArray(p.chatIds, code); count(p.spatialRevision, code)
@@ -170,6 +171,7 @@ function parseTopic(value: unknown): KnowledgeTopic {
   if (p.workspaceId !== undefined) string(p.workspaceId, code)
   if (p.contentIdentity !== undefined) string(p.contentIdentity, code)
   if (p.contentKind !== undefined && p.contentKind !== 'topic' && p.contentKind !== 'mote') invalid('The original content kind is invalid.', code)
+  if (p.archiveState !== undefined && (p.contentKind !== 'mote' || typeof p.archiveState !== 'string' || !['active', 'archived', 'unknown'].includes(p.archiveState))) invalid('The original Mote archive state is invalid.', code)
   return p as KnowledgeTopic
 }
 function unavailable(value: unknown): void {
@@ -271,7 +273,7 @@ export function parseTopicKnowledgeResource(value: unknown, code = 'INVALID_CONT
 }
 const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.category.ls': [], 'topic.category.create': ['categoryId','title'],
-  'topic.category.rename': ['categoryId','title','expectedRevision'], 'topic.ls': ['categoryId','topicId'],
+  'topic.category.rename': ['categoryId','title','expectedRevision'], 'topic.ls': ['categoryId','topicId','motes'],
   'topic.inspect': ['topicId'], 'topic.create': ['topicId','title','categoryId'],
   'topic.promote.apply': ['topicId','operationId'], 'topic.promote.inspect': ['topicId','operationId'],
   'topic.move': ['topicId','categoryId','expectedRevision'], 'topic.migrate.preview': [], 'topic.migrate.apply': ['expectedRevision'],
@@ -283,6 +285,7 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
   const p = rpcRecord(value, PARAM_FIELDS[method]), code = 'INVALID_CONTROL_REQUEST'
   if (method !== 'topic.ls' && method !== 'topic.knowledge.search' && method !== 'topic.knowledge.history' && PARAM_FIELDS[method].includes('topicId')) topicId(p.topicId, code)
   if ((method === 'topic.ls' || method === 'topic.knowledge.search' || method === 'topic.knowledge.history') && p.topicId !== undefined) topicId(p.topicId, code)
+  if (method === 'topic.ls' && p.motes !== undefined && p.motes !== 'all' && p.motes !== 'new-targets') invalid('Choose all or new-targets for the Mote directory.', code)
   if (p.categoryId !== undefined || method === 'topic.category.create' || method === 'topic.category.rename' || method === 'topic.move') categoryId(p.categoryId, code)
   if (PARAM_FIELDS[method].includes('title')) title(p.title, code)
   if (method === 'topic.category.rename') revision(p.expectedRevision, code)
@@ -335,7 +338,12 @@ export function parseTopicResult<M extends TopicMethod>(method: M, value: unknow
     if (receipt.state === 'complete' && (receipt.stage !== 'complete' || receipt.diskDurability !== 'confirmed' || receipt.topic === null || !receipt.moteSpaceId || (receipt.unavailable as unknown[]).length)) invalid('Promotion completion lacks confirmed original facts.', code)
   } else if (method === 'topic.ls') {
     if (!Array.isArray(p.topics)) invalid('Topics must be an array.', code)
-    p.topics.forEach(item => { if (input.topicId !== undefined && parseTopic(item).topicId !== input.topicId) invalid('Another Topic was returned.', code); parseTopic(item) })
+    p.topics.forEach(item => {
+      const topic = parseTopic(item)
+      if (input.topicId !== undefined && topic.topicId !== input.topicId) invalid('Another Topic was returned.', code)
+      if (input.motes && (topic.contentKind !== 'mote' || !topic.archiveState || input.motes === 'new-targets' && topic.archiveState === 'archived'))
+        invalid('Another Mote directory view was returned.', code)
+    })
   } else if (method === 'topic.inspect' || method === 'topic.create' || method === 'topic.move') {
     if (p.topic !== null || method !== 'topic.inspect') {
       if (parseTopic(p.topic).topicId !== input.topicId) invalid('Another Topic was returned.', code)

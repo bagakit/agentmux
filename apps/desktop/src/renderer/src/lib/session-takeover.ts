@@ -16,7 +16,6 @@ import { agentOperationKey, agentOperationsForSubject } from './agent-operation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { homeZoneId, originalTopicAddress, topicSpatialAddress } from '../../../shared/space-addresses'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
-import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 
 type TakeoverSourceDetails = {
   hostId: string | undefined
@@ -353,6 +352,10 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
     content: { kind: 'new-agent', executorId, ...takeoverInput(source) } })
 }
 
+export function isArchivedPromotionRefusal(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'MOTE_ARCHIVED'
+}
+
 
 function takeoverReport(result: AgentMuxRpcResult<'agent.open'>): AgentMuxSpaceMutationReport {
   const { operationId, ...report } = result
@@ -426,12 +429,6 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     } while (held)
     if (held?.kind === 'takeover' && held.takeoverSource.coreRequest) request = held.takeoverSource.coreRequest
     else {
-      if (source.destinationKind === 'club' && !originalClub && space?.kind === 'mote') {
-        const latest = useAppStore.getState()
-        const target = scratchTopicsForConfig(latest.config, latest.scratchTopicSnapshots)?.find(topic => topic.id === space.topicId)
-        if (target?.moteArchive?.state === 'archived')
-          throw new Error('The selected Mote was archived. Choose another Mote or restore it from the Mote directory.')
-      }
       request = { operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: original } }
       if (originalClub && destination.spaceId && !predecessor) {
         const target = { spaceId: destination.spaceId, zoneId: destination.zoneId, expectedResource: originalClub.expectedResource }
@@ -481,7 +478,9 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     settleAgentCreation(operation, report)
     return report
   } catch (cause) {
-    updateAgentOperation(operation, { phase: 'unconfirmed', message: cause instanceof Error ? cause.message : String(cause) })
+    updateAgentOperation(operation, { ...(isArchivedPromotionRefusal(cause)
+      ? { phase: 'failed' as const, canContinue: false } : { phase: 'unconfirmed' as const }),
+      message: cause instanceof Error ? cause.message : String(cause) })
     throw cause
   }
 }
