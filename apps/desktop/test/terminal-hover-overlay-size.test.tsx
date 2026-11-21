@@ -124,9 +124,12 @@ let container: HTMLElement
 function renderWorkbench(visible = true): ReactNode {
   return <><WorkspaceWorkbench workspaceId="workspace-hover" visible={visible} /><SurfaceSwitch /></>
 }
-function observeTerminalViewport(terminal: FixtureTerminal): void {
+function terminalViewportObservers(terminal: FixtureTerminal): FixtureObserver[] {
   const target = terminal.element!.parentElement!
-  const owners = fixture.observers.filter((observer) => observer.targets.has(target))
+  return fixture.observers.filter((observer) => observer.targets.has(target))
+}
+function observeTerminalViewport(terminal: FixtureTerminal): void {
+  const owners = terminalViewportObservers(terminal)
   expect(owners, 'the mounted TerminalView owns a real ResizeObserver subscription').toHaveLength(1)
   for (const observer of owners) observer.callback([], {} as ResizeObserver)
 }
@@ -316,17 +319,22 @@ it('a real Region size change synchronizes the existing parser and PTY while a r
 
 it('an actually hidden Workbench still parks its surfaces and catches up real geometry on reveal', async () => {
   const terminal = fixture.terminals[0]!
+  const initialObservers = terminalViewportObservers(terminal)
+  expect(initialObservers).toHaveLength(1)
   await act(async () => root!.render(renderWorkbench(false)))
   expect(surfaceVisibility()).toEqual({ browser: 'false', editor: 'false', inactiveEditor: 'false', launcher: 'false' })
   expect(fixture.webglDisposed).toBe(1)
+  expect(terminalViewportObservers(terminal), 'hidden workfaces should release their DOM geometry observer').toHaveLength(0)
   fixture.pixels = { width: 1000, height: 700 }
   fixture.proposed = { cols: 100, rows: 35 }
-  await act(async () => observeTerminalViewport(terminal))
+  await act(async () => initialObservers[0]!.callback([], {} as ResizeObserver))
   await frames()
   expect(fixture.resize).not.toHaveBeenCalled()
   expect(fixture.fit).not.toHaveBeenCalled()
   await act(async () => root!.render(renderWorkbench(true)))
   await frames()
+  expect(terminalViewportObservers(terminal)).toHaveLength(1)
+  expect(terminalViewportObservers(terminal)[0]).not.toBe(initialObservers[0])
   expect(surfaceVisibility()).toEqual({ browser: 'true', editor: 'true', inactiveEditor: 'false', launcher: 'true' })
   expect({ cols: terminal.cols, rows: terminal.rows }).toEqual({ cols: 100, rows: 35 })
   expect(fixture.resize).toHaveBeenCalledExactlyOnceWith('attachment-hover', 100, 35)

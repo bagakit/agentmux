@@ -135,7 +135,7 @@ vi.mock('../src/renderer/src/store', () => {
     openHttpLink: vi.fn(), openFile: vi.fn(), reportError: vi.fn()
   }
   return { currentCoreSpatialGraph: () => null, useAppStore: Object.assign((select: (value: typeof state) => unknown) => select(state), {
-    getState: () => state, setState: vi.fn()
+    getState: () => state, setState: vi.fn(), subscribe: () => () => {}
   }) }
 })
 vi.mock('../src/renderer/src/lib/terminal-viewport-sync', async importOriginal => {
@@ -556,15 +556,19 @@ it('releases the exact retiring owners when Run replacement encounters a native 
   }
 })
 
-it('mounts an initially hidden terminal without allocating a GPU context', async () => {
+it('mounts an initially hidden terminal without allocating a GPU context or observing DOM geometry', async () => {
+  const observe = vi.fn()
+  vi.stubGlobal('ResizeObserver', class { observe = observe; disconnect() {} })
   await render(false)
   expect(fixture.terminals).toHaveLength(1)
   expect(fixture.webgl).toHaveLength(0)
+  expect(observe).not.toHaveBeenCalled()
   expect(fixture.attach).toHaveBeenCalledExactlyOnceWith(session.control, 0)
   expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 1, terminalListeners: 10 })
   await render(true)
   expect(fixture.terminals).toHaveLength(1)
   expect(fixture.webgl).toHaveLength(1)
+  expect(observe).toHaveBeenCalledExactlyOnceWith(rootContainer.querySelector('.terminal-view__xterm'))
   expect(fixture.terminals[0]!.refresh).toHaveBeenCalledWith(0, 23)
 })
 
@@ -769,6 +773,8 @@ it('reports a visible terminal awaiting attachment as unready, then observes the
 })
 
 it('moves only the retained Terminal view to its actual document and keeps the original attachment and parser', async () => {
+  const observe = vi.fn(), disconnect = vi.fn(), childObserve = vi.fn()
+  vi.stubGlobal('ResizeObserver', class { observe = observe; disconnect = disconnect })
   let currentDocument=document
   const tree=()=> <WorkbenchDocumentContext.Provider value={{document:currentDocument,window:null}}><TerminalView session={session} themeId="graphite" interactiveResize={false} visible autoFocus={false} linkOrigin={linkOrigin}/></WorkbenchDocumentContext.Provider>
   await act(async()=>root!.render(tree()))
@@ -777,11 +783,15 @@ it('moves only the retained Terminal view to its actual document and keeps the o
   expect(fixture.webgl).toHaveLength(1)
   const frame=document.createElement('iframe');document.body.append(frame)
   const child=frame.contentDocument!
+  Object.defineProperty(child.defaultView!, 'ResizeObserver', { configurable: true, value: class { observe = childObserve; disconnect() {} } })
   child.body.append(child.adoptNode(rootContainer));currentDocument=child
   await act(async()=>root!.render(tree()))
   expect(fixture.terminals).toHaveLength(1);expect(fixture.terminals[0]).toBe(original);expect(original.open).toHaveBeenCalledTimes(2)
   expect(originalGpu.disposed).toHaveBeenCalledOnce();expect(fixture.webgl).toHaveLength(2);expect(terminalResourceOwnerCounts().terminalAddons).toBe(2)
   expect((original as unknown as {element:HTMLElement}).element).toBe(originalElement);expect(originalElement.ownerDocument).toBe(child)
+  expect(observe).toHaveBeenCalledExactlyOnceWith(originalElement.parentElement)
+  expect(disconnect).toHaveBeenCalledOnce()
+  expect(childObserve).toHaveBeenCalledExactlyOnceWith(originalElement.parentElement)
   await hiddenOutput('continued',7)
   expect(original.buffer.active.getLine(0)?.translateToString(true)).toBe('before continued')
   expect(original.dispose).not.toHaveBeenCalled();expect(fixture.attach).toHaveBeenCalledExactlyOnceWith(session.control,0)
