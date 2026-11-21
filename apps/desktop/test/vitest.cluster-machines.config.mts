@@ -10,6 +10,7 @@ const edits:Record<string,[string,string,string]>={
  'wrong-runtime':['cluster-resource-observation.ts','if (reply.node.runtimeId !== runtimeId ||','if (false && (reply.node.runtimeId !== runtimeId ||'],
  'eager-overview':['ClusterMachinesPane.tsx',"if (section.current && typeof IntersectionObserver !== 'undefined')","if (false && section.current && typeof IntersectionObserver !== 'undefined')"],
  'ignore-status-filter':['ClusterMachinesPane.tsx','onValueChange={setFilter}','onValueChange={() => {}}'],
+ 'invent-missing-metric':['ClusterMachinesPane.tsx','return <div className="cluster-machine-resource-metric">','ratio ??= 0\n  return <div className="cluster-machine-resource-metric">'],
  'ignore-active':['ClusterMachinesPane.tsx','if (!active || !visible) return','if (!visible) return'],
  'cancel-unrelated':['ClusterMachinesPane.tsx','if (machine && clusterMachineKey(machine) === job.key) continue','if (!changed.length && machine && clusterMachineKey(machine) === job.key) continue'],
 }

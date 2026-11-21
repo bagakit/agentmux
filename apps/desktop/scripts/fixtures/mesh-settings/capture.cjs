@@ -141,6 +141,17 @@ app.whenReady().then(async()=>{try{
    await frame('mesh-device-detail-wide')
    receipt.detailWide = await detailLayout()
    assert.deepEqual(receipt.detailWide, { sideBySide: true, stacked: false, footerBelow: true, overflow: 0 })
+   const metrics = `${expandedPanel}.querySelector('.cluster-machine-resource-metrics')`
+   receipt.resourceMeters = await evaluate(`Array.from(${metrics}.children, metric => ({
+     label: metric.querySelector('dt').textContent,
+     reading: metric.querySelector('strong').textContent,
+     fill: parseFloat(metric.querySelector('.cluster-machine-meter__track i').style.width)
+   }))`)
+   assert.deepEqual(receipt.resourceMeters.map(({ label, reading }) => [label, reading]), [
+     ['CPU', '34.0%'], ['Memory used', '63%'], ['Storage used', '66%']
+   ])
+   const expectedFills = [34, 62.5, (1 - 334 / 980) * 100]
+   assert.ok(receipt.resourceMeters.every(({ fill }, i) => Math.abs(fill - expectedFills[i]) < .001), 'gauges display the original observation ratios')
    const expandedHeight = await evaluate(`${expandedPanel}.getBoundingClientRect().height`)
    assert.ok(midHeight > 0 && midHeight < expandedHeight, 'the panel occupies an intermediate height before the settled state')
    receipt.motion.heights = { intermediate: midHeight, expanded: expandedHeight }
@@ -199,6 +210,13 @@ app.whenReady().then(async()=>{try{
    await frame('mesh-device-detail-narrow')
    receipt.detailNarrow = await detailLayout()
    assert.deepEqual(receipt.detailNarrow, { sideBySide: false, stacked: true, footerBelow: true, overflow: 0 })
+   await evaluate(`${metrics}.scrollIntoView({ block: 'center' })`)
+   await frame('mesh-device-resources-narrow')
+   const withheld = `document.querySelector('[data-cluster-host=datacenter]')`
+   await evaluate(`${withheld}.querySelector('.cluster-machine-disclosure').click(); ${withheld}.scrollIntoView({ block: 'center' })`)
+   assert.equal(await evaluate(`${withheld}.querySelector('.cluster-machine-resource-metrics')`), null)
+   assert.equal(await evaluate(`${withheld}.textContent.includes('This device does not publish system resources.')`), true)
+   await frame('mesh-device-withheld-narrow')
    await evaluate("document.querySelector('.settings-content__scroll:not([hidden])').scrollTop = 0")
    await evaluate("Array.from(document.querySelectorAll('.cluster-machines-hero button')).find(button => button.textContent === 'Share this device').click()")
    await wait("document.querySelector('[data-quick-view=mesh-share] [data-settings-field=mesh-share]')?.checkVisibility()")

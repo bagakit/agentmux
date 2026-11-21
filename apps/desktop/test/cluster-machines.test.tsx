@@ -79,6 +79,8 @@ it('partial metric sources stay visibly unavailable rather than implying a pendi
  const f=instrument();f.owner.mockImplementation(async target=>{const result=reply(target.hostId,1);if(result.status==='available'){result.sample.cpu={state:'unavailable',code:'CPU_SOURCE_UNAVAILABLE',message:'Original CPU counters unavailable'};result.sample.memory={state:'unavailable',code:'MEMORY_SOURCE_UNAVAILABLE',message:'Original memory counters unavailable'}}return result as never})
  await dom.render(<ClusterMachinesPane hosts={[hosts[1]!]} active/>);await settle(()=>dom.container.textContent?.includes('Partial sample')??false)
  await reveal('farm')
+ const measuredMetrics = dom.container.querySelectorAll('.cluster-machine-resource-metric:has(.cluster-machine-meter__track) dt')
+ expect(Array.from(measuredMetrics, term => term.textContent)).toEqual(['Storage used'])
  expect(dom.container.textContent).toContain('CPU source unavailable');expect(dom.container.textContent).toContain('Memory source unavailable');expect(dom.container.textContent).not.toContain('Waiting for a compatible CPU interval');expect(dom.container.textContent).toContain('400.0 GiB available');await dom.click('[aria-label="Machine status filter"] button:nth-child(3)');expect(dom.container.querySelector('[data-cluster-host="farm"]')).not.toBeNull()
 })
 
