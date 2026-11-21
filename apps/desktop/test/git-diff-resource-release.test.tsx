@@ -47,7 +47,7 @@ function newestDiff(path: string) {
   const tab = Object.values(useAppStore.getState().tabs).find(tab => Object.values(tab.regions).some(surface => surface.kind === 'git-diff' && surface.comparison.file.path === path))!
   return { tabId: tab.id, regionId: tab.layout.activeRegionId }
 }
-async function render(released = new Set<string>()) {
+async function render(released: ReadonlySet<string> = new Set()) {
   if (!root) { element = document.createElement('div'); document.body.append(element); root = createRoot(element) }
   await act(async () => root!.render(<SurfaceMemoryBudgetProvider state={{ monacoRegionIds: released, browserRegionIds: new Set() }}><WorkspaceWorkbench workspaceId="repo" /></SurfaceMemoryBudgetProvider>))
 }
@@ -55,7 +55,7 @@ async function hideAndRelease() {
   await act(async () => useAppStore.getState().focusRegion('repo', other.tabId, other.regionId, 'navigation', 'group'))
   const state = useAppStore.getState()
   const candidates = collectSurfaceMemoryCandidates({ ...state, workbenchVisible: true }).map(candidate => ({ ...candidate, hiddenSinceMs: candidate.visible ? null : 0 }))
-  const released = selectSurfaceMemoryReleases(candidates, { nowMs: 300_000 })
+  const { monacoRegionIds: released } = selectSurfaceMemoryReleases(candidates, { nowMs: 300_000 })
   expect(released.has(target.regionId)).toBe(true)
   expect(released.has(other.regionId)).toBe(false)
   await render(released)

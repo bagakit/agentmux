@@ -59,7 +59,8 @@ function browserTab(id: string): ReturnType<typeof createWorkbenchTab> {
     canGoBack: false,
     canGoForward: false,
     viewport: 'responsive',
-    error: null
+    error: null,
+    retention: { status: 'eligible', reasons: [] }
   })
 }
 
@@ -85,6 +86,7 @@ describe('the SSOT predicate itself: no kind may get a silent verdict', () => {
       ['agent', true],
       ['browser', false],
       ['file', false],
+      ['git', false],
       ['git-diff', false],
       ['launcher', false],
       ['terminal', true]
@@ -130,6 +132,7 @@ describe('close obligations: what a Region releases must be decided per kind, no
       agent: { browserViewId: null, releasesDocument: false },
       terminal: { browserViewId: null, releasesDocument: false },
       file: { browserViewId: null, releasesDocument: true },
+      git: { browserViewId: null, releasesDocument: false },
       'git-diff': { browserViewId: null, releasesDocument: false },
       launcher: { browserViewId: null, releasesDocument: false },
       browser: { browserViewId: 'br-1', releasesDocument: false }
@@ -168,6 +171,7 @@ describe('Agent addressability: which Region can be named as an Agent', () => {
       // A Session, but not an Agent — this is the row that separates this decision from isSessionSurface.
       terminal: null,
       file: null,
+      git: null,
       'git-diff': null,
       launcher: null,
       browser: null
@@ -222,7 +226,7 @@ describe('memory-budget consumer: a forgotten kind must not silently leak', () =
     // The observable: the enrolled Browser is reclaimable. If someone dropped `browser` back out of the
     // budget's switch (the pre-#491 shape), it would never be a candidate and this set would be empty —
     // the surface would be retained forever. That is the leak, expressed as a released-vs-retained fact.
-    expect(released.has('region:bg')).toBe(true)
+    expect(released.browserRegionIds.has('region:bg')).toBe(true)
   })
 
   it('a kind it did NOT enrol cannot be silently skipped — it fails loudly instead of leaking', () => {

@@ -24,10 +24,10 @@ const candidate = (kind: 'browser' | 'monaco'): SurfaceMemoryCandidate => ({ id:
   navigationContextActive: true, hiddenSinceMs: 0, lastActivatedSeq: 0, ownerPresent: true, canRebuild: true, protected: false })
 it('turns off only Browser selections and deadlines, keeping the independent Monaco policy', () => {
   const all = [candidate('browser'), candidate('monaco')], policy = { nowMs: 300001, browserAutomaticMemoryRelease: false }
-  expect(selectSurfaceMemoryReleases(all, policy)).toEqual(new Set(['monaco']))
+  expect(selectSurfaceMemoryReleases(all, policy)).toEqual({ monacoRegionIds: new Set(['monaco']), browserRegionIds: new Set() })
   expect(nextSurfaceMemoryDeadlineMs([candidate('browser')], { ...policy, nowMs: 1 })).toBeNull()
   expect(nextSurfaceMemoryDeadlineMs(all, { ...policy, nowMs: 1 })).toBe(59999)
-  expect(selectSurfaceMemoryReleases(all, { nowMs: 300001 })).toEqual(new Set(['browser', 'monaco']))
+  expect(selectSurfaceMemoryReleases(all, { nowMs: 300001 })).toEqual({ monacoRegionIds: new Set(['monaco']), browserRegionIds: new Set(['browser']) })
 })
 it('the real coordinator consumes saved changes without waking an already released hidden original Pane', async () => {
   vi.useFakeTimers(); vi.setSystemTime(0); mount()

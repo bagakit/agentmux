@@ -88,6 +88,8 @@ export default defineConfig({ ...source, cacheDir: resolve(root, '.tmp/renderer-
   'apps/desktop/test/renderer-session-subscription-performance.test.tsx','apps/desktop/test/focus-selected-consumer-cost.test.tsx',
   'apps/desktop/test/session-visibility.test.ts','apps/desktop/test/attention-topic-visibility.test.ts','apps/desktop/test/attention-visibility-authority.test.ts',
   'apps/desktop/test/surface-navigation-visibility.test.ts','apps/desktop/test/surface-memory-budget-coordinator.test.ts',
+  'apps/desktop/test/surface-memory-budget.test.ts','apps/desktop/test/surface-memory-budget-contract.test.ts',
+  'apps/desktop/test/browser-idle-budget.test.tsx','apps/desktop/test/git-diff-resource-release.test.tsx','apps/desktop/test/workbench-surface-kind-failure-modes.test.ts',
   'apps/desktop/test/provider-failure-focus.test.tsx','apps/desktop/test/run-service-projection.test.ts','apps/desktop/test/service-window-notice-component.test.tsx',
   'apps/desktop/test/session-pane-reactions.integration.test.tsx'
  ]:['apps/desktop/test/renderer-fanout-cost.test.tsx'],passWithNoTests:false,testTimeout:30000,environment:'node',setupFiles:[]}
