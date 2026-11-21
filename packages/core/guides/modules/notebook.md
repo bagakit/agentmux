@@ -22,4 +22,12 @@ their real filesystem source. Markdown is the only saved body; graph indexes are
 Use the original Files writer for content and notebook apply for organization or your own
 follow relationship. Authorship comes from the trusted caller, never body declarations.
 
+## Recall object links
+
+Copy a Note as `amux://recall/note/NOTE_ID` or a card as
+`amux://recall/card/NOTE_ID/BLOCK_ID`. The second ID belongs to that Note.
+Open either link with `amux app focus --recall URI`, or read its original Markdown
+with `notebook inspect --note NOTE_ID --content`. A link grants no access and
+does not change the original file or send input.
+
 [note editing](../shared/note-editing.md "amux:include")
