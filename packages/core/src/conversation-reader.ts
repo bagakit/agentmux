@@ -37,8 +37,8 @@ type Batch = { index: number; offset: number;
 type Cursor = ConversationRef & { processDetails?: 'deferred'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
   through?: ConversationCheckpoint; recover?: ConversationCheckpoint; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; direction?: 'newer'; preserveCurrent?: true; unchanged?: true; ranges?: true }
 type HistoryPosition = { position: Position; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
-  native?: { witness: string; first: string; last: string; count: number };
-  captured?: { first: number; last: number; count: number };
+  native?: { witness: string; first: string; last: string; count: number; membership?: string };
+  captured?: { first: number; last: number; count: number; membership?: string };
   head?: { page: AgentSessionHistoryPage; rows: ConversationSourceRecord[] }
   /** Originals first delivered by live changes after `checkpoint`. `through` is the native cut of the
    * latest read that delivered any of them, so a forward re-read through it returns their accepted versions. */
@@ -647,11 +647,22 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         const capturedPositions = captured.flatMap(row => row.order.kind === 'captured-stream' ? [row.order.firstSequence] : [])
         const position: HistoryPosition = { position: { ...state.position, ...(page?.replayCursor ? { native: page.replayCursor } : {}) },
           after: loaded.batch.after, checkpoint: loaded.batch.end ?? state.checkpoint!, limit: previousPosition?.limit ?? input.limit ?? 30, more: loaded.batch.more,
-          ...(native.length && native[0]!.order.kind === 'native-page' ? { native: { witness: native[0]!.order.pageWitness!, first: native[0]!.id, last: native.at(-1)!.id, count: native.length } } : {}),
-          ...(capturedPositions.length ? { captured: { first: Math.min(...capturedPositions), last: Math.max(...capturedPositions), count: captured.length } } : {}),
-          ...(previousPosition?.head ? { head: previousPosition.head } : page && !page.replayCursor && state.position.native === undefined ? { head: { page, rows: native } } : {}) }
-        if (previousPosition && (!same(previousPosition.native, position.native) || !same(previousPosition.captured, position.captured) || !same(previousPosition.after, position.after))) return fail('The original page no longer has its accepted record boundaries. Its displayed originals remain available.')
-        history[pageIndex] = position
+          ...(native.length && native[0]!.order.kind === 'native-page' ? { native: { witness: native[0]!.order.pageWitness!,
+            first: native[0]!.id, last: native.at(-1)!.id, count: native.length, membership: hash(JSON.stringify(native.map(row => [row.id, row.revision]))) } } : {}),
+          ...(capturedPositions.length ? { captured: { first: Math.min(...capturedPositions), last: Math.max(...capturedPositions), count: captured.length,
+            membership: hash(JSON.stringify(captured.map((row, index) => [row.id, capturedPositions[index]]))) } } : {}),
+          ...(page && !page.replayCursor && state.position.native === undefined ? { head: { page, rows: native } } : {}) }
+        if (previousPosition) {
+          // Reopening an original position may report a failure for one source.
+          // Check each successful source against its own frozen membership and
+          // continuation. The failed source's original index remains retryable.
+          const unavailable = (kind: 'native' | 'captured') => loaded.batch.coverage.some(source => source.source.kind === kind && source.current === 'unavailable')
+          const nativeChanged = !unavailable('native') && (!same(previousPosition.native, position.native) || previousPosition.after.native !== position.after.native)
+          const capturedChanged = !unavailable('captured') && (!same(previousPosition.captured, position.captured) ||
+            previousPosition.after.capturedBefore !== position.after.capturedBefore || !same(previousPosition.after.capturedCut, position.after.capturedCut))
+          if (nativeChanged || capturedChanged) return fail('The original page no longer has its accepted record boundaries. Its displayed originals remain available.')
+        }
+        history[pageIndex] = previousPosition ?? position
       } else if (mode === 'changes') recordLiveSpan(history, loaded, state.checkpoint!, records)
       const accepted = loaded.rows
       const native = view.rows.filter(record => record.original.kind === 'native').map(record => record.id)
