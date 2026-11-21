@@ -647,6 +647,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
             refused={bindingRefused} preparing={!!bindingFact && 'state' in bindingFact && bindingFact.state === 'preparing'}
             canContinue={!bindingRefused && (!!bindingFact && 'state' in bindingFact && bindingFact.state === 'preparing' || !bindingFact && bindingIntent.phase === 'not-dispatched')}
             requestedGroup={<ConnectorRoomIdentity facts={roomFacts} groupId={audience} />} agentName={original.name} botName={connection?.config.label ?? 'Saved bot'} busy={busy}
+            onOpenAgent={agent => { useAppStore.getState().revealFocusAgent(agent); onClose() }}
             onInspect={() => void work(async () => { await inspect(bindingIntent) })} onReview={() => void work(reviewBindingChoice)} onContinue={() => void work(() => execute(bindingIntent, true))} /> : null}
           {!showingCurrentBinding ? !bindingReview ? application : null : groupDetails}
 

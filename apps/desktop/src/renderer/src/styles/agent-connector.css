@@ -56,8 +56,8 @@
 .connector-binding-recovery__request { display: grid; gap: var(--sp-3); padding: var(--sp-4); background: var(--surface-1); border: 1px solid var(--line-soft); border-radius: var(--radius); }
 .connector-binding-recovery__current { display: grid; gap: var(--sp-3); }
 .connector-binding-recovery__relationship { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3) var(--sp-5); padding-block: var(--sp-3); border-bottom: 1px solid var(--line-soft); }
-.connector-binding-recovery__target { display: grid; align-content: start; gap: var(--sp-2); font-size: var(--fs-micro); color: var(--text-3); min-width: 0; }
-.connector-binding-recovery__target > strong { color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; }
+.connector-binding-recovery__target { display: grid; align-content: start; gap: var(--sp-2); min-width: 0; }
+.connector-binding-recovery__target > button { justify-self: start; }
 .connector-binding-recovery__relationship > p { grid-column: 1 / -1; margin: 0; color: var(--text-2); font-size: var(--fs-meta); }
 .connector-binding-recovery__actions { align-items: center; }
 .connector-binding-recovery__actions > button { min-height: 32px; padding-inline: var(--sp-4); }

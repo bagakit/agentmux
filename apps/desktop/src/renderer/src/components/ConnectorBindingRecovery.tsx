@@ -1,23 +1,34 @@
 import type { ReactNode } from 'react'
 import type { RoomBindingInspection, RoomBindingMappingDifference, RoomBindingOperation } from '@agentmux/core/connections'
+import type { ToolkitAgentCard, ToolkitAgentCardField } from '@agentmux/core/control'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
+import type { FocusAgentTarget } from '../lib/focus-agent-navigation'
 import { ConnectorEntityIdentity, ConnectorIdentityField } from './ConnectorEntityIdentity'
+import { ToolkitAgentCard as AgentCard, toolkitAgentCardKey, useToolkitAgentCards } from './toolkit/ToolkitAgentCards'
 
 const StatusIcon = semanticIconComponent('object.link')
+const agentFields: ToolkitAgentCardField[] = ['avatar', 'name', 'status', 'provider']
 const differenceLabels: Record<RoomBindingMappingDifference, string> = {
   connection: 'Another bot connection', audience: 'Another group', target: 'Another Agent conversation',
   scope: 'Different sharing settings', source: 'Different conversation source', 'input-target': 'Different input target'
 }
 
 /** Presents the original receipt and the owner's bounded current observation; owns no binding decisions. */
-export function ConnectorBindingRecovery({ operationId, operation, inspection, refused, preparing, canContinue, requestedGroup, agentName, botName, busy, onInspect, onReview, onContinue }: {
+export function ConnectorBindingRecovery({ operationId, operation, inspection, refused, preparing, canContinue, requestedGroup, agentName, botName, busy, onOpenAgent, onInspect, onReview, onContinue }: {
   operationId: string; operation: RoomBindingOperation | null | undefined; inspection: RoomBindingInspection | undefined; refused: boolean; preparing: boolean; canContinue: boolean
   requestedGroup: ReactNode; agentName: string; botName: string
+  onOpenAgent(target: FocusAgentTarget): void
   busy: boolean; onInspect(): void; onReview(): void; onContinue(): void
 }) {
   const code = operation?.state === 'refused' ? operation.code : undefined
   const conflict = code === 'ROOM_BINDING_MAPPING_CONFLICT' ? inspection?.mappingConflict : undefined
+  const current = conflict?.current.map(entry => {
+    const { executionHostId: hostId, agentSessionId } = entry.binding
+    const card: ToolkitAgentCard = { reference: { kind: 'session', hostId, sessionId: agentSessionId }, metrics: [] }
+    return { ...entry, card, target: { hostId, agentSessionId } }
+  }) ?? []
+  const agents = useToolkitAgentCards(current.map(entry => entry.card), agentFields)
   const state = refused ? 'refused' : preparing || canContinue ? 'preparing' : 'unknown'
   const explanation = refused
     ? code === 'ROOM_BINDING_MAPPING_CONFLICT'
@@ -34,10 +45,13 @@ export function ConnectorBindingRecovery({ operationId, operation, inspection, r
     </div></div>
     <p className="agent-connector-note">{explanation}</p>
     <div className="connector-binding-recovery__request"><span className="connector-binding-recovery__label">Requested group</span>{requestedGroup}<p className="agent-connector-note">For <strong>{agentName}</strong> · via {botName}</p></div>
-    {conflict?.current.length ? <div className="connector-binding-recovery__current"><h4>Current connections</h4>{conflict.current.map(({ binding, differences }) => <div key={binding.bindingId} className="connector-binding-recovery__relationship">
+    {current.length ? <div className="connector-binding-recovery__current"><h4>Current connections</h4>{current.map(({ binding, differences, card, target }) => <div key={binding.bindingId} className="connector-binding-recovery__relationship">
       <ConnectorEntityIdentity identityKey={binding.bindingId} kind="group" missingName={!differences.includes('audience') ? 'This requested group' : 'Another connected group'} compact
         secondary={<ConnectorIdentityField identityKey={binding.bindingId} label="Group ID" value={binding.externalConversationId} compact />} />
-      <div className="connector-binding-recovery__target"><strong>{!differences.includes('target') ? agentName : 'Another Agent conversation'}</strong><ConnectorIdentityField identityKey={binding.bindingId} label="Session" value={binding.agentSessionId} compact /><span>Agent Host · {binding.executionHostId}</span></div>
+      <div className="connector-binding-recovery__target">
+        <AgentCard card={card} fields={agentFields} resolvedFacts={agents.get(toolkitAgentCardKey(card.reference))} />
+        <Button onClick={() => onOpenAgent(target)}>Open conversation</Button>
+      </div>
       <p>{differences.length ? differences.map(difference => differenceLabels[difference]).join(' · ') : 'This group and conversation already have a saved connection.'}</p>
     </div>)}</div> : null}
     <div className="agent-connector-link-actions connector-binding-recovery__actions">
@@ -49,6 +63,10 @@ export function ConnectorBindingRecovery({ operationId, operation, inspection, r
       <ConnectorIdentityField identityKey={operationId} label="Original result" value={operation ? operation.state : 'Unknown'} />
       {code ? <ConnectorIdentityField identityKey={operationId} label="Reason code" value={code} /> : null}
       {conflict ? <p className="agent-connector-note">Current connections are from the latest inspection. The original refusal is unchanged.</p> : null}
+      {current.map(({ binding }) => <div key={binding.bindingId}>
+        <ConnectorIdentityField identityKey={binding.bindingId} label="Agent Host" value={binding.executionHostId} compact />
+        <ConnectorIdentityField identityKey={binding.bindingId} label="Session" value={binding.agentSessionId} compact />
+      </div>)}
     </div></details>
   </section>
 }
