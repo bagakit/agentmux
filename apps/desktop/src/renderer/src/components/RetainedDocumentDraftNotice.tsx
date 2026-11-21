@@ -124,11 +124,12 @@ export function UnassignedFileDrafts({ surface }: { surface: FileWorkbenchSurfac
   const issue = useAppStore(state => state.documentIssues[key])
   if (!original && !retained?.length) return null
   const drafts = original ? [original, ...(retained ?? [])] : retained!
-  return <details className="note-version-history">
-    <summary>Kept drafts with an unconfirmed source ({drafts.length})</summary>
-    <div className="note-version-history__body">
-      <p>These earlier drafts are kept for reading and copying. Their source still needs confirmation before saving.</p>
-      {drafts.map((draft, index) => <details key={index}><summary>Draft {index + 1}</summary><KeptDraftContent draft={draft} /></details>)}
+  return <details className="editor-retained-drafts">
+    <summary>{drafts.length === 1 ? 'Earlier draft' : `${drafts.length} earlier drafts`} <span>· Source unconfirmed</span></summary>
+    <div className="editor-retained-drafts__body">
+      <p>Each same-path view shows the same retained drafts. You can read or copy them here.</p>
+      {drafts.length === 1 ? <KeptDraftContent draft={drafts[0]!} /> : drafts.map((draft, index) =>
+        <details key={index}><summary>Draft {index + 1}</summary><KeptDraftContent draft={draft} /></details>)}
       {issue?.kind === 'write-unknown' ? <details><summary>Original save outcome is unconfirmed</summary>
         <p>{issue.message}</p><pre>{issue.attempted.content}</pre>
       </details> : null}

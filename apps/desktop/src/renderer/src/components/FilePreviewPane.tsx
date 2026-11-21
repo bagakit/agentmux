@@ -66,7 +66,7 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   }
   return <section className="file-preview-pane" data-preview-state={!nativeRead ? 'unavailable' : binary ? 'binary' : failure?.status ?? (preview ? 'loaded' : visible ? 'loading' : 'inactive')}>
     <header className="editor-header file-preview__header">
-      <FilePathLabel path={surface.path} />
+      <FilePathLabel path={surface.path} source={surface.documentScope ? source : undefined} />
       <div className="editor-header__actions">
         {onShowSource ? <button className="small-button" onClick={onShowSource}>Source</button> : null}
         {nativeRead && (!binary || onRetryBinary) ? <button className="icon-button" aria-label="Reload file preview" title="Reload file preview" onClick={() => binary ? onRetryBinary?.() : reload()}><ThemeActionRefreshIcon size={13} /></button> : null}

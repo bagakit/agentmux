@@ -221,7 +221,7 @@ export function EditorPane({
         onReveal={() => { if (location) void revealFileInFileManager(location, reportError) }}
       />
     )
-    return surface.documentScope ? <section className="editor-pane"><header className="editor-header"><FilePathLabel path={surface.path} /></header>
+    return surface.documentScope ? <section className="editor-pane"><header className="editor-header"><FilePathLabel path={surface.path} source={source} /></header>
       <UnassignedFileDrafts surface={surface} />{body}
     </section> : body
   }
@@ -271,7 +271,7 @@ export function EditorPane({
       data-file-state={issue?.kind ?? (saving ? 'saving' : dirty ? 'dirty' : 'clean')}
     >
       <header className="editor-header">
-        <FilePathLabel path={document.path} label={previewing ? noteName : undefined} />
+        <FilePathLabel path={document.path} label={previewing ? noteName : undefined} source={surface.documentScope ? source : undefined} />
         <div className="editor-header__actions">
           {note ? <div className="note-view-controls" ref={noteToolbarRef} /> : null}
           {note ? <Button type="button" aria-label="Open versions and recovery" aria-description={metadataIssues.length ? metadataIssues.join(' · ') : undefined} aria-expanded={drawerOpen} title={metadataIssues.length ? metadataIssues.join(' · ') : undefined} onClick={event => drawerOpen ? setDrawer(null) : openActivity(metadataIssues.length ? 'drafts' : 'versions', event.currentTarget)}>History{keptCount ? ` · ${keptCount} kept` : ''}{metadataIssues.length ? <ThemeStatusUnknownIcon className="note-recovery-metadata" size={12} /> : null}</Button> : null}
