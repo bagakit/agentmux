@@ -130,7 +130,6 @@ import {
 import { tabMarkAgentFactsFor, tabRegionSummary, workbenchTabMarks } from '../lib/workbench-tab-marks'
 import { canStopSessionRun, sessionTabTooltip, surfaceTabTooltip } from '../lib/session-metadata'
 import { addressableAgentSessionId, copyableAgentSessionIdForTab } from '../lib/tab-control-handoff'
-import { handleTopicRenameKeyDown } from '../lib/topic-rename'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { fileViewAbsolutePath, fileViewActionLocation, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
 import { unplacedWorkbenchCloseTarget, useAppStore } from '../store'
@@ -452,8 +451,10 @@ function SortableWorkbenchTab({
                   void naming.commit()
                   return
                 }
-                // 与 Topic 行同一套：拦下每个键不让拖拽 sensor 吞掉空格/方向键；Escape 取消。
-                handleTopicRenameKeyDown(event, { cancel: naming.cancel })
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  naming.cancel()
+                }
               }}
             />
           ) : (

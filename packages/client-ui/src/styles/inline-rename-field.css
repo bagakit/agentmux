@@ -6,6 +6,7 @@
   box-shadow: none;
 }
 .inline-rename-field__input[aria-invalid='true'] { border-color: var(--red-line); box-shadow: none; }
+.inline-rename-field__input:focus { outline: 1px solid var(--focus-line, Highlight); outline-offset: 1px; }
 .inline-rename-field[data-pending] .inline-rename-field__input { padding-right: 22px; }
 .inline-rename-field__pending { position: absolute; right: 5px; display: inline-flex; color: var(--text-3); pointer-events: none; }
 .inline-rename-field__error {

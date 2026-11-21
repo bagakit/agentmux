@@ -1,4 +1,4 @@
-import { TextInput } from '@agentmux/client-ui/input'
+import { InlineRenameField } from '@agentmux/client-ui/components/InlineRenameField'
 import { formatZoneAddress } from '@agentmux/core/sharing'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -35,7 +35,6 @@ import { CSS } from '@dnd-kit/utilities'
 import { orderTopics, partitionPinned, reorderTopics } from '../lib/topic-order'
 import { activeTopicIdFromLayout, openTopicWorkSurfaces } from '../lib/scratch-topic-layout'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { handleTopicRenameKeyDown } from '../lib/topic-rename'
 import { TopicActionsMenu, TopicContextMenu } from './TopicContextMenu'
 import { TopicPromotionDialog, type TopicPromotionTarget } from './TopicPromotionDialog'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
@@ -97,6 +96,7 @@ export function WorkspaceTopicsPanel({
   const [pending, setPending] = useState<string | null>(null)
   const [editingTopicId, setEditingTopicId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [categoryRefresh, setCategoryRefresh] = useState<{ spaceId: string; busy: boolean; error: string | null } | null>(null)
   const categoryRefreshState = categoryRefresh?.spaceId === categorySpaceId ? categoryRefresh : null
@@ -207,7 +207,7 @@ export function WorkspaceTopicsPanel({
 
   function beginRename(topic: ScratchTopicSnapshot): void {
     if (pending) return
-    setError(null)
+    setRenameError(null)
     setEditingTopicId(topic.id)
     setEditTitle(topic.title)
   }
@@ -215,16 +215,14 @@ export function WorkspaceTopicsPanel({
   function cancelRename(): void {
     setEditingTopicId(null)
     setEditTitle('')
+    setRenameError(null)
   }
 
-  async function commitRename(topic: ScratchTopicSnapshot): Promise<void> {
-    // 现在 blur 也会走到这里。Escape 先 cancelRename 清空了状态，紧接着输入框失焦触发的这次
-    // commit 必须是个空操作——否则用户按 Esc 反而会看到一条「标题不能为空」的错误。
-    if (editingTopicId !== topic.id) return
-    const title = editTitle.trim()
+  async function commitRename(topic: ScratchTopicSnapshot, draft: string): Promise<void> {
     if (pending) return
+    const title = draft.trim()
     if (!title) {
-      setError('Topic title cannot be empty')
+      setRenameError('Topic title cannot be empty')
       return
     }
     if (title === topic.title) {
@@ -233,12 +231,12 @@ export function WorkspaceTopicsPanel({
     }
     const pendingId = `rename:${topic.id}`
     setPending(pendingId)
-    setError(null)
+    setRenameError(null)
     try {
-      await renameScratchTopic(topic.id, title)
+      await renameScratchTopic(topic.id, title, workspace.id)
       cancelRename()
     } catch (cause) {
-      setError(presentError(cause))
+      setRenameError(presentError(cause))
     } finally {
       setPending(null)
     }
@@ -384,26 +382,19 @@ export function WorkspaceTopicsPanel({
                 {...menuActions}
               >
                 {editing ? (
-                  <form
-                    className="workspace-topic-rename-form"
-                    onSubmit={(event) => {
-                      event.preventDefault()
-                      void commitRename(topic)
-                    }}
-                  >
-                    <TextInput
-                      autoFocus
-                      aria-label={`Rename ${topic.title}`}
+                  <div className="workspace-topic-rename-form">
+                    <InlineRenameField
+                      label={`Rename ${topic.title}`}
                       value={editTitle}
                       maxLength={SCRATCH_TOPIC_TITLE_MAX_LENGTH}
-                      onChange={(event) => setEditTitle(event.target.value)}
-                      onBlur={() => void commitRename(topic)}
-                      onClick={(event) => event.stopPropagation()}
-                      onKeyDown={(event) =>
-                        handleTopicRenameKeyDown(event, { cancel: cancelRename })
-                      }
+                      pending={pending === `rename:${topic.id}`}
+                      error={renameError}
+                      invalid={Boolean(renameError && !editTitle.trim())}
+                      onValueChange={value => { setEditTitle(value); setRenameError(null) }}
+                      onCommit={draft => commitRename(topic, draft)}
+                      onCancel={cancelRename}
                     />
-                  </form>
+                  </div>
                 ) : (
                   <div
                     className="workspace-topic-entry"

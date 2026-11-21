@@ -15,7 +15,7 @@ export default function Feedback() {
   const [error, setError] = useState<string | null>(null)
   return <fieldset>
     <legend>Rename a review</legend>
-    <InlineRenameField label="Review name" value={value} pending={finish !== null} error={error}
+    <InlineRenameField label="Review name" value={value} pending={finish !== null} error={error} invalid={error !== null}
       onValueChange={next => { setValue(next); setError(null) }}
       onCancel={() => { setValue(saved); setError(null) }}
       onCommit={() => new Promise<void>(resolve => { setError(null); setFinish(() => resolve) })} />

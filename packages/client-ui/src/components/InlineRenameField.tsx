@@ -6,7 +6,7 @@ import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 /** The caller owns validation, pending/error facts and the rename transaction. */
 export function InlineRenameField({
   value, label, onValueChange, onCommit, onCancel, selectionEnd, pending = false,
-  error = null, placeholder, inputClassName
+  error = null, invalid = false, placeholder, maxLength, inputClassName
 }: {
   value: string
   label: string
@@ -17,7 +17,10 @@ export function InlineRenameField({
   selectionEnd?: number
   pending?: boolean
   error?: string | null
+  /** Set only when the caller has established that the value itself is invalid. */
+  invalid?: boolean
   placeholder?: string
+  maxLength?: number
   inputClassName?: string
 }) {
   const input = useRef<HTMLInputElement>(null), errorId = useId()
@@ -45,12 +48,13 @@ export function InlineRenameField({
 
   return <span className="inline-rename-field" data-pending={pending || undefined}>
     <TextInput ref={input} className={`inline-rename-field__input ${inputClassName ?? ''}`}
-      aria-label={label} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
-      aria-busy={pending} value={value} readOnly={pending} placeholder={placeholder}
+      aria-label={label} aria-invalid={invalid || undefined} aria-describedby={error ? errorId : undefined}
+      aria-busy={pending} value={value} readOnly={pending} placeholder={placeholder} maxLength={maxLength}
       spellCheck={false} autoComplete="off" autoCapitalize="off"
       onChange={event => onValueChange(event.target.value)}
       onClick={event => event.stopPropagation()}
       onDoubleClick={event => event.stopPropagation()}
+      onPointerDown={event => event.stopPropagation()}
       onCompositionStart={() => { composing.current = true }}
       onCompositionEnd={event => {
         composing.current = false
@@ -62,14 +66,17 @@ export function InlineRenameField({
       }}
       onFocus={() => { blurredWhileComposing.current = false }}
       onBlur={event => {
+        if (error) return
         if (composing.current) { blurredWhileComposing.current = true; return }
         commit(event.currentTarget.value)
       }}
       onKeyDown={event => {
+        // The input owns text and caret keys inside sortable or clickable rows.
+        event.stopPropagation()
         if (composing.current || isImeOwnedKeyboardEvent(event)) return
-        if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); commit(event.currentTarget.value) }
+        if (event.key === 'Enter') { event.preventDefault(); commit(event.currentTarget.value) }
         if (event.key === 'Escape' && !pending) {
-          event.preventDefault(); event.stopPropagation(); cancelled.current = true; clearTimeout(deferred.current); onCancel()
+          event.preventDefault(); cancelled.current = true; clearTimeout(deferred.current); onCancel()
         }
       }} />
     {pending ? <span className="inline-rename-field__pending"><SemanticIcon name="status.loading" animation="spin" size={12} aria-label="Saving name" /></span> : null}

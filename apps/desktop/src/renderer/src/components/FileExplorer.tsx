@@ -334,6 +334,7 @@ function FileTreeRow({
           <InlineRenameField inputClassName="tree-inline-input" key={editId}
             label={`Rename ${node.name}`}
             error={editError}
+            invalid={Boolean(editError && !validName(editValue))}
             pending={editPending}
             selectionEnd={!node.isDirectory && node.name.lastIndexOf('.') > 0 ? node.name.lastIndexOf('.') : node.name.length}
             value={editValue}
@@ -1078,6 +1079,7 @@ export function FileExplorer({
       <InlineRenameField inputClassName="tree-inline-input" key={createEdit.id}
         label={createEdit.kind === 'create-directory' ? 'New folder name' : 'New file name'}
         error={editError}
+        invalid={Boolean(editError && !validName(editValue))}
         pending={editPending}
         value={editValue}
         placeholder={createEdit.kind === 'create-directory' ? 'folder name' : 'file name'}

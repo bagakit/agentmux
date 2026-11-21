@@ -44,7 +44,7 @@ function InlineRenameExample() {
   return <div className="wf-gallery__rename-example">
     <div className="wf-gallery__rename-row">
       <ThemeFileTextIcon size={14} />
-      {editing ? <InlineRenameField label="Rename example file" value={value} pending={pending} error={error}
+      {editing ? <InlineRenameField label="Rename example file" value={value} pending={pending} error={error} invalid={error !== null}
         selectionEnd={name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length}
         onValueChange={next => { setValue(next); setError(null) }}
         onCancel={() => { setEditing(false); setError(null) }}
