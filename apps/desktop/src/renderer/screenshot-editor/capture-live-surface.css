@@ -1,15 +1,58 @@
 .capture-surface--live { cursor: default; pointer-events: none; }
 .capture-live-region { position: absolute; box-sizing: border-box; border: 1px solid var(--green); box-shadow: 0 0 0 1px #11182780; }
-.capture-live-toolbar { position: absolute; max-width: min(440px, calc(100vw - 16px)); pointer-events: auto; color: var(--text); font: 12px/1.4 var(--font-sans); }
-.capture-live-toolbar__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-0); box-shadow: var(--elev-1); }
-.capture-live-toolbar span { padding: 0 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.capture-live-toolbar button { border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; color: var(--text); background: var(--surface-1); font: inherit; white-space: nowrap; cursor: pointer; }
-.capture-live-toolbar button:not(.primary-button):hover { background: var(--surface-2); }
-.capture-live-toolbar button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.capture-live-toolbar {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 16px));
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-0);
+  box-shadow: var(--elev-1);
+  pointer-events: auto;
+  color: var(--text);
+  font: 12px/1.4 var(--font-sans);
+}
+.capture-live-toolbar__controls {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px;
+}
+.capture-live-toolbar__status { padding-inline: 4px; font-variant-numeric: tabular-nums; }
+.capture-live-toolbar__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-inline-start: auto; }
+.capture-live-toolbar button { border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; color: var(--text); background: var(--surface-1); font: inherit; cursor: pointer; }
+.capture-live-toolbar button:not(.primary-button):hover:not([aria-disabled='true']) { background: var(--surface-2); }
+.capture-live-toolbar :is(button, .capture-live-toolbar__issue):focus-visible { outline: 2px solid var(--focus-line, var(--green)); outline-offset: 2px; }
 .capture-live-toolbar .primary-button { background: var(--green); border-color: transparent; color: var(--bg); }
-.capture-live-toolbar .primary-button:hover:not(:disabled) { background: color-mix(in srgb, var(--green) 90%, var(--text)); }
-.capture-live-toolbar button:disabled { opacity: .5; cursor: default; }
-.capture-live-toolbar p { margin: 5px 0 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-0); box-shadow: var(--elev-1); overflow-wrap: anywhere; }
+.capture-live-toolbar .primary-button:hover:not([aria-disabled='true']) { background: color-mix(in srgb, var(--green) 90%, var(--text)); }
+.capture-live-toolbar button[aria-disabled='true'] { opacity: .5; cursor: default; }
+.capture-live-toolbar__issue {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  padding: 7px 10px;
+  color: var(--text-2, var(--text));
+  cursor: text;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.capture-live-toolbar .capture-live-toolbar__issue:focus-visible { outline-offset: -3px; }
+.capture-live-toolbar__issue::-webkit-scrollbar { width: 6px; }
+.capture-live-toolbar__issue::-webkit-scrollbar-thumb { border: 1px solid var(--surface-0); border-radius: 3px; background: var(--text-3, var(--text)); }
+.capture-live-toolbar__issue p { margin: 0; }
+.capture-live-toolbar__issue p + p { margin-top: 6px; }
+
+@media (max-width: 300px) {
+  .capture-live-toolbar__actions { gap: 4px; }
+  .capture-live-toolbar button { padding-inline: 6px; }
+}
 
 .capture-live-preview { position: absolute; display: flex; align-items: flex-start; justify-content: center; pointer-events: none; }
 .capture-live-preview img { display: block; max-width: 100%; height: auto; object-fit: contain; border-radius: 3px; box-shadow: 0 0 0 1px var(--line), var(--elev-1); }
