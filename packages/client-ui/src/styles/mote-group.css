@@ -126,15 +126,20 @@
 }
 .mote-group__progress[aria-expanded="true"]::after, .mote-group__audience[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
 .mote-group__progress-summary { display: flex; gap: 10px; min-inline-size: 0; overflow: hidden; white-space: nowrap; }
-.mote-group__progress-summary > [data-status] { display: inline-flex; align-items: baseline; gap: 4px; }
+.mote-group__progress-summary > [data-status] { display: inline-flex; flex: none; align-items: baseline; gap: 4px; }
 .mote-group__receipt-ring {
   flex: none; inline-size: 13px; block-size: 13px; border-radius: 50%;
-  background: conic-gradient(var(--accent-text) 0 var(--receipt-read), var(--text-3) var(--receipt-read) var(--receipt-delivered), var(--line) var(--receipt-delivered));
+  background: conic-gradient(var(--accent-text, var(--text)) 0deg var(--receipt-read),
+    var(--text-3) var(--receipt-read) var(--receipt-delivered), var(--line) var(--receipt-delivered) 100%);
   mask-image: radial-gradient(circle, transparent 0 48%, black 52%);
 }
-.mote-group__progress-summary [data-status="read"], .mote-group__member-read[data-confirmed] { color: var(--accent-text); }
+.mote-group__progress-summary [data-status="read"], .mote-group__member-read[data-confirmed] { color: var(--accent-text, var(--text)); }
 .mote-group__member-read { font-size: 11px; color: var(--text-3); }
 .mote-group__exchange-summary, .mote-group__exchange-preview { display: inline-flex; gap: 4px; align-items: center; }
+.mote-group__exchange-summary { min-inline-size: 0; }
+.mote-group__exchange-preview { min-inline-size: 0; overflow: hidden; }
+.mote-group__exchange-preview > span:last-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.mote-group__exchange-summary > small { flex: none; }
 .mote-group__exchange-summary .mote-group-avatar { inline-size: 15px; block-size: 15px; font-size: 8px; }
 .mote-group__progress-summary :is([data-status="working"], [data-status="pending"])::before {
   content: ''; display: inline-block; inline-size: 4px; block-size: 4px; margin-inline-end: 4px; vertical-align: .2em;
