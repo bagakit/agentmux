@@ -14,7 +14,7 @@ function thumbnail(nodes: readonly GraphNode[]) {
     rows = Math.max(rows, count)
     lastColumn = Math.max(lastColumn, column)
   }
-  const width = (lastColumn + 2) * 24 + 12, height = Math.max(rows, 2) * 12
+  const width = (lastColumn + 2) * 24 + 12, height = rows <= 1 ? 16 : rows * 12
   const positions = new Map<number, number>()
   const points = nodes.map(node => {
     const row = positions.get(node.column) ?? 0
@@ -30,7 +30,7 @@ function thumbnail(nodes: readonly GraphNode[]) {
       : [goalPlanEdgePath(start, point)]
     return predecessors.has(point.id) ? incoming : [...incoming, goalPlanEdgePath(point, finish)]
   })
-  return { width, height, points, edges: edges.join(' '), start, finish }
+  return { width, height, singleRow: rows <= 1, points, edges: edges.join(' '), start, finish }
 }
 
 /** The thumbnail reads the owner layout directly, without mounting the interactive detail graph. */
@@ -48,7 +48,7 @@ export function GoalPlanThumbnail({ demand: { plan, planState } }: { demand: Pic
     return thumbnail(nodes)
   }, [plan, planState])
   if (!graph) return null
-  return <svg className="goal-card-workflow" data-goal-workflow-preview role="img"
+  return <svg className={`goal-card-workflow${graph.singleRow ? ' goal-card-workflow--single' : ''}`} data-goal-workflow-preview role="img"
     aria-label={plan?.nodes.length ? 'Goal workflow preview' : 'Single-step Goal workflow'}
     viewBox={`0 0 ${graph.width} ${graph.height}`} preserveAspectRatio="xMinYMid meet">
     <path d={graph.edges} className="goal-card-workflow__edges" />

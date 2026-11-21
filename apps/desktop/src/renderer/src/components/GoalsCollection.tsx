@@ -131,10 +131,10 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
       {board && !compact && !inHistory ? <GoalPlanThumbnail demand={demand} /> : null}
       <div className="goals-row__footer">
         <div className="goals-row__facts">
-          {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} /> : null}
-          {board && demand.goalLoop ? <GoalLoopMark state={demand.goalLoop.state} /> : null}
-          {responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           <GoalPlanRing demand={demand} />
+          {board && demand.goalLoop ? <GoalLoopMark state={demand.goalLoop.state} /> : null}
+          {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} /> : null}
+          {responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           {demand.projectName ? <span className="goals-row__project" title={demand.projectName}>{demand.projectName}</span> : null}
           {execution.context ? <span>{execution.context}</span> : null}
           {execution.unconfirmed ? <span>{execution.unconfirmed} linked {execution.unconfirmed === 1 ? 'Session' : 'Sessions'} unconfirmed</span> : null}
