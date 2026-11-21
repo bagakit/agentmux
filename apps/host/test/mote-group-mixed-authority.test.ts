@@ -6,13 +6,14 @@ import { connectHostedAgentMux, type AgentMuxHostedClient } from '@agentmux/core
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { hashAgentCapability } from '../../../packages/core/src/agent-capability.js'
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service.js'
-import { MOTE_GROUP_THREAD_CALL, type MoteGroupThreadCall } from '../../../packages/core/src/mote/group-thread-call.js'
+import { MOTE_GROUP_THREAD_CALL, MOTE_GROUP_THREAD_DISCUSSION_CLAIM, type MoteGroupThreadCall } from '../../../packages/core/src/mote/group-thread-call.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { groupStableId, MoteGroupStore } from '../src/mote-group-store.js'
 import { createMoteChatAgents } from '../src/mote-chat-agents.js'
 import { createHostMoteGroups } from '../src/mote-group.js'
 import { createMoteGroupMemberOrigin } from '../src/mote-group-member-origin.js'
+import { groupDiscussionOriginRef } from '../src/mote-group-discussion.js'
 import { SCRATCH_WORKSPACE_ID } from '../src/mote-topic-model.js'
 import { homeZoneId } from '../src/mote-model.js'
 
@@ -24,7 +25,7 @@ afterEach(async () => {
 
 /** Actual isolated Core gateways, Unix RPC, Group owner and Input journals.
  * The fixture provides a deterministic Mote resource and substitutes native launch/input I/O. */
-async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
+async function owner(runtimeId: string, port: (edge: string) => core.HostRouteTransport, otherSpaceIds: readonly string[] = []) {
   const created = vi.fn()
   const sends = vi.fn(async (_body: string, _key: unknown) => ({ outcome: 'admitted' as const, turnId: runtimeId + '-turn-' + sends.mock.calls.length }))
   const prepareNativeInput: NonNullable<core.AgentProvider['prepareNativeInput']> = async (_context, input) => ({
@@ -52,7 +53,8 @@ async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
     resources: {
       async read(input) {
         expect(input.expectedResource).toEqual(target.expectedResource)
-        if (input.spaceId !== target.spaceId) throw new core.AgentMuxError('The original fixture Mote was not found.', 'MOTE_CHAT_TARGET_UNCONFIRMED')
+        if (input.spaceId !== target.spaceId && !otherSpaceIds.includes(input.spaceId))
+          throw new core.AgentMuxError('The original fixture Mote was not found.', 'MOTE_CHAT_TARGET_UNCONFIRMED')
         return { workspace, topic: { id: input.spaceId, directoryPath: f.root, physicalDirectoryPath: f.root, topicPath: 'topic.md',
           title: runtimeId, summary: '', kind: 'mote', collaborators: [],
           quickMode: { status: 'saved', version: 'original-version', defaults: { executorId: 'codex' } } } }
@@ -380,9 +382,9 @@ it('uses the original thread author to read and publish in its remote Group', as
   const exposed: MoteGroupThreadCall[] = []
   base.links([{ hostId: approved.hostId, client: await peerConnection(replaced, packet => exposed.push(packet)) }])
   const blocked = await base.cli(['reply'], reply, thread.agentSessionId)
+  expect(exposed).toHaveLength(0)
   expect(blocked.code).toBe(1)
   expect(blocked.stdout + blocked.stderr).toContain('HOST_ROUTE_KEY_MISMATCH')
-  expect(exposed).toHaveLength(0)
   base.links([approved])
   const published = await base.cli(['reply'], reply, thread.agentSessionId)
   expect(published.code, published.stdout + published.stderr).toBe(0)
@@ -423,7 +425,7 @@ it('uses the original thread author to read and publish in its remote Group', as
   expect(publicHistory.messages.map(item => item.id)).toEqual([message.id, replyReceipt.id])
 })
 
-it('sends the original local Group discussion to the linked inbox without publishing its body', async () => {
+it('lets the original thread author send private discussion to the linked inbox without publishing its body', async () => {
   let base!: Owner
   const source = await owner('discussion-group-owner', () => core.hostRouteTransport(base.rpc))
   base = await owner('discussion-peer-base', () => { throw Error('No substitute peer edge') })
@@ -516,4 +518,173 @@ it('sends the original local Group discussion to the linked inbox without publis
   const newEffect = await source.cli(['discuss'], { ...request, operationId: 'new-discussion-after-removal' }, sender.agentSessionId)
   expect(newEffect.code).toBe(1)
   expect(newEffect.stdout + newEffect.stderr).toContain('CONTROL_PERMISSION_DENIED')
+})
+
+it('lets the original thread author on a linked Base discuss and observe only confirmed Group progress', async () => {
+  let base!: Owner, discussionReads = 0
+  const source = await owner('private-group-owner', () => {
+    const transport = core.hostRouteTransport(base.rpc)
+    return { ...transport, call: (method, params, signal) => {
+      if (params.call.method === core.MOTE_GROUP_MEMBER_ORIGIN && params.call.params.action === 'inspect-discussion') discussionReads++
+      return transport.call(method, params, signal)
+    } }
+  })
+  base = await owner('private-group-author', () => { throw Error('No alternate path') })
+  const route: core.AdoptedHostRoute = { source: source.identity, hops: [{ edgeId: 'base', target: base.identity }] }
+  const actor = { source: source.identity, kind: 'user' as const, id: 'local-user:' + (process.getuid?.() ?? 'current') }
+  await source.policy('adopt-base-for-discussion', { routes: [{ id: 'base', route }], grants: [] })
+  await base.policy('approve-group-discussion', { routes: [], grants: [{ id: 'approve-original-owner', delegator: source.identity,
+    actor, destination: base.identity, scopes: [core.MOTE_GROUP_MEMBER_ORIGIN] }] })
+  await source.rpc.call('settings.hosts.trust-message-source', { hostId: 'local', input: {
+    sourceRuntimeId: base.identity.runtimeId, publicKey: base.identity.publicKey,
+    targetRuntimeId: source.identity.runtimeId, targetKeyFingerprint: source.identity.fingerprint } })
+  const { group } = await source.rpc.call('space.mote.group.create', { operationId: 'group-for-linked-discussion',
+    name: 'Shared Group', members: [source.target] })
+  const reference = { runtimeId: base.identity.runtimeId, spaceId: base.target.spaceId }
+  const senderMoteId = core.linkedMoteGroupMemberId(reference), recipientMoteId = source.target.spaceId
+  const joined = await source.rpc.call('space.mote.group.members.add', { groupId: group.id, operationId: 'include-linked-author',
+    expectedRevision: group.revision, members: [{ reference, routeId: 'base' }] })
+  const { message } = await source.rpc.call('space.mote.group.send', { groupId: group.id, operationId: 'group-question',
+    body: 'Compare the original analysis together.', recipientIds: [senderMoteId], receiptProjection: 'stored' })
+  await expect.poll(() => delivered(source, group.id, message.id, senderMoteId), { timeout: 20_000 }).toBe('accepted')
+  const sender = await source.store.member(group.id, senderMoteId)
+  const thread = sender.member.thread!
+  const packets: MoteGroupThreadCall[] = []
+  const connection = await peerConnection(source, packet => packets.push(packet))
+  base.links([{ hostId: 'original-group', client: connection }])
+  const forward = connection.forwardRpc!
+  let losePlan = true, loseInbox = true
+  vi.spyOn(connection, 'forwardRpc').mockImplementation(async (method, params, context, fence) => {
+    const result = await forward(method, params, context, fence)
+    if (method === MOTE_GROUP_THREAD_CALL && losePlan) {
+      losePlan = false
+      throw new core.AgentMuxError('Lost the original Group claim response.', 'CONTROL_UNAVAILABLE')
+    }
+    if (method === 'message.federation.intake' && loseInbox) {
+      loseInbox = false
+      throw new core.AgentMuxError('Lost the original recipient Inbox receipt.', 'CONTROL_UNAVAILABLE')
+    }
+    return result
+  })
+  const request = { groupId: group.id, messageId: message.id, recipientMoteId, operationId: 'original-linked-discussion',
+    body: 'Check the reasoning in private before reporting.' }
+  const messageId = groupStableId('peer', group.id, request.operationId)
+  const invoke = () => base.cli(['discuss'], request, thread.agentSessionId)
+  const readStored = () => source.rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id, receiptProjection: 'stored' })
+  const readLive = () => source.rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id })
+  const claimOnly = { messageId, sourceMessageId: message.id, senderMoteId, recipientMoteId, state: 'unconfirmed' }
+  expect((await invoke()).code).toBe(1)
+  expect(await base.client.readMessage({ messageId })).toBeNull()
+  expect((await readStored()).discussions).toEqual([claimOnly])
+  expect(discussionReads).toBe(0)
+  expect((await readLive()).discussions).toEqual([claimOnly])
+  expect(discussionReads).toBe(1)
+
+  expect((await invoke()).code).toBe(1)
+  const inbox = await source.client.readMessage({ messageId })
+  expect(inbox).toMatchObject({ deliveryMode: 'reference', envelope: { body: request.body,
+    senderSessionId: thread.agentSessionId, senderRuntimeId: base.identity.runtimeId, recipientRuntimeId: source.identity.runtimeId } })
+  expect((await base.client.readMessage({ messageId }))?.peerInbox).toBeUndefined()
+  expect((await readLive()).discussions).toEqual([claimOnly])
+  const replay = await invoke()
+  expect(replay.code, replay.stdout + replay.stderr).toBe(0)
+  const confirmed = { ...claimOnly, state: 'queued' }
+  expect(JSON.parse(replay.stdout).result.discussion).toEqual(confirmed)
+  expect((await source.client.readMessage({ messageId }))?.sequence).toBe(inbox?.sequence)
+
+  const [ref] = await source.store.discussionRefs([message.id])
+  const authority = sender.remoteAuthority
+  if (!ref || !('sender' in ref) || authority?.scope.kind !== 'mote-group-member') throw Error('Missing original linked discussion')
+  const member = authority.scope.member, original = groupDiscussionOriginRef(ref)
+  const observe = (discussion: core.MoteGroupDiscussionOriginRef) => source.gateway.callMoteGroupMember({ member,
+    action: 'inspect-discussion', discussion }, authority, async () => {})
+  expect(await observe(original)).toEqual({ kind: 'discussion', state: 'queued' })
+  expect(await observe({ ...original, bodyDigest: 'c'.repeat(64) })).toEqual({ kind: 'discussion', state: 'unconfirmed' })
+
+  const live = await readLive()
+  expect(live.discussions).toEqual([confirmed])
+  expect(JSON.stringify(live)).not.toContain(request.body)
+  expect(packets).toHaveLength(3)
+  expect(packets.every(packet => packet.request.method === MOTE_GROUP_THREAD_DISCUSSION_CLAIM)).toBe(true)
+  expect(JSON.stringify(packets)).not.toContain(request.body)
+  expect(JSON.stringify(packets)).not.toContain(base.capability)
+
+  const unadmitted = { ...request, operationId: 'plan-not-delivered-before-removal' }
+  losePlan = true
+  expect((await base.cli(['discuss'], unadmitted, thread.agentSessionId)).code).toBe(1)
+  await source.rpc.call('space.mote.group.members.remove', { groupId: group.id, operationId: 'remove-linked-author',
+    expectedRevision: joined.group.revision, memberIds: [senderMoteId] })
+  const old = await invoke()
+  expect(old.code, old.stdout + old.stderr).toBe(0)
+  expect(JSON.parse(old.stdout).result.discussion).toEqual(confirmed)
+  for (const attempt of [unadmitted, { ...request, operationId: 'another-discussion-after-removal' }]) {
+    const denied = await base.cli(['discuss'], attempt, thread.agentSessionId)
+    expect(denied.code).toBe(1)
+    expect(denied.stderr + denied.stdout).toContain('CONTROL_PERMISSION_DENIED')
+    expect(await base.client.readMessage({ messageId: groupStableId('peer', group.id, attempt.operationId) })).toBeNull()
+  }
+  expect((await readLive()).discussions).toContainEqual(confirmed)
+})
+
+it('keeps the original thread author discussion between its participating Bases or local Threads', async () => {
+  const edges = new Map<string, Owner>()
+  const source = await owner('group-observer', edge => {
+    const endpoint = edges.get(edge)
+    if (!endpoint) throw Error('No alternate edge')
+    return core.hostRouteTransport(endpoint.rpc)
+  })
+  const otherSpaceId = 'different-space-on-same-base'
+  const author = await owner('discussion-author', () => { throw Error('No adoption needed at the sender') }, [otherSpaceId])
+  const peer = await owner('discussion-peer', () => { throw Error('No adoption needed at the recipient') })
+  edges.set('author', author)
+  edges.set('peer', peer)
+  const actor = { source: source.identity, kind: 'user' as const, id: 'local-user:' + (process.getuid?.() ?? 'current') }
+  const route = (id: string, target: Owner) => ({ id, route: { source: source.identity, hops: [{ edgeId: id, target: target.identity }] } })
+  await source.policy('adopt-discussion-bases', { routes: [route('author', author), route('peer', peer)], grants: [] })
+  for (const target of [author, peer])
+    await target.policy('allow-original-group', { routes: [], grants: [{ id: 'approve-original-group', delegator: source.identity,
+      actor, destination: target.identity, scopes: [core.MOTE_GROUP_MEMBER_ORIGIN] }] })
+  await peer.rpc.call('settings.hosts.trust-message-source', { hostId: 'local', input: {
+    sourceRuntimeId: author.identity.runtimeId, publicKey: author.identity.publicKey,
+    targetRuntimeId: peer.identity.runtimeId, targetKeyFingerprint: peer.identity.fingerprint } })
+  const packets: MoteGroupThreadCall[] = []
+  author.links([{ hostId: 'original-group', client: await peerConnection(source, packet => packets.push(packet)) },
+    { hostId: 'original-peer', client: await peerConnection(peer) }])
+  const { group } = await source.rpc.call('space.mote.group.create', { operationId: 'create-group-for-three-cores',
+    name: 'Group with independent peers', members: [source.target] })
+  const from = { runtimeId: author.identity.runtimeId, spaceId: author.target.spaceId }
+  const alsoHere = { runtimeId: author.identity.runtimeId, spaceId: otherSpaceId }
+  const away = { runtimeId: peer.identity.runtimeId, spaceId: peer.target.spaceId }
+  await source.rpc.call('space.mote.group.members.add', { groupId: group.id, operationId: 'invite-three-scoped-peers', expectedRevision: group.revision,
+    members: [{ reference: from, routeId: 'author' }, { reference: alsoHere, routeId: 'author' }, { reference: away, routeId: 'peer' }] })
+  const senderMoteId = core.linkedMoteGroupMemberId(from)
+  const { message } = await source.rpc.call('space.mote.group.send', { groupId: group.id, operationId: 'start-original-peer-discussion',
+    body: 'Compare your evidence before replying.', recipientIds: [senderMoteId], receiptProjection: 'stored' })
+  await expect.poll(() => delivered(source, group.id, message.id, senderMoteId), { timeout: 20_000 }).toBe('accepted')
+  const sender = (await source.store.member(group.id, senderMoteId)).member.thread!
+  const recipients = [
+    { node: peer, reference: away, operationId: 'private-peer-on-another-base', body: 'Ask the other Base privately.' },
+    { node: author, reference: alsoHere, operationId: 'private-peer-on-same-base', body: 'Ask the other Thread in this Base privately.' }
+  ]
+  for (const target of recipients) {
+    const recipientMoteId = core.linkedMoteGroupMemberId(target.reference)
+    const request = { groupId: group.id, messageId: message.id, recipientMoteId, operationId: target.operationId, body: target.body }
+    const result = await author.cli(['discuss'], request, sender.agentSessionId)
+    expect(result.code, result.stdout + result.stderr).toBe(0)
+    const originalMessageId = groupStableId('peer', group.id, request.operationId)
+    const recipient = (await source.store.member(group.id, recipientMoteId)).member.thread!
+    const received = await target.node.client.readMessage({ messageId: originalMessageId })
+    expect(received).toMatchObject({ deliveryMode: 'reference', envelope: { body: target.body,
+      senderSessionId: sender.agentSessionId, recipientSessionId: recipient.agentSessionId } })
+    if (target.node === author) expect(received?.envelope.recipientRuntimeId).toBeUndefined()
+    else expect(received?.envelope.recipientRuntimeId).toBe(peer.identity.runtimeId)
+    expect(await source.client.readMessage({ messageId: originalMessageId })).toBeNull()
+  }
+  const publicProjection = await source.rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id })
+  expect(publicProjection.discussions?.map(discussion => discussion.state)).toEqual(['queued', 'queued'])
+  expect(publicProjection.messages).toHaveLength(1)
+  for (const target of recipients) {
+    expect(JSON.stringify(publicProjection)).not.toContain(target.body)
+    expect(JSON.stringify(packets)).not.toContain(target.body)
+  }
 })

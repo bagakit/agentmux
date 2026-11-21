@@ -2,8 +2,8 @@ import { defineConfig } from 'vitest/config'
 import original from './vitest.mote-group.config.mts'
 
 const variants = {
-  'project-outbox-as-inbox': ['apps/host/src/mote-group-discussion.ts',
-    'receipt?.runtimeId === ref.recipient.runtimeId && receipt.keyFingerprint === ref.peerAuthority.fingerprint &&\n        receipt.messageId === ref.messageId && receipt.operationId === ref.operationId',
+  'project-outbox-as-inbox': ['apps/host/src/mote-group-discussion-receipt.ts',
+    'peerInbox?.runtimeId === recipient.runtimeId && peerInbox.keyFingerprint === recipientKeyFingerprint &&\n    peerInbox.messageId === messageId && peerInbox.operationId === operationId',
     'true'],
   'forward-to-replaced-group-core': ['packages/core/src/public-rpc-service.ts',
     'if (!isDeepStrictEqual(await route.client.agentMessageAuthority(), binding.groupAuthority))',
@@ -20,6 +20,8 @@ const variants = {
     'proof.requestDigest !== agentCreationIntentDigest(request)', 'false'],
   'trust-unpinned-thread-key': ['apps/host/src/mote-group.ts',
     'base?.fingerprint !== remote.source.fingerprint || base?.publicKey !== remote.source.publicKey', 'false'],
+  'trust-changed-private-discussion': ['apps/host/src/mote-group-discussion-receipt.ts',
+    'moteGroupDiscussionBodyDigest(envelope.body) === expected.bodyDigest', 'true'],
 } as const
 const variant = process.env.AMUX_MIXED_GROUP_MUTANT as keyof typeof variants | undefined
 if (variant && !Object.hasOwn(variants, variant)) throw Error('Unknown Group member mutation ' + variant)
