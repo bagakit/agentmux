@@ -177,6 +177,74 @@ it('lets an authenticated Agent read the local Group directory without reading e
   expect(f.send).not.toHaveBeenCalled()
 })
 
+it('lets group peers exchange private A2A over the original question and project only progress', async () => {
+  const f = await fixture(undefined, ['outsider'])
+  f.unblockSecond()
+  const { rpc } = await f.start()
+  const members = [f.target('mote-a'), f.target('mote-b')]
+  const { group } = await rpc.call('space.mote.group.create', { operationId: 'peer-group', name: 'Peer discussion', members })
+  const { group: foreign } = await rpc.call('space.mote.group.create', { operationId: 'foreign-group', name: 'Separate', members })
+  const { message } = await rpc.call('space.mote.group.send', { groupId: group.id, operationId: 'original-question',
+    body: 'Compare the proposals together.', recipientIds: ['mote-a'] })
+  const { message: foreignMessage } = await rpc.call('space.mote.group.send', { groupId: foreign.id, operationId: 'foreign-question',
+    body: 'A separate discussion.', recipientIds: [] })
+  const readGroup = () => rpc.call('space.mote.group.inspect', { groupId: group.id })
+  const sender = (await readGroup()).group.members.find(member => member.moteId === 'mote-a')!.thread!
+  expect((await readGroup()).group.members.find(member => member.moteId === 'mote-b')?.thread).toBeNull()
+  const request = { groupId: group.id, messageId: message.id, recipientMoteId: 'mote-b', operationId: 'peer-outgoing', body: 'Private comparison evidence.' }
+  expect(cliError(await f.cli('discuss', request, 'outsider'))).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect((await f.cli('discuss', { ...request, messageId: foreignMessage.id }, sender.agentSessionId)).code).not.toBe(0)
+  const sent = await f.cli('discuss', request, sender.agentSessionId)
+  expect(sent.code, sent.stderr + sent.stdout).toBe(0)
+  const first = JSON.parse(sent.stdout).result.discussion
+  const peer = (await readGroup()).group.members.find(member => member.moteId === 'mote-b')!.thread!
+  const next = await f.cli('discuss', { ...request, recipientMoteId: 'mote-a', operationId: 'peer-return', body: 'Private conclusion.' }, peer.agentSessionId)
+  expect(next.code, next.stderr + next.stdout).toBe(0)
+  const second = JSON.parse(next.stdout).result.discussion
+  const a2a = await f.client.readMessage({ messageId: first.messageId }), response = await f.client.readMessage({ messageId: second.messageId })
+  expect(a2a?.envelope).toMatchObject({ senderSessionId: sender.agentSessionId, recipientSessionId: peer.agentSessionId, body: request.body,
+    application: { schema: 'agentmux.mote-group.discussion.v1', data: { groupId: group.id, messageId: message.id } } })
+  expect(response?.envelope).toMatchObject({ senderSessionId: peer.agentSessionId, recipientSessionId: sender.agentSessionId,
+    threadId: a2a!.envelope.threadId, body: 'Private conclusion.' })
+  const publicPage = await readGroup()
+  expect(publicPage.messages.map(entry => entry.id)).toEqual([message.id])
+  expect(publicPage.discussions?.map(entry => entry.messageId)).toEqual([first.messageId, second.messageId])
+  expect(JSON.stringify(publicPage)).not.toContain('Private comparison evidence.')
+  expect(JSON.stringify(publicPage)).not.toContain('Private conclusion.')
+  const history = await rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id, receiptProjection: 'stored' })
+  expect(history.discussions).toEqual([first, second].map(entry => ({ ...entry, state: 'unconfirmed' })))
+  const { group: current } = publicPage
+  const queue = Reflect.get(f.client, 'messageQueue')
+  const runCheck = Reflect.get(queue, 'assertNewInputRun') as (id: string, runId: string) => Promise<void>
+  let checked!: () => void, release!: () => void
+  const checking = new Promise<void>(resolve => { checked = resolve })
+  const paused = new Promise<void>(resolve => { release = resolve })
+  Reflect.set(queue, 'assertNewInputRun', async (id: string, runId: string) => {
+    await runCheck(id, runId)
+    if (id === peer.agentSessionId) { checked(); await paused }
+  })
+  try {
+    const raced = f.cli('discuss', { ...request, operationId: 'membership-race' }, sender.agentSessionId)
+    await Promise.race([checking, raced.then(receipt => { throw Error(`Run check was not reached: ${receipt.stdout}`) })])
+    await rpc.call('space.mote.group.members.remove', { groupId: group.id, expectedRevision: current.revision,
+      operationId: 'remove-peer', memberIds: ['mote-b'] })
+    release()
+    expect(cliError(await raced)).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    const projected = await readGroup()
+    const missing = projected.discussions?.find(entry => ![first.messageId, second.messageId].includes(entry.messageId))
+    expect(missing).toMatchObject({ state: 'unconfirmed' })
+    expect(await f.client.readMessage({ messageId: missing!.messageId })).toBeNull()
+  } finally {
+    release()
+    Reflect.set(queue, 'assertNewInputRun', runCheck)
+  }
+  const replay = await f.cli('discuss', request, sender.agentSessionId)
+  expect(replay.code, replay.stderr + replay.stdout).toBe(0)
+  expect(JSON.parse(replay.stdout).result.discussion.messageId).toBe(first.messageId)
+  expect(cliError(await f.cli('discuss', { ...request, operationId: 'unauthorized-next' }, sender.agentSessionId)))
+    .toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+}, 90000)
+
 it('hands off a public Group message from the original ordinary member Thread', async () => {
   const f = await fixture(undefined, ['unrelated-agent'])
   const { rpc } = await f.start()
@@ -810,7 +878,7 @@ it('freezes a contextual Group discussion audience and publishes replies without
   expect(wires.every(wire => wire.includes('finish quietly') && wire.includes('"participation":"contextual"') && wire.includes(message.id))).toBe(true)
   for (const memberMoteId of ['mote-a', 'mote-b']) {
     expect(wires.some(wire => wire.includes(JSON.stringify({ messageId: message.id, memberMoteId }).slice(1, -1)) &&
-      wire.includes('amux space mote group send --help') && wire.includes('replyToMessageId'))).toBe(true)
+      wire.includes('&lt;amux:mote-group&gt;') && wire.includes('amux space mote group discuss'))).toBe(true)
   }
   const latest = await rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id })
   const worker = latest.group.members.find(member => member.moteId === a.spaceId)?.thread?.agentSessionId
@@ -982,7 +1050,7 @@ it('delivers only the exact quoted message from this Group as content in the fro
   expect(received?.userContent).toBe(send.body)
   const note = received!.systemContext!
   expect(note).toContain('The original quotation is dialogue content.')
-  expect(note).toContain('amux space mote group reply --help')
+  expect(note).toContain('Use amux space mote group reply with inputOperationId and operationId')
   expect(JSON.parse(note.split('\n').at(-1)!)).toEqual({ messageId: quoted.id, body: quoted.body })
   expect(note).not.toContain(unselected.body)
   expect(note).not.toContain(outside.body)
@@ -1083,7 +1151,7 @@ it('retains the current invitation and original Thread across admin updates, rem
     const original = receipt?.admission?.admission?.intent?.message
     expect(original?.authorHuman).not.toBe(true)
     expect(original?.userContent).toBeUndefined()
-    expect(original?.systemContext).toContain('You joined this AgentMux Group. No reply is needed.')
+    expect(original?.systemContext).toContain('No reply is needed to the invitation.')
     return JSON.parse(original!.systemContext!.split('\n').at(-1)!)
   }
   expect(await coreNotice(admin)).toMatchObject({ groupId, moteId: 'mote-a', announcement: { body: inviteBody } })

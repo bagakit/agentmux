@@ -7,7 +7,7 @@ import { MoteGroupConversation, type MoteGroupCall } from '../../../packages/cli
 import { MoteGroupDetails } from '../../../packages/client-ui/src/components/MoteGroupSettings'
 import { MoteGroupFiles } from '../../../packages/client-ui/src/components/MoteGroupFiles'
 import { MoteDirectThreads, type ReadMoteConversationWork } from '../../../packages/client-ui/src/components/MoteDirectThreads'
-import type { MoteGroupMessage, MoteGroupSummary } from '@agentmux/core/mote/group'
+import type { MoteGroupDiscussion, MoteGroupMessage, MoteGroupSummary } from '@agentmux/core/mote/group'
 import { ipcResult, unwrapIpcResult } from '../src/shared/ipc-result'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -16,13 +16,13 @@ const group: MoteGroupSummary = { id: 'room', name: 'Readable original group', l
     target: { spaceId: 'member', zoneId: 'original-zone', expectedResource: { hostId: 'local', workspaceId: 'scratch', workspacePath: '/scratch' } } }] }
 
 const disposals: Array<() => Promise<void>> = []
-function mount() {
+function mount(renderMessageAvatar: ClientUiPlatform['renderMessageAvatar'] = () => null) {
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   disposals.push(async () => { await act(async () => root.unmount()); container.remove() })
   const platform: ClientUiPlatform = { overlayContainer: () => container, copyText: async () => true,
-    bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null,
+    bindComposerFocus: () => () => {}, renderMessageAvatar, renderProjectIcon: () => null,
     renderProjectLabel: () => null, renderIcon: () => null }
   return { root: { render: (node: ReactNode) => root.render(<ClientUiProvider platform={platform}>{node}</ClientUiProvider>) },
     container, button: (name: string) => [...container.querySelectorAll('button')].find(button => button.textContent === name) }
@@ -30,6 +30,46 @@ function mount() {
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose()
   vi.useRealTimers()
+})
+
+it('uses the configured profile for the confirmed viewer and the Mote face for original members', async () => {
+  const avatar = vi.fn(() => <span data-profile-avatar />)
+  const { root, container } = mount(avatar)
+  const sender = group.members[0]!
+  const message = { id: 'own', sequence: 1, groupId: group.id, createdAt: 1, body: 'Original', deliveries: [] } as const
+  const messages = [{ ...message, author: { kind: 'human', id: 'viewer' } },
+    { ...message, id: 'visitor', sequence: 2, author: { kind: 'human', id: 'other' } },
+    { ...message, id: 'mote', sequence: 3, author: { kind: 'mote', moteId: sender.moteId, name: sender.name } }]
+  const rpc = vi.fn(async () => ({ group, viewerId: 'viewer', messages, nextBeforeSequence: null }))
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    renderMoteAvatar={id => <span data-member-avatar={id} />} onOpen={() => {}} onClose={() => {}} />))
+  expect(avatar).toHaveBeenCalledWith({ speaker: { role: 'human', id: 'viewer' }, name: '我', size: 34 })
+  expect(container.querySelector('[data-group-message-id=own] [data-profile-avatar]')).not.toBeNull()
+  expect(container.querySelector('[data-group-message-id=visitor] [data-profile-avatar]')).toBeNull()
+  expect(container.querySelector('[data-group-message-id=mote] [data-member-avatar]')?.getAttribute('data-member-avatar')).toBe(sender.moteId)
+})
+
+it('reads an older public message’s private progress by its exact source', async () => {
+  const { root, container } = mount()
+  const member = group.members[0]!
+  const room = { ...group, members: [member, { ...member, moteId: 'peer', name: 'Peer' }] }
+  const original: MoteGroupMessage = { id: 'older-original', sequence: 1, groupId: room.id, createdAt: 1, author: { kind: 'human', id: 'viewer' },
+    body: 'Public question', deliveries: [] }
+  const messages = [original, ...Array.from({ length: 13 }, (_, i) => ({ ...original, sequence: i + 2, id: 'newer-' + i }))]
+  const reference: MoteGroupDiscussion = { messageId: 'original-a2a', sourceMessageId: original.id,
+    senderMoteId: member.moteId, recipientMoteId: 'peer', state: 'unconfirmed' }
+  const rpc = vi.fn(async (_method: string, input: { messageId?: string }) => ({ group: room, viewerId: 'viewer', nextBeforeSequence: null,
+    ...(input.messageId === original.id ? { messages: [original], discussions: [{ ...reference, state: 'notified' }] }
+      : { messages, discussions: [reference] }) }))
+  await act(async () => root.render(<MoteGroupConversation groupId={room.id} call={rpc as MoteGroupCall}
+    candidates={[]} onOpen={() => {}} onClose={() => {}} />))
+  const disclosure = container.querySelector<HTMLDetailsElement>('[data-group-message-id="older-original"] .mote-group__progress')!
+  expect(disclosure.querySelector('summary')?.textContent).toContain('Original member → Peer')
+  expect(disclosure.querySelector('summary')?.textContent).toContain('待核对')
+  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
+  expect(rpc).toHaveBeenCalledWith('space.mote.group.inspect', { groupId: room.id, messageId: original.id })
+  expect(disclosure.querySelector('[aria-label="群内讨论进展"]')?.textContent).toContain('已通知')
+  expect(disclosure.querySelector('summary')?.textContent).not.toContain('待核对')
 })
 
 it('selects an exact active recipient from a typed group mention and sends by keyboard', async () => {

@@ -48,6 +48,8 @@ const variants = {
   'mix-assignment-replies': ['apps/host/src/mote-group-store.ts', "AND json_extract(data,'$.replyToMessageId')=?",
     "AND json_extract(data,'$.replyToMessageId') IS NOT NULL AND ? IS NOT NULL"],
   'drop-quote': ['apps/host/src/mote-group.ts', 'key.submissionId, quoted, message, moteId)', 'key.submissionId, undefined, message, moteId)'],
+  'peer-without-final-membership': ['apps/host/src/mote-group-discussion.ts',
+    '}, () => assertMembership(target))', '}, async () => {})'],
   'reply-admission': ['apps/host/src/mote-group.ts',
     'if (!accepted(receipt) || fact?.userContent', 'if (fact?.userContent'],
   'reply-readback': ['apps/host/src/mote-group.ts',
