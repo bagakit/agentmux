@@ -7,6 +7,7 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { parseAgentMuxControlRequest, parseAgentMuxControlReceipt } from '../../../packages/core/src/control-codec'
+import type { AgentInputSubmissionReceipt } from '../../../packages/core/src/agent-input-wait'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { useAppStore, agentSteerCanEdit, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -25,6 +26,22 @@ function seed(): AgentSteerQueueEntry[] {
  useAppStore.setState({ sessions:[agent], agentSteerQueues:{}, agentSteerInFlight:{}, agentSteerInFlightPhase:{}, agentComposerDrafts:{[agent.id]:'keep bottom draft'} })
  for (const text of ['first unselected','second original','third unselected']) expect(useAppStore.getState().enqueueAgentSteer(agent.id,text,undefined,undefined,'manual','keep original note')).toBe(true)
  return useAppStore.getState().agentSteerQueues[agent.id]!
+}
+function terminalReceipt(prompt: string, submissionId: string): AgentInputSubmissionReceipt {
+ const key = { kind: 'prompt' as const, agentSessionId: agent.id, expectedRun: agent.control.run, submissionId }
+ const ref = { key, waitGeneration: 1 }, gateId = 'original-terminal-gate'
+ const data = prompt + '\r'
+ return {
+  key, ref, persistence: 'confirmed', status: 'terminal-confirmed', observation: 'closed',
+  control: { ref, state: 'dispatch-authorized', gateId, at: 1 },
+  admission: { agentSessionId: agent.id, run: key.expectedRun, admission: {
+   inputKey: key, inputDispatch: { ref, gateId }, submissionId, operationId: 'original-terminal-write',
+   transport: 'pty', startByte: 0, endByte: Buffer.byteLength(data), acknowledged: true,
+   intent: { run: key.expectedRun, ownerInstanceId: 'original-terminal-owner', prompt, execution: 'immediate',
+    admissionIntent: { kind: 'manual-actor', expectedRun: key.expectedRun }, plan: { kind: 'single-phase', data },
+    message: { userContent: prompt, authorHuman: true } }
+  } }
+ }
 }
 beforeEach(async () => {
  const close=await useAppStore.getState().initialize();close();useAppStore.setState(initial,true)
@@ -117,16 +134,20 @@ describe('pending text is edited by its original queue owner',()=>{
   } finally { await service.dispose() }
  })
  it('changes one body, preserving identity, target, order, facts and draft; saving never submits',async()=>{
-  const before=seed();const target=before[1]!;const submit=vi.spyOn(api.sessions,'submitPrompt').mockResolvedValue()
+  const before=seed();const target=before[1]!
+  const submit=vi.spyOn(api.sessions,'submitPrompt').mockImplementation(async (_route, prompt, id) => terminalReceipt(prompt, id))
   const next='edited second\nwith full contents'
   useAppStore.getState().editQueuedAgentSteer(agent.id,target.operationId,target.text,next)
   const queue=useAppStore.getState().agentSteerQueues[agent.id]!
   expect(queue).toEqual([before[0],{...target,text:next},before[2]])
   await new Promise(resolve=>setImmediate(resolve))
   expect(submit).not.toHaveBeenCalled();expect(useAppStore.getState().agentComposerDrafts[agent.id]).toBe('keep bottom draft')
-  await useAppStore.getState().sendQueuedAgentSteer(agent.id,target.operationId)
+  await expect(useAppStore.getState().sendQueuedAgentSteer(agent.id,target.operationId)).resolves.toBe('submitted')
   expect(submit).toHaveBeenCalledTimes(1);expect(submit.mock.calls[0]!.slice(1,3)).toEqual([next,target.operationId])
-  expect(useAppStore.getState().agentSteerQueues[agent.id]!.map(entry=>entry.operationId)).toEqual([before[0]!.operationId,before[2]!.operationId])
+  const sent=useAppStore.getState().agentSteerQueues[agent.id]!
+  expect(sent[1]).toMatchObject({operationId:target.operationId,runId:target.runId,text:next,archived:true,
+   inputReceipt:terminalReceipt(next,target.operationId)})
+  expect([sent[0],sent[2]]).toEqual([before[0],before[2]])
  })
  it('refuses stale text, unknown receipts and in-flight preparation without changing any message',()=>{
   const before=seed();const target=before[1]!
@@ -148,23 +169,38 @@ describe('pending text is edited by its original queue owner',()=>{
   useAppStore.setState({agentSteerQueues:{[agent.id]:[target]}})
   useAppStore.getState().editQueuedAgentSteer(agent.id,target.operationId,target.text,'changed for original target')
   expect(useAppStore.getState().agentSteerQueues[agent.id]![0]).toEqual({...target,text:'changed for original target'})
-  for(const text of ['  ','null\0body','x'.repeat(17*1024*1024)]) expect(()=>useAppStore.getState().editQueuedAgentSteer(agent.id,target.operationId,'changed for original target',text)).toThrow()
-  expect(()=>useAppStore.getState().editQueuedAgentSteer('other-session',target.operationId,target.text,'new')).toThrow('no longer available')
+  for(const text of ['  ','null\0body']) expect(()=>useAppStore.getState().editQueuedAgentSteer(agent.id,target.operationId,'changed for original target',text)).toThrow('empty or contains a null character')
+  const completeText='x'.repeat(17*1024*1024)
+  useAppStore.getState().editQueuedAgentSteer(agent.id,target.operationId,'changed for original target',completeText)
+  expect(useAppStore.getState().agentSteerQueues[agent.id]![0]).toEqual({...target,text:completeText})
+  expect(()=>useAppStore.getState().editQueuedAgentSteer('other-session',target.operationId,completeText,'new')).toThrow('no longer available')
  })
- it('cannot change the message after the drain starts preparing during a pending async refresh',async()=>{
-  const before=seed();const target=before[1]!;let release!:(value:typeof agent)=>void
-  const refresh=vi.spyOn(api.sessions,'refresh').mockImplementation(()=>new Promise(resolve=>{release=resolve}))
-  const submit=vi.spyOn(api.sessions,'submitPrompt').mockResolvedValue()
+ it('cannot change the message while its original Core input is pending',async()=>{
+  const target=seed()[1]!
+  const reply=Promise.withResolvers<AgentInputSubmissionReceipt>()
+  const submit=vi.spyOn(api.sessions,'submitPrompt').mockReturnValue(reply.promise)
   const attempt=useAppStore.getState().sendQueuedAgentSteer(agent.id,target.operationId)
-  await vi.waitFor(()=>expect(refresh).toHaveBeenCalled())
-  expect(()=>useAppStore.getState().editQueuedAgentSteer(agent.id,target.operationId,target.text,'race')).toThrow('preparing')
-  release(agent);await attempt;expect(submit.mock.calls[0]![1]).toBe(target.text)
+  try {
+   await vi.waitFor(()=>expect(submit).toHaveBeenCalledOnce())
+   expect(submit.mock.calls[0]!.slice(0,4)).toEqual([agent.control,target.text,target.operationId,
+    {expectedRun:agent.control.run,admissionIntent:{kind:'manual-actor'}}])
+   expect(()=>useAppStore.getState().editQueuedAgentSteer(agent.id,target.operationId,target.text,'race')).toThrow('preparing')
+   expect(useAppStore.getState().agentSteerQueues[agent.id]![1]).toMatchObject({operationId:target.operationId,text:target.text})
+  } finally {
+   reply.resolve(terminalReceipt(target.text,target.operationId))
+   await expect(attempt).resolves.toBe('submitted')
+  }
  })
  it('strict public parameters and result identities cannot smuggle target, author or editable receipts',()=>{
   const base={schemaVersion:5,requestId:'edit-request',operation:'message.pending.edit',agentSessionId:agent.id,pendingId:'pending',expectedText:'before',text:'after'}
   expect(parseAgentMuxControlRequest(base)).toEqual(base)
   for(const extra of [{authorHuman:true},{runId:'another-run'},{caller:{agentSessionId:'forged'}}]) expect(()=>parseAgentMuxControlRequest({...base,...extra})).toThrow()
-  expect(()=>parseAgentMuxControlReceipt({schemaVersion:5,requestId:'r',ok:true,operation:'message.pending.ls',result:{agentSessionId:agent.id,messages:[{pendingId:'x',text:'x',runId:agent.control.run.runId,enqueuedAt:1,status:'queued',phase:'submitting',editable:true,delivery:'unconfirmed'}]}})).toThrow()
+  const message={pendingId:'x',text:'x',runId:agent.control.run.runId,enqueuedAt:1,status:'queued',phase:'submitting',
+   editable:false,delivery:'unconfirmed',errorCode:null,error:null,archived:false}
+  const receipt={schemaVersion:5,requestId:'r',ok:true,operation:'message.pending.ls',
+   result:{agentSessionId:agent.id,messages:[message]}}
+  expect(parseAgentMuxControlReceipt(receipt)).toEqual(receipt)
+  expect(()=>parseAgentMuxControlReceipt({...receipt,result:{agentSessionId:agent.id,messages:[{...message,editable:true}]}})).toThrow('Pending message facts are invalid')
  })
  it('requires transport-approved human mutation and refuses absent or Agent principals',async()=>{
   const before=seed(), target=before[1]!
@@ -181,21 +217,35 @@ describe('pending text is edited by its original queue owner',()=>{
   expect(result.message.text).toBe(params.text)
   await service.dispose()
  })
- it('does not claim submission when a failed message is subsequently removed from the local projection',async()=>{
+ it('does not claim submission when a failed original input is archived as dispatch ends',async()=>{
   const before=seed(), target=before[1]!
-  vi.spyOn(api.sessions,'submitPrompt').mockRejectedValue(new Error('delivery unknown'))
+  const submit=vi.spyOn(api.sessions,'submitPrompt').mockResolvedValue(undefined)
+  const inspect=vi.spyOn(api.sessions,'inspectInput').mockResolvedValue(null)
+  const control=useAppStore.getState().executeControl
+  const archive=Promise.withResolvers<Awaited<ReturnType<typeof control>>>()
   const dispose=useAppStore.subscribe((state,previous)=>{
-   if(previous.agentSteerInFlight[agent.id]===target.operationId && !state.agentSteerInFlight[agent.id]) useAppStore.getState().removeAgentSteer(agent.id,target.operationId)
+   if(previous.agentSteerInFlight[agent.id]===target.operationId && !state.agentSteerInFlight[agent.id]) {
+    archive.resolve(control({schemaVersion:5,requestId:'archive-race',operation:'message.pending.archive',
+     agentSessionId:agent.id,pendingId:target.operationId,expectedText:target.text}))
+   }
   })
   try {
-   const result=await useAppStore.getState().executeControl({schemaVersion:5,requestId:'send-race',operation:'message.pending.send',agentSessionId:agent.id,pendingId:target.operationId})
-   expect(result).toMatchObject({disposition:'unconfirmed',message:null})
+   await expect(control({schemaVersion:5,requestId:'send-race',operation:'message.pending.send',agentSessionId:agent.id,pendingId:target.operationId}))
+    .rejects.toMatchObject({code:'AGENT_PROMPT_INPUT_UNCONFIRMED',logId:expect.any(String)})
+   await expect(archive.promise).resolves.toMatchObject({changed:true,message:{pendingId:target.operationId,text:target.text,
+    runId:target.runId,delivery:'unconfirmed',archived:true,editable:false}})
+   expect(inspect).toHaveBeenCalledExactlyOnceWith(agent.control,{kind:'prompt',agentSessionId:agent.id,
+    expectedRun:agent.control.run,submissionId:target.operationId})
+   expect(submit).toHaveBeenCalledOnce()
+   const after=useAppStore.getState().agentSteerQueues[agent.id]!
+   expect([after[0],after[2]]).toEqual([before[0],before[2]])
+   expect(after[1]).toMatchObject({operationId:target.operationId,text:target.text,archived:true,inputIntakeStarted:true})
   } finally {dispose()}
  })
  it('actual compiled CLI and typed RPC list/edit/send the same live Store, including a non-first message',async()=>{
   const before=seed(),target=before[1]!;const root=await mkdtemp(join(tmpdir(),'am-pending-'))
   const server=new AgentMuxControlServer({socketPath:join(root,'control.sock'),execute:request=>useAppStore.getState().executeControl(request)})
-  const submit=vi.spyOn(api.sessions,'submitPrompt').mockResolvedValue()
+  const submit=vi.spyOn(api.sessions,'submitPrompt').mockImplementation(async (_route, prompt, id) => terminalReceipt(prompt, id))
   await server.start()
   const client=await connectAgentMuxRpc({endpoint:{transport:'unix',path:server.path}})
   const run=async(args:string[])=>{
@@ -210,9 +260,12 @@ describe('pending text is edited by its original queue owner',()=>{
    const observed=await client.call('message.pending.ls',{agentSessionId:agent.id})
    expect(observed.messages[1]!.text).toBe(text);expect(observed.messages[1]!.runId).toBe(target.runId)
    const sent=await run(['send','--session',agent.id,'--pending-id',target.operationId])
-   expect(sent).toMatchObject({pendingId:target.operationId,disposition:'submitted',message:null})
+   expect(sent).toMatchObject({pendingId:target.operationId,disposition:'submitted',
+    message:{pendingId:target.operationId,runId:target.runId,text,archived:true,delivery:'confirmed',editable:false}})
    expect(submit).toHaveBeenCalledTimes(1);expect(submit.mock.calls[0]!.slice(1,3)).toEqual([text,target.operationId])
-   expect(useAppStore.getState().agentSteerQueues[agent.id]!.map(item=>item.text)).toEqual([before[0]!.text,before[2]!.text])
+   const settled=await client.call('message.pending.ls',{agentSessionId:agent.id})
+   expect(settled.messages.filter(item=>!item.archived).map(item=>item.pendingId)).toEqual([before[0]!.operationId,before[2]!.operationId])
+   expect(settled.messages.find(item=>item.pendingId===target.operationId)).toEqual(sent.message)
   }finally{await client.dispose();await server.stop();await rm(root,{recursive:true})}
  },20000)
 })
