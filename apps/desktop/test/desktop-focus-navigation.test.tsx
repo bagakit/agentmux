@@ -1682,7 +1682,7 @@ it('copied Goal plan links, active Ticket links and the real CLI reveal the orig
     expect(help.code, help.stderr).toBe(0); expect(help.stdout).toContain('--namespace ID'); expect(help.stdout).toContain('--section plan')
     expect(skill.code, skill.stderr).toBe(0); expect(skill.stdout).toContain('goal.address'); expect(skill.stdout).toContain('presentation.goal')
     expect(skill.stdout).toContain('goal plan verify')
-    expect(spaceSkill.code, spaceSkill.stderr).toBe(0); expect(spaceSkill.stdout).toContain('capsule, mote, host and goal'); expect(spaceSkill.stdout).toContain('goal focus --goal ID --runtime ID --namespace ID --section plan')
+    expect(spaceSkill.code, spaceSkill.stderr).toBe(0); expect(spaceSkill.stdout).toContain('capsule, mote, host and goal'); expect(spaceSkill.stdout).toContain('goal inspect --link URL')
     expect(requests).toHaveLength(requestsBeforeDiscovery)
     const result = await cliCall(['goal', 'focus', '--link', address.planUrl])
     const plan = await owner.client.call('goal.plan', { goalId })

@@ -1,6 +1,8 @@
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { execFile } from 'node:child_process'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { formatAmuxObjectLink, parseGoalLink } from '@agentmux/core/sharing'
 import { openDemandStore } from '@agentmux/demand'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
@@ -77,4 +79,31 @@ it('Goal patch saves and clears original Desktop properties through the real CLI
   expect(result.goal).toMatchObject({ id: goal.id, ...cleared, alignment: { revision: 1 } })
   expect((await owner.call('supervisor', ['goal', 'inspect', '--goal', goal.id])).goal).toMatchObject(cleared)
   expect(owner.original.rawInput).not.toHaveBeenCalled()
+})
+
+it('Goal guide leads with the background path and keeps detailed help reachable without a Host', async () => {
+  const cli = async (...args: string[]) => (await promisify(execFile)(process.execPath, [
+    '--experimental-transform-types', resolve('packages/core/bin/amux'),
+    '--endpoint', 'unix:/tmp/amux-goal-guide-unavailable.sock', ...args,
+  ])).stdout
+  const [goal, space, focus, plan, start, activity, patrol, pmo] = await Promise.all([
+    cli('goal', '--skill'), cli('space', '--skill'), cli('goal', 'focus', '--help'), cli('goal', 'plan', '--help'),
+    cli('goal', 'start', '--help'), cli('goal', 'activity', '--help'), cli('goal', 'patrol', 'all', '--help'),
+    cli('mote', 'playbook', 'pmo'),
+  ])
+  const first = goal.split('## Plan and review')[0]
+  expect(first).toContain('goal inspect --link URL')
+  expect(first).toContain('goal update --goal ID --expected-updated-at MS --input FILE')
+  expect(first).toContain('goal plan append')
+  expect(first).toContain('goal plan revise')
+  expect(first).toContain('Only use `goal focus` for a request to')
+  expect(space).toContain('Read a copied Goal, plan or Ticket with `goal inspect --link URL`')
+  expect(focus.split('\n')[0]).toContain('Switch the Desktop main view')
+  expect(plan).toContain('## Reconcile existing work')
+  expect(start).toContain('--resume-original')
+  expect(activity).toContain('goal activity inspect')
+  expect(patrol).toContain('Global inspection is an inspection and discussion request')
+  expect(JSON.parse(pmo).result.document).toContain('Read a Goal, plan or Ticket in the current conversation')
+  expect(goal).not.toContain('workflowLoopId')
+  expect(plan).toContain('workflowLoopId')
 })
