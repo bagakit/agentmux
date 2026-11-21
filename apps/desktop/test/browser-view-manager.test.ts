@@ -2761,6 +2761,7 @@ describe('BrowserViewManager direct candidate destruction', () => {
       await new Promise<void>(resolve => { finish = () => { contents.finishLoad(url); resolve() } })
     }
     const switching = manager.switchProfile(current.id, 'work').catch(error => error as Error)
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     const candidate = fixture.children[2]!
     // Read the original Main record to verify this exact pending reference survives. No test owner
     // supplies facts to the manager, and the actual native destroyed listener below drives cleanup.
@@ -2822,6 +2823,7 @@ describe('BrowserViewManager healthy page during failed candidate cleanup', () =
       await new Promise<void>(resolve => { finish = () => { contents.finishLoad(url); resolve() } })
     }
     const switching = manager.switchProfile(current.id, 'work').catch(error => error as Error)
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     const candidate = fixture.children[1]!, record = (manager as any).entries.get(current.id), pending = record.pendingSwitch
     const nativeDetach = fixture.window.contentView.removeChildView
     const detach = vi.spyOn(fixture.window.contentView, 'removeChildView').mockImplementation(view => {
