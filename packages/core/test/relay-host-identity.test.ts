@@ -451,6 +451,39 @@ it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues
     elapsedAfterHeaderMs: Math.round(performance.now() - confirmedHeader!.at), writeCount: f.rawInput.mock.calls.length })
 })
 
+it('the Desktop workface rechecks a standby that recovers while the first state remains stalled', async () => {
+  const f = await desktopWorkfaceFixture()
+  const heldState = held()
+  f.cleanup(() => heldState.resolve())
+  let primary: number | undefined
+  let declined = false
+  f.reply(async (frame, connection, send) => {
+    if (primary === undefined && refusesAt('first event', frame)) {
+      primary = connection
+      await heldState.promise
+    }
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (primary !== undefined && connection !== primary && !declined && request?.frame.method === 'runtime.bootstrap') {
+      declined = true
+      expect(request.frame.params).toMatchObject({ fence: f.fence, agentSessionIds: [] })
+      await send({ jsonrpc: '2.0', id: frame.id, error: {
+        code: -32000, message: 'The original standby is temporarily unavailable.', data: { code: 'CONTROL_UNAVAILABLE' },
+      } } as typeof frame)
+      return
+    }
+    await send(frame)
+  })
+  const controller = new AbortController()
+  f.cleanup(() => controller.abort())
+  const opened = await f.open(AbortSignal.any([controller.signal, AbortSignal.timeout(9_000)]))
+  f.cleanup(() => opened.client.dispose())
+  expect(declined).toBe(true)
+  expect(opened.link).toBe(f.paths[1]!.link)
+  expect(f.watches()).toHaveLength(2)
+  expect(new Set(f.watches().map(request => request.frame.params?.consumerId)).size).toBe(1)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+})
+
 it('the Desktop workface keeps a large first state that continues progressing', async () => {
   const ids = Array.from({ length: 270 }, (_, index) => 'workface-' + index + '-' + 'X'.repeat(110))
   const f = await desktopWorkfaceFixture(ids)
