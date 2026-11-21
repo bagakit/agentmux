@@ -24,14 +24,14 @@ export function ConversationBrowserContext({ context, source, raw, visible = tru
   const attachment = selection?.attachment
   const imageWork = useVisibleWork<HTMLElement>(expanded && visible && (!readOnly || readOnlyImages) && Boolean(renderImage && attachment?.sha256))
   const sourceLabel = source === 'host-capture' ? 'Browser capture' : source === 'caller-declared' ? 'Declared context' : 'Source not recorded'
-  return <details className="conversation-browser-context" data-browser-context-source={source ?? 'unknown'} onToggle={event => {
+  return <details className="conversation-browser-context conversation-protocol-disclosure" data-browser-context-source={source ?? 'unknown'} onToggle={event => {
     if (event.target === event.currentTarget) setExpanded(event.currentTarget.open)
   }}>
     <summary>
       <SemanticIcon name="object.browser" size={13} aria-hidden="true" />
-      <span className="conversation-browser-context__kind">{sourceLabel}</span>
       <span className="conversation-browser-context__title" title={context.page.title || context.page.url}>{context.page.title || context.page.url || 'Browser page'}</span>
-      <SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />
+      <span className="conversation-browser-context__kind">{sourceLabel}</span>
+      <SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />
     </summary>
     <div className="conversation-browser-context__body">
       <p className="conversation-browser-context__url">{context.page.url || 'URL not recorded'}</p>
@@ -61,7 +61,7 @@ export function ConversationBrowserContext({ context, source, raw, visible = tru
           : imageWork.visible ? renderImage({ reference: attachment, visible: true, interactive: !readOnly }) : null : null}
         {selection.observationEnd ? <p className="conversation-browser-context__notice">Capture crossed an observation boundary; both observations remain in context data.</p> : null}
       </section> : null}
-      <details className="conversation-browser-context__data"><summary>Context data</summary><pre>{raw ?? JSON.stringify(context, null, 2)}</pre></details>
+      <details className="conversation-browser-context__data conversation-protocol-disclosure"><summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />Context data</summary><pre>{raw ?? JSON.stringify(context, null, 2)}</pre></details>
     </div>
   </details>
 }

@@ -1,15 +1,17 @@
 import type { ChannelTranscriptQuote } from '@agentmux/core'
 import { useState } from 'react'
-import { ConversationProtocolCard } from './ConversationAmuxProtocol.js'
+import { ConversationProtocolOriginal } from './ConversationAmuxProtocol.js'
+import { SemanticIcon } from '../theme/icons.js'
 
 /** Reading only. Quoted actors and content never acquire actions or sender authority. */
 export function ConversationChannelQuote({ quote, raw }: { quote: ChannelTranscriptQuote; raw: string }) {
-  const [open, setOpen] = useState(false)
-  return <ConversationProtocolCard title="Quoted channel history" tag="amux:quote" kind="channel-quote" raw={raw}>
-    <p className="conversation-protocol__description">Earlier messages for context. The current request follows separately.</p>
-    <details onToggle={event => setOpen(event.currentTarget.open)} data-channel-quote={quote.coverage}>
-      <summary>{quote.records.length} earlier messages · {quote.coverage === 'complete' ? 'Observed interval complete' : 'History has gaps'}</summary>
-      {open ? <>
+  const [presented, setPresented] = useState(false)
+  return <section className="conversation-protocol" data-protocol-kind="channel-quote" aria-label="Quoted channel history">
+    <details className="conversation-channel-quote__history conversation-protocol-disclosure"
+      onToggle={event => { if (event.target === event.currentTarget && event.currentTarget.open) setPresented(true) }} data-channel-quote={quote.coverage}>
+      <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />
+        <span>{quote.records.length} earlier {quote.records.length === 1 ? 'message' : 'messages'} · {quote.coverage === 'complete' ? 'Observed interval complete' : 'History has gaps'}</span></summary>
+      {presented ? <>
         <dl className="conversation-protocol__attributes">
           <div><dt>Conversation</dt><dd>{quote.application.domain} · {quote.externalConversationId}</dd></div>
           <div><dt>From</dt><dd>{quote.range.from ? `${quote.range.from.inclusive ? 'Including' : 'After'} ${quote.range.from.messageId}` : 'Original boundary unknown'}</dd></div>
@@ -28,7 +30,8 @@ export function ConversationChannelQuote({ quote, raw }: { quote: ChannelTranscr
             <details data-quote-resource={resource.resourceId}><summary>Resource details</summary><pre className="conversation-protocol__body">{JSON.stringify(resource)}</pre></details>
           </li>)}</ul> : null}
         </li>)}</ol>
+        <ConversationProtocolOriginal raw={raw} />
       </> : null}
     </details>
-  </ConversationProtocolCard>
+  </section>
 }

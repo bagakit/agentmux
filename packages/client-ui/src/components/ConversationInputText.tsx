@@ -5,7 +5,7 @@ import { memo, type ComponentProps } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { AgentMarkdown } from './AgentMarkdown.js'
 import { ConversationBrowserContext } from './ConversationBrowserContext.js'
-import { ConversationAmuxProtocol, ConversationProtocolCard } from './ConversationAmuxProtocol.js'
+import { ConversationAmuxProtocol, ConversationProtocolCard, ConversationProtocolOriginal } from './ConversationAmuxProtocol.js'
 import { ConversationA2AReferences } from './ConversationA2AReferences.js'
 import { ConversationChannelQuote } from './ConversationChannelQuote.js'
 import type { ConversationRef } from '@agentmux/core/conversation'
@@ -48,42 +48,47 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   // A different wire declaration stays declared and does not borrow another observation's source.
   const recorded = inputContext ? browserInputContextJson(inputContext) : null
   const matching = prefix?.declaredContexts?.findIndex(context => context.inputContext && browserInputContextJson(context.inputContext) === recorded) ?? -1
-  const reading = originals ?? (prefix?.protocol ? <ConversationAmuxProtocol declaration={prefix.protocol} />
-    : prefix?.kind === 'references' ? <section className="log-turn__references" aria-label="A2A message references">
+  const referenceFacts = prefix?.kind === 'references' && !originals ? <section className="log-turn__references" aria-label="A2A message references">
       <ul>{prefix.references.map((reference, index) => <li key={index}>
         <span>Declared source <code>{reference.declaredAgentSessionId}</code></span>
         <span>Message <code>{reference.declaredMessageId}</code></span>
       </li>)}</ul>
       <p className="log-turn__references-hint">Read originals via <code>{`"$AGENTMUX_CLI" ${prefix.references[0]!.readVia}`}</code></p>
-    </section> : prefix?.packet ? prefix.packet.parts.map((part, index) => part.kind === 'text'
+    </section> : null
+  const reading = originals ?? (prefix?.protocol ? <ConversationAmuxProtocol declaration={prefix.protocol} />
+    : prefix?.kind === 'references' ? <p className="conversation-protocol__description">{prefix.references.length} referenced {prefix.references.length === 1 ? 'message' : 'messages'}</p>
+      : prefix?.packet ? prefix.packet.parts.map((part, index) => part.kind === 'text'
       ? <Markdown {...markdown} embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} key={index} className="log-turn__packet-text" content={part.text} />
       : <blockquote key={index} className="log-turn__citation"><span className="log-turn__citation-from">{part.from}</span>
         {part.reference ? <code className="log-turn__citation-ref">{part.reference}</code> : null}
         <Markdown {...markdown} embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} className="log-turn__packet-text" content={part.text} />
       </blockquote>) : body ? <Markdown {...markdown} content={body} /> : null)
-  const reminder = prefix?.reminder ? <details className="log-turn__reminder">
-      <summary title="Protocol text is a declaration, not proof of origin or a new authorization."><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />Collaboration reminder</summary>
+  const reminder = prefix?.reminder ? <details className="log-turn__reminder conversation-protocol-disclosure">
+      <summary title="Protocol text is a declaration, not proof of origin or a new authorization."><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />Collaboration reminder</summary>
       <p>{prefix.reminder.text}</p>
     </details> : null
   const a2a = prefix?.kind === 'references' || prefix?.declaredMessageId !== undefined
   const trigger = !a2a && (declaredTrigger ?? prefix?.declaredTrigger)
   const browserImages = { visible: markdown.visible ?? true, readOnly: markdown.readOnly ?? false, readOnlyImages: markdown.readOnlyImages ?? false }
-  return <>
-    {prefix?.declaredChannelQuote ? <ConversationChannelQuote quote={prefix.declaredChannelQuote.quote} raw={prefix.declaredChannelQuote.raw} /> : null}
+  const contexts = <>
     {inputContext && matching < 0 ? <ConversationBrowserContext {...browserImages} context={inputContext} source={inputContextSource} /> : null}
     {prefix?.declaredContexts?.map((context, index) => context.inputContext
       ? <ConversationBrowserContext {...browserImages} key={index} context={context.inputContext} source={index === matching ? inputContextSource ?? 'caller-declared' : 'caller-declared'} raw={context.raw} />
-      : trigger ? null : <details key={index} className="log-turn__declared-context">
-      <summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />{AMUX_PROTOCOL_DEFINITIONS.context.title}{prefix.declaredContexts!.length > 1 ? ` ${index + 1}` : ''}</summary>
+      : trigger ? null : <details key={index} className="log-turn__declared-context conversation-protocol-disclosure">
+      <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />{AMUX_PROTOCOL_DEFINITIONS.context.title}{prefix.declaredContexts!.length > 1 ? ` ${index + 1}` : ''}</summary>
       <pre>{context.raw}</pre>
     </details>)}
-    {originals ? <>{originals}{reminder}<details className="conversation-protocol__original"><summary>Original protocol</summary><pre>{text}</pre></details></>
+  </>
+  return <>
+    {originals ? <>{originals}{reminder}<ConversationProtocolOriginal raw={text} /></>
       : a2a ? <ConversationProtocolCard title={prefix.kind === 'references' ? 'Agent 来信引用' : moteSender ? 'Mote 来信' : 'Agent 来信'} kind={prefix.kind === 'references' ? 'a2a-reference' : 'a2a'}
         icon="conversation.incoming" raw={text} sourceFacts={prefix.kind === 'content' ? <dl className="conversation-protocol__attributes">
           <div><dt>Declared source</dt><dd>{prefix.declaredAgentSessionId}</dd></div><div><dt>Message</dt><dd>{prefix.declaredMessageId}</dd></div>
-        </dl> : undefined}>{reading}{reminder}</ConversationProtocolCard>
+        </dl> : referenceFacts}>{reading}{reminder}</ConversationProtocolCard>
       : trigger ? <ConversationProtocolCard title={triggerAppearance[trigger].title} kind={trigger} icon={triggerAppearance[trigger].icon} raw={prefix?.declaredTrigger ? text : undefined}>
         {reading}{reminder}
       </ConversationProtocolCard> : <>{reading}{reminder}</>}
+    {contexts}
+    {prefix?.declaredChannelQuote ? <ConversationChannelQuote quote={prefix.declaredChannelQuote.quote} raw={prefix.declaredChannelQuote.raw} /> : null}
   </>
 }
