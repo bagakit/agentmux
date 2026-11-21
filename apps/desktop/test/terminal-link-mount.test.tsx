@@ -282,7 +282,7 @@ describe('mounted Terminal object-link activation', () => {
       const hover = provider === 'bare URI' ? web.callbacks.hover : terminal.options.linkHandler!.hover!
       await act(async () => { hover(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), 'amux://tab/original-tab', range); await vi.advanceTimersByTimeAsync(350) })
       expect(element.querySelector('.terminal-link-preview__url')?.textContent).toBe('amux://tab/original-tab')
-      expect(element.querySelector('.terminal-link-preview__hint')?.textContent).toBe('Click to open in AgentMux')
+      expect(element.querySelector('.terminal-link-preview__hint')?.textContent).toBe('AgentMux link · Click to open in AgentMux')
       expect(api.ui.openObjectLink).not.toHaveBeenCalled()
     })
   }
@@ -825,7 +825,8 @@ describe('mounted passive link readout', () => {
     expect(element.querySelector('[role="tooltip"]')).toBeNull()
     await act(async () => { vi.advanceTimersByTime(500) })
     const readout = element.querySelector<HTMLElement>('[role="tooltip"]')!
-    expect(readout.textContent).toContain('https://example.test/path')
+    expect(readout.querySelector('.terminal-link-preview__url')?.textContent).toBe('https://example.test/path')
+    expect(readout.querySelector('.terminal-link-preview__hint')?.textContent).toBe('Web link · Click to choose · ⌘+click: system')
     expect(readout.dataset.placement).toBe('bottom')
     expect(readout.style.left).toBe('')
     expect(readout.querySelector('button, kbd, svg')).toBeNull()
@@ -843,6 +844,22 @@ describe('mounted passive link readout', () => {
       await act(async () => { link.leave!(new MouseEvent('mouseleave'), '', range) })
       expect(element.querySelector('[role="tooltip"]')).toBeNull()
     }
+  })
+  it.each([
+    ['editor path', 'src/example.ts:3:2', 'Workspace file · Click to open file'],
+    ['system-opened artifact', 'release/Example.dmg', 'Workspace file · Click to open with system']
+  ])('labels the Workspace %s with its source and action without opening on hover', async (_name, path, description) => {
+    const file = await fileLink(path)
+    await act(async () => {
+      file.hover!(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), file.text, file.range)
+      await vi.advanceTimersByTimeAsync(350)
+    })
+    const readout = element.querySelector<HTMLElement>('[role="tooltip"]')
+    expect(readout?.querySelector('.terminal-link-preview__url')?.textContent).toBe(path)
+    expect(readout?.querySelector('.terminal-link-preview__hint')?.textContent).toBe(description)
+    await act(async () => { file.leave!(new MouseEvent('mouseleave'), file.text, file.range) })
+    expect(openFile).not.toHaveBeenCalled()
+    expect(api.files.openSystem).not.toHaveBeenCalled()
   })
   it('unmount cancels the pending hover timer with the terminal owner', async () => {
     // Drain the mount's one-time focus animation frame before isolating the hover timer.
