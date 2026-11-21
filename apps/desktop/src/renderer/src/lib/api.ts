@@ -1387,6 +1387,8 @@ const mockApi: AgentMuxDesktopApi = {
   },
   browser: {
     getRecoveryPreview: async () => ({ status: 'unavailable', warning: 'Historical Browser previews require the Desktop host.' }),
+    historyPersistence: async () => null,
+    onHistoryPersistence: () => () => {},
     onPageMenu: () => () => {},
     choosePageMenu: async () => false,
     getLastSeenFavicons: async () => ({}),

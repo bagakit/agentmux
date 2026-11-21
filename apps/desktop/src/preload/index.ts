@@ -849,6 +849,12 @@ const api: AgentMuxPreloadApi = {
     }
   },
   browser: {
+    historyPersistence: retry => ipcRenderer.invoke('browser:historyPersistence', retry),
+    onHistoryPersistence(listener) {
+      const receive = (_event: Electron.IpcRendererEvent, status: Parameters<typeof listener>[0]) => listener(status)
+      ipcRenderer.on('browser:historyPersistenceChanged', receive)
+      return () => ipcRenderer.off('browser:historyPersistenceChanged', receive)
+    },
     onPageMenu(listener: (event: BrowserPageMenuEvent) => void) {
       const wrapped = (_event: Electron.IpcRendererEvent, value: BrowserPageMenuEvent): void => listener(value)
       ipcRenderer.on(BROWSER_PAGE_MENU_CHANNEL, wrapped)

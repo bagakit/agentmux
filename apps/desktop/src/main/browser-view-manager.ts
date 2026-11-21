@@ -3235,11 +3235,7 @@ export class BrowserViewManager {
       entry.runInFlight = false
       if (this.operationJournal) {
         this.projectInputIsolationNotice(entry)
-        const warningBeforeReceipt = operation.warning
         await finishBrowserProgramReceipt(this.operationJournal, operation)
-        if (operation.warning && operation.warning !== warningBeforeReceipt && entry.activity.operation === operation) {
-          entry.activity = { ...entry.activity, warning: appendWarning(entry.activity.warning, operation.warning) }
-        }
       }
       this.emit(entry)
     }
@@ -5858,10 +5854,9 @@ export class BrowserViewManager {
     const contents = entry.view.webContents
     const url = contents.getURL() || entry.requestedUrl
     const objectLink = this.objectLink(entry, url)
-    const persistenceWarning = this.operationJournal?.getPersistenceWarning()
     const currentWarnings = entry.agentWarning
-      ? appendWarning(entry.activity.warning ?? persistenceWarning, entry.agentWarning)
-      : entry.activity.warning ?? persistenceWarning
+      ? appendWarning(entry.activity.warning, entry.agentWarning)
+      : entry.activity.warning
     const sitePermissions = this.sitePermissionState(entry)
     const proxySignInWarning = this.profileProxySignInWarning(entry.storage)
     const activityWarning = entry.storage.mode === 'normal' && entry.storage.profileId ? this.profileActivity.warning(entry.storage.profileId) : undefined

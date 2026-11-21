@@ -596,8 +596,19 @@ export async function registerIpc(args: {
   })
   const browserInputHistory = new BrowserInputHistoryStore(join(app.getPath('userData'), 'browser-input-history'))
   const browserRecoveryPreviews = new BrowserRecoveryPreviewStore(join(app.getPath('userData'), 'browser-recovery-previews'))
+  let browserHistoryRetry: ReturnType<typeof setInterval> | undefined
   const browserOperationJournal = new BrowserOperationJournal(
-    new BrowserOperationFileStore(join(app.getPath('userData'), BROWSER_OPERATION_JOURNAL_FILE))
+    new BrowserOperationFileStore(join(app.getPath('userData'), BROWSER_OPERATION_JOURNAL_FILE)),
+    { onPersistenceChange: status => {
+      if (contents.isDestroyed()) return
+      if (status?.kind === 'write') {
+        browserHistoryRetry ??= setInterval(() => { void browserOperationJournal.retryPersistence() }, 30_000).unref()
+      } else {
+        clearInterval(browserHistoryRetry)
+        browserHistoryRetry = undefined
+      }
+      contents.send('browser:historyPersistenceChanged', status)
+    } }
   )
   await browserOperationJournal.ready()
   const browserDemonstrations = new BrowserDemonstrationRecorder(
@@ -1734,6 +1745,10 @@ export async function registerIpc(args: {
   handleWithEvent('ui:readWorkbenchInputArchive', (_event, query: unknown) => ipcResult(() =>
     workbenchUserState.readInputArchive(parseWorkbenchInputArchiveQuery(query))))
   handleWithEvent('ui:readStorageRecovery', () => args.runtime.readStorageRecovery())
+  handleWithEvent('browser:historyPersistence', async (_event, retry?: true) => {
+    if (retry === true) await browserOperationJournal.retryPersistence()
+    return browserOperationJournal.persistenceStatus()
+  })
   handleWithEvent('ui:readLocalRuntimeRecovery', () => args.runtimeIdentityRecovery?.check() ?? { state: 'unchanged' })
   handleWithEvent('ui:restoreLocalRuntimeIdentity', event => args.runtimeIdentityRecovery?.choose(async () => {
     const choice = await dialog.showOpenDialog(args.window, { title: 'Choose original Runtime identity backup', properties: ['openFile'] })
@@ -2986,6 +3001,7 @@ export async function registerIpc(args: {
       { owner: 'resource-observation', dispose: () => releaseResourceObservation() },
       { owner: 'notifier', dispose: () => notifier.dispose() },
       { owner: 'browser-native-input', dispose: () => { browsers.onNativeInput = undefined } },
+      { owner: 'browser-history-retry', dispose: () => clearInterval(browserHistoryRetry) },
       { owner: 'native-chrome', dispose: () => nativeChrome.dispose() },
       { owner: 'external-browsers', dispose: () => externalBrowsers.dispose() },
       { owner: 'workbench-native-window-port', dispose: releaseNativeWindowOwner },

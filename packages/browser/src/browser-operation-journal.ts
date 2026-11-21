@@ -133,7 +133,10 @@ type JournalOptions = {
   id?: () => string
   maxOperations?: number
   maxEvents?: number
+  onPersistenceChange?: (status: BrowserHistoryPersistence | null) => void
 }
+
+export type BrowserHistoryPersistence = { kind: 'read' | 'write'; message: string }
 
 const ACTIVE_PHASES = new Set<BrowserOperationPhase>(['preparing', 'running', 'waiting', 'human'])
 const OPERATION_WARNING = 'The application restarted before this Browser operation reported its final state.'
@@ -152,8 +155,10 @@ export class BrowserOperationJournal {
   private readonly makeId: () => string
   private readonly maxOperations: number
   private readonly maxEvents: number
+  private readonly onPersistenceChange: JournalOptions['onPersistenceChange']
   private loadWarning: string | undefined
   private saveWarning: { revision: number; message: string } | undefined
+  private persistenceRetry: Promise<boolean> | undefined
   /** 序号属于实际事件引用；裁剪可从中间移除事件，不能从数组下标反推。重启后重新发号。 */
   private sequenced = 0
   private readonly eventEpoch = mintObjectId()
@@ -176,6 +181,7 @@ export class BrowserOperationJournal {
     this.makeId = options.id ?? mintObjectId
     this.maxOperations = Math.max(1, Math.floor(options.maxOperations ?? MAX_BROWSER_OPERATIONS))
     this.maxEvents = Math.max(1, Math.floor(options.maxEvents ?? MAX_BROWSER_OPERATION_EVENTS))
+    this.onPersistenceChange = options.onPersistenceChange
   }
 
   /** Load once. Any unfinished operation is made explicitly indeterminate after a restart. */
@@ -417,9 +423,30 @@ export class BrowserOperationJournal {
     }
   }
 
-  /** Useful for the Browser rail when the disk journal is unavailable. */
   getPersistenceWarning(): string | undefined {
-    return this.saveWarning?.message ?? this.loadWarning
+    return this.persistenceStatus()?.message
+  }
+
+  persistenceStatus(): BrowserHistoryPersistence | null {
+    return this.loadWarning ? { kind: 'read', message: this.loadWarning }
+      : this.saveWarning ? { kind: 'write', message: this.saveWarning.message } : null
+  }
+
+  operationPersistenceWarning(id: string): string | undefined {
+    return (this.dirtyOperations.has(id) || this.dirtyEvents.has(id) ? this.saveWarning?.message : undefined) ?? this.loadWarning
+  }
+
+  async retryPersistence(): Promise<void> {
+    await this.ready()
+    if (this.persistenceStatus()?.kind !== 'write') return
+    this.persistenceRetry ??= this.persist().finally(() => { this.persistenceRetry = undefined })
+    await this.persistenceRetry
+  }
+
+  private publishPersistenceChange(previous: BrowserHistoryPersistence | null): void {
+    const next = this.persistenceStatus()
+    if (previous?.kind === next?.kind && previous?.message === next?.message) return
+    try { this.onPersistenceChange?.(next) } catch { /* Observers cannot affect history storage. */ }
   }
 
   /**
@@ -477,10 +504,12 @@ export class BrowserOperationJournal {
       } else {
         this.document = emptyDocument()
         this.loadWarning = 'Browser activity history is unavailable because its journal is damaged or unreadable.'
+        this.publishPersistenceChange(null)
       }
     } catch (error) {
       this.document = emptyDocument()
       this.loadWarning = `Browser activity history is unavailable: ${error instanceof Error ? error.message : String(error)}`
+      this.publishPersistenceChange(null)
       // 这条早退臂不必补号：`emptyDocument()` 没有事件，而 `sequenced` 的初值本来就是 0，
       // 两者已经一致。写一句 `this.sequenced = 0` 只是把同一个事实说两遍。
       return
@@ -646,7 +675,11 @@ export class BrowserOperationJournal {
           if (related?.get(sequence) === event) related.delete(sequence)
           if (related?.size === 0) this.dirtyEvents.delete(event.operationId)
         }
-        if (this.dirtyOperations.size === 0 && this.dirtyEvents.size === 0) this.saveWarning = undefined
+        if (this.saveWarning && this.dirtyOperations.size === 0 && this.dirtyEvents.size === 0) {
+          const previous = this.persistenceStatus()
+          this.saveWarning = undefined
+          this.publishPersistenceChange(previous)
+        }
         return true
       } catch (error) {
         // Only still-pending captured facts can fail; a late older failure cannot replace
@@ -656,8 +689,10 @@ export class BrowserOperationJournal {
           return pending?.metadata === captured.metadata || captured.steps.some(changed => pending?.steps.get(changed.sequence) === changed)
         }) || events.some(([sequence, event]) => this.dirtyEvents.get(event.operationId)?.get(sequence) === event)
         if (pendingCapturedFacts && changes.revision >= (this.saveWarning?.revision ?? 0)) {
+          const previous = this.persistenceStatus()
           this.saveWarning = { revision: changes.revision,
             message: `Browser activity history could not be saved: ${error instanceof Error ? error.message : String(error)}` }
+          this.publishPersistenceChange(previous)
         }
         return false
       }

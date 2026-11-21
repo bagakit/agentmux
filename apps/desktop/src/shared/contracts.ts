@@ -2259,6 +2259,8 @@ export type AgentMuxDesktopApi = {
   }
   toolkit: ToolkitDesktopApi
   browser: {
+    historyPersistence(retry?: true): Promise<import('@agentmux/browser/operations').BrowserHistoryPersistence | null>
+    onHistoryPersistence(listener: (status: import('@agentmux/browser/operations').BrowserHistoryPersistence | null) => void): () => void
     onPageMenu(listener: (event: import('./browser-page-menu').BrowserPageMenuEvent) => void): () => void
     choosePageMenu(id: string, choice: import('./browser-page-menu').BrowserPageMenuChoice): Promise<boolean>
     /** Historical appearance only; never acquires or restores a native page. */

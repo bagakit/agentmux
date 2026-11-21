@@ -10,6 +10,7 @@ export {
   BrowserOperationJournal,
 } from './browser-operation-journal.js'
 export type {
+  BrowserHistoryPersistence,
   BrowserOperationEvent,
   BrowserOperationJournalChanges,
   BrowserOperationJournalDocument,

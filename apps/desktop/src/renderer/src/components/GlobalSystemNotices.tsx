@@ -26,6 +26,8 @@ import type { AgentMuxClientNotificationSubject } from '@agentmux/core/control'
 import { useMoteHeartbeatNoticeReadings } from '../lib/mote-heartbeat-reading'
 import { moteHeartbeatNotice } from '../lib/mote-heartbeat-notice'
 import { useStorageRecoveryNotice } from '../lib/use-storage-recovery-notice'
+import { api } from '../lib/api'
+import type { BrowserHistoryPersistence } from '@agentmux/browser/operations'
 
 const ThemeObjectNotificationsIcon = semanticIconComponent('object.notifications')
 const ThemeNavigationCollapseIcon = semanticIconComponent('action.close')
@@ -100,6 +102,13 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const window = document.defaultView!
   const runServiceVersion = useRunServiceHealthChanges()
   const warning = useAppStore((state) => state.environmentWarning)
+  const [browserHistoryIssue, setBrowserHistoryIssue] = useState<BrowserHistoryPersistence | null>(null)
+  useEffect(() => {
+    let current = true, observed = false
+    const dispose = api.browser.onHistoryPersistence(status => { observed = true; setBrowserHistoryIssue(status) })
+    void api.browser.historyPersistence().then(status => { if (current && !observed) setBrowserHistoryIssue(status) }).catch(() => {})
+    return () => { current = false; dispose() }
+  }, [])
   const appIconIssue = useAppStore(state => state.appIconIssue)
   const nameMetadataWarning = useAppStore(state => state.sessionNameMetadataWarning)
   const hosts = useAppStore((state) => state.runtimeOwnershipWarnings)
@@ -259,6 +268,14 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
       restore: nameEditFailure.message }
   }, action: { label: 'Review current name', run: () => { void reviewNameEdit() } } })
   if (recoveryNotice) storage.push(recoveryNotice)
+  if (browserHistoryIssue) storage.push({ id: 'browser-history', notice: {
+    kind: 'process-degraded', notice: { step: 'Browser activity history needs attention',
+      mode: browserHistoryIssue.message,
+      restore: browserHistoryIssue.kind === 'write' ? 'Restore storage access. Pending history will be saved automatically. Open pages remain available.'
+        : 'Restore access to the history store, then reopen AgentMux to read the original history.' }
+  }, ...(browserHistoryIssue.kind === 'write' ? { action: { label: 'Retry saving Browser history', run: () => {
+    void api.browser.historyPersistence(true).catch(error => useAppStore.getState().reportError(error))
+  } } } : {}) })
   const storageInbox = useServiceNotices('global:workbench-save', storage, true)
   const navigationInbox = useServiceNotices('global:desktop-navigation', desktopNavigationNotice ? [{
     id: 'desktop-navigation', notice: { kind: 'indeterminate', notice: {

@@ -25,6 +25,6 @@ export async function finishBrowserProgramReceipt(journal: BrowserOperationJourn
       summary: operation.summary,
       ...(operation.warning ? { warning: operation.warning } : {})
     })
-    return journal.getPersistenceWarning() ?? (finished ? undefined : 'The original Browser operation history could not be confirmed. Inspect its original operation ID before repeating an action.')
+    return journal.operationPersistenceWarning(operation.id) ?? (finished ? undefined : 'The original Browser operation history could not be confirmed. Inspect its original operation ID before repeating an action.')
   })
 }
