@@ -135,7 +135,7 @@ Settings 的 Mote 分组提供 Threads 设置，汇聚各类 Thread 的原创建
 
 #### Handson 的项目关系与接续
 
-在 Mote 的 Threads 中明确选择 Handson、准确 Project 和接手 Agent，提交后沿同一原工作发起建立关联。可选 Project 的执行目录由 Mote 所在 Runtime 的原空间 owner 核对，同一显示 Workspace、名字或目录相近不能确定归属。项目工作面和 Mote Thread 消费同一 AgentSession、原 Host／Run、会话历史及恢复事实。Mote Thread 可定位该 Agent 的原项目工作面，项目侧的该 Agent 可反查准确来源 Mote 与 Thread。对同一 Session 上的多条关系分别保存和显示准确对象。两侧读取和输入均沿原 Session、Dispatch 和对端的授权。原工作源、目标、已确认创建和关联的回执分别保留；缺失显示地址或读取暂不可用时保留可核对引用与健康 Run。对结果未知的同一次提交检查原操作，沿既有受理规则继续，不能换目标或再发一次首条任务。
+在 Mote 的 Threads 中明确选择 Handson、准确 Project 和接手 Agent，提交后沿同一原工作发起建立关联。可选 Project 的执行目录由 Mote 所在 Runtime 的原空间 owner 核对，同一显示 Workspace、名字或目录相近不能确定归属。项目工作面和 Mote Thread 消费同一 AgentSession、原 Host／Run、会话历史及恢复事实。Mote Thread 沿原 Project、执行 Zone 和 AgentSession 定位当前工作面。改变显示分组或 Tab 位置后仍可在原执行 Zone 中打开。项目侧的该 Agent 可反查准确来源 Mote 与 Thread。对同一 Session 上的多条关系分别保存和显示准确对象。两侧读取和输入均沿原 Session、Dispatch 和对端的授权。原工作源、目标、已确认创建和关联的回执分别保留；缺失显示地址或读取暂不可用时保留可核对引用与健康 Run。对结果未知的同一次提交检查原操作，沿既有受理规则继续，不能换目标或再发一次首条任务。
 
 外部与 Handson 共同按已确认关系表达对端身份、当前状态和原对象的进入动作。外部的双向可发现范围由原连接器与授权证明；Project 侧的双向索引沿原工作关联读取。对端对象是工作资料还是会话的参与关系沿原用途区分。
 
