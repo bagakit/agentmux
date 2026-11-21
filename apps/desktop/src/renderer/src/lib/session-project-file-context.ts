@@ -79,7 +79,7 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
     const inputs = [state.config, state.localHome, ids, goal, graph, navigationTabs, state.layouts,
       state.spaceZoneBindings, state.spatialRequests, state.scratchTopicSnapshots,
       state.topicCategories, state.projectGroups, session?.id, session?.kind,
-      session?.hostId, session?.workspacePath, session?.control.run.runId,
+      session?.hostId, session?.control.hostId, session?.workspacePath, session?.control.run.runId,
       session?.kind === 'agent' ? session.toolExecution?.bindingId : undefined,
       session?.kind === 'agent' ? session.toolExecution?.resourceHostId : undefined,
       session?.kind === 'agent' ? session.toolExecution?.workspacePath : undefined,
@@ -95,7 +95,19 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
     const tabWorkspace = state.config?.workspaces.find(workspace => workspace.id === tab?.workspaceId)
     const binding = session?.kind === 'agent' ? session.toolExecution : undefined
     const boundResource = binding ? sessionResourceContext(state.config, session, undefined, tabWorkspace?.id) : undefined
-    const resourceWorkspace = binding ? boundResource?.workspace : tabWorkspace
+    const originalRoot = !binding && session ? workspaceRootForPath(state.config, session) : undefined
+    const registeredResources = originalRoot && session && session.hostId === session.control.hostId
+      ? state.config?.workspaces.filter(workspace => workspace.hostId === session.hostId &&
+        workspace.path.replace(/[/\\]+$/u, '') === originalRoot.replace(/[/\\]+$/u, '')) ?? []
+      : []
+    // A moved Tab identifies the display. The Session's original Host and cwd qualify its files.
+    const regionWorkspaceId = region?.kind === 'agent' || region?.kind === 'terminal' ? region.workspaceId : undefined
+    const originalResource = registeredResources.find(workspace => workspace.id === regionWorkspaceId) ??
+      registeredResources.find(workspace => workspace.id === tabWorkspace?.id) ??
+      (registeredResources.length === 1 ? registeredResources[0] : undefined)
+    const scratchResource = session && tabWorkspace?.id === SCRATCH_WORKSPACE_ID &&
+      tabWorkspace.hostId === session.hostId && session.hostId === session.control.hostId ? tabWorkspace : undefined
+    const resourceWorkspace = binding ? boundResource?.workspace : originalResource ?? scratchResource
     const layout = state.layouts[origin.workspaceId]
     const group = layout?.groups.find(candidate => candidate.id === origin.tabGroupId)
     const occurrence = Boolean(origin.sessionId === sessionId && group?.tabOrder.includes(origin.tabId ?? '') &&
@@ -153,7 +165,7 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
               }
             } catch { /* Keep the original resource and prose visible while its context is unconfirmed. */ }
           }
-          if (binding && resourceWorkspace.id !== tabWorkspace?.id) {
+          if (resourceWorkspace.id !== tabWorkspace?.id && (binding || resourceWorkspace.id !== SCRATCH_WORKSPACE_ID)) {
             const spaceId = directoryIdentity(resourceWorkspace.hostId, resourceWorkspace.repoPath ?? resourceWorkspace.path)
             originalSpace = { spaceId, zoneId: workspaceZoneId(spaceId, resourceWorkspace.id) }
           }
@@ -168,7 +180,7 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
     if (!seenGoal && !sessionPlacement) issue = boundResource?.issue ?? 'The original Session file resource, Space or display occurrence is unconfirmed.'
     const kind = seenGoal ? issue ? 'unconfirmed' : project ? 'goal' : 'unassigned' : issue ? 'unconfirmed' : 'session'
     const root = kind === 'goal' ? project!.path : kind === 'session' && session
-      ? binding?.workspacePath ?? topicDirectory?.root ?? workspaceRootForPath(state.config, session) ?? '' : ''
+      ? binding?.workspacePath ?? topicDirectory?.root ?? originalRoot ?? '' : ''
     const workspaceId = kind === 'session' ? resourceWorkspace?.id : undefined
     const pathPrefix = kind === 'session' ? topicDirectory?.prefix : undefined
     const hostId = kind === 'goal' ? project!.hostId : binding ? boundResource?.address?.hostId : session?.hostId
