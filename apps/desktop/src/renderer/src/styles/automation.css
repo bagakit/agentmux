@@ -64,15 +64,6 @@
 .automation-state[data-state='unconfirmed'] { color: var(--amber); }
 .automation-progress__summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: var(--sp-3); color: var(--text-2); font-size: var(--fs-body); font-weight: 400; overflow-wrap: anywhere; }
 .automation-progress__cadence { display: block; margin-top: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); font-weight: 400; }
-.calendar-schedules__personal-filter {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-block: 8px;
-  color: var(--text-2);
-  font-size: var(--fs-meta);
-}
-.calendar-schedules__personal-filter input { margin: 0; }
 .continuous-progress-control .calendar-schedules__list { gap: var(--sp-5); }
 .continuous-progress-control .schedule-arrangement { padding: var(--sp-5) 0 0; border: 0; border-top: 1px solid var(--line-soft); background: transparent; }
 .schedule-arrangement[data-compact] .schedule-arrangement__overview { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-4); }
