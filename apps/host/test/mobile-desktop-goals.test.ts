@@ -46,9 +46,14 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   const aligned = await phone.call('goal.update', { goalId, patch: { alignment: { summary: 'Preserve the authorized original work.', criteria: [{ id: 'original-criterion', text: 'Original Goal, Session and execution remain observable.' }], openQuestions: [] } }, operationId: 'original-goal-alignment' })
   expect(aligned.goal.alignment).toBeTruthy()
   await phone.call('goal.confirm', { goalId, expectedRevision: aligned.goal.alignment!.revision, operationId: 'original-goal-confirm' })
+  const stateDirectory = f.native.env.AGENTMUX_STATE_DIRECTORY!, configurationPath = join(stateDirectory, 'original-configuration.json')
+  const initialConfig = JSON.parse(await readFile(configurationPath, 'utf8'))
+  const defaults = { intervalMs: 300, instruction: 'Read the retained check results first.' }
+  await writeFile(configurationPath, JSON.stringify({ ...initialConfig, goals: { ...initialConfig.goals, loop: defaults } }))
   await until(() => f.client.statusAgent(sessionId), value => value.observation.readiness === 'ready' && value.observation.semantic === 'idle' && value.session.semanticStatus?.state === 'done', 'original completed Agent turn')
-  const start = await phone.call('goal.start', { goalId, sessionId, continuation: { intervalMs: 300, alignmentRevision: aligned.goal.alignment!.revision }, operationId: 'original-goal-start' }).then(value => ({ value }), error => ({ error: { code: error.code, message: error.message } }))
-  expect(start, JSON.stringify(start)).toMatchObject({ value: { goal: { id: goalId, dispatches: [{ operationId: 'original-goal-start', stage: 'confirmed' }] }, continuation: { initialDelivery: { state: 'confirmed' }, status: 'active' } } })
+  const startRequest = { goalId, sessionId, continuation: { alignmentRevision: aligned.goal.alignment!.revision }, operationId: 'original-goal-start' }
+  const start = await phone.call('goal.start', startRequest).then(value => ({ value }), error => ({ error: { code: error.code, message: error.message } }))
+  expect(start, JSON.stringify(start)).toMatchObject({ value: { goal: { id: goalId, dispatches: [{ operationId: 'original-goal-start', stage: 'confirmed' }] }, continuation: { initialDelivery: { state: 'confirmed' }, status: 'active', intervalMs: defaults.intervalMs, goalInstruction: defaults.instruction } } })
   let observed = await phone.call('goal.inspect', { goalId })
   for (let n = 0; n < 250 && observed.goalContinuations[0]?.lastOutcome !== 'sent'; n++) {
     await new Promise(resolve => setTimeout(resolve, 100)); observed = await phone.call('goal.inspect', { goalId })
@@ -57,7 +62,11 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   const original = await f.native.client()
   const timeline = await original.sessionTimeline(sessionId)
   expect(timeline.items.filter(item => item.kind === 'user_message' && item.id === 'prompt:original-goal-start')).toHaveLength(1)
-  expect(timeline.items.some(item => item.kind === 'user_message' && item.content.includes('Continue the original Goal ' + goalId))).toBe(true)
+  const goalInputs = timeline.items.filter(item => item.kind === 'user_message' && item.content.includes('action="continue-loop"'))
+  expect(goalInputs.length).toBeGreaterThanOrEqual(2)
+  expect(goalInputs.every(item => item.kind === 'user_message' && item.content.includes('amux://goal/' + goalId) && item.content.includes(defaults.instruction))).toBe(true)
+  expect((await phone.call('agent.progress.list', { target })).loops).toContainEqual(expect.objectContaining({ loopId: observed.goalContinuations[0]!.loopId }))
+  expect((await phone.call('goal.ls', {})).goals).toContainEqual(expect.objectContaining({ id: goalId, goalLoop: expect.objectContaining({ state: 'running' }) }))
   const owner = (await phone.call('runtime.owner.identity', {})).owner
   const pause = { agentSessionId: sessionId, expectedRun: f.session.run, ownerInstanceId: owner.ownerInstanceId, operationId: 'original-user-input-intent' }
   expect(await phone.call('agent.automation.pause', pause)).toMatchObject({ receipt: { status: 'confirmed', pausedLoopIds: [observed.goalContinuations[0]!.loopId], disabledIntentIds: [] } })
@@ -67,7 +76,6 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   expect((await phone.call('goal.inspect', { goalId })).goalContinuations[0]?.status).toBe('paused')
   expect((await original.readAgentFuturePromptIntent(sessionId, arrangement.schedule.futureIntentId!))?.active).toBe(true)
   expect((await phone.call('schedule.inspect', { scheduleId: arrangement.schedule.loopId })).schedule).toEqual(arrangement.schedule)
-  const stateDirectory = f.native.env.AGENTMUX_STATE_DIRECTORY!, configurationPath = join(stateDirectory, 'original-configuration.json')
   const config = JSON.parse(await readFile(configurationPath, 'utf8')), scratch = join(f.native.root, 'scratch')
   await mkdir(scratch)
   config.workspaces.push({ id: SCRATCH_WORKSPACE_ID, name: 'Original Mote Workspace', hostId: 'local', kind: 'folder', path: scratch })
@@ -173,13 +181,25 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   const retained = await fresh.call('goal.inspect', { goalId })
   expect(retained.goal?.id).toBe(goalId); expect(retained.goalContinuations[0]?.status).toBe('paused')
   expect((await fresh.call('agent.automation.inspect', pause)).receipt).toBeNull()
-  const replay = await fresh.call('goal.start', { goalId, sessionId, continuation: { intervalMs: 300, alignmentRevision: aligned.goal.alignment!.revision }, operationId: 'original-goal-start' })
+  const goalLoop = retained.goalContinuations[0]!
+  const edit = { goalId, loopId: goalLoop.loopId, action: 'update' as const, expectedRevision: goalLoop.revision!,
+    operationId: 'edit-original-goal-loop', definition: { intervalMs: 600, instruction: 'New instruction for future checks.' } }
+  const editCli = await runCompiledObjectCli(['--endpoint', 'unix:' + f.native.socketPath, 'goal', 'continuation-action',
+    '--goal', goalId, '--loop', goalLoop.loopId, '--action', 'update', '--revision', String(edit.expectedRevision),
+    '--operation-id', edit.operationId, '--interval-ms', String(edit.definition.intervalMs), '--instruction', edit.definition.instruction], f.native.env)
+  expect(editCli.code, editCli.stderr || editCli.stdout).toBe(0)
+  const edited = JSON.parse(editCli.stdout).result
+  expect(edited.continuation).toMatchObject({ loopId: goalLoop.loopId, status: 'paused', intervalMs: 600, goalInstruction: edit.definition.instruction })
+  expect(edited.continuation.initialDelivery).toEqual(goalLoop.initialDelivery)
+  expect((await fresh.call('goal.continuation-action', edit)).continuation).toEqual(edited.continuation)
+  await expect(fresh.call('goal.continuation-action', { ...edit, definition: { instruction: 'Different original edit' } })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const replay = await fresh.call('goal.start', startRequest)
   expect(replay.goal.dispatches?.[0]?.stage).toBe('confirmed')
+  expect(replay.continuation).toEqual(edited.continuation)
   const reconnected = await f.native.client()
   expect((await reconnected.readAgentSession(sessionId))!.run).toEqual(f.session.run)
   expect((await reconnected.sessionTimeline(sessionId)).items.filter(item => item.kind === 'user_message')).toEqual(before)
-  const goalLoop = retained.goalContinuations[0]!
-  await fresh.call('goal.continuation-action', { goalId, loopId: goalLoop.loopId, action: 'stop', expectedRevision: goalLoop.revision!, operationId: 'stop-original-goal-loop' })
+  await fresh.call('goal.continuation-action', { goalId, loopId: goalLoop.loopId, action: 'stop', expectedRevision: edited.continuation.revision!, operationId: 'stop-original-goal-loop' })
   expect((await fresh.call('schedule.inspect', { scheduleId: arrangement.schedule.loopId })).schedule).toEqual(arrangement.schedule)
   const generic = await fresh.call('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Continue only the authorized original work.', operationId: 'original-ordinary-progress' })
   const paused = await fresh.call('agent.progress.action', { target, loopId: generic.loop.loopId, action: 'pause', operationId: 'pause-original-ordinary-progress', expectedLoop: { ...generic.loop, lastDecision: 'Different human-facing explanation must not change authority.' } })
