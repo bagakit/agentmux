@@ -7,7 +7,7 @@ import { SearchInput } from '@agentmux/client-ui/input'
 import type { KnowledgeTopic, TopicCategory, TopicKnowledgeSource } from '@agentmux/core/control'
 import type { OpenHttpLink } from '@agentmux/client-ui/components/AgentMarkdown'
 import { MobileTopicKnowledge, type TopicsRpc } from './MobileTopicKnowledge'
-import { MobileTopicOrganization } from './MobileTopicOrganization'
+import { MobileTopicOrganization, type TopicOrganizationSource } from './MobileTopicOrganization'
 import { knowledgePosition, type TopicsNavigationController } from './topics-navigation'
 import { MobileWorkfaceFrame, MobileWorkfacePane } from '../layout/MobileWorkfaceFrame'
 import { workfacePanes } from '../layout/workface-presentation'
@@ -69,7 +69,7 @@ export function MobileTopicsSurface({ rpc, navigation, client, connected, render
   const category = categories.find(value => value.categoryId === categoryId) ?? null
   const [branchReads, setTopicDirectories] = useState<{ rpc: TopicsRpc; topics: Record<string, KnowledgeTopic[]> } | null>(null)
   const topicDirectories = branchReads?.rpc === rpc ? branchReads.topics : {}
-  const [topicFacts, setTopicFacts] = useState<KnowledgeTopic[]>([])
+  const [topicFacts, setTopicFacts] = useState<TopicOrganizationSource[]>([])
   const [topicCopies, setTopicCopies] = useState<{ rpc: TopicsRpc; confirmed: ReadonlyMap<string, TopicCopy> } | null>(null)
   const confirmedCopies = topicCopies?.rpc === rpc ? topicCopies.confirmed : undefined
   const readableCopy = (value: KnowledgeTopic): TopicCopy => confirmedCopies?.get(topicOriginKey(value)) ?? value
@@ -78,7 +78,8 @@ export function MobileTopicsSurface({ rpc, navigation, client, connected, render
     return value.title === title && value.summary === summary ? value : { ...value, title, summary }
   }
   const inTopic = selectedTopicId !== null
-  const workfaceTopics = topicFacts.map(presentTopic)
+  const workfaceTopics = topicFacts.map(fact => fact.rpc === rpc ? presentTopic(fact.topic) : fact.topic)
+  const selectedFact = topicFacts.find(fact => fact.topic.topicId === selectedTopicId)
   const currentTopic = workfaceTopics.find(value => value.topicId === selectedTopicId) ?? null
   const contextRef = useRef(state.context); contextRef.current = state.context
   const [topicIssues, setTopicIssues] = useState<Record<string, string>>({}), [topicLoading, setTopicLoading] = useState<string | null>(null)
@@ -130,40 +131,44 @@ export function MobileTopicsSurface({ rpc, navigation, client, connected, render
       if (!observed.length || !previous.length) return previous
       const byId = new Map(observed.map(value => [value.topicId, value]))
       let changed = false
-      const updated = previous.map(value => {
-        const incoming = byId.get(value.topicId)
-        if (!incoming || !sameTopicOrigin(incoming, value)) return value
+      const updated = previous.map(fact => {
+        if (fact.rpc !== rpc) return fact
+        const value = fact.topic, incoming = byId.get(value.topicId)
+        if (!incoming || !sameTopicOrigin(incoming, value)) return fact
         const { title, summary } = incoming.readError === undefined ? incoming : value
-        if (title === value.title && summary === value.summary && incoming.readError === value.readError) return value
+        if (title === value.title && summary === value.summary && incoming.readError === value.readError) return fact
         changed = true
         const { readError, ...original } = value
-        return { ...original, title, summary,
-          ...(incoming.readError === undefined ? {} : { readError: incoming.readError }) }
+        return { rpc, topic: { ...original, title, summary,
+          ...(incoming.readError === undefined ? {} : { readError: incoming.readError }) } }
       })
       return changed ? updated : previous
     })
-  }, [rememberTopicCopies])
+  }, [rememberTopicCopies, rpc])
   useEffect(() => {
     if (!topicObserved || !selectedTopicId || currentTopic && deepLinkRetry === 0) return
     let live = true
-    const target = selectedTopicId
-    void rpc('topic.inspect', { topicId: target }).then(result => {
+    const target = selectedTopicId, sourceRpc = selectedFact?.rpc ?? rpc
+    void sourceRpc('topic.inspect', { topicId: target }).then(result => {
       if (!live || contextRef.current.topicId !== target) return
-      if (!result.topic || result.topic.topicId !== target) { setDeepLinkIssue('还没确认这个 Topic，可以重试。'); return }
+      if (!result.topic || result.topic.topicId !== target || selectedFact && !sameTopicOrigin(result.topic, selectedFact.topic)) {
+        setDeepLinkIssue('还没确认这个 Topic，可以重试。'); return
+      }
       const value = result.topic
-      rememberTopicCopies([value])
+      if (sourceRpc === rpc) rememberTopicCopies([value])
       setTopicFacts(values => {
-        const existing = values.find(item => item.topicId === target)
-        if (!existing) return [...values, value]
-        const fact = value.readError !== undefined && sameTopicOrigin(value, existing)
-          ? { ...value, title: existing.title, summary: existing.summary } : value
-        return values.map(item => item === existing ? fact : item)
+        const existing = values.find(item => item.topic.topicId === target)
+        if (existing && existing.rpc !== sourceRpc) return values
+        const topic = existing && value.readError !== undefined && sameTopicOrigin(value, existing.topic)
+          ? { ...value, title: existing.topic.title, summary: existing.topic.summary } : value
+        const fact = { rpc: sourceRpc, topic }
+        return existing ? values.map(item => item === existing ? fact : item) : [...values, fact]
       })
       setDeepLinkIssue('')
       setDeepLinkIssue(result.unavailable.map(item => `${item.message} ${item.recovery}`).join('\n'))
     }).catch(error => { if (live && contextRef.current.topicId === target) setDeepLinkIssue(`Topic 读取失败：${error instanceof Error ? error.message : String(error)}。可以重试。`) })
     return () => { live = false }
-  }, [rpc, selectedTopicId, topicObserved, deepLinkRetry, rememberTopicCopies])
+  }, [rpc, selectedTopicId, selectedFact?.rpc, selectedFact?.topic.zoneId, topicObserved, deepLinkRetry, rememberTopicCopies])
   useEffect(() => {
     if (!metadataVisible) return
     let live = true; setLoading(true)
@@ -219,15 +224,17 @@ export function MobileTopicsSurface({ rpc, navigation, client, connected, render
     return () => { live = false }
   }, [rpc, readSearch, refresh, searchRetry, observeListedTopics])
   function open(value: KnowledgeTopic, originalCategoryId?: string | null) {
-    if (value.topicId !== selectedTopicId) setDeepLinkIssue('')
+    if (value.topicId !== selectedTopicId || selectedFact?.rpc !== rpc) setDeepLinkIssue('')
     const presented = presentTopic(value)
     setTopicFacts(values => {
-      const existing = values.find(item => item.topicId === value.topicId)
-      if (!existing) return [...values, presented]
+      const existing = values.find(item => item.topic.topicId === value.topicId)
+      const fact = { rpc, topic: presented }
+      if (!existing) return [...values, fact]
       // The active workface already receives its own authoritative read observations.
-      if (sameTopicOrigin(value, existing) && (existing.readError === undefined || confirmedCopies?.has(topicOriginKey(existing)))
+      if (existing.rpc === rpc && sameTopicOrigin(value, existing.topic) &&
+          (existing.topic.readError === undefined || confirmedCopies?.has(topicOriginKey(existing.topic)))
           && (value.topicId === selectedTopicId || value.readError !== undefined)) return values
-      return values.map(item => item === existing ? presented : item)
+      return values.map(item => item === existing ? fact : item)
     })
     send({ type: 'topic', topicId: value.topicId, ...(originalCategoryId === undefined ? {} : { categoryId: originalCategoryId }) })
   }
@@ -304,7 +311,7 @@ export function MobileTopicsSurface({ rpc, navigation, client, connected, render
       <div className="mobile-topics-heading">{(inTopic || category) && <small>{category?.title ?? 'Topics'}</small>}<h1>{inTopic ? currentTopic?.title ?? 'Topic 未确认' : 'Topics'}</h1></div>
       {visible && <MobileAvatarNoticeOutlet header />}
     </header>
-    <MobileTopicOrganization rpc={rpc} categories={categories} category={category} topic={currentTopic} visible={!sourceActive} onBackChange={reportOrganizationBack} onRefresh={() => setRefresh(value => value + 1)} onChanged={() => setRefresh(value => value + 1)} />
+    <MobileTopicOrganization rpc={rpc} categories={categories} category={category} topic={selectedFact && currentTopic ? { rpc: selectedFact.rpc, topic: currentTopic } : null} visible={!sourceActive} onBackChange={reportOrganizationBack} onRefresh={() => setRefresh(value => value + 1)} onChanged={() => setRefresh(value => value + 1)} />
     {categoryIssue && !directoryVisible && <MobileNotice identity={[categoryId,topicId,categoryIssue]} className="mobile-topics-issue" role="status">{categoryIssue}</MobileNotice>}
     {workfaceIssue && <MobileNotice identity={[topicId,workfaceIssue]} className="mobile-topics-issue" role="status">{workfaceIssue}<button onClick={() => setDeepLinkRetry(value => value + 1)}>重试读取 Topic</button></MobileNotice>}
     <div className="mobile-topics-tabs" hidden={Boolean(organizationBack) || sourceActive && !wide} role="group" aria-label="Topic 内容"><button aria-pressed={mode === 'topics'} onClick={() => send({ type: 'mode', scope: selectedTopicId, mode: 'discussion' })}>{inTopic ? '讨论' : 'Topics'}</button><button aria-pressed={mode === 'knowledge'} onClick={() => send({ type: 'mode', scope: selectedTopicId, mode: 'knowledge' })}>知识</button></div>

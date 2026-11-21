@@ -1,0 +1,31 @@
+.mobile-topics > .mobile-topic-organization > summary,
+.mobile-topic-organization[open] > .mobile-topics-actions { z-index: 4; }
+
+.mobile-topic-organization__choice,
+.mobile-topic-organization > div > .mobile-topic-editor {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.mobile-topic-organization__choice dl,
+.mobile-topic-organization__target {
+  display: grid;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: var(--sp-4);
+  border-radius: var(--mobile-radius-sm);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+
+.mobile-topic-organization__choice dt,
+.mobile-topic-organization__target > span {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+
+.mobile-topic-organization__choice dd { margin: 2px 0 0; font-weight: 600; }
+.mobile-topic-organization__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.mobile-topic-organization__actions > button[type='submit']:not(:disabled) { background: var(--green); color: var(--bg); }
+.mobile-topic-organization__actions > button[type='submit']:disabled { color: var(--text-3); }
+.mobile-topic-organization__source-issue { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
