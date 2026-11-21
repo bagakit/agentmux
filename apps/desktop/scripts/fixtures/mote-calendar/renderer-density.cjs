@@ -415,6 +415,30 @@ app.whenReady().then(async () => {
     win.setContentSize(390,615)
     await read(`window.moteCalendarScene.theme('light')`)
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+    await waitFor('innerWidth===390', '390px Calendar viewport')
+    const titleSelector = '.mote-calendar__navigation h4'
+    const verifyNarrowTitle = async expected => {
+      const metrics = await read(`(() => {
+        const title=${locator(titleSelector)}, range=document.createRange(); range.selectNodeContents(title);
+        const box=title.getBoundingClientRect(), toolbar=title.closest('header').getBoundingClientRect();
+        const within=(inner, outer)=>inner.left>=outer.left-1 && inner.right<=outer.right+1 && inner.top>=outer.top-1 && inner.bottom<=outer.bottom+1;
+        return { text:title.textContent, width:innerWidth, fullyVisible:within(range.getBoundingClientRect(),box) && within(box,toolbar) };
+      })()`)
+      assert.equal(metrics.width,390)
+      assert.equal(metrics.text,expected)
+      assert.ok(metrics.fullyVisible, 'The narrow Calendar title must be fully visible')
+      return metrics
+    }
+    const dateFormat = (date, options) => new Intl.DateTimeFormat('en-US', { month:'short',day:'numeric',timeZone:'UTC',...options }).format(date)
+    const rangeStart = Date.parse(dates.today+'T00:00Z'), rangeEnd = rangeStart + 2*86400000
+    const rangeTitle = dateFormat(rangeStart) + ' – ' + dateFormat(rangeEnd,{ year:'numeric' })
+    result.observations.narrowTitles = { threeDays:await verifyNarrowTitle(rangeTitle) }
+    const clippedTitle = await win.webContents.insertCSS(`${titleSelector} { max-width:75px!important; overflow:hidden!important; white-space:nowrap!important; text-overflow:ellipsis!important; }`)
+    try { await assert.rejects(() => verifyNarrowTitle(rangeTitle), /fully visible/) }
+    finally { await win.webContents.removeInsertedCSS(clippedTitle) }
+    await verifyNarrowTitle(rangeTitle)
+    result.mutations.push({ selector:titleSelector, rejected:'Clipped narrow date title', restored:true })
+    await capture('three-days-narrow-reduced')
     await click(locator('button[aria-label="New arrangement"]'))
     await waitFor(`!!${dialog}`, 'reduced motion narrow editor')
     assert.equal(await read(`matchMedia('(prefers-reduced-motion: reduce)').matches`),true)
@@ -430,10 +454,22 @@ app.whenReady().then(async () => {
     await reach(locator('[aria-label="Close period details"]'))
     await capture('period-narrow-reduced')
     key('Escape')
+    await waitFor(`${reader}.hidden`, 'the reduced-motion reader receives Escape')
     assert.equal(await read(`getComputedStyle(${reader}).display`),'none')
     await view('Day')
     assert.equal(await read(`${calendar}.scrollWidth<=${calendar}.clientWidth+1`),true)
+    result.observations.narrowTitles.day = await verifyNarrowTitle(dateFormat(Date.parse(dates.tomorrow+'T00:00Z'),{ weekday:'short' }))
     await capture('day-narrow-reduced')
+    const upcoming = control(modes,'Upcoming')
+    await read(`(${upcoming}).scrollIntoView({block:'nearest',inline:'nearest'})`)
+    await reach(upcoming)
+    await view('Upcoming')
+    const ended = locator('.mote-calendar__ended input')
+    await waitFor(`!!${ended}`, 'ended arrangements filter in narrow Upcoming')
+    await click(ended)
+    await waitFor(`!!${locator('[data-schedule-id="completed-timer"]')}`, 'original ended reminder in narrow Upcoming')
+    result.observations.narrowUpcoming = { width:390, nativeClick:true, endedReminderVisible:true }
+    await capture('upcoming-narrow-reduced')
     const facts = await read('window.moteCalendarScene.facts()')
     const reads = facts.calls.filter(call => call.method === 'schedule.history')
     assert.ok(reads.some(call => call.params.bucketStarts?.length > 1))
