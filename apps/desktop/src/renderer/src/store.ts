@@ -20,7 +20,7 @@ import { captureFileEffect, applyFileEffect } from './lib/file-mutation-projecti
 import type { SourceFilesLocator, SourceFilesResolution } from '../../shared/source-files'
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
-import type { FileMutationEffect, FileReadIdentity } from '@agentmux/core/files'
+import type { FileMutationEffect, FileMutationInspectResult, FileReadIdentity } from '@agentmux/core/files'
 import { openSourceFolderInput } from './lib/space-mount-view'
 import { observeMountedSpaceWindow } from './lib/mounted-space-observation'
 import { editMountedAgentOpen, editMountedLauncherSelection, type MountedAgentOpenInput, type MountedLauncherSelection, type MountedLauncherSlot } from './lib/space-mount-launch'
@@ -1320,7 +1320,7 @@ export type AppState = GitReadingActions & {
   selectFilesRegistration(workspaceId: string, registration: SpaceMountRecord): Promise<SourceFilesResolution>
   inspectFilesFolderRequest(key: string): Promise<void>
   useFilesSourceFolder(workspaceId: string, packet: FolderDirectoryRegistration): Promise<SourceFilesResolution>
-  inspectFilesMutation(operationId: string): Promise<void>
+  inspectFilesMutation(operationId: string): Promise<FileMutationInspectResult | undefined>
   inspectFileCreation(key: string): Promise<void>
   observeFilesSource(workspaceId: string): Promise<() => void>
   mountedSpaceObservations: Record<string, MountedSpaceObservation>
@@ -6935,7 +6935,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   selectFilesRegistration: (workspaceId, registration) => sourceFilesWorkbenchOwner().selectRegistration(workspaceId, registration),
   inspectFilesFolderRequest: async key => { await sourceFilesWorkbenchOwner().inspectFolderRequest(key) },
   useFilesSourceFolder: (workspaceId, packet) => sourceFilesWorkbenchOwner().useFolder(workspaceId, packet),
-  inspectFilesMutation: async operationId => { await sourceFilesWorkbenchOwner().inspect(operationId) },
+  inspectFilesMutation: operationId => sourceFilesWorkbenchOwner().inspect(operationId),
   inspectFileCreation: async key => { await sourceFilesWorkbenchOwner().inspectCreation(key) },
   observeFilesSource: observeSourceFilesWorkspace,
   workbenchSpaceSelection: null,

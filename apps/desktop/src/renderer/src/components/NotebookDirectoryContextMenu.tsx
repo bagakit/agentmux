@@ -21,6 +21,7 @@ const DeleteIcon = semanticIconComponent('action.remove')
 
 type DirectoryAction = 'rename' | 'move' | 'delete'
 type MenuTarget = { page: NotebookPage; button: HTMLButtonElement }
+type DirectoryDialog = MenuTarget & { action: DirectoryAction; id: symbol; operationId?: string | undefined; issue?: string | undefined }
 
 export type NoteTalkHandler = (page: NotebookPage, returnFocus?: HTMLElement | null) => void
 
@@ -32,9 +33,9 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
   const target = useRef<MenuTarget | null>(null), returnFocus = useRef<HTMLElement | null>(null)
   const handoff = useRef(false), outside = useRef(false)
   const [active, setActive] = useState<MenuTarget | null>(null)
-  const [dialog, setDialog] = useState<(MenuTarget & { action: DirectoryAction }) | null>(null)
-  const [value, setValue] = useState(''), [deleting, setDeleting] = useState(false)
-  const [deleteIssue, setDeleteIssue] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<DirectoryDialog | null>(null)
+  const [value, setValue] = useState('')
+  const [deleteAttempts, setDeleteAttempts] = useState<DirectoryDialog[]>([])
   const library = useNotebookLibrary(state => state.state)
   const pending = useAppStore(state => state.sourceFilesInputs.pending)
   const operation = useNotebookOperation()
@@ -42,14 +43,19 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
   const otherBooks = dialog?.action === 'move' ? Object.values(library?.notebooks ?? {}).filter(book => book.notebookId !== dialog.page.notebookId) : []
   const retainedDelete = (page: NotebookPage) => Object.values(pending).find(held =>
     held.exactFile && held.action === 'delete' && sameNoteResource(held.request.expectedResource, page.resource))
+  const checking = dialog?.action === 'delete' && dialog.operationId !== undefined
+  const waiting = dialog?.action === 'delete' && deleteAttempts.some(attempt =>
+    attempt.id === dialog.id || !checking && sameNoteResource(attempt.page.resource, dialog.page.resource))
+  const deleteTitle = checking ? 'Check Note deletion' : 'Delete Note file?'
+  const waitingTitle = checking ? 'Checking Note deletion…' : 'Deleting Note file…'
   function chooseAction(action: DirectoryAction) {
     const original = target.current
     if (!original) return
     handoff.current = true
     returnFocus.current = original.button
-    setDeleteIssue(null)
     setValue(action === 'rename' ? original.page.title : '')
-    requestAnimationFrame(() => { if (original.button.isConnected) setDialog({ ...original, action }) })
+    const operationId = action === 'delete' ? retainedDelete(original.page)?.request.operationId : undefined
+    requestAnimationFrame(() => { if (original.button.isConnected) setDialog({ ...original, action, operationId, id: Symbol() }) })
   }
   async function confirm() {
     if (!dialog) return
@@ -65,22 +71,29 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
       })
       return
     }
-    setDeleting(true)
-    setDeleteIssue(null)
+    if (waiting) return
+    setDeleteAttempts(attempts => [...attempts, dialog])
+    const update = (change: (current: DirectoryDialog) => DirectoryDialog | null) =>
+      setDialog(current => current?.id === dialog.id ? change(current) : current)
+    update(current => ({ ...current, issue: undefined }))
     try {
-      const retained = retainedDelete(page)
-      if (retained) {
-        await useAppStore.getState().inspectFilesMutation(retained.request.operationId)
-        if (useAppStore.getState().sourceFilesInputs.pending[retained.request.operationId]) {
-          setDeleteIssue('The original deletion is still unconfirmed. The saved request was kept.')
+      const operationId = dialog.operationId ?? retainedDelete(page)?.request.operationId
+      if (operationId) {
+        const result = await useAppStore.getState().inspectFilesMutation(operationId)
+        if (result?.result.filesystem === 'not-applied' && result.result.durability === 'confirmed') {
+          update(current => ({ ...current, issue: result.result.message ?? 'The original deletion did not remove the file.' }))
+          return
+        }
+        if (useAppStore.getState().sourceFilesInputs.pending[operationId]) {
+          update(current => ({ ...current, issue: result?.result.message ?? 'The original deletion is still unconfirmed. The saved request was kept.' }))
           return
         }
       } else {
         await deleteRecallNoteFile(page)
       }
-      setDialog(null)
-    } catch (error) { setDeleteIssue(presentError(error)) }
-    finally { setDeleting(false) }
+      update(() => null)
+    } catch (error) { update(current => ({ ...current, issue: presentError(error) })) }
+    finally { setDeleteAttempts(attempts => attempts.filter(attempt => attempt.id !== dialog.id)) }
   }
   function noteButton(node: EventTarget | null) {
     const button = node instanceof Element ? node.closest<HTMLButtonElement>('button[data-note-id]') : null
@@ -137,18 +150,23 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
       </ContextMenu.Content>
     </DocumentOverlayPortal>
   </ContextMenu.Root>
-    {dialog ? <ConfirmationDialog open title={dialog.action === 'rename' ? 'Rename page' : dialog.action === 'move' ? 'Move to Notebook' : 'Delete Note file?'}
+    {dialog ? <ConfirmationDialog open title={dialog.action === 'rename' ? 'Rename page' : dialog.action === 'move' ? 'Move to Notebook'
+      : waiting ? waitingTitle : deleteTitle}
       subject={dialog.page.title}
       description={dialog.action === 'rename' ? 'Set the title of this Note.' : dialog.action === 'move' ? 'Move this page and its subpages to the top level of the selected Notebook.'
-        : 'Delete the original Markdown file. Its history, directory entry and subpages will remain available.'}
-      intent={dialog.action === 'delete' ? 'danger' : 'neutral'} returnFocusRef={returnFocus}
-      confirmLabel={dialog.action === 'rename' ? 'Rename' : dialog.action === 'move' ? 'Move' : retainedDelete(dialog.page) ? 'Check deletion' : 'Delete file'}
-      busy={operation.busy || deleting} confirmDisabled={dialog.action !== 'delete' && !value.trim() || Boolean(operation.issue)}
+        : waiting ? 'You can close this window and check the original request from the Note menu.'
+          : checking ? 'Check the saved deletion request for this Note.'
+          : 'Delete the original Markdown file. Its history, directory entry and subpages will remain available.'}
+      intent={dialog.action === 'delete' && !checking ? 'danger' : 'neutral'} returnFocusRef={returnFocus}
+      confirmLabel={dialog.action === 'rename' ? 'Rename' : dialog.action === 'move' ? 'Move' : checking ? 'Check deletion' : 'Delete file'}
+      cancelLabel={waiting || checking ? 'Close' : 'Cancel'} dismissWhileBusy={dialog.action === 'delete'}
+      busy={dialog.action === 'delete' ? waiting : operation.busy}
+      confirmDisabled={dialog.action !== 'delete' && (!value.trim() || Boolean(operation.issue))}
       onCancel={() => setDialog(null)} onConfirm={() => void confirm()}
       feedback={<>{dialog.action === 'rename' ? <TextInput aria-label="New page title" value={value} onChange={event => setValue(event.target.value)} />
         : dialog.action === 'move' ? <select aria-label="Destination Notebook" value={value} onChange={event => setValue(event.target.value)}>
           <option value="">Choose a Notebook</option>{otherBooks.map(book => <option key={book.notebookId} value={book.notebookId}>{book.name}</option>)}</select> : null}
-        {deleteIssue ? <p role="status">{deleteIssue}</p> : null}
+        {dialog.issue ? <p className="confirmation-dialog__description" role="status">{dialog.issue}</p> : null}
         <NotebookOperationIssue operation={operation} /></>} /> : <NotebookOperationIssue operation={operation} />}
   </>
 }

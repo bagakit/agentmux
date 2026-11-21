@@ -1,6 +1,6 @@
 import { sourceFilesQuery, sourceFilesMappingMatches } from '../../../shared/source-files'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { parseFileDeleteParams, parseFileMkdirParams, parseFileMoveParams, type FileMutationEffect, type FileReadParams, type FileReadResource } from '@agentmux/core/files'
+import { parseFileDeleteParams, parseFileMkdirParams, parseFileMoveParams, type FileDeleteResult, type FileMutationEffect, type FileReadParams, type FileReadResource } from '@agentmux/core/files'
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import type { SpaceMountSourceTarget } from '../../../shared/space-mount'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
@@ -74,6 +74,7 @@ export function createSourceFilesWorkbench(ports: {
   topicAddress(workspaceId: string, directory: string): { workspace: SourceFilesInput['workspace']; zoneId: string } | undefined
   prepareEffect(location: FileMutationLocation): (effect: FileMutationEffect) => Promise<void>
 }) {
+  const deleteReplyReaders = new Map<string, (receipt: FileDeleteResult) => void>()
   const current = (input: SourceFilesInput) => sourceFilesWorkspaceMatches(input.workspace, ports.workspace(input.workspace.id)) && ports.get().selections[input.workspace.id] === input
   const replace = (input: SourceFilesInput, next: SourceFilesInput) => ports.set(state => state.selections[input.workspace.id] !== input ? state : {
     ...state, selections: { ...state.selections, [input.workspace.id]: next }
@@ -190,6 +191,17 @@ export function createSourceFilesWorkbench(ports: {
   }
   const sameOwner = (held: SourceFilesPending | SourceFileCreation, input: FileMutationLocation) =>
     sourceFilesWorkspaceMatches(held.workspace, input.workspace) && sameFilesRuntime(held.target, input.target) && held.request.zoneId === input.resource.zoneId
+  const readDeleteReply = async (target: SpaceMountSourceTarget, request: Extract<Mutation, { action: 'delete' }>['request'], exactFile?: true) => {
+    if (!exactFile) return (await ports.api.call(target, 'file.delete', request)).result
+    const checked = Promise.withResolvers<FileDeleteResult>(), reader = new AbortController()
+    deleteReplyReaders.set(request.operationId, checked.resolve)
+    try {
+      return await Promise.race([ports.api.call(target, 'file.delete', request, reader.signal).then(value => value.result), checked.promise])
+    } finally {
+      deleteReplyReaders.delete(request.operationId)
+      reader.abort() // Only the first reply reader; a confirmed inspection never restarts the producer.
+    }
+  }
   const dispatch = async (input: FileMutationLocation, mutation: Mutation, exactFile?: true) => {
     const operationId = mutation.request.operationId
     if (Object.values(ports.get().pending).some(item => sameOwner(item, input) && item.action === mutation.action &&
@@ -200,13 +212,20 @@ export function createSourceFilesWorkbench(ports: {
     ports.set(state => ({ ...state, pending: { ...state.pending, [operationId]: pending } }))
     const consumeEffect = ports.prepareEffect(input)
     await ports.checkpoint()
-    if (!input.current() || ports.get().pending[operationId] !== pending) throw new Error('The original request was saved. Later selection was preserved; no mutation was sent.')
+    if (!input.current() || ports.get().pending[operationId]?.request !== pending.request) throw new Error('The original request was saved. Later selection was preserved; no mutation was sent.')
     let ownedPending = pending
     const saved = (next?: SourceFilesPending) => {
-      ports.set(state => state.pending[operationId] !== ownedPending ? state : { ...state, pending: Object.fromEntries([
-        ...Object.entries(state.pending).filter(([id]) => id !== operationId), ...(next ? [[operationId, next] as const] : [])
-      ]) })
-      if (next) ownedPending = next
+      let adopted = false
+      ports.set(state => {
+        // A concurrent inspection can annotate or settle this exact request.
+        const original = state.pending[operationId]
+        if (original?.request !== pending.request) return state
+        adopted = true
+        if (next) ownedPending = next
+        const { [operationId]: _settled, ...remaining } = state.pending
+        return { ...state, pending: next ? { ...remaining, [operationId]: next } : remaining }
+      })
+      return adopted
     }
     try {
       // Each branch retains the exact original typed request and effect receipt.
@@ -216,9 +235,9 @@ export function createSourceFilesWorkbench(ports: {
       else if (mutation.action === 'move') effect = { type: 'path-mutation', action: 'move', request: mutation.request,
         receipt: (await ports.api.call(input.target, 'file.move', mutation.request)).result }
       else effect = { type: 'path-mutation', action: 'delete', request: mutation.request,
-        receipt: (await ports.api.call(input.target, 'file.delete', mutation.request)).result }
+        receipt: await readDeleteReply(input.target, mutation.request, exactFile) }
       const receipt = effect.receipt.result
-      saved({ ...pending, observed: effect })
+      if (!saved({ ...pending, observed: effect })) return
       if (receipt.filesystem === 'created' || receipt.filesystem === 'moved' || receipt.filesystem === 'deleted') await consumeEffect(effect)
       if (mutationConfirmed(receipt)) saved()
       else saved({ ...ownedPending, issue: receipt.message ?? 'The original outcome is unconfirmed. Check the saved operation without resending it.' })
@@ -371,6 +390,10 @@ export function createSourceFilesWorkbench(ports: {
         }
         ports.set(state => state.pending[operationId] !== pending ? state : { ...state, pending: Object.fromEntries(Object.entries(state.pending).filter(([id]) => id !== operationId)) })
         await ports.checkpoint()
+        if (observed.result.action === 'delete' && !ports.get().pending[operationId]) {
+          const { original: _request, ...receipt } = observed.result
+          deleteReplyReaders.get(operationId)?.({ operationId, resource: observed.resource, result: receipt })
+        }
       } else {
         const issue = observed.result.message ?? `Original operation: ${observed.result.filesystem}. Durability: ${observed.result.durability}.`
         ports.set(state => state.pending[operationId] !== pending ? state : { ...state, pending: { ...state.pending, [operationId]: { ...pending, issue } } })

@@ -20,6 +20,7 @@ export function ConfirmationDialog({
   intent = 'danger',
   secondaryLabel,
   busy = false,
+  dismissWhileBusy = false,
   confirmDisabled = false,
   onCancel,
   onSecondary,
@@ -36,12 +37,14 @@ export function ConfirmationDialog({
   intent?: 'danger' | 'neutral'
   secondaryLabel?: string
   busy?: boolean
+  dismissWhileBusy?: boolean
   confirmDisabled?: boolean
   onCancel: () => void
   onSecondary?: () => void
   onConfirm: () => void
 }) {
   const document = useWorkbenchDocument()
+  const closeDisabled = busy && !dismissWhileBusy
   const cancelRef = useRef<HTMLButtonElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const openedContent = useRef<Element | null>(null)
@@ -49,7 +52,7 @@ export function ConfirmationDialog({
   const capturedOpeningFocus = useRef(false)
   useLayoutEffect(() => { if (!open) capturedOpeningFocus.current = false }, [open])
   return (
-    <Dialog.Root recoveryCloseDisabled={busy} open={open} onOpenChange={(next) => !next && !busy && onCancel()}>
+    <Dialog.Root recoveryCloseDisabled={closeDisabled} open={open} onOpenChange={(next) => !next && !closeDisabled && onCancel()}>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
         <Dialog.Content className="confirmation-dialog dialog-surface" aria-busy={busy}
@@ -63,7 +66,7 @@ export function ConfirmationDialog({
             if (cancelRef.current && !cancelRef.current.disabled) { event.preventDefault(); cancelRef.current.focus() } }}
           onCloseAutoFocus={(event) => { event.preventDefault(); const original = previousFocus.current, active = document.activeElement
             if (original?.isConnected && (active === document.body || active === original || !active?.isConnected || openedContent.current?.contains(active))) original.focus({ preventScroll: true }) }}
-          onEscapeKeyDown={(event) => { if (busy) event.preventDefault() }}
+          onEscapeKeyDown={(event) => { if (closeDisabled) event.preventDefault() }}
           onInteractOutside={(event) => { if (busy) event.preventDefault() }}>
           <header className="confirmation-dialog__heading">
             {intent === 'danger' ? <ThemeStatusWarningIcon size={14} aria-hidden="true" /> : null}
@@ -73,7 +76,7 @@ export function ConfirmationDialog({
           <Dialog.Description className="confirmation-dialog__description">{description}</Dialog.Description>
           {feedback}
           <footer>
-            <Button ref={cancelRef} type="button" className="confirmation-dialog__cancel" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
+            <Button ref={cancelRef} type="button" className="confirmation-dialog__cancel" disabled={closeDisabled} onClick={onCancel}>{cancelLabel}</Button>
             {secondaryLabel && onSecondary ? (
               <Button type="button" disabled={busy} onClick={onSecondary}>
                 {secondaryLabel}
