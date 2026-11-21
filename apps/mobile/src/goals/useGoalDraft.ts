@@ -198,7 +198,11 @@ export function useGoalDraft(goalId: string, goal: AgentMuxRpcGoal | null, factS
         report('Mac 已确认保存，但这台手机还没记下确认；请复制当前正文。')
         return
       }
-      if (!stale) updated(result.goal, Object.keys(patch) as Array<keyof AgentMuxRpcGoal>)
+      if (!stale) {
+        const fields = Object.keys(patch) as Array<keyof AgentMuxRpcGoal>
+        if (patch.status !== undefined) fields.push('closures')
+        updated(result.goal, fields)
+      }
       report(stale ? 'Mac 已确认保存，目标已有更新的版本。' : '目标已保存。')
     } catch (error) {
       if (!active()) return

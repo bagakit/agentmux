@@ -1,3 +1,4 @@
+import { goalConclusion } from '@agentmux/demand/goals'
 import { demandAgentReferenceLabel } from '@agentmux/demand/relations'
 import { MobileAvatarNoticeOutlet, MobileNotice, MobileNoticeScope } from '../notices/MobileNotice'
 import { formatMobileTime, withMobileTime } from '../presentation/time'
@@ -247,6 +248,7 @@ function GoalDetail({ goalId, goal, factScope, presented, decisions, client, con
   if (!goal) return <article aria-label="目标详情" hidden={!presented}><h2>目标</h2><MobileNotice identity={[goalId]} role="status">还没读到这个目标，可以重新读取。</MobileNotice><code>{goalId}</code>{editor}<button onClick={refresh}>读取当前目标</button></article>
   const { saving, save } = model
   const alignment = goal.alignment, grounding = goal.grounding
+  const conclusion = goalConclusion(goal)
   const agentConfirmer = alignment?.confirmedAt != null && alignment.confirmedBy?.kind === 'agent' ? alignment.confirmedBy : null
   const currentReport = !!alignment && grounding?.alignmentRevision === alignment.revision
   const closingReasons = new Map(grounding?.unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
@@ -272,7 +274,8 @@ function GoalDetail({ goalId, goal, factScope, presented, decisions, client, con
           <MobileGoalEvidence evidence={check.evidence} client={client} copyText={copyText} />{!check.evidence.length && <p>暂无定位证据。</p>}
         </li>)}</ul><p>{grounding.acceptedAt === null ? '尚未验收。' : withMobileTime(
           grounding.unknownDecision ? '结案时保留未核实结果' : currentReport ? '已验收' : '旧报告曾通过验收，当前结果尚未验收', grounding.acceptedAt)}</p>
-      </> : <p>{goal.status === 'done' ? '工作状态已完成，结果尚未核验。' : '尚无结果报告。'}</p>}
+      </> : <p>{conclusion.kind === 'marked-done' ? '已标记完成，结果尚未核验。' : '尚无结果报告。'}</p>}
+      {conclusion.kind === 'closed' && <p><strong>结案原因</strong> {conclusion.closure.reason}</p>}
     </section>
     {children}
     <details><summary>工作状态与属性</summary>

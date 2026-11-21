@@ -5,7 +5,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import dialogueArt from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxRpcGoal, AgentMuxRpcParams } from '@agentmux/core'
-import { alignmentConfirmationIssue, groundingAcceptanceIssue, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
+import { alignmentConfirmationIssue, goalConclusion, groundingAcceptanceIssue, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
 import type { GoalDiscussionReceipt } from './MobileGoalCreate'
 import { assertGoalIntentScope, goalIntentScope, useGoalIntents } from './goal-intents'
 import type { GoalIntent } from '../recovery/device-workface'
@@ -35,6 +35,7 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
     : grounding?.alignmentRevision !== alignment.revision ? '结果报告对应旧版目标，请核对当前目标与结果。'
     : '当前结果还不满足接受条件，请查看核对原因。'
   const accepted = isCurrentGroundingAccepted(alignment, grounding)
+  const conclusion = goalConclusion(goal)
   const humanPending = pending.some(method => method === 'goal.confirm' || method === 'goal.accept') || !!retained && owner.goalIntentRunning(retained.operationId)
   const start = (method: string) => { flights.current.add(method); setPending([...flights.current]) }
   const finish = (method: string) => { flights.current.delete(method); setPending([...flights.current]) }
@@ -105,9 +106,9 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
   const acknowledgementAvailable = !needsRead && !humanPending && !pending.includes('read')
   return <section className="mobile-goal-alignment" aria-label="目标确认与讨论">
     {needsRead && <Button type="button" disabled={pending.includes('read')} onClick={() => void readCurrent()}>读取当前提案与报告</Button>}
-    {!alignment?.confirmedAt && alignment && !confirmIssue && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.confirm', { goalId: goal.id, expectedRevision: alignment.revision })}>确认当前目标</Button>}
-    {confirmIssue && alignment && <p>目标待明确：{confirmIssue}</p>}
-    {alignment && grounding && gapIssue === null && goal.status !== 'done' && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: grounding.checks.some(check => check.outcome === 'gap'), finish: true })}>{accepted ? '结束目标' : grounding.checks.some(check => check.outcome === 'gap') ? '接受差距并结束目标' : '接受并结束目标'}</Button>}
+    {!conclusion.closed && !alignment?.confirmedAt && alignment && !confirmIssue && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.confirm', { goalId: goal.id, expectedRevision: alignment.revision })}>确认当前目标</Button>}
+    {!conclusion.closed && confirmIssue && alignment && <p>目标待明确：{confirmIssue}</p>}
+    {alignment && grounding && gapIssue === null && !conclusion.closed && goal.status !== 'done' && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: grounding.checks.some(check => check.outcome === 'gap'), finish: true })}>{accepted ? '结束目标' : grounding.checks.some(check => check.outcome === 'gap') ? '接受差距并结束目标' : '接受并结束目标'}</Button>}
     {accepted && <p>{grounding?.unknownDecision ? '已结案，仍有未核实结果。' : goal.status === 'done' ? '已验收，目标已结束。' : '已验收，目标仍开放。'}</p>}
     {!accepted && alignment && grounding && !acceptIssue && acknowledgementAvailable && <Button type="button" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: false })}>接受当前结果</Button>}
     {!accepted && alignment && grounding && acceptIssue && gapIssue === null && acknowledgementAvailable && <Button type="button" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: true })}>接受结果并保留差距</Button>}
@@ -117,8 +118,8 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
     <div className="mobile-goal-discussion-heading">{visible && <img src={dialogueArt} alt="" width="64" height="46" loading="lazy" decoding="async" />}<div><h3>和 Mote 一起想清楚</h3><p>讨论目标，也核对做成的结果。</p></div></div>
     <div className="mobile-goal-discussion-actions">
       <Button type="button" disabled={pending.includes('goal.discuss')} onClick={() => void invoke('goal.discuss', { goalId: goal.id, mode: 'open' })}>打开目标讨论</Button>
-      <Button type="button" disabled={pending.includes('goal.discuss')} onClick={() => void invoke('goal.discuss', { goalId: goal.id, mode: 'grill' })}>{alignment ? '讨论目标变更' : '澄清目标'}</Button>
-      {alignment?.confirmedAt && <Button type="button" disabled={pending.includes('goal.discuss')} onClick={() => void invoke('goal.discuss', { goalId: goal.id, mode: 'grounding' })}>{grounding ? '请求重新核对结果' : '请求核对结果'}</Button>}
+      {!conclusion.closed && <Button type="button" disabled={pending.includes('goal.discuss')} onClick={() => void invoke('goal.discuss', { goalId: goal.id, mode: 'grill' })}>{alignment ? '讨论目标变更' : '澄清目标'}</Button>}
+      {!conclusion.closed && alignment?.confirmedAt && <Button type="button" disabled={pending.includes('goal.discuss')} onClick={() => void invoke('goal.discuss', { goalId: goal.id, mode: 'grounding' })}>{grounding ? '请求重新核对结果' : '请求核对结果'}</Button>}
     </div>
     {retained && <details><summary>本机记录的确认请求</summary><pre>{JSON.stringify(retained, null, 2)}</pre></details>}
     {!!records.length && <details><summary>未确认的操作（{records.length}）</summary>{records.map((value, index) => <div key={index}><p>{value.message}</p><code>{value.method}</code><pre>{JSON.stringify(value.params, null, 2)}</pre></div>)}</details>}

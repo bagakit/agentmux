@@ -1,3 +1,4 @@
+import { goalConclusion } from '@agentmux/demand/goals'
 import { MobileNotice } from '../notices/MobileNotice'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -22,6 +23,7 @@ export function MobileGoalActions({ client, goal, visible, updated, deleted }: {
   const [messages, setMessages] = useState<Array<{ operationId: string; text: string; action: string; request: Record<string, unknown> }>>([])
   const [pending, setPending] = useState(false), [confirmDelete, setConfirmDelete] = useState(false)
   const inFlight = useRef(false)
+  const closed = goalConclusion(goal).closed
   const sourceAssigneeKey = JSON.stringify(sourceAssignees.map(demandAgentReferenceKey))
   const original = useRef({ assigneeIds, sourceAssigneeKey, supervisorId, sessionId })
   const local = useRef({ assigneeIds, sourceAssigneeKey, supervisorId, sessionId })
@@ -96,7 +98,7 @@ export function MobileGoalActions({ client, goal, visible, updated, deleted }: {
     <button disabled={pending} onClick={() => { void execute('assign') }}>保存负责人分配</button>
     <label>执行或交接的会话<TextInput aria-label="执行或交接的会话 ID" value={sessionId} onChange={event => { local.current.sessionId = event.target.value; setSessionId(event.target.value) }} placeholder="会话 ID（可选）" /></label>
     <p>填写会话时明确指向它；不填写时，开始执行需有唯一准确负责人。交接只保存明确负责人和历史关系，不启动或重绑循环。</p>
-    <button disabled={pending} onClick={() => { void execute('start') }}>开始执行此目标</button>
+    {!closed && <button disabled={pending} onClick={() => { void execute('start') }}>开始执行此目标</button>}
     <button disabled={pending} onClick={() => { void execute('handoff') }}>保存交接关系</button>
     <details><summary>删除目标</summary><p>删除这个目标；关联的 Agent 会话会保留。</p>
       {!confirmDelete ? <button onClick={() => setConfirmDelete(true)}>删除目标…</button> : <><p>确认删除「{goal.title}」？</p><button disabled={pending} onClick={() => { void execute('delete') }}>确认删除此目标</button><button onClick={() => setConfirmDelete(false)}>取消删除</button></>}

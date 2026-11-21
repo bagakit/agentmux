@@ -1,3 +1,4 @@
+import { goalConclusion } from '@agentmux/demand/goals'
 import { MobileNotice } from '../notices/MobileNotice'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -146,6 +147,7 @@ export function MobileGoalWork({ client, agentSessionId, connected, visible }: {
     } catch (error) { if (current.current === token) setNotice(error instanceof Error ? error.message : String(error)) }
   }
 
+  const conclusion = actual?.goal ? goalConclusion(actual.goal) : undefined
   const grounding = actual?.goal?.grounding
   const alignment = actual?.goal?.alignment
   const closingReasons = new Map(grounding?.unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
@@ -160,7 +162,8 @@ export function MobileGoalWork({ client, agentSessionId, connected, visible }: {
         {closingReasons.has(item.criterionId) && <p>结案原因 · {closingReasons.get(item.criterionId)}</p>}
         <MobileGoalEvidence evidence={item.evidence} client={client} />
       </div>)}
-    </> : <p className="mobile-goal-meta">尚未提交验收成果。完成状态不会代替人的验收。</p>}
+    </> : <p className="mobile-goal-meta">尚未提交验收成果。</p>}
+          {conclusion?.kind === 'closed' && <p className="mobile-goal-meta">结案原因 · {conclusion.closure.reason}</p>}
           {actual.goal.activityLog?.length ? <details><summary>最近工作记录</summary>{actual.goal.activityLog.slice(-5).map((item, index) => <p key={index}>{item}</p>)}</details> : null}</section>) : null
 
   return <div className="mobile-goal-work">
