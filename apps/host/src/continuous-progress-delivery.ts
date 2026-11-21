@@ -10,7 +10,7 @@ export async function deliverContinuousProgress(
   runtime: Pick<GoalRuntimePort, 'observeContinuousProgress' | 'submitPrompt'> & Partial<Pick<GoalRuntimePort, 'inspectGoalAttention'>>,
   loop: ContinuousProgressLoop, operationId: string, isCurrent: () => boolean, signal: AbortSignal, onDispatch?: () => void, authority?: AgentMuxRpcCallContext
 ): Promise<'sent' | 'skipped' | 'not-applied' | 'unknown'> {
-  if (loop.taskSource?.kind === 'goal' && loop.lastOutcome === 'unknown') {
+  if (loop.lastOutcome === 'unknown' && (loop.taskSource?.kind === 'goal' || loop.pendingCompletion?.restoredFrom !== undefined)) {
     const pending = loop.pendingCompletion
     const inspect = runtime.inspectGoalAttention
     if (!isCurrent() || pending?.operationId !== operationId || !pending.condition || !pending.prompt || !pending.agentMuxNote || !inspect) return 'unknown'

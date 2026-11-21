@@ -2,6 +2,7 @@ import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { optionalInputEpoch, agentPromptNotApplied } from '@agentmux/core/prompt-condition'
 import { isDeepStrictEqual } from 'node:util'
 import { awaitUntilCancelled } from './await-until-cancelled.js'
+import { automationRestoredFrom } from './goal-loop-execution.js'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import type { GoalQualifiedAccess, GoalInspectionAccess } from '@agentmux/core/control'
 import type { DemandQualifiedDispatchIntent } from '@agentmux/demand'
@@ -196,10 +197,10 @@ export function createGoalRuntime(options: {
       const base: ContinuousProgressObservation = { session: value.session, observation: value.observation,
         inputByte: value.run.acceptedInputBytes, ...(inputOccupied === undefined ? {} : { inputOccupied }), tickId, now }
       const decision = decideContinuousProgress(base)
-      const restoredGoal = target.taskSource?.kind === 'goal' && target.initialDelivery?.state === 'confirmed' && target.initialDelivery.condition.expectedRun.runId !== value.session.run.runId
-      const needsInitialObservation = (target.futureIntentId || restoredGoal) && decision.kind === 'skip' && decision.reason === 'unknown-status' &&
+      const needsInitialObservation = decision.kind === 'skip' && decision.reason === 'unknown-status' &&
         base.inputByte !== null && base.observation.process === 'running' && base.observation.readiness !== 'unknown' &&
-        (base.session.promptCompletionAdmission === undefined || agentPromptNotApplied(base.session))
+        (base.session.promptCompletionAdmission === undefined || agentPromptNotApplied(base.session)) &&
+        (target.futureIntentId || automationRestoredFrom(target, value.session) !== undefined)
       const futureInputActivity = needsInitialObservation ? await exact(target.hostId).readAgentInputActivity({ kind: 'prompt',
         agentSessionId: target.agentSessionId, expectedRun: value.session.run, submissionId: tickId }) : undefined
       signal?.throwIfAborted()

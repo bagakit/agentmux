@@ -81,9 +81,9 @@ function hasHeldScheduledInput(loop: Readonly<ContinuousProgressLoop>): boolean 
     isDeepStrictEqual(input.futureIntent, pending.futureIntent)
 }
 
-function hasHeldGoalInput(loop: Readonly<ContinuousProgressLoop>): boolean {
-  return loop.taskSource?.kind === 'goal' && loop.initialDelivery?.state === 'confirmed' &&
-    loop.lastOutcome === 'unknown' && loop.pendingCompletion?.condition !== undefined
+function hasHeldLoopInput(loop: Readonly<ContinuousProgressLoop>): boolean {
+  return loop.lastOutcome === 'unknown' && loop.pendingCompletion?.condition !== undefined &&
+    (loop.pendingCompletion.restoredFrom !== undefined || loop.taskSource?.kind === 'goal' && loop.initialDelivery?.state === 'confirmed')
 }
 
 /** A maintenance source's answer for one due occurrence. Only a confirmed change pauses; a gap only defers. */
@@ -168,6 +168,7 @@ export class ContinuousProgressLoopManager {
       await this.persist(loop.loopId)
     } else if (loop.status === 'active' || source.action === 'stop' || this.initialDeliveries.has(loop.loopId) ||
         loop.pause?.reason === 'goal-wait' && source.pauseReason !== 'goal-wait' ||
+        loop.pause?.reason === 'input-unconfirmed' && !loop.pendingCompletion ||
         loop.initialDelivery?.state !== 'confirmed' && loop.pause?.reason === 'preparation') {
       await this.pauseForSource(loop, source)
     } else if (loop.pause?.reason === 'goal-wait' && loop.lastDecision !== source.reason) {
@@ -1328,17 +1329,17 @@ export class ContinuousProgressLoopManager {
   }
   private async runDue(checkAt: number, now: number | undefined, onlyLoopId?: string): Promise<void> {
     const pending = this.scheduler.due(checkAt, onlyLoopId, id => !this.checks.has(id) && (this.deferredChecks.get(id)?.until ?? 0) <= checkAt,
-      loop => Boolean(hasHeldGoalInput(loop) || this.goals?.continueInitial && !this.initialDeliveries.has(loop.loopId) && waitingGoalInitial(loop) ||
+      loop => Boolean(hasHeldLoopInput(loop) || this.goals?.continueInitial && !this.initialDeliveries.has(loop.loopId) && waitingGoalInitial(loop) ||
         this.futureInputs?.inspectInput && this.futureInputs.inspectFutureIntent && hasHeldScheduledInput(loop))).map(selected => {
       const controller = new AbortController()
       const initial = waitingGoalInitial(selected)
-      const reconciling = hasHeldGoalInput(selected) || selected.status === 'paused' && !initial
+      const reconciling = hasHeldLoopInput(selected) || selected.status === 'paused' && !initial
       const target = reconciling ? undefined : this.contentionTarget(selected)
       const delivery = { controller, inputStarted: selected.pendingCompletion !== undefined }
       this.activeDeliveries.set(selected.loopId, delivery)
       const run = async () => {
         if (reconciling) {
-          if (hasHeldGoalInput(selected)) await this.reconcileGoalInput(selected, checkAt, controller.signal)
+          if (hasHeldLoopInput(selected)) await this.reconcileLoopInput(selected, checkAt, controller.signal)
           else await this.reconcileScheduledInput(selected, checkAt, controller.signal)
           return
         }
@@ -1611,8 +1612,8 @@ export class ContinuousProgressLoopManager {
     const current = this.scheduler.get(claim.loop.loopId)
     if (current) {
       const { pendingCompletion: _, ...settled } = current
-      if (outcome === 'not-applied' && current.taskSource?.kind === 'goal') {
-        this.scheduler.replace(current.loopId, { ...settled, lastOutcome: 'skipped', lastDecision: 'Core confirmed that the original Goal input was not delivered.' })
+      if (outcome === 'not-applied' && (current.taskSource?.kind === 'goal' || pending?.restoredFrom !== undefined)) {
+        this.scheduler.replace(current.loopId, { ...settled, lastOutcome: 'skipped', lastDecision: 'Core confirmed that the original automatic input was not delivered.' })
       } else if (outcome === 'not-applied' && current.lastInputRef && this.advanceAfterRefusedOccurrence(settled, current.lastInputRef)) {
         this.scheduler.replace(current.loopId, settled)
       } else if (outcome === 'unknown' || outcome === 'not-applied') {
@@ -1723,7 +1724,7 @@ export class ContinuousProgressLoopManager {
   }
 
   /** The exact original input can settle even while its Goal or current Run is ineligible. */
-  private async reconcileGoalInput(loop: ContinuousProgressLoop, checkAt: number, signal: AbortSignal): Promise<void> {
+  private async reconcileLoopInput(loop: ContinuousProgressLoop, checkAt: number, signal: AbortSignal): Promise<void> {
     const current = () => this.running && !signal.aborted && isDeepStrictEqual(this.scheduler.get(loop.loopId), loop)
     if (!current()) return
     const pending = loop.pendingCompletion!
@@ -1734,7 +1735,13 @@ export class ContinuousProgressLoopManager {
     const settled: ContinuousProgressLoop = { ...rest, lastOutcome: outcome === 'sent' ? 'sent' : 'skipped',
       ...(outcome === 'sent' && pending.restoredFrom === undefined ? { lastCompletionId: pending.id } : {}) }
     if (loop.pause?.reason === 'input-unconfirmed') settled.lastDecision = outcome === 'sent'
-      ? 'The original Goal input was confirmed.' : 'Core confirmed that the original Goal input was not delivered.'
+      ? 'The original automatic input was confirmed.' : 'Core confirmed that the original automatic input was not delivered.'
+    const goal = loop.taskSource?.kind === 'goal'
+    if (!goal && loop.status === 'paused' && loop.pause?.reason === 'input-unconfirmed') {
+      delete settled.pause
+      settled.status = 'active'
+      settled.nextCheckAt = this.now() + loop.intervalMs
+    }
     this.scheduler.replace(loop.loopId, settled)
     try { await this.saveLoops() }
     catch (error) {
@@ -1742,8 +1749,10 @@ export class ContinuousProgressLoopManager {
       throw error
     }
     this.deferredChecks.delete(loop.loopId)
-    const source = await this.goalSource(settled)
-    if (isDeepStrictEqual(this.scheduler.get(loop.loopId), settled)) await this.applyGoalSource(settled, source)
+    if (goal) {
+      const source = await this.goalSource(settled)
+      if (isDeepStrictEqual(this.scheduler.get(loop.loopId), settled)) await this.applyGoalSource(settled, source)
+    }
     for (const listener of this.listeners) listener(this.require(loop.loopId))
   }
 
@@ -1811,7 +1820,8 @@ export class ContinuousProgressLoopManager {
   /** Only a real owner transition creates an onset. An old already-paused record has no invented history. */
   private pauseFacts(loop: ContinuousProgressLoop, reason: ContinuousProgressPauseReason): ContinuousProgressPause {
     if (loop.status === 'active') return { reason, episodeId: mintObjectId(), pausedAt: this.now() }
-    if (loop.pause) return reason === 'manual' || loop.pause.reason === 'goal-wait' || loop.taskSource?.kind === 'goal' &&
+    if (loop.pause) return reason === 'manual' || loop.pause.reason === 'goal-wait' ||
+      loop.pause.reason === 'input-unconfirmed' && !loop.pendingCompletion || loop.taskSource?.kind === 'goal' &&
       loop.initialDelivery?.state !== 'confirmed' && loop.pause.reason === 'preparation' ? { ...loop.pause, reason } : loop.pause
     return { reason }
   }

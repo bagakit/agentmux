@@ -1,10 +1,12 @@
 import type { AutomationAdmission } from '@agentmux/automation'
 import { decideContinuousProgress, decideFutureProgress, sessionSemanticResumeSourceRuns,
   type AgentMuxRunRef, type ContinuousProgressDecision, type ContinuousProgressLoop, type ContinuousProgressObservation,
-  type FutureProgressDecision } from '@agentmux/core'
+  type ContinuousProgressTarget, type FutureProgressDecision } from '@agentmux/core'
+
+type LoopExecutionScope = ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'initialDelivery' | 'inputEpoch' | 'taskSource'>
 
 /** Qualifies only a new occurrence; original unknown input keeps its exact frozen Run. */
-export function resolveGoalLoopExecution(loop: Readonly<ContinuousProgressLoop>,
+export function resolveGoalLoopExecution(loop: Readonly<LoopExecutionScope>,
   session: ContinuousProgressObservation['session']): AutomationAdmission<AgentMuxRunRef> {
   if (loop.agentSessionId !== session.agentSessionId || loop.providerId !== session.providerId || loop.workspacePath !== session.workspacePath)
     return { state: 'revoked', reason: 'The observed Session differs from the original Goal Supervisor.' }
@@ -18,9 +20,17 @@ export function resolveGoalLoopExecution(loop: Readonly<ContinuousProgressLoop>,
   return { state: 'ready', destination: session.run }
 }
 
-export function goalRestoredFrom(loop: Readonly<ContinuousProgressLoop>, session: ContinuousProgressObservation['session']): string | undefined {
-  const initial = loop.initialDelivery?.condition.expectedRun.runId
-  if (loop.taskSource?.kind === 'goal' && initial !== session.run.runId && resolveGoalLoopExecution(loop, session).state === 'ready') return initial
+export function automationRestoredFrom(loop: Readonly<LoopExecutionScope>, session: ContinuousProgressObservation['session']): string | undefined {
+  if (loop.taskSource?.kind === 'goal') {
+    const initial = loop.initialDelivery?.condition.expectedRun.runId
+    if (initial !== session.run.runId && resolveGoalLoopExecution(loop, session).state === 'ready') return initial
+    return
+  }
+  const predecessor = session.nativePromptPredecessor
+  if (loop.inputEpoch === session.inputEpoch && loop.agentSessionId === session.agentSessionId &&
+      loop.workspacePath === session.workspacePath && loop.providerId === session.providerId &&
+      predecessor?.run.runId === session.run.runId && predecessor.previousRun.runId !== session.run.runId &&
+      sessionSemanticResumeSourceRuns(session).includes(predecessor.previousRun.runId)) return predecessor.previousRun.runId
 }
 
 type ProgressDecision = FutureProgressDecision | { kind: 'send'; tickId: string; completionId?: never; restoredFrom: string }
@@ -36,7 +46,7 @@ export function decideAutomationProgress(loop: Readonly<ContinuousProgressLoop>,
       observation.observation.process === 'running' && activity?.state === 'idle' &&
       activity.key.agentSessionId === observation.session.agentSessionId && activity.key.expectedRun.runId === observation.session.run.runId &&
       activity.key.kind === 'prompt' && activity.key.submissionId === observation.tickId && activity.key.attemptId === undefined) {
-    const restoredFrom = goalRestoredFrom(loop, observation.session)
+    const restoredFrom = automationRestoredFrom(loop, observation.session)
     if (restoredFrom !== undefined) return { kind: 'send', tickId: observation.tickId, restoredFrom }
   }
   return decision

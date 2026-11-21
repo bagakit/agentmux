@@ -411,7 +411,7 @@ export class AgentPromptSubmissionCoordinator {
             const intent = originalAdmission.intent
             if (!intent || !originalAdmission.inputKey) throw new AgentMuxError(
               'The original input identity is unconfirmed; its historical claim cannot be replaced.', 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'unknown')
-            if (!isDeepStrictEqual(originalAdmission.inputKey, originalInputKey) || intent.prompt !== prompt ||
+            if (!isDeepStrictEqual(originalAdmission.inputKey, originalInputKey) || originalAdmission.restoredFrom !== control?.restoredFrom || intent.prompt !== prompt ||
                 promptMessageIdentity(intent.message) !== promptMessageIdentity(message) || (intent.execution ?? 'default') !== execution ||
                 !isDeepStrictEqual(intent.admissionIntent, admissionIntent)) {
               throw new AgentMuxError('The original input conflicts with this request.', 'AGENT_PROMPT_OPERATION_CONFLICT')
@@ -455,7 +455,7 @@ export class AgentPromptSubmissionCoordinator {
               if (previous.submissionId === submissionId && previous.intent.message === undefined && message !== undefined) {
                 throw new AgentMuxError('Original message source facts are unconfirmed. The original Input and healthy Agent are kept; use the terminal while its source is reviewed.', 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'unknown')
               }
-              if (previous.submissionId === submissionId && (previous.intent.prompt !== prompt ||
+              if (previous.submissionId === submissionId && (previous.restoredFrom !== control?.restoredFrom || previous.intent.prompt !== prompt ||
                   promptMessageIdentity(previous.intent.message) !== promptMessageIdentity(message) ||
                   (previous.intent.execution ?? 'default') !== execution ||
                   previous.intent.admissionIntent !== undefined && (manual || previous.intent.admissionIntent.kind === 'manual-actor') &&
@@ -467,6 +467,11 @@ export class AgentPromptSubmissionCoordinator {
               if (previous.submissionId === submissionId && agentPromptNotApplied(current)?.submissionId === submissionId) {
                 throw new AgentMuxError('Core confirmed this whole delivery attempt was not applied. Its receipt is retained; a saved input can be continued through its original input owner. The Agent remains available.',
                   'AGENT_PROMPT_INPUT_NOT_APPLIED', 'not_applied')
+              }
+              if (previous.restoredFrom !== undefined) {
+                if (previous.submissionId === submissionId && (previous.acknowledged || current.terminalPromptSubmission?.submit.acknowledged))
+                  return structuredClone(previous.intent.message)
+                throw new AgentMuxError('The original restored-idle input retains its exact receipt. Inspect it before attempting new input.', 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'unknown')
               }
               if (unfinished) await this.publishDeliveryDegrade(current, {
                 state: 'unverified', mode: 'degraded', reason: 'input-unconfirmed',

@@ -360,7 +360,7 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
     } else if (!['pause','resume','cancel'].includes(m.action as string) || m.requestDigest !== undefined || m.phase !== undefined && !['prepared','settled'].includes(m.phase as string)) invalid('Schedule action is invalid.', code)
   }
   if (p.pendingCompletion !== undefined) {
-    const claim = rpcRecord(p.pendingCompletion, ['id','operationId','condition','inputByte','prompt','agentMuxNote','futureIntent'], code)
+    const claim = rpcRecord(p.pendingCompletion, ['id','operationId','condition','inputByte','prompt','agentMuxNote','futureIntent','restoredFrom'], code)
     string(claim.id, code); string(claim.operationId, code)
     if (claim.condition !== undefined) validateAgentPromptCondition(claim.condition)
     if (claim.inputByte !== undefined) integer(claim.inputByte, code)
@@ -368,6 +368,12 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
     if (claim.futureIntent !== undefined) {
       const occurrence = rpcRecord(claim.futureIntent, ['intentId','occurrenceAt'], code)
       string(occurrence.intentId, code); integer(occurrence.occurrenceAt, code)
+    }
+    if (claim.restoredFrom !== undefined) {
+      string(claim.restoredFrom, code)
+      if (p.calendar !== undefined || p.afterMs !== undefined || p.everyMs !== undefined || claim.futureIntent !== undefined ||
+          claim.condition === undefined || claim.restoredFrom === validateAgentPromptCondition(claim.condition).expectedRun.runId)
+        invalid('The restored-idle claim does not identify an earlier Run of this original arrangement.', code)
     }
   }
   if (p.taskSource !== undefined) {

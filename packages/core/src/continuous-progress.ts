@@ -8,7 +8,7 @@ import type { AgentFuturePromptOccurrence } from './types.js'
 
 /** The scheduler's deliberately small, provider-neutral observation contract. */
 export type ContinuousProgressObservation = {
-  session: SemanticResumeIdentity & Pick<AgentMuxAgentSession, 'agentSessionId' | 'hostId' | 'providerId' | 'workspacePath' | 'run' | 'semanticStatus' | 'pendingInteraction' | 'promptCompletionAdmission' | 'terminalPromptSubmission' | 'futurePromptIntents' | 'inputEpoch'>
+  session: SemanticResumeIdentity & Pick<AgentMuxAgentSession, 'hostId' | 'workspacePath' | 'nativePromptPredecessor' | 'semanticStatus' | 'pendingInteraction' | 'promptCompletionAdmission' | 'terminalPromptSubmission' | 'futurePromptIntents' | 'inputEpoch'>
   observation: AgentObservation
   tickId: string
   now: number
@@ -18,7 +18,7 @@ export type ContinuousProgressObservation = {
   inputByte: number | null
   /** Optional client-owned veto. Absence does not claim that a client has no draft. */
   inputOccupied?: boolean
-  /** Read-only candidate for this exact future occurrence; Core independently qualifies native idle at claim. */
+  /** Read-only candidate for this occurrence; Core qualifies native idle at claim. */
   futureInputActivity?: import('./types.js').AgentInputActivity
 }
 
