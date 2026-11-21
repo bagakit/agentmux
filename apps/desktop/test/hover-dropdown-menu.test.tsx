@@ -90,6 +90,22 @@ it('keyboard opens and Escape dismisses the real Radix menu', async () => {
   await act(async () => menu()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   expect(menu()).toBeNull()
 })
+it('a confirmed navigation closes its source branch without restoring the menu trigger focus', async () => {
+  function Destination() {
+    const branch = Menu.useHoverMenuBranch()
+    return <Menu.Item onSelect={event => { event.preventDefault(); branch.closeForNavigation() }}>Open linked page</Menu.Item>
+  }
+  const restore = vi.fn((event: Event) => event.defaultPrevented)
+  await act(async () => root.render(<Menu.Root><Menu.Trigger>Activity</Menu.Trigger><Menu.Portal>
+    <Menu.Content onCloseAutoFocus={restore}><Destination /></Menu.Content>
+  </Menu.Portal></Menu.Root>))
+  const trigger = container.querySelector('button')!
+  await pointer(trigger, 'pointerdown')
+  await act(async () => menu()!.querySelector<HTMLElement>('[role="menuitem"]')!.click())
+  expect(menu()).toBeNull()
+  await vi.waitFor(() => expect(restore).toHaveReturnedWith(true))
+  expect(document.activeElement).not.toBe(trigger)
+})
 it('action menu keyboard navigation skips unavailable actions', async () => {
   const unavailable = vi.fn(), duplicate = vi.fn()
   await act(async () => root.render(
