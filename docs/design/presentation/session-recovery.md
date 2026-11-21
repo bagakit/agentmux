@@ -156,7 +156,7 @@ Browser restoring、Agent Terminal attach 和 Terminal restoring 共享 Region �
 
 同一 Takeover 选择区域显示准确来源与明确新去向，并以紧凑文字标注 Promotion、Handson、转岗或普通接手；性质与未知资格沿[流转合同](../behavior/session-recovery.md#takeover-的流转性质与派生关系)，不用外形、名称或位置推断。Promotion 优先呈现已有 Motes，另建 Mote 清楚说明团队与 Thread 两级结果；确定去向后复用共用 Agent 选择，不另开一套接手弹窗、Executor 选择或上下文来源表单。来源和目标的同名对象以必要的原归属消歧，未知结果固定原请求并提供检查，原位置与输入持续保留。
 
-普通 Agent 的 Promotion 使用「Continue in a Mote.」。目标选择、新建、准备进度和恢复都称 Mote。工坊主画面以 Agent 与 Mote 的两种形体表现承接，使用石墨、金属与玉色玻璃，真实来源和目标沿原身份图形及名称呈现。新建入口说明新 Agent 将成为 Main。历史低于当前决定，原准备阻断新建时就地说明。完成提示来自原操作回执。窄面缩减图像占位，保留标题、状态、选择和恢复入口。
+普通 Agent 的 Promotion 使用「Continue in a Mote.」。目标选择、新建、准备进度和恢复都称 Mote。 在原选择区提交前说明这项工作会在选定的 Mote 内接续为 Thread，沿用现有选择和确认。工坊主画面以 Agent 与 Mote 的两种形体表现承接，使用石墨、金属与玉色玻璃，真实来源和目标沿原身份图形及名称呈现。新建入口说明新 Agent 将成为 Main。历史低于当前决定，原准备阻断新建时就地说明。完成提示来自原操作回执。窄面缩减图像占位，保留标题、状态、选择和恢复入口。
 
 目的地首层呈现资源选择，默认准确目标直接展示其可用 Agent；展示 Workspace／Group 放在按需展开的 `Show in` 中，切换展示位置保留已选资源。两组菜单各自可搜索、浏览与退出，不把全部资源与展示位置组合成一张长菜单。默认与明确选择的资格沿[接手行为合同](../behavior/session-recovery.md#接手原会话的工作)。
 
