@@ -71,21 +71,40 @@ type Inputs = { sessions: readonly SessionSnapshot[]; timelines: Record<string, 
 function focusInputs({ sessions, timelines, agentNames, config, scratchTopicSnapshots }: Inputs): Inputs {
   return { sessions, timelines, agentNames, config, scratchTopicSnapshots }
 }
-function focusScopeForSession(input: Pick<Inputs, 'config' | 'scratchTopicSnapshots'>, session: SessionSnapshot) {
-  const topics = scratchTopicsForConfig(input.config, input.scratchTopicSnapshots)
-  const workspace = workspaceForSession(input.config, session, topics)
-  const topicId = workspace ? scratchTopicIdFromWorkspacePath(workspace.path, session.workspacePath, topics) : null
-  return { workspace, topicId }
+type FocusScope = { workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; archived: boolean }
+
+function createFocusScopeReader({ config, scratchTopicSnapshots }: Pick<Inputs, 'config' | 'scratchTopicSnapshots'>) {
+  const scopes = new Map<string, Map<string, FocusScope>>()
+  let scratchTopics: ReturnType<typeof scratchTopicsForConfig> | undefined
+  return (session: SessionSnapshot): FocusScope => {
+    let hostScopes = scopes.get(session.hostId)
+    if (!hostScopes) {
+      hostScopes = new Map()
+      scopes.set(session.hostId, hostScopes)
+    }
+    const held = hostScopes.get(session.workspacePath)
+    if (held) return held
+
+    if (scratchTopics === undefined) scratchTopics = scratchTopicsForConfig(config, scratchTopicSnapshots)
+    const workspace = workspaceForSession(config, session, scratchTopics)
+    const topicId = workspace ? scratchTopicIdFromWorkspacePath(workspace.path, session.workspacePath, scratchTopics) : null
+    const topics = scratchTopicsForWorkspace(scratchTopicSnapshots, workspace)
+    const lane = focusLaneForSession(topicId, topics)
+    const archived = lane === 'pmo' && topics?.find(topic => topic.id === topicId)?.moteArchive?.state === 'archived'
+    const scope = { workspace, topicId, lane, archived }
+    hostScopes.set(session.workspacePath, scope)
+    return scope
+  }
 }
 export function focusNavigationSummary(input: Pick<Inputs, 'sessions' | 'config' | 'scratchTopicSnapshots'>, now = Date.now()) {
   let working = 0, requests = 0, errors = 0
+  const scopeFor = createFocusScopeReader(input)
   for (const session of input.sessions) {
     if (session.kind !== 'agent') continue
     // Results and Idle both contribute zero: counts need no conversation result or recap.
     const bucket = focusBucketForSession(session, false, now)
     if (bucket !== 'working' && bucket !== 'attention') continue
-    const { workspace, topicId } = focusScopeForSession(input, session)
-    if (focusLaneForSession(topicId, scratchTopicsForWorkspace(input.scratchTopicSnapshots, workspace)) === 'pmo') continue
+    if (scopeFor(session).lane === 'pmo') continue
     if (bucket === 'working') working++
     else {
       if (session.pendingInteraction || isNeedsYouState(session.status.state)) requests++
@@ -363,6 +382,7 @@ function createFocusProjectionCache() {
     const coordinationRows: FocusContext[] = []
     const retained = new Set<string>()
     const now = Date.now()
+    const scopeFor = createFocusScopeReader(input)
     for (const session of input.sessions) {
       // Focus scans Agent work; plain Terminals keep their original workbench and history.
       if (session.kind !== 'agent') continue
@@ -383,14 +403,11 @@ function createFocusProjectionCache() {
         continue
       }
       const sameOwner = old?.session && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots && old.config === input.config && old.session.hostId === session.hostId && old.session.workspacePath === session.workspacePath
-      const { workspace, topicId } = sameOwner ? old : focusScopeForSession(input, session)
+      const { workspace, topicId, lane, archived } = sameOwner ? old : scopeFor(session)
       let model: FocusContext | null = null
       let laneModel: FocusContext | null = null
       let coordinationModel: FocusContext | null = null
       let conversation: FocusConversationFacts | undefined
-      const topics = scratchTopicsForWorkspace(input.scratchTopicSnapshots, workspace)
-      const lane = focusLaneForSession(topicId, topics)
-      const archived = sameOwner ? old.archived : lane === 'pmo' && topics?.find(topic => topic.id === topicId)?.moteArchive?.state === 'archived'
       if (lane === 'pmo') {
         if (!archived && focusBucketForSession(session, false) === 'attention') pmoAttention.push(session.id)
         if (coordination) {
