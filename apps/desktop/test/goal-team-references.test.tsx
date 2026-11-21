@@ -124,7 +124,7 @@ it('relationship editing and a new Loop use native disclosures while an existing
     if (request.operation === 'demand.show') return { operation: 'demand.show', goalContinuations: [loop] } as never
     throw Error('Original receipt remains unknown')
   })
-  await button('Check')
+  await button('Refresh status')
   expect(team().querySelector('.goals-continuation__configure summary')?.textContent).toBe('Every 2 min · Loop settings')
   expect(team().querySelector('.goals-continuation__saved')?.closest('details')).toBeNull()
   await button('Check original start')
