@@ -480,7 +480,8 @@ export function createHostMoteGroups(options: {
         return record.delivery
       } catch (error) {
         const status = !record.key || error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' ? 'failed' : 'unknown'
-        const delivery = { ...record.delivery, status, issue: currentIssue(error) } satisfies MoteGroupDelivery
+        const { continuation: _continuation, ...previous } = record.delivery
+        const delivery = { ...previous, status, issue: currentIssue(error) } satisfies MoteGroupDelivery
         await store.saveDelivery(message.id, { ...record, delivery,
           recoverAt: (reconciling || stillMember && (status === 'unknown' || remote || !record.key)) ? Date.now() + recoveryDelay : null })
         return delivery
