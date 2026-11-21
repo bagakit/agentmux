@@ -14,6 +14,7 @@ const variants: Record<string, [string, string, string]> = {
   'hidden-work-reading': ['packages/client-ui/src/components/MoteConversationThreads.tsx', "visible={visible && view === 'work'}", 'visible={visible}'],
   'handson-wrong-agent': ['apps/desktop/src/renderer/src/components/MoteHandsonThreads.tsx', 'agentSessionId={agent.agentSessionId} identity={handsonEvent', 'agentSessionId="unrelated-agent" identity={handsonEvent'],
   'handson-wrong-zone': ['apps/desktop/src/renderer/src/lib/mote-handson.ts', ' || location.zoneId !== project.zoneId', ''],
+  'handson-keep-rejected-frozen': ['apps/desktop/src/renderer/src/components/MoteHandsonCreation.tsx', "if (thread.state === 'rejected')", 'if (false)'],
   'handson-link-to-work': ['apps/desktop/src/renderer/src/components/MoteSpaceFrame.tsx', "handsonOperation(explicitEntry.eventId) === undefined ? 'work' : 'handson'", "'work' as const"]
 }
 const mutation = process.env.AGENTMUX_THREAD_DISCOVERY_MUTATION

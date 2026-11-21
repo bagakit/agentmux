@@ -22,9 +22,9 @@ function nativeRendererInput(win, interactions, pane) {
       interactions.push({ kind: 'native-renderer-key', electronKey: key, expectedDOMKey: expected, events })
     }
     const factsOf = selector => `(() => { const node=${selector.startsWith('js:') ? selector.slice(3) : `document.querySelector(${JSON.stringify(selector)})`}; if(!node)return null; const r=node.getBoundingClientRect(); const x=r.x+r.width/2,y=r.y+r.height/2; const hit=document.elementFromPoint(x,y); return {connected:node.isConnected,visible:node.checkVisibility(),bounds:r.toJSON(),value:node.value,disabled:node.disabled,focused:document.activeElement===node,pseudoFocus:node.matches(':focus'),documentHasFocus:document.hasFocus(),cssHit:!!hit&&(hit===node||node.contains(hit)),x,y}; })()`
-    async function click(selector, { settleAfter = true } = {}) {
+    async function click(selector, { settleAfter = true, settleBefore = true } = {}) {
       await read(`(${selector.startsWith('js:') ? selector.slice(3) : `document.querySelector(${JSON.stringify(selector)})`})?.scrollIntoView({block:'nearest',inline:'nearest'})`)
-      await settle()
+      if (settleBefore) await settle()
       const facts = await read(factsOf(selector))
       assert.ok(facts && facts.connected && facts.visible && facts.bounds.width > 0 && facts.bounds.height > 0, 'Actual connected visible target: ' + selector)
       assert.equal(facts.cssHit, true, 'Actual CSS hit is the exact target: ' + selector)
