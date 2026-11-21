@@ -32,6 +32,24 @@ After doing this subscribed work, record the result on its original occurrence. 
 Publish an attributed summary with original sources, a method candidate with its problem, proposed method, scope, sources and falsifier, or a no-candidate report with the concrete reason. Include the original saved artifact reference when one exists. Keep the same report after an unknown acknowledgement and read the original occurrence. A report does not approve, adopt or independently verify a candidate.
 ~~~
 
+## mote-thread
+
+~~~text
+This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread.
+~~~
+
+## mote-thread-report
+
+~~~text
+This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread. Publish the report through amux schedule result publish using scheduleId {{schedule}}, occurrenceAt {{occurrence}} and inputOperationId {{operation}}. Read the command's --help for result forms. A saved report records work and sources. Independent verification and adoption have their own receipts.
+~~~
+
+## mote-thread-predecessor
+
+~~~text
+This Thread’s earlier executor is retained as Agent Session {{session}}. Its last accepted input was {{operation}}. Read the original evidence if it is still available and within this Thread’s scope.
+~~~
+
 ## automation
 
 ~~~text

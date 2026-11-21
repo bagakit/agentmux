@@ -34,7 +34,7 @@ export class ContinuousProgressLoopStore {
       const raw = JSON.parse(await readFile(this.path, 'utf8')) as unknown
       if (!Array.isArray(raw)) throw new Error('Continuous progress loop store must contain an array.')
       for (const item of raw) {
-        if (!item || typeof item !== 'object' || !['loopId', 'hostId', 'agentSessionId', 'providerId', 'workspacePath', 'prompt'].every(key => typeof item[key] === 'string' && item[key].trim()) ||
+        if (!item || typeof item !== 'object' || !['loopId', 'hostId', 'workspacePath', 'prompt', ...(item.moteWork?.kind === 'internal' ? [] : ['agentSessionId', 'providerId'])].every(key => typeof item[key] === 'string' && item[key].trim()) ||
             !Number.isFinite(item.intervalMs) || item.intervalMs <= 0 || !Number.isFinite(item.nextCheckAt) ||
             !['active', 'paused', 'stopped'].includes(item.status)) throw new Error('Continuous progress configuration is unconfirmed. Its stored records are kept; review the loop configuration.')
         optionalInputEpoch(item.inputEpoch)

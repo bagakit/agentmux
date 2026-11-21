@@ -1,3 +1,8 @@
+import { homeZoneId } from './mote-model.js'
+import { createMoteScheduleThreads } from './mote-schedule-threads.js'
+import { moteExecutorPriority } from '@agentmux/core/mote-preferences'
+import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
+import { readMoteQuickModeSource, moteQuickModeDefaults } from './mote-quick-mode-source.js'
 import { createMoteGroupMemberOrigin } from './mote-group-member-origin.js'
 import { createHostMoteChat } from './mote-chat.js'
 import { createHostMoteGroups, ownsMoteWork } from './mote-group.js'
@@ -255,6 +260,38 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       owns: (work, caller) => ownsMoteWork(main, originalRuntime().client, work, caller)
     })
   }
+  const spatialAgentControl = configurationPath ? createHostSpatialAgentControl({ configurationPath, spatial: spatialState, runtime: originalRuntime,
+    agentMuxContext: async request => await goals?.contextForSpatialOpen(request) }) : undefined
+  if (goals && moteMain && content?.files && spatialAgentControl && options.store instanceof AgentMuxFileAgentSessionStore) {
+    const files = content.files
+    const threads = createMoteScheduleThreads({
+      path: join(dirname(options.store.path), 'mote-schedule-threads.sqlite'),
+      client: () => originalRuntime().client,
+      async resource(work) {
+        const state = await spatialState.read()
+        const catalog = state && spatialCatalog(state.graph)
+        const mote = catalog?.spaces.find(space => space.spaceId === work.mote.spaceId && space.kind === 'mote')
+        if (!mote || work.mote.zoneId !== homeZoneId(mote.spaceId) || !catalog?.bindings.some(binding =>
+          binding.spaceId === mote.spaceId && binding.zoneId === work.mote.zoneId))
+          throw new AgentMuxError('The original Mote home is unconfirmed. Its arrangement and history are retained.', 'MOTE_SCHEDULE_THREAD_UNCONFIRMED')
+        const { source, mode } = await readMoteQuickModeSource(files, work.mote)
+        const resource = source.resource
+        if (!resource || resource.hostId !== 'local' || !resource.zonePath)
+          throw new AgentMuxError('The original Mote directory is unconfirmed. Its arrangement and history are retained.', 'MOTE_SCHEDULE_THREAD_UNCONFIRMED')
+        return { path: resource.zonePath, executors: () => moteExecutorPriority(moteQuickModeDefaults(mode)) }
+      },
+      async launch(work, operationId, executor, assertCurrent, inputEpoch) {
+        const result = await spatialAgentControl({ operation: 'agent.open', schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION,
+          requestId: operationId, content: { kind: 'new-agent', executorId: executor, ...(inputEpoch === undefined ? {} : { inputEpoch }) },
+          destination: { spaceId: work.mote.spaceId, zoneId: work.mote.zoneId, newTab: true }, focus: false },
+          { transport: 'unix', assertCurrent })
+        if (result?.operation !== 'agent.open' || !result.agent || result.agent.createOperationId !== operationId || result.save.diskDurability !== 'confirmed')
+          throw new AgentMuxError('The original Thread launch is unconfirmed. Inspect the same creation operation.', 'MOTE_SCHEDULE_THREAD_UNCONFIRMED')
+        return result.agent.agentSessionId
+      }
+    })
+    goals.schedules.setMoteScheduleThreads(threads)
+  }
   const service = {
     spatialState,
     ...(moteGroups ? { moteGroups } : {}),
@@ -268,7 +305,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     ...(options.hostConfiguration ? { hostConfiguration: options.hostConfiguration } : {}),
     ...(moteDialogue ? { moteDialogue } : {}),
     ...(moteQuickPreferences ? { moteQuickPreferences } : {}),
-    ...(configurationPath ? { spatialAgentControl: createHostSpatialAgentControl({ configurationPath, spatial: spatialState, runtime: originalRuntime, agentMuxContext: async request => await goals?.contextForSpatialOpen(request) }) } : {}),
+    ...(spatialAgentControl ? { spatialAgentControl } : {}),
     ...(mobileIncidents ? { clientIncidents: mobileIncidents.clientIncidents, mobileWebReports: mobileIncidents.mobileWebReports } : {}),
     ...(configurationPath ? { settingsResources: createHostSettingsResourceRead(configurationPath), appearance: createHostAppearanceObservation(configurationPath) } : {}),
     ...content,

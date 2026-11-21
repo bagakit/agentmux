@@ -395,6 +395,9 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "note": "Original schedule: {{schedule}}. Use amux schedule inspect --help to read it.",
     "check-in": "Ask at most one short, concrete question about the user’s confirmed goal or unfinished commitment in this conversation. Say when relevant context is missing. Finish quietly when there is nothing useful to ask.",
     "report-result": "After doing this subscribed work, record the result on its original occurrence. Run amux schedule inspect --help and inspect schedule {{schedule}}. The current original input has reference.futureIntent.occurrenceAt and reference.inputKey. Use attemptId when present, otherwise submissionId, as inputOperationId. Use only the original input of this work. Read amux schedule result publish --help for the exact request and result forms.\n\nPublish an attributed summary with original sources, a method candidate with its problem, proposed method, scope, sources and falsifier, or a no-candidate report with the concrete reason. Include the original saved artifact reference when one exists. Keep the same report after an unknown acknowledgement and read the original occurrence. A report does not approve, adopt or independently verify a candidate.",
+    "mote-thread": "This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread.",
+    "mote-thread-report": "This is scheduled Mote work in Thread {{thread}}. Use authorized work from this Mote’s workspace. Keep the scope, evidence and follow-ups attached to this Thread. Publish the report through amux schedule result publish using scheduleId {{schedule}}, occurrenceAt {{occurrence}} and inputOperationId {{operation}}. Read the command's --help for result forms. A saved report records work and sources. Independent verification and adoption have their own receipts.",
+    "mote-thread-predecessor": "This Thread’s earlier executor is retained as Agent Session {{session}}. Its last accepted input was {{operation}}. Read the original evidence if it is still available and within this Thread’s scope.",
     "automation": "Original continuation: {{automation}}.",
     "dreaming-rsi": "Run one DreamingRSI review for this Agent. Read only authorized records for the original work. Look for one recurring failure or repeated correction worth turning into a reusable method. If there is insufficient evidence, report that outcome and end the turn.\n\nWhen there is a candidate, retain the problem, proposed change and rationale, scope, counterexample, source references, and any version it would replace. Save the candidate through the original workspace's authorized file or knowledge entrypoint and verify the saved contents by reading them back. Keep the current method and original evidence. Report the exact candidate location and distinguish a saved candidate, actual use in later work, independent validation, and adoption. Compare against the old method with the same inputs where possible. Include both the historical failure and a similar situation outside the rule's scope. Use the original authority, evaluation, and rollback path for any subsequent adoption.",
     "daily-work-plan": "Review the confirmed commitments and active work relevant to this Agent for the day. Identify the most useful next steps and any blocker that needs a decision. Use original work references, and distinguish proposals from accepted commitments. If there is no actionable work, say so briefly. Report in the original conversation.",
@@ -863,6 +866,19 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     "check-in": [],
     "report-result": [
       "schedule"
+    ],
+    "mote-thread": [
+      "thread"
+    ],
+    "mote-thread-report": [
+      "thread",
+      "schedule",
+      "occurrence",
+      "operation"
+    ],
+    "mote-thread-predecessor": [
+      "session",
+      "operation"
     ],
     "automation": [
       "automation"

@@ -1,3 +1,4 @@
+import { continuousProgressRequestDigest } from '../continuous-progress-scheduler.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
@@ -5,7 +6,10 @@ import type { ScheduleParamsMap, ScheduleResultMap } from '../public-rpc-schedul
 
 /** An authorized assignment follows the coordinating Mote, independently of Main rotation. */
 export type MoteScheduledRecipient = { moteId: string; generation: string }
+export type MoteScheduleThreadPolicy = 'reuse' | 'per-occurrence'
+export type MoteInternalSchedule = { kind: 'internal'; mote: MotePreferencesTarget; thread: MoteScheduleThreadPolicy }
 export type MoteScheduledWork = { mote: MotePreferencesTarget } & (
+  MoteInternalSchedule |
   { kind: 'direct'; peer: MotePreferencesTarget } |
   { kind: 'group'; groupId: string; recipients: MoteScheduledRecipient[] })
 
@@ -15,9 +19,15 @@ export type MoteWorkOccurrence = {
   operationId: string
 }
 
+export function moteScheduleInputOperationId(scheduleId: string, occurrenceAt: number): string {
+  return 'schedule-input-' + continuousProgressRequestDigest([scheduleId, occurrenceAt])
+}
+
 export type MoteWorkPublication = Omit<MoteWorkOccurrence, 'scheduleId'> & {
   conversationId: string
   messageId: string
+  agentSessionId?: string
+  runId?: string
 }
 
 export type MoteScheduleContext = {
@@ -28,8 +38,14 @@ export type MoteScheduleContext = {
 export function parseMoteScheduledWork(value: unknown): MoteScheduledWork {
   const code = 'CONTROL_PROTOCOL_ERROR'
   const invalid = (): never => { throw new AgentMuxError('The original Mote assignment audience is invalid.', code) }
-  const entry = rpcRecord(value, ['kind', 'mote', 'peer', 'groupId', 'recipients'], code)
+  const entry = rpcRecord(value, ['kind', 'mote', 'peer', 'groupId', 'recipients', 'thread'], code)
   const mote = parseMotePreferencesTarget(entry.mote, code)
+  if (entry.kind === 'internal') {
+    if (entry.peer !== undefined || entry.groupId !== undefined || entry.recipients !== undefined ||
+        (entry.thread !== 'reuse' && entry.thread !== 'per-occurrence')) return invalid()
+    return { kind: 'internal', mote, thread: entry.thread }
+  }
+  if (entry.thread !== undefined) return invalid()
   if (entry.kind === 'direct') {
     const peer = parseMotePreferencesTarget(entry.peer, code)
     if (mote.spaceId === peer.spaceId || entry.groupId !== undefined || entry.recipients !== undefined) return invalid()

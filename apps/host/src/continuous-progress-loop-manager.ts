@@ -10,12 +10,14 @@ import { parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHis
 import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
-import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE } from '@agentmux/core/schedule'
+import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE, parseAgentScheduleTiming, type AgentScheduleTiming } from '@agentmux/core/schedule'
 import { decideCheckIn, type CheckInObservation } from './agent-schedule-check-in.js'
 import type { ContinuousProgressDefinitionReference, ContinuousProgressGuidanceAdoption } from '@agentmux/core'
 import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProgressInputReading } from '@agentmux/core'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
-import type { MoteWorkOccurrence, MoteWorkPublication, ScheduleCallContext } from '@agentmux/core/schedule-rpc'
+import { scheduleRequestDigest, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext } from '@agentmux/core/schedule-rpc'
+import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
+import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { createDefaultAgentMuxPluginRegistry, scheduleMatchesSubscription, type AgentMuxPluginRegistry } from '@agentmux/core'
 
 export type LoopTickOutcome = 'sent' | 'skipped' | 'unknown' | 'not-applied'
@@ -31,8 +33,8 @@ export type GoalProgressOwner = {
 /** In-process producer context for the original managed schedule. Public schedule.create cannot set it. */
 type ScheduleOwnerContext = ScheduleCallContext & { managedScheduleNote?: string }
 type MoteWorkOwner = {
-  dispatch(work: NonNullable<ContinuousProgressLoop['moteWork']>, body: string, occurrence: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }>
-  readHistory(work: NonNullable<ContinuousProgressLoop['moteWork']>, query: ScheduleHistoryQuery, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading>
+  dispatch(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, body: string, occurrence: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }>
+  readHistory(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, query: ScheduleHistoryQuery, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading>
   owns(work: NonNullable<ContinuousProgressLoop['moteWork']>, caller: NonNullable<AgentMuxRpcCallContext['caller']>): Promise<boolean>
 }
 export type GoalProgressStart = ContinuousProgressTarget & { goalId: string; alignmentRevision: number; intervalMs: number; operationId: string; prompt: string; inputEpoch?: string; creationRequestDigest?: string; goalInstruction?: string }
@@ -89,6 +91,8 @@ export class ContinuousProgressLoopManager {
   private schedulePlugins: Promise<SchedulePlugins> | undefined
   private maintenanceOwner: MaintenanceSourceOwner | undefined
   private moteWorkOwner: MoteWorkOwner | undefined
+  private moteThreads: ReturnType<typeof createMoteScheduleThreads> | undefined
+  setMoteScheduleThreads(owner: ReturnType<typeof createMoteScheduleThreads>): void { this.moteThreads = owner }
   setMoteWorkOwner(owner: MoteWorkOwner): void { this.moteWorkOwner = owner }
   private readonly maintenanceChecks = new Set<Promise<{ owner: MaintenanceSourceOwner; error: unknown } | null>>()
   private maintenanceController: AbortController | undefined
@@ -666,13 +670,29 @@ export class ContinuousProgressLoopManager {
       await assertCurrent()
       const loop = this.scheduler.get(reference.scheduleId)
       if (!loop?.subscription) throw new AgentMuxError('The original subscription is unknown at this Host.', 'UNKNOWN_SCHEDULE')
-      if (reporter && (reporter.hostId !== loop.hostId || reporter.agentSessionId !== loop.agentSessionId))
+      const internal = loop.moteWork?.kind === 'internal'
+      if (reporter && (reporter.hostId !== loop.hostId || !internal && reporter.agentSessionId !== loop.agentSessionId))
         throw new AgentMuxError('Only the original Agent can report this input. The original Schedule remains available.', 'CONTROL_PERMISSION_DENIED')
       const saved = await this.store.readResult(reference)
       await assertCurrent()
-      if (!request || !reporter) return { record: saved } as ScheduleResultMap[M]
+      if (!request || !reporter) {
+        if (reporter && internal) {
+          const author = saved?.author ?? await this.moteThreads?.reportingInput(loop.loopId, reference.occurrenceAt, reference.inputOperationId)
+          if (author?.agentSessionId !== reporter.agentSessionId)
+            throw new AgentMuxError('The report belongs to another original Thread Agent.', 'CONTROL_PERMISSION_DENIED')
+          await assertCurrent()
+        }
+        return { record: saved } as ScheduleResultMap[M]
+      }
       const publication = { ...request, definition: loop.subscription.definition.reference, author: reporter }
       if (saved) return { record: reconcileScheduleResult(saved, publication), diskDurability: 'confirmed' } as ScheduleResultMap[M]
+      if (internal) {
+        const author = await this.moteThreads?.reportingInput(loop.loopId, reference.occurrenceAt, reference.inputOperationId)
+        if (author?.agentSessionId !== reporter.agentSessionId || author.runId !== reporter.runId)
+          throw new AgentMuxError('This report requires the original admitted Thread input and Run.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
+        const record = await this.store.publishResult({ ...publication, publishedAt: this.now() }, assertCurrent)
+        return { record, diskDurability: 'confirmed' } as ScheduleResultMap[M]
+      }
       const owner = this.futureInputs
       if (!owner?.readHistory)
         throw new AgentMuxError('The original scheduled input cannot be checked. Keep the same occurrence and result.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
@@ -695,7 +715,7 @@ export class ContinuousProgressLoopManager {
         (context?.caller || !context?.principal || !['user','device'].includes(context.principal.kind))) throw new AgentMuxError('Quiet follow-up requires explicit opt-in from the authenticated user or device. Existing arrangements and manual input remain available.', 'SCHEDULE_CHECK_IN_OPT_IN_REQUIRED')
     if (method === 'schedule.list' || method === 'schedule.inspect') return this.callOwned(method, params, context)
     const create = params as ScheduleParamsMap['schedule.create']
-    const key = method === 'schedule.create' ? create.managedSource ? 'managed:' + create.managedSource.sourceId : create.checkIn ? 'checkin:' + JSON.stringify([create.target.hostId, create.target.agentSessionId, create.target.providerId, create.target.workspacePath]) : `create:${create.operationId}` :
+    const key = method === 'schedule.create' ? create.managedSource ? 'managed:' + create.managedSource.sourceId : create.checkIn && create.target ? 'checkin:' + JSON.stringify([create.target.hostId, create.target.agentSessionId, create.target.providerId, create.target.workspacePath]) : `create:${create.operationId}` :
       method === 'schedule.subscribe' ? `create:${(params as ScheduleParamsMap['schedule.subscribe']).operationId}` : (params as ScheduleParamsMap['schedule.pause']).scheduleId
     return await this.scheduleMutation(key, () => this.callOwned(method, params, context, pauseReason))
   }
@@ -724,7 +744,7 @@ export class ContinuousProgressLoopManager {
     try {
       const owner = this.moteWorkOwner
       result = await awaitUntilCancelled(async () => work
-        ? owner?.readHistory(work, query, loop.lastMotePublication)
+        ? work.kind === 'internal' ? this.moteThreads?.readHistory(query) : owner?.readHistory(work, query, loop.lastMotePublication)
         : this.futureInputs?.readHistory?.(loop, query, context), signal)
     } catch (error) {
       signal.throwIfAborted()
@@ -741,8 +761,9 @@ export class ContinuousProgressLoopManager {
     await this.start()
     const scope = { executionScope: 'connected-host' as const }
     if (method === 'schedule.list') {
-      const { target, scope: directory } = params as ScheduleParamsMap['schedule.list']
-      const schedules = this.scheduler.list(target ?? directory).filter(isAgentSchedule)
+      const { target, scope: directory, mote } = params as ScheduleParamsMap['schedule.list']
+      const schedules = mote ? this.scheduler.listMoteSchedules(mote) : this.scheduler.list(target ?? directory)
+        .filter(loop => isAgentSchedule(loop) && (!directory && !target || loop.moteWork?.kind !== 'internal'))
       const caller = context?.caller
       const visible = caller ? (await Promise.all(schedules.map(async loop => !loop.moteWork || await this.moteWorkOwner?.owns(loop.moteWork, caller) ? loop : null)))
         .filter(loop => loop !== null) : schedules
@@ -762,11 +783,13 @@ export class ContinuousProgressLoopManager {
       return { ...scope, schedule, ...(input ? { input } : {}) } as ScheduleResultMap[M]
     }
     if (method === 'schedule.create' || method === 'schedule.subscribe') {
-      let p: ScheduleParamsMap['schedule.create']
+      const original = params as ScheduleParamsMap['schedule.create'] | ScheduleParamsMap['schedule.subscribe']
+      if (original.mote) return await this.createMoteSchedule(original, context) as ScheduleResultMap[M]
+      let p: ScheduleParamsMap['schedule.create'] & { target: ContinuousProgressTarget }
       let subscription: ContinuousProgressLoop['subscription']
       if (method === 'schedule.subscribe') {
         const request = params as ScheduleParamsMap['schedule.subscribe']
-        await this.authorizeCaller(request.target, context)
+        await this.authorizeCaller(request.target!, context)
         const existing = this.list().find(loop => loop.creationOperationId === request.operationId)
         if (existing) {
           if (!scheduleMatchesSubscription(existing, request)) throw new AgentMuxError('This operation belongs to another arrangement or definition. Inspect the original operation.', 'SCHEDULE_OPERATION_CONFLICT')
@@ -776,10 +799,10 @@ export class ContinuousProgressLoopManager {
         const definition = registry.scheduleDefinition(request.definition)
         if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable. Read the Host catalog again. Existing arrangements and Agents are retained.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
         subscription = { definition: definition.entry, requestDigest: continuousProgressRequestDigest(request) }
-        p = { target: request.target, operationId: request.operationId, ...optionalInputEpoch(request.inputEpoch),
+        p = { target: request.target!, operationId: request.operationId, ...optionalInputEpoch(request.inputEpoch),
           prompt: definition.prompt, ...(request.timing ?? definition.entry.defaultTiming) }
       } else {
-        p = params as ScheduleParamsMap['schedule.create']
+        p = params as typeof p
       }
       if (p.checkIn && (context?.caller || !context?.principal || !['user','device'].includes(context.principal.kind))) throw new AgentMuxError('Quiet follow-up requires explicit opt-in from the authenticated user or device. Existing arrangements and manual input remain available.', 'SCHEDULE_CHECK_IN_OPT_IN_REQUIRED')
       if (p.managedSource && context?.caller) throw new AgentMuxError('Standing maintenance requires the original person/device configuration owner.', 'CONTROL_PERMISSION_DENIED')
@@ -851,6 +874,50 @@ export class ContinuousProgressLoopManager {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
+  private async createMoteSchedule(request: ScheduleParamsMap['schedule.create'] | ScheduleParamsMap['schedule.subscribe'],
+    context?: ScheduleOwnerContext): Promise<ScheduleResultMap['schedule.create']> {
+    const route = request.mote!
+    const work: MoteInternalSchedule = { kind: 'internal', mote: route.target, thread: route.thread ?? 'reuse' }
+    if (!context?.caller && (!context?.principal || !['user', 'device'].includes(context.principal.kind)))
+      throw new AgentMuxError('Scheduling for a Mote requires its original authorized person or Main.', 'CONTROL_PERMISSION_DENIED')
+    if (context?.caller && !await this.moteWorkOwner?.owns(work, context.caller))
+      throw new AgentMuxError('Only the authenticated Main can schedule work for this Mote.', 'CONTROL_PERMISSION_DENIED')
+    const existing = this.scheduler.findCreation(request.operationId)
+    const scope = { executionScope: 'connected-host' as const, diskDurability: 'confirmed' as const }
+    if (existing) {
+      const same = 'definition' in request ? scheduleMatchesSubscription(existing, request) : !existing.subscription && scheduleMatchesCreation(existing, request)
+      if (!same) throw new AgentMuxError('The original operation belongs to another arrangement.', 'SCHEDULE_OPERATION_CONFLICT')
+      return { ...scope, schedule: await this.confirmScheduleSnapshot(existing.loopId) }
+    }
+    const owner = this.moteThreads
+    if (!owner) throw new AgentMuxError('The original Mote Thread owner is unavailable.', 'CONTROL_UNAVAILABLE')
+    const resource = await owner.resource(work)
+    let prompt: string, timing: AgentScheduleTiming
+    let subscription: ContinuousProgressLoop['subscription']
+    if ('definition' in request) {
+      const { registry } = await (this.schedulePlugins ??= this.readPlugins())
+      const definition = registry.scheduleDefinition(request.definition)
+      if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
+      prompt = definition.prompt
+      timing = request.timing ?? definition.entry.defaultTiming
+      subscription = { definition: definition.entry, requestDigest: scheduleRequestDigest(request) }
+    } else {
+      prompt = request.prompt
+      const { calendar, afterMs, everyMs } = request
+      timing = parseAgentScheduleTiming({ calendar, afterMs, everyMs })
+    }
+    const now = this.now()
+    const nextDue = timing.calendar ? nextCalendarOccurrence(timing.calendar, now) : now + (timing.afterMs ?? timing.everyMs!)
+    if (nextDue === null || !Number.isSafeInteger(nextDue) || !Number.isFinite(new Date(nextDue).getTime()))
+      throw new AgentMuxError('Choose a representable future occurrence.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
+    await context?.assertCurrent?.()
+    const saved = this.scheduler.createSchedule({ hostId: work.mote.expectedResource.hostId, workspacePath: resource.path,
+      agentSessionId: '', providerId: '', moteWork: work, prompt, nextDue, operationId: request.operationId,
+      creationRequestDigest: scheduleRequestDigest(request), ...timing,
+      ...(subscription ? { subscription } : {}) })
+    return { ...scope, schedule: await this.confirmScheduleSnapshot(saved.loopId) }
+  }
+
   private async authorizeCaller(target: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'moteWork'>, context?: AgentMuxRpcCallContext): Promise<void> {
     if (!context?.caller) return
     if (target.moteWork) {
@@ -1531,7 +1598,8 @@ export class ContinuousProgressLoopManager {
   private async runMoteWork(loop: ContinuousProgressLoop, checkAt: number, delivery: { controller: AbortController; inputStarted: boolean }): Promise<void> {
     const { loopId, moteWork, nextCheckAt: occurrenceAt } = loop
     const owner = this.moteWorkOwner
-    if (!moteWork || !owner) return
+    const threads = this.moteThreads
+    if (!moteWork || (moteWork.kind === 'internal' ? !threads : !owner)) return
     const operationId = `scheduled/${loopId}/${occurrenceAt}`
     const assertCurrent = async () => {
       if (delivery.controller.signal.aborted || this.require(loopId).status !== 'active' ||
@@ -1543,18 +1611,33 @@ export class ContinuousProgressLoopManager {
     try {
       await assertCurrent()
       delivery.inputStarted = true
-      const publication = await owner.dispatch(moteWork, loop.prompt, { scheduleId: loopId, occurrenceAt, operationId,
-        ...(loop.lastMotePublication ? { previous: loop.lastMotePublication } : {}) }, assertCurrent)
+      const occurrence = { scheduleId: loopId, occurrenceAt, operationId, ...(loop.lastMotePublication ? { previous: loop.lastMotePublication } : {}) }
+      const publication = moteWork.kind === 'internal'
+        ? await threads!.dispatch(moteWork, loop.prompt, occurrence, assertCurrent, Boolean(loop.subscription), loop.workspacePath)
+        : await owner!.dispatch(moteWork, loop.prompt, occurrence, assertCurrent)
       const { pendingCompletion: _, ...settled } = this.require(loopId)
       const status = settled.status
       this.completeScheduledOccurrence(settled, occurrenceAt, checkAt)
       if (status !== 'active' && settled.status === 'active') settled.status = status
-      settled.lastDecision = 'The assignment was saved in its original conversation. Read that message for member delivery.'
+      settled.lastDecision = moteWork.kind === 'internal' ? 'The original Thread accepted this occurrence.'
+        : 'The assignment was saved in its original conversation. Read that message for member delivery.'
       this.scheduler.replace(loopId, { ...settled, lastOutcome: 'sent', lastMotePublication: { ...publication, operationId, occurrenceAt } })
       this.deferredChecks.delete(loopId)
     } catch (error) {
-      if (this.require(loopId).status === 'active') this.deferCheck(loopId, checkAt)
-      this.patch(loopId, { lastOutcome: 'unknown', lastDecision: error instanceof Error ? error.message : String(error) })
+      const current = this.require(loopId)
+      const lastDecision = error instanceof Error ? error.message : String(error)
+      if (moteWork.kind === 'internal' && error instanceof AutomaticInputNotDispatchedError && current.status === 'active') {
+        const { pendingCompletion: _, ...settled } = current
+        const { lastOccurrenceAt } = settled
+        this.completeScheduledOccurrence(settled, occurrenceAt, checkAt)
+        if (lastOccurrenceAt === undefined) delete settled.lastOccurrenceAt
+        else settled.lastOccurrenceAt = lastOccurrenceAt
+        this.scheduler.replace(loopId, { ...settled, lastOutcome: 'skipped', lastDecision })
+        this.deferredChecks.delete(loopId)
+      } else {
+        if (current.status === 'active') this.deferCheck(loopId, checkAt)
+        this.patch(loopId, { lastOutcome: 'unknown', lastDecision })
+      }
     }
     await this.persist(loopId)
   }

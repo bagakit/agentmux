@@ -1,3 +1,4 @@
+import type { MotePreferencesTarget } from './mote/preferences.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 export * from './continuous-progress-definition.js'
@@ -126,6 +127,7 @@ export type ContinuousProgressSchedulerOptions = {
 export class ContinuousProgressScheduler {
   private readonly now: () => number
   private readonly id: () => string
+  private moteLoops = new Map<string, Map<string, number>>()
   private loops = new Map<string, ContinuousProgressLoop>()
   private readonly sourceLoops = new Map<string, Map<string, number>>()
   private readonly targetLoops = new Map<string, Map<string, number>>()
@@ -138,6 +140,7 @@ export class ContinuousProgressScheduler {
 
   restore(records: readonly ContinuousProgressLoop[]): void {
     this.loops = new Map(records.map((record) => [record.loopId, structuredClone(record)]))
+    this.moteLoops.clear()
     this.targetLoops.clear()
     this.sourceLoops.clear()
     this.nextOrdinal = 0
@@ -162,6 +165,22 @@ export class ContinuousProgressScheduler {
     return [...(this.sourceLoops.get(sourceId) ?? [])].sort((a,b) => a[1]-b[1]).map(([id]) => structuredClone(this.loops.get(id)!))
   }
 
+  listMoteSchedules(target: MotePreferencesTarget): ContinuousProgressLoop[] {
+    return [...(this.moteLoops.get(this.moteKey(target)) ?? [])]
+      .sort((a, b) => a[1] - b[1]).map(([id]) => structuredClone(this.loops.get(id)!))
+  }
+
+  findCreation(operationId: string): ContinuousProgressLoop | undefined {
+    for (const loop of this.loops.values()) {
+      if (loop.creationOperationId === operationId) return structuredClone(loop)
+    }
+  }
+
+  private moteKey({ spaceId, zoneId, expectedResource }: MotePreferencesTarget): string {
+    const { hostId, workspaceId, workspacePath } = expectedResource
+    return JSON.stringify([spaceId, zoneId, hostId, workspaceId, workspacePath])
+  }
+
   get(loopId: string): ContinuousProgressLoop | undefined {
     const loop = this.loops.get(loopId)
     return loop ? structuredClone(loop) : undefined
@@ -180,6 +199,10 @@ export class ContinuousProgressScheduler {
     const key = this.targetKey(loop), entries = this.targetLoops.get(key) ?? new Map<string, number>()
     entries.set(loop.loopId, ordinal)
     this.targetLoops.set(key, entries)
+    if (loop.moteWork) {
+      const key = this.moteKey(loop.moteWork.mote), schedules = this.moteLoops.get(key) ?? new Map<string, number>()
+      schedules.set(loop.loopId, ordinal); this.moteLoops.set(key, schedules)
+    }
     if (loop.managedSource) {
       const sources = this.sourceLoops.get(loop.managedSource.sourceId) ?? new Map<string, number>()
       sources.set(loop.loopId, ordinal); this.sourceLoops.set(loop.managedSource.sourceId, sources)
@@ -194,6 +217,11 @@ export class ContinuousProgressScheduler {
     if (oldKey !== undefined && oldKey !== this.targetKey(loop)) {
       oldEntries!.delete(loop.loopId)
       if (!oldEntries!.size) this.targetLoops.delete(oldKey)
+    }
+    const oldMote = previous?.moteWork && this.moteKey(previous.moteWork.mote)
+    if (oldMote && (!loop.moteWork || oldMote !== this.moteKey(loop.moteWork.mote))) {
+      const schedules = this.moteLoops.get(oldMote)!
+      schedules.delete(loop.loopId); if (!schedules.size) this.moteLoops.delete(oldMote)
     }
     if (previous?.managedSource && previous.managedSource.sourceId !== loop.managedSource?.sourceId) {
       const entries = this.sourceLoops.get(previous.managedSource.sourceId)!
@@ -222,7 +250,10 @@ export class ContinuousProgressScheduler {
   requestCheck(loopId: string): ContinuousProgressLoop { return this.update(loopId, { nextCheckAt: this.now() }) }
 
   createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; subscription?: ContinuousProgressLoop['subscription'] }): ContinuousProgressLoop {
-    if (!input.hostId || !input.agentSessionId || !input.providerId || !input.workspacePath || !input.prompt.trim() || (!Number.isSafeInteger(input.nextDue) || input.nextDue < 0)) throw new Error('An exact schedule target, message and next occurrence are required.')
+    const internal = input.moteWork?.kind === 'internal'
+    if (!input.hostId || (internal ? input.agentSessionId !== '' || input.providerId !== '' : !input.agentSessionId || !input.providerId) ||
+        !input.workspacePath || !input.prompt.trim() || (!Number.isSafeInteger(input.nextDue) || input.nextDue < 0))
+      throw new Error('An exact schedule target, message and next occurrence are required.')
     const timing = parseAgentScheduleTiming({ calendar: input.calendar, afterMs: input.afterMs, everyMs: input.everyMs, checkIn: input.checkIn })
     const loopId = this.id()
     const loop: ContinuousProgressLoop = { ...optionalInputEpoch(input.inputEpoch),loopId, hostId: input.hostId, agentSessionId: input.agentSessionId, providerId: input.providerId, workspacePath: input.workspacePath,
