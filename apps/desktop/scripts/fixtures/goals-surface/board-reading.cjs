@@ -27,6 +27,14 @@ function sample() {
     ...review.grounding, submissionId: 'unverified-recovery-report', summary: 'The original workspace reopened. The previous drafts could not be checked.',
     checks: [{ criterionId: 'restored', outcome: 'unknown', note: 'The prior draft evidence is unavailable.', evidence: [] }]
   } }
+  const needsAdvance = { ...base, id: 'unstarted-workspace', title: 'Advance the workspace recovery plan', status: 'in_progress',
+    alignment: review.alignment, closureBasis: 'unstarted-workspace-basis' }
+  const advanceReceipt = { operationId: 'original-advance', requestOperationIds: ['second-advance'], expectedScope: 'original-advance-scope',
+    executions: [], supervisorAgentSessionId: 'navigation-editor', context: '{}', requestedBy: { kind: 'user', id: 'owner' }, requestedAt: createdAt,
+    attempts: [{ operationId: 'advance-input', actionOperationId: 'original-advance', intentId: 'advance-input', preparedAt: createdAt, attemptedAt: createdAt,
+      target: { hostId: 'workstation', agentSessionId: 'navigation-editor', runId: 'original-navigation-run', providerId: 'codex', workspacePath: '/workspace' },
+      agentMuxNote: 'Advance the original workspace recovery plan.' }] }
+  const advancing = { ...needsAdvance, id: 'advancing-workspace', title: 'Continue the restored workspace', supervisorSessionId: advanceReceipt.supervisorAgentSessionId, patrols: [advanceReceipt] }
   const justClosedAt = Date.now() - 86_400_000
   const retained = { ...base, id: 'retained-release', title: 'Close the previous release', status: 'done', updatedAt: justClosedAt,
     closures: [{ operationId: 'release-closeout', reason: 'No further follow-up is needed.',
@@ -37,6 +45,7 @@ function sample() {
     { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done', closureBasis: 'document-closeout' },
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
     needsVerification,
+    needsAdvance, advancing,
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
     review, unverifiedReview, retained, archived,
     { ...base, id: 'handed-off-closeout', title: 'Verify the saved work', status: 'in_progress', closureBasis: 'active-closeout',
@@ -50,8 +59,10 @@ function sample() {
     input: { state: 'unknown', retainedReceipt: themeStart.receipt } }]
   observations[needsVerification.id].responsibility = { scope: '{}', observedAt: createdAt, executions: [],
     supervisor: { agentSessionId: themeStart.agentSessionId, state: 'unknown', reason: 'The original Host binding is unconfirmed.' } }
+  observations[advancing.id].patrols = [advanceReceipt]
+  observations[advancing.id].patrolObservations = [{ operationId: advanceReceipt.operationId, state: 'delivered', reason: 'Original input accepted.' }]
   return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: review.id, unverifiedReviewGoal: unverifiedReview.id,
-    retainedGoal: retained.id, archivedGoal: archived.id, needsVerification: needsVerification.id }
+    retainedGoal: retained.id, archivedGoal: archived.id, needsVerification: needsVerification.id, needsAdvance: needsAdvance.id, advancing: advancing.id }
 }
 
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -65,7 +76,7 @@ const pressEnter = async session => {
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) => {
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
-  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal, needsVerification } = input
+  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal, needsVerification, needsAdvance, advancing } = input
   const original = inventory.find(goal => goal.id === startGoal)?.dispatches.find(start => start.execution === 'finite' && typeof start.prompt === 'string')
   const done = inventory.find(goal => goal.id === unverifiedGoal)
   assert.ok(original && done?.status === 'done' && !done.grounding && !done.alignment)
@@ -259,6 +270,25 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await take(width + '-' + theme + '-verification-picker', width)
       await click(q('.goal-agent-picker [aria-label="Close Agent picker"]'))
       await waitFor(`!${picker}`)
+      await back()
+    }
+    if (needsAdvance && advancing) {
+      await open(needsAdvance)
+      const choose = q(detail + ' .goal-handoff-options .goals-detail__current-work')
+      assert.equal(await evaluate(choose + '?.textContent'), 'Choose Supervisor to advance')
+      await take(width + '-' + theme + '-advance-detail', width)
+      await click(choose)
+      const picker = q('.goal-agent-picker')
+      await waitFor(`${picker}?.querySelector('button[type="submit"]')?.textContent === 'Assign and advance'`)
+      await take(width + '-' + theme + '-advance-picker', width)
+      await click(q('.goal-agent-picker [aria-label="Close Agent picker"]'))
+      await waitFor(`!${picker}`)
+      await back()
+      await open(advancing)
+      await waitFor(`${q(detail + ' [data-goal-detail-stage]')}?.textContent.includes('Goal advance request delivered')`)
+      assert.ok(await evaluate(`${q(detail)}.textContent.includes('Advancement requested')`))
+      assert.ok(await evaluate(`${q(detail)}.textContent.includes('Original request and input')`))
+      await take(width + '-' + theme + '-advance-receipt', width)
       await back()
     }
     if (reviewGoal) {

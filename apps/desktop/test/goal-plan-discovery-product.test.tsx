@@ -790,7 +790,7 @@ it('lets a person assign and inspect through the selected original Supervisor', 
   }, { timeout: 10_000 })
   const writes = [...fixture.core.writes]
   expect(writes.length).toBeGreaterThan(0)
-  const sameOperation = await cli(['goal', 'patrol', '--goal', goalId, '--operation-id', patrol.operationId, '--expect-supervisor', JSON.stringify(target)])
+  const sameOperation = await cli(['goal', 'patrol', '--goal', goalId, '--operation-id', patrol.operationId, '--expect-supervisor', JSON.stringify(target), '--assign-at-updated-at', String(original.updatedAt)])
   expect(sameOperation.code, sameOperation.stderr + sameOperation.stdout).toBe(0)
   await expect(fixture.host.rpc.call('goal.patrol', { goalId, operationId: patrol.operationId,
     expectedSupervisor: { ...target, runId: 'another-run' } })).rejects.toThrow(/original operation belongs to another/)
@@ -800,6 +800,75 @@ it('lets a person assign and inspect through the selected original Supervisor', 
   expect(fixture.core.writes).toEqual(writes)
   expect((await fixture.host.demands.get(goalId))!.patrols?.map(item => item.operationId)).toEqual([patrol.operationId])
 })
+
+it('assigns the chosen Supervisor and advances the original plan with zero executions', async () => {
+  const goalId = 'discovery', sid = fixture.primary.agentSessionId
+  await save(true, null)
+  const plan = (await fixture.host.rpc.call('goal.plan.revise', { goalId, revision: revision() })).plan!
+  await fixture.host.rpc.call('goal.confirm', { goalId, expectedRevision: 1 })
+  await nativeState('done')
+  await act(async () => useAppStore.getState().refreshDemand(goalId))
+  const original = (await fixture.host.demands.get(goalId))!
+  const binding = { hostId: 'local', agentSessionId: sid, runId: fixture.primary.run.runId }
+  await expect(fixture.host.rpc.call('goal.patrol', { goalId, operationId: 'stale-assignment', assignAtUpdatedAt: original.updatedAt - 1, expectedSupervisor: binding })).rejects.toThrow(/Goal changed/)
+  await expect(fixture.host.rpc.call('goal.patrol', { goalId, operationId: 'wrong-run', assignAtUpdatedAt: original.updatedAt, expectedSupervisor: { ...binding, runId: 'different-run' } })).rejects.toThrow(/Host or Run changed/)
+  expect(await fixture.host.demands.get(goalId)).toEqual(original)
+  await pickSupervisor(sid, 'advance')
+  await vi.waitFor(() => expect(container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Goal advance request delivered'))
+  const recorded = (await fixture.host.demands.get(goalId))!
+  expect(recorded).toMatchObject({ supervisorSessionId: sid, assigneeSessionIds: [sid], plan, alignment: original.alignment })
+  const patrol = recorded.patrols![0]!
+  expect(patrol.executions).toEqual([])
+  expect(patrol.attempts[0]?.target).toMatchObject(binding)
+  expect(patrol.attempts[0]?.agentMuxNote).toContain('advance its ready Tickets')
+  expect(recorded.delegations ?? []).toEqual([])
+  await act(async () => { useAppStore.getState().setSelectedDemand(null); await mount() })
+  await act(async () => useAppStore.getState().setSelectedDemand(goalId))
+  await vi.waitFor(() => expect(container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Goal advance request delivered'))
+})
+
+it('resolves a coalesced inspection after a lost response through its original request ID', async () => {
+  const goalId = 'discovery', sid = fixture.primary.agentSessionId
+  await saveUnconfirmedOriginal(goalId, 'missing-theme-supervisor')
+  await nativeState('done')
+  useAppStore.setState({ selectedDemandId: goalId })
+  await mount()
+  const host = vi.mocked(api.demands.delegation).getMockImplementation()!
+  let lostRequest: string | undefined
+  vi.mocked(api.demands.delegation).mockImplementation(async (method, input) => {
+    if (method !== 'goal.patrol') return await host(method, input)
+    const actual = parseGoalDelegationParams('goal.patrol', input)
+    const { assignAtUpdatedAt: _version, ...inspect } = actual
+    await host(method, { ...actual, operationId: 'first-original-inspection' } as never)
+    lostRequest = actual.operationId
+    await host(method, inspect as never)
+    throw new Error('Transport lost the original response after the Host persisted it.')
+  })
+  await pickSupervisor(sid, 'inspect')
+  await vi.waitFor(() => {
+    expect(lostRequest).toBeDefined()
+    expect(document.querySelector('.goal-agent-picker')).toBeNull()
+    expect(container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Inspection delivered')
+  }, { timeout: 10_000 })
+  const original = (await fixture.host.rpc.call('goal.delegations', { goalId })).patrols!
+  expect(original).toHaveLength(1)
+  expect(original[0]).toMatchObject({ operationId: 'first-original-inspection', requestOperationIds: [lostRequest] })
+  const writes = [...fixture.core.writes]
+  const result = await cli(['goal', 'patrol', '--goal', goalId, '--operation-id', lostRequest!])
+  expect(result.code, result.stderr + result.stdout).toBe(0)
+  expect(fixture.core.writes).toEqual(writes)
+})
+
+async function pickSupervisor(sid: string, action: 'advance' | 'inspect') {
+  const choose = container.querySelector<HTMLButtonElement>('.goal-handoff-options .goals-detail__current-work')
+  expect(choose?.textContent).toBe(`Choose Supervisor to ${action}`)
+  await act(async () => choose!.click())
+  const dialog = document.querySelector('.goal-agent-picker')!
+  await act(async () => dialog.querySelector<HTMLInputElement>(`[data-session-id="${sid}"] input`)!.click())
+  const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  expect(submit.textContent).toBe(`Assign and ${action}`)
+  await act(async () => { submit.click(); await fixture.host.settle() })
+}
 
 it('Mote closeout continues a proven unsubmitted input on the same Session and revokes moved scope', async () => {
   const goalId = 'discovery'
