@@ -6159,9 +6159,12 @@ export class AgentMuxClient {
       const caller = input.caller
       if (caller && caller.agentSessionId !== input.participantSessionId) throw new AgentMuxError(
         'An Agent can only browse its own original messages.', 'MESSAGE_PARTICIPANT_MISMATCH')
-      this.messageReadUsed = true
-      void this.observeMessageReads()?.refresh()
-      const runtimeId = this.messageParticipantRuntime(input.participantRuntimeId === undefined ? undefined : parseMessageParticipantSelection(input), caller?.agentSessionId)
+      if (input.replyTo === undefined) {
+        this.messageReadUsed = true
+        void this.observeMessageReads()?.refresh()
+      }
+      const runtime = this.messageParticipantRuntime(input.participantRuntimeId === undefined ? undefined : parseMessageParticipantSelection(input), caller?.agentSessionId)
+      const runtimeId = input.replyTo === undefined ? runtime : runtime ?? this.creationAuthority?.runtimeId ?? null
       const page = await this.messageQueue.listMessages(input, async () => {
         if (caller) await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
       }, runtimeId)

@@ -294,8 +294,8 @@ export function initializeMessageEventIndex(db: DatabaseSync): void {
     BEGIN INSERT OR IGNORE INTO message_event_positions SELECT * FROM (${messageEventRows('SELECT NEW.sequence, NEW.json')}); END`)
 }
 
-/** Explicit Dispatch reads select the original reply lineage, without scanning other messages. */
-export const dispatchReplyJournalSchema = `
+/** Original reply lineage, initialized only by explicit direct or Dispatch reads. */
+export const messageReplyJournalSchema = `
   CREATE INDEX IF NOT EXISTS message_reply_chain ON records(
     json_extract(json, '$.envelope.replyTo'), json_extract(json, '$.envelope.threadId'),
     json_extract(json, '$.envelope.senderSessionId'), json_extract(json, '$.envelope.recipientSessionId'))

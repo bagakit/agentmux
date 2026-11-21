@@ -35,7 +35,7 @@ import { parseNotesStorageParams, parseNotesStorageInspection, notesStorageOpera
 import { parseProviderCatalogQuery, parseProviderCatalogObservation, parseProviderProbeQuery, parseProviderProbeObservation, type ProviderCatalogMethod } from './public-rpc-provider-catalog.js'
 import { parseSpaceMemberParams } from './space-member-codec.js'
 import { SPACE_MEMBER_NATIVE_MAIL_CALLS } from './space-member.js'
-import { parseMessageParticipantSelection } from './agent-message-query.js'
+import { parseMessageParticipantSelection, parseMessageReplySelector } from './agent-message-query.js'
 import { spaceMemberRuntime } from './space-member-runtime.js'
 import { HOST_ROUTE_METHODS, parseHostRouteParams, type HostRouteIdentity } from './host-route.js'
 import { assertHostRouteDispatch, delegatedHostRouteActor, delegatedHostRouteMemberName, hostRouteActorScope, type HostRouteGateway, type VerifiedHostRouteDelegation } from './host-route-gateway.js'
@@ -604,7 +604,7 @@ const NATIVE_FIELDS = {
   'message.notify': ['operationId', 'messageIds', 'hostId','inputEpoch'],
   'message.notify.inspect': ['operationId', 'hostId'],
   'message.read': ['operationId', 'messageId', 'notificationId', 'field', 'cursor', 'maxBytes', 'hostId', 'participantSessionId', 'participantRuntimeId'],
-  'message.ls': ['hostId', 'participantSessionId', 'participantRuntimeId', 'direction', 'beforeSequence', 'limit'],
+  'message.ls': ['hostId', 'participantSessionId', 'participantRuntimeId', 'direction', 'replyTo', 'beforeSequence', 'limit'],
   'message.events': ['hostId', 'participantSessionId', 'afterSequence', 'latest', 'beforeSequence', 'throughSequence', 'incarnation', 'messageId', 'broadcastOperationId', 'limit'],
   'message.federation.dispatch-intake': ['event'],
   'message.federation.intake': ['packet'],
@@ -4370,9 +4370,11 @@ export class AgentMuxRpcService {
           result = { broadcast: await owner.client.inspectMessageBroadcast({ operationId: rpcString(p.operationId, 'Original broadcast operation ID'), ...auth }), hostId }
         } else if (method === 'message.ls') {
           if (p.direction !== 'incoming' && p.direction !== 'outgoing') throw new AgentMuxError('Message direction must be incoming or outgoing.', 'INVALID_CONTROL_REQUEST')
+          const replyTo = parseMessageReplySelector(p)
           result = { ...await owner.client.listMessages({
             participantSessionId: rpcString(p.participantSessionId ?? caller?.agentSessionId, 'Participant Session ID'),
             ...(participant ? { participantRuntimeId: participant.participantRuntimeId } : {}),
+            ...(replyTo === undefined ? {} : { replyTo }),
             direction: p.direction, ...(p.beforeSequence === undefined ? {} : { beforeSequence: rpcCount(p.beforeSequence, -1, Number.MAX_SAFE_INTEGER) }),
             limit: rpcCount(p.limit, 50, 100), ...auth }), hostId }
         }

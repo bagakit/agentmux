@@ -3,6 +3,7 @@ import type { DurableAgentMuxMessage, AgentMuxMessageDeliveryState } from './age
 import type { ChannelTranscriptQuote } from './channel-quote.js'
 import type { JsonReadEntry } from './json-read-fragments.js'
 import { AgentMuxError } from './errors.js'
+import { rpcString } from './rpc-data.js'
 
 /** An optional narrowing read selector, never additional journal authority. */
 export type AgentMuxMessageParticipantSelection =
@@ -73,9 +74,17 @@ export type AgentMuxMessageQuery = {
   /** Restrict to this journal's original local Runtime participant, including its legacy records. */
   participantRuntimeId?: string
   direction: AgentMuxMessageDirection
+  /** Direct incoming replies to this participant's original outgoing MID. */
+  replyTo?: string
   /** Exclusive original sequence cursor; no offsets or mutable timestamps. */
   beforeSequence?: number
   limit?: number
+}
+
+export function parseMessageReplySelector(input: { direction?: unknown; replyTo?: unknown }): string | undefined {
+  if (input.replyTo === undefined) return undefined
+  if (input.direction !== 'incoming') throw new AgentMuxError('Direct replies require the incoming direction.', 'INVALID_CONTROL_REQUEST')
+  return rpcString(input.replyTo, 'Original outgoing message ID')
 }
 
 /** Bounded original-body prefix, never a separate full-body field or reconstructed wire. */
@@ -92,6 +101,7 @@ export type AgentMuxMessageMetadata = {
 export type AgentMuxMessagePage = {
   participantSessionId: string
   direction: AgentMuxMessageDirection
+  replyTo?: string
   messages: readonly AgentMuxMessageMetadata[]
   nextBeforeSequence: number | null
 }

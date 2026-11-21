@@ -1094,9 +1094,10 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         break
       }
       case 'message.ls': {
-        record(p, ['hostId', 'participantSessionId', 'direction', 'messages', 'nextBeforeSequence'])
+        record(p, ['hostId', 'participantSessionId', 'direction', 'replyTo', 'messages', 'nextBeforeSequence'])
         string(p.hostId); string(p.participantSessionId); member(p.direction, ['incoming', 'outgoing'])
-        if (input.hostId !== undefined && p.hostId !== input.hostId || p.direction !== input.direction ||
+        if (input.hostId !== undefined && p.hostId !== input.hostId || p.direction !== input.direction || p.replyTo !== input.replyTo ||
+          p.replyTo !== undefined && (p.direction !== 'incoming' || typeof p.replyTo !== 'string' || !p.replyTo) ||
           p.participantSessionId !== (input.participantSessionId ?? credentials?.agentSessionId) ||
           credentials && p.participantSessionId !== credentials.agentSessionId) fail()
         const limit = input.limit ?? 50, before = input.beforeSequence ?? Number.MAX_SAFE_INTEGER
@@ -1108,13 +1109,14 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
           if (entry.sequence === 0 || (entry.sequence as number) >= previous || (entry.bodyPreview as string).length > 240) fail()
           previous = entry.sequence as number
           const metadata = record(entry.envelope, ['schema', 'messageId', 'operationId', 'createdAt', 'sender', 'recipient',
-            'threadId', 'correlationId', 'replyTo', 'workspaceId', 'senderSessionId', 'senderRunId', 'recipientSessionId', 'recipientRunId', 'senderRuntimeId', 'recipientRuntimeId'])
+            'threadId', 'correlationId', 'replyTo', 'workspaceId', 'senderSessionId', 'senderRunId', 'recipientSessionId', 'recipientRunId', 'senderRuntimeId', 'recipientRuntimeId', 'recipientInputEpoch'])
           record(metadata.sender, ['kind', 'agentSessionId']); record(metadata.recipient, ['kind', 'agentSessionId'])
           const envelope = validateAgentMuxMessageEnvelope({ ...metadata, body: '' })
           notificationStatus(entry, envelope)
           if (envelope.sender.kind !== 'agent-session' || envelope.recipient.kind !== 'agent-session' ||
             envelope.sender.agentSessionId !== envelope.senderSessionId || envelope.recipient.agentSessionId !== envelope.recipientSessionId ||
-            envelope[p.direction === 'incoming' ? 'recipientSessionId' : 'senderSessionId'] !== p.participantSessionId || seen.has(envelope.messageId)) fail()
+            envelope[p.direction === 'incoming' ? 'recipientSessionId' : 'senderSessionId'] !== p.participantSessionId || seen.has(envelope.messageId) ||
+            p.replyTo !== undefined && (envelope.replyTo !== p.replyTo || envelope.messageId === p.replyTo)) fail()
           const runtimeId = envelope[p.direction === 'incoming' ? 'recipientRuntimeId' : 'senderRuntimeId']
           if (input.participantRuntimeId !== undefined && runtimeId !== undefined && runtimeId !== input.participantRuntimeId) fail()
           seen.add(envelope.messageId)

@@ -12,7 +12,7 @@ import { agentInputContextCaptureProofFields } from './agent-input-context-captu
 import { validateAgentMuxMessageEnvelope, messageEnvelopeString as nonEmpty, messageEnvelopeTimestamp as finiteTimestamp, type AgentMuxMessageEnvelope } from './agent-message-envelope.js'
 export { validateAgentMuxMessageEnvelope } from './agent-message-envelope.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import type { AgentMuxMessageQuery, AgentMuxMessagePage, AgentMuxMessageMetadata } from './agent-message-query.js'
+import { parseMessageReplySelector, type AgentMuxMessageQuery, type AgentMuxMessagePage, type AgentMuxMessageMetadata } from './agent-message-query.js'
 import { isDeepStrictEqual } from 'node:util'
 import { mintObjectId } from './object-id.js'
 import { chmod, mkdir } from 'node:fs/promises'
@@ -38,7 +38,7 @@ import { renderAgentMuxMessageEnvelope } from './agent-message-render.js'
 import { prepareMessageInputRepresentation, messageInputWireMatches } from './agent-message-input.js'
 import { browserInputContextFields } from './browser-input-context.js'
 import { normalizeOperationDevice } from './operation-device.js'
-import { configureMessageJournal, initializeRestorationHoldIndex, initializeInputDeliveryIndex, initializeInputWaitingIndex, inputControlJournalSchema, messageRouteJournalSchema, mainInputRouteJournalSchema, messageObservationJournalSchema, messageObservationQuery, dispatchDiscoveryJournalSchema, dispatchReplyJournalSchema, initializeMessageEventIndex, messageBroadcastJournalSchema, openMessageJournal, openMessageJournalSnapshot, syncMessageJournal } from './agent-message-journal.js'
+import { configureMessageJournal, initializeRestorationHoldIndex, initializeInputDeliveryIndex, initializeInputWaitingIndex, inputControlJournalSchema, messageRouteJournalSchema, mainInputRouteJournalSchema, messageObservationJournalSchema, messageObservationQuery, dispatchDiscoveryJournalSchema, messageReplyJournalSchema, initializeMessageEventIndex, messageBroadcastJournalSchema, openMessageJournal, openMessageJournalSnapshot, syncMessageJournal } from './agent-message-journal.js'
 import { assertAgentMessageRouteIntent, validateAgentMessageRoute, type AgentMessageRoute } from './agent-message-route.js'
 import { agentInputJournalKey, agentInputDeliveryKey, validateAgentInputRetry, validateAgentInputControlId, validateAgentInputDeliveryKey, validateAgentInputWaitRef, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputWaitControl,
@@ -1873,33 +1873,69 @@ export class DurableAgentMuxMessageQueue {
     }, false, { snapshot: !!after, ...(signal ? { signal } : {}) })
   }
 
+  private directReplyPageScope(replyTo: string, participantSessionId: string, localRuntimeId: string | null) {
+    const source = this.db.prepare(`SELECT json_extract(original.json, '$.envelope.threadId') AS thread,
+      json_extract(original.json, '$.envelope.recipientSessionId') AS peer,
+      COALESCE(json_extract(original.json, '$.envelope.recipientRuntimeId'), ?) AS peer_runtime
+      FROM messages m JOIN records original ON original.sequence=m.message_sequence
+      WHERE m.message_id=?
+        AND json_extract(original.json, '$.envelope.sender.kind') = 'agent-session'
+        AND json_extract(original.json, '$.envelope.sender.agentSessionId') = ?
+        AND json_extract(original.json, '$.envelope.senderSessionId') = ?
+        AND COALESCE(json_extract(original.json, '$.envelope.senderRuntimeId'), ?) IS ?
+        AND json_extract(original.json, '$.envelope.recipient.kind') = 'agent-session'
+        AND json_extract(original.json, '$.envelope.recipient.agentSessionId') = json_extract(original.json, '$.envelope.recipientSessionId')`)
+      .get(localRuntimeId, replyTo, participantSessionId, participantSessionId, localRuntimeId, localRuntimeId)
+    if (!source) throw new AgentMuxError('This original outgoing A2A message is unavailable to the selected participant.', 'MESSAGE_NOT_FOUND')
+    this.db.exec(messageReplyJournalSchema)
+    return {
+      index: 'message_reply_chain',
+      filter: `json_extract(original.json, '$.envelope.replyTo') = ?
+        AND json_extract(original.json, '$.envelope.threadId') = ?
+        AND json_extract(original.json, '$.envelope.senderSessionId') = ?
+        AND json_extract(original.json, '$.envelope.recipientSessionId') = ?
+        AND json_extract(original.json, '$.envelope.sender.agentSessionId') = json_extract(original.json, '$.envelope.senderSessionId')
+        AND COALESCE(json_extract(original.json, '$.envelope.senderRuntimeId'), ?) IS ?
+        AND COALESCE(json_extract(original.json, '$.envelope.recipientRuntimeId'), ?) IS ?
+        AND m.recipient_id = ?
+        AND m.message_id <> ?`,
+      args: [replyTo, String(source.thread), String(source.peer), participantSessionId,
+        localRuntimeId, source.peer_runtime === null ? null : String(source.peer_runtime), localRuntimeId, localRuntimeId, participantSessionId, replyTo]
+    }
+  }
+
   /** Browse the original journal without constructing bodies, delivery batches or consumer cursors. */
   async listMessages(input: AgentMuxMessageQuery, reauthorize: () => Promise<void>, participantRuntimeId?: string | null): Promise<AgentMuxMessagePage> {
     const participantSessionId = nonEmpty(input.participantSessionId, 'Message participant Session id')
     if (input.direction !== 'incoming' && input.direction !== 'outgoing') throw new AgentMuxError(
       'Message direction must be incoming or outgoing.', 'INVALID_CONTROL_REQUEST')
+    const replyTo = parseMessageReplySelector(input)
     const limit = input.limit ?? 50, before = input.beforeSequence ?? Number.MAX_SAFE_INTEGER
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(before) || before < 1) throw new AgentMuxError(
       'Message page requires limit 1–100 and a positive original sequence cursor.', 'MESSAGE_BATCH_LIMIT_INVALID')
     return this.withLock(async () => {
       await reauthorize()
-      // Reuse the journal's participant expression indexes. Index initialization is local to
-      // discovery: it is never an input/readiness gate and creates no second message store.
-      this.db.exec(dispatchDiscoveryJournalSchema)
       const side = input.direction === 'incoming' ? 'recipient' : 'sender'
+      // Each browsing scope opens only the index it consumes.
+      if (replyTo === undefined) this.db.exec(dispatchDiscoveryJournalSchema)
+      const scope = replyTo !== undefined ? this.directReplyPageScope(replyTo, participantSessionId, participantRuntimeId ?? null) : {
+        index: `message_${side}`, filter: `json_extract(original.json, '$.envelope.${side}SessionId') = ?${participantRuntimeId === undefined ? '' :
+          ` AND (json_extract(original.json, '$.envelope.${side}RuntimeId') IS NULL OR json_extract(original.json, '$.envelope.${side}RuntimeId')=?)`}`,
+        args: [participantSessionId, ...(participantRuntimeId === undefined ? [] : [participantRuntimeId])]
+      }
       const rows = this.db.prepare(`SELECT original.sequence,
         json_remove(original.json, '$.envelope.body', '$.envelope.application') AS metadata,
         substr(json_extract(original.json, '$.envelope.body'), 1, 240) AS preview,
         length(CAST(json_extract(original.json, '$.envelope.body') AS BLOB)) AS body_bytes,
         latest.json AS delivery
-        FROM records original INDEXED BY message_${side}
+        FROM records original INDEXED BY ${scope.index}
         JOIN messages m ON m.message_sequence=original.sequence
         LEFT JOIN records latest ON latest.sequence=m.delivery_sequence
         WHERE json_extract(original.json, '$.kind') = 'message'
-          AND json_extract(original.json, '$.envelope.${side}SessionId') = ?
+          AND ${scope.filter}
           AND json_extract(original.json, '$.envelope.sender.kind') = 'agent-session'
           AND json_extract(original.json, '$.envelope.recipient.kind') = 'agent-session'
-          AND original.sequence < ? ${participantRuntimeId === undefined ? '' : `AND (json_extract(original.json, '$.envelope.${side}RuntimeId') IS NULL OR json_extract(original.json, '$.envelope.${side}RuntimeId')=?)`} ORDER BY original.sequence DESC LIMIT ?`).all(participantSessionId, before, ...(participantRuntimeId === undefined ? [] : [participantRuntimeId]), limit + 1)
+          AND original.sequence < ? ORDER BY original.sequence DESC LIMIT ?`).all(...scope.args, before, limit + 1)
       const messages = rows.slice(0, limit).map(row => {
         const original = JSON.parse(String(row.metadata)) as { envelope: Omit<AgentMuxMessageEnvelope, 'body'> }
         const { body: _body, ...envelope } = validateAgentMuxMessageEnvelope({ ...original.envelope, body: '' })
@@ -1912,7 +1948,7 @@ export class DurableAgentMuxMessageQueue {
           ...((original as JournalMessage).deliveryMode === 'reference' ? { deliveryMode: 'reference' as const,
             notification: this.messageNotification(envelope.messageId, envelope.recipientSessionId, undefined, (original as JournalMessage).inboxOnly) } : {}) } satisfies AgentMuxMessageMetadata
       })
-      return { participantSessionId, direction: input.direction, messages,
+      return { participantSessionId, direction: input.direction, ...(replyTo === undefined ? {} : { replyTo }), messages,
         nextBeforeSequence: rows.length > limit ? messages.at(-1)!.sequence : null }
     })
   }
@@ -2239,9 +2275,7 @@ export class DurableAgentMuxMessageQueue {
   }
 
   private dispatchReplies(dispatch: Dispatch): readonly DurableAgentMuxMessage[] {
-    // Only explicit reads initialize this index. Ordinary input/open/report must
-    // not acquire a new discovery prerequisite to keep a healthy Agent usable.
-    this.db.exec(dispatchReplyJournalSchema)
+    this.db.exec(messageReplyJournalSchema)
     const select = this.db.prepare(`SELECT sequence, json FROM records INDEXED BY message_reply_chain
       WHERE json_extract(json, '$.kind') = 'message'
         AND json_extract(json, '$.envelope.replyTo') = ?

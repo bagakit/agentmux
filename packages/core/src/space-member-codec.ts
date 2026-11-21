@@ -10,7 +10,7 @@ import { parseSessionHistoryResourceParams } from './session-history-resource.js
 import { parseAgentInputMailboxRead } from './agent-input-mailbox.js'
 import { isAgentProgressMethod, parseAgentProgressParams } from './agent-progress.js'
 import { parseFileUploadParams, parseFileUploadIdentity } from './public-rpc-files.js'
-import { parseMessageParticipantSelection } from './agent-message-query.js'
+import { parseMessageParticipantSelection, parseMessageReplySelector } from './agent-message-query.js'
 import { validateMessageFieldRead } from './agent-message-field.js'
 
 function mismatch(): never { throw new AgentMuxError('This operation does not identify the original Space member target. Its Session and other controls are retained.', 'SPACE_MEMBER_TARGET_MISMATCH') }
@@ -42,7 +42,7 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
   if ((SPACE_MEMBER_NATIVE_MAIL_CALLS as readonly string[]).includes(call.method)) {
     const p = rpcRecord(call.params, ['hostId', 'participantSessionId', 'participantRuntimeId', ...(call.method === 'message.read'
       ? ['messageId', 'operationId', 'notificationId', 'field', 'cursor', 'maxBytes'] : call.method === 'message.ls'
-        ? ['direction', 'beforeSequence', 'limit'] : call.method === 'message.dispatch.read' ? ['sourceMessageId'] : ['afterSourceMessageId', 'limit'])])
+        ? ['direction', 'replyTo', 'beforeSequence', 'limit'] : call.method === 'message.dispatch.read' ? ['sourceMessageId'] : ['afterSourceMessageId', 'limit'])])
     const participant = parseMessageParticipantSelection(p)
     if (!target.expectedAdmission || p.hostId !== 'local' || participant?.participantSessionId !== target.agentSessionId || participant.participantRuntimeId !== target.runtimeId) mismatch()
     if (call.method === 'message.read') {
@@ -52,7 +52,10 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
       validateMessageFieldRead(p as import('./agent-message-query.js').AgentMuxMessageReadRequest)
     } else if (call.method === 'message.dispatch.read') rpcString(p.sourceMessageId, 'Original Dispatch source')
     else {
-      if (call.method === 'message.ls' && p.direction !== 'incoming' && p.direction !== 'outgoing') mismatch()
+      if (call.method === 'message.ls') {
+        if (p.direction !== 'incoming' && p.direction !== 'outgoing') mismatch()
+        parseMessageReplySelector(p)
+      }
       if (p.limit !== undefined && (!Number.isSafeInteger(p.limit) || Number(p.limit) < 1 || Number(p.limit) > 100)) mismatch()
       if (p.beforeSequence !== undefined && (!Number.isSafeInteger(p.beforeSequence) || Number(p.beforeSequence) < 1)) mismatch()
       if (p.afterSourceMessageId !== undefined) rpcString(p.afterSourceMessageId, 'Original Dispatch cursor')
