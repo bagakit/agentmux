@@ -9643,6 +9643,8 @@ export class AgentMuxClient {
       throw error
     }
     try {
+      // This invocation has finished read-only qualification and has not entered the input lane.
+      if (transportQualification && protocolInput.cancelled) throw promptPreparationFailure(protocolInput.cancelled)
       if (transportQualification) protocolInput.origin = { inputByte: transportQualification.inputByte, processId: transportQualification.processId }
       protocolInput.preclaim = {
         interruption: new Error('Read-only input preparation yielded for its terminal protocol ACK.'), claimStarted: false,
@@ -13475,7 +13477,8 @@ export class AgentMuxClient {
           JSON.stringify({ stage: 'preparation-receipt', invalid, pending: pending ?? 0, rangeMismatch, requiresFrozenCursor,
             originByte: origin?.inputByte ?? null, firstConfirmedByte: acknowledged?.startByte ?? null,
             confirmedThroughByte: acknowledged?.endByte ?? null, currentRunByte: cursor,
-            sameProcess: acknowledged ? sameProcess : null }))
+            sameProcess: acknowledged ? sameProcess : null }),
+          origin ? { disposition: 'not_applied', confirmedInputBytes: 0 } : undefined)
       }
       completePromptPreparationPhase(protocolInput)
       if (run.state.type !== 'running') {
