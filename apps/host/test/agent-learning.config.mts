@@ -20,7 +20,7 @@ const variants = {
   'review-target': ['apps/desktop/src/renderer/src/components/SessionLearningSurface.tsx', 'target: selectedTarget, executorId', 'target: targets[0]!.target, executorId'],
   'topic-resource': ['apps/host/src/agent-learning-resources.ts', 'origin.topicId !== target.topicId', 'false'],
   'independent-discovery': ['apps/desktop/src/renderer/src/components/SessionLearningSurface.tsx', "setTargets(previous => [...values, ...previous.filter(item => item.target.kind === 'topic')])", 'void 0'],
-  'review-draft': ['apps/desktop/src/renderer/src/components/SessionLearningSurface.tsx', 'originalDraft, view.current.draft !== null))', 'originalDraft, false))'],
+  'review-draft': ['apps/desktop/src/renderer/src/components/SessionLearningSurface.tsx', 'edit && edit.expectedRevision <= value.revision && edit.content === value.candidate?.content', 'edit'],
   'review-persistence': ['apps/desktop/src/renderer/src/store.ts', 'agentLearningReviewDrafts: state.agentLearningReviewDrafts,', 'agentLearningReviewDrafts: {},']
 } as const
 if (mutation && !Object.hasOwn(variants, mutation)) throw new Error('Unknown learning mutation')

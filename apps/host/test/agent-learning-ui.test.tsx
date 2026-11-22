@@ -79,18 +79,20 @@ it('lets the real review surface edit a candidate and explicitly hand its exact 
   expect(catalogue.catalog.spaces).toHaveLength(2)
   expect(useAppStore.getState().config?.workspaces).toEqual(f.config.workspaces)
   await f.render(); await waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('Proposed by the extraction Agent')
   expect(f.started).toHaveLength(1)
   const editor = container.querySelector<HTMLTextAreaElement>('textarea')!, text = proposed.candidate!.content + '\nHuman reviewed scope: preserve uncertainty.'
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, text); editor.dispatchEvent(new Event('input', { bubbles: true })) })
   await click(button('Save draft')); await waitFor(() => expect(button('Save draft').disabled).toBe(true))
   await waitFor(() => expect(button('Check original').disabled).toBe(false))
   expect((await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId })).operation!.candidate!.content).toBe(text)
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('Proposal edited during review')
   await choose('Learning destination', 'Topic · local')
   await choose('Learning Executor', 'Original saved Executor')
   expect(f.started).toHaveLength(1)
   await click(button('Confirm & send for learning'))
   await waitFor(() => expect(container.textContent).toContain('Reviewed candidate confirmed'))
-  expect(container.textContent).not.toContain('Experience ready to review')
+  expect(container.textContent).not.toContain('Proposal edited during review')
   expect(container.querySelector('textarea')).toBeNull()
   const confirmedCandidate = container.querySelector<HTMLDetailsElement>('.session-learning__candidate')!
   expect(confirmedCandidate.open).toBe(false)
@@ -168,6 +170,37 @@ it('retains a later edit across an outstanding save and remount, then saves it a
   const current = (await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId })).operation!
   expect(current.revision).toBe(proposed.revision + 2); expect(current.candidate!.content).toBe(later)
   expect(useAppStore.getState().agentLearningReviewDrafts[key]!.draft).toBeNull()
+  expect(f.started).toHaveLength(1)
+})
+
+it('preserves edits from a reopened page when the earlier page receives its save receipt', async () => {
+  const f = await consumer(), proposed = await f.propose(await f.prepare())
+  await f.render(); await waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
+  const original = api.agentLearning.call.bind(api.agentLearning)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  let submitted!: () => void
+  const outgoing = new Promise<void>(resolve => { submitted = resolve })
+  vi.spyOn(api.agentLearning, 'call').mockImplementation(async (method, input) => {
+    if (method === 'agent.learning.revise') { submitted(); await held }
+    return original(method, input)
+  })
+  await edit('First page submitted this candidate.')
+  await click(button('Save draft'), false)
+  await outgoing
+  await act(async () => { root.unmount(); root = createClientUiRoot(container) })
+  await f.render(); await waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
+  const later = 'Edited after reopening the source.'
+  await edit(later)
+  await act(async () => release())
+  await waitFor(() => expect(container.querySelector('.session-learning__draft')?.textContent).toContain('revision ' + (proposed.revision + 1)))
+  expect(useAppStore.getState().agentLearningReviewDrafts[JSON.stringify(['local', 'source'])]?.draft)
+    .toEqual({ expectedRevision: proposed.revision + 1, content: later })
+  expect(container.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(later)
+  expect(button('Save draft').disabled).toBe(false)
+  await click(button('Save draft'))
+  expect((await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId })).operation)
+    .toMatchObject({ revision: proposed.revision + 2, candidate: { content: later, author: 'editor' } })
   expect(f.started).toHaveLength(1)
 })
 

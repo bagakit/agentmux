@@ -106,6 +106,26 @@ it('Focus without a confirmed Region keeps the learning review in the Focus work
   expect(call).toHaveBeenLastCalledWith('agent.learning.ls', { hostId: target.control.hostId, agentSessionId: target.control.agentSessionId })
 })
 
+it('a second unplaced action replaces the first and isolates only the covered workspace', async () => {
+  vi.spyOn(api.agentLearning, 'call').mockRejectedValue(new Error('Original unavailable'))
+  useAppStore.setState({ tabs: {} })
+  await act(async () => root.render(<section className="global-focus-surface"><Scene /><aside className="global-session-workspace">
+    <main data-original-work><input /></main><section data-already-inert inert />
+  </aside></section>))
+  await open(); await choose('Pass on experience')
+  const covered = host.querySelector<HTMLElement>('[data-original-work]')!
+  expect(covered.inert).toBe(true)
+  await open(); await choose('Take over')
+  expect(host.querySelectorAll('.focus-workspace-stage')).toHaveLength(1)
+  expect(host.querySelector('.focus-workspace-stage .session-learning')).toBeNull()
+  expect(covered.inert).toBe(true)
+  expect(host.querySelector('[aria-label="Later work"]')?.closest('[inert]')).toBeNull()
+  await act(async () => { useAppStore.getState().focusExecutionSession(peer.id, undefined, { navigate: false }) })
+  expect(host.querySelector('.focus-workspace-stage')).toBeNull()
+  expect(covered.inert).toBe(false)
+  expect(host.querySelector<HTMLElement>('[data-already-inert]')!.inert).toBe(true)
+})
+
 it('closed cards add no Store observer, reader or hidden SessionPane', async () => {
   const subscribe = vi.spyOn(useAppStore, 'subscribe'), read = vi.spyOn(api.conversation, 'readAgentConversation')
   const context = agentContextForSession(target, undefined, 'Same Agent', composerConfig.workspaces[0], null)
