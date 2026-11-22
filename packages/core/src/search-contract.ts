@@ -1,5 +1,6 @@
 import type { AmuxObjectLinkTarget } from './sharing.js'
 import type { AgentSessionHistoryReadPage } from './session-history-read-codec.js'
+import type { AgentSessionHistorySource } from './types.js'
 import type { AgentMuxSearchLocation, AgentMuxSearchMetadata } from './search-metadata.js'
 
 export type AgentMuxSearchInput = {
@@ -22,7 +23,7 @@ export type AgentMuxSearchObjectHit = { kind: 'object'; target: AgentMuxSearchTa
 export type AgentMuxSearchHistoryReference = { hostId: string; sourceHostId: string; agentSessionId: string; source: 'captured' | 'native' }
 export type AgentMuxSearchHistoryHit = { kind: 'history'; reference: AgentMuxSearchHistoryReference; page: AgentSessionHistoryReadPage }
 export type AgentMuxSearchHit = AgentMuxSearchObjectHit | AgentMuxSearchHistoryHit
-export type AgentMuxSearchIssue = { source: string; hostId?: string; agentSessionId?: string; code: string; message: string; recovery: string }
+export type AgentMuxSearchIssue = { source: string; hostId?: string; agentSessionId?: string; nativeSource?: AgentSessionHistorySource; code: string; message: string; recovery: string }
 export type AgentMuxSearchPage = {
   mode: AgentMuxSearchInput['mode']; query: string
   scope: Pick<AgentMuxSearchInput, 'hostId' | 'agentSessionId' | 'source' | 'kind'>

@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
 import type { AgentMuxClient } from './client.js'
-import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentCapturedTimelineRead, AgentCapturedTimelinePage } from './types.js'
+import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentCapturedTimelineRead, AgentCapturedTimelinePage, AgentSessionHistoryPage, AgentSessionHistoryPageOptions } from './types.js'
 import { readAgentSessionHistoryQuery } from './session-history-query.js'
 import { latestFollowUpReply } from './agent-follow-up-prompts.js'
 
@@ -12,6 +12,7 @@ export type AgentSessionHistoryReader = Pick<AgentMuxClient, 'sessionHistorySour
 type Reader = Pick<AgentSessionHistoryReader, 'sessionHistorySources' | 'sessionTimeline' | 'sessionHistoryPage'> & Partial<Pick<AgentSessionHistoryReader, 'sessionHistoryResource'>> & Partial<Pick<AgentMuxClient, 'readAgentSessionHistory'>>
 /** Host-local owner port, never a wire parameter or caller-supplied source fact. */
 export type AgentSessionHistoryReadContext = { signal?: AbortSignal; resolveSource?: (agentSessionId: string) => Promise<AgentSessionHistoryDescriptor>; readCapturedHistory?: (agentSessionId: string, input?: AgentCapturedTimelineRead) => Promise<AgentCapturedTimelinePage>
+  readPinnedNativeHistory?: (agentSessionId: string, options: AgentSessionHistoryPageOptions, source: AgentSessionHistorySource) => Promise<AgentSessionHistoryPage>
   qualifyFollowUp?: (item: AgentSessionHistoryItem, source: AgentSessionHistorySource) => Promise<boolean>
 }
 type Cursor = AgentSessionContextReference & { version: 1; source: 'captured' | 'native';

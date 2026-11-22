@@ -22,10 +22,23 @@ const idleMs = 5 * 60_000, maxViews = 16, retainedBytes = 64 * 1024 * 1024
 const key = randomBytes(32)
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const fail = (message: string, code = 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'): never => { throw new AgentMuxError(message, code) }
-const scopeOf = (input: AgentSessionHistoryReadInput) => digest(JSON.stringify([input.hostId, input.agentSessionId, input.source, input.kind === 'text' ? 'text' : 'user-message', input.query ?? '']))
-const bindingOf = (descriptor: AgentSessionHistoryDescriptor, source: AgentSessionHistoryReadInput['source']) => {
-  const history = descriptor.history, handle = history?.nativeHandle
-  return digest(JSON.stringify([descriptor.hostId, descriptor.agentSessionId, source === 'native' ? [history?.providerId, history?.executorId, history?.workspacePath,
+const scopeOf = (input: AgentSessionHistoryReadInput) => digest(JSON.stringify([input.hostId, input.agentSessionId, input.source, input.kind === 'text' ? 'text' : 'user-message', input.query ?? '', input.nativeSource?.providerId, input.nativeSource?.nativeSessionId]))
+function nativeLocator(descriptor: AgentSessionHistoryDescriptor, source?: AgentSessionHistorySource) {
+  const history = descriptor.history
+  const current = history?.nativeHandle
+  if (!source) return { handle: current, previous: false }
+  if (history?.providerId === source.providerId) {
+    if (current?.kind === 'provider' && current.providerId === source.providerId && current.sessionId === source.nativeSessionId) {
+      return { handle: current, previous: false }
+    }
+    const previous = history.previousNativeHandle
+    if (previous?.providerId === source.providerId && previous.sessionId === source.nativeSessionId) return { handle: previous, previous: true }
+  }
+  return fail('The exact original native source is no longer retained. Inspect the original Session and refresh its readable sources.')
+}
+const bindingOf = (descriptor: AgentSessionHistoryDescriptor, input: AgentSessionHistoryReadInput) => {
+  const history = descriptor.history, { handle } = nativeLocator(descriptor, input.nativeSource)
+  return digest(JSON.stringify([descriptor.hostId, descriptor.agentSessionId, input.source === 'native' ? [history?.providerId, history?.executorId, history?.workspacePath,
     handle?.kind, handle?.sessionId, handle?.kind === 'provider' ? handle.transcriptPath : undefined] : null]))
 }
 const sameSource = (a: AgentSessionHistorySource, b: AgentSessionHistorySource) => a.providerId === b.providerId && a.nativeSessionId === b.nativeSessionId
@@ -68,9 +81,15 @@ async function descriptorFor(owner: Reader, input: AgentSessionHistoryReadInput,
   return descriptor && descriptor.hostId === input.hostId && descriptor.agentSessionId === input.agentSessionId ? descriptor
     : fail('No exact retained Session exists at the requested Host.', 'UNKNOWN_AGENT_SESSION')
 }
-async function nativePage(owner: Reader, input: AgentSessionHistoryReadInput, cursor: string | null, signal?: AbortSignal): Promise<AgentSessionHistoryPage> {
-  const page = await owner.sessionHistoryPage(input.agentSessionId, { limit: 100, ...(cursor ? { cursor } : {}), ...(signal ? { signal } : {}) })
-  signal?.throwIfAborted()
+async function nativePage(owner: Reader, input: AgentSessionHistoryReadInput, cursor: string | null, previous: boolean, context: AgentSessionHistoryReadContext): Promise<AgentSessionHistoryPage> {
+  const options = { limit: 100, ...(cursor ? { cursor } : {}), ...(context.signal ? { signal: context.signal } : {}) }
+  const source = input.nativeSource
+  let page: AgentSessionHistoryPage
+  if (source) {
+    if (!context.readPinnedNativeHistory) return fail('The original Provider reader cannot read an exact native source.', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
+    page = await context.readPinnedNativeHistory(input.agentSessionId, previous ? { ...options, nativeSource: 'previous' } : options, source)
+  } else page = await owner.sessionHistoryPage(input.agentSessionId, options)
+  context.signal?.throwIfAborted()
   if (page.agentSessionId !== input.agentSessionId) return fail('Native history belongs to another Agent.', 'CONTROL_PROTOCOL_ERROR')
   return page
 }
@@ -206,8 +225,9 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
   const entries = ownerViews(owner), scope = scopeOf(input), original = input.cursor ? decode(input.cursor, scope) : null
   let descriptor = await descriptorFor(owner, input, options)
   signal?.throwIfAborted()
+  const readNative = (cursor: string | null) => nativePage(owner, input, cursor, nativeLocator(descriptor, input.nativeSource).previous, options)
   let view = original ? entries.get(original.readId) : undefined
-  if (original && (!view || view.scope !== scope || view.binding !== bindingOf(descriptor, input.source))) return fail('The original query window expired or its retained source changed. Read the first page again.')
+  if (original && (!view || view.scope !== scope || view.binding !== bindingOf(descriptor, input))) return fail('The original query window expired or its retained source changed. Read the first page again.')
   if (!view) {
     const id = mintObjectId()
     if (input.source === 'captured') {
@@ -216,14 +236,16 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
       signal?.throwIfAborted()
       if(firstCaptured.agentSessionId!==input.agentSessionId)return fail('Captured history belongs to another Agent.','CONTROL_PROTOCOL_ERROR')
       const capturedCut={epoch:firstCaptured.stream.epoch,throughSequence:firstCaptured.stream.sequence}
-      view={id,scope,binding:bindingOf(descriptor,input.source),revision:digest(JSON.stringify(capturedCut)),touchedAt:Date.now(),capturedCut,firstCaptured,bytes:Buffer.byteLength(JSON.stringify(firstCaptured))}
+      view={id,scope,binding:bindingOf(descriptor,input),revision:digest(JSON.stringify(capturedCut)),touchedAt:Date.now(),capturedCut,firstCaptured,bytes:Buffer.byteLength(JSON.stringify(firstCaptured))}
     } else {
-      const firstNative = await nativePage(owner, input, null, signal)
+      const firstNative = await readNative(null)
       descriptor = await descriptorFor(owner, input, options)
-      if (descriptor.history?.providerId !== firstNative.source.providerId || descriptor.history.nativeHandle &&
-        descriptor.history.nativeHandle.sessionId !== firstNative.source.nativeSessionId) return fail('Native query source belongs to another conversation.', 'CONTROL_PROTOCOL_ERROR')
+      const { handle } = nativeLocator(descriptor, input.nativeSource)
+      if (descriptor.history?.providerId !== firstNative.source.providerId || handle && handle.sessionId !== firstNative.source.nativeSessionId) {
+        return fail('Native query source belongs to another conversation.', 'CONTROL_PROTOCOL_ERROR')
+      }
       const serialized = JSON.stringify(firstNative)
-      view = { id, scope, binding: bindingOf(descriptor, input.source), revision: digest(serialized), touchedAt: Date.now(),
+      view = { id, scope, binding: bindingOf(descriptor, input), revision: digest(serialized), touchedAt: Date.now(),
         firstNative, nativeSource: firstNative.source, bytes: Buffer.byteLength(serialized) }
     }
     retain(entries, view)
@@ -237,7 +259,7 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
     scan: { examined: 0, complete: false }, nextCursor: null, budgetBytes, ...(view.nativeSource ? { nativeSource: view.nativeSource } : {}),...(view.firstCaptured?{capturedStream:view.firstCaptured.stream}:{}) }
   const cursor = () => encode({ version: 1, readId: view!.id, scope, ...position })
   const matchCount = () => textMode ? result.items.length : result.userMessages!.length
-  let page = view.firstNative && (position.page === null ? view.firstNative : await nativePage(owner, input, position.page, signal))
+  let page = view.firstNative && (position.page === null ? view.firstNative : await readNative(position.page))
   if (page && view.nativeSource && !sameSource(page.source, view.nativeSource)) return fail('Native query source changed.')
   let bodyUnavailable = view.firstCaptured?.records.some(record=>record.item===null) ?? false
   const capturedAt=async(before?:string)=>{
@@ -264,7 +286,7 @@ export async function readAgentSessionHistoryQuery(owner: Reader, input: AgentSe
       if (page.nextCursor === position.page) return fail('The original native query cursor did not advance.', 'CONTROL_PROTOCOL_ERROR')
       position.page = page.nextCursor; position.index = 0
       if (result.scan!.examined >= scanLimit || matchCount() >= limit) break
-      page = await nativePage(owner, input, position.page, signal)
+      page = await readNative(position.page)
       if (!sameSource(page.source, view.nativeSource!)) return fail('Native query source changed.')
       items = [...page.items].reverse()
       continue

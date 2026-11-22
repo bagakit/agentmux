@@ -114,7 +114,7 @@ export function assertSpaceMemberCall(target: SpaceMemberRoute, call: { method: 
   }
   if (invocation.method === 'readAgentSessionHistory') {
     if (invocation.args.length < 1 || invocation.args.length > 2) mismatch()
-    const ref = rpcRecord(first, ['hostId', 'agentSessionId', 'source', 'limit', 'cursor', 'maxBytes', 'kind', 'query', 'scanLimit', 'expectedRun'])
+    const ref = rpcRecord(first, ['hostId', 'agentSessionId', 'source', 'nativeSource', 'limit', 'cursor', 'maxBytes', 'kind', 'query', 'scanLimit', 'expectedRun'])
     validateSessionHistoryReadInput(ref as AgentSessionHistoryReadInput)
     if (ref.hostId !== 'local' || ref.agentSessionId !== target.agentSessionId) mismatch()
     if (ref.expectedRun !== undefined && 'expectedRun' in target) run(ref.expectedRun)

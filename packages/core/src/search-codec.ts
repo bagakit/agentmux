@@ -59,9 +59,13 @@ export function parseAgentMuxSearchPage(value: unknown, input: AgentMuxSearchInp
     c.complete !== (p.nextCursor === null && c.unavailableCount === 0) || (p.nextCursor !== null) !== ((c.remainingSources as number) > 0) ||
     input.mode === 'history' && (c.examined as number) > (input.scanLimit ?? 1600) || !Array.isArray(c.unavailable) || c.unavailable.length > (c.unavailableCount as number)) return bad()
   for (const issue of c.unavailable) {
-    const row = rpcRecord(issue, ['source', 'hostId', 'agentSessionId', 'code', 'message', 'recovery'], 'CONTROL_PROTOCOL_ERROR')
+    const row = rpcRecord(issue, ['source', 'hostId', 'agentSessionId', 'nativeSource', 'code', 'message', 'recovery'], 'CONTROL_PROTOCOL_ERROR')
     if (!id(row.source) || !id(row.code) || typeof row.message !== 'string' || typeof row.recovery !== 'string' || !row.recovery ||
       ['hostId', 'agentSessionId'].some(key => row[key] !== undefined && !id(row[key])) || input.hostId && row.hostId !== undefined && row.hostId !== input.hostId) return bad()
+    if (row.nativeSource !== undefined) {
+      const source = rpcRecord(row.nativeSource, ['providerId', 'nativeSessionId'], 'CONTROL_PROTOCOL_ERROR')
+      if (row.source !== 'native' || !id(row.hostId) || !id(row.agentSessionId) || !id(source.providerId) || !id(source.nativeSessionId)) return bad()
+    }
   }
   const seen = new Set<string>()
   for (const hit of p.hits) {

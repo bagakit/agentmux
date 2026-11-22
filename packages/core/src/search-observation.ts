@@ -60,9 +60,16 @@ export function createAgentMuxSearchObservationOwner<C extends AgentMuxSearchRea
         if (input.source !== 'native') sources.push({ ...reference, source: 'captured' })
         if (input.source !== 'captured') {
           const history = original.history
-          if (history?.nativeHandle) sources.push({ ...reference, source: 'native', nativeSource: { providerId: history.providerId, nativeSessionId: history.nativeHandle.sessionId } })
+          const current = history?.nativeHandle
+          if (current && (input.kind !== 'user-message' || current.kind === 'provider')) {
+            sources.push({ ...reference, source: 'native', nativeSource: { providerId: history.providerId, nativeSessionId: current.sessionId } })
+          }
           else issues.push({ source: 'native', hostId, agentSessionId: original.agentSessionId, code: 'AGENT_NATIVE_HISTORY_UNAVAILABLE',
             message: 'This original Session has no confirmed retained native locator; its captured text remains searchable.', recovery: 'Inspect this exact Session native source and retry; do not replace or restore its Run to search.' })
+          const previous = history?.previousNativeHandle
+          if (input.kind === 'user-message' && previous) {
+            sources.push({ ...reference, source: 'native', nativeSource: { providerId: previous.providerId, nativeSessionId: previous.sessionId } })
+          }
         }
       }
       return { sources, issues }

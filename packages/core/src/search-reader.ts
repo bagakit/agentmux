@@ -29,6 +29,7 @@ const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 const changed = (): never => { throw new AgentMuxError('The original search continuation expired, changed scope or belongs to another reader authority. Search again; original objects and Runs remain available.', 'AGENTMUX_SEARCH_SOURCE_CHANGED') }
 const scopeOf = (input: AgentMuxSearchInput, context: AgentMuxSearchReadContext) => digest(JSON.stringify([input.mode, input.query, agentMuxSearchScope(input), context.authority ?? 'sdk']))
 const originalIssue = (error: unknown, source: AgentMuxSearchSource): AgentMuxSearchIssue => ({ source: source.source, hostId: source.hostId, agentSessionId: source.agentSessionId,
+  ...(source.nativeSource ? { nativeSource: source.nativeSource } : {}),
   code: error instanceof AgentMuxError ? error.code : 'SEARCH_SOURCE_UNAVAILABLE', message: error instanceof Error ? error.message : String(error),
   recovery: 'Retry this exact original source with a fresh search. Existing Sessions and Runs are kept.' })
 
@@ -121,7 +122,7 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
         const discovery = await owner.sources(input, context), seen = new Set<string>()
         for (const source of discovery.sources) {
           if (input.hostId && source.hostId !== input.hostId || input.agentSessionId && source.agentSessionId !== input.agentSessionId || input.source && source.source !== input.source) continue
-          const key = JSON.stringify([source.hostId, source.agentSessionId, source.source]); if (seen.has(key)) continue
+          const key = JSON.stringify([source.hostId, source.agentSessionId, source.source, source.nativeSource?.providerId, source.nativeSource?.nativeSessionId]); if (seen.has(key)) continue
           seen.add(key); streams.push({ kind: 'history', source })
         }
         streams.push(...discovery.issues.map(issue => ({ kind: 'unavailable' as const, issue })))
@@ -179,6 +180,7 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
       try {
         const kind = input.kind ?? 'text'
         const sourceInput: AgentSessionHistoryReadInput = { hostId: source.hostId, agentSessionId: source.agentSessionId, source: source.source, kind, query: input.query,
+          ...(kind === 'user-message' && source.nativeSource ? { nativeSource: source.nativeSource } : {}),
           limit: 1, scanLimit: Math.min(1000, remaining), maxBytes: sourceBudget, ...(position.sourceCursor ? { cursor: position.sourceCursor } : {}) }
         const page = parseAgentSessionHistoryReadPage(await owner.history(sourceInput, context), sourceInput)
         context.signal?.throwIfAborted()

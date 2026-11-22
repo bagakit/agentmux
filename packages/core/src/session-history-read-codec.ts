@@ -33,6 +33,8 @@ export type AgentSessionHistoryReadInput = AgentSessionContextReference & {
   source: 'captured' | 'native'; limit?: number; cursor?: string; maxBytes?: number
   /** Explicit query view of the original source; text keeps original records, user-message projects inputs. */
   kind?: 'user-message' | 'text' | 'follow-ups'
+  /** Pin a user-message query to one retained original Provider source. */
+  nativeSource?: AgentSessionHistorySource
   /** Case-sensitive literal text, not a regular expression. Defaults to kind=user-message. */
   query?: string
   /** Maximum original records examined, independently of the matching-result limit. */
@@ -65,6 +67,12 @@ function text(value: unknown): value is string {
 export function validateSessionHistoryReadInput(input: AgentSessionHistoryReadInput): void {
   if (input.expectedRun !== undefined && (input.kind !== 'follow-ups' ||
       !text(rpcRecord(input.expectedRun, ['runId']).runId))) fail('Follow-up Run scope requires its original Run ID.')
+  if (input.nativeSource !== undefined) {
+    const source = rpcRecord(input.nativeSource, ['providerId', 'nativeSessionId'], 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
+    if (input.source !== 'native' || !isUserMessageHistoryRead(input) || !text(source.providerId) || !text(source.nativeSessionId)) {
+      fail('An exact native Provider and Session can only scope a native user-message query.')
+    }
+  }
   if (!text(input.hostId) || !text(input.agentSessionId) || input.agentSessionId === 'self' ||
     !['captured', 'native'].includes(input.source) ||
     !Number.isSafeInteger(input.limit ?? 30) || (input.limit ?? 30) < 1 || (input.limit ?? 30) > 100 ||
@@ -216,7 +224,8 @@ export function parseUserMessageHistoryPage(value: unknown, input: AgentSessionH
     page.availability !== (page.userMessages.length ? 'available' : 'empty')) return bad()
   const nativeSource = input.source === 'native' ? rpcRecord(page.nativeSource, ['providerId', 'nativeSessionId'], 'CONTROL_PROTOCOL_ERROR') : undefined
   if (input.source === 'captured' && page.nativeSource !== undefined || nativeSource &&
-    (typeof nativeSource.providerId !== 'string' || !nativeSource.providerId || typeof nativeSource.nativeSessionId !== 'string' || !nativeSource.nativeSessionId)) return bad()
+    (!text(nativeSource.providerId) || !text(nativeSource.nativeSessionId)) || input.nativeSource &&
+    (nativeSource?.providerId !== input.nativeSource.providerId || nativeSource?.nativeSessionId !== input.nativeSource.nativeSessionId)) return bad()
   for (const value of page.userMessages) {
     const message = rpcRecord(value, ['id', 'rawId', 'agentSessionId', 'turnId', 'source', 'sourceRecord', 'inputRef', 'inputSubmission', 'conversation', 'author', 'authorProfile', 'inputImages', 'inputContext', 'inputContextSource', 'inputContextCaptureProof', 'publicContent', 'declaredTrigger', 'content', 'contentParts', 'questionAnswers', 'questionDiagnostic', 'recordedAt', 'deliveryStatus'], 'CONTROL_PROTOCOL_ERROR')
     if (typeof message.id !== 'string' || !message.id || typeof message.rawId !== 'string' || !message.rawId || message.agentSessionId !== input.agentSessionId || typeof message.content !== 'string' ||
