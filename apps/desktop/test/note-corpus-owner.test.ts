@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentMuxControlServer, AgentMuxRpcService, fileUploadRevision, parseNoteCorpusParams, parseNoteCorpusResult, type ExecutionHost } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxRpcService, LocalExecutionHost, fileUploadRevision, parseNoteCorpusParams, parseNoteCorpusResult, type ExecutionHost } from '@agentmux/core'
 import { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
 import { noteContentInCatalogScope, parseNoteContentObservation } from '@agentmux/core/notebook-observation'
@@ -51,6 +51,21 @@ describe('original Markdown corpus public consumer',()=>{
     expect(note.note.content.content?.[1]).toMatchObject({ type: 'noteInclude', attrs: { noteId: 'shared-note', path: 'field-notes.recall.md' } })
     expect(note.note.content.content?.[1]?.attrs?.forwardedBlockIds).toBeFalsy()
   })
+  it('confirms remote file absence only from the original execution transport', async () => {
+    const { root, workspace } = await fixture(), local = new LocalExecutionHost()
+    const endpoint: ExecutionHost = { id: 'remote', label: 'Checked Host', kind: 'ssh', run: local.run.bind(local), dispose: async () => {} }
+    const files = new WorkspaceFiles(() => endpoint)
+    const remote = { ...workspace, hostId: endpoint.id }
+    const starting = 'copied/target.recall.md'
+    const known = await files.read(remote, starting)
+    expect(known.status).toBe('read')
+    await rename(join(root, 'copied'), join(root, 'moved'))
+    expect(await files.read(remote, starting)).toEqual({ status: 'deleted' })
+    expect(await files.read(remote, starting, { maxFileBytes: 4096 })).toEqual({ status: 'deleted' })
+    vi.spyOn(endpoint, 'run').mockRejectedValue(Object.assign(new Error('Carrier executable was unavailable'), { code: 'ENOENT' }))
+    expect(await files.read(remote, 'moved/target.recall.md')).toMatchObject({ status: 'error', code: 'ENOENT' })
+  })
+
   it('confirms only an unchanged external move into a selected Host directory through the real catalog CLI', async () => {
     const f = await fixture(), actor = { kind: 'user' as const, id: 'fixture' }
     const remoteDirectory = await realpath(await mkdtemp(join(tmpdir(), 'amx-note-destination-')))
