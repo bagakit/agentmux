@@ -634,6 +634,59 @@ export class AgentMuxClient {
     return true
   }
 
+  /** Route a reply at the owner of the retained source, using its original participant facts. */
+  async replyToMessage(input: Pick<Parameters<AgentMuxClient['prepareFederatedMessage']>[0], 'caller' | 'expectedRun' |
+    'recipientInputEpoch' | 'text' | 'operationId' | 'messageId' | 'threadId' | 'correlationId' | 'replyTo' | 'application' | 'sourceChannel'> &
+    { replySourceMessageId: string; sourceDevice?: import('./types.js').AgentOperationDevice },
+    context?: AgentInputCallContext): Promise<AgentMuxMessageReceipt> {
+    const author = await this.currentStoredAgentSession(input.caller.agentSessionId)
+    this.resolveMessageAuthor(input.caller.capability, author.agentSessionId, author)
+    const source = await this.messageQueue.readByMessageId(input.replySourceMessageId)
+    if (!source) throw new AgentMuxError('The original reply source is unavailable at this Core.', 'MESSAGE_NOT_FOUND')
+    const original = source.envelope
+    if (source.provenance || original.senderRuntimeId !== undefined || original.recipientRuntimeId !== undefined)
+      return (await this.prepareFederatedMessage(input, context)).receipt
+    const sourceRun = original.recipientRunId, originalPeerRun = original.senderRunId
+    if (source.deliveryMode === 'outbox' || original.recipient.kind !== 'agent-session' || original.recipientSessionId !== author.agentSessionId ||
+        !sourceRun || sourceRun !== author.run.runId && !sessionSemanticResumeSourceRuns(author).includes(sourceRun)) throw new AgentMuxError(
+      'Reply requires the original local recipient or its confirmed semantic successor.', 'MESSAGE_PARTICIPANT_MISMATCH')
+    if (original.sender.kind !== 'agent-session' || !originalPeerRun) throw new AgentMuxError(
+      'This original source has no retained Agent reply target.', 'MESSAGE_RECIPIENT_MISMATCH')
+    if (input.threadId !== undefined && input.threadId !== original.threadId || input.correlationId !== undefined && input.correlationId !== original.messageId ||
+        input.replyTo !== undefined && input.replyTo !== original.messageId) throw new AgentMuxError(
+      'Reply lineage conflicts with the original local message.', 'MESSAGE_RECIPIENT_MISMATCH')
+
+    const peerId = original.sender.agentSessionId
+    const retained = await this.messageQueue.readByOperationId(input.operationId) ?? await this.messageQueue.readByMessageId(input.messageId)
+    if (retained && (retained.envelope.operationId !== input.operationId || retained.envelope.replyTo !== original.messageId ||
+        retained.envelope.senderSessionId !== author.agentSessionId || retained.envelope.recipientSessionId !== peerId)) throw new AgentMuxError(
+      'This identity already names a different original message or reply.', 'MESSAGE_ID_CONFLICT')
+    const peer = retained ? undefined : await this.currentStoredAgentSession(peerId)
+    if (peer && peer.run.runId !== originalPeerRun && !sessionSemanticResumeSourceRuns(peer).includes(originalPeerRun)) throw new AgentMuxError(
+      'The original reply target has no confirmed semantic connection to its current Run.', 'MESSAGE_RECIPIENT_MISMATCH')
+    const senderRunId = retained ? retained.envelope.senderRunId : author.run.runId
+    const recipientRunId = retained ? retained.envelope.recipientRunId : peer!.run.runId
+    if (input.expectedRun && input.expectedRun.runId !== recipientRunId) throw new AgentMuxError(
+      'Expected Run conflicts with the original reply target.', 'MESSAGE_RECIPIENT_MISMATCH')
+
+    const envelope = validateAgentMuxMessageEnvelope({ schema: 'agentmux.a2a.v1', operationId: input.operationId, messageId: input.messageId,
+      createdAt: retained?.envelope.createdAt ?? Date.now(), workspaceId: null,
+      sender: { kind: 'agent-session', agentSessionId: author.agentSessionId }, senderSessionId: author.agentSessionId, senderRunId,
+      recipient: { kind: 'agent-session', agentSessionId: peerId }, recipientSessionId: peerId, recipientRunId,
+      replyTo: original.messageId, correlationId: original.messageId, threadId: original.threadId, body: input.text,
+      ...(input.recipientInputEpoch === undefined ? {} : { recipientInputEpoch: optionalInputEpoch(input.recipientInputEpoch).inputEpoch }),
+      ...(input.application === undefined ? {} : { application: input.application }) })
+    const receipt = await this.appendReferenceMessage(envelope, input.sourceChannel ?? 'api', input.sourceDevice, async () => {
+      context?.requestSignal?.throwIfAborted()
+      await context?.assertCurrent?.()
+      if (retained) await this.assertCurrentMessageReader(input.caller.capability, author.agentSessionId, author.run)
+      else await this.messageAuthorBinding({ capability: input.caller.capability, callerAgentSessionId: author.agentSessionId,
+        senderAgentSessionId: author.agentSessionId, senderSessionId: author.agentSessionId, senderRunId, recipientSessionId: peerId, recipientRunId })
+    })
+    if (!retained) this.messageNotifications.saved(peerId)
+    return this.withAutomaticNotification(receipt)
+  }
+
   /** Sign and retain one exact outbox intent. A network carrier never becomes its author. */
   async prepareFederatedMessage(input: { caller: { agentSessionId: string; capability: string }; target?: AgentMuxMessageParticipant;
     targetKeyFingerprint?: string; recipientInputEpoch?: string;
@@ -9535,6 +9588,12 @@ export class AgentMuxClient {
     return await this.messageQueue.append(input, intent ? { admissionIntent: intent } : undefined)
   }
 
+  private appendReferenceMessage(envelope: AgentMuxMessageEnvelope, sourceChannel: import('./types.js').AgentMessageChannel,
+    sourceDevice: import('./types.js').AgentOperationDevice | undefined, reauthorize: () => Promise<void>): Promise<AgentMuxMessageReceipt> {
+    return this.messageQueue.append({ ...envelope, execution: 'default', sourceChannel: normalizeMessageChannel(sourceChannel),
+      ...(sourceDevice ? { sourceDevice: normalizeOperationDevice(sourceDevice) } : {}) }, { deliveryMode: 'reference', reauthorize })
+  }
+
   /** In-process continuation for an authenticated publication already committed by the private Thread owner. */
   async enqueuePublishedMoteReport(input: { messageId: string; threadId: string; assignmentMessageId: string; replyMessageId: string;
     senderSessionId: string; senderRunId: string; recipientSessionId: string; text: string; createdAt: number },
@@ -9597,8 +9656,7 @@ export class AgentMuxClient {
         await context?.assertCurrent?.()
       }
       await reauthorize()
-      await this.messageQueue.append({ ...envelope, execution: 'default', sourceChannel: normalizeMessageChannel(input.sourceChannel ?? 'agent-message'),
-        ...(input.sourceDevice ? { sourceDevice: normalizeOperationDevice(input.sourceDevice) } : {}) }, { deliveryMode: 'reference', reauthorize })
+      await this.appendReferenceMessage(envelope, input.sourceChannel ?? 'agent-message', input.sourceDevice, reauthorize)
       this.messageNotifications.saved(input.agentSessionId)
       return
     }
