@@ -85,6 +85,8 @@ const mutations = [
 ]
 const reds = []
 const subscriptionMutations = [
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: '}, goalAuthority ?? subscriptionAuthority)', to: '}, goalAuthority)',
+    filter: 'Session subscription source at the original input port', name: 'withdrawn-session-definition-still-sends' },
   { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'const definition = await this.offeredScheduleDefinition(request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
     to: 'const definition = await this.offeredScheduleDefinition((await this.getSchedulePlugins()).registry.scheduleCatalog().find(entry => entry.reference.scheduleId === request.definition.scheduleId)?.reference ?? request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
     filter: 'exact offered definition snapshot', name: 'subscription-definition-identity' }

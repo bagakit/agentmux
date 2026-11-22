@@ -489,6 +489,36 @@ describe('original schedule owner', () => {
     })
   })
 
+  it.each(['withdrawn', 'unconfirmed'] as const)('checks the %s Session subscription source at the original input port', async change => {
+    const plugin = { id: 'test.review', version: '1.0.0', schedules: [{ id: 'review', title: 'Review',
+      description: 'Review saved work.', defaultTiming: { everyMs: 60_000 }, prompt: 'Review the original evidence.' }] }
+    let installed = true, offline = false
+    const send = vi.fn()
+    const h = await owner(async (_loop, _operationId, _current, _signal, dispatched, authority) => {
+      installed = false
+      offline = change === 'unconfirmed'
+      await h.manager.call('schedule.catalog', {})
+      await authority?.assertCurrent?.()
+      dispatched?.()
+      send()
+      return 'sent'
+    }, undefined, undefined, undefined, async () => ({
+      registry: createDefaultAgentMuxPluginRegistry(installed ? [plugin] : []),
+      issues: offline ? ['Original resource unavailable'] : []
+    }))
+    const catalog = await h.manager.call('schedule.catalog', {})
+    const definition = catalog.definitions.find(entry => entry.reference.pluginId === plugin.id)!.reference
+    const { schedule } = await h.manager.call('schedule.subscribe', { target, definition, operationId: 'subscribe-session' })
+    h.set({ now: schedule.nextCheckAt })
+    await h.manager.check(schedule.nextCheckAt)
+    expect(send).not.toHaveBeenCalled()
+    const saved = h.manager.inspectLoop(schedule.loopId)!
+    expect(saved).toMatchObject({ status: offline ? 'active' : 'paused', nextCheckAt: schedule.nextCheckAt,
+      lastOutcome: 'skipped', ...(offline ? {} : { pause: { reason: 'source-changed' } }) })
+    expect(saved.pendingCompletion).toBeUndefined()
+    expect(saved.lastInputRef).toBeUndefined()
+  })
+
   it('manages official automatic care through its original Mote', async () => {
     const h = await owner()
     h.manager.setMoteScheduleThreads({ resource: async () => ({ path: target.workspacePath, executors: () => [] }),
