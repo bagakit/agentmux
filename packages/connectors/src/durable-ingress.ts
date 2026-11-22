@@ -154,6 +154,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     })
     try { this.contextPositions = new IngressContextPositions(this.database) }
     catch { /* Each original preparation exposes this metadata observation gap. */ }
+      this.database.exec("CREATE INDEX IF NOT EXISTS connection_ingress_action_input_operation ON connection_ingress_event(json_extract(record_json,'$.input.operationId')) WHERE record_json IS NOT NULL AND json_extract(record_json,'$.input.operationId') IS NOT NULL")
   }
   /** Feedback borrows this original input owner; events only invalidate exact receipt reads. */
   observeQueryInputs(binding: RoomBinding, wake: () => void): () => void {
