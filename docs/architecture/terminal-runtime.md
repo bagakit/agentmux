@@ -229,6 +229,8 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 
 终端字节、尺寸变化、续接快照和 Attachment 状态只发给正在观察原 Host 和 Run 的窗口。窗口内第一个视图在请求初始回放前登记观察，最后一个视图离开时撤销。Main 每个窗口只发送一次，Renderer 再交给相关视图。重载清除旧窗口文档的观察。读取登记随视图存活，Attachment 控制 lease 的撤销不会提前关闭健康 Run 的输出。
 
+[工作面订阅](../../apps/desktop/src/renderer/src/lib/use-observed-app-store.ts) 按原 Session 和消费者分发。草稿、编辑历史与 steer 变化由 Composer 或对应输入读者消费。保留的 Session Pane 只订阅自己需要的会话事实，例如运行能力、名称和待答问题。再次显示时读取当前 Store。
+
 ### 工作面资源预算
 
 [Surface memory budget](../../apps/desktop/src/renderer/src/lib/surface-memory-budget.ts) 只管理 Monaco 与 Browser 各自可重建的资源。两者各自计额，释放时保留 Region 及其内容身份。
