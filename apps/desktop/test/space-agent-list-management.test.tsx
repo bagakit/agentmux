@@ -83,7 +83,7 @@ describe('Space Agent list management through the production Dock and shared Foc
     const toggle = button('Select Agents', header)
     toggle.focus()
     await click('Select Agents')
-    expect(button('Done selecting', header)).toBe(toggle)
+    expect(button('Exit selection mode', header)).toBe(toggle)
     expect(document.activeElement).toBe(toggle)
     await select('alpha'); await filter('attention')
     expect(dom.container.querySelector('.workspace-agents-tool__header')).toBe(header)
@@ -91,12 +91,12 @@ describe('Space Agent list management through the production Dock and shared Foc
     expect(header.querySelector('[role="status"]')?.textContent).toBe('1 selected1 hidden by filter')
     const actions = header.querySelector('[role="group"][aria-label="Selected Agent actions"]')!
     expect([...actions.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual([
-      'Select visible Agents', 'Clear selection', 'Copy titles + Agent links', 'Close Agents', 'Done selecting'
+      'Select visible Agents', 'Clear selection', 'Copy titles + Agent links', 'Close Agents', 'Exit selection mode'
     ])
     expect([...actions.querySelectorAll('button')].every(node => Boolean(node.title))).toBe(true)
     expect(button('Close Agents', header).disabled).toBe(false)
     toggle.focus()
-    await click('Done selecting')
+    await click('Exit selection mode')
     expect(button('Select Agents', header)).toBe(toggle)
     expect(document.activeElement).toBe(toggle)
     expect(header.querySelector('[aria-label="Agent list actions"]')).not.toBeNull()
@@ -156,7 +156,7 @@ describe('Space Agent list management through the production Dock and shared Foc
     expect(selected()).toEqual([])
     expect(button('Copy titles + Agent links').disabled).toBe(true)
     expect(button('Close Agents').disabled).toBe(true)
-    await click('Done selecting')
+    await click('Exit selection mode')
     expect(dom.container.querySelector('.workspace-agent-list-item input[type="checkbox"]')).toBeNull()
   })
 
@@ -272,7 +272,7 @@ describe('Space Agent list management through the production Dock and shared Foc
       expect(button('Select visible Agents').disabled).toBe(false)
       expect(button('Clear selection').disabled).toBe(false)
       expect(button('Copy titles + Agent links').disabled).toBe(false)
-      expect(button('Done selecting').disabled).toBe(false)
+      expect(button('Exit selection mode').disabled).toBe(false)
       await click('Clear selection'); await select('beta'); await click('Copy titles + Agent links')
       expect(copy).toHaveBeenCalledExactlyOnceWith('Beta\namux://agent/beta')
       await click('Close Agents'); await click('Close Agents', document.querySelector('[role="dialog"]')!)
