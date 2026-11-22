@@ -470,15 +470,16 @@
 .global-focus-surface .focus-location-recovery { align-items: stretch; justify-content: flex-start; overflow-y: auto; text-align: left; padding: var(--sp-3); }
 .focus-location-recovery .service-window { flex: none; }
 .focus-location-choices { display: flex; flex-direction: column; min-width: 0; gap: var(--sp-1); }
-.focus-location-choices .focus-location-choice { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; min-width: 0; height: auto; padding: var(--sp-2) var(--sp-3); gap: 2px; text-align: left; white-space: normal; }
 .focus-project-launcher-button { flex: 0 0 auto; }
 .focus-project-launcher { display: flex; flex: 1; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
-.focus-project-launcher__heading { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); border-bottom: 1px solid var(--line); }
-.focus-project-launcher__heading strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-project-launcher__heading { display: flex; align-items: center; min-width: 0; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); }
+.focus-project-launcher__heading > strong { flex: none; margin-inline-end: auto; font-size: var(--fs-meta); }
+.focus-project-launcher__heading > button:last-child { flex: none; }
+.focus-project-launcher__location { display: flex; align-items: center; min-width: 0; max-width: 24rem; gap: var(--sp-2); }
+.focus-project-launcher__location > span { flex: none; color: var(--text-3); font-size: var(--fs-micro); }
+.focus-project-launcher__location .selection-field { min-width: 0; min-height: 28px; }
 .focus-project-launcher__body { flex: 1; min-height: 0; overflow: auto; }
-.focus-project-launcher__choices { padding: var(--sp-3); overflow: auto; }
-.focus-location-choice strong { color: var(--text); font-size: var(--fs-meta); font-weight: 500; overflow-wrap: anywhere; }
-.focus-location-choice small { color: var(--text-3); font-size: var(--fs-micro); overflow-wrap: anywhere; }
+.focus-project-launcher__notice { padding: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
 
 /* A remembered route: tint affects the surface, never text or state contrast. */
 .focus-project-frame { position: relative; isolation: isolate; overflow: clip; background: color-mix(in srgb, var(--focus-project-color) 5%, var(--surface-0)); border-top: 1px solid var(--line-soft); }
