@@ -114,6 +114,13 @@
 .mobile-command-menu [data-choice]:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .mobile-command-menu input { flex: 1; width: 0; min-height: 44px; padding: 0 8px; border: 1px solid var(--line); background: var(--surface-0); color: var(--text); font-size: 16px; }
 .mobile-command-menu__list { display: grid; gap: 2px; }
+.mobile-skill-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.mobile-skill-choice > .mobile-posture-menu__item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.mobile-skill-choice strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-skill-choice__source { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; border-radius: var(--mobile-radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); }
+.mobile-skill-choice__source:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.mobile-skill-choice__source[aria-expanded='true'] svg { transform: rotate(90deg); }
+.mobile-skill-choice__path { grid-column: 1 / -1; margin: 0 10px 6px; padding: 4px 8px; border-inline-start: 2px solid var(--line); color: var(--text-2); font-family: var(--font-mono); font-size: var(--fs-meta); line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
 .mobile-command-menu__empty { margin: 4px 6px; font-size: var(--fs-meta); color: var(--text-3); }
 .mobile-reading-action { align-self: center; padding: 4px 10px; border: 0; background: var(--surface-1); color: var(--text-muted); font-size: var(--fs-meta); min-height: 44px; border-radius: 8px; }
 .mobile-conversation__reader > .mobile-reading-latest { position: absolute; inset-inline-end: var(--sp-3); inset-block-end: var(--sp-2); min-height: 44px; }
