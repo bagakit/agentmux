@@ -14,9 +14,19 @@ const mutations: Record<string, { file: string; from: string; to: string }> = {
   'submit-session-shadow': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
     from: "text: moteDraftKey ? record?.prompt ?? '' : useAppStore.getState().agentComposerDrafts[ownerKey] ?? ''",
     to: "text: useAppStore.getState().agentComposerDrafts[ownerKey] ?? ''" },
-  'gate-main-composer-on-activity': { file: 'apps/desktop/src/renderer/src/components/SessionPane.tsx',
-    from: "visible={target.visible !== false && (target.surface === 'mote' && target.moteInputIntent === 'main' ||\n          viewMode !== 'terminal' && canReadConversation)}",
-    to: "visible={target.visible !== false && viewMode !== 'terminal' && canReadConversation}" },
+  'gate-main-composer-on-activity': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
+    from: '((projectedReaderVisible ?? true) || (floatingProjection && Boolean(moteComposer?.active)))',
+    to: '(projectedReaderVisible ?? true)' },
+  'discard-selected-hold': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
+    from: '...(onSelected ? { onSelected } : {}),', to: '...{},' },
+  'mint-new-held-operation': { file: 'apps/desktop/src/renderer/src/store.ts',
+    from: 'const operationId = options?.operationId ?? mintObjectId()',
+    to: 'const operationId = mintObjectId()' },
+  'release-admitted-hold-as-draft': { file: 'apps/desktop/src/renderer/src/lib/mote-entry-hold.ts',
+    from: 'delivered || (attempt.current?.operationId === operationId && attempt.current.admitted)',
+    to: 'delivered' },
+  'redispatch-existing-held-operation': { file: 'apps/desktop/src/renderer/src/store.ts',
+    from: "if (admission === 'existing') return true", to: "if (false && admission === 'existing') return true" },
   'show-unbound-files': { file: 'packages/client-ui/src/components/AgentComposer.tsx',
     from: `{onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
             label="Reference files for the Agent to read" /> : null}`,
@@ -67,6 +77,8 @@ export default { ...base, cacheDir: resolve(root, '.cache/mote-composer-continui
     return { code: code + '\nimport { appendFileSync as __composerTrace } from "node:fs";\n' +
       '__composerTrace(' + JSON.stringify(trace) + ', ' + JSON.stringify(JSON.stringify({ ...fact, stage: 'evaluated' }) + '\n') + ');\n', map: null }
   } }],
-  test: { ...base.test, name: 'mote-composer-continuity', include: [process.env.AGENTMUX_COMPOSER_PUBLIC ? 'apps/desktop/test/mote-conversation-start-public-consumer.test.tsx' : 'apps/desktop/test/mote-composer-continuity.test.tsx'],
+  test: { ...base.test, name: 'mote-composer-continuity', include: process.env.AGENTMUX_COMPOSER_PUBLIC
+    ? ['apps/desktop/test/mote-conversation-start-public-consumer.test.tsx']
+    : ['apps/desktop/test/mote-composer-continuity.test.tsx', 'apps/desktop/test/mote-held-entry-input.test.tsx'],
     maxWorkers: 1, fileParallelism: false, testTimeout: 30_000, passWithNoTests: false }
 }

@@ -10,6 +10,7 @@ import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state
 import { api } from '../src/renderer/src/lib/api'
 import { requestPmoTeamsTopicFloatingOpen, requestPmoTeamsTopicFloatingClose, requestAgentConversationFloatingOpen } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
+import { addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 import { originalTopicAddress } from '../src/shared/space-addresses'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
@@ -24,6 +25,7 @@ let release: () => void, submit: MockInstance<typeof api.sessions.submitPrompt>
 const button = (name: string) => [...app.panel().querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === name || node.textContent?.trim() === name)!
 const editor = () => app.panel().querySelector<HTMLElement & { editor: Editor }>('.mote-composer-surface .tiptap')!
 const draftKey = () => Object.keys(useLauncherState.getState().drafts).find(key => key.startsWith('mote-main-start:'))!
+const composerSend = () => app.panel().querySelector<HTMLButtonElement>('.mote-composer-surface button[aria-label="Send"]')!
 
 beforeEach(async () => {
  const initialized = await useAppStore.getState().initialize(); initialized?.()
@@ -117,6 +119,107 @@ it('keeps the floating Main Message Tool when the original workface changes to T
  expect(submit.mock.calls[0]![4]?.moteMain?.expectedRoleRevision).toBe('saved-role')
  expect(app.launch).not.toHaveBeenCalled()
  expect(app.stop).not.toHaveBeenCalled()
+}, 30_000)
+
+it.each(['terminal', 'activity'] as const)('sends a held message once from the selected Region with a second Main view in %s mode', async mode => {
+ const twin = addWorkbenchRegion(defaultTab, reference.regionId, 'right', { kind: 'agent', phase: 'attached',
+  workspaceId: scratchWorkspace.id, regionId: 'twin-region', sessionId: defaultAgent.id })
+ useAppStore.setState(state => ({ tabs: { ...state.tabs, [twin.id]: twin }, viewModes: { [defaultAgent.id]: mode } }))
+ await openReading()
+ const original = editor()
+ await moteType(original, 'One held message in a split')
+ await moteClick(composerSend())
+ const key = draftKey()
+ const held = useLauncherState.getState().drafts[key]!.heldPrompt!
+ expect(held.prompt).toBe('One held message in a split')
+ expect(submit).not.toHaveBeenCalled()
+ await moteType(original, 'Later, unsent text')
+ await land()
+ await vi.waitFor(() => expect(submit.mock.calls.length).toBeGreaterThan(0))
+ await settleMoteApp()
+ expect(submit).toHaveBeenCalledOnce()
+ expect(submit.mock.calls[0]!.slice(0, 4)).toEqual([defaultAgent.control, held.prompt, held.operationId,
+  { expectedRun: defaultAgent.control.run, admissionIntent: { kind: 'manual-actor' } }])
+ expect(submit.mock.calls[0]![4]).toMatchObject({
+  moteSource: { tabId: reference.tabId, regionId: reference.regionId },
+  moteMain: { expectedRoleRevision: 'saved-role' }
+ })
+ expect(useLauncherState.getState().drafts[key]).toMatchObject({ prompt: 'Later, unsent text' })
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt).toBeUndefined()
+ expect(editor()).toBe(original)
+ expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
+}, 30_000)
+
+it('returns a held message to the same draft when its open closes before the role is known', async () => {
+ await openReading()
+ await moteType(editor(), 'Held before closing')
+ await moteClick(composerSend())
+ const key = draftKey()
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt?.prompt).toBe('Held before closing')
+ await act(async () => requestPmoTeamsTopicFloatingClose({ restoreFocus: false }))
+ expect(useLauncherState.getState().drafts[key]).toMatchObject({ prompt: 'Held before closing' })
+ await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
+ await land()
+ expect(editor().textContent).toBe('Held before closing')
+ expect(submit).not.toHaveBeenCalled()
+}, 30_000)
+
+it('changing Motes during a held send restores the old draft without sending on return', async () => {
+ await openReading()
+ await moteType(editor(), 'Keep this on the first Mote')
+ await moteClick(composerSend())
+ const key = draftKey()
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt?.prompt).toBe('Keep this on the first Mote')
+ await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[1]!.id }))
+ await vi.waitFor(() => expect(app.panel().querySelector('[data-mote-workface]')?.getAttribute('data-mote-workface')).toBe(moteTopics[1]!.id))
+ expect(useLauncherState.getState().drafts[key]).toMatchObject({ prompt: 'Keep this on the first Mote' })
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt).toBeUndefined()
+ await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
+ await land()
+ expect(editor().textContent).toBe('Keep this on the first Mote')
+ expect(submit).not.toHaveBeenCalled()
+}, 30_000)
+
+it('returns a held message to the same draft when the selected Source refuses admission', async () => {
+ const reject = vi.fn<typeof actualSend>(() => false)
+ useAppStore.setState({ send: reject })
+ await openReading()
+ await moteType(editor(), 'Refused held question')
+ await moteClick(composerSend())
+ const key = draftKey()
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt?.prompt).toBe('Refused held question')
+ await moteType(editor(), 'Later edit')
+ await land()
+ await vi.waitFor(() => expect(reject).toHaveBeenCalledOnce())
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt).toBeUndefined()
+ expect(useLauncherState.getState().drafts[key]?.prompt).toBe('Refused held question\n\nLater edit')
+ expect(submit).not.toHaveBeenCalled()
+}, 30_000)
+
+it('closing after queue admission cannot restore a held message even if the first settlement failed', async () => {
+ const settle = useLauncherState.getState().settleHeldPrompt
+ useLauncherState.setState({ settleHeldPrompt: vi.fn(settle).mockReturnValueOnce(false) })
+ const send = vi.fn(actualSend)
+ useAppStore.setState({ send })
+ const dispatch = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+ await openReading()
+ const original = editor()
+ await moteType(original, 'Already admitted question')
+ await moteClick(composerSend())
+ const key = draftKey()
+ const operationId = useLauncherState.getState().drafts[key]!.heldPrompt!.operationId
+ await moteType(original, 'Later, unsent text')
+ await land()
+ await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+ expect(submit.mock.calls[0]![2]).toBe(operationId)
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt?.operationId).toBe(operationId)
+ await act(async () => requestPmoTeamsTopicFloatingClose({ restoreFocus: false }))
+ expect(useLauncherState.getState().drafts[key]?.heldPrompt).toBeUndefined()
+ expect(useLauncherState.getState().drafts[key]?.prompt).toBe('Later, unsent text')
+ expect(send).toHaveBeenCalledOnce()
+ await act(async () => { expect(actualSend(...send.mock.calls[0]!)).toBe(true) })
+ expect(dispatch).toHaveBeenCalledOnce()
+ expect(submit).toHaveBeenCalledOnce()
 }, 30_000)
 
 it('actual Main history recall edits and restores only the Mote draft, keeping the independent Session draft', async () => {
