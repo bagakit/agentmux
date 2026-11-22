@@ -49,47 +49,41 @@ export function calendarScheduleGroups(items: readonly ScheduleOccurrence[], rec
 
 export type CalendarCellLine = { record: ContinuousProgressLoop; at: number; text: string; attention?: boolean; recorded?: number; lastAt?: number; originalLabel?: string | null; planned?: number }
 
-/** Index original receipt groups once per visible window, independent of rule forecasts. */
-export function calendarReceiptLines(rows: ReadonlyMap<string, { buckets: ReadonlyMap<number, ScheduleHistoryGroup[]>;
-  publications?: ReadonlyMap<number, { count: number; firstAt: number; lastAt: number }> }>, byId: ReadonlyMap<string, CalendarSchedule>) {
-  const byStart = new Map<number, CalendarCellLine[]>()
-  for (const [id, row] of rows) {
-    const record = byId.get(id)?.record
-    if (!record) continue
-    for (const [start, publication] of row.publications ?? []) {
-      const lines = byStart.get(start) ?? []
-      lines.push({ record, at: publication.firstAt, lastAt: publication.lastAt, recorded: publication.count, text: 'Assignment published' })
-      byStart.set(start, lines)
-    }
-    for (const [start, groups] of row.buckets) {
-      const lines = byStart.get(start) ?? []
-      const byStatus = new Map<string, CalendarCellLine>()
-      for (const group of groups) {
-        const text = turnLabel(group.nativeState) ?? deliveryLabel(group.delivery)
-        const existing = byStatus.get(text)
-        if (existing) {
-          if (existing.originalLabel !== group.originalLabel) existing.originalLabel = null
-          existing.recorded = existing.recorded! + group.count
-          existing.at = Math.min(existing.at, group.firstAt)
-          existing.lastAt = Math.max(existing.lastAt!, group.lastAt)
-        } else byStatus.set(text, { record, at: group.firstAt, lastAt: group.lastAt, originalLabel: group.originalLabel, recorded: group.count, attention: needsAttention(group), text })
-      }
-      lines.push(...byStatus.values())
-      byStart.set(start, lines)
-    }
-  }
-  return byStart
+export type CalendarForecastGroup = ReturnType<typeof calendarScheduleGroups>[number]
+export type CalendarReceiptRow = {
+  buckets: ReadonlyMap<number, ScheduleHistoryGroup[]>
+  publications: ReadonlyMap<number, { count: number; firstAt: number; lastAt: number }>
 }
 
-export function calendarCellLines(groups: ReturnType<typeof calendarScheduleGroups>, receipts: CalendarCellLine[], dueLabel: (record: ContinuousProgressLoop) => string) {
-  const lines = [...receipts]
-  const recorded = new Set(receipts.map(line => line.record.loopId))
-  for (const group of groups) {
-    const { record, accepted, planned, due } = group
-    if (accepted && !recorded.has(record.loopId)) lines.push({ record, at: accepted.at,
-      text: record.lastMotePublication?.occurrenceAt === accepted.at ? 'Assignment published' : 'Input accepted', recorded: 1 })
-    if (planned && group.firstPlannedAt !== undefined) lines.push({ record, at: group.firstPlannedAt, text: 'planned', planned })
-    else if (!accepted && due && !recorded.has(record.loopId)) lines.push({ record, at: due.at, text: dueLabel(record) })
+export function calendarCellContribution(record: ContinuousProgressLoop, at: number, receipt: CalendarReceiptRow | undefined,
+  forecast: CalendarForecastGroup | undefined, dueLabel: (record: ContinuousProgressLoop) => string): CalendarCellLine[] {
+  const lines: CalendarCellLine[] = []
+  const publication = receipt?.publications.get(at)
+  if (publication)
+    lines.push({ record, at: publication.firstAt, lastAt: publication.lastAt, recorded: publication.count, text: 'Assignment published' })
+  const byStatus = new Map<string, CalendarCellLine>()
+  for (const group of receipt?.buckets.get(at) ?? []) {
+    const text = turnLabel(group.nativeState) ?? deliveryLabel(group.delivery)
+    const existing = byStatus.get(text)
+    if (existing) {
+      if (existing.originalLabel !== group.originalLabel) existing.originalLabel = null
+      existing.recorded = existing.recorded! + group.count
+      existing.at = Math.min(existing.at, group.firstAt)
+      existing.lastAt = Math.max(existing.lastAt!, group.lastAt)
+    } else byStatus.set(text, { record, at: group.firstAt, lastAt: group.lastAt, originalLabel: group.originalLabel,
+      recorded: group.count, attention: needsAttention(group), text })
   }
-  return lines.sort((a, b) => Number(!!b.attention) - Number(!!a.attention) || a.at - b.at || a.record.loopId.localeCompare(b.record.loopId))
+  lines.push(...byStatus.values())
+  if (!forecast) return lines
+  const { accepted, planned, due, firstPlannedAt } = forecast
+  const hasReceipt = lines.length > 0
+  if (accepted && !hasReceipt) lines.push({ record, at: accepted.at,
+    text: record.lastMotePublication?.occurrenceAt === accepted.at ? 'Assignment published' : 'Input accepted', recorded: 1 })
+  if (planned && firstPlannedAt !== undefined) lines.push({ record, at: firstPlannedAt, text: 'planned', planned })
+  else if (!accepted && due && !hasReceipt) lines.push({ record, at: due.at, text: dueLabel(record) })
+  return lines
+}
+
+export function compareCalendarLines(a: CalendarCellLine, b: CalendarCellLine) {
+  return Number(!!b.attention) - Number(!!a.attention) || a.at - b.at || a.record.loopId.localeCompare(b.record.loopId)
 }
