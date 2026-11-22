@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { focusReadCommand, focusTaskReadInputs } from '@agentmux/core/focus-task-guidance'
+import { focusReferenceReadCommand } from '@agentmux/core/focus-task-guidance'
 import { createPortal } from 'react-dom'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
@@ -32,7 +32,7 @@ type TaskProps = { scopeKey: string; active?: boolean; orientation?: 'horizontal
 
 function RetainedTaskDetails({ task, label }: { task: PreparedMoteTask & { code?: string }; label: string }) {
   const [expanded, setExpanded] = useState(false)
-  const commands = useMemo(() => expanded && task.focusTask ? focusTaskReadInputs(task.focusTask).map(focusReadCommand).join('\n') : null, [expanded, task.focusTask])
+  const commands = useMemo(() => expanded && task.focusTask ? focusReferenceReadCommand(task.focusTask) : null, [expanded, task.focusTask])
   return <details onToggle={event => setExpanded(event.currentTarget.open)}><summary>{label} · Task details</summary><pre>{task.prompt}</pre>
     {commands ? <><p>Read the original Focus selection:</p><pre data-focus-task-read-commands>{commands}</pre></> : null}
     {task.code ? <p>Delivery code <code>{task.code}</code></p> : null}

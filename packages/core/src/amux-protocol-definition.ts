@@ -23,15 +23,15 @@ export function readAmuxTriggerNote(text: string): { kind: AmuxTriggerKind; note
 
 export const AMUX_REFERENCE_TAG = AMUX_PROTOCOL_DEFINITIONS['focus-reference'].tag
 const readEntries = {
-  'focus-selection': 'focus read --help',
+  'focus-selection': 'focus read --ref -',
   'agent-context': 'agent context --help',
   'native-context': 'agent native history --help',
 } as const
 
 export type AmuxReferenceKind = keyof typeof readEntries
 const referenceEnd = '\n</' + AMUX_REFERENCE_TAG + '>'
-const referenceText = (kind: AmuxReferenceKind, body: string) =>
-  renderAmuxProtocol('focus-reference', 'wire', { kind, entry: readEntries[kind], body })
+const referenceText = (kind: AmuxReferenceKind, body: string, entry: string = readEntries[kind]) =>
+  renderAmuxProtocol('focus-reference', 'wire', { kind, entry, body })
 
 export function formatAmuxSourceReference(kind: AmuxReferenceKind, body: string): string {
   return referenceText(kind, encodeAmuxText(body))
@@ -41,12 +41,16 @@ export function formatAmuxFocusReference(body: string): string {
   return formatAmuxSourceReference('focus-selection', body)
 }
 
-const referencePrefixes = (Object.keys(readEntries) as AmuxReferenceKind[]).map(kind => ({
-  kind, start: referenceText(kind, '').slice(0, -referenceEnd.length)
-}))
+const referencePrefix = (kind: AmuxReferenceKind, entry: string) => ({
+  kind, entry, start: referenceText(kind, '', entry).slice(0, -referenceEnd.length)
+})
+const referencePrefixes = [
+  ...(Object.keys(readEntries) as AmuxReferenceKind[]).map(kind => referencePrefix(kind, readEntries[kind])),
+  referencePrefix('focus-selection', 'focus read --help') // Frozen inputs retain the original wire.
+]
 
 /** Recognize the exact leading readable reference and keep its original bytes. */
-export function readAmuxSourceReference(text: string): { kind: AmuxReferenceKind; raw: string; tail: string } | undefined {
+export function readAmuxSourceReference(text: string): { kind: AmuxReferenceKind; raw: string; tail: string; entry: string; encodedBody: string } | undefined {
   const match = referencePrefixes.find(({ start }) => text.startsWith(start))
   if (!match) return
   const end = text.indexOf(referenceEnd, match.start.length)
@@ -56,7 +60,7 @@ export function readAmuxSourceReference(text: string): { kind: AmuxReferenceKind
   const boundary = end + referenceEnd.length
   const tail = text.slice(boundary)
   if (tail && !tail.startsWith('\n\n')) return
-  return { kind: match.kind, raw: text.slice(0, boundary), tail }
+  return { kind: match.kind, raw: text.slice(0, boundary), tail, entry: match.entry, encodedBody: body }
 }
 
 export const AMUX_CONTINUE_MARKER = /* @__PURE__ */ renderAmuxProtocol('continue', 'wire')

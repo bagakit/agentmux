@@ -9,7 +9,8 @@ import { parseCreationInspectParams, parseCreationResolveParams } from './agent-
 import { parseStorageRecoveryParams } from './storage-recovery-rpc.js'
 import { CAPTURE_SEQUENCE_CLI_COMMANDS } from './capture-sequence-cli.js'
 import { parseAgentTakeoverSource, parseAgentTakeoverQuery } from './agent-takeover.js'
-import { parseFocusParams } from './focus-control.js'
+import { parseFocusHandoffNote } from './focus-task-guidance.js'
+import { parseFocusParams, parseFocusScope } from './focus-control.js'
 import { hasRecallLinkLibrary, parseAmuxObjectLink, parseGoalLink, RECALL_LINK_LIBRARY_REQUIRED } from './sharing.js'
 import { SPACE_LINK_CLI_COMMANDS } from './space-link-cli.js'
 import { parseAgentPromotionParams } from './agent-promotion.js'
@@ -84,7 +85,7 @@ import { parseMoteAvatarSeriesParams } from './mote/avatar-series.js'
 import { parseDiagnosticEvidenceParams } from './diagnostic-evidence-codec.js'
 import { CLIENT_NOTIFICATION_CATEGORIES, CLIENT_NOTIFICATIONS_MAX_PAGE, parseClientNotificationsTarget } from './client-notifications.js'
 import { parseMotePreferencesReadInput, parseMotePreferencesSaveParams } from './mote/preferences.js'
-import { readControlJsonInput } from './cli-json-input.js'
+import { readControlJsonInput, readControlTextInput } from './cli-json-input.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseSessionHistoryResourceParams } from './session-history-resource.js'
 import { parseNativeHistoryParams, parseNativeHistoryResourceParams } from './public-rpc-native-history.js'
@@ -1477,9 +1478,18 @@ The receipt identifies route=supervisor for new planning requests and route=disc
   command('focus.ls', '[--limit N] [--cursor CURSOR]', 'Read the original Focus Project and Collection group directory without navigation.',
     { '--limit': 'value', '--cursor': 'data' }, f => parseFocusParams('focus.ls', { ...numbers(f, { '--limit': 'limit' }), ...fields(f, { '--cursor': 'cursor' }) }),
     'Follow nextCursor with the same source and limit. Read status, issues and coverage; unavailable discovery is not an empty directory. Original scope identities are not titles, current focus or Agent Session identities.'),
-  command('focus.read', '--input FILE|-', 'Read one exact Focus group and explicit all or member selection without changing any Agent.',
-    { '--input': 'data' }, async f => parseFocusParams('focus.read', await readControlJsonInput(value(f, '--input', true)!, 'Exact Focus read')),
-    'Input {scope,selection,limit?,cursor?}. For an amux:ref Focus selection, use the displayed group and member IDs. Percent-decode escaped identifiers and split each member at its literal HOST/CONTEXT separator before decoding. scope is project {kind,hostId,projectSpaceId} or collection {kind,hostId,categorySpaceIds}. selection is {kind:all} or {kind:members,references:[{hostId,contextId}]}; [] stays empty. One read accepts at most 256 references; partition larger logical tasks into complete exact batches, then follow every batch cursor unchanged. Never truncate or broaden a GUI cohort to all. Read coverage/status/issues and keep changed or unconfirmed members; read-only observations grant no control authority.'),
+  command('focus.read', '--ref FILE|- | --group FILE|- | --input FILE|-', 'Read a Focus task selection, a whole group, or one JSON page.',
+    { '--ref': 'data', '--group': 'data', '--input': 'data' }, async f => {
+      const mode = one(f, ['--ref', '--group', '--input'], 'Focus read')
+      if (mode === '--group') {
+        const scope = parseFocusScope(await readControlJsonInput(value(f, mode, true)!, 'Focus group'), 'INVALID_CLI_ARGUMENT')
+        return { focusReference: { scope, selection: { kind: 'all' } } }
+      }
+      if (mode === '--ref') {
+        return { focusReference: parseFocusHandoffNote(await readControlTextInput(value(f, '--ref', true)!, 'Focus reference')) }
+      }
+      return parseFocusParams('focus.read', await readControlJsonInput(value(f, '--input', true)!, 'Exact Focus read'))
+    }, 'Pass the complete amux:ref block to --ref, or one scope from focus ls to --group for the whole group. Both return items, coverage and issues across all pages. For manual paging use --input {scope,selection,limit?,cursor?}. Copy scope from focus ls. selection is {"kind":"all"} or {"kind":"members","references":[{"hostId":"…","contextId":"…"}]}; [] selects nothing. One JSON page accepts 256 exact references and limit 1–100 (default 50). Keep scope, selection and limit fixed with nextCursor.'),
   command('app.inspect', '[--input FILE|-]', 'Inspect actual Desktop selection, or an exact mounted conversation consumer without activating it.',
     { '--input': 'data' }, async f => {
       const path = value(f, '--input')

@@ -94,7 +94,7 @@ export const AMUX_PROTOCOL_DEFINITIONS = {
     "tag": "amux:ref",
     "form": "envelope",
     "title": "Focus selection reference",
-    "description": "The exact Focus scope and selection. Read the selected members with the CLI entry. All means every member in scope. None means an explicit empty selection. An unconfirmed Collection category needs the original category identity."
+    "description": "Pass this complete reference to the CLI entry to read the original Focus selection. All means every member in scope. None means an explicit empty selection. Coverage identifies missing sources and changes during the read."
   },
   "focus-task": {
     "tag": "focus-task",
@@ -1159,7 +1159,7 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "template": "wire",
       "parameters": {
         "kind": "focus-selection",
-        "entry": "focus read --help",
+        "entry": "focus read --ref -",
         "body": "项目 Space ID：PROJECT_ID（Host：local）\n所选 Focus 成员：local/MEMBER_ID"
       },
       "after": "\n\n整理这组工作，给我一份可以逐项决定的清单。"

@@ -40,6 +40,8 @@ import { isConnectionCredentialMethod } from './connection-credential-codec.js'
 import { prepareConnectionCredentialCli } from './connection-credential-cli.js'
 import { isConnectionReceiverMethod } from './connection-receiver-codec.js'
 import type { AgentMuxRpcCallOptions } from './public-rpc-client.js'
+import { readFocusReference } from './focus-reference-cli.js'
+import type { AgentMuxFocusTaskReference } from './focus-control.js'
 import { composeOutboundMessage } from './agent-outbound-message.js'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
 import type { GoalDelegationParamsMap, GoalDelegationResult, GoalReportResult } from './goal-delegation.js'
@@ -372,6 +374,12 @@ async function main(): Promise<number> {
     if (method === 'space.sessions.watch') return await followSpace(client, invocation.params as SpaceWatch, true)
     if (isAgentMuxRpcStream(method, invocation.params)) {
       return await follow(client, method, invocation.params as AgentMuxRpcStreamParams<typeof method>)
+    }
+    if (method === 'focus.read' && invocation.params.focusReference) {
+      const { ok, result } = await readFocusReference(invocation.params.focusReference as AgentMuxFocusTaskReference,
+        params => client.call('focus.read', params))
+      write({ ok, operation: method, result })
+      return ok ? 0 : 1
     }
     const result = await client.call(method, invocation.params as AgentMuxRpcParams<AgentMuxRpcMethod>, callOptions)
     if (match?.command.method === 'mesh.code') {

@@ -1,4 +1,5 @@
-import { getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
+import { AgentMuxError } from './errors.js'
+import { encodeAmuxText, getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
 import { formatAmuxFocusReference, readAmuxSourceReference } from './amux-protocol-definition.js'
 import { FOCUS_READ_MAX_REFERENCES, parseFocusParams, parseFocusTaskReference,
   type AgentMuxFocusReadParams, type AgentMuxFocusTaskReference } from './focus-control.js'
@@ -33,18 +34,58 @@ function displayIdentity(value: string): string {
   return value.replace(/[%/\u0001-\u001f（）、：]/gu, character => encodeURIComponent(character))
 }
 
-/** Project the original selection once. Argument syntax remains in CLI help. */
-export function focusTaskHandoffNote(reference: AgentMuxFocusTaskReference): string {
-  const { scope, selection } = parseFocusTaskReference(reference)
+const unknownCategory = getAmuxProtocolTemplate('focus-reference', 'unknown')
+
+/** Project the original selection once. Keep the empty bucket distinct from a literal category ID. */
+function focusReferenceBody({ scope, selection }: AgentMuxFocusTaskReference, legacy = false): string {
   const group = scope.kind === 'project'
     ? renderAmuxProtocol('focus-reference', 'project', { project: displayIdentity(scope.projectSpaceId), host: displayIdentity(scope.hostId) })
     : renderAmuxProtocol('focus-reference', 'collection', {
-      categories: scope.categorySpaceIds.map(displayIdentity).join('、') || getAmuxProtocolTemplate('focus-reference', 'unknown'),
+      categories: scope.categorySpaceIds.map(id => !legacy && id === unknownCategory ? encodeURIComponent(id) : displayIdentity(id)).join('、') || unknownCategory,
       host: displayIdentity(scope.hostId)
     })
   const members = selection.kind === 'all' ? getAmuxProtocolTemplate('focus-reference', 'all')
     : selection.references.map(({ hostId, contextId }) => `${displayIdentity(hostId)}/${displayIdentity(contextId)}`).join('、') || getAmuxProtocolTemplate('focus-reference', 'empty')
-  return formatAmuxFocusReference(renderAmuxProtocol('focus-reference', 'selection', { group, members }))
+  return renderAmuxProtocol('focus-reference', 'selection', { group, members })
+}
+
+export function focusTaskHandoffNote(reference: AgentMuxFocusTaskReference): string {
+  return formatAmuxFocusReference(focusReferenceBody(parseFocusTaskReference(reference)))
+}
+
+/** The exact, standalone AMUX declaration is data; a neighboring task or example is never selected. */
+export function parseFocusHandoffNote(text: string): AgentMuxFocusTaskReference {
+  const invalid = (): never => { throw new AgentMuxError('Pass the complete original Focus amux:ref block to --ref, or its exact scope and selection to --input.', 'INVALID_CLI_ARGUMENT') }
+  const note = readAmuxSourceReference(text.replaceAll('\r\n', '\n').replace(/\n$/u, ''))
+  if (note?.kind !== 'focus-selection' || note.tail) return invalid()
+  const body = note.encodedBody.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&#13;', '\r').replaceAll('&amp;', '&')
+  const lines = /^(项目 Space ID|Collection 类别 Space ID)：([^（\n]+)（Host：([^）\n]+)）\n所选 Focus 成员：([^\n]+)$/u.exec(body)
+  if (!lines) return invalid()
+  const label = lines[1]!, group = lines[2]!, host = lines[3]!, members = lines[4]!
+  const decode = (id: string): string => {
+    try { return decodeURIComponent(id) } catch { return invalid() }
+  }
+  const hostId = decode(host)
+  const legacy = note.entry === 'focus read --help'
+  if (legacy && label === 'Collection 类别 Space ID' && group === unknownCategory) {
+    throw new AgentMuxError('This older Focus reference can denote two Collection scopes. Use focus read --input with the original typed scope and selection.', 'INVALID_CLI_ARGUMENT')
+  }
+  const scope = label === '项目 Space ID' ? { kind: 'project', hostId, projectSpaceId: decode(group) }
+    : { kind: 'collection', hostId, categorySpaceIds: group === unknownCategory ? [] : group.split('、').map(decode) }
+  const selection = members === getAmuxProtocolTemplate('focus-reference', 'all') ? { kind: 'all' }
+    : { kind: 'members', references: members === getAmuxProtocolTemplate('focus-reference', 'empty') ? [] : members.split('、').map(member => {
+      const pair = member.split('/')
+      if (pair.length !== 2) return invalid()
+      return { hostId: decode(pair[0]!), contextId: decode(pair[1]!) }
+    }) }
+  const task = parseFocusTaskReference({ scope, selection }, 'INVALID_CLI_ARGUMENT')
+  // Only accept the producer's encoding. In particular an unescaped delimiter cannot reshape an ID.
+  if (encodeAmuxText(focusReferenceBody(task, legacy)) !== note.encodedBody) return invalid()
+  return task
+}
+
+export function focusReferenceReadCommand(task: AgentMuxFocusTaskReference): string {
+  return `printf '%s' ${shellQuote(focusTaskHandoffNote(task))} | "$AGENTMUX_CLI" focus read --ref -`
 }
 
 /** A cleared draft can also own a saved note from the previous Focus handoff format. */

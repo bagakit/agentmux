@@ -2,15 +2,15 @@
 tag: amux:ref
 form: envelope
 title: Focus selection reference
-description: The exact Focus scope and selection. Read the selected members with the CLI entry.
+description: Pass this complete reference to the CLI entry to read the original Focus selection.
   All means every member in scope. None means an explicit empty selection.
-  An unconfirmed Collection category needs the original category identity.
+  Coverage identifies missing sources and changes during the read.
 examples:
 - label: Selected members and task
   template: wire
   parameters:
     kind: focus-selection
-    entry: focus read --help
+    entry: focus read --ref -
     body: '项目 Space ID：PROJECT_ID（Host：local）
 
       所选 Focus 成员：local/MEMBER_ID'
