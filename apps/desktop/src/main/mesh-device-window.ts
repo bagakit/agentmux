@@ -22,6 +22,7 @@ type DeviceWindow = {
   onDeviceConnected?: DeviceConnected
   hostedRuntimeId?: string
   currentSignedReader?: () => string | undefined
+  readerIssue?: HostedWindow['readerIssue']
 }
 type QualifiedWorkface = { record: DeviceWindow; receipt: RemoteViewOpeningReceipt }
 type CarrierSelection = { signal: AbortSignal; claim(): void; beforeFresh(): Promise<void> }
@@ -325,7 +326,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     if (onDeviceConnected) existing.onDeviceConnected = onDeviceConnected
     const receipt = await observeRead(existing.loaded, selection?.signal)
     if (host?.signed && existing.currentSignedReader?.() !== host.originalOwnerInstanceId)
-      throw new AgentMuxError('The original signed workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
+      throw existing.readerIssue?.() ?? new AgentMuxError('The original signed workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
     if (selection && existing.currentSignedReader?.() !== host?.originalOwnerInstanceId)
       throw new AgentMuxError('The original workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
     selection?.claim()
@@ -373,7 +374,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     const loaded = Promise.all([document, admitted, hostReady]).then(([, receipt]) => receipt)
     const links = opening?.intent.links ?? (device && url ? [url] : [])
     record = { window, loaded, documentUrl: pathToFileURL(entry).href, origins: links.map(link => new URL(link).origin),
-      ...(host ? { hostedRuntimeId: host.runtimeId, currentSignedReader: host.currentReader } : {}),
+      ...(host ? { hostedRuntimeId: host.runtimeId, currentSignedReader: host.currentReader, readerIssue: host.readerIssue } : {}),
       ...(device && url ? { explicitLink: url } : {}), ...(onDeviceConnected ? { onDeviceConnected } : {}) }
     if (url && !selection) windows.set(url, record)
     if (device) {

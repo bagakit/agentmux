@@ -11,7 +11,7 @@ import './startup.css'
 type Reply<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
 type InputAccess = Pick<HostRouteWorkfaceAccess, 'promptInput' | 'terminalInput'>
 type RemoteHostViewBridge = {
-  ready(owner: AgentMuxRuntimeFence | null, token?: string, issue?: string): Promise<boolean>
+  ready(owner: AgentMuxRuntimeFence | null, token?: string, issue?: { message: string; code?: string }): Promise<boolean>
   inputAccess(token: string, owner: AgentMuxRuntimeFence): Promise<Reply<InputAccess>>
   request(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<unknown>>
   subscribe(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<void>>
@@ -113,7 +113,18 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed, confirm }
       const show = (value: MobileConnection) => {
         if (!controller.signal.aborted) setConnection({ ...value, paired: true, ...(workfaceIssue && !value.issue ? { issue: workfaceIssue } : {}) })
       }
-      release = owned.onEvent(event => {
+      const client = owned
+      release = client.onEvent(event => {
+        if (event.type === 'session-observation-state' && initialReady) {
+          if (event.observation.state === 'ready') {
+            void bridge.ready(client.runtimeOwnerIdentity(), rpc.currentEventsReader()).catch(() => {})
+            show(connected)
+            readAccess()
+          } else if (event.observation.diagnostic) {
+            show({ ...connected, issue: event.observation.diagnostic.message })
+          }
+          return
+        }
         if (event.type !== 'connection-state' || event.observationOrigin.boundary !== 'consumer-core') return
         if (event.state === 'restored') {
           if (owned) void bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader()).catch(() => {})
@@ -126,7 +137,6 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed, confirm }
             ...(event.diagnostic ? { issue: event.diagnostic.code + ' · ' + event.diagnostic.message } : {}) })
         }
       })
-      const client = owned
       async function showWorkface() {
         try { await getDeviceWorkface().confirmHost({ origin: location.origin, hostId: runtimeId }) }
         catch { workfaceIssue = 'The device connection is available. Saving this window’s workface could not be confirmed.' }
@@ -151,7 +161,8 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed, confirm }
     void connect().catch(cause => {
       if (!controller.signal.aborted) {
         const issue = cause instanceof Error ? cause.message : String(cause)
-        void bridge.ready(null, undefined, issue).catch(() => {})
+        const code = cause instanceof Error && 'code' in cause && typeof cause.code === 'string' ? cause.code : undefined
+        void bridge.ready(null, undefined, { message: issue, ...(code ? { code } : {}) }).catch(() => {})
         setConnection({ state: 'unavailable', message: 'The saved device connection is unavailable.', issue })
       }
     })

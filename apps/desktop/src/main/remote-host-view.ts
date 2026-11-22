@@ -20,6 +20,7 @@ const appMethods = new Set<string>([
 ])
 const appMethodPrefixes = ['space.mote.', 'goal.', 'topic.', 'note.', 'file.note.']
 type RemoteWorkfaceRpc = Pick<AgentMuxRpcClient, 'call' | 'subscribe'>
+type WorkfaceReadIssue = { message: string; code?: string }
 type SignedWorkface = {
   key: string
   readAccess(fence: AgentMuxRuntimeFence, signal?: AbortSignal): Promise<HostRouteWorkfaceAccess>
@@ -69,9 +70,6 @@ export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurren
     subscribe: (method, params, handlers) => routed.subscribe(method, params, handlers),
   }
   const { owner } = await routed.call('runtime.owner.identity', { expectedRuntimeId }, options)
-  const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
-  const observed = await readAccess(fence, signal)
-  if (!observed.events) throw new AgentMuxError('The original Relay receiver has not granted the workface reader.', 'HOST_ROUTE_NOT_DELEGATED')
   const key = createHash('sha256').update(JSON.stringify([id, actor, adoptedRoute])).digest('hex')
   return remoteHostWorkface(rpc, isCurrent, owner, expectedRuntimeId, { key, readAccess })
 }
@@ -91,6 +89,7 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
   let eventsToken: string | undefined
   let eventsOwner: string | undefined
   let confirmedOwner: string | undefined
+  let eventsIssue: AgentMuxError | undefined
   const assertCurrent = () => {
     if (!isCurrent() || expectedRuntimeId && runtimeId !== expectedRuntimeId) throw new AgentMuxError(
       'This saved connection no longer resolves to the original device. Check the connection in Mesh.', 'RUNTIME_OWNER_MISMATCH')
@@ -134,6 +133,7 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
             assertCurrent()
             if (read !== identityRead) throw new AgentMuxError('A newer owner observation superseded this read.', 'CONTROL_CANCELLED')
             if (value.owner.runtimeId !== runtimeId) throw new AgentMuxError('Remote View received a different device identity.', 'RUNTIME_OWNER_MISMATCH')
+            if (ownerInstanceId !== value.owner.ownerInstanceId) eventsIssue = undefined
             ownerInstanceId = value.owner.ownerInstanceId
             return value
           }
@@ -148,8 +148,9 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
         if (!isAgentMuxRpcStream(name, request.params)) throw new AgentMuxError('This request does not open a stream.', 'INVALID_CONTROL_REQUEST')
         return reads.read(contents, token, async signal => {
           const owner = fence(expected)
-          const endEvents = () => {
+          const endEvents = (issue?: WorkfaceReadIssue) => {
             if (eventsToken !== token) return
+            if (issue) eventsIssue = new AgentMuxError(issue.message, issue.code ?? 'CONTROL_UNAVAILABLE')
             eventsToken = undefined
             eventsOwner = undefined
             confirmedOwner = undefined
@@ -166,10 +167,14 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
                 eventsToken = token
                 eventsOwner = owner.ownerInstanceId
                 confirmedOwner = undefined
+                eventsIssue = undefined
               }
               publish('initial', value)
-            }, onEvent: value => { if (value.type === 'error') endEvents(); publish('event', value) },
-            onEnd: error => { endEvents(); publish('end', error ? { message: error.message, code: 'code' in error ? error.code : undefined } : undefined); end() },
+            }, onEvent: value => { if (value.type === 'error') endEvents(value.error); publish('event', value) },
+            onEnd: error => {
+              const issue = error ? { message: error.message, ...(typeof (error as WorkfaceReadIssue).code === 'string' ? { code: (error as WorkfaceReadIssue).code } : {}) } : undefined
+              endEvents(issue); publish('end', issue); end()
+            },
             runtimeFence: owner,
           })
           try { await completed } finally { endEvents(); await stream.dispose() }
@@ -186,11 +191,11 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
           return { promptInput, terminalInput }
         })
       }))
-    ipc.handle('remote-view:host-ready', (event, observed: AgentMuxRuntimeFence | null, token: string | undefined, issue?: string) => {
+    ipc.handle('remote-view:host-ready', (event, observed: AgentMuxRuntimeFence | null, token: string | undefined, issue?: WorkfaceReadIssue) => {
       verify(event)
       if (!observed || observed.runtimeId !== runtimeId || observed.ownerInstanceId !== ownerInstanceId ||
         eventsOwner !== ownerInstanceId || !eventsToken || token !== eventsToken) {
-        refuse?.(new AgentMuxError(typeof issue === 'string' && issue ? issue : 'The original workface state could not be confirmed.', 'CONTROL_UNAVAILABLE'))
+        refuse?.(new AgentMuxError(issue?.message ?? 'The original workface state could not be confirmed.', issue?.code ?? 'CONTROL_UNAVAILABLE'))
         return false
       }
       confirmedOwner = ownerInstanceId
@@ -201,5 +206,6 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
     return ready
   }
   return { runtimeId, signed, originalOwnerInstanceId: original.ownerInstanceId,
-    currentReader: () => isCurrent() && confirmedOwner === ownerInstanceId ? confirmedOwner : undefined, attach }
+    currentReader: () => isCurrent() && confirmedOwner === ownerInstanceId ? confirmedOwner : undefined,
+    readerIssue: () => isCurrent() ? eventsIssue : undefined, attach }
 }
