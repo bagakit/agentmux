@@ -15,6 +15,7 @@ import { resolve } from 'node:path'
 import { FilePathMutations } from './file-path-mutations.js'
 import { FileDeleteHistory } from './file-delete-history.js'
 import { NoteFileWriter } from './note-file-writer.js'
+import { NotebookCopyOwner } from './notebook-copy-owner.js'
 import { NoteTitleFileWriter } from './note-title-file-writer.js'
 import { NotebookObservationOwner } from './notebook-observation-owner.js'
 import { selectedNoteRecoveryRoots } from './notes-library.js'
@@ -67,6 +68,7 @@ export function createHostContent(options: {
     deleteExact: (workspace, input) => ordinary.deleteExact(local(workspace), input)
   }
   const notebookStore: AgentMuxNotebookStore = new AgentMuxNotebookStore(undefined, storage, {
+    copyNote: async (...args) => (await owners()).copy.apply(...args),
     verifyExternalRelocation: async (snapshot, change, phase) => (await owners()).observation.verifyExternalRelocation(snapshot, change, phase),
     title: {
     inspect: operationId => titleWriter.inspect(operationId),
@@ -149,7 +151,9 @@ export function createHostContent(options: {
       }
     })
     shared = new NoteSharedBlockOwner({ undo, files: { read: publicFiles.read.bind(publicFiles), write: publicFiles.write.bind(publicFiles), createShared: publicFiles.createShared.bind(publicFiles), writeInverse: publicFiles.writeSharedInverse.bind(publicFiles) }, historyOperation: notebookStore.readHistoryOperation.bind(notebookStore), withWriteLease: notebookStore.runWithWriteLease.bind(notebookStore) })
-    return { files: publicFiles, observation, workspace }
+    const copy = new NotebookCopyOwner({ workspace, observation, metadata: notebookStore,
+      files: { read: files.read, write: (owner, input, context) => guarded(owner, input, actual => files.write(actual, input, context)) } })
+    return { files: publicFiles, observation, workspace, copy }
   }
   const publicFiles: AgentMuxRpcFilesOwner = {
     watchMutations: async (...args) => (await owners()).files.watchMutations(...args),

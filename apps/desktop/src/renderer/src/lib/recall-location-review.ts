@@ -40,7 +40,11 @@ export async function confirmRecallLocation(location: RecallLocation): Promise<N
   if (libraryId !== originalLibrary) throw new Error('The selected Recall library changed.')
   const registered = state.pages[noteId]
   if (!registered) throw new Error('The original Note is no longer registered in this library.')
-  const latestAddress = state.trail.findLast(event => event.noteId === noteId && (event.action === 'created' || event.action === 'relocated'))
+  let latestAddress: NotebookState['trail'][number] | undefined
+  for (let index = state.trail.length - 1; index >= 0; index--) {
+    const event = state.trail[index]!
+    if (event.noteId === noteId && (event.action === 'created' || event.action === 'relocated')) { latestAddress = event; break }
+  }
   const alreadyUpdated = sameNoteResource(registered.resource, to) && latestAddress?.action === 'relocated' &&
     latestAddress.before && sameNoteResource(latestAddress.before.resource, from) && sameNoteResource(latestAddress.after.resource, to)
   const current = useAppStore.getState()

@@ -1,7 +1,7 @@
 import { recallOriginsForNote } from '@agentmux/client-ui/note/note-document'
 import { AgentMuxError, type NotebookObservationPort, type NoteContentObservation, type NoteContentMetadata, type NotebookGraph, type NotebookGraphParams } from '@agentmux/core'
-import type { NotebookReadOptions } from '@agentmux/core/notebook-observation'
-import { notebookFingerprint, type NotebookPage, type NotebookState, type NoteResource, type NotebookLibrarySnapshot, type NotebookChange } from '@agentmux/core/notebook-catalog'
+import type { NotebookReadOptions, NoteFileIdentityReview } from '@agentmux/core/notebook-observation'
+import { notebookFingerprint, type NotebookPage, type NotebookState, type NoteResource, type NotebookLibrarySnapshot, type NotebookChange, type NotebookCopy } from '@agentmux/core/notebook-catalog'
 import { noteKnowledge, parseNoteFile, resolveNoteBlock, type NoteFileDocument } from '@agentmux/client-ui/note/note-knowledge'
 import type { WorkspaceRecord } from './content-types.js'
 import { WORKSPACE_FILE_MAX_BYTES } from './workspace-file-bytes.js'
@@ -90,8 +90,39 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     const configured = libraryId ? this.ports.recoveryRoots?.(libraryId) ?? [] : []
     return managed ? [{ workspaceId: managed.id, workspacePath: managed.path, hostId: managed.hostId, path: '.' }, ...configured] : configured
   }
-  private registeredReader(state: NotebookState, options?: ReadOptions) {
+  private recoveryScanner(options?: ReadOptions) {
     const scopes = new Map<string, ReturnType<NotebookObservationOwner['relocationScope']>>()
+    return (root: NoteResource) => {
+      const key = notebookFingerprint(root)
+      let pending = scopes.get(key)
+      if (!pending) { pending = this.relocationScope(root, options); scopes.set(key, pending) }
+      return pending
+    }
+  }
+  private async fileIdentityReview(state: NotebookState, options?: ReadOptions, scan = this.recoveryScanner(options)): Promise<NoteFileIdentityReview> {
+    const roots = [...Object.values(state.pages).map(page => ({ ...page.resource, path: '.' })), ...this.recoveryRoots(options?.libraryId)]
+    const matches = new Map<string, Map<string, NoteCorpusSource>>()
+    let coverage: NoteFileIdentityReview['coverage'] = 'complete'
+    for (const root of new Map(roots.map(item => [notebookFingerprint(item), item])).values()) {
+      const { byId, issue, resource } = await scan(root)
+      if (issue || notebookFingerprint(resource) !== notebookFingerprint(root)) coverage = 'partial'
+      if (notebookFingerprint(resource) !== notebookFingerprint(root)) continue
+      for (const [noteId, originals] of byId) {
+        if (!state.pages[noteId]) continue
+        const entries = matches.get(noteId) ?? new Map()
+        for (const original of originals) if (!entries.has(physicalFileKey(original.resource))) entries.set(physicalFileKey(original.resource), original)
+        matches.set(noteId, entries)
+      }
+    }
+    const conflicts = [...matches].flatMap(([noteId, entries]) => {
+      if (entries.size < 2) return []
+      const files = [...entries.values()].map(({ resource, document }) => ({ resource, revision: document.revision }))
+      const registered = state.pages[noteId]!.resource
+      return [{ noteId, files, registered, possibleCopy: new Set(files.map(file => file.revision)).size < files.length }]
+    })
+    return { coverage, conflicts }
+  }
+  private registeredReader(state: NotebookState, options?: ReadOptions, scan = this.recoveryScanner(options)) {
     const roots = this.recoveryRoots(options?.libraryId)
     let occupied: Map<string, string> | undefined
     return async (page: Pick<NotebookPage, 'noteId' | 'resource'>): Promise<NoteRead> => {
@@ -103,9 +134,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       const matches = new Map<string, { match: NoteCorpusSource; root: NoteResource }>()
       for (const root of new Map([original, ...roots].map(item => [notebookFingerprint(item), item])).values()) {
         const key = notebookFingerprint(root)
-        let pending = scopes.get(key)
-        if (!pending) { pending = this.relocationScope(root, options); scopes.set(key, pending) }
-        const { resource, byId, byPath, issue } = await pending
+        const { resource, byId, byPath, issue } = await scan(root)
         if (notebookFingerprint(resource) !== key)
           return unknown('A selected recovery directory or Host mapping changed. Check its original workspace and retry.')
         if (issue) return unknown(issue)
@@ -131,6 +160,24 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       return { ...observed, observation: { ...observed.observation, relocatedFrom: from,
         ...(notebookFingerprint(root) === notebookFingerprint(original) ? {} : { relocationRoot: root }) } }
     }
+  }
+  async verifyCopySource(snapshot: NotebookLibrarySnapshot, change: NotebookCopy): Promise<void> {
+    const original = snapshot.state.pages[change.source.noteId]!
+    const source = change.source.resource
+    const changed = () => new AgentMuxError('The selected original Note or conflict changed. Check the original files again.', 'NOTEBOOK_COPY_SOURCE_CHANGED')
+    if (Object.values(snapshot.state.pages).some(page => physicalFileKey(page.resource) === physicalFileKey(change.resource))) throw changed()
+    if (change.mode === 'duplicate') {
+      const { observation } = await this.registeredReader(snapshot.state, snapshot.libraryId ? { libraryId: snapshot.libraryId } : undefined)(original)
+      if (observation.status !== 'read' || notebookFingerprint(observation.resource) !== notebookFingerprint(source) || observation.revision !== change.source.revision) throw changed()
+      return
+    }
+    if (physicalFileKey(original.resource) === physicalFileKey(source)) throw changed()
+    const roots = [{ ...original.resource, path: '.' }, ...this.recoveryRoots(snapshot.libraryId ?? undefined)]
+    if (!roots.some(root => root.workspaceId === source.workspaceId && root.hostId === source.hostId &&
+        root.workspacePath === source.workspacePath && (root.path === '.' || source.path.startsWith(root.path + '/')))) throw changed()
+    const review = await this.fileIdentityReview(snapshot.state, snapshot.libraryId ? { libraryId: snapshot.libraryId } : undefined)
+    if (!review.conflicts.some(group => group.noteId === original.noteId &&
+        group.files.some(file => physicalFileKey(file.resource) === physicalFileKey(source) && file.revision === change.source.revision))) throw changed()
   }
   async verifyExternalRelocation(snapshot: NotebookLibrarySnapshot, change: Extract<NotebookChange, { kind: 'relocate' }>, phase: 'observe' | 'exact'): Promise<void> {
     const page = snapshot.state.pages[change.noteId]
@@ -240,7 +287,9 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     const observations: NotebookGraph['observations'] = [], documents: { location: { workspaceId: string; path: string }; document: NoteFileDocument }[] = []
     const observedReads = new Map<string, NoteRead>()
     const resources = new Map<string, NotebookPage['resource']>()
-    const readRegistered = this.registeredReader(state, { ...options, ...(params.maxBytes === undefined ? {} : { maxBytes: params.maxBytes }) })
+    const readOptions = { ...options, ...(params.maxBytes === undefined ? {} : { maxBytes: params.maxBytes }) }
+    const scan = this.recoveryScanner(readOptions)
+    const readRegistered = this.registeredReader(state, readOptions, scan)
     // Per-file reads/revisions are not a cross-file atomic content snapshot.
     for (const page of Object.values(state.pages)) {
       options?.signal?.throwIfAborted()
@@ -369,6 +418,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     return {
       catalogRevision: state.revision, scope: params.noteId ? { kind: 'note', noteId: params.noteId } : params.notebookId ? { kind: 'notebook', notebookId: params.notebookId } : { kind: 'catalog' }, scannedScope: 'catalog', completeness, observations, duplicateNoteIds,
       ...(recallCards.length ? { recallCards } : {}),
+      ...(params.reviewFileIdentities ? { fileIdentities: await this.fileIdentityReview(state, readOptions, scan) } : {}),
       hierarchy: Object.values(state.pages).filter(p => p.parentNoteId && (selected.has(p.noteId) || selected.has(p.parentNoteId))).map(p => ({ parentNoteId: p.parentNoteId!, noteId: p.noteId })),
       references: references.filter(reference => reference.target.kind === 'unbound' || selected.has(reference.source.noteId) || selected.has(reference.target.noteId))
     }

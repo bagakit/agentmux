@@ -1,0 +1,64 @@
+import { AgentMuxError } from '@agentmux/core'
+import { notebookFingerprint, type NotebookActor, type NotebookCopy, type NotebookLibrarySnapshot, type NoteResource } from '@agentmux/core/notebook-catalog'
+import { isNoteMarkdownPath, readNoteMarkdownHeader, rewriteNoteMarkdownCopy } from '@agentmux/core/note-format'
+import { noteHistoryRevision, type NoteHistoryWriteRecord } from '@agentmux/core/note-history'
+import type { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
+import { detachNoteForwardingDeclarations, readNoteDocument } from '@agentmux/client-ui/note/note-document'
+import type { WorkspaceFiles, WorkspaceRecord } from './content-types.js'
+import type { NotebookObservationOwner } from './notebook-observation-owner.js'
+
+/** Publish only the selected copy. The old Note and its history keep their original owners. */
+export class NotebookCopyOwner {
+  constructor(private readonly options: {
+    workspace(id: string): WorkspaceRecord | undefined
+    files: Pick<WorkspaceFiles, 'read' | 'write'>
+    metadata: Pick<AgentMuxNotebookStore, 'readHistoryOperation' | 'recordHistory'>
+    observation: Pick<NotebookObservationOwner, 'verifyCopySource'>
+  }) {}
+
+  async apply(snapshot: NotebookLibrarySnapshot, change: NotebookCopy, actor: NotebookActor, operationId: string): Promise<void> {
+    const { source, resource, noteId } = change
+    const { files, metadata, observation, workspace } = this.options
+    const eventId = 'copy:' + operationId
+    const requestFingerprint = noteHistoryRevision(notebookFingerprint([change, actor]))
+    const unconfirmed = (message: string, code = 'NOTEBOOK_COPY_UNCONFIRMED') => new AgentMuxError(message, code)
+    const owner = (selected: NoteResource) => {
+      const current = workspace(selected.workspaceId)
+      if (!current || current.hostId !== selected.hostId || current.path !== selected.workspacePath || !isNoteMarkdownPath(selected.path))
+        throw unconfirmed('The exact original Recall file and Workspace are required.')
+      return { ...current }
+    }
+    const destination = owner(resource)
+    const prior = await metadata.readHistoryOperation(eventId)
+    if (prior) {
+      if (prior.requestFingerprint !== requestFingerprint)
+        throw unconfirmed('This operation ID is already held by another file copy.')
+      if (prior.status !== 'committed')
+        throw unconfirmed('The original copy write is unconfirmed. Keep the file and inspect this same history operation before choosing another action.')
+      const actual = await files.read(destination, resource.path)
+      owner(resource)
+      if (actual.status !== 'read' || actual.document.revision !== prior.revision || readNoteMarkdownHeader(actual.document.content).noteId !== noteId)
+        throw unconfirmed('The copied file changed before its catalog entry could be confirmed.')
+      return
+    }
+    await observation.verifyCopySource(snapshot, change)
+    const original = await files.read(owner(source.resource), source.resource.path)
+    owner(source.resource)
+    if (original.status !== 'read' || original.document.path !== source.resource.path ||
+        original.document.revision !== source.revision || readNoteMarkdownHeader(original.document.content).noteId !== source.noteId)
+      throw unconfirmed('The selected Note changed before copying. Check the original files again.', 'NOTEBOOK_COPY_SOURCE_CHANGED')
+    const content = rewriteNoteMarkdownCopy(detachNoteForwardingDeclarations(original.document.content), noteId, change.title.trim())
+    if (readNoteDocument(content).status !== 'valid') throw unconfirmed('The selected file needs Markdown repair before it can become a new Recall Note.')
+    const prepared: NoteHistoryWriteRecord = { eventId, batchId: eventId, sequence: 0, actor, at: Date.now(), operation: 'edit', status: 'prepared',
+      noteId, resource, originalResource: resource, requestFingerprint, parentEventId: null, baseRevision: null, beforeContent: null,
+      revision: noteHistoryRevision(content), content }
+    const record = await metadata.recordHistory(prepared)
+    const result = await files.write(owner(resource), { path: resource.path, content, expectedRevision: change.mode === 'adopt' ? source.revision : null },
+      { actor, beforeWrite: async () => { owner(resource) } })
+    if (result.status !== 'written' || result.revision !== record.revision) {
+      if (result.status === 'conflict' || result.status === 'error') await metadata.recordHistory({ ...record, status: 'not-applied' })
+      throw unconfirmed(result.status === 'error' || result.status === 'unknown' ? result.message : 'The copy destination could not be confirmed.')
+    }
+    await metadata.recordHistory({ ...record, status: 'committed', ...(result.fileWitness ? { fileWitness: result.fileWitness } : {}) })
+  }
+}

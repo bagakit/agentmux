@@ -21,7 +21,10 @@ export type NoteTrailEvent = { eventId: string; operationId: string; noteId: str
   before: { notebookId: string; notebookName?: string; parentNoteId: string | null; title: string; resource: NoteResource; archivedAt?: number } | null;
   after: { notebookId: string; notebookName?: string; parentNoteId: string | null; title: string; resource: NoteResource; archivedAt?: number };
   source?: NoteSource; topic?: { spaceId: string; topicId?: string } }
+export type NotebookCopy = { kind: 'copy'; mode: 'duplicate' | 'adopt'; libraryId: string; noteId: string; title: string;
+  resource: NoteResource; notebookId: string; source: { noteId: string; resource: NoteResource; revision: string } }
 export type NotebookChange =
+  | NotebookCopy
   | { kind: 'create'; notebookId: string; name: string; workface?: NotebookWorkface }
   | { kind: 'rename'; notebookId: string; name: string }
   | { kind: 'delete'; notebookId: string }
@@ -161,7 +164,7 @@ export function applyNotebookFileRelocations(state: NotebookState, rows: readonl
 }
 function applyNotebookChangeOwned(state: NotebookState, input: NotebookWrite, recordedBy: NotebookActor, at: number, validate: boolean): NotebookState {
   object(input, ['operationId', 'expectedRevision', 'change'])
-  const fields: Record<string, readonly string[]> = { create: ['notebookId', 'name', 'workface'], rename: ['notebookId', 'name'], delete: ['notebookId'], bind: ['notebookId', 'workface'], register: ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'journalDay', 'source'], move: ['noteId', 'notebookId', 'parentNoteId'], 'rename-page': ['noteId', 'title'], archive: ['noteId'], restore: ['noteId'], follow: ['noteId'], unfollow: ['noteId'], source: ['noteId', 'source'], organize: ['noteId', 'topic'], relocate: ['noteId', 'resource', 'from', 'external'] }
+  const fields: Record<string, readonly string[]> = { create: ['notebookId', 'name', 'workface'], rename: ['notebookId', 'name'], delete: ['notebookId'], bind: ['notebookId', 'workface'], register: ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'journalDay', 'source'], move: ['noteId', 'notebookId', 'parentNoteId'], 'rename-page': ['noteId', 'title'], archive: ['noteId'], restore: ['noteId'], follow: ['noteId'], unfollow: ['noteId'], source: ['noteId', 'source'], organize: ['noteId', 'topic'], relocate: ['noteId', 'resource', 'from', 'external'], copy: ['mode', 'libraryId', 'noteId', 'title', 'resource', 'notebookId', 'source'] }
   const changeKind = object(input.change).kind
   if (!Object.hasOwn(fields, changeKind)) invalid('Unknown Notebook action. Original knowledge is kept.')
   object(input.change, ['kind', ...fields[changeKind]!])
@@ -204,6 +207,22 @@ function applyNotebookChangeOwned(state: NotebookState, input: NotebookWrite, re
       const p:NotebookPage={noteId:id,notebookId:book.notebookId,parentNoteId:parentId,title:text(change.title,'page title').trim(),resource:r,
         ...(change.journalDay === undefined ? {} : { journalDay: change.journalDay }),
         ...(change.workface?{workface:workface(change.workface)}:{}),createdAt:at,updatedAt:at,sources:change.source?[source(change.source)]:[],topics:[]};next.pages[id]=p;event(p,'created',null,change.source?{source:p.sources[0]!}:{});break
+    }
+    case 'copy': {
+      const id = text(change.noteId, 'new Note ID'), book = getBook(change.notebookId), target = resource(change.resource)
+      const source = object(change.source, ['noteId', 'resource', 'revision']), original = getPage(source.noteId)
+      const selected = resource(source.resource), same = (a: NoteResource, b: NoteResource) => notebookFingerprint(a) === notebookFingerprint(b)
+      if (!isNotebookAddressId(id) || !isNotebookAddressId(change.libraryId) || Object.hasOwn(next.pages, id) || !['adopt', 'duplicate'].includes(change.mode) ||
+          typeof source.revision !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(source.revision) ||
+          (change.mode === 'adopt' ? !same(selected, target) || same(selected, original.resource) : same(selected, target)) ||
+          Object.values(next.pages).some(page => same(page.resource, target))) invalid('Choose an exact original, an unused Note ID and an unused destination.')
+      const title = text(change.title, 'page title').trim()
+      if (/[\r\n]/u.test(title)) invalid('The page title must be on one line.')
+      const page: NotebookPage = { noteId: id, notebookId: book.notebookId, parentNoteId: null, title,
+        resource: target, createdAt: at, updatedAt: at, sources: [], topics: [] }
+      next.pages[id] = page
+      event(page, 'created', null)
+      break
     }
     case 'move': {
       const p=getPage(change.noteId),book=getBook(change.notebookId);if(p.notebookId===book.notebookId&&p.parentNoteId===change.parentNoteId)break;if(change.parentNoteId!==null)text(change.parentNoteId,'parent Note ID');parent(next,p.noteId,book.notebookId,change.parentNoteId)

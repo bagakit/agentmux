@@ -5,12 +5,14 @@ import { notebookPageArchiveRoot, type NotebookPage } from '@agentmux/core/noteb
 import { TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { copyRecallLink } from '../lib/recall-object-links'
+import { prepareRecallDuplicate } from '../lib/recall-file-copy'
 import { sameNoteResource, useNotebookLibrary } from '../lib/notebook-library'
 import { deleteRecallNoteFile, useAppStore } from '../store'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { NotebookOperationIssue, useNotebookOperation } from './NotebookOperation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
+const CopyIcon = semanticIconComponent('action.copy')
 const LinkIcon = semanticIconComponent('object.link')
 const ThemeObjectConversationIcon = semanticIconComponent('object.conversation')
 const ArchiveIcon = semanticIconComponent('action.archive')
@@ -39,6 +41,7 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
   const library = useNotebookLibrary(state => state.state)
   const pending = useAppStore(state => state.sourceFilesInputs.pending)
   const operation = useNotebookOperation()
+  const [preparingCopy, setPreparingCopy] = useState(false)
   const archiveRoot = active && library ? notebookPageArchiveRoot(library.pages, active.page.noteId) : undefined
   const otherBooks = dialog?.action === 'move' ? Object.values(library?.notebooks ?? {}).filter(book => book.notebookId !== dialog.page.notebookId) : []
   const retainedDelete = (page: NotebookPage) => Object.values(pending).find(held =>
@@ -48,6 +51,12 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
     attempt.id === dialog.id || !checking && sameNoteResource(attempt.page.resource, dialog.page.resource))
   const deleteTitle = checking ? 'Check Note deletion' : 'Delete Note file?'
   const waitingTitle = checking ? 'Checking Note deletion…' : 'Deleting Note file…'
+  async function duplicate(page: NotebookPage) {
+    setPreparingCopy(true)
+    try { await operation.run(await prepareRecallDuplicate(page)) }
+    catch (error) { useAppStore.getState().reportError(error) }
+    finally { setPreparingCopy(false) }
+  }
   function chooseAction(action: DirectoryAction) {
     const original = target.current
     if (!original) return
@@ -137,6 +146,10 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
           if (page) void copyRecallLink(page.noteId, undefined, page.resource)
         }}><LinkIcon size={14} /><span>Copy Note link</span></ContextMenu.Item>
         <ContextMenu.Separator className="tab-context-menu__separator" />
+        <ContextMenu.Item className="tab-context-menu__item" disabled={preparingCopy || operation.busy || Boolean(operation.issue)} onSelect={() => {
+          const page = target.current?.page
+          if (page) void duplicate(page)
+        }}><CopyIcon size={14} /><span>Duplicate Note</span></ContextMenu.Item>
         <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.issue)} onSelect={() => chooseAction('rename')}><RenameIcon size={14} /><span>Rename page…</span></ContextMenu.Item>
         {Object.keys(library?.notebooks ?? {}).length > 1 ? <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.issue)} onSelect={() => chooseAction('move')}><MoveIcon size={14} /><span>Move to Notebook…</span></ContextMenu.Item> : null}
         <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.issue)} onSelect={() => {

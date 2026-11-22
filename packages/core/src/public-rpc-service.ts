@@ -513,7 +513,7 @@ const NATIVE_FIELDS = {
   'goal.watch': [],
   'settings.appearance.watch': [],
   'notebook.scan': ['workspaceId','path','maxFiles','maxDirectories','maxBytes','query','limit'],
-  'notebook.ls': ['withLibrary'], 'notebook.inspect': ['notebookId','noteId','operationId','content','maxBytes','libraryId'], 'notebook.graph': ['notebookId','noteId','maxBytes'], 'notebook.resolve': ['mode','query','limit','text','select','maxBytes'], 'notebook.apply': ['expectedRevision','operationId','change'],
+  'notebook.ls': ['withLibrary'], 'notebook.inspect': ['notebookId','noteId','operationId','content','maxBytes','libraryId'], 'notebook.graph': ['notebookId','noteId','maxBytes','reviewFileIdentities'], 'notebook.resolve': ['mode','query','limit','text','select','maxBytes'], 'notebook.apply': ['expectedRevision','operationId','change'],
   'space.folder.register': ['runtimeId','workspaceId','expectedResource','directory'],
   'space.folder.inspect': ['runtimeId','path','expectedResource'],
   'goal.input.epoch': ['agentReference','access'],

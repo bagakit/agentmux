@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxNotesStorage, defaultNotesDirectory, withNotesStorageFileLock } from './notes-storage.js'
 import { AgentMuxError } from './errors.js'
-import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookPage, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
+import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookCopy, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookPage, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
 import { NOTEBOOK_ROOT_NAME, notebookFileRoot, notebookFileAuthorityPaths, notebookFilesLocated, initializeNotebookFiles, readNotebookFiles, readNotebookLibrary, readNotebookProvenance, writeNotebookFiles, readNotebookHistory, writeNotebookHistory, readNotebookHistoryProvenance, readNotebookHistoryOperation, readNotebookHistoryBatch, planNotebookFileRelocation, parseNotebookFileRelocationPlan, notebookFileRelocationRows, notebookFileResourceIdentities, readNotebookFileDeleteSnapshots, type NotebookFileDeleteSnapshotQuery, type NotebookFileDeleteSnapshotPage, type NotebookFileResourceIdentity, type NotebookFileRelocationPlan } from './notebook-files.js'
 import { parseNoteProvenanceWrite, type NoteProvenanceQuery, type NoteProvenanceSnapshot, type NoteProvenanceWrite } from './note-provenance.js'
 import { parseNoteFileTitle, parseNoteTitleIntent, parseNoteTitleOperation, type NoteTitlePort, type NoteTitleIntent, type NoteTitleOperation, type NoteFileTitle, type NoteTitleProjection, type NoteTitleInspection } from './note-title.js'
@@ -17,6 +17,7 @@ export * from './note-provenance.js'
 export * from './note-history.js'
 export { parseNotebookFileRelocationPlan, type NotebookFileRelocationPlan, type NotebookFileResourceIdentity, type NotebookFileDeleteSnapshotQuery, type NotebookFileDeleteSnapshotPage } from './notebook-files.js'
 type ExternalRelocation = Extract<NotebookWrite['change'], { kind: 'relocate' }>
+type NotebookCopyWriter = (snapshot: NotebookLibrarySnapshot, change: NotebookCopy, actor: NotebookActor, operationId: string) => Promise<void>
 type ExternalRelocationVerifier = (snapshot: NotebookLibrarySnapshot, change: ExternalRelocation, phase: 'observe' | 'exact') => Promise<void>
 /** The stable original catalog lock also serializes attribution and directory publication. */
 export async function withNotebookFileLock<T>(path: string, work: () => Promise<T>): Promise<T> {
@@ -45,7 +46,7 @@ export class AgentMuxNotebookStore {
   get path(): string { return this.currentPath }
   /** Exact metadata files/subtrees; the enclosing Notes library still contains user content. */
   get metadataAuthorityPaths(): readonly string[] { return notebookFileAuthorityPaths(this.path) }
-  constructor(path?: string, storage = new AgentMuxNotesStorage(), private readonly options: { title?: NoteTitlePort; verifyExternalRelocation?: ExternalRelocationVerifier } = {}) {
+  constructor(path?: string, storage = new AgentMuxNotesStorage(), private readonly options: { title?: NoteTitlePort; verifyExternalRelocation?: ExternalRelocationVerifier; copyNote?: NotebookCopyWriter } = {}) {
     this.storage = path === undefined ? storage : null
     this.currentPath = notebookFileRoot(path ?? join(defaultNotesDirectory(), NOTEBOOK_ROOT_NAME))
     this.legacyPath = this.currentPath.slice(0, -'.root.json'.length) + '.json'
@@ -293,6 +294,12 @@ export class AgentMuxNotebookStore {
         if (!this.options.verifyExternalRelocation || libraryId !== change.external!.libraryId)
           throw new AgentMuxError('The original library changed before confirming this relocation.', 'NOTEBOOK_READ_UNCONFIRMED')
         await this.options.verifyExternalRelocation({ libraryId, state: before.state }, change, 'exact')
+      }
+      if (next !== before.state && input.change.kind === 'copy') {
+        const { libraryId } = await readNotebookLibrary(this.path)
+        if (!this.options.copyNote || libraryId !== input.change.libraryId)
+          throw new AgentMuxError('The original library cannot create this Note copy.', 'NOTEBOOK_READ_UNCONFIRMED')
+        await this.options.copyNote({ libraryId, state: before.state }, input.change, actor, input.operationId)
       }
       if (next !== before.state && input.change.kind === 'register' && input.change.journalDay !== undefined) {
         const header = await this.fileTitle(input.change.noteId, input.change.resource)

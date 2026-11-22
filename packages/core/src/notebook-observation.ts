@@ -15,7 +15,11 @@ export type NoteContentObservation = { noteId: string; resource: NoteResource; l
   | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot; relocatedFrom?: NoteResource; relocationRoot?: NoteResource }
   | { status: 'missing' | 'unknown' | 'invalid' | 'identity-mismatch'; message: string; revision?: string; actualNoteId?: string })
 export type NoteContentMetadata = NoteContentObservation extends infer O ? O extends NoteContentObservation ? Omit<O, 'content' | 'noteProvenance' | 'libraryId'> : never : never
-export type NotebookGraphParams = { notebookId?: string; noteId?: string; maxBytes?: number }
+export type NoteFileIdentity = { resource: NoteResource; revision: string }
+export type NoteFileIdentityReview = { coverage: 'complete' | 'partial'; conflicts: {
+  noteId: string; files: NoteFileIdentity[]; registered?: NoteResource; possibleCopy: boolean
+}[] }
+export type NotebookGraphParams = { notebookId?: string; noteId?: string; maxBytes?: number; reviewFileIdentities?: boolean }
 export type NotebookGraphScope = { kind: 'catalog' } | { kind: 'notebook'; notebookId: string } | { kind: 'note'; noteId: string }
 export type NoteGraphEndpoint = { noteId: string; blockId: string }
 export type NoteGraphTarget = { kind: 'page'; noteId: string } | { kind: 'block'; noteId: string; blockId: string } | { kind: 'unbound'; text: string }
@@ -36,6 +40,7 @@ export type NotebookGraph = {
   hierarchy: { parentNoteId: string; noteId: string }[]
   references: NoteGraphReference[]
   recallCards?: RecallCardOccurrence[]
+  fileIdentities?: NoteFileIdentityReview
 }
 export type NotebookReadOptions = { signal?: AbortSignal; libraryId?: string }
 export type NotebookObservationPort = {
@@ -118,8 +123,10 @@ const member = (value: unknown, values: readonly string[]) => { if (!values.incl
 const count = (value: unknown) => { if (!Number.isSafeInteger(value) || (value as number) < 0) bad('Invalid Note observation revision.') }
 const resource = (value: unknown): NoteResource => { const r = object(value, ['hostId', 'workspaceId', 'workspacePath', 'path']); for (const key of ['hostId', 'workspaceId', 'workspacePath', 'path']) id(r[key]); if ((r.path as string).startsWith('/') || (r.path as string).split(/[\\/]/).includes('..')) bad('A Note requires its original relative resource.'); return r as NoteResource }
 export function parseNotebookObservationParams(value: unknown, inspect = false): NotebookGraphParams & { operationId?: string; content?: boolean; libraryId?: string } {
-  const p = object(value, inspect ? ['notebookId', 'noteId', 'operationId', 'content', 'maxBytes', 'libraryId'] : ['notebookId', 'noteId', 'maxBytes'])
+  const p = object(value, inspect ? ['notebookId', 'noteId', 'operationId', 'content', 'maxBytes', 'libraryId'] : ['notebookId', 'noteId', 'maxBytes', 'reviewFileIdentities'])
   for (const key of ['notebookId', 'noteId', 'operationId']) if (p[key] !== undefined) id(p[key])
+  if (p.reviewFileIdentities !== undefined && (typeof p.reviewFileIdentities !== 'boolean' || p.notebookId !== undefined || p.noteId !== undefined))
+    bad('File identity review requires the whole Recall library.')
   if (p.libraryId !== undefined && !isNotebookAddressId(p.libraryId)) bad('An exact original Notes library ID is required.')
   if ([p.notebookId, p.noteId, p.operationId].filter(v => v !== undefined).length > 1) bad('Choose exactly one original Notebook, Note or operation.')
   if (p.content !== undefined && typeof p.content !== 'boolean') bad('Note content observation must be explicit.')
@@ -182,7 +189,7 @@ export function parseNotebookGraph(value: unknown, params: NotebookGraphParams):
   return protocolResult(() => validateNotebookGraph(value, params))
 }
 function validateNotebookGraph(value: unknown, params: NotebookGraphParams): NotebookGraph {
-  const p = object(value, ['catalogRevision', 'scope', 'scannedScope', 'completeness', 'observations', 'duplicateNoteIds', 'hierarchy', 'references', 'recallCards'])
+  const p = object(value, ['catalogRevision', 'scope', 'scannedScope', 'completeness', 'observations', 'duplicateNoteIds', 'hierarchy', 'references', 'recallCards', 'fileIdentities'])
   count(p.catalogRevision)
   const expected: NotebookGraphScope = params.noteId ? { kind: 'note', noteId: params.noteId } : params.notebookId ? { kind: 'notebook', notebookId: params.notebookId } : { kind: 'catalog' }
   const s = object(p.scope, ['kind', 'notebookId', 'noteId'])
@@ -197,6 +204,24 @@ function validateNotebookGraph(value: unknown, params: NotebookGraphParams): Not
   for (const o of observations) { const list = grouped.get(o.noteId) ?? []; list.push(o); grouped.set(o.noteId, list) }
   const byNoteId = new Map([...grouped].filter(([,list]) => list.length === 1).map(([id,list]) => [id,list[0]!]))
   const byResource = new Map(observations.map(o => [resourceKey(o.resource), o]))
+  if (Boolean(params.reviewFileIdentities) !== (p.fileIdentities !== undefined)) bad('The file identity review does not match the request.')
+  if (p.fileIdentities !== undefined) {
+    const review = object(p.fileIdentities, ['coverage', 'conflicts']), notes = new Set<string>()
+    member(review.coverage, ['complete', 'partial'])
+    for (const value of list(review.conflicts)) {
+      const group = object(value, ['noteId', 'files', 'registered', 'possibleCopy'])
+      const note = id(group.noteId), files = list(group.files), paths = new Set<string>(), revisions = new Set<string>()
+      if (notes.has(note) || files.length < 2 || typeof group.possibleCopy !== 'boolean') bad('The file identity conflict is not confirmed.')
+      notes.add(note)
+      if (group.registered !== undefined) resource(group.registered)
+      for (const value of files) {
+        const file = object(value, ['resource', 'revision']), path = resourceKey(resource(file.resource))
+        if (paths.has(path) || !/^sha256:[a-f0-9]{64}$/u.test(id(file.revision))) bad('Invalid conflicting file resource or revision.')
+        paths.add(path); revisions.add(file.revision as string)
+      }
+      if (group.possibleCopy !== (revisions.size < files.length)) bad('The copy hint must reflect saved bytes.')
+    }
+  }
   const observedBlocks = new Map(observations.filter(o => o.status === 'read').map(o => [resourceKey(o.resource), new Set(o.blockIds)]))
   const identities = new Map<string, Set<string>>()
   for (const observed of observations) if (observed.actualNoteId) {

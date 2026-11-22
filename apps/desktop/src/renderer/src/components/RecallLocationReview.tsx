@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { NoteResource } from '@agentmux/core/notebook-catalog'
+import type { NoteResource, NotebookState } from '@agentmux/core/notebook-catalog'
+import type { NoteFileIdentityReview } from '@agentmux/core/notebook-observation'
 import { api } from '../lib/api'
+import { prepareRecallAdoption } from '../lib/recall-file-copy'
+import { NotebookOperationIssue, useNotebookOperation } from './NotebookOperation'
 import { sameNoteResource, useNotebookLibrary } from '../lib/notebook-library'
 import { confirmRecallLocation, observeRecallLocation, recallObservedLocation, rememberRecallLocation, type RecallLocation } from '../lib/recall-location-review'
 
@@ -56,6 +59,8 @@ export function RecallOpenLocation({ noteId, resource, active, automatic, onCont
 }
 
 export function RecallLocationReview() {
+  const [review, setReview] = useState<{ libraryId: string; catalog: NotebookState; identities: NoteFileIdentityReview }>()
+  const adoption = useNotebookOperation()
   const [rows, setRows] = useState<{ title: string; location: RecallLocation }[]>([])
   const [selection, setSelection] = useState<string[]>([])
   const [outcomes, setOutcomes] = useState<Record<string, string>>({})
@@ -64,14 +69,15 @@ export function RecallLocationReview() {
     setBusy(true); setIssue(undefined)
     try {
       const library = await api.notebooks.readLibrary()
-      const snapshot = await api.notebooks.graph({})
+      const snapshot = await api.notebooks.graph({ reviewFileIdentities: true })
       const current = await api.notebooks.readLibrary()
-      if (!library.libraryId || current.libraryId !== library.libraryId || snapshot.catalog.revision !== current.state.revision)
+      if (!library.libraryId || !snapshot.graph.fileIdentities || current.libraryId !== library.libraryId || snapshot.catalog.revision !== current.state.revision)
         throw new Error('The original Recall library changed while checking file locations.')
       const rows = snapshot.graph.observations.flatMap(receipt => {
         const location = recallObservedLocation(library.libraryId, receipt)
         return location ? [{ location, title: snapshot.catalog.pages[location.noteId]?.title ?? location.noteId }] : []
       })
+      setReview({ libraryId: library.libraryId, catalog: snapshot.catalog, identities: snapshot.graph.fileIdentities })
       setRows(rows); setSelection(rows.map(row => row.location.noteId)); setOutcomes({}); setReady(true)
       if (snapshot.graph.observations.some(original => original.status !== 'read'))
         setIssue('Some original files could not be confirmed. Check those locations separately.')
@@ -87,10 +93,11 @@ export function RecallLocationReview() {
     setBusy(false)
   }
   return <details className="survey-relation-notice">
-    <summary>Review file locations</summary>
-    <button type="button" className="note-text-button" disabled={busy} onClick={() => void inspect()}>{ready ? 'Check again' : 'Find moved notes'}</button>
+    <summary>Review files across Recall</summary>
+    <button type="button" className="note-text-button" disabled={busy} onClick={() => void inspect()}>{ready ? 'Check again' : 'Find moves and ID conflicts'}</button>
     {issue && <p role="status">{issue}</p>}
-    {ready && !rows.length && <p role="status">No file moves confirmed in this check.</p>}
+    {ready && !rows.length && !review?.identities.conflicts.length && <p role="status">No moves or ID conflicts found in the files checked.</p>}
+    {review?.identities.coverage === 'partial' && <p role="status">Some directories could not be fully checked.</p>}
     {rows.length ? <>
       <button type="button" className="note-text-button" disabled={busy || !selection.some(id => !outcomes[id])} onClick={() => void confirmChecked()}>Update selected locations</button>
       <ul style={{ overflowY: 'auto', maxHeight: 'min(22rem, 34vh)' }}>{rows.map(({ location, title }) => <li key={location.noteId}>
@@ -100,5 +107,24 @@ export function RecallLocationReview() {
         <details><summary>File locations</summary><LocationDetails location={location} /></details>
       </li>)}</ul>
     </> : null}
+    {review?.identities.conflicts.length ? <ul className="recall-identity-conflicts">
+      {review.identities.conflicts.map(group => {
+        const page = review.catalog.pages[group.noteId]
+        if (!page) return null
+        return <li key={group.noteId}>
+          <strong>{page.title}</strong>
+          <span> · {group.possibleCopy ? 'Possible copy' : 'Duplicate ID'}</span>
+          <ul>{group.files.map(file => {
+            const registered = group.registered && sameNoteResource(group.registered, file.resource)
+            return <li key={locationText(file.resource)}>
+              <code>{locationText(file.resource)}</code>{' '}
+              {registered ? <span>Registered Note</span> : <button type="button" className="note-text-button" disabled={busy || adoption.busy || !!adoption.issue}
+                onClick={() => void adoption.run(prepareRecallAdoption(review.libraryId, page, { noteId: group.noteId, ...file }), () => void inspect())}>Add as new Note</button>}
+            </li>
+          })}</ul>
+        </li>
+      })}
+    </ul> : null}
+    <NotebookOperationIssue operation={adoption} />
   </details>
 }

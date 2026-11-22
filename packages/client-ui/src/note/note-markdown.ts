@@ -283,7 +283,10 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
       if (node.type === 'leafDirective' && node.name === 'note-include') {
         const attrs = node.attributes ?? {}, exact = target(attrs.target ?? '')
         if (Object.keys(attrs).some(key => !['id','ref','target','path','workspace','forwarded'].includes(key)) || exact.blockId !== undefined || !attrs.ref || !isNoteWorkspaceRelativePath(attrs.path) || attrs.workspace !== undefined && (!attrs.workspace || /[\0\r\n]/u.test(attrs.workspace)) || node.children?.length) return fail('A shared Markdown include identity or locator is invalid.')
-        result.push({ type: 'noteInclude', attrs: { blockId: attrs.id ? decode(attrs.id) : null, referenceId: decode(attrs.ref), noteId: exact.noteId, path: attrs.path, ...(attrs.workspace === undefined ? {} : { workspaceId: attrs.workspace }), ...(attrs.forwarded === undefined ? {} : { forwardedBlockIds: attrs.forwarded.split(',').map(decode) }) } }); continue
+        const include = { type: 'noteInclude', attrs: { blockId: attrs.id ? decode(attrs.id) : null, referenceId: decode(attrs.ref), noteId: exact.noteId, path: attrs.path, ...(attrs.workspace === undefined ? {} : { workspaceId: attrs.workspace }), ...(attrs.forwarded === undefined ? {} : { forwardedBlockIds: attrs.forwarded.split(',').map(decode) }) } }
+        const range = locations && sourceRange(node, bodyOffset)
+        if (range) locations?.set(include, range)
+        result.push(include); continue
       }
       if (node.type === 'definition') {
         result.push({ type: 'noteRawBlock', attrs: { source: definitionMarkdown([node]).trimEnd(), format: 'definition', blockId: null } })
@@ -418,6 +421,31 @@ export function parseNoteMarkdown(raw: string, locations?: WeakMap<object, NoteS
   return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }),
     ...(header.journalDay === undefined ? {} : { journalDay: header.journalDay }),
     ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body, header.bodyOffset, locations, onCards) } }
+}
+
+/** Keep original Markdown bytes except trusted forwarding declarations on parsed includes. */
+export function detachNoteForwardingDeclarations(raw: string): string {
+  const locations = new WeakMap<object, NoteSourceRange>()
+  const parsed = parseNoteMarkdown(raw, locations), edits: NoteSourceRange[] = []
+  function visit(node: JSONContent) {
+    if (node.type === 'noteInclude' && node.attrs?.forwardedBlockIds) {
+      const range = locations.get(node)
+      if (!range) throw new Error('The original include location is unavailable.')
+      edits.push(range)
+    }
+    node.content?.forEach(visit)
+  }
+  visit(parsed.content)
+  for (const { start, end } of edits.sort((a, b) => b.start - a.start)) {
+    const directive = raw.slice(start, end)
+    // The directive parser has confirmed this attribute. Walk attribute values so a
+    // quoted path containing "forwarded=" is left intact.
+    const withoutForwarding = directive.replace(/\s+([^\s={}"']+)=(?:"[^"]*"|'[^']*'|[^\s}]+)/gu,
+      (attribute, name) => name === 'forwarded' ? '' : attribute)
+    if (withoutForwarding === directive) throw new Error('The original forwarding declaration could not be detached.')
+    raw = raw.slice(0, start) + withoutForwarding + raw.slice(end)
+  }
+  return raw
 }
 
 const messageMarkdownTypes = new Set([

@@ -38,6 +38,11 @@ export function parseNotebookGraphSnapshot(value: unknown, params: NotebookGraph
       const duplicate = sharedIds.has(observation.noteId) && graph.duplicateNoteIds.includes(observation.noteId)
       if (observation.status !== 'read' || observation.kind !== 'shared-block' && !duplicate || observation.kind === 'shared-block' && observation.fileIdentity === undefined) protocol('The Note graph contains an unrelated original resource.')
     }
+    for (const conflict of graph.fileIdentities?.conflicts ?? []) {
+      const page = catalog.pages[conflict.noteId]
+      if (!page || !conflict.registered || !sameResource(page.resource, conflict.registered))
+        protocol('The file identity review belongs to another original directory.')
+    }
     return { catalog, graph }
   } catch (error) {
     if (error instanceof AgentMuxError && error.code === 'CONTROL_PROTOCOL_ERROR') throw error

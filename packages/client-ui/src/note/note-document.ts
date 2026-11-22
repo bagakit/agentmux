@@ -4,6 +4,7 @@ import { recallCardBlocks, recallCardHref, RECALL_SOURCE_LINK_TITLE, type Recall
 import type { NoteSharedMetadata } from '@agentmux/core/note-format'
 export type { NoteLinkTarget, NoteInlineLinkAttributes } from '@agentmux/core/note-links'
 export type { NoteBlockAuthorship, NoteBlockProvenance } from './note-provenance.js'
+export { detachNoteForwardingDeclarations } from './note-markdown.js'
 export { NOTE_BLOCK_TYPES } from './note-content-schema.js'
 export { NOTE_SCHEMA, NOTE_FILE_EXTENSION, isNoteMarkdownPath } from './note-format.js'
 

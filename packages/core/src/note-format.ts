@@ -84,12 +84,26 @@ export function readNoteMarkdownHeader(raw: string): NoteMarkdownHeaderRead {
 
 /** Change only original YAML metadata. Body bytes/anchors/links are never parsed or rewritten. */
 export function rewriteNoteMarkdownTitle(raw: string, title: string): string {
+  return rewriteNoteHeader(raw, title)
+}
+
+/** Reidentify an ordinary independent copy without copying journal or shared authority. */
+export function rewriteNoteMarkdownCopy(raw: string, noteId: string, title: string): string {
+  if (!noteId || /[\u0000-\u001f\u007f]/u.test(noteId)) throw new Error('A new Note ID is required.')
+  return rewriteNoteHeader(raw, title, noteId)
+}
+
+function rewriteNoteHeader(raw: string, title: string, noteId?: string): string {
   const original = readNoteMarkdownHeader(raw)
   if (original.status !== 'valid') throw new Error(original.message)
   if (typeof title !== 'string' || !title.trim() || /[\0\r\n]/u.test(title)) throw new Error('The original Note title must be nonempty single-line text.')
   const header = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/u.exec(raw)!
   const document = parseDocument(header[1]!)
   document.set('title', title)
+  if (noteId !== undefined) {
+    document.set('note-id', noteId)
+    for (const field of ['journal-day', 'kind', 'origin']) document.delete(field)
+  }
   const newline = raw.includes('\r\n') && raw.indexOf('\r\n') === raw.indexOf('\n') - 1 ? '\r\n' : '\n'
   const yaml = document.toString().replace(/\r?\n$/u, '').replace(/\r?\n/gu, newline)
   return (raw.startsWith('\uFEFF') ? '\uFEFF' : '') + '---' + newline + yaml + newline + '---' + (header[2] ? newline : '') + original.body

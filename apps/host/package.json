@@ -145,6 +145,10 @@
       "types": "./dist/note-corpus-reader.d.ts",
       "import": "./dist/note-corpus-reader.js"
     },
+    "./notebook-copy-owner": {
+      "types": "./dist/notebook-copy-owner.d.ts",
+      "import": "./dist/notebook-copy-owner.js"
+    },
     "./notebook-observation-owner": {
       "types": "./dist/notebook-observation-owner.d.ts",
       "import": "./dist/notebook-observation-owner.js"
