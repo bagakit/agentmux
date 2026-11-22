@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest'
 import { Editor, type JSONContent } from '@tiptap/core'
-import { noteContentExtensions } from '@agentmux/client-ui/note/note-content-schema'
+import { noteRichContentExtensions } from '@agentmux/client-ui/components/NoteRichContent'
 import { closeHistory } from '@agentmux/client-ui/note/note-editor-extensions'
 import { observeNotePendingSource, notePendingSourceDecorations, retainNoteDraftEditor, stageNoteShare, copyNoteBlock, clearPendingNoteShares } from '../src/renderer/src/lib/note-share-staging'
 import { useAppStore } from '../src/renderer/src/store'
@@ -22,7 +22,7 @@ function fixture(unanchored = false) {
   { type: 'paragraph', attrs: { blockId: 'tail' }, content: [{ type: 'text', text: 'Tail' }] },
   { type: 'heading', attrs: { level: 2, blockId: 'next' }, content: [{ type: 'text', text: 'Next chapter' }] },
  ] }
- const source = new Editor({ extensions: noteContentExtensions(), content }), destination = new Editor({ extensions: noteContentExtensions(), content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Destination' }] }] } })
+ const source = new Editor({ extensions: noteRichContentExtensions(), content }), destination = new Editor({ extensions: noteRichContentExtensions(), content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Destination' }] }] } })
  callbacks.push(() => source.destroy(), () => destination.destroy())
  useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] }, documents: { [sourceKey]: { path: 'source.recall.md', content: serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'source', content }) }, [destinationKey]: { path: 'destination.recall.md', content: serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'destination', content: destination.getJSON() }) } } })
  callbacks.push(retainNoteDraftEditor(sourceKey, source), retainNoteDraftEditor(destinationKey, destination))

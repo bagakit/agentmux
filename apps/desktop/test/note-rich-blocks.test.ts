@@ -9,6 +9,7 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service'
 import { noteContentExtensions, noteContentSchema } from '@agentmux/client-ui/note/note-content-schema'
+import { noteRichContentExtensions } from '@agentmux/client-ui/components/NoteRichContent'
 import { noteIdentityExtensions } from '@agentmux/client-ui/note/note-editor-extensions'
 import { indexNoteReferences, prepareNoteWikiLinks, noteSemanticText } from '@agentmux/client-ui/note/note-wikilinks'
 import { noteKnowledge, projectNoteBlocks } from '@agentmux/client-ui/note/note-knowledge'
@@ -39,7 +40,7 @@ const editors: Editor[] = []
 afterEach(() => { for (const editor of editors.splice(0)) { const element = editor.view.dom.parentElement; editor.destroy(); element?.remove() } })
 function editor(note: NoteDocument) {
   const element = document.createElement('div'); document.body.append(element)
-  const instance = new Editor({ element, extensions: [...noteContentExtensions(), ...noteIdentityExtensions()], content: note.content })
+  const instance = new Editor({ element, extensions: [...noteRichContentExtensions(), ...noteIdentityExtensions()], content: note.content })
   editors.push(instance); return instance
 }
 function position(instance: Editor, blockId: string) {
@@ -48,6 +49,19 @@ function position(instance: Editor, blockId: string) {
   expect(pos).toBeGreaterThan(-1); return pos
 }
 const tableSource = '| **Left** ^headA | Right ^headB |\n| :--- | ---: |\n| a\\|b ^cellA | $x^2$ ^cellB |\n\n^table\n'
+
+it('keeps the editor structure identical while mounting interaction plugins only in the Note editor', () => {
+  const note = read(tableSource + '\n> Original Note. ^quote\n'), instance = editor(note)
+  expect(instance.schema.nodeFromJSON(note.content).toJSON()).toEqual(normalized(note))
+  expect(Object.keys(instance.schema.nodes).sort()).toEqual(Object.keys(noteContentSchema.nodes).sort())
+  expect(Object.keys(instance.schema.marks).sort()).toEqual(Object.keys(noteContentSchema.marks).sort())
+  const installed = instance.extensionManager.extensions.map(extension => extension.name)
+  expect(installed).toEqual(expect.arrayContaining(['noteTableEnter', 'undoRedo', 'dropCursor', 'gapCursor', 'listKeymap']))
+  expect(noteContentExtensions().find(extension => extension.name === 'starterKit')?.options).toMatchObject({
+    dropcursor: false, gapcursor: false, undoRedo: false, listKeymap: false
+  })
+  expect(noteContentExtensions().some(extension => extension.name === 'noteTableEnter')).toBe(false)
+})
 
 it('preserves mixed inline images, link marks, alt/title and original paragraph anchors', () => {
   const note = read('Before ![a \\[literal\\]](assets/image.png "original title") after [![icon](assets/icon.svg)](https://example.test) ^body\n')
