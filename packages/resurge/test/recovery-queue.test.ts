@@ -150,3 +150,30 @@ it('does not poll a single deferred candidate at the global dispatch rate', asyn
     vi.useRealTimers()
   }
 })
+
+
+it('reports an observer failure once and keeps admitting and releasing recovery slots', async () => {
+  vi.useFakeTimers()
+  const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  const check = vi.fn(async () => 'finished' as const)
+  const queue = new RecoveryQueue({
+    concurrency: 1, dispatchIntervalMs: 10, quietIntervalMs: 100, progressIntervalMs: 10
+  }, check, (_candidate, error) => { throw error }, () => { throw Error('The observation sink failed') })
+  try {
+    const release = queue.tryAcquire('first')
+    expect(release).toBeTypeOf('function')
+    expect(queue.snapshot().inFlight).toBe(1)
+    release!('finished')
+    expect(queue.snapshot().inFlight).toBe(0)
+    const queued = { key: 'session', operation: 'operation', dependency: 'second', notBefore: Date.now() }
+    queue.offer(queued)
+    await vi.advanceTimersByTimeAsync(11)
+    expect(check).toHaveBeenCalledWith(queued)
+    expect(queue.snapshot()).toMatchObject({ waiting: 0, inFlight: 0 })
+    expect(warning).toHaveBeenCalledOnce()
+  } finally {
+    queue.close()
+    warning.mockRestore()
+    vi.useRealTimers()
+  }
+})

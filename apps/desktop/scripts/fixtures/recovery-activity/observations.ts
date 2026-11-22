@@ -23,7 +23,8 @@ export function recoveryObservations(observedAt = Date.now()): RecoveryActivityS
   const receipt = (sec: number, id: keyof typeof recoveryNames, status: 'pending' | 'resumed' | 'reattachable') =>
     events.push({ kind: 'receipt', sequence: events.length + 1, at: coveredFrom + sec * 1000, agentSessionId: id, operationId: 'recovery-' + id,
       attemptOperationId: 'recovery-' + id, previousRunId: 'run-existing-' + id, status,
-      reason: status === 'pending' ? 'original-operation-unconfirmed' : 'recent-activity', phase: status === 'pending' ? 'paused' : 'observing',
+      action: 'start', reason: status === 'pending' ? 'operation-unconfirmed' : 'recent-activity',
+      ...(status === 'pending' ? { supervisionReason: 'original-operation-unconfirmed' } : {}), phase: status === 'pending' ? 'paused' : 'observing',
       attemptCount: 1, attemptLimit: 4, contextConfirmed: status === 'resumed', hasError: false,
       ...(status === 'resumed' ? { newRunId: 'run-recovered-' + id, process: 'running' as const } : {}) })
 

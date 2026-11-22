@@ -623,10 +623,27 @@ it('reports recovery activity from the exact original operation over read-only p
     expect(activity.events.map((event: { sequence: number }) => event.sequence)).toEqual(
       [...new Set(activity.events.map((event: { sequence: number }) => event.sequence))].sort((a, b) => Number(a) - Number(b)))
   })
+  const localSample = f.client.readRecoveryActivity()
+  const admitted = localSample.events.find((event: any) => event.kind === 'receipt' && event.status === 'resumed')
+  const transition = localSample.events.find((event: any) => event.kind === 'queue')
+  expect(admitted).toBeDefined()
+  expect(transition).toBeDefined()
+  expect(Reflect.set(admitted!, 'contextConfirmed', true)).toBe(false)
+  expect(Reflect.set(transition!.sample, 'waiting', 99)).toBe(false)
+  const independentRead = await reader.rpc.call('agent.recovery.activity', request)
+  expect(independentRead.events).toContainEqual(admitted)
+  expect(independentRead.events).toContainEqual(transition)
+  // The Session can point at newer work while the original startup is still being observed.
+  const pointer = { ...running.continuity!, operationId: 'later-manual-operation', trigger: 'manual', intentOperationId: undefined }
+  const updated = await f.inner.registry.update(running.agentSessionId, running.run, (session: AgentMuxAgentSession) => ({
+    ...session, continuity: pointer, continuityOperations: { ...session.continuityOperations, [pointer.operationId]: pointer }
+  }))
+  f.inner.publishSession(updated)
   await rootUpdate(f, (root, session) => ({ ...root, supervision: { ...root.supervision, contextEvidence: {
     source: 'native-hook', hookReceiptId: 'context-complete', run: session.run, nativeTarget: session.nativeHandle, observedAt: Date.now()
   } } }))
   expect((await phase(f, 'settled')).supervision!.reason).toBe('context-observed')
+  expect((await f.store.readMetadata(running.agentSessionId))?.continuity?.operationId).toBe(pointer.operationId)
   const compiled = await runCompiledObjectCli(['agent', 'recovery', 'activity', '--host', 'local'], objectCliEnvironment(f.root))
   expect(compiled.code, compiled.stderr).toBe(0)
   expect(JSON.parse(compiled.stdout).result.events).toEqual(expect.arrayContaining([
@@ -648,9 +665,16 @@ it('reports recovery activity for an unknown Start without granting another Star
   const activity = await rpc.call('agent.recovery.activity', { hostId: 'local' })
   expect(activity.events).toEqual(expect.arrayContaining([
     expect.objectContaining({ agentSessionId: f.previous.agentSessionId, operationId: 'automatic-root',
-      previousRunId: f.previous.run.runId, status: 'pending', reason: 'original-operation-unconfirmed', phase: 'paused', contextConfirmed: false })
+      previousRunId: f.previous.run.runId, status: 'pending', action: 'start', reason: 'operation-unconfirmed', supervisionReason: 'original-operation-unconfirmed',
+      phase: 'paused', contextConfirmed: false })
   ]))
   expect(activity.events.some((event: { contextConfirmed?: boolean }) => event.contextConfirmed)).toBe(false)
+  const cancelled = await f.client.controlAgentContinuity({ action: 'cancel', agentSessionId: f.previous.agentSessionId,
+    expectedRun: f.previous.run, intentOperationId: 'automatic-root', operationId: 'cancel-original-check' })
+  expect(cancelled.receipt.outcome).toBe('cancelled')
+  const after = await rpc.call('agent.recovery.activity', { hostId: 'local' })
+  expect(after.events.at(-1)).toMatchObject({ action: 'start', phase: 'cancelled',
+    reason: 'operation-unconfirmed', supervisionReason: 'explicit-control', contextConfirmed: false })
   expect(f.start).toHaveBeenCalledOnce()
   expect(f.stop).not.toHaveBeenCalled()
   expect(f.input).not.toHaveBeenCalled()

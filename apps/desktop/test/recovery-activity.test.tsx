@@ -66,3 +66,29 @@ it('shows explicit unavailability when the original Host has never responded', a
   expect(pane().querySelector('.recovery-live-counts')).toBeNull()
   expect(pane().querySelector('.recovery-activity-charts')).toBeNull()
 })
+
+
+it('keeps an ended Run, a pending verification and an unconfirmed frontend distinct', async () => {
+  const activity = recoveryObservations()
+  const events = activity.events.map(event => {
+    if (event.kind !== 'receipt') return event
+    if (event.status === 'reattachable') return { ...event, phase: 'settled' as const, supervisionReason: 'frontend-backend-ended', process: 'exited' as const }
+    if (event.status === 'resumed') return { ...event, phase: 'observing' as const, supervisionReason: 'runtime-unverified',
+      contextConfirmed: false, hasError: true, nextActionAt: activity.observedAt + 20_000 }
+    return { ...event, action: 'frontend' as const, phase: 'cancelled' as const, supervisionReason: 'explicit-control' }
+  })
+  vi.spyOn(api.hosts, 'recoveryActivity').mockResolvedValue({ activity: { ...activity, events }, since: activity.coveredFrom })
+  await mount()
+  const results = pane().querySelector('[aria-label="Observed recovery outcomes"]')
+  expect(results?.textContent).toContain('0 original Runs available')
+  const rows = [...pane().querySelectorAll<HTMLButtonElement>('.recovery-operation-row')]
+  const ended = rows.find(row => row.textContent?.includes('Original Run ended'))!
+  expect(ended.textContent).toContain('No retry is scheduled')
+  await act(async () => ended.click())
+  expect(pane().querySelector('.recovery-waterfall')?.textContent).toContain('Original Run ended')
+  const verification = rows.find(row => row.textContent?.includes('Run verification pending'))!
+  expect(verification.textContent).toContain('The last observed Run state was running.')
+  expect(verification.textContent).toContain('Eligible to check again')
+  const cancelled = rows.find(row => row.textContent?.includes('Cancelled'))!
+  expect(cancelled.textContent).toContain('The earlier frontend reconnection is unconfirmed.')
+})
