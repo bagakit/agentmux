@@ -1,4 +1,16 @@
 export const crossHostMutations = {
+  'require-signature-for-local-reply': {
+    path: 'packages/core/src/client.ts',
+    anchor: 'if (source.provenance || original.senderRuntimeId !== undefined || original.recipientRuntimeId !== undefined)',
+    replacement: 'if (true)',
+    test: 'the same-Core CLI saves an original-source reply'
+  },
+  'goal-rebuilds-local-reply-route': {
+    path: 'apps/host/src/goal-delegation-owner.ts',
+    anchor: "if (saved.hostId === 'local' && delegationWorkerHostId(saved) === 'local') {",
+    replacement: 'if (false) {',
+    test: 'the local Goal owner validates both original Core recovery chains'
+  },
   signature: {
     path: 'packages/core/src/agent-creation-authority.ts',
     anchor: "if (bytes.toString('base64url') !== signature || !verify(null, Buffer.from(JSON.stringify(payload)), publicKey(trust.publicKey).key, bytes)) failure('The original message source signature is invalid.', 'AGENT_MESSAGE_AUTHORITY_INVALID')",
@@ -7,7 +19,7 @@ export const crossHostMutations = {
   },
   'remote-report-owner': {
     path: 'apps/host/src/goal-delegation-owner.ts',
-    anchor: "if (method === 'goal.report' && (input as GoalDelegationParamsMap['goal.report']).sourceMessageId !== undefined)",
+    anchor: 'if (source.provenance || source.envelope.senderRuntimeId !== undefined || source.envelope.recipientRuntimeId !== undefined)',
     replacement: 'if (false)',
     test: 'takes a remote worker'
   },

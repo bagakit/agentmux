@@ -143,16 +143,17 @@ it('the signing Core refuses old-thread replies and Dispatch facts from new cont
   const resumed = await resume(b)
   await b.call('same-session', ['agent', 'send', '--input', '-'], { target: { kind: 'reply', sourceMessageId: 'source' }, operationId: 'allowed-op', messageId: 'allowed', text: 'Original evidence' })
   const retained = (await b.original.store.readMetadata('same-session'))!
-  const variants = ['new-context', 'missing', 'ambiguous', 'retired-only', 'native-changed']
+  const variants = ['missing-binding', 'missing', 'ambiguous', 'retired-only', 'native-changed']
   for (const variant of variants) {
     const changed = structuredClone(retained)
-    if (variant === 'new-context') changed.nativeBinding = { ...changed.nativeBinding!, source: 'process-witness' }
+    if (variant === 'missing-binding') delete changed.nativeBinding
     if (variant === 'missing' || variant === 'retired-only') { delete changed.continuity; delete changed.continuityOperations }
     if (variant === 'retired-only') changed.retiredRuns = [{ runId: 'run-same-session' }]
     if (variant === 'ambiguous') changed.continuityOperations = { ...changed.continuityOperations, conflict: { ...changed.continuity!, operationId: 'conflict', previousRun: { runId: 'unrelated-run' } } }
     if (variant === 'native-changed') {
       if (changed.nativeHandle?.kind !== 'provider') throw Error('The private provider identity is required')
       changed.nativeHandle = { ...changed.nativeHandle, sessionId: 'another-native' }
+      delete changed.nativeConfirmation; delete changed.nativeConfirmationHistory
     }
     const before = await b.original.store.readMetadata('same-session')
     await b.original.store.compareAndSwapMetadata(before, changed); await (b.client() as any).registry.load('local')
@@ -167,24 +168,61 @@ it('the signing Core refuses old-thread replies and Dispatch facts from new cont
   expect(b.native.stop).not.toHaveBeenCalled()
 })
 
+it('the same-Core CLI saves an original-source reply and resumes its thread without resaving the original effect', async () => {
+  const a = await semanticOwner('local-source-reply', ['same-session', 'worker', 'unrelated'])
+  await a.call('same-session', ['agent', 'send', '--to-session', 'worker', '--text', 'Original task', '--thread', 'original-thread',
+    '--operation-id', 'source-operation', '--message-id', 'source'])
+  await a.call('same-session', ['message', 'dispatch', 'open', '--source-message', 'source'])
+  const word = ['agent', 'send', '--reply-source', 'source', '--text', 'Original response', '--operation-id', 'response-operation', '--message-id', 'response']
+  const forbidden = await a.cli('unrelated', word)
+  expect(forbidden.code).toBe(1); expect(forbidden.stderr).toContain('MESSAGE_PARTICIPANT_MISMATCH')
+  const first = await a.call('worker', word)
+  expect(first).toMatchObject({ deliveryMode: 'reference', envelope: {
+    senderSessionId: 'worker', senderRunId: 'run-worker', recipientSessionId: 'same-session', recipientRunId: 'run-same-session',
+    threadId: 'original-thread', correlationId: 'source', replyTo: 'source', body: 'Original response' } })
+  expect(first).not.toHaveProperty('provenance')
+  await a.call('worker', ['message', 'dispatch', 'report', '--source-message', 'source', '--reply-message', 'response', '--kind', 'worker_done'])
+
+  const worker = await resume(a, 'worker'), owner = await resume(a)
+  const replay = await a.call('worker', word)
+  expect(replay).toMatchObject({ sequence: first.sequence, receiptId: first.receiptId, envelope: first.envelope })
+  const later = await a.call('worker', ['agent', 'send', '--reply-source', 'source', '--text', 'Follow-up evidence', '--operation-id', 'later-operation', '--message-id', 'later'])
+  expect(later.envelope).toMatchObject({ senderRunId: worker.run.runId, recipientRunId: owner.run.runId, threadId: 'original-thread' })
+  const view = await a.call('same-session', ['message', 'dispatch', 'read', '--source-message', 'source'])
+  expect(view.replies.map((reply: { envelope: { messageId: string } }) => reply.envelope.messageId)).toEqual(['response', 'later'])
+  expect(view.dispatch).toMatchObject({ originAwaits: false, events: [{ kind: 'worker_done', replyMessageId: 'response' }] })
+
+  const current = (await a.original.store.readMetadata('worker'))!
+  const { continuity: _continuity, continuityOperations: _operations, ...unproven } = current
+  await a.original.store.compareAndSwapMetadata(current, unproven)
+  const stale = await a.cli('worker', ['agent', 'send', '--reply-source', 'source', '--text', 'Unproven context', '--operation-id', 'stale-operation', '--message-id', 'stale'])
+  expect(stale.code).toBe(1); expect(stale.stderr).toContain('MESSAGE_PARTICIPANT_MISMATCH')
+  expect((await a.call('worker', ['message', 'read', '--message-id', 'stale'])).message).toBeNull()
+})
+
 it('the local Goal owner validates both original Core recovery chains before a resumed unsigned report and collection', async () => {
   const a = await semanticOwner('local-semantic', ['same-session', 'worker'])
   const g = await goal(a, 'worker', 'local')
   await a.call('same-session', ['goal', 'delegate', '--input', '-'], { goalId: g.goalId, intent: g.intent })
   const worker = await resume(a, 'worker'), owner = await resume(a)
-  const reported = await a.call('worker', ['goal', 'report', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', report: g.report })
+  const sendReply = vi.spyOn(a.client(), 'replyToMessage')
+  const reported = await a.call('worker', ['goal', 'report', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', sourceMessageId: 'source', report: g.report })
+  expect(sendReply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ replySourceMessageId: 'source', messageId: g.report.replyMessageId }), expect.anything())
   expect(reported.delegations[0].report).toMatchObject(g.report)
   const reply = reported.observations[0].communication.replies[0]
   expect(reply.provenance).toBeUndefined()
   expect(reply.envelope).toMatchObject({ senderRunId: worker.run.runId, recipientRunId: owner.run.runId, threadId: 'thread', replyTo: 'source' })
-  const collected = await a.call('same-session', ['goal', 'collect', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', collection: { operationId: 'local-collect', replyMessageId: 'reply' } })
-  expect(collected.delegations[0].collection.replyMessageId).toBe('reply')
-  const changed = structuredClone((await a.original.store.readMetadata('worker'))!); delete changed.continuity; delete changed.continuityOperations
-  await a.original.store.compareAndSwapMetadata(await a.original.store.readMetadata('worker'), changed); await (a.client() as any).registry.load('local')
+  const savedWorker = (await a.original.store.readMetadata('worker'))!
+  const { continuity: _continuity, continuityOperations: _operations, ...unproven } = savedWorker
+  await a.original.store.compareAndSwapMetadata(savedWorker, unproven); await (a.client() as any).registry.load('local')
   const refused = await a.cli('worker', ['goal', 'report', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', report: g.report })
   expect(refused.code).toBe(1); expect(refused.stderr).toContain('CONTROL_PERMISSION_DENIED')
-  const forgedCollect = await a.cli('same-session', ['goal', 'collect', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', collection: { operationId: 'another-collect', replyMessageId: 'reply' } })
+  const collection = { goalId: g.goalId, operationId: 'delegation', collection: { operationId: 'local-collect', replyMessageId: 'reply' } }
+  const forgedCollect = await a.cli('same-session', ['goal', 'collect', '--input', '-'], collection)
   expect(forgedCollect.code).toBe(1); expect(forgedCollect.stderr).toContain('actual worker reply')
+  await a.original.store.compareAndSwapMetadata(unproven, savedWorker); await (a.client() as any).registry.load('local')
+  const collected = await a.call('same-session', ['goal', 'collect', '--input', '-'], collection)
+  expect(collected.delegations[0].collection.replyMessageId).toBe('reply')
   expect(a.native.stop).not.toHaveBeenCalled()
 })
 
