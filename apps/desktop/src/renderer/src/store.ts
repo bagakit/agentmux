@@ -276,6 +276,7 @@ import type {
   ExecutorDetectionInput,
   RuntimeEvent,
   RuntimeSnapshot,
+  ProviderCatalogObservation,
   RuntimeEndpointWarning,
   ScratchTopicSnapshot,
   SessionControl,
@@ -3875,6 +3876,9 @@ let sessionMembershipResync: SessionMembershipResync | null = null
 let runtimeSubscriptionCount = 0
 let sessionObservationGeneration = 0
 let startupHistoryReadSequence = 0
+let startupProviderRead: { cancelDelay: (() => void) | null; recheck: boolean } | null = null
+let startupProviderReceiptRevision = 0
+const PROVIDER_CATALOG_STEP = 'Reading Provider catalog'
 
 function sessionMembershipEventBuffer(): SessionMembershipEventBuffer {
   return { events: [], retainedFacts: new Map(), timelineGaps: new Set(), endpointWarnings: new Map(), overflowed: false, sequence: 0 }
@@ -3943,9 +3947,12 @@ function cancelSessionMembershipResync(): void {
   const entry = sessionMembershipResync
   sessionMembershipResync = null
   entry?.cancelDelay?.()
+  const provider = startupProviderRead
+  startupProviderRead = null
+  provider?.cancelDelay?.()
 }
 
-function delaySessionMembershipRead(entry: SessionMembershipResync, milliseconds: number): Promise<void> {
+function delayObservationRetry(entry: { cancelDelay: (() => void) | null }, milliseconds: number): Promise<void> {
   return new Promise(resolve => {
     const finish = () => { clearTimeout(timer); entry.cancelDelay = null; resolve() }
     const timer = setTimeout(finish, milliseconds)
@@ -4151,11 +4158,16 @@ function dispatchStartupRecovery(session: Extract<SessionSnapshot, { kind: 'agen
     .finally(() => { if (startupRecoveryReaders.get(key) === job) startupRecoveryReaders.delete(key) })
 }
 
-function settleStartupProviderCatalog(entry: SessionMembershipResync, catalog: AppState['providerCatalog'], warnings: RuntimeEndpointWarning[]): void {
+function isProviderCatalogWarning(warning: RuntimeEndpointWarning): boolean {
+  return warning.scope === 'observation' && warning.step === PROVIDER_CATALOG_STEP
+}
+
+function settleStartupProviderCatalog(catalog: AppState['providerCatalog'], warnings: RuntimeEndpointWarning[]): void {
+  startupProviderReceiptRevision++
   useAppStore.setState(state => {
-    const notice = entry.startupNotice, producer = notice?.startupProviderCatalog
-    const observed = { providerCatalog: catalog, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings, 'Reading Provider catalog', warnings) }
-    if (!notice || !producer || state.errorNoticeContext !== notice) return observed
+    const notice = state.errorNoticeContext, producer = notice?.startupProviderCatalog
+    const observed = { providerCatalog: catalog, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings, PROVIDER_CATALOG_STEP, warnings) }
+    if (!notice || !producer) return observed
     const original = notice.startupSessionSnapshot?.remainingMessage ?? state.error
     // This exact producer is recorded at initialization. Never use text matching
     // to claim a later reportError or to clear an unrelated warning.
@@ -4164,10 +4176,64 @@ function settleStartupProviderCatalog(entry: SessionMembershipResync, catalog: A
     const source = retained.startupSessionSnapshot
     const updated = { ...retained, summary: startupNoticeSummary(remaining, source?.sessionIds.length ?? 0),
       ...(source ? { startupSessionSnapshot: { ...source, remainingMessage: remaining } } : {}) }
-    entry.startupNotice = updated
     const message = source ? [remaining, source.failureMessage, missingSavedRuntimeFactsNotice(source.sessionIds.length)].filter(Boolean).join(' ') : remaining
+    if (sessionMembershipResync?.startupNotice === notice) sessionMembershipResync.startupNotice = message ? updated : null
     return { ...observed, error: message, lastError: message, errorNoticeContext: message ? updated : null }
   })
+}
+
+function readStartupProviderCatalog(initial = false): void {
+  if (startupProviderRead) {
+    if (!initial) startupProviderRead.recheck = true
+    return
+  }
+  const read = { cancelDelay: null, recheck: false }
+  startupProviderRead = read
+  void (async () => {
+    try {
+      const attempts = MAX_STARTUP_OBSERVATION_ATTEMPTS + Number(initial)
+      for (let attempt = 0; attempt < attempts && startupProviderRead === read; attempt++) {
+        if (attempt > 0) await delayObservationRetry(read, 50 * 2 ** (attempt - 1))
+        if (startupProviderRead !== read) return
+        let observed: ProviderCatalogObservation
+        try {
+          observed = await api.providers.list({ observation: true })
+        } catch (reason) {
+          if (startupProviderRead !== read) return
+          if (initial && attempt === 0) {
+            const warning = startupWorkflowWarning('Provider catalog lookup', reason,
+              'Existing Sessions remain usable; the original Provider directory will be checked automatically when its owner is available.')
+            useAppStore.setState(state => {
+              const retained = state.errorNoticeContext
+              const message = [state.error, warning].filter(Boolean).join(' ')
+              const context: ErrorNoticeContext = {
+                ...retained, kind: retained?.kind ?? 'indeterminate', summary: retained?.summary ?? startupNoticeSummary(message),
+                startupProviderCatalog: { warningMessage: warning },
+                ...(retained?.startupSessionSnapshot ? { startupSessionSnapshot: {
+                  ...retained.startupSessionSnapshot,
+                  remainingMessage: [retained.startupSessionSnapshot.remainingMessage, warning].filter(Boolean).join(' ')
+                } } : {})
+              }
+              if (sessionMembershipResync?.startupNotice === retained) sessionMembershipResync.startupNotice = context
+              return { error: message, lastError: message, errorDismissed: false, errorNoticeContext: context }
+            })
+          }
+          continue
+        }
+        if (startupProviderRead !== read) return
+        settleStartupProviderCatalog(observed.catalog, observed.warnings)
+        if (!observed.warnings.length) {
+          read.recheck = false
+          return
+        }
+      }
+    } finally {
+      if (startupProviderRead === read) {
+        startupProviderRead = null
+        if (read.recheck) readStartupProviderCatalog()
+      }
+    }
+  })()
 }
 
 /** Presentation of the original startup producer, never a second Runtime fact. */
@@ -4182,10 +4248,10 @@ function missingSavedRuntimeFactsNotice(count: number): string {
 
 function startSessionMembershipResync(
   event?: RuntimeEvent,
-  options: { reportFailure?: boolean; recoverSavedAgents?: boolean; restoredHostId?: string } = {}
+  options: { recoverSavedAgents?: boolean; restoredHostId?: string } = {}
 ): void {
   const currentNotice = useAppStore.getState().errorNoticeContext
-  const startupNotice = currentNotice?.startupSessionSnapshot || currentNotice?.startupProviderCatalog ? currentNotice : null
+  const startupNotice = currentNotice?.startupSessionSnapshot ? currentNotice : null
   if (sessionMembershipResync) {
     sessionMembershipResync.recoverSavedAgents ||= options.recoverSavedAgents === true
     if (options.restoredHostId) sessionMembershipResync.restoredHostIds.add(options.restoredHostId)
@@ -4207,46 +4273,20 @@ function startSessionMembershipResync(
   sessionMembershipResync = entry
   let retryDelay = 50
   let startupObservationAttempts = 0
-  let providerAttempts = 0
   let historyAttempts = 0
-  let restoredProviderRead = false
   const attemptedStartupRecovery = new Set<string>()
   void (async () => {
     try {
       while (sessionMembershipResync === entry) {
-        const providerRestored = restoredProviderRead || entry.events.some(({ event }) => event.event.type === 'connection-state'
-          && event.event.state === 'restored' && useAppStore.getState().runtimeEndpointWarnings?.some(warning =>
-            warning.hostId === event.hostId && warning.scope === 'observation' && warning.step === 'Reading Provider catalog'))
-        restoredProviderRead = false
         // Everything already queued happened before this snapshot and is covered by its
         // canonical baseline. Only events that arrive while the snapshot is in flight
         // need ordered replay afterward.
         resetSessionMembershipRead(entry)
-        const providerPending = entry.startupNotice?.startupProviderCatalog
-          && useAppStore.getState().errorNoticeContext === entry.startupNotice
-        if (entry.startupNotice && useAppStore.getState().errorNoticeContext === entry.startupNotice
-          && (entry.startupNotice.startupSessionSnapshot || providerPending)) startupObservationAttempts++
+        const providerRevision = startupProviderReceiptRevision
+        if (entry.startupNotice?.startupSessionSnapshot && useAppStore.getState().errorNoticeContext === entry.startupNotice) startupObservationAttempts++
         let snapshotResult: PromiseSettledResult<RuntimeSnapshot>
-        let providerRefreshed = false
-        let providerObservation: { warnings: RuntimeEndpointWarning[] } | undefined
-        const partialProviderPending = options.reportFailure === false && useAppStore.getState().runtimeEndpointWarnings?.some(warning =>
-          warning.scope === 'observation' && warning.step === 'Reading Provider catalog')
-        if (providerRestored || (providerPending || partialProviderPending) && providerAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS) {
-          providerAttempts++
-          const [runtime, catalog] = await Promise.allSettled([api.sessions.snapshot(), api.providers.list({ observation: true })])
-          snapshotResult = runtime
-          if (sessionMembershipResync !== entry) return
-          if (catalog.status === 'fulfilled') {
-            settleStartupProviderCatalog(entry, catalog.value.catalog, catalog.value.warnings)
-            providerObservation = catalog.value
-            providerRefreshed = true
-          }
-        } else {
-          // Keep the established healthy membership path to one await. A Provider
-          // retry adds concurrency only when that original observation failed.
-          try { snapshotResult = { status: 'fulfilled', value: await api.sessions.snapshot() } }
-          catch (reason) { snapshotResult = { status: 'rejected', reason } }
-        }
+        try { snapshotResult = { status: 'fulfilled', value: await api.sessions.snapshot() } }
+        catch (reason) { snapshotResult = { status: 'rejected', reason } }
         if (sessionMembershipResync !== entry) return
         if (snapshotResult.status === 'rejected') {
           const ownsStartupNotice = entry.startupNotice && useAppStore.getState().errorNoticeContext === entry.startupNotice
@@ -4259,7 +4299,7 @@ function startSessionMembershipResync(
             useAppStore.setState({ error: message, lastError: message, errorNoticeContext: updated })
           }
           if (ownsStartupNotice && startupObservationAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS) {
-            await delaySessionMembershipRead(entry, retryDelay)
+            await delayObservationRetry(entry, retryDelay)
             retryDelay = Math.min(1000, retryDelay * 2)
             continue
           }
@@ -4274,16 +4314,15 @@ function startSessionMembershipResync(
           && !snapshot.runtimeEndpointWarnings?.some(current => current.scope === 'observation' && current.hostId === warning.hostId && current.step === warning.step)) {
           snapshot = { ...snapshot, runtimeEndpointWarnings: [...snapshot.runtimeEndpointWarnings ?? [], warning] }
         }
-        if (providerObservation) snapshot = { ...snapshot, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
-          snapshot.runtimeEndpointWarnings, 'Reading Provider catalog', providerObservation.warnings) }
+        if (providerRevision !== startupProviderReceiptRevision) snapshot = { ...snapshot, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
+          snapshot.runtimeEndpointWarnings, PROVIDER_CATALOG_STEP, (useAppStore.getState().runtimeEndpointWarnings ?? []).filter(isProviderCatalogWarning)) }
         if (entry.historyObservation?.sequence === startupHistoryReadSequence) snapshot = { ...snapshot,
           runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(snapshot.runtimeEndpointWarnings,
             'Reading retained History sources', entry.historyObservation.warnings) }
         const restoredHistory = useAppStore.getState().runtimeEndpointWarnings?.some(warning => warning.scope === 'observation'
           && warning.step === 'Reading retained History sources' && entry.restoredHostIds.has(warning.hostId))
         if (sessionMembershipResync !== entry) return
-        // Recheck after the metadata await too. Loss requires another canonical cut,
-        // but cannot discard the useful facts from this completed read.
+        // An event buffer gap needs another read after applying these confirmed facts.
         const readOverflowed = entry.overflowed
         // A cold-start observation may have contained no usable Session facts. The saved shell is
         // already visible now; admit its later canonical candidates through the same recovery
@@ -4425,21 +4464,13 @@ function startSessionMembershipResync(
           void current.flushAgentSteerQueue(sessionId)
         }
         for (const sessionId of timelineGaps) void useAppStore.getState().resyncTimeline(sessionId)
-        restoredProviderRead = [...restoredDuringRead].some(hostId => useAppStore.getState().runtimeEndpointWarnings?.some(warning =>
-          warning.hostId === hostId && warning.scope === 'observation' && warning.step === 'Reading Provider catalog'))
-        // Recovery above can publish events while its public API call is pending. Drain those
-        // queued facts before releasing this resync owner, just as events during snapshot reads.
-        const retryProvider = entry.startupNotice?.startupProviderCatalog
-          && useAppStore.getState().errorNoticeContext === entry.startupNotice
-          && providerAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS
-        const retryPartialProvider = options.reportFailure === false && providerAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS
-          && useAppStore.getState().runtimeEndpointWarnings?.some(warning => warning.scope === 'observation' && warning.step === 'Reading Provider catalog')
+        // Recovery can publish events while its public API call is pending.
         const retryStartupSnapshot = entry.startupNotice?.startupSessionSnapshot
           && useAppStore.getState().errorNoticeContext === entry.startupNotice
           && startupObservationAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS
-        if (!membershipGap && entry.events.length === 0 && !entry.overflowed && !retryProvider && !retryPartialProvider && !retryStartupSnapshot && !providerRefreshed && !restoredProviderRead) return
+        if (!membershipGap && entry.events.length === 0 && !entry.overflowed && !retryStartupSnapshot) return
         // One owner/one read, with a yield and capped backoff under sustained pressure.
-        await delaySessionMembershipRead(entry, retryDelay)
+        await delayObservationRetry(entry, retryDelay)
         retryDelay = Math.min(1000, retryDelay * 2)
       }
     } catch (error) {
@@ -7913,41 +7944,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Catalog observations may finish after the initial Runtime cut. Read their
       // current diagnostics through the same reader after publishing the workface;
       // a successful catalog does not broaden recovery authorization.
-      startSessionMembershipResync(undefined, { reportFailure: false, recoverSavedAgents: true })
+      startSessionMembershipResync(undefined, { recoverSavedAgents: true })
       if (!persistWarning) openPersistWrites()
       // Let the original workface publish and its Run observation begin before
       // fetching independent metadata for the Provider catalog and Goal index.
       const demandsBeforeRead = get().demands
-      const providerRead = api.providers.list({ observation: true }).then(
-        value => ({ status: 'fulfilled', value }) as const,
-        reason => ({ status: 'rejected', reason }) as const)
+      readStartupProviderCatalog(true)
       const demandRead = api.demands.list().then(
         value => ({ status: 'fulfilled', value }) as const,
         reason => ({ status: 'rejected', reason }) as const)
-      void providerRead.then(result => {
-        if (!observing) return
-        if (result.status === 'fulfilled') {
-          set(state => ({ providerCatalog: result.value.catalog,
-            runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings,
-              'Reading Provider catalog', result.value.warnings) }))
-          // The first Run read may finish before a partial catalog arrives.
-          if (result.value.warnings.length) startSessionMembershipResync(undefined, { reportFailure: false })
-        } else {
-          const warning = startupWorkflowWarning('Provider catalog lookup', result.reason,
-            'Existing Sessions remain usable; the original Provider directory will be checked automatically when its owner is available.')
-          set(state => {
-            const retained = state.errorNoticeContext
-            const message = [state.error, warning].filter(Boolean).join(' ')
-            return { error: message, lastError: message, errorDismissed: false, errorNoticeContext: {
-              ...retained, kind: retained?.kind ?? 'indeterminate', summary: retained?.summary ?? startupNoticeSummary(message),
-              startupProviderCatalog: { warningMessage: warning },
-              ...(retained?.startupSessionSnapshot ? { startupSessionSnapshot: { ...retained.startupSessionSnapshot,
-                remainingMessage: [retained.startupSessionSnapshot.remainingMessage, warning].filter(Boolean).join(' ') } } : {})
-            } }
-          })
-          startSessionMembershipResync(undefined, { reportFailure: false })
-        }
-      })
       void demandRead.then(result => {
         if (!observing) return
         if (result.status === 'rejected') get().reportError(new Error(startupWorkflowWarning('Demand filesystem snapshot', result.reason,
@@ -15623,6 +15628,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           if (workspace) void get().retryWarmTerminal(workspace.id, warm.ownerLauncherId, true)
         }
       }
+      if (state.errorNoticeContext?.startupProviderCatalog ||
+          state.runtimeEndpointWarnings?.some(warning => warning.hostId === event.hostId && isProviderCatalogWarning(warning))) {
+        readStartupProviderCatalog()
+      }
       startSessionMembershipResync(event, { recoverSavedAgents: true, restoredHostId: event.hostId })
       return
     }
@@ -15756,7 +15765,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return input && executorDetectionMatches(input, input.executorId, config.executors[input.executorId], config.hosts.find(host => host.id === input.host.id))
       })), hostChecks: {} } : {})
     }))
-    if (placementRoutesChanged && get().sessions.some(session => session.kind === 'agent' && session.toolExecution)) startSessionMembershipResync(undefined, { reportFailure: false })
+    if (placementRoutesChanged && get().sessions.some(session => session.kind === 'agent' && session.toolExecution)) startSessionMembershipResync()
   },
   reportError(error, context) {
     const current = get()
