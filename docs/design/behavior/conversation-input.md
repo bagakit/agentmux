@@ -225,7 +225,7 @@ System Reminder 有两层选择：Settings 设置“默认是否开启”，Laun
 - 未连接 Session 的初始页只能使用项目/工作区上下文与可发现的本地 `.agents` 内容；需要 Provider Session 才能解析的能力显示为待启动或 unknown，不能伪造可执行项。启动失败保留输入、引用、skill 和 command 选择。
 - Provider command 与 AgentMux 自己的快捷命令命名冲突时，不静默改写；显示来源并按明确选择生成 prompt。未知 `@`、`/`、`$` 文本保留为普通输入。
 
-Desktop 的 Agent Session 与 Launcher Message Tool 共用草稿链接操作。编辑器识别出的 HTTP(S) 裸链接和显式 Markdown 链接可用 macOS 的 Command＋点击或其他平台的 Ctrl＋点击在系统浏览器打开。普通点击、拖选及输入法继续交给原编辑器。此动作只打开原目标，保全草稿文本、复制、撤销和提交语义。链接识别沿已有 Markdown 高亮的处理范围，不为输入或打开动作读取网页元数据。
+Desktop 的 Agent Session 与 Launcher Message Tool 共用草稿链接操作。编辑器识别出的 HTTP(S) 裸链接和显式 Markdown 链接可用 macOS 的 Command＋点击或其他平台的 Ctrl＋点击在系统浏览器打开。普通点击、拖选及输入法继续交给原编辑器。修饰键点击以同一次指针动作和原链接为准，浏览器在这次点击中产生的选区不影响打开。此动作只打开原目标，保全草稿文本、复制、撤销和提交语义。链接识别沿已有 Markdown 高亮的处理范围，不为输入或打开动作读取网页元数据。
 
 已启用的个人文档标题预览可对输入区中的准确链接显式查看，沿[对话链接的轻量预览](conversation-mode.md#对话链接的轻量预览)消费同一授权和读取边界。原标签、URL、编辑和提交继续消费原草稿。
 
