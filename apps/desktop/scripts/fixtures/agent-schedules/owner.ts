@@ -66,6 +66,7 @@ const loops = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(
 }, undefined, () => readSchedulePlugins(state))
 if (process.env.SCHEDULE_PROBE_MOTE_THREADS === '1') {
   loops.setMoteWorkOwner({
+    withRole: (_mote, commit) => commit(),
     owns: async (mote, caller) => mote.spaceId === 'private-mote' &&
       mote.expectedResource.workspacePath === workspace && caller.agentSessionId === target.agentSessionId,
     dispatch: async () => { throw new Error('This private fixture only routes internal Mote work.') },

@@ -117,6 +117,7 @@ async function fixture(retainedRoot?: string, initialSessions: string[] = []) {
       store: directStore, agents, client: () => f.client, main
     }), { store: directStore, main, readPeer: agents.readTarget, client: f.client, files: fileUploads }) : undefined
     if (main && direct) schedules?.setMoteWorkOwner({
+      withRole: (_mote, commit) => commit(),
       dispatch: (work, body, operationId, assertCurrent) => work.kind === 'group'
         ? port.dispatchWork(work, body, operationId, assertCurrent) : direct.dispatchWork(work, body, operationId, assertCurrent),
       readHistory: (work, query, latest) => (work.kind === 'group' ? groupStore : directStore).scheduledHistory(query, latest),

@@ -192,6 +192,7 @@ describe('original schedule owner', () => {
       hostId: target.hostId, workspaceId: 'selected-workspace', workspacePath: target.workspacePath } }
     let main = 'first-main'
     h.manager.setMoteWorkOwner({
+      withRole: (_mote, commit) => commit(),
       owns: async (_mote, caller) => caller.agentSessionId === main,
       dispatch: async () => { throw new Error('Saving a subscription starts no input') },
       readHistory: async () => ({ coverage: 'recorded-publications', entries: [], nextCursor: null })
@@ -210,7 +211,7 @@ describe('original schedule owner', () => {
     await arrived.promise
     main = 'successor'
     release.resolve()
-    await expect(pending).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    expect(await pending.then(() => 'admitted', error => error.code)).toBe('CONTROL_PERMISSION_DENIED')
     const admitted = await h.manager.call('schedule.subscribe', request, actor(main))
     main = 'later'
     expect(await h.manager.call('schedule.subscribe', request, actor('successor'))).toEqual(admitted)
