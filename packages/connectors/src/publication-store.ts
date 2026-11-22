@@ -20,7 +20,7 @@ import { parsePreparedPublication, publicationSpeechText, type PreparedPublicati
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { AgentMuxError, type AgentSessionHistoryItem, type AgentSessionHistoryContentPart } from '@agentmux/core'
 import { sameRoomPublication, type RoomBindingReadPort, parseConnectionDeliveryRetrySource, parseConnectionDeliveryContinuation, type ConnectionDeliveryRetrySource, type ConnectionDeliveryContinuation, type ConnectionDeliveryRetryInput, parseConnectionDelivery, parseConnectionDeliveryReceipt, parseConnectionDeliveryCoverage, type ConnectionDeliveryCoverage, type ConnectionDeliveryGap, type ConnectionDelivery, type ConnectionDeliveryState, type ConnectionDeliveryMapping, type ConnectionDeliveryReceiptReason, type ConnectionDeliveryReceipt, type RoomBinding } from '@agentmux/core/connections'
-import { parseConversationChangesPageForWindow, parseConversationUnit, parseConversationUnitsForPage, parseConversationCheckpoint, conversationContentRevision, conversationRecordId, conversationSourceKey, conversationQuestionIdentity, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationInputIdentity, conversationNativeInputWitness, type ConversationInputWitness, type ConversationQuestionIdentity, type ConversationContentRef, type ConversationUnit, type ConversationChangesPage, type ConversationCheckpoint, type ConversationItemRef, type ConversationRef } from '@agentmux/core/conversation'
+import { parseConversationChangesPageForWindow, parseConversationUnit, parseConversationUnitsForPage, conversationCoverageWithDiagnostics, parseConversationCheckpoint, conversationContentRevision, conversationRecordId, conversationSourceKey, conversationQuestionIdentity, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationInputIdentity, conversationNativeInputWitness, type ConversationInputWitness, type ConversationQuestionIdentity, type ConversationContentRef, type ConversationUnit, type ConversationChangesPage, type ConversationCheckpoint, type ConversationItemRef, type ConversationRef } from '@agentmux/core/conversation'
 
 /** The immutable authorized audience; presentation and current focus are deliberately absent. */
 export type PublicationBoundary = Pick<RoomBinding, 'bindingId' | 'revision' | 'connectionId' | 'application' | 'executionHostId' | 'agentSessionId' | 'externalConversationId' | 'sourceCheckpoints' | 'sourceFrontier' | 'publicationOrigin' | 'scope' | 'executionRuntimeId' | 'inputTarget' | 'publicationBoundary' | 'inputOnly'>
@@ -1036,6 +1036,15 @@ export class PublicationStore {
   commitPage(boundary: PublicationBoundary, after: ConversationCheckpoint, value: ConversationChangesPage, authorized: () => boolean, options: PublicationPageOptions): void {
     const page = parseConversationChangesPageForWindow(value, { ...ref(boundary), checkpoint: after, limit: 100, maxBytes: value.budgetBytes })
     const units = this.nativeRecoveryUnits(boundary, parseConversationUnitsForPage(options.units, page))
+    const recordsById = new Map(units.flatMap(unit => unit.records.map(record => [record.id, record] as const)))
+    const answerTargets = new Map<string, ConversationQuestionIdentity[]>()
+    for (const unit of units) for (const relation of unit.event.relations) {
+      if (relation.kind !== 'answers') continue
+      const id = conversationRecordId(relation.from)
+      const targets = answerTargets.get(id) ?? []
+      targets.push(relation.question)
+      answerTargets.set(id, targets)
+    }
     const recovering = !!page.nativeRecoveryRange && same(page.nativeRecoveryRange, this.nativeRecovery(boundary)?.range)
     const decisions = units.map(unit => ({ unit, plan: publicationContent(unit, boundary, page.checkpoint, { resolved: options.resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text), ...(options.speakers?.has(unit.event.id) ? { attributed: true } : {}) }) }))
     const questionRecords = units.flatMap(unit => unit.records.flatMap(record => {
@@ -1056,7 +1065,7 @@ export class PublicationStore {
       if (options.queryFeedback) projectQueryFeedback(this, boundary, units, options.queryAuthorized)
       const replyProjections = options.replyMetadata ? this.acceptReplyFacts(boundary, units, recovering) : []
       for (const original of questionRecords) this.saveDecision(boundary, 'question-read-' + digest(original.question), 'current', { kind: 'question-read', ...original })
-      for (const coverage of page.coverage) {
+      for (const coverage of conversationCoverageWithDiagnostics(page.coverage, units)) {
         const key = conversationSourceKey(coverage.source)
         const rows = this.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved' AND json_extract(decision_json,'$.sourceKey')=?").all(...scopeKey(boundary), key)
         for (const row of rows) {
@@ -1065,7 +1074,7 @@ export class PublicationStore {
           const gap = d.gap as ConnectionDeliveryGap
           // Coverage is the current read window. An empty or unrelated window
           // does not prove that an earlier recorded relation has been closed.
-          const targetRead = gap.record && ['CONVERSATION_ANCHOR_UNREAD', 'CONVERSATION_OBSERVED_TARGET_UNREAD'].includes(gap.code ?? '') && units.some(unit => unit.records.some(record => record.id === conversationRecordId(gap.record!)))
+          const targetRead = gap.record && ['CONVERSATION_ANCHOR_UNREAD', 'CONVERSATION_OBSERVED_TARGET_UNREAD'].includes(gap.code ?? '') && recordsById.has(conversationRecordId(gap.record))
           const sourceRecovered = !gap.record && !gap.code?.startsWith('CONVERSATION_') && coverage.current === 'complete-through-cut' && !coverage.gaps.length
           // An original answer's typed targets, not its current text/version,
           // survive separate read pages and reopen in this same decision.
@@ -1083,8 +1092,9 @@ export class PublicationStore {
             // Historical decisions without frozen targets cannot acquire proof
             // from a later answer version. Preserve their original unknown.
             if (previous && !previous.questionReads) continue
-            const record = units.flatMap(unit => unit.records).find(record => record.id === conversationRecordId(original.record!))
-            const targets = units.flatMap(unit => unit.event.relations.flatMap(relation => relation.kind === 'answers' && same(relation.from, original.record) ? [relation.question] : []))
+            const recordId = conversationRecordId(original.record)
+            const record = recordsById.get(recordId)
+            const targets = answerTargets.get(recordId) ?? []
             let witnesses: QuestionReadWitness[] = previous?.questionReads ?? []
             if (record && targets.length && !witnesses.some(witness => witness.recordRevision === record.revision)) {
               const originalTargets = [...new Map(targets.map(target => [encode(target), target])).values()]

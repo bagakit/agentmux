@@ -4,7 +4,7 @@ import { isCompleteConversationRecord, type ConversationProcessHeader, type Conv
 import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentSessionHistorySource, AgentSessionUserMessage, AgentTimelineItem, AgentTimelineSnapshot } from './types.js'
 import { projectSessionUserMessages } from './session-user-messages.js'
 import { projectConversationTimeline, projectConversationEventFacts, type ConversationProjectionInput } from './conversation-timeline.js'
-import { conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
+import { conversationCoverageWithDiagnostics, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
 export { projectSessionInputs, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
 export { capturedToolEdit, type ConversationToolEdit } from './conversation-tool-edit.js'
 
@@ -101,7 +101,8 @@ export function projectConversationWindow(snapshot: import('./conversation-chang
     revision: snapshot.window.revision, items: records.flatMap(record => record.original.kind === 'captured' ? [record.original.item] : []) }
   const timeline: ReturnType<typeof projectConversationTimeline> = {
     reference: { hostId: snapshot.sourceHostId, agentSessionId: snapshot.agentSessionId }, agentSessionId: snapshot.agentSessionId,
-    scope: snapshot.scope, records, events: units.filter(unit => unit.records.every(isCompleteConversationRecord)).map(unit => unit.event), coverage: snapshot.coverage,
+    scope: snapshot.scope, records, events: units.filter(unit => unit.records.every(isCompleteConversationRecord)).map(unit => unit.event),
+    coverage: conversationCoverageWithDiagnostics(snapshot.coverage, units),
     order: { basis: snapshot.order.basis, crossSource: snapshot.order.crossSource }
   }
   const complete = adaptConversationTimeline({ agentSessionId: snapshot.agentSessionId, routeHostId: snapshot.hostId,
@@ -227,7 +228,7 @@ export { conversationValuesEqual, conversationRevision, conversationContentRevis
   conversationSourceKey, conversationTailComesAfter, conversationInvocationFacts, conversationInvocationMembers,
   conversationSameEventTarget, conversationEventCoalesces, conversationInputKey, conversationInputIdentity, conversationInputWitnessTurn, conversationInputWitnessKey,
   conversationNativeInputWitness, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationRecordAnchors,
-  projectConversationStream } from './conversation-stream.js'
+  projectConversationStream, conversationCoverageWithDiagnostics } from './conversation-stream.js'
 export { projectConversationTimeline } from './conversation-timeline.js'
 export * from './conversation-author.js'
 

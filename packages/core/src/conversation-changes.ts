@@ -422,7 +422,7 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
   })
   const byId = new Map(records.map(record => [record.id, record]))
   if (byId.size !== records.length) return bad()
-  const e = rpcRecord(p.event, ['id', 'revision', 'anchorId', 'reference', 'role', 'author', 'recordIds', 'content', 'relations', 'coalesces', 'inputAdoption'], 'CONTROL_PROTOCOL_ERROR')
+  const e = rpcRecord(p.event, ['id', 'revision', 'anchorId', 'reference', 'role', 'author', 'recordIds', 'content', 'relations', 'coalesces', 'inputAdoption', 'diagnostics'], 'CONTROL_PROTOCOL_ERROR')
   const rawAdoption = e.inputAdoption === undefined ? undefined : rpcRecord(e.inputAdoption, ['unconfirmed', 'witnesses'], 'CONTROL_PROTOCOL_ERROR')
   if (rawAdoption && (rawAdoption.unconfirmed !== undefined && rawAdoption.unconfirmed !== true || !Array.isArray(rawAdoption.witnesses))) return bad()
   const inputAdoption: import('./conversation-stream.js').ConversationInputAdoptionContext | undefined = rawAdoption ? {
@@ -517,6 +517,14 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
     return bad('Conversation invocation membership does not match its original content facts.')
   if (!same(relations.filter(relation => relation.kind === 'answers' || relation.kind === 'observes'), records.flatMap(record => conversationRecordRelations(record))))
     return bad('Conversation answer or observation does not match its originating original record facts.')
+  if (e.diagnostics !== undefined && (!Array.isArray(e.diagnostics) || !e.diagnostics.length)) return bad()
+  const diagnostics = e.diagnostics?.map(value => {
+    const diagnostic = rpcRecord(value, ['recordId', 'code', 'message', 'record'], 'CONTROL_PROTOCOL_ERROR')
+    const recordId = text(diagnostic.recordId, 131_072)
+    if (!byId.has(recordId)) return bad('A conversation diagnostic belongs to another original contribution.')
+    return { recordId, code: text(diagnostic.code), message: message(diagnostic.message),
+      ...(diagnostic.record === undefined ? {} : { record: itemRef(diagnostic.record, ref) }) }
+  })
   const expectedContent = [primary, ...records.filter(record => record !== primary)].flatMap(record => {
     const original = record.original
     const selected = original.kind === 'native' ? original.item.contentParts.map((_, partIndex) => ({ kind: 'native-part' as const, partIndex }))
@@ -529,7 +537,8 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
     expectedCoalesces.some(coalesce => !relations.some(relation => same(relation, coalesce.relation)))) return bad('Conversation coalesce does not name its original contribution.')
   const event = { id, anchorId: id, reference, role: e.role as ConversationEvent['role'], author: e.author as ConversationEvent['author'], recordIds: records.map(r => r.id), content,
     ...(inputAdoption ? { inputAdoption } : {}),
-    relations, ...(e.coalesces === undefined ? {} : { coalesces: e.coalesces as NonNullable<ConversationEvent['coalesces']> }) }
+    relations, ...(e.coalesces === undefined ? {} : { coalesces: e.coalesces as NonNullable<ConversationEvent['coalesces']> }),
+    ...(diagnostics ? { diagnostics } : {}) }
   const version = revision(e.revision)
   if (conversationRevision({ policy: 1, versions: records.map(record => [record.id, record.revision]), event }) !== version) return bad('Conversation event version changed.')
   return { event: { ...event, revision: version }, records }

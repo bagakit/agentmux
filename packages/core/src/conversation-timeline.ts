@@ -1,6 +1,6 @@
 import type { AgentSessionHistoryPage, AgentTimelineSnapshot } from './types.js'
 import type { ConversationRef, ConversationItemRef } from './conversation.js'
-import { conversationRecordId, conversationRevision, conversationSourceKey, projectConversationStream, projectConversationStreamFacts,
+import { conversationCoverageWithDiagnostics, conversationRecordId, conversationRevision, conversationSourceKey, projectConversationStream, projectConversationStreamFacts,
   type ConversationSourceRecord, type ConversationSourceOrder, type ConversationSourceRef, type ConversationSourceCoverage,
   type ConversationInputAdoptionContext, type ConversationStreamInput, type ConversationTimeline } from './conversation-stream.js'
 
@@ -65,7 +65,10 @@ function sourceRecords(input: ConversationProjectionInput): ConversationStreamIn
 
 /** Source-shaped convenience API over the same pure semantic stream. */
 export function projectConversationTimeline(input: ConversationProjectionInput): ConversationTimeline {
-  return projectConversationStream(sourceRecords(input))
+  const timeline = projectConversationStream(sourceRecords(input))
+  const records = new Map(timeline.records.map(record => [record.id, record]))
+  return { ...timeline, coverage: conversationCoverageWithDiagnostics(timeline.coverage, timeline.events.flatMap(event =>
+    event.diagnostics?.length ? [{ event, records: event.recordIds.map(id => records.get(id)!) }] : [])) }
 }
 
 /** Version-free summary shares event policy while retaining original record versions. */

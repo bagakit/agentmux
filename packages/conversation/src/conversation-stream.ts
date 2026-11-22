@@ -74,6 +74,8 @@ export type ConversationInputWitness = { record: ConversationItemRef; recordRevi
 export type ConversationInputAdoptionContext = { unconfirmed?: true; witnesses: readonly ConversationInputWitness[] }
 /** Internal aggregation keeps each event’s uncertainty on its original input keys. */
 export type ConversationInputAdoptionEvidence = ConversationInputAdoptionContext & { unconfirmedKeys?: ReadonlySet<string> }
+/** A projection finding owned by one contributing record; record identifies its exact disclosed target when known. */
+export type ConversationEventDiagnostic = { recordId: string; code: string; message: string; record?: ConversationItemRef }
 export type ConversationEvent = {
   id: string
   revision: string
@@ -84,6 +86,7 @@ export type ConversationEvent = {
   recordIds: readonly string[]
   content: readonly { recordId: string; recordRevision: string; selector: ConversationSelector; placement: 'body' | 'detail' }[]
   relations: readonly ConversationRelation[]
+  diagnostics?: readonly ConversationEventDiagnostic[]
   coalesces?: readonly { fromEventIds: readonly string[]; relation: Extract<ConversationRelation, { kind: 'same-event' }> }[]
   inputAdoption?: ConversationInputAdoptionContext
 }
@@ -207,9 +210,34 @@ export function conversationSourceKey(source: ConversationSourceRef): string { r
   : source.kind === 'native-unavailable' ? ['native-unavailable', source.providerId] : ['captured', source.epoch ?? null]) }
 const sourceKey = conversationSourceKey
 function sameSource(a: AgentSessionHistorySource, b: AgentSessionHistorySource): boolean { return a.providerId === b.providerId && a.nativeSessionId === b.nativeSessionId }
-function sourceOf(record: ConversationSourceRecord): ConversationSourceRef {
-  return record.original.kind === 'native' ? { kind: 'native', ...(record.order as Extract<ConversationSourceOrder, { kind: 'native-page' }>).source }
+function sourceOf(record: Pick<ConversationSourceRecord, 'order'>): ConversationSourceRef {
+  return record.order.kind === 'native-page' ? { kind: 'native', ...record.order.source }
     : { kind: 'captured', ...(record.order.kind === 'captured-stream' ? { epoch: record.order.epoch } : {}) }
+}
+function diagnosticCondition(code: string, target?: ConversationItemRef): string {
+  return JSON.stringify([code, target ? conversationRecordId(target) : null])
+}
+
+/** Combine an accepted window's source gaps and event diagnostics for source-level consumers. */
+export function conversationCoverageWithDiagnostics(coverage: readonly ConversationSourceCoverage[], units: readonly {
+  event: Pick<ConversationEvent, 'diagnostics'>; records: readonly Pick<ConversationSourceRecord, 'id' | 'order'>[]
+}[]): ConversationSourceCoverage[] {
+  const bySource = new Map<string, Map<string, ConversationSourceCoverage['gaps'][number]>>()
+  for (const { event, records } of units) {
+    if (!event.diagnostics?.length) continue
+    const owners = new Map(records.map(record => [record.id, record]))
+    for (const { recordId, code, message, record } of event.diagnostics) {
+      const source = sourceKey(sourceOf(owners.get(recordId)!))
+      const gaps = bySource.get(source) ?? new Map<string, ConversationSourceCoverage['gaps'][number]>()
+      const key = diagnosticCondition(code, record)
+      if (!gaps.has(key)) gaps.set(key, { code, message, ...(record ? { record } : {}) })
+      bySource.set(source, gaps)
+    }
+  }
+  return coverage.map(row => {
+    const gaps = bySource.get(sourceKey(row.source))
+    return gaps ? { ...row, gaps: [...row.gaps, ...gaps.values()] } : row
+  })
 }
 /** Select the next original tail. A clock only ranks incomparable sources. */
 export function conversationTailComesAfter(a: ConversationSourceRecord, b: ConversationSourceRecord): boolean {
@@ -457,15 +485,14 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
       readExtent: { through: 'accepted-records' }, earlier: 'unknown-before' as const, current: 'partial' as const, gaps: [] }
     return { ...value, gaps: [...value.gaps] }
   })
-  const reportedGaps = new Set<string>()
+  const sourceRows = new Map(coverage.map(row => [sourceKey(row.source), row]))
+  const diagnosticsByRecord = new Map<string, ConversationEventDiagnostic[]>()
   const gap = (record: ConversationSourceRecord, code: string, message: string, target?: ConversationItemRef) => {
-    const source = sourceKey(sourceOf(record))
-    // Coverage reports a source condition once per exact target. Each event keeps its own relation.
-    const key = JSON.stringify([source, code, target ? conversationRecordId(target) : null])
-    if (reportedGaps.has(key)) return
-    reportedGaps.add(key)
-    const row = coverage.find(value => sourceKey(value.source) === source)
-    if (row) { row.current = 'partial'; row.gaps = [...row.gaps, { code, message, ...(target ? { record: target } : {}) }] }
+    const row = sourceRows.get(sourceKey(sourceOf(record)))!
+    if (row.current === 'complete-through-cut') row.current = 'partial'
+    const diagnostics = diagnosticsByRecord.get(record.id) ?? []
+    diagnostics.push({ recordId: record.id, code, message, ...(target ? { record: target } : {}) })
+    diagnosticsByRecord.set(record.id, diagnostics)
   }
   const relations: ConversationRelation[] = [], edges = new Map<string, { target: string; relation: Extract<ConversationRelation, { kind: 'same-event' }> }>()
   const adopted = conversationInputAdoptionEdges(records, input.inputAdoption)
@@ -600,8 +627,14 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     const attribution = conversationEventAuthor(group, primary, agentSessionId)
     for (const recordId of attribution.conflictingRecordIds) gap(byId.get(recordId)!, 'CONVERSATION_AUTHOR_CONFLICT',
       'The same event has conflicting recorded authors; original attributions remain readable.', byId.get(recordId)!.reference ?? undefined)
+    const diagnostics = new Map<string, ConversationEventDiagnostic>()
+    for (const record of group) for (const diagnostic of diagnosticsByRecord.get(record.id) ?? []) {
+      const key = JSON.stringify([sourceKey(sourceOf(record)), diagnosticCondition(diagnostic.code, diagnostic.record)])
+      if (!diagnostics.has(key)) diagnostics.set(key, diagnostic)
+    }
     const event: ConversationEventFacts = { id, anchorId: id, reference: byId.get(id)?.reference ?? canonicalReferences.get(id) ?? primary.reference,
       role: conversationRecordRole(primary), author: attribution.author, recordIds: group.map(record => record.id), content, relations: related,
+      ...(diagnostics.size ? { diagnostics: [...diagnostics.values()] } : {}),
       ...(inputAdoption ? { inputAdoption } : {}),
       ...(coalesces.length ? { coalesces } : {}) }
     return materializeEvent(event, group)
