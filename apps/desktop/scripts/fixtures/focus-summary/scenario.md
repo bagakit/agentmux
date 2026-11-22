@@ -7,3 +7,5 @@ Bundle `entry.mjs` with the Desktop Renderer and its styles. Launch `main.cjs` i
 The capture checks the original card and keyboard preview in both themes and widths. It records the running writing-pen and preview entrance frames, verifies that the hidden surface stops the pen, and emulates reduced motion. Selecting the original card keeps the Session, Run and draft references and records zero control calls. The capture does not prove native execution, semantic resume or installation.
 
 `node apps/desktop/scripts/verify-focus-summary.mjs` separately checks the real card consumers and makes removal of the timestamp, explanation rule, retained excerpt or original selection fail in tests.
+
+Run `node apps/desktop/scripts/fixtures/focus-summary/capture-titles.mjs <output-directory>` to check mixed short and long task names in visible and offscreen cards. The private Electron window captures the narrow and wide rows, the keyboard preview and a narrow pending question. Measured title lines and summary positions are in `actual.json`.

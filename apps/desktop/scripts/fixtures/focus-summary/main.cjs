@@ -3,6 +3,7 @@ const { app, BrowserWindow } = require('electron')
 const [html, privateRoot, evidence] = process.argv.slice(2)
 app.setPath('userData', path.join(privateRoot, 'user-data')); app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 const result = { schema: 'agentmux.focus-summary-actual.v1', passed: false, frames: [], operations: [], rendererConsole: [], boundary: 'Actual Global/Store/projection/Row/keyboard reader and full CSS over maintained typed preview data. No user Runtime, real Run/PID, OS input, restart or installation.' }
+if (process.argv.includes('--title-layout') && process.platform === 'darwin') app.setActivationPolicy('prohibited')
 let win
 app.whenReady().then(async () => { try {
   win = new BrowserWindow({ width: 1200, height: 820, useContentSize: true, show: false, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } })
@@ -57,8 +58,16 @@ app.whenReady().then(async () => { try {
     assert.equal(unobserved.label, 'Run not observed')
     assert.ok(unobserved.accessibleReason.includes('不创建替代会话'), 'Complete cause remains available')
   }
-  await win.loadFile(html); win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  if (html.startsWith('http://127.0.0.1:')) await win.loadURL(html)
+  else await win.loadFile(html)
+  win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
   await until('original typed population', () => read('window.cardInteractionScene?.summaryReady&&document.querySelectorAll(".global-focus-main .focus-context").length>=5'))
+  if (process.argv.includes('--title-layout')) {
+    await require('./title-layout.cjs').verifyTitleLayout({ win, read, until, stable, shot, row, key, result })
+    assert.deepEqual(result.rendererConsole.filter(message => !message.includes('Electron Security Warning')), [])
+    result.passed = true
+    return
+  }
   if (process.argv.includes('--recovery-density')) {
     await verifyRecoveryDensity()
     assert.equal(result.rendererConsole.filter(message => !message.includes('Electron Security Warning')).length, 0, 'No active Renderer errors')
