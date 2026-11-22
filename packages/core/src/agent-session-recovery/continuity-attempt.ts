@@ -20,6 +20,7 @@ import { executorUnavailableError } from '../executable-probe.js'
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
 import { isInitialContinuityObservationReason, normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
 import { decideAgentSessionContinuity, agentContinuityAdmission, agentSessionHasNoNativeConversation } from './continuity-policy.js'
+import { startupIdlePredecessor } from './continuity-activity.js'
 import type { AgentCapabilitySnapshot, AgentMuxRun, AgentMuxStoredAgentSession } from '../types.js'
 import { safeId, terminalEnvironment } from '../agent-runtime-helpers.js'
 import type { AgentSessionRecoveryPorts } from './ports.js'
@@ -53,7 +54,11 @@ export async function performAgentContinuity(
 ): Promise<AgentMuxAgentContinuityResult> {
   const { ports, supervisor, lifecycle, reconciler, signal } = context
   let startupObservation = context.startupObservation
+  let retainedIdleBasis: ReturnType<typeof startupIdlePredecessor>
   const assertStartupObservation = (session: AgentMuxStoredAgentSession | null): void => {
+    if (retainedIdleBasis && (!session || !isDeepStrictEqual(retainedIdleBasis, startupIdlePredecessor(session)))) throw new AgentMuxError(
+      'The original native turn cut changed during startup. This observation admitted no Start.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
+      { disposition: 'not_applied', confirmedInputBytes: null })
     if (!startupObservation) return
     if (!session || !sameNativeHandle(session.nativeHandle, startupObservation.nativeHandle) ||
       !isDeepStrictEqual(pausedStartupObservation(session), startupObservation.receipt)) throw new AgentMuxError(
@@ -469,6 +474,7 @@ export async function performAgentContinuity(
             ...(supervision ? { supervision } : {}) } } }
         })
         startupObservation = undefined
+        retainedIdleBasis = undefined
         if (current.continuity?.operationId === receipt.operationId) reevaluatedPolicy = undefined
         if (!absenceChanged && !reusedObservation) ports.events.publishSession(current)
       } catch (error) {
@@ -601,6 +607,23 @@ export async function performAgentContinuity(
       admission = nativeConversationAbsent ? undefined : { kind: 'resume', reason: 'standing-intent', interruptedWorking: false }
     } else if (!nativeConversationAbsent) admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
       admittedAt: receipt.admittedAt, now, ...(receipt.timingOverride ? { timingOverride: receipt.timingOverride } : {}) })
+    if (receipt.trigger === 'startup' && admission?.kind === 'pending' && admission.reason === 'idle-unknown') {
+      const basis = startupIdlePredecessor(current)
+      const provider = ports.providers.providers.get(current.providerId)
+      if (basis && provider.readPromptExecutionEvidence) {
+        try {
+          const { nativePromptPredecessor: _projection, ...native } = await ports.providers.providerNativeContext(current, retainedRun)
+          const observed = await provider.readPromptExecutionEvidence({ ...native, signal })
+          if (observed?.sourceId === basis.predecessor.sourceId && observed.id === basis.predecessor.evidenceId &&
+              observed.state === 'ended' && observed.endReason === 'completed' && observed.observedAt !== undefined) {
+            retainedIdleBasis = basis
+            admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
+              admittedAt: receipt.admittedAt, now: Date.now(), resumedIdleAt: observed.observedAt })
+          }
+        } catch (error) { recordFailure(error) }
+        signal.throwIfAborted()
+      }
+    }
     if (admission?.kind === 'pending') return pending(admission.reason, evidence, admission.nextActionAt)
   }
   const handle = current?.nativeHandle
@@ -863,6 +886,7 @@ export async function performAgentContinuity(
       continuityOperations: { ...value.continuityOperations, [receipt.operationId]: original } }
   }, standing?.intentId)
   startupObservation = undefined
+  retainedIdleBasis = undefined
   reevaluatedPolicy = undefined // The new operation now owns its separately admitted lifecycle.
   try {
     const session = await lifecycle.resumeAgentRun({ agentSessionId: input.agentSessionId, operationId: input.operationId, ...optionalInputEpoch(receipt.inputEpoch),

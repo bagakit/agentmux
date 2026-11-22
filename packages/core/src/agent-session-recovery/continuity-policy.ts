@@ -18,12 +18,12 @@ export function resolveAgentContinuityReminder(policy: AgentMuxContinuityPolicy)
 /** Automatic eligibility consumes native semantic state; presentation never grants recovery. */
 export function agentContinuityAdmission(input: {
   session: AgentMuxStoredAgentSession; trigger: AgentMuxContinuityTrigger; policy: AgentMuxContinuityPolicy;
-  admittedAt: number; now: number; timingOverride?: 'startup' | 'on-open'
+  admittedAt: number; now: number; timingOverride?: 'startup' | 'on-open'; resumedIdleAt?: number
 }): { kind: 'resume'; reason: string; interruptedWorking: boolean } | { kind: 'pending'; reason: AgentMuxContinuityPendingReason; nextActionAt?: number } {
   const { session, policy, trigger, now } = input
   if (trigger === 'manual' || trigger === 'input') return { kind: 'resume', reason: 'explicit-request', interruptedWorking: false }
   if (!policy.resumeAfterExit) return { kind: 'pending', reason: 'resume-disabled' }
-  const activity = agentContinuityActivity(session)
+  const activity = agentContinuityActivity(session) ?? (input.resumedIdleAt === undefined ? undefined : { state: 'done', at: input.resumedIdleAt })
   const activityAt = activity?.at
   if (!activity || activityAt === undefined || !Number.isSafeInteger(activityAt) || activityAt < 0 || activityAt > now) return { kind: 'pending', reason: 'idle-unknown' }
   if (now - activityAt > policy.confirmedIdleWindowMs) return { kind: 'pending', reason: 'idle-window-expired' }
