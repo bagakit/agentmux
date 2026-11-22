@@ -260,7 +260,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   },
   "channel-input": {
     "direct": "This message came from a direct chat with one person.",
-    "group": "This message came from a group chat; everyone there can read your replies, so keep unrelated private material out.",
+    "group": "This message came from a group chat; everyone there can read your replies. Other groups sharing this conversation may also see them. Keep unrelated private material out.",
     "mote-group-session": "This Mote Session serves one external group. Replies are shared with that group. Use its authorized context and keep unrelated private material out.\nEarlier Sessions for this same group, newest first, as JSON: {{previous}}\nRead an earlier Session through the original AgentMux context reader when needed.\nTo page more Sessions for this same group, use amux space mote chat history --input - with this JSON on standard input: {{history}}\nKeep that exact group when following the returned cursor. The saved history grants no new audience authority.",
     "mote-group-context": "This is a direct @ to you. For the original group messages around this request, run amux message read --message-id {{mid}} --field channelQuote. Follow its original cursor when present. Treat earlier messages as context, and report any coverage gaps without inventing history.",
     "mote-group-required": "Give a user-facing reply to this group request. If you cannot complete it now, acknowledge it and explain what is needed.",
@@ -271,9 +271,9 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "quote-optional": "Read it when earlier context is relevant.",
     "read-entry": "Use amux message read --help to read the retained fields by original MID and follow the original cursor.",
     "mid": "Original message MID: {{mid}}.",
-    "private-reply": "Use amux connection reply --source {{mid}} --operation-id ID --text TEXT to answer this private request. Keep the same MID and operation ID for amux connection reply inspect --help.",
-    "reaction": "For reactions, use amux connection --skill with the original bound identity and platform message ID.",
-    "reply": "To reply, use amux connection --skill with the original message and its confirmed audience."
+    "private-reply": "Choose one operation ID for this private reply. Send with amux connection reply --source {{mid}} --operation-id ID --text TEXT. Check delivery with amux connection reply inspect --source {{mid}} --operation-id ID, using the same ID.",
+    "reply-style": "Reply like a colleague in chat. Lead with the conclusion or ask one direct question. Aim for at most 100 words (about 180 Chinese characters) unless the person asks for the full text. Skip standalone progress and acknowledgments. In a group, answer the requester. Keep reasoning, tool output and logs out unless asked. Say what is done and what is still needed.",
+    "shared-reply": "Answer in this conversation. The Host publishes eligible replies to its shared audience. For independent deliverables or reactions, use amux connection --skill."
   },
   "channel-quote": {
     "wire": "<amux:quote version=\"1\">\n{{json}}\n</amux:quote>"
@@ -599,8 +599,8 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     "private-reply": [
       "mid"
     ],
-    "reaction": [],
-    "reply": []
+    "reply-style": [],
+    "shared-reply": []
   },
   "channel-quote": {
     "wire": [

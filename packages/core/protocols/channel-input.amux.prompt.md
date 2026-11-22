@@ -19,7 +19,7 @@ This message came from a direct chat with one person.
 ## group
 
 ~~~text
-This message came from a group chat; everyone there can read your replies, so keep unrelated private material out.
+This message came from a group chat; everyone there can read your replies. Other groups sharing this conversation may also see them. Keep unrelated private material out.
 ~~~
 
 ## mote-group-session
@@ -90,17 +90,17 @@ Original message MID: {{mid}}.
 ## private-reply
 
 ~~~text
-Use amux connection reply --source {{mid}} --operation-id ID --text TEXT to answer this private request. Keep the same MID and operation ID for amux connection reply inspect --help.
+Choose one operation ID for this private reply. Send with amux connection reply --source {{mid}} --operation-id ID --text TEXT. Check delivery with amux connection reply inspect --source {{mid}} --operation-id ID, using the same ID.
 ~~~
 
-## reaction
+## reply-style
 
 ~~~text
-For reactions, use amux connection --skill with the original bound identity and platform message ID.
+Reply like a colleague in chat. Lead with the conclusion or ask one direct question. Aim for at most 100 words (about 180 Chinese characters) unless the person asks for the full text. Skip standalone progress and acknowledgments. In a group, answer the requester. Keep reasoning, tool output and logs out unless asked. Say what is done and what is still needed.
 ~~~
 
-## reply
+## shared-reply
 
 ~~~text
-To reply, use amux connection --skill with the original message and its confirmed audience.
+Answer in this conversation. The Host publishes eligible replies to its shared audience. For independent deliverables or reactions, use amux connection --skill.
 ~~~

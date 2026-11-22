@@ -39,13 +39,13 @@ function reminder(envelope: AgentMuxMessageEnvelope, body: AgentMessageInputRepr
     }) : undefined,
     body === 'reference' || quote === 'reference' ? getAmuxProtocolTemplate('channel-input', 'read-entry') : undefined,
     note,
+    note !== undefined || moteReply ? AGENTMUX_CHANNEL_INSTANT_REPLY : undefined,
+    moteReply ? renderAmuxProtocol('channel-input', 'private-reply', { mid: envelope.messageId })
+      : note === undefined ? undefined : getAmuxProtocolTemplate('channel-input', 'shared-reply'),
     moteGroup?.readGroupContext ? renderAmuxProtocol('channel-input', 'mote-group-context', { mid: envelope.messageId }) : undefined,
     moteGroup?.reply === 'required' ? getAmuxProtocolTemplate('channel-input', 'mote-group-required') : moteGroup ? renderAmuxProtocol('channel-input', 'mote-group-conditional', {
       quiet: renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: moteGroup.ingressId })
-    }) : undefined,
-    moteReply ? renderAmuxProtocol('channel-input', 'private-reply', { mid: envelope.messageId })
-      : note === undefined ? undefined : AGENTMUX_CHANNEL_INSTANT_REPLY,
-    moteReply ? undefined : getAmuxProtocolTemplate('channel-input', 'reaction')
+    }) : undefined
   ].filter(Boolean).join('\n')
 }
 
