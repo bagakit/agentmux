@@ -16,7 +16,7 @@ Run `node apps/mobile/scripts/fixtures/mobile-product-redesign/capture-ui.mjs` f
 
 同一夹具加 `--topic-latest-readable` 验证镜像顺序。原分类先确认旧文案，全目录随后确认新文案，再次查找时全目录返回失败占位。验证新词依然命中、原错误仍可读、旧词失去匹配，实触打开原工作面且无额外的分类或目录读取。
 
-`--pending-delivery` 从真实 MobileApp 恢复已有对话，在私有 Chromium 中通过触摸显式发送，分别收到类型化的已保存等待与结果未知回执。390×844 和 320×480 采集明暗下的等待条目开合，两种短屏都实际触摸滚动并打开原回执与技术资料。键盘验证披露焦点，再采集未知回执和通信记录中的等待及终端字节确认。检查正文在短状态之前、原 operation／Session／Run 和后写草稿持续保留。开合没有查询输入或发起发送、接回、停止和运行控制。显式核对只查询原输入 key。受控 SDK 回执只证明客户端消费与操作边界。样式与原回执事实来自 [Message Tool 的等待与失败说明](../../../../../docs/design/presentation/agent-capabilities-and-messaging.md#message-tool-的等待与失败说明)。
+`--pending-delivery` 从真实 MobileApp 恢复已有对话，在私有 Chromium 中通过触摸显式发送。延迟首次回执，在 320×480 明暗和减少动态效果下用触摸、键盘打开通信记录。原条目保持打开时接收已保存等待回执，另检查同一操作从正在提交变为尚未送出。390×844 和 320×480 采集已保存等待条目，两种短屏均触摸滚动并打开原回执与技术资料。另验证结果未知和终端字节确认。正文在短状态之前，原 operation／Session／Run 和后写草稿持续保留。开合没有查询输入或发起发送、接回、停止和运行控制。显式核对只查询原输入 key。受控 SDK 回执只证明客户端消费与操作边界。样式与原回执事实见 [Message Tool 输入历史列表](../../../../../docs/design/presentation/conversation-input.md#message-tool-输入历史列表)和[等待与失败说明](../../../../../docs/design/presentation/agent-capabilities-and-messaging.md#message-tool-的等待与失败说明)。
 
 `--mailbox-current-observation` 在真实 MobileApp 打开通信记录。私有 SDK 先返回已停止的原回执，再在同一回执带入 typed `admissionFailure`，最后恢复。640 深色键盘与 320 浅色触摸均检查原行正文、既有确认、同一身份、只读刷新和保留草稿。原 Core 生成和公开 Hosted RPC 到消费者的事实另由挂载用例验证。
 
