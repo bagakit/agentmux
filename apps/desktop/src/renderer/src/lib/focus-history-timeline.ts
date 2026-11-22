@@ -168,6 +168,16 @@ export function createFocusTimelineOrder(candidates: readonly FocusTimelineOrder
 }
 /** Keep surviving ranks; append newly observed keys and discard only truly absent facts. */
 export function extendFocusTimelineOrder(order: FocusTimelineOrder, candidates: readonly FocusTimelineOrderCandidate[]): FocusTimelineOrder {
+  // Candidate keys are unique by exact project and track. Names and activity
+  // can change while the page keeps the ranks it has already shown.
+  if (order.projects.size === candidates.length) {
+    let trackCount = 0
+    const retained = candidates.every(project => {
+      trackCount += project.tracks.length
+      return order.projects.has(project.key) && project.tracks.every(track => order.tracks.has(track.key))
+    })
+    if (retained && trackCount === order.tracks.size) return order
+  }
   const fresh = createFocusTimelineOrder(candidates)
   const extend = (before: ReadonlyMap<string, number>, available: ReadonlyMap<string, number>) => {
     const next = new Map([...before].filter(([key]) => available.has(key)))
