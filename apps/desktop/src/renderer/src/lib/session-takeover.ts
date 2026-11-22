@@ -244,7 +244,7 @@ export async function inspectTakeover(source: TakeoverSource): Promise<AgentMuxS
 export async function inspectTakeoverOperation(source: TakeoverSource, requestId: string): Promise<AgentMuxSpaceMutationReport> {
   if (source.coreRequest) {
     if (source.coreRequest.operationId !== requestId) throw new Error('The retained Takeover request belongs to another operation.')
-    const result = await api.spatial.inspectOperation({ target: { operationId: requestId } })
+    const result = await api.spatial.inspectOperation({ target: { operationId: requestId } }, source.coreRuntimeId)
     if (result.request?.operationId !== requestId || result.request.report?.operationId !== requestId) throw new Error('The original Core Takeover result is unconfirmed. Keep this request and inspect it again.')
     return takeoverReport(result.request.report)
   }
@@ -264,10 +264,14 @@ export function focusTakeoverResult(source: TakeoverSource, report: AgentMuxSpac
   const historyReceipt = source.kind === 'saved' && !source.origin.regionId && source.agentSessionId &&
     provenance?.hostId === source.hostId && provenance?.agentSessionId === source.agentSessionId &&
     (!source.expectedRuntimeId || provenance.runtimeId === source.expectedRuntimeId)
-  if (!['opened', 'partial'].includes(report.outcome) || !report.to || !report.agent || (!historyReceipt && !ownsTakeoverRegion(source))) return false
+  const retainedReceipt = source.coreRequest?.operationId === report.requestId
+  if (!['opened', 'partial'].includes(report.outcome) || !report.to || !report.agent || source.coreRequest && !retainedReceipt) return false
   const state = useAppStore.getState()
-  const exact = { ...source, hostId: source.hostId ?? report.agent.hostId, cwd: source.cwd ?? report.agent.cwd }
-  if (!historyReceipt && (state.sessions.some(item => item.id === source.agentSessionId) || (source.agentSessionId && state.pendingAgentLaunches[source.agentSessionId]?.request)) && !ownsTakeoverSource(exact)) return false
+  if (!retainedReceipt && !historyReceipt) {
+    if (!ownsTakeoverRegion(source)) return false
+    const observed = state.sessions.some(item => item.id === source.agentSessionId) || (source.agentSessionId && state.pendingAgentLaunches[source.agentSessionId]?.request)
+    if (observed && !ownsTakeoverSource({ ...source, hostId: source.hostId ?? report.agent.hostId, cwd: source.cwd ?? report.agent.cwd })) return false
+  }
   const target = report.to, region = state.tabs[target.tabId]?.regions[target.regionId]
   if (region?.kind !== 'agent') return false
   const session = state.sessions.find(session => session.id === region.sessionId)
@@ -352,10 +356,10 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
     content: { kind: 'new-agent', executorId, ...takeoverInput(source) } })
 }
 
-export function isArchivedPromotionRefusal(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'MOTE_ARCHIVED'
+export function takeoverPromotionRefusal(error: unknown): 'MOTE_ARCHIVED' | 'PROMOTION_DISABLED' | null {
+  if (!(error instanceof Error) || !('code' in error)) return null
+  return error.code === 'MOTE_ARCHIVED' || error.code === 'PROMOTION_DISABLED' ? error.code : null
 }
-
 
 function takeoverReport(result: AgentMuxRpcResult<'agent.open'>): AgentMuxSpaceMutationReport {
   const { operationId, ...report } = result
@@ -399,7 +403,7 @@ async function originalTakeoverSource(source: TakeoverSource): Promise<AgentTake
 async function takeOverAtDestination(source: TakeoverSource, executorId: string, current: () => boolean, previousRequestId?: string,
   onSubmitted?: (operation: AgentOperationFeedback) => void): Promise<AgentMuxSpaceMutationReport> {
   if (!current()) throw new Error('The original Takeover choice was closed. Its work remains available.')
-  let request = source.coreRequest
+  let request = source.coreRequest, coreRuntimeId = source.coreRuntimeId
   if (!request) {
     if (!source.destination) throw new Error('Choose the exact new Takeover destination. The original location and Agent are kept.')
     const state = useAppStore.getState(), topics = Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? [])
@@ -412,6 +416,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
       prepared.launch.displayWorkspaceId !== destination.displayWorkspaceId || prepared.launch.groupId !== destination.groupId))
       throw new Error('The original Mote or Executor choice changed. The created Mote is retained.')
     const original = await originalTakeoverSource(source)
+    coreRuntimeId = (await api.spatial.owner(coreRuntimeId)).owner.runtimeId
     if (!current()) throw new Error('The original Takeover choice was closed before submission.')
     const originals = new Map(agentOperationsForSubject(useAppStore.getState().agentOperations, { hostId: source.hostId!,
       agentSessionId: original.agentSessionId, regionId: source.origin.regionId }).map(item => [item.operationId, item]))
@@ -427,22 +432,25 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
       // Only this new explicit selection can succeed the confirmed cancelled intent.
       predecessor = operationId
     } while (held)
-    if (held?.kind === 'takeover' && held.takeoverSource.coreRequest) request = held.takeoverSource.coreRequest
-    else {
+    if (held?.kind === 'takeover' && held.takeoverSource.coreRequest) {
+      request = held.takeoverSource.coreRequest
+      coreRuntimeId = held.takeoverSource.coreRuntimeId ?? held.report?.agent?.takeover?.destination.owner.runtimeId
+    } else {
       request = { operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: original } }
       if (originalClub && destination.spaceId && !predecessor) {
         const target = { spaceId: destination.spaceId, zoneId: destination.zoneId, expectedResource: originalClub.expectedResource }
         const reading = await api.motePreferences.read({ kind: 'quick', target })
         const baseline = reading.kind === 'quick' ? moteQuickBaseline(reading) : null
         if (!baseline) throw new Error('The original Mote’s Main settings could not be confirmed. The Mote and original Agent are retained.')
-        if (!baseline.defaults.conversation) request.moteMain = { target, baseline: moteMainBaseline(baseline),
+        if (baseline.defaults.conversation) throw new Error('This Mote already has a Main. Review the current Main before continuing this original preparation.')
+        request.moteMain = { target, baseline: moteMainBaseline(baseline),
           expectedRoleRevision: baseline.defaults.conversationRevision ?? null,
           sourceOperationId: operationId + ':source', bindOperationId: operationId + ':main' }
       }
       if (!current()) throw new Error('The original Takeover choice was closed before submission.')
     }
   }
-  const frozen: TakeoverSource = { ...source, coreRequest: structuredClone(request) }
+  const frozen: TakeoverSource = { ...source, ...(coreRuntimeId ? { coreRuntimeId } : {}), coreRequest: structuredClone(request) }
   const reference = beginAgentOperation({ kind: 'takeover', operationId: request.operationId, phase: 'pending', startedAt: Date.now(),
     takeoverSource: frozen, subject: { hostId: source.hostId!, agentSessionId: request.content.kind === 'takeover-agent' ? request.content.source.agentSessionId : source.agentSessionId,
       regionId: source.origin.regionId } })
@@ -453,7 +461,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
   // Observation failure leaves the original public action available with its immutable identity.
   if (!source.coreRequest) {
     try {
-      const observed = await api.spatial.inspectOperation({ target: { operationId: request.operationId } })
+      const observed = await api.spatial.inspectOperation({ target: { operationId: request.operationId } }, frozen.coreRuntimeId)
       if (observed.request?.operationId === request.operationId && observed.request.report &&
         ['opened', 'retired'].includes(observed.request.report.outcome)) {
         const held = useAppStore.getState().agentOperations[agentOperationKey(operation)]
@@ -468,7 +476,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     onSubmitted?.(operation)
     // A lost reply or Renderer restart must retain this full intent before Core admits it.
     await checkpointAgentOperations()
-    const result = await api.spatial.openAgent(request)
+    const result = await api.spatial.openAgent(request, frozen.coreRuntimeId)
     if (result.operationId !== request.operationId) throw new Error('The Core result belongs to another Takeover operation. The original request is retained.')
     // Core owns new identities and topology. Refresh only the projection, preserving later user navigation.
     try { await useAppStore.getState().refreshSpatialState() }
@@ -478,7 +486,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     settleAgentCreation(operation, report)
     return report
   } catch (cause) {
-    updateAgentOperation(operation, { ...(isArchivedPromotionRefusal(cause)
+    updateAgentOperation(operation, { ...(takeoverPromotionRefusal(cause)
       ? { phase: 'failed' as const, canContinue: false } : { phase: 'unconfirmed' as const }),
       message: cause instanceof Error ? cause.message : String(cause) })
     throw cause
@@ -492,7 +500,7 @@ export async function inspectTakeoverClub(source: TakeoverSource) {
     api.scratch.readTopic(prepared.expectedResource.workspaceId, prepared.topicId, prepared.expectedResource), api.spatial.read()
   ])
   if (!topic) return null
-  if (topic.id !== prepared.topicId || topic.kind !== 'mote' || topic.readError)
+  if (topic.id !== prepared.topicId || !topic.physicalDirectoryPath)
     throw new Error('The original Mote content is unconfirmed. Keep its exact Topic and workface.')
   const graph = spatial?.graph
   const address = originalTopicAddress({ id: prepared.expectedResource.workspaceId, hostId: prepared.expectedResource.hostId,
@@ -517,7 +525,8 @@ export async function prepareTakeoverClub(source: TakeoverSource, onRetained?: (
     topicId: mintObjectId(), tabId: mintObjectId(), ...(launch ? { launch } : {}) }
   if (workspace.hostId !== prepared.expectedResource.hostId || workspace.id !== prepared.expectedResource.workspaceId || workspace.path !== prepared.expectedResource.workspacePath)
     throw new Error('The original Mote resource changed. Keep this same preparation; no replacement directory was selected.')
-  const frozen = { ...source, clubPreparation: prepared }
+  const coreRuntimeId = (await api.spatial.owner(source.coreRuntimeId)).owner.runtimeId
+  const frozen: TakeoverSource = { ...source, coreRuntimeId, clubPreparation: prepared }
   const operation = beginAgentOperation({ kind: 'takeover', operationId: prepared.operationId, subject: takeoverOperationSubject(source),
     startedAt: Date.now(), phase: 'pending', takeoverSource: frozen })
   if (operation.kind !== 'takeover' || operation.takeoverSource.clubPreparation?.topicId !== prepared.topicId)

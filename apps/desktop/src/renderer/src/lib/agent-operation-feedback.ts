@@ -29,6 +29,8 @@ export function retainTakeoverRequest(operation: Extract<AgentOperationFeedback,
     if (!held || held.kind !== 'takeover') throw new Error('The original Takeover reference is unavailable. Its request was not replaced.')
     if (held.takeoverSource.coreRequest && JSON.stringify(held.takeoverSource.coreRequest) !== JSON.stringify(source.coreRequest))
       throw new Error('The original Takeover request is already frozen. Keep its exact source, destination and Agent.')
+    if (held.takeoverSource.coreRuntimeId && held.takeoverSource.coreRuntimeId !== source.coreRuntimeId)
+      throw new Error('The original Takeover belongs to another Runtime. Keep its retained identity.')
     const { cardFeedbackDismissed, ...original } = held
     retained = { ...original, takeoverSource: source,
       ...(cardFeedbackDismissed && held.takeoverSource.coreRequest ? { cardFeedbackDismissed } : {}) }

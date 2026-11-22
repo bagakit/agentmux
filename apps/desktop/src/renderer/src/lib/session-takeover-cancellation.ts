@@ -41,7 +41,7 @@ async function originalCancellationInput(operation: Takeover): Promise<AgentTake
   const request = operation.takeoverSource.coreRequest
   if (!request || request.operationId !== operation.operationId || request.content.kind !== 'takeover-agent')
     throw new Error('原接手请求不完整，无法定位取消。可以检查原操作。')
-  const expectedRuntimeId = operation.takeoverSource.coreRuntimeId ?? await api.spatial.owner()
+  const expectedRuntimeId = operation.takeoverSource.coreRuntimeId ?? operation.report?.agent?.takeover?.destination.owner.runtimeId ?? await api.spatial.owner()
     .then(({ owner }) => owner.runtimeId)
     .catch(cause => { throw new TakeoverCancellationOwnerUnconfirmed(cause) })
   // The persisted original request can find the same cancellation after a failed client save.

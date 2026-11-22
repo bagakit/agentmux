@@ -12,7 +12,8 @@ export type MotePickerChoice = {
 }
 
 /** The caller provides eligible original Motes and placement facts. This field owns their presentation. */
-export function MotePicker({ label = 'Mote', choices, value, disabled, menuBoundary, onValueChange }: {
+export function MotePicker({ id, label = 'Mote', choices, value, disabled, menuBoundary, onValueChange }: {
+  id?: string
   label?: string
   choices: readonly MotePickerChoice[]
   value: string | null
@@ -20,7 +21,7 @@ export function MotePicker({ label = 'Mote', choices, value, disabled, menuBound
   menuBoundary: (trigger: HTMLButtonElement) => HTMLElement | null
   onValueChange(value: string): void
 }) {
-  return <SelectionField label={label} value={value} disabled={disabled} onValueChange={onValueChange}
+  return <SelectionField id={id} label={label} value={value} disabled={disabled} onValueChange={onValueChange}
     appearance="identity" searchable menuBoundary={menuBoundary}
     placeholder="Choose an existing Mote" searchPlaceholder="Find a Mote…"
     emptyMessage={choices.length ? 'No Motes match your search.' : 'No existing Motes are available here.'}

@@ -7,7 +7,7 @@ import { agentMenuRunMatches, agentMenuSession } from './agent-menu-target'
 import type { TakeoverSource } from './session-takeover'
 import { SessionTakeoverSurface } from '../components/SessionTakeoverSurface'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
-import { desktopAgentExecutionFromSpatial } from './desktop-agent-presentation'
+import { desktopAgentExecutionFromSpatial, desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 
 type AgentSession = Extract<SessionSnapshot, { kind: 'agent' }>
 type SpatialRegion = AgentMuxSpatialGraph['regions'][number]
@@ -32,7 +32,11 @@ function belongsToMote(session: AgentSession): boolean {
     }
     moteRegionsByGraph.set(graph, bySession)
   }
-  return bySession.get(session.control.agentSessionId)?.some(region => desktopAgentExecutionFromSpatial(region, session) !== null) ?? false
+  return bySession.get(session.control.agentSessionId)?.some(region => {
+    const original = desktopAgentPresentationFromSpatial(graph, region)
+    return original ? original.sessionId === session.id && original.hostId === session.control.hostId
+      : desktopAgentExecutionFromSpatial(region, session) !== null
+  }) ?? false
 }
 
 /** Promotion selects a Mote in the original Takeover surface; it has no separate creation path. */

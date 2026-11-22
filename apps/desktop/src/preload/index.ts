@@ -183,10 +183,10 @@ const api: AgentMuxPreloadApi = {
     }
   },
   spatial: {
-    owner: () => ipcRenderer.invoke('spatial:owner'),
+    owner: (...args) => ipcRenderer.invoke('spatial:owner', ...args),
     ensureLink: input => ipcRenderer.invoke('spatial:ensureLink',input),
-    openAgent: input => ipcRenderer.invoke('spatial:openAgent', input),
-    inspectOperation: input => ipcRenderer.invoke('spatial:inspectOperation', input),
+    openAgent: (...args) => ipcRenderer.invoke('spatial:openAgent', ...args),
+    inspectOperation: (...args) => ipcRenderer.invoke('spatial:inspectOperation', ...args),
     read:()=>ipcRenderer.invoke('spatial:read'),
     commit:input=>ipcRenderer.invoke('spatial:commit',input),
     renameLabel:input=>ipcRenderer.invoke('spatial:renameLabel',input),

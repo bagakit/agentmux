@@ -1723,13 +1723,19 @@ export async function registerIpc(args: {
     return result
   })
   handleWithEvent('spatial:read',async event=>{return spatialState.readForLayout()})
-  handleWithEvent('spatial:owner', async () => await callUserRpc('runtime.owner.identity', {}))
-  handleWithEvent('spatial:openAgent', async (event, input: import('@agentmux/core').AgentMuxRpcParams<'agent.open'>) => {
-    return await ipcResult(() => callUserRpc('agent.open', input))
-  })
-  handleWithEvent('spatial:inspectOperation', async (event, input: import('@agentmux/core').AgentMuxRpcParams<'space.inspect'>) => {
-    return await callUserRpc('space.inspect', input)
-  })
+  const spatialOwner = (expectedRuntimeId?: string) => callUserRpc('runtime.owner.identity',
+    expectedRuntimeId === undefined ? {} : { expectedRuntimeId })
+  // A persisted Runtime survives Host restarts. Fence each call to the incarnation observed for this attempt.
+  async function callSpatialOwner<M extends 'agent.open' | 'space.inspect'>(method: M, input: import('@agentmux/core').AgentMuxRpcParams<M>, expectedRuntimeId?: string) {
+    if (expectedRuntimeId === undefined) return callUserRpc(method, input)
+    const { owner } = await spatialOwner(expectedRuntimeId)
+    return callUserRpc(method, input, { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
+  }
+  handleWithEvent('spatial:owner', (_event, expectedRuntimeId?: string) => spatialOwner(expectedRuntimeId))
+  handleWithEvent('spatial:openAgent', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'agent.open'>, expectedRuntimeId?: string) =>
+    ipcResult(() => callSpatialOwner('agent.open', input, expectedRuntimeId)))
+  handleWithEvent('spatial:inspectOperation', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'space.inspect'>, expectedRuntimeId?: string) =>
+    callSpatialOwner('space.inspect', input, expectedRuntimeId))
   handleWithEvent('spatial:commit',async (event,input:import('@agentmux/core/spatial-graph').AgentMuxSpatialCommit)=>{return spatialState.commit(input)})
   handleWithEvent('spatial:renameLabel', async (event, input: import('@agentmux/core/spatial-graph').AgentMuxDisplayLabelMutation) => {
     if (!input || Object.keys(input).some(key => !['operationId', 'target', 'value', 'source', 'expectedNameRevision'].includes(key)) ||

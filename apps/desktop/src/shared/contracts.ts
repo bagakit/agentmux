@@ -1824,10 +1824,10 @@ export type AgentMuxDesktopApi = {
   notebooks: import('@agentmux/core/notebook-catalog').NotebookApi & import('./notebook-observation').NotebookObservationApi
   notesStorage: import('@agentmux/core/notebook-store').NotesStorageApi
   spatial: {
-    owner(): Promise<AgentMuxRpcResult<'runtime.owner.identity'>>
+    owner(expectedRuntimeId?: string): Promise<AgentMuxRpcResult<'runtime.owner.identity'>>
     ensureLink(input: {spaceId:string;eventId?:string;operationId:string}): Promise<import('@agentmux/core').SpaceLinkResult['space.link.ensure']>
-    openAgent(input: AgentMuxRpcParams<'agent.open'>): Promise<AgentMuxRpcResult<'agent.open'>>
-    inspectOperation(input: AgentMuxRpcParams<'space.inspect'>): Promise<AgentMuxRpcResult<'space.inspect'>>
+    openAgent(input: AgentMuxRpcParams<'agent.open'>, expectedRuntimeId?: string): Promise<AgentMuxRpcResult<'agent.open'>>
+    inspectOperation(input: AgentMuxRpcParams<'space.inspect'>, expectedRuntimeId?: string): Promise<AgentMuxRpcResult<'space.inspect'>>
     read(): Promise<import('@agentmux/core/spatial-graph').AgentMuxSpatialState | null>
     commit(input:import('@agentmux/core/spatial-graph').AgentMuxSpatialCommit): Promise<import('@agentmux/core/spatial-graph').AgentMuxSpatialState>
     renameLabel(input:import('@agentmux/core/spatial-graph').AgentMuxDisplayLabelMutation): Promise<import('@agentmux/core/spatial-graph').AgentMuxDisplayLabelResult>
