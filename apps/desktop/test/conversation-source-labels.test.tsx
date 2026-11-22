@@ -74,7 +74,7 @@ it.each(['shared','desktop'])('exact cross-event invocation labels apply only to
  expect(recorded).not.toBeNull()
  const step=[...recorded.querySelectorAll<HTMLButtonElement>('button')].find(n=>n.hasAttribute('aria-expanded'))!;await act(async()=>step.click())
  expect(recorded.textContent).toContain('Original output');expect(recorded.textContent).toContain('CLI 事件回报')
- const output=recorded.querySelector('[aria-label="Copy tool output"]')!.parentElement!.parentElement!
+ const output=recorded.querySelector('[aria-label="Copy tool output"]')!.closest('.conversation-tool-trace__payload')!
  expect(output.textContent).toContain('Original output');expect(labels(output)).not.toContain('native')
 })
 
