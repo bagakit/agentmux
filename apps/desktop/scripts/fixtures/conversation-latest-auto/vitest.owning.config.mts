@@ -22,6 +22,7 @@ const clientUiAliases = Object.entries(clientUi.exports).flatMap(([key, value]) 
  return [{ find: new RegExp('^' + name.split('*').map(escape).join('(.*)') + '$'), replacement: resolve(root, 'packages/client-ui', target.replace('*', '$1')) }]
 }).sort((a, b) => b.find.source.length - a.find.source.length)
 const viewMutations = new Map<string, [string, string]>([
+ ['wait-for-first-content-watch', ["else if (!prior && kind === 'latest' && current.snapshot === complete && firstContentCursor(complete)) void read('changes')", "else if (false) void read('changes')"]],
  ['wait-for-other-live-source', ["if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&", "if (false && current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&"]],
  ['disable-visible-resume', ["void read(parked ? 'resume' : 'latest')", "if (!parked) void read('latest') /* Source mutation: retained visible return never resumes */"]],
  ['serialize-first-view-watch', ['void openFirstViewWatch(complete, attempt.id, originalSource)', 'await openFirstViewWatch(complete, attempt.id, originalSource)']],

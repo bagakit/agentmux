@@ -7,6 +7,7 @@ import { mkdtemp, writeFile, readFile, appendFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession } from '@agentmux/core'
+import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
 import type { AgentSessionControl } from '../src/shared/contracts'
 import type { AgentNativeSourceFacts } from '../src/shared/agent-native-source'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -23,6 +24,7 @@ const sid = 'automatic-current-session', native = 'automatic-native-source'
 const control: AgentSessionControl = { kind: 'agent', hostId: 'local', agentSessionId: sid, run: { runId: 'healthy-original-run' } }
 const initial = useAppStore.getState()
 let container: HTMLDivElement, root: Root, directory: string, transcript: string, client: AgentMuxClient
+let store: AgentMuxFileAgentSessionStore
 let originalStore: Buffer, expectedTranscript: Buffer, stored: AgentMuxStoredAgentSession
 let requests: Parameters<AgentMuxClient['readAgentConversation']>[0][], reads: Promise<unknown>[]
 let consumerRequests: Parameters<typeof api.conversation.readAgentConversation>[0][]
@@ -136,7 +138,7 @@ beforeEach(async () => {
  Element.prototype.scrollIntoView = vi.fn()
  directory = await mkdtemp(join(tmpdir(), 'conversation-latest-auto-')); transcript = join(directory, 'native.jsonl')
  await writeFile(transcript, Array.from({ length: 60 }, (_, n) => JSON.stringify(record(n))).join('\n') + '\n')
- const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
+ store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
  stored = { kind: 'agent', agentSessionId: sid, providerId: 'claude', executorId: 'claude', hostId: 'local', workspacePath: directory, run: control.run,
   retiredRuns: [], hookBindingId: 'private-binding', hookToken: 'private-token', createdAt: 1, updatedAt: 1,
   nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: native, transcriptPath: transcript } }
@@ -225,12 +227,12 @@ it.each([true, false])('keeps the empty first source opening until the other sou
 
 it('renders the confirmed original page before a slow current-source watch completes', async () => {
  const provider = client.providers.get('claude'), originalChanges = provider.readConversationChanges!.bind(provider)
- const readNative = provider.readSessionHistoryPage!.bind(provider)
+ const read = vi.mocked(api.conversation.readAgentConversation), originalRead = read.getMockImplementation()!
  let releaseFirst!: () => void
  const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve })
  let firstPageReady = false
- vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async context => {
-  const page = await readNative(context)
+ read.mockImplementation(async (...args) => {
+  const page = await originalRead(...args)
   if (!firstPageReady) { firstPageReady = true; await firstHeld }
   return page
  })
@@ -243,7 +245,7 @@ it('renders the confirmed original page before a slow current-source watch compl
  })
  try {
   await mountReading()
-  await vi.waitFor(() => expect(firstPageReady, 'The physical Provider page is independently obtained').toBe(true), { timeout: 8000 })
+  await vi.waitFor(() => expect(firstPageReady, 'The original Core first page is independently obtained').toBe(true), { timeout: 8000 })
   expect(vi.mocked(api.conversation.observeConversation).mock.calls, 'Discovery must not compete with the held first legal page').toEqual([])
   expect(opening).toBe(false)
   expect(container.querySelector('.activity-feed[data-initial-reading] > .activity-feed__reading-header[data-initial-reading] > .activity-feed__empty-reading')
@@ -254,7 +256,7 @@ it('renders the confirmed original page before a slow current-source watch compl
   expect(container.querySelector('.activity-feed[data-initial-reading], .activity-feed__reading-header[data-initial-reading]')).toBeNull()
   const accepted = sample()!.accepted!
   expect(accepted.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: native })
-  expect(sample()?.loading).toBe(false)
+  await waitReading(() => expect(sample()?.loading).toBe(false))
   const last = container.querySelector('[data-native-record-id="original-59"]')!
   await act(async () => release())
   await waitReading(() => expect(sample()?.watch).toMatchObject({ bound: true, windowId: accepted.id }))
@@ -406,6 +408,42 @@ it('a slow view watch keeps the exact first window readable and permits Earlier 
   expect(sourceClosed?.aborted).toBe(true)
   expect(observe.mock.calls.map(([input]) => Boolean(input.view))).toEqual([false, true])
  } finally { finishOpening() }
+})
+
+it.each([true, false])('makes first visible content independent of the view watch when captured opens last (native first empty: %s)', async nativeEmpty => {
+ if (nativeEmpty) { expectedTranscript = Buffer.from(''); await writeFile(transcript, expectedTranscript) }
+ await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+  id: 'captured-opening-reply', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+  title: 'Original reply', content: 'Original captured opening body', createdAt: 1, updatedAt: 1
+ } })
+ originalStore = await readFile(join(directory, 'sessions.json'))
+ const captured = store[readCapturedHistoryOpening].bind(store)
+ let releaseCaptured!: () => void, releaseWatch!: () => void
+ const heldPage = new Promise<void>(resolve => { releaseCaptured = resolve })
+ const heldWatch = new Promise<void>(resolve => { releaseWatch = resolve })
+ vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => { await heldPage; return captured(...args) })
+ const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+ observe.mockImplementation(async (...args) => { const handle = await original(...args); if (args[0].view) await heldWatch; return handle })
+ try {
+  await mountReading()
+  await vi.waitFor(() => expect(sample()?.watch.binding).toBe(true))
+  const first = sample()!.accepted!
+  if (nativeEmpty) {
+   expect(first.recordCount).toBe(0)
+   expect(container.querySelector('[data-conversation-gap="AGENT_CONVERSATION_SOURCE_OPENING"]')).not.toBeNull()
+   releaseCaptured()
+   const observation = '[data-captured-reply-observation="captured-opening-reply"]'
+   await waitReading(() => expect(container.querySelector(observation)).not.toBeNull())
+   await act(async () => container.querySelector<HTMLButtonElement>(observation + ' button[aria-expanded="false"]')!.click())
+   expect(container.querySelector(observation)?.textContent).toContain('Original captured opening body')
+  } else {
+   expect(ids().at(-1)).toBe('original-59')
+   expect(sample()?.inFlight).toBe(false)
+  }
+  expect(sample()?.accepted?.id).toBe(first.id)
+  expect(sample()?.watch.bound).toBe(false)
+  expect(consumerRequests.filter(input => !input.cursor && !input.view)).toHaveLength(1)
+ } finally { releaseCaptured(); releaseWatch() }
 })
 
 it('disposes a late first view watch after the actual reader changes identity', async () => {
