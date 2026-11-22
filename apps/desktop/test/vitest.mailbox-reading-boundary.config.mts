@@ -19,6 +19,9 @@ const mutations: Record<string, { owner: string; edits: readonly (readonly [stri
   'aggregate-error-blocks-healthy-target': { owner: activity, edits: [
     ['if (reading.error && !acceptedTargetAvailable(reading))', 'if (reading.error)']
   ] },
+  'hide-located-feedback': { owner: 'packages/client-ui/src/components/ConversationMessage.tsx', edits: [
+    ['{messageStatus}{submissionMetadata}{location}</div>', '{messageStatus}{submissionMetadata}</div>']
+  ] },
   'reread-loaded-record': { owner: activity, edits: [
     ['revealReadGeneration.current !== revealRequest.generation && !loaded', 'revealReadGeneration.current !== revealRequest.generation && true']
   ] }
