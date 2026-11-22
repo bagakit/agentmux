@@ -10,7 +10,7 @@ import { durableWriteFile } from './durable-write.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { AgentMuxError } from './errors.js'
 import { applyNotebookChange, parseNotebookState, notebookFingerprint, type NoteResource, type NotebookState } from './notebook-catalog.js'
-import { NOTE_FILE_EXTENSION, readNoteMarkdownHeader } from './note-format.js'
+import { isNoteMarkdownPath, NOTE_FILE_EXTENSION, readNoteMarkdownHeader } from './note-format.js'
 import { initializeNotebookFiles, notebookFilesRetired, retireNotebookFiles, NOTEBOOK_ROOT_NAME, notebookFileRoot, notebookFileAuthorityPaths, notebookFilesFingerprint, publishNotebookFiles, readNotebookFiles, replaceNotebookFiles, type NotebookFileSnapshot } from './notebook-files.js'
 import { noteProvenanceResourceKey, parseNoteProvenanceWrite, type NoteProvenanceWrite } from './note-provenance.js'
 import { parseNoteHistoryRecord, type NoteHistoryRecord } from './note-history.js'
@@ -196,7 +196,7 @@ export class AgentMuxNotesStorage {
               const source = join(directory, entry.name)
               if (entry.isDirectory()) { await collect(source); continue }
               if (entry.name.endsWith('.note.json')) throw failure('An original legacy Note still needs explicit Markdown conversion before this directory can move.', 'NOTES_STORAGE_CONVERSION_REQUIRED')
-              if (!entry.name.endsWith(NOTE_FILE_EXTENSION) || registeredFiles.has(source)) continue
+              if (!isNoteMarkdownPath(entry.name) || registeredFiles.has(source)) continue
               if (!entry.isFile()) throw failure('A managed Note is not an ordinary file. Confirm its original owner before moving.', 'NOTES_STORAGE_INPUT_INVALID')
               const bytes = await readFile(source), document = readNoteMarkdownHeader(bytes.toString('utf8'))
               if (document.status !== 'valid' || noteIds.has(document.noteId)) throw failure('A managed Note identity or format could not be confirmed.')
@@ -238,6 +238,7 @@ export class AgentMuxNotesStorage {
           if (!nested(change.to.workspacePath, file.destination)) throw failure('A converted Note escaped its original workspace.', 'NOTES_STORAGE_INPUT_INVALID')
           const raw = await readFile(file.source), body = await readFile(file.preparedSource!), header = readNoteMarkdownHeader(body.toString('utf8'))
           if (digest(raw) !== file.hash || digest(body) !== file.targetHash || header.status !== 'valid' || header.noteId !== change.noteId) throw failure('The original or staged converted Note changed.', 'NOTES_STORAGE_CONFLICT')
+          if (!change.conversion && file.hash !== file.targetHash) throw failure('A path change must preserve the original Markdown revision.', 'NOTES_STORAGE_INPUT_INVALID')
           if (catalog.pages[change.noteId]) catalog = this.relocate(catalog, change, input.operationId)
           else if (Object.values(catalog.pages).some(page => noteProvenanceResourceKey(page.resource) === noteProvenanceResourceKey(change.from))) throw failure('This source resource belongs to a different original Note.', 'NOTES_STORAGE_CONFLICT')
         }
@@ -419,7 +420,7 @@ export class AgentMuxNotesStorage {
       if (!destination) throw failure('The destination Notebook catalog is unavailable.')
       for (const file of operation.files) {
         if (!(await lstat(file.destination)).isFile() || digest(await readFile(file.destination)) !== targetHash(file)) throw failure('A destination Note is unavailable or changed; the last original copy is retained.')
-        if (file.backup && (!(await lstat(file.backup)).isFile() || digest(await readFile(file.backup)) !== file.hash)) throw failure('The original JSON backup is unavailable; its original is retained.')
+        if (file.backup && (!(await lstat(file.backup)).isFile() || digest(await readFile(file.backup)) !== file.hash)) throw failure('The original Note backup is unavailable; its original is retained.')
       }
       for (const change of operation.resourceChanges) if (operation.catalog.pages[change.noteId]) {
         const current = destination.state.pages[change.noteId]?.resource

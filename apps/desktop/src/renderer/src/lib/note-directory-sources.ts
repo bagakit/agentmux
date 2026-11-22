@@ -1,5 +1,5 @@
 import type { AppConfig, FileDocument } from '../../../shared/contracts'
-import { NOTE_FILE_EXTENSION } from '@agentmux/client-ui/note/note-document'
+import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-document'
 import type { FileDocumentIssue } from './file-workbench-state'
 import { parseNoteFile } from './note-knowledge'
 import { documentKey } from './workbench-tabs'
@@ -47,7 +47,7 @@ export function noteDirectorySourceFacts(read: NoteDirectoryRead, state: {
       continue
     }
     const parsed = parseNoteFile(document), issue = state.documentIssues[key]
-    if (!path.endsWith(NOTE_FILE_EXTENSION) || document.path !== path || parsed.status === 'invalid' || issue) {
+    if (!isNoteMarkdownPath(path) || document.path !== path || parsed.status === 'invalid' || issue) {
       unconfirmed.add(path); issues.push(`${path}: ${parsed.status === 'invalid' ? parsed.message : issue ? `File ${issue.kind}` : 'The exact Note path is unconfirmed.'}`); continue
     }
     const previous = identities.get(parsed.note.noteId)
@@ -55,7 +55,7 @@ export function noteDirectorySourceFacts(read: NoteDirectoryRead, state: {
     else { identities.set(parsed.note.noteId, path); confirmed.add(path) }
   }
   for (const [key, document] of Object.entries(state.documents)) {
-    if (key === documentKey(read.workspaceId, document.path) && document.path.endsWith(NOTE_FILE_EXTENSION) &&
+    if (key === documentKey(read.workspaceId, document.path) && isNoteMarkdownPath(document.path) &&
       noteDirectorySourceKey(read.workspaceId, document.path) === documentKey(read.workspaceId, read.directory) && !read.paths.includes(document.path)) {
       unconfirmed.add(document.path); issues.push(`${document.path}: The original Note is retained but was not confirmed by this directory listing.`)
     }

@@ -1,3 +1,4 @@
+import { isNoteMarkdownPath, NOTE_FILE_EXTENSION } from '@agentmux/core/note-format-metadata'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, applyNodeChanges, useStore, useUpdateNodeInternals, type Edge, type EdgeProps, type Node, type NodeProps, type NodeChange, type Viewport, type ReactFlowInstance } from '@xyflow/react'
@@ -560,7 +561,7 @@ function NoteCanvasSurface({ scope, active = true, onOpen, onOpenFile, onTalk, s
       const confirmed = content?.status === 'read' && noteContentMatchesGraph(snapshot, content) && !ambiguous && (item.kind !== 'shared-block' || item.observation?.status === 'read' && item.observation.fileIdentity === 'confirmed') ? content : null
       const confirmedDoc: NoteFileDocument | null = confirmed ? { path: confirmed.resource.path, content: confirmed.content, revision: confirmed.revision, ...(confirmed.noteProvenance ? { noteProvenance: confirmed.noteProvenance } : {}) } : null
       const savedSource = bodies.knowledge.sources.find(source => source.note.noteId === item.id)
-        ?? (confirmedDoc && resource ? noteKnowledge([{ location: { workspaceId: resource.workspaceId, path: resource.path.endsWith('.note.md') ? resource.path : `${resource.path}.note.md` }, document: confirmedDoc }]).sources[0] : undefined)
+        ?? (confirmedDoc && resource ? noteKnowledge([{ location: { workspaceId: resource.workspaceId, path: isNoteMarkdownPath(resource.path) ? resource.path : resource.path + NOTE_FILE_EXTENSION }, document: confirmedDoc }]).sources[0] : undefined)
       const readingSource = draftView ? (draft && 'source' in draft ? draft.source : undefined) : savedSource
       const readableDoc = draftView ? (draft && 'document' in draft ? draft.document : null) : confirmedDoc
       const empty = Boolean(readableDoc && readingSource && (readingSource.note.content.content ?? []).every(node => node.type === 'paragraph' && !node.content?.length))

@@ -1,4 +1,4 @@
-import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
+import { isNoteMarkdownPath, readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { fileDocumentConsumerKeys, hasFileDocumentConsumer } from './file-document-consumers'
 import { hasOriginalSourceFileSurface, type OriginalSpaceSelectionState } from './original-space-navigation'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -400,7 +400,7 @@ export function reduceFileDocumentContent(state: FileWorkbenchState, workspaceId
   const key = documentKey(workspaceId, path)
   const current = state.documents[key]
   if (!current || current.content === content) return state
-  const noteEditing = path.endsWith('.note.md') && !state.dirtyDocuments[key]
+  const noteEditing = isNoteMarkdownPath(path) && !state.dirtyDocuments[key]
     ? { ...current.noteEditing, baseline: { content: current.content, revision: current.revision } } : current.noteEditing
   return {
     ...state,

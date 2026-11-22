@@ -4,7 +4,7 @@ import { rpcRecord } from './rpc-data.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { parseNoteProvenanceSnapshot, noteProvenanceResourceKey, type NoteProvenanceSnapshot } from './note-provenance.js'
-import { NOTE_FILE_EXTENSION, readNoteMarkdownHeader } from './note-format.js'
+import { isNoteMarkdownPath, readNoteMarkdownHeader } from './note-format.js'
 import type { AgentMuxRpcFilePathsOwner, FileStatParams, FileStatResult, FileMkdirParams, FileMkdirResult, FileMutationInspectParams, FileMutationInspectResult, FileMoveParams, FileMoveResult, FileDeleteParams, FileDeleteResult, FileDeleteSnapshotsParams, FileDeleteSnapshotsResult } from './public-rpc-file-path.js'
 export * from './public-rpc-file-path.js'
 import { parseFileReadIdentity, type FileReadIdentity } from './public-rpc-file-path.js'
@@ -327,7 +327,7 @@ function parseFileMutationResult(value: unknown, params: FileWriteParams | FileC
   if (r.status === 'written') {
     revision(r.revision, code)
     const unavailable = r.contentUnavailable !== undefined
-    if (unavailable && (!(historyAction || 'content' in params && params.path.endsWith(NOTE_FILE_EXTENSION) && readNoteMarkdownHeader(params.content).status === 'valid') ||
+    if (unavailable && (!(historyAction || 'content' in params && isNoteMarkdownPath(params.path) && readNoteMarkdownHeader(params.content).status === 'valid') ||
         'baseContent' in params && params.baseContent !== undefined && params.operationId === undefined ||
         typeof r.contentUnavailable !== 'string' || !r.contentUnavailable.length || r.content !== undefined ||
         r.noteProvenance !== undefined || r.noteAttribution !== undefined || r.noteTitleProjection !== undefined)) invalid('Unavailable canonical content requires an original Note operation without inline content or its dependent metadata.', code)

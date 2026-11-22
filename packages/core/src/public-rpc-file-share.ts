@@ -1,6 +1,6 @@
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
-import { readNoteMarkdownHeader, NOTE_FILE_EXTENSION, type NoteSharedOrigin } from './note-format.js'
+import { readNoteMarkdownHeader, isNoteMarkdownPath, type NoteSharedOrigin } from './note-format.js'
 import { fileUploadRevision, parseFileWriteParams, parseFileCreateParams, parseFileWriteResult, parseFileReadResult, parseFileReadParams, type FileWriteParams, type FileReadParams, type FileReadResource, type FileWriteResult, type FileReadResult, type FileWriteContext } from './public-rpc-files.js'
 
 /** A first reuse is staged in the editor; only an explicit save submits these original bytes. */
@@ -24,7 +24,7 @@ export function parseFileShareParams(value: unknown): FileShareParams {
   const p = rpcRecord(value, ['operationId', 'destination', 'promotions', 'undoReferenceIds', 'preserveNoteIds'], 'INVALID_CONTROL_REQUEST')
   text(p.operationId)
   const destination = parseFileWriteParams(p.destination)
-  if (destination.baseContent === undefined || destination.operationId === undefined || !destination.path.endsWith(NOTE_FILE_EXTENSION)) throw new AgentMuxError('A shared save requires the original Note destination baseline and operation.', 'INVALID_CONTROL_REQUEST')
+  if (destination.baseContent === undefined || destination.operationId === undefined || !isNoteMarkdownPath(destination.path)) throw new AgentMuxError('A shared save requires the original Note destination baseline and operation.', 'INVALID_CONTROL_REQUEST')
   if (!Array.isArray(p.promotions) || !p.promotions.length) throw new AgentMuxError('Submit the surviving staged shared-block occurrences with this save.', 'INVALID_CONTROL_REQUEST')
   if (p.undoReferenceIds !== undefined) idsList(p.undoReferenceIds)
   if (p.preserveNoteIds !== undefined) idsList(p.preserveNoteIds, true)
@@ -35,12 +35,12 @@ export function parseFileShareParams(value: unknown): FileShareParams {
     if (ids.has(item.operationId as string)) throw new AgentMuxError('A promotion operation must identify one original shared file.', 'INVALID_CONTROL_REQUEST')
     ids.add(item.operationId as string)
     const source = parseFileWriteParams(item.source)
-    if (source.baseContent === undefined || !source.path.endsWith(NOTE_FILE_EXTENSION)) throw new AgentMuxError('Preserve the exact original source Note baseline, including unsaved proposed edits.', 'INVALID_CONTROL_REQUEST')
+    if (source.baseContent === undefined || !isNoteMarkdownPath(source.path)) throw new AgentMuxError('Preserve the exact original source Note baseline, including unsaved proposed edits.', 'INVALID_CONTROL_REQUEST')
     const shared = rpcRecord(item.shared, ['zoneId', 'spaceId', 'path', 'expectedResource', 'noteId', 'title'], 'INVALID_CONTROL_REQUEST')
     text(shared.noteId); if (shared.title !== undefined) text(shared.title)
     const { noteId: _id, title: _title, ...mapping } = shared
     parseFileCreateParams({ ...mapping, content: '', expectedRevision: null })
-    if (!(shared.path as string).endsWith(NOTE_FILE_EXTENSION)) throw new AgentMuxError('A shared block is one original .note.md file.', 'INVALID_CONTROL_REQUEST')
+    if (!isNoteMarkdownPath(shared.path as string)) throw new AgentMuxError('A shared block is one original Recall Markdown file.', 'INVALID_CONTROL_REQUEST')
     const block = JSON.stringify([source.expectedResource.hostId, source.expectedResource.workspaceId, source.expectedResource.workspacePath, source.expectedResource.path, item.sourceBlockId])
     const targetResource = shared.expectedResource as FileReadResource
     const target = JSON.stringify([targetResource.hostId, targetResource.workspaceId, targetResource.workspacePath, targetResource.path])
@@ -151,7 +151,7 @@ function idsList(value: unknown, empty = false): asserts value is string[] {
 }
 export function parseFileShareUndoParams(value: unknown): FileShareUndoParams {
   const p = rpcRecord(value, ['destination', 'referenceIds', 'preserveNoteIds'], 'INVALID_CONTROL_REQUEST'), request = parseFileWriteParams(p.destination)
-  if (request.baseContent === undefined || request.operationId === undefined || !request.path.endsWith(NOTE_FILE_EXTENSION)) throw new AgentMuxError('Shared undo preserves the original Note save baseline and operation.', 'INVALID_CONTROL_REQUEST')
+  if (request.baseContent === undefined || request.operationId === undefined || !isNoteMarkdownPath(request.path)) throw new AgentMuxError('Shared undo preserves the original Note save baseline and operation.', 'INVALID_CONTROL_REQUEST')
   idsList(p.referenceIds); if (p.preserveNoteIds !== undefined) idsList(p.preserveNoteIds, true)
   return p as FileShareUndoParams
 }

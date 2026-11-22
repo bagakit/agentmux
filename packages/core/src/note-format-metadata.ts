@@ -1,6 +1,12 @@
 /** Note format metadata; importing it never loads a parser. */
 export const NOTE_MARKDOWN_SCHEMA = 'agentmux.note.md.v1'
-export const NOTE_FILE_EXTENSION = '.note.md'
+export const NOTE_FILE_EXTENSION = '.recall.md'
+export const LEGACY_NOTE_FILE_EXTENSION = '.note.md'
+
+export function isNoteMarkdownPath(path: string | undefined): boolean {
+  const lower = path?.toLowerCase()
+  return !!lower && (lower.endsWith(NOTE_FILE_EXTENSION) || lower.endsWith(LEGACY_NOTE_FILE_EXTENSION))
+}
 
 export function isNoteJournalDay(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false

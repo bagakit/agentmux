@@ -1,12 +1,12 @@
 import type { NoteLocation } from '@agentmux/client-ui/note/note-knowledge'
 import type { FileDocument } from '../../../shared/contracts'
-import { NOTE_FILE_EXTENSION } from '@agentmux/client-ui/note/note-document'
+import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-document'
 import { documentKey } from './workbench-tabs'
 export * from '@agentmux/client-ui/note/note-knowledge'
 export function loadedNoteFiles(documents: Readonly<Record<string, FileDocument>>): { location: NoteLocation; document: FileDocument }[] {
   return Object.entries(documents).flatMap(([key, document]) => {
     const separator = key.indexOf('\0'), workspaceId = key.slice(0, separator)
-    return separator > 0 && key === documentKey(workspaceId, document.path) && document.path.endsWith(NOTE_FILE_EXTENSION)
+    return separator > 0 && key === documentKey(workspaceId, document.path) && isNoteMarkdownPath(document.path)
       ? [{ location: { workspaceId, path: document.path }, document }] : []
   })
 }

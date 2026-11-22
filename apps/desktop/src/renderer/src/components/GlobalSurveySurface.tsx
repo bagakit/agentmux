@@ -3,7 +3,7 @@ import { isWorkbenchSurfaceDetached } from '../lib/workbench-window-registry'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { WindowReturnButton } from './SpatialWindowGrip'
 import { KnowledgeSurfaceTitlebar, useKnowledgeWindowChrome } from './KnowledgeSurfaceWindow'
-import { NOTE_FILE_EXTENSION } from '@agentmux/client-ui/note/note-format'
+import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
 import { surveyThumbnailStyle } from '../../../shared/survey-thumbnail-layout'
 import { resolveSurveyBrowsing } from '../../../shared/survey-browsing'
 import { isSystemWebUrl } from '../../../shared/system-web-url'
@@ -419,7 +419,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     const browsers = surfaces.filter(surface => surface.kind === 'browser')
     if (surfaces.length === 1 && browsers.length === 1 && browsers[0]!.faviconDataUrl) return <span className="survey-page-favicon" aria-hidden="true"><ThemeObjectBrowserIcon size={16} /><img key={browsers[0]!.faviconDataUrl} src={browsers[0]!.faviconDataUrl} alt="" onError={event => { event.currentTarget.hidden = true }} /></span>
     const Icon = surfaces.length && surfaces.every(surface => surface.kind === 'browser') ? ThemeObjectBrowserIcon
-      : surfaces.length && surfaces.every(surface => surface.kind === 'file' && surface.path.endsWith(NOTE_FILE_EXTENSION)) ? ThemeObjectNoteIcon
+      : surfaces.length && surfaces.every(surface => surface.kind === 'file' && isNoteMarkdownPath(surface.path)) ? ThemeObjectNoteIcon
         : surfaces.length && surfaces.every(surface => surface.kind === 'file') ? ThemeFileTextIcon : ThemeObjectLauncherIcon
     return <Icon size={16} />
   }

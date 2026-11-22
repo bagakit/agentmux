@@ -1,5 +1,6 @@
 import { observeRead, parseNoteCorpusParams, parseNoteCorpusResult, type NoteCorpusParams, type NoteCorpusResult } from '@agentmux/core'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
+import { isNoteMarkdownPath } from '@agentmux/core/note-format-metadata'
 import { deriveNoteCorpus } from '@agentmux/client-ui/note/note-corpus'
 import type { NoteFileDocument } from '@agentmux/client-ui/note/note-knowledge'
 import type { WorkspaceRecord } from './content-types.js'
@@ -60,7 +61,7 @@ export async function readNoteCorpusSources(ports: CorpusPorts, params: NoteCorp
         else { result.coverage.limited = true; issue(path, 'budget', 'The requested directory budget was reached. Increase maxDirectories to include this scope.') }
         continue
       }
-      if (!path.endsWith('.note.md')) continue
+      if (!isNoteMarkdownPath(path)) continue
       if (result.coverage.files >= maxFiles || result.coverage.bytes >= maxBytes) {
         result.coverage.limited = true
         issue(path, 'budget', 'The requested file or total source-byte budget was reached. Increase that explicit budget to include the remaining scope.')

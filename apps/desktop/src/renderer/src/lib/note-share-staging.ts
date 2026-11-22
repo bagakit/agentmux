@@ -1,4 +1,5 @@
 import { mintObjectId } from '@agentmux/core/object-id'
+import { NOTE_FILE_EXTENSION } from '@agentmux/core/note-format-metadata'
 import { Decoration, type Editor, type JSONContent } from '@tiptap/core'
 import { noteShareSiblingRange, noteBlockFingerprint, noteNodeAtPath } from '@agentmux/client-ui/note/note-share-range'
 export { noteBlockFingerprint, noteNodeAtPath } from '@agentmux/client-ui/note/note-share-range'
@@ -94,7 +95,7 @@ export function stageNoteShare(key: string, copy: NoteShareCopy): NoteInclude {
   // Repeated pastes of this exact source share one proposed entity, even before its first commit.
   const same = matchingPendingCopy(copy)
   const noteId = same?.include.noteId ?? copy.proposalId ?? mintObjectId(), parent = copy.source.path.slice(0, Math.max(0, copy.source.path.lastIndexOf('/') + 1))
-  const include = { referenceId, noteId, path: same?.include.path ?? `${parent}block-${noteId}.note.md`, ...(copy.source.workspaceId === key.slice(0, key.indexOf('\0')) ? {} : { workspaceId: copy.source.workspaceId }) }
+  const include = { referenceId, noteId, path: same?.include.path ?? `${parent}block-${noteId}${NOTE_FILE_EXTENSION}`, ...(copy.source.workspaceId === key.slice(0, key.indexOf('\0')) ? {} : { workspaceId: copy.source.workspaceId }) }
   held.set(referenceId, { copy, operationId: same?.operationId ?? mintObjectId(), include })
   useAppStore.setState(state => state.documents[key] ? { documents: { ...state.documents, [key]: { ...state.documents[key]!, noteEditing: { ...state.documents[key]!.noteEditing, shares: Object.fromEntries(held) } } } } : state)
   rememberPendingSourceTarget(key)

@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { isNoteMarkdownPath } from '@agentmux/core/note-format-metadata'
 import type { NoteSource } from './note-knowledge'
 import { parseNoteFile } from './note-knowledge'
 import { useNotebookLibrary, sameNoteResource } from './notebook-library'
@@ -20,7 +21,7 @@ export function useNoteSourceTitle(enabled = true) {
 
 /** Reuse the immutable document parser shared with the Note reader. No discovery or IO. */
 export function useNoteFileName(workspaceId: string | undefined, path: string | undefined): string | undefined {
-  const document = useAppStore(state => workspaceId && path?.endsWith('.note.md') ? state.documents[documentKey(workspaceId, path)] : undefined)
+  const document = useAppStore(state => workspaceId && path && isNoteMarkdownPath(path) ? state.documents[documentKey(workspaceId, path)] : undefined)
   const name = useNoteSourceTitle(Boolean(document))
   if (!document || !workspaceId || !path) return undefined
   const read = parseNoteFile(document)

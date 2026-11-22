@@ -5,7 +5,7 @@ import type { NoteSharedMetadata } from '@agentmux/core/note-format'
 export type { NoteLinkTarget, NoteInlineLinkAttributes } from '@agentmux/core/note-links'
 export type { NoteBlockAuthorship, NoteBlockProvenance } from './note-provenance.js'
 export { NOTE_BLOCK_TYPES } from './note-content-schema.js'
-export { NOTE_SCHEMA, NOTE_FILE_EXTENSION } from './note-format.js'
+export { NOTE_SCHEMA, NOTE_FILE_EXTENSION, isNoteMarkdownPath } from './note-format.js'
 
 export type NoteBlockTarget = { noteId: string; blockId: string }
 export type NoteBlockReference = { referenceId: string; target: NoteBlockTarget; mode: 'reference' | 'embed' }

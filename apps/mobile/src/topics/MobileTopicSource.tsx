@@ -3,7 +3,7 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { MobileHeaderMenu } from '../navigation/MobileHeaderMenu'
 import type { MobilePanePresentation } from '../layout/workface-presentation'
 import { MobileNotice } from '../notices/MobileNotice'
-import { NOTE_FILE_EXTENSION } from '@agentmux/client-ui/note/note-format'
+import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentMuxRpcResult } from '@agentmux/core'
 import type { FileReadParams } from '@agentmux/core/files'
@@ -289,7 +289,7 @@ function SourceReader({ source, rpc, onBack, openScope, expectedFileRoot, rootTi
       {scopes.length > 1 && <strong>{view.scope.workspace.name}</strong>}
       {view.read.result.status === 'read' && <>
         {source.kind === 'file' && source.revision && scopes.some(scope => JSON.stringify(params(scope)) === JSON.stringify(params(view.scope))) && source.revision !== view.read.result.document.revision && <MobileNotice identity={[JSON.stringify(source),JSON.stringify(view.scope),view.read.result.document.revision]} role="status">文件在记录之后已修改，下面是当前内容。</MobileNotice>}
-        {source.kind === 'note' || view.read.result.document.path.endsWith(NOTE_FILE_EXTENSION)
+        {source.kind === 'note' || isNoteMarkdownPath(view.read.result.document.path)
           ? <MobileNoteFile rpc={rpc} params={params(view.scope)} read={view.read}
             visible={presentation.observed && !selectedPage} {...(source.kind === 'note' && source.blockId ? { target: { noteId: source.noteId, blockId: source.blockId } } : {})} />
           : <AgentMarkdown content={view.read.result.document.content} workspaceRoot={view.scope.directoryPath} sourcePath={view.scope.path} documentMode

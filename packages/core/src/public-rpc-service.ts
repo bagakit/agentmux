@@ -155,7 +155,7 @@ import { parseNoteCorpusParams, parseNoteCorpusResult } from './note-corpus.js'
 import { observeNotebookLibraryContent, parseNotebookObservationParams, requireNotebookLibrary, type NotebookObservationPort } from './notebook-observation.js'
 import { parseNotebookResolveParams } from './note-links.js'
 import { inspectNotebook } from './notebook-catalog.js'
-import { NOTE_FILE_EXTENSION, readNoteMarkdownHeader } from './note-format.js'
+import { isNoteMarkdownPath, readNoteMarkdownHeader } from './note-format.js'
 import { AgentMuxNotebookStore } from './notebook-store.js'
 import { normalizeMessageChannel } from './message-origin.js'
 
@@ -232,6 +232,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
   'ackDeliveryBatch' | 'openDispatch' | 'showDispatch' | 'readMessage' | 'listMessages' | 'listMessageEvents' | 'inspectMessageBroadcast' | 'readDispatch' | 'listDispatches' | 'recordDispatchEvent' |
   'catalog' | 'connect' | 'inspectManagedHooks' | 'probeAgent' | 'probeExecutorAvailability' | 'listHostNativeAgentSessions' | 'readHostNativeAgentHistory' | 'readHostNativeAgentHistoryResource' |
   'readDeliveryAttempt' | 'readReadingDiagnostic' | 'findReadingDiagnostics' | 'readAgentStartupDiagnostic' | 'findAgentStartupDiagnostics' | 'observeRunStorage' | 'runtimeDiagnostics' | 'runtimeResourceSnapshot' | 'runtimeIdentity' | 'agentCreationAuthority' | 'listTrustedCreationSources' | 'trustCreationSource' | 'agentMessageAuthority' | 'listTrustedMessageSources' | 'trustMessageSource' | 'prepareFederatedMessage' | 'intakeFederatedMessage' | 'prepareFederatedRead' | 'exportFederatedThread' | 'readFederatedOutbox' | 'recordFederatedDispatchEvent' | 'intakeFederatedDispatchEvent' | 'recordFederatedInboxReceipt' | 'listHostExecutors' | 'configureHostExecutor' | 'removeHostExecutor' | 'hostEnvironment'> & {
+    replyToMessage?: AgentMuxClient['replyToMessage']
     maintainHostExecutorHooks?: AgentMuxClient['maintainHostExecutorHooks']
   approveFederatedMessage?: AgentMuxClient['approveFederatedMessage']
     attestMoteGroupThreadCall?: AgentMuxClient['attestMoteGroupThreadCall']
@@ -3007,7 +3008,7 @@ export class AgentMuxRpcService {
         context.signal?.throwIfAborted()
         if (!this.ports.files && !this.ports.forwardControl) throw new AgentMuxError('The original Host file owner is unavailable. Original files and Agents are retained.', 'CONTROL_UNAVAILABLE')
         const result = this.ports.files ? await this.ports.files.create(input, { actor: caller ? { kind: 'agent', id: caller.agentSessionId } : context.principal, ...(caller ? { callerHostId: caller.hostId } : {}) }) : await this.ports.forwardControl!('file.create', input, context)
-        return boundedFileResult(parseFileCreateResult(result, input), context.responseId, input.path.endsWith(NOTE_FILE_EXTENSION) && readNoteMarkdownHeader(input.content).status === 'valid') as AgentMuxRpcResult<M>
+        return boundedFileResult(parseFileCreateResult(result, input), context.responseId, isNoteMarkdownPath(input.path) && readNoteMarkdownHeader(input.content).status === 'valid') as AgentMuxRpcResult<M>
       }
 
       if (method === 'file.write') {
@@ -3015,7 +3016,7 @@ export class AgentMuxRpcService {
         context.signal?.throwIfAborted()
         if (!this.ports.files && !this.ports.forwardControl) throw new AgentMuxError('The original Host file owner is unavailable. Original files and Agents are retained.', 'CONTROL_UNAVAILABLE')
         const result = this.ports.files ? await this.ports.files.write(input, { actor: caller ? { kind: 'agent', id: caller.agentSessionId } : context.principal }) : await this.ports.forwardControl!('file.write', input, context)
-        return boundedFileResult(parseFileWriteResult(result, input), context.responseId, input.path.endsWith(NOTE_FILE_EXTENSION) && readNoteMarkdownHeader(input.content).status === 'valid') as AgentMuxRpcResult<M>
+        return boundedFileResult(parseFileWriteResult(result, input), context.responseId, isNoteMarkdownPath(input.path) && readNoteMarkdownHeader(input.content).status === 'valid') as AgentMuxRpcResult<M>
       }
 
       if (method === 'file.restore') {
@@ -5573,16 +5574,20 @@ export class AgentMuxRpcService {
       rpcRecord(target, ['kind', 'sourceMessageId'])
       const owner = this.requireCaller(caller), operationId = rpcString(p.operationId, 'Operation ID')
       const messageId = p.messageId === undefined ? 'message-' + createHash('sha256').update(operationId).digest('hex') : rpcString(p.messageId, 'Message ID')
-      if (p.execution !== undefined && p.execution !== 'default' || p.admissionIntent !== undefined) throw new AgentMuxError('A signed remote reply retains its original Inbox execution.', 'INVALID_CONTROL_REQUEST')
-      const prepared = await owner.client.prepareFederatedMessage({ caller: { agentSessionId: owner.agentSessionId, capability: owner.capability },
+      if (p.execution !== undefined && p.execution !== 'default' || p.admissionIntent !== undefined) throw new AgentMuxError('Replying to an original source uses Inbox execution.', 'INVALID_CONTROL_REQUEST')
+      if (owner.client.forwardRpc) return await owner.client.forwardRpc('agent.send', p as AgentMuxRpcParams<'agent.send'>, await this.inputForwardContext(context))
+      if (!owner.client.replyToMessage) throw new AgentMuxError('The original Core reply owner is unavailable.', 'CONTROL_UNAVAILABLE')
+      const device = this.ports.operationSource?.(context)
+      const { input: _internal, ...receipt } = await owner.client.replyToMessage({ caller: { agentSessionId: owner.agentSessionId, capability: owner.capability },
         ...(p.expectedRun === undefined ? {} : { expectedRun: { runId: rpcString(rpcRecord(p.expectedRun, ['runId']).runId, 'Expected recipient Run') } }),
         ...(p.recipientInputEpoch===undefined?{}:{recipientInputEpoch:optionalInputEpoch(p.recipientInputEpoch).inputEpoch}),
         replySourceMessageId: rpcString(target.sourceMessageId, 'Original reply source'), text: rpcText(p.text, 'Message text'), operationId, messageId,
         ...(p.application === undefined ? {} : { application: parseMessageApplication(p.application) }),
         ...(p.threadId === undefined ? {} : { threadId: rpcString(p.threadId, 'Thread ID') }),
         ...(p.correlationId === undefined ? {} : { correlationId: rpcString(p.correlationId, 'Correlation ID') }),
-        ...(p.replyTo === undefined ? {} : { replyTo: rpcString(p.replyTo, 'Reply source') }), sourceChannel: normalizeMessageChannel(p.sourceChannel ?? 'api') })
-      return prepared.receipt
+        ...(p.replyTo === undefined ? {} : { replyTo: rpcString(p.replyTo, 'Reply source') }), sourceChannel: normalizeMessageChannel(p.sourceChannel ?? 'api'),
+        ...(device === undefined ? {} : { sourceDevice: normalizeOperationDevice(device) }) }, this.inputCallContext(context))
+      return receipt
     }
     const sourceChannel = normalizeMessageChannel(p.sourceChannel ?? 'api')
     const observedDevice = this.ports.operationSource?.(context)

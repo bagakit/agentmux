@@ -1,4 +1,4 @@
-import { NOTE_FILE_EXTENSION } from '@agentmux/core/note-format-metadata'
+import { isNoteMarkdownPath, LEGACY_NOTE_FILE_EXTENSION, NOTE_FILE_EXTENSION } from '@agentmux/core/note-format-metadata'
 
 /** File routing and declared MIME candidates. Read success does not prove codec support. */
 export const WORKSPACE_FILE_PREVIEW_FORMATS = {
@@ -85,7 +85,7 @@ const SOURCE_FORMATS: readonly SourceFormat[] = [
   { extensions: ['tex', 'latex'], preview: 'latex', language: 'latex', mime: 'text/x-tex', confirmation: 'renderer' },
   { extensions: ['typ'], preview: 'typst', language: 'typst', mime: 'text/plain', confirmation: 'renderer' },
   { extensions: ['vl'], preview: 'vega-lite', language: 'json', mime: 'application/json', confirmation: 'renderer' },
-  { extensions: [NOTE_FILE_EXTENSION.slice(1)], preview: 'note', language: 'markdown', mime: 'text/markdown', confirmation: 'source' }
+  { extensions: [NOTE_FILE_EXTENSION.slice(1), LEGACY_NOTE_FILE_EXTENSION.slice(1)], preview: 'note', language: 'markdown', mime: 'text/markdown', confirmation: 'source' }
 ]
 type WorkspaceFileFormatter = 'prettier' | 'jsonl' | 'delimited'
 const formatterFormats = new Map<string, WorkspaceFileFormatter>([
@@ -101,7 +101,7 @@ export function workspaceFileFormat(path: string) {
   const extension = workspaceFileExtension(path)
   const media = workspaceFilePreviewFormat(path)
   const lower = path.toLowerCase()
-  const compound = lower.endsWith(NOTE_FILE_EXTENSION) ? 'note' : lower.endsWith('.vega.json') ? 'vega' : lower.endsWith('.vl.json') || lower.endsWith('.vega-lite.json') ? 'vega-lite' : undefined
+  const compound = isNoteMarkdownPath(lower) ? 'note' : lower.endsWith('.vega.json') ? 'vega' : lower.endsWith('.vl.json') || lower.endsWith('.vega-lite.json') ? 'vega-lite' : undefined
   const source = compound ? SOURCE_FORMATS.find(format => format.preview === compound)! : sourceFormats.get(extension)
   const sourcePreview = source?.preview ?? null
   return {

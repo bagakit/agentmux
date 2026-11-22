@@ -22,7 +22,7 @@ import { useAppStore } from '../store'
 import { cancelFileRegionFormat, formatFileRegion, registerFileRegionFormatter } from '../lib/file-formats/format-file-region'
 import { monacoFormatAdapter } from '../lib/file-formats/monaco-format-adapter'
 import { canFormatFile } from '@agentmux/editor-extensions/engines/format-support'
-import { NOTE_FILE_EXTENSION } from '@agentmux/client-ui/note/note-format'
+import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
 import { attachRecallSourceMarkers } from '../lib/recall-source-markers'
 
 type MonacoStandaloneEditor = Parameters<OnMount>[0]
@@ -269,7 +269,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
       recallMarkers.current?.dispose()
       const initial = useAppStore.getState()
       const admittedBaseline = initial.dirtyDocuments[key] ? undefined : initial.documents[key]?.content
-      const markers = surface.path.endsWith(NOTE_FILE_EXTENSION) ? attachRecallSourceMarkers(editor, monaco, () => {
+      const markers = isNoteMarkdownPath(surface.path) ? attachRecallSourceMarkers(editor, monaco, () => {
         const state = useAppStore.getState()
         const original = state.documents[key]
         return original?.noteEditing?.baseline?.content ?? (state.dirtyDocuments[key] ? admittedBaseline : original?.content)

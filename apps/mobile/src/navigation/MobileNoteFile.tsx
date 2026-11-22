@@ -1,5 +1,5 @@
 import { MobileNotice } from '../notices/MobileNotice'
-import { NOTE_FILE_EXTENSION } from '@agentmux/client-ui/note/note-format'
+import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { FileReadParams, FileReadResult, FileReadResource } from '@agentmux/core/files'
@@ -99,7 +99,7 @@ function NoteFile({ rpc, params, read, visible = true, target }: MobileNoteFileP
         setCandidates([])
         throw new Error('引用需要的文件名称列表尚未确认（当前返回目录条目）')
       }
-      setCandidates(listing.result.files.filter(path => path.endsWith(NOTE_FILE_EXTENSION)).map(path => ({ path: directory === '.' ? path : directory + '/' + path, params })))
+      setCandidates(listing.result.files.filter(path => isNoteMarkdownPath(path)).map(path => ({ path: directory === '.' ? path : directory + '/' + path, params })))
       setIssue(`${indexIssue}请为这条引用选择对应的笔记文件。${!listing.result.complete ? '文件列表还不完整，可以刷新重试。' : ''}`)
     } catch (error) { if (token === intent.current) setIssue(`引用读取未完成：${error instanceof Error ? error.message : String(error)}。可以重试。`) }
   }

@@ -1,5 +1,6 @@
 import { recallCardHref, readRecallCard, type RecallCard } from '@agentmux/core/notebook-observation'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
+import type { NotesResourceChange } from '@agentmux/core/notebook-store'
 import { isNoteJournalDay } from '@agentmux/core/note-format-metadata'
 
 export type RecallCardIntent = {
@@ -13,6 +14,25 @@ export type RecallCardIntent = {
 export type RecallCardIntents = Record<string, RecallCardIntent>
 
 export const recallIntentKey = (card: RecallCard): string => JSON.stringify([card.routeHostId, card.reference.agentSessionId, card.id])
+
+/** Only a confirmed storage receipt may move an existing save's readback to a new path. */
+export function relocateRecallCardIntents(intents: RecallCardIntents, changes: readonly NotesResourceChange[]): RecallCardIntents {
+  let next = intents
+  for (const [key, intent] of Object.entries(intents)) {
+    const original = intent.location.resource
+    let resource = original
+    for (const change of changes) {
+      if (change.noteId === intent.location.noteId && !change.conversion && change.from.hostId === resource.hostId &&
+        change.from.workspaceId === resource.workspaceId && change.from.workspacePath === resource.workspacePath && change.from.path === resource.path &&
+        change.to.hostId === resource.hostId && change.to.workspaceId === resource.workspaceId && change.to.workspacePath === resource.workspacePath) resource = change.to
+    }
+    if (resource !== original) {
+      if (next === intents) next = { ...intents }
+      next[key] = { ...intent, location: { ...intent.location, resource } }
+    }
+  }
+  return next
+}
 
 export function restoreRecallCardIntents(value: unknown): RecallCardIntents {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}

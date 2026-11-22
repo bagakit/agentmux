@@ -1,7 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { replacesEditedBlock } from '@agentmux/client-ui/note/note-merge-identity'
 import type { FileWriteContext } from '@agentmux/core'
-import { NOTE_FILE_EXTENSION, readNoteDocument, serializeNoteDocument, type NoteDocument } from '@agentmux/client-ui/note/note-document'
+import { isNoteMarkdownPath, readNoteDocument, serializeNoteDocument, type NoteDocument } from '@agentmux/client-ui/note/note-document'
 import { attributeNoteBlocks } from '@agentmux/client-ui/note/note-provenance'
 import { hydrateNoteProvenance } from '@agentmux/client-ui/note/note-metadata'
 import { noteBlockNeedsAddress, noteContentSchema } from '@agentmux/client-ui/note/note-content-schema'
@@ -59,7 +59,7 @@ export class NoteFileWriter {
   /** Same original file read, enriched independently; metadata failure never removes readable bytes. */
   async read(workspace: WorkspaceRecord, path: string, options?: Parameters<WorkspaceFiles['read']>[2]): Promise<WorkspaceFileReadResult> {
     const result = await this.files.read(workspace, path, options)
-    if (result.status !== 'read' || !path.endsWith(NOTE_FILE_EXTENSION)) return result
+    if (result.status !== 'read' || !isNoteMarkdownPath(path)) return result
     const parsed = readNoteDocument(result.document.content)
     if (parsed.status !== 'valid') return result
     const query = { noteId: parsed.note.noteId, resource: resourceOf(workspace, path), revision: result.document.revision, blockIds: Object.keys(blockMetadata(parsed.note)) }
@@ -104,7 +104,7 @@ export class NoteFileWriter {
     // Only the shared-file owner submits an operation-tagged exclusive creation.
     const creating = input.expectedRevision === null && input.baseContent === undefined && typeof input.operationId === 'string'
     input = submitted
-    if (!input.path.endsWith(NOTE_FILE_EXTENSION)) return enhanced
+    if (!isNoteMarkdownPath(input.path)) return enhanced
       ? { status: 'error', code: 'NOTE_SUBMISSION_UNSUPPORTED', message: 'Baseline-aware submissions apply to original Note Markdown files. Ordinary file revision saves remain available.' }
       : this.writeOrdinaryFile(workspace, input, context)
     let candidate = readNoteDocument(input.content)

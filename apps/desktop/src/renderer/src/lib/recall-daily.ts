@@ -3,6 +3,7 @@ import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { noteJournalDay } from '@agentmux/core/note-format-metadata'
 import { recallDailyDate } from '@agentmux/core/notebook-observation'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { NOTE_FILE_EXTENSION } from '@agentmux/core/note-format-metadata'
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { useEffect, useReducer } from 'react'
@@ -14,7 +15,7 @@ import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 
 export function recallDailyAddress(now = new Date()) {
   const day = recallDailyDate(now)
-  return { day, path: 'Daily-' + day + '.note.md' }
+  return { day, path: 'Daily-' + day + NOTE_FILE_EXTENSION }
 }
 
 const dailyTitle = (day: string) => 'Daily · ' + day

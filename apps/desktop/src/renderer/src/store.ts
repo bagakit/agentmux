@@ -1,5 +1,5 @@
 import { AgentConfigurationRequestError } from './lib/agent-configuration-request'
-import { recallIntentKey, restoreRecallCardIntents, type RecallCardIntent, type RecallCardIntents } from './lib/recall-card-intent'
+import { recallIntentKey, relocateRecallCardIntents, restoreRecallCardIntents, type RecallCardIntent, type RecallCardIntents } from './lib/recall-card-intent'
 import { sourceFilesQuery, sourceFilesMappingMatches } from '../../shared/source-files'
 import { topicFileDirectory, topicFilesTarget } from './lib/topic-files-address'
 import { dequal } from 'dequal'
@@ -168,7 +168,7 @@ import { browserProfileTextDrafts } from './lib/browser-profile-text-drafts'
 import { noteBlockSelectionKey, restoreNoteBlockSelections, type NoteBlockPresentation } from './lib/note-block-selection'
 import { noteKnowledge, parseNoteFile } from './lib/note-knowledge'
 import { warmLauncherId, warmTerminalForLauncher, type WarmTerminalCreation } from './lib/warm-terminal-preview'
-import { NOTE_FILE_EXTENSION, newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { isNoteMarkdownPath, newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteCreationTitle, noteCreationTarget, noteCreationDisplayWorkspace, noteCreationResourceMatches, noteFilePlacement, type NoteCreationReceipt } from './lib/note-creation'
 import type { NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
 import type { FileOpenPlacement, FileOpenResult, ConfirmedExistingFileSpace } from './lib/file-workbench-state'
@@ -2710,7 +2710,7 @@ async function settleNoteWritten(workspaceId: string, path: string, lifetime: nu
 /** Watch/read and save receipts share this original document reconciliation boundary. */
 async function reconcileNoteRead(workspaceId: string, path: string, lifetime: number, requestId: number,
   result: import('../../shared/contracts').WorkspaceFileReadResult, resourceCurrent = () => true): Promise<boolean> {
-  if (!path.endsWith(NOTE_FILE_EXTENSION)) return false
+  if (!isNoteMarkdownPath(path)) return false
   const key = documentKey(workspaceId, path)
   const owns = () => resourceCurrent() && documentLifetime(key) === lifetime && fileReadRequestIds.get(key) === requestId && Boolean(useAppStore.getState().documents[key])
   await afterNoteComposition(key)
@@ -2956,7 +2956,7 @@ async function refreshFileDocument(
   const sameDiskObservation = (state: AppState) => (state.documentObservationGenerations[key] ?? 0) === beforeReadObservation && state.documentIssues[key] === beforeReadIssue
   const checkedWrite = beforeReadIssue?.kind === 'write-unknown' ? beforeReadIssue : undefined
   const mainWrite = checkedWrite?.attempted.source ? undefined : checkedWrite
-  const noteResource = path.endsWith(NOTE_FILE_EXTENSION) ? watchWorkspaceFileResource(workspaceId, originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph())) : null
+  const noteResource = isNoteMarkdownPath(path) ? watchWorkspaceFileResource(workspaceId, originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph())) : null
   fileReadInFlightCounts.set(key, (fileReadInFlightCounts.get(key) ?? 0) + 1)
   // Observe only this pending check. A resource changing away and back cannot authorize its result.
   let resourceChanged = false
@@ -3658,16 +3658,16 @@ async function enqueueFileSave(
         'WORKSPACE_FILE_RESOURCE_UNCONFIRMED', 'The original workspace is unavailable. Restore it before saving this draft.'))
       return
     }
-    const resourceWatch = surface.path.endsWith(NOTE_FILE_EXTENSION) ? watchWorkspaceFileResource(fileDocumentWorkspace(surface), savedResource) : null
+    const resourceWatch = isNoteMarkdownPath(surface.path) ? watchWorkspaceFileResource(fileDocumentWorkspace(surface), savedResource) : null
     try {
     const generation = state.documentGenerations[currentKey] ?? 0
     const observationGeneration = state.documentObservationGenerations[currentKey] ?? 0
     const savedLifetime = documentLifetime(currentKey)
     let expectedRevision: string | null = document.revision
     if (overwrite) expectedRevision = issue?.kind === 'changed' ? issue.observed.revision : null
-    const header = surface.path.endsWith(NOTE_FILE_EXTENSION) ? readNoteMarkdownHeader(document.content) : undefined
+    const header = isNoteMarkdownPath(surface.path) ? readNoteMarkdownHeader(document.content) : undefined
     let noteAttempt: NoteFileAttempt | undefined
-    if (surface.path.endsWith(NOTE_FILE_EXTENSION)) {
+    if (isNoteMarkdownPath(surface.path)) {
       const baseline = overwrite && issue?.kind === 'changed' ? { content: issue.observed.content, revision: issue.observed.revision }
         : document.noteEditing?.baseline ?? (noteHistoryRevision(document.content) === document.revision ? { content: document.content, revision: document.revision } : undefined)
       const baseContent = baseline?.revision === expectedRevision && noteHistoryRevision(baseline.content) === expectedRevision ? baseline.content : undefined
@@ -6405,7 +6405,9 @@ export async function registerCreatedNote(receipt: NoteCreationReceipt): Promise
 /** Consume the storage owner's exact resource receipt; never rename Tab/Region entities. */
 export async function applyNotesStorageSnapshot(snapshot: NotesStorageInspection): Promise<void> {
   const before = useAppStore.getState()
-  const next = reconcileNotesStorageResources(before, snapshot.resourceChanges, snapshot.directoryChanges)
+  const relocated = reconcileNotesStorageResources(before, snapshot.resourceChanges, snapshot.directoryChanges)
+  const recallCardIntents = relocateRecallCardIntents(before.recallCardIntents, snapshot.resourceChanges)
+  const next = recallCardIntents === before.recallCardIntents ? relocated : { ...relocated, recallCardIntents }
   reconcileNotesLauncherDrafts(snapshot.resourceChanges, snapshot.directory)
   if (next !== before) {
     for (const change of snapshot.resourceChanges) {
@@ -11143,7 +11145,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const document = get().documents[key]
       if (knowledgeSurfacePresented(navigation.mainSurface, 'survey') && placement?.projection?.presentationId === 'survey-workbench' &&
         placement.projection.entity.kind === 'zone' && placement.projection.entity.zoneId === placement.space.zoneId &&
-        path.endsWith(NOTE_FILE_EXTENSION) && document && parseNoteFile(document).status === 'valid') {
+        isNoteMarkdownPath(path) && document && parseNoteFile(document).status === 'valid') {
         get().setSurveyZoneCollected(placement.space.zoneId, true)
       }
       if (placement?.focus === true && placement.selection && resourceCurrent()) {
@@ -12171,7 +12173,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async refreshNoteDirectorySources(tabId, regionId) {
     const captured = get(), surface = fileSurface(captured.tabs[tabId], regionId)
-    if (!surface || !surface.path.endsWith(NOTE_FILE_EXTENSION)) return undefined
+    if (!surface || !isNoteMarkdownPath(surface.path)) return undefined
     const resource = captured.config?.workspaces.find(workspace => workspace.id === surface.workspaceId)
     if (!resource) return undefined
     const key = noteDirectorySourceKey(resource.id, surface.path), directory = surface.path.slice(0, Math.max(0, surface.path.lastIndexOf('/')))
@@ -12190,7 +12192,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const entries = await api.files.readDirectory(resource.id, directory)
       if (!resourceCurrent()) throw new Error('The Note directory resource changed while reading. Its original paths and content are retained.')
       if (get().noteDirectorySources[key] !== read) return get().noteDirectorySources[key]
-      read = { ...read, paths: [...new Set(entries.filter(entry => !entry.isDirectory && entry.path.endsWith(NOTE_FILE_EXTENSION)).map(entry => entry.path))] }; publish()
+      read = { ...read, paths: [...new Set(entries.filter(entry => !entry.isDirectory && isNoteMarkdownPath(entry.path)).map(entry => entry.path))] }; publish()
       // Existing File Regions alone grant a content read. Closed sources remain explicit unread facts.
       for (const path of read.paths) {
         if (!resourceCurrent()) throw new Error('The original Note directory resource changed; no further source was read.')

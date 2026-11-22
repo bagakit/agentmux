@@ -1,6 +1,7 @@
 import { notesStorageInspection, parseNotesStorageParams, type NotesStorageMethod, type NotesStorageParamsMap, type NotesStorageResultMap } from '@agentmux/core'
 import { writeOriginalNoteResource } from '@agentmux/host/note-resource-write'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { LEGACY_NOTE_FILE_EXTENSION } from '@agentmux/core/note-format-metadata'
 import { AgentMuxNotesStorage, validateNotesStorageChange, type NotesStorageChange, type NotesStorageSnapshot } from '@agentmux/core/notebook-store'
 import type { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import type { WorkspaceRecord, WorkspaceFileWriteInput } from '../shared/contracts.js'
@@ -31,12 +32,15 @@ export class NotesStorageOwner {
       operation => prepareLegacyPendingConversion(operation, stagingDirectory))
     else await this.storage.resume()
     const current = await this.inspect()
-    await this.storage.convert({ operationId: 'convert-original-note-markdown:' + mintObjectId(), expectedDirectory: current.directory },
-      snapshot => prepareLegacyNotesConversion(snapshot, { directory: current.directory,
-        stagingDirectory, workspaces: this.config.current.workspaces }))
+    await this.convertMarkdown(current.directory, 'convert-original-note-markdown:' + mintObjectId())
     const scratch = this.config.current.workspaces.find(w => w.id === SCRATCH_WORKSPACE_ID)
-    if (scratch) await this.storage.bootstrap({ catalogPath: legacyCatalogPath, workspace: scratch, destinationWorkspaceId: NOTES_WORKSPACE_ID })
-    else await this.storage.resume()
+    if (scratch) {
+      const adopted = await this.storage.bootstrap({ catalogPath: legacyCatalogPath, workspace: scratch, destinationWorkspaceId: NOTES_WORKSPACE_ID })
+      if (adopted.operation?.resourceChanges.some(change => change.from.workspaceId === SCRATCH_WORKSPACE_ID &&
+        change.to.workspaceId === NOTES_WORKSPACE_ID && change.to.path.toLowerCase().endsWith(LEGACY_NOTE_FILE_EXTENSION))) {
+        await this.convertMarkdown(adopted.directory, 'rename-adopted-note-markdown:' + mintObjectId())
+      }
+    }
     return this.reconcile(await this.inspect())
   }
   async change(input: NotesStorageChange) {
@@ -49,13 +53,18 @@ export class NotesStorageOwner {
       else await this.storage.resume()
       return this.reconcile(await this.inspect(input.operationId))
     }
-    if (input.directory === current.directory && input.expectedDirectory === current.directory) return this.reconcile(await this.storage.convert({ operationId: input.operationId, expectedDirectory: input.expectedDirectory },
-      snapshot => prepareLegacyNotesConversion(snapshot, { directory: current.directory, stagingDirectory: join(dirname(this.storage.locatorPath), 'note-conversion-staging'), workspaces: this.config.current.workspaces })))
+    if (input.directory === current.directory && input.expectedDirectory === current.directory) return this.reconcile(await this.convertMarkdown(current.directory, input.operationId))
     if (this.config.current.workspaces.some(workspace => workspace.id !== NOTES_WORKSPACE_ID && workspaceLocationKey(workspace.hostId, workspace.path) === workspaceLocationKey('local', input.directory))) throw Object.assign(new Error('This directory already belongs to another Workspace. Choose a separate Notes directory; the original files and workspace are kept.'), { code: 'NOTES_STORAGE_INPUT_INVALID' })
     return this.reconcile(await this.storage.change(input))
   }
   async write<T>(workspace: WorkspaceRecord, input: Pick<WorkspaceFileWriteInput, 'path'>, save: (owner: WorkspaceRecord) => Promise<T>): Promise<T> {
     return writeOriginalNoteResource(this.storage, workspace, input, save)
+  }
+
+  private convertMarkdown(directory: string, operationId: string) {
+    return this.storage.convert({ operationId, expectedDirectory: directory },
+      snapshot => prepareLegacyNotesConversion(snapshot, { directory,
+        stagingDirectory: join(dirname(this.storage.locatorPath), 'note-conversion-staging'), workspaces: this.config.current.workspaces }))
   }
 
   async confirmResources(snapshot: NotesStorageSnapshot) {
