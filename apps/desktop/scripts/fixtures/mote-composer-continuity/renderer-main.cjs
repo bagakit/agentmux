@@ -37,7 +37,9 @@ app.whenReady().then(async () => {
   }
   await click('js:' + editor)
   await win.webContents.insertText('保留这个想法，先把问题写下来。')
-  await read('window.originalComposer=' + editor + ';(()=>{const text=window.originalComposer.querySelector("p").firstChild;const r=document.createRange();r.setStart(text,3);r.setEnd(text,7);getSelection().removeAllRanges();getSelection().addRange(r)})()')
+  await until(editor + '.editor.getText() === "保留这个想法，先把问题写下来。"')
+  await read('window.originalComposer=' + editor + ';window.originalComposer.editor.commands.setTextSelection({from:4,to:8})')
+  await until('getSelection().toString() === "个想法，"')
   await capture('01-reading-fixed-input-dark')
   win.webContents.debugger.attach('1.3')
   await win.webContents.debugger.sendCommand('Animation.enable')
@@ -54,6 +56,13 @@ app.whenReady().then(async () => {
   for (const dimension of ['x', 'y', 'width', 'height']) assert.ok(Math.abs(result.operations[0].frame.bounds[dimension] - result.operations[2].frame.bounds[dimension]) <= 1,
     'The editing anchor stays fixed as Main controls arrive: ' + dimension)
   assert.equal(await read('getSelection().toString()'), '个想法，')
+  const messageTools = panel + '.querySelector(".mote-composer-surface")'
+  await click('js:' + messageTools + '.querySelector(\'button[aria-label="Show Terminal"]\')')
+  await until(messageTools + '.querySelector(\'button[aria-label="Show Activity"]\')')
+  assert.equal(await read(editor + '===window.originalComposer'), true)
+  await capture('03a-terminal-mode-original-message-tool')
+  await click('js:' + messageTools + '.querySelector(\'button[aria-label="Show Activity"]\')')
+  await until(messageTools + '.querySelector(\'button[aria-label="Show Terminal"]\')')
   await click('js:' + editor); win.webContents.selectAll(); await win.webContents.insertText('继续写下一个问题，原草稿仍在这里。')
   assert.equal(await read(editor + '===window.originalComposer'), true)
   win.setContentSize(760, 720); await read('window.moteComposerCapture.theme(true)')

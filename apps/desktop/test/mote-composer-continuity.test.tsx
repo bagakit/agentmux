@@ -62,6 +62,7 @@ async function openReading() {
  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
  await vi.waitFor(() => expect(app.panel().querySelector('.mote-start[data-mode=reading]')).not.toBeNull())
  expect(editor()).not.toBeNull()
+ expect(app.panel().querySelector('.mote-composer-surface [aria-label="Reference files for the Agent to read"]')).toBeNull()
 }
 async function land() {
  await act(async () => release())
@@ -94,6 +95,28 @@ it('actual App keeps one editor, selection, composition and Mote text while its 
  expect(useLauncherState.getState().drafts[draftKey()]?.prompt).toBe('')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Independent Session draft B')
  expect(editor()).toBe(original); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
+}, 30_000)
+
+it('keeps the floating Main Message Tool when the original workface changes to Terminal', async () => {
+ await openReading(); await land()
+ const original = editor()
+ await moteType(original, 'Keep this Main question')
+ expect(button('Show Terminal')).toBeDefined()
+ await act(async () => useAppStore.getState().setViewMode(defaultAgent.id, 'terminal', { focus: false }))
+ await settleMoteApp()
+
+ expect(editor()).toBe(original)
+ expect(original.textContent).toBe('Keep this Main question')
+ expect(button('Show Activity')).toBeDefined()
+ expect(app.panel().querySelectorAll('.mote-composer-surface .tiptap')).toHaveLength(1)
+ expect(button('Send').disabled).toBe(false)
+ await moteClick(button('Send'))
+ await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+ expect(submit.mock.calls[0]![0]).toEqual(defaultAgent.control)
+ expect(submit.mock.calls[0]![1]).toBe('Keep this Main question')
+ expect(submit.mock.calls[0]![4]?.moteMain?.expectedRoleRevision).toBe('saved-role')
+ expect(app.launch).not.toHaveBeenCalled()
+ expect(app.stop).not.toHaveBeenCalled()
 }, 30_000)
 
 it('actual Main history recall edits and restores only the Mote draft, keeping the independent Session draft', async () => {
