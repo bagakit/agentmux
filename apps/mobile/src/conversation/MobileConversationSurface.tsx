@@ -22,6 +22,7 @@ import type { AgentInputMoteSource, AgentSessionUserMessage } from '@agentmux/co
 import type { InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
+import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
 import { AgentInteractionCard } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { NativeProcessObservation } from '@agentmux/client-ui/components/NativeProcessObservation'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
@@ -224,6 +225,10 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired,
       session: conversationStatus.session, sessionState: conversationStatus.metadata.state, timeline: reading.timeline, connection, disconnected: reading.disconnected, visible, refresh: reading.refresh })
+  const draftCopyIdentity = useMemo(() => ({ local, textDraftKey, draft }), [local, textDraftKey, draft])
+  const draftCopy = useContentCopyAction(draftCopyIdentity, platform.copyText, visible && Boolean(local.notice))
+  const clipboardFeedback = copyNotice ?? (draftCopy.state === 'copied' ? '已复制当前草稿。'
+    : draftCopy.state === 'failed' ? `草稿未复制${draftCopy.error === undefined ? '。' : `：${errorMessage(draftCopy.error)}`}` : null)
   useMobileWebUpdateSafetyOwner(() => {
     if (local.saveIssue || local.recordChanged || local.hasUnconfirmedSave) return '草稿或操作尚未确认保存在设备上。请先恢复设备存储并保存，再更新网页。'
     if (hasAnyPreparation() || [...local.attempts.entries()].some(([key, item]) => item.phase === 'sending' && !isDispatchedPrompt(key, item)) ||
@@ -560,8 +565,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       {local.notice ? <MobileNotice identity={[local.notice]} className="mobile-conversation__notice" role="status">{local.notice}
         {local.canSave ? <button type="button" onClick={() => { void local.save().then(() => { if (mounted.current) redraw(value => value + 1) }); redraw(value => value + 1) }}>重试保存</button> : null}
         <button type="button" disabled={!draft} onClick={() => {
-          void platform.copyText(draft, error => setCopyNotice(`草稿未复制：${errorMessage(error)}`))
-            .then(copied => { if (copied) setCopyNotice('已复制当前草稿。') })
+          setCopyNotice(null)
+          void draftCopy.copy(draft)
         }}>复制当前草稿</button>
         {local.recordChanged ? <button type="button" onClick={() => {
           void platform.copyText(local.exportBackup(), error => setCopyNotice(`本页备份未复制：${errorMessage(error)}`))
@@ -711,7 +716,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         {retainedAttempts.length ? <details className="mobile-retained-prompts"><summary>保留的消息 ({retainedAttempts.length})</summary>
           {retainedAttempts.map(renderPromptAttempt)}
         </details> : null}
-        {copyNotice ? <MobileNotice kind="feedback" identity={[copyNotice]} role="status">{copyNotice}</MobileNotice> : null}
+        {clipboardFeedback ? <MobileNotice kind="feedback" identity={[clipboardFeedback]} role="status">{clipboardFeedback}</MobileNotice> : null}
         {postureMessage ? <MobileNotice kind="feedback" identity={[agentSessionId, runId, postureMessage]} role="status">{postureMessage}</MobileNotice> : null}
         </div>
       </div>
