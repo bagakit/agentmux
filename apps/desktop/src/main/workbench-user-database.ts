@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { durableWriteFile, DurableWriteError, snapshotRecoverySqlite } from '@agentmux/core'
 import { parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible,
   type WorkbenchInputArchivePage, type WorkbenchInputArchiveQuery, type WorkbenchInputQueueDelta, type WorkbenchUserStateReceipt } from '../shared/workbench-user-state.js'
-import { recoveryUnavailable } from './workbench-recovery-restore.js'
+import { holdRecoveredLaunchRequests, recoveryUnavailable } from './workbench-recovery-restore.js'
 
 type JsonObject = Record<string, unknown>
 type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchInputQueueDelta }
@@ -436,15 +436,16 @@ export async function holdRecoveredWorkbenchDatabase(bytes: Buffer, expected?: s
     const database = databaseAt(path, expected)
     try {
       transaction(database, () => {
+        let changed = false
         const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'state' AND name = 'pendingAgentLaunches'").get()
         if (row) {
           const launches = JSON.parse(String(row.body))
-          if (!object(launches)) throw recoveryUnavailable('DESKTOP_RECOVERY_PENDING_LAUNCH_UNCONFIRMED')
-          if (Object.keys(launches).length) throw Object.assign(
-            recoveryUnavailable('DESKTOP_RECOVERY_PENDING_LAUNCH_UNCONFIRMED'), { agentSessionIds: Object.keys(launches) })
+          if (holdRecoveredLaunchRequests(launches)) {
+            database.prepare("UPDATE document_rows SET body = ? WHERE scope = 'state' AND name = 'pendingAgentLaunches'").run(JSON.stringify(launches))
+            changed = true
+          }
         }
         const hold = database.prepare('UPDATE input_queue SET body = ? WHERE ordinal = ?')
-        let changed = false
         for (const row of database.prepare('SELECT ordinal, body FROM input_queue WHERE operation_id IS NOT NULL').all()) {
           const entry = JSON.parse(String(row.body))
           if (!object(entry)) throw recoveryUnavailable('DESKTOP_RECOVERY_QUEUE_INVALID')

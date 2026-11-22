@@ -68,11 +68,7 @@ export async function prepareWorkbenchRecoveryMembers(members: RecoveryRestoreMe
 export function holdRecoveredWorkbenchDocument(raw: string): string {
   const envelope = JSON.parse(raw), state = envelope?.state
   if (!state || typeof state !== 'object' || Array.isArray(state) || typeof envelope.version !== 'number' || !Number.isFinite(envelope.version)) throw recoveryUnavailable('WORKBENCH_USER_STATE_INVALID')
-  const launches = state.pendingAgentLaunches
-  if (launches !== undefined && (!launches || typeof launches !== 'object' || Array.isArray(launches))) throw recoveryUnavailable('DESKTOP_RECOVERY_PENDING_LAUNCH_UNCONFIRMED')
-  // A backup is not the original Core creation admission. Do not turn an old
-  // launch selector into a fresh permission to create or dispatch its prompt.
-  if (launches && Object.keys(launches).length) throw Object.assign(recoveryUnavailable('DESKTOP_RECOVERY_PENDING_LAUNCH_UNCONFIRMED'), { agentSessionIds: Object.keys(launches) })
+  holdRecoveredLaunchRequests(state.pendingAgentLaunches)
   const queues = state.agentSteerQueues
   if (queues !== undefined) {
     if (!queues || typeof queues !== 'object' || Array.isArray(queues)) throw recoveryUnavailable('DESKTOP_RECOVERY_QUEUE_INVALID')
@@ -82,4 +78,16 @@ export function holdRecoveredWorkbenchDocument(raw: string): string {
     }
   }
   return JSON.stringify(envelope) + '\n'
+}
+
+/** Keep the exact request with the explicit-recovery state consumed by the existing Launcher. */
+export function holdRecoveredLaunchRequests(launches: unknown): boolean {
+  if (!launches || typeof launches !== 'object' || Array.isArray(launches)) return false
+  let changed = false
+  for (const value of Object.values(launches)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || !value.request || value.requestIssue !== undefined) continue
+    value.requestIssue = { code: 'AGENT_CREATION_UNCONFIRMED', message: 'Restored from backup. Check the original creation before retrying.' }
+    changed = true
+  }
+  return changed
 }
