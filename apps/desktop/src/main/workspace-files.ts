@@ -100,7 +100,7 @@ const expectedRoot = process.argv[2]
 
 async function currentDirectory() {
   const cwd = await realpath('.')
-  if (cwd !== expectedRoot && !cwd.startsWith(expectedRoot + sep)) {
+  if (cwd !== expectedRoot && !cwd.startsWith(expectedRoot.endsWith(sep) ? expectedRoot : expectedRoot + sep)) {
     throw Object.assign(new Error('Path escapes the workspace root'), { code: 'WORKSPACE_PATH_ESCAPE' })
   }
   return cwd
@@ -160,9 +160,7 @@ try {
 function remotePathWithin(root: string, requested: string): string {
   const normalizedRoot = posix.resolve(root)
   const target = posix.resolve(normalizedRoot, requested)
-  if (target !== normalizedRoot && !target.startsWith(`${normalizedRoot}/`)) {
-    throw new Error('Path escapes the workspace root')
-  }
+  assertRealPathWithin(normalizedRoot, target, '/')
   return target
 }
 

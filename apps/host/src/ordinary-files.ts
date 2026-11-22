@@ -51,7 +51,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { sep } from 'node:path'
 ${LOCAL_FILE_LIST_SOURCE}
 const request = JSON.parse(process.argv[1]), root = process.argv[2]
-async function current() { const path = await realpath('.'); if (path !== root && !path.startsWith(root + sep)) throw Error('Path escapes the workspace root') }
+async function current() { const path = await realpath('.'); if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) throw Error('Path escapes the workspace root') }
 try {
  await current(); process.stderr.write('AGENTMUX_WORKSPACE_READY\n')
  for await (const _chunk of process.stdin) {}
@@ -76,15 +76,17 @@ export function fileBytesAreBinary(bytes: Uint8Array): boolean {
 export function localPathWithin(root: string, requested: string): string {
   const normalizedRoot = resolve(root)
   const target = resolve(normalizedRoot, requested)
-  if (target !== normalizedRoot && !target.startsWith(`${normalizedRoot}${sep}`)) {
-    throw new Error('Path escapes the workspace root')
-  }
+  assertRealPathWithin(normalizedRoot, target, sep)
   return target
 }
 
 
+function withinWorkspace(root: string, target: string, separator: string): boolean {
+  return target === root || target.startsWith(root.endsWith(separator) ? root : root + separator)
+}
+
 export function assertRealPathWithin(root: string, target: string, separator: string): void {
-  if (target !== root && !target.startsWith(`${root}${separator}`)) {
+  if (!withinWorkspace(root, target, separator)) {
     throw new Error('Path escapes the workspace root')
   }
 }
@@ -132,7 +134,7 @@ export async function localReadablePath(owner: string | FileWorkspace, requested
     seen.add(target)
   }
   // The worker pins the already resolved read location. No write operation uses this boundary.
-  const identityWithinWorkspace = realRoot === sep || target === realRoot || target.startsWith(realRoot + sep)
+  const identityWithinWorkspace = withinWorkspace(realRoot, target, sep)
   return { target, identityWithinWorkspace, root: identityWithinWorkspace ? realRoot : (await stat(target)).isDirectory() ? target : dirname(target) }
 }
 
