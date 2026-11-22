@@ -54,6 +54,74 @@
 .session-takeover__issue p { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-takeover__issue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+/* Ordinary handoff uses the Launcher's realm art and working column. */
+.session-takeover--handoff {
+  container: handoff / inline-size;
+  padding: clamp(16px, 4%, 40px);
+  background: var(--surface-0);
+}
+.session-takeover--handoff .session-takeover__content { width: min(720px, 100%); }
+.session-takeover--handoff .session-takeover__heading {
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  min-block-size: clamp(112px, 23cqi, 172px);
+  padding-block: var(--sp-6);
+  margin: 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.session-takeover__banner {
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: 64%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: right center;
+  mask-image: linear-gradient(90deg, transparent, #000 55%, #000 88%, transparent), linear-gradient(180deg, transparent, #000 22%, #000 76%, transparent);
+  mask-composite: intersect;
+  opacity: .66;
+  pointer-events: none;
+}
+[data-appearance='light'] .session-takeover__banner { opacity: .24; }
+.session-takeover--handoff .session-takeover__heading-copy { min-width: 0; max-width: 68%; }
+.session-takeover--handoff .session-takeover__heading h2 {
+  font-size: clamp(25px, 5.4cqi, 44px);
+  font-weight: 600;
+  letter-spacing: -.045em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+.session-takeover--handoff .session-takeover__origin { margin: var(--sp-5) 0 0; gap: var(--sp-3); color: var(--text-2); }
+.session-takeover--handoff .session-takeover__origin > .session-takeover__from { flex: none; color: var(--text-3); }
+.session-takeover--handoff .session-takeover__origin > [title] { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
+.session-takeover--handoff .session-takeover__cancel { align-self: start; color: var(--text-2); background: var(--surface-1); }
+.session-takeover__route {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: var(--sp-4) var(--sp-7);
+  align-items: start;
+  padding-block: var(--sp-6);
+  border-bottom: 1px solid var(--line-soft);
+}
+.session-takeover__route label, .session-takeover__start {
+  display: block;
+  margin: 0 0 var(--sp-3);
+  color: var(--text-2);
+  font: 600 var(--fs-meta)/1.5 var(--font-sans);
+}
+.session-takeover__route .session-takeover__placement { margin: 0; }
+.session-takeover__route .session-takeover__placement summary { padding-block: 0; color: var(--text-2); line-height: 1.5; }
+.session-takeover__route .selection-field { min-height: 32px; }
+.session-takeover__route .session-takeover__placement .selection-field { margin-top: var(--sp-3); }
+.session-takeover__start { margin: var(--sp-6) 0 var(--sp-3); }
+.session-takeover--handoff .session-takeover__footer { margin-top: var(--sp-2); }
+@container handoff (max-width: 460px) {
+  .session-takeover__route { grid-template-columns: minmax(0, 1fr); }
+  .session-takeover--handoff .session-takeover__heading-copy { max-width: 75%; }
+}
+
 .agent-surface:has(> .session-takeover--promotion:not([hidden])) { isolation: isolate; }
 .workbench-region:has(.session-takeover--promotion:not([hidden])) > .workbench-region__close { visibility: hidden; }
 .session-takeover--promotion {
