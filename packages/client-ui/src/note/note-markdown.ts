@@ -230,7 +230,7 @@ function rawFenceContent(node: Md, body: string): JSONContent {
   return { type: 'noteRawBlock', attrs: { source, format: node.meta, blockId: null } }
 }
 
-function sourceRange(node: Pick<Md, 'position'>, bodyOffset: number): NoteSourceRange | undefined {
+function sourceRange(node: { position?: Md['position'] }, bodyOffset: number): NoteSourceRange | undefined {
   const start = node.position?.start.offset, end = node.position?.end.offset
   return start === undefined || end === undefined ? undefined : { start: bodyOffset + start, end: bodyOffset + end }
 }
