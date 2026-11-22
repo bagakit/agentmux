@@ -138,9 +138,11 @@ pnpm check           # typecheck + fast + native + all builds
 
 将相同 fixture 和 Electron 版本的原基线与候选配成至少三组，交替运行顺序。`node apps/desktop/scripts/verify-conversation-continuity-costs.mjs --input <配对文件>` 读取 JSON 的 `pairs`，每项的 `baseline` 与 `candidate` 指向各自 `receipt.json`，`restart` 指向同一候选的方向与重启回执。检查器核对实际候选和样本身份，同时比较从原 Activity 启动呈现与从第一条读取请求起算的最新正文时延，并输出追加、回翻、分位数和观察到的波动。`pnpm test:fast` 编译后通过 `pnpm test:conversation-reading-cost` 运行分片与 [Core 阅读成本套件](../../packages/core/test/vitest.conversation-reading-cost.config.mts)，持续检查确定性工作量上限。
 
-交付检查默认要求候选测量和原工作面重启回执对应当前工作树的 Git HEAD，并检查所有配对运行时段互不重叠。各轮配对与恢复使用相同的测量夹具文件，包含进程引导、来源生成和长任务采集。所有配对使用同一 Electron 版本。复算历史回执时追加 `--offline`，保留原记录、重启与性能判据。
+交付检查默认要求候选测量和原工作面重启回执对应当前工作树的 Git HEAD，并检查所有配对运行时段互不重叠。各轮配对与恢复使用相同的测量夹具文件，包含进程引导、来源生成和长任务采集。所有配对使用同一 Electron 版本。复算历史回执时追加 `--offline`，没有阶段观测的历史配对沿原全程判据复算。
 
 计时轮的事件标记只记录时间与事件详情。首读、追加和翻页从原记录的实际正文取得时点，正文占位和展开按钮不计。截图由独立行为或图审场景采集。先冻结原全程指标，再在同一可见 Renderer 继续采样至 Earlier 正文出现后 250 ms，检查实际 rAF 跨过该时点。阶段报告保留完整帧间隔和按各阶段分摊的长任务阻塞，排除原 Activity 意图之前的任务，避免样本时长不同掩盖开屏或读完后才发生的卡顿。
+
+全程帧间隔 P95 和 P99 用于诊断。交互提早完成会减少平滑帧，可能单独抬高这两个分位。交付检查比较各用户阶段的最长帧间隔、超过 50 ms 的累计帧等待和长任务阻塞，并检查首次帧等待。各项沿同场景、同阶段的配对波动判断持续回退。正文可读时延、读取次数和传输量独立验收。
 
 跨设备执行有独立 Gate。本机入口 `node packages/core/scripts/verify-cross-host-execution.mjs --mutations` 编译 Core，运行变异、公开 CLI／RPC 与原生工具样例。双机入口 `node packages/core/scripts/verify-cross-host-execution-remote.mjs --receipt "$receipt"` 消费同一已安装候选和原目标授权，核对两种分端方向的 Reader Gap、性能及 Desktop 重启证据。项目侧 Native 更换可单独用 `--mode executor-recovery --direction remote-agent` 验证，核对原 Agent 和 frontend 的 Run、PID、旧工具效果及新连接的真实文件回包。该模式的结果只覆盖项目在协调器本机的方向，以及原 frontend 接受新 Provider 连接的能力。覆盖范围与原生证据见 [本机 Gate](../../packages/core/scripts/verify-cross-host-execution.mjs)、[双机 Gate](../../packages/core/scripts/verify-cross-host-execution-remote.mjs)和[验收汇合](../../packages/core/scripts/fixtures/cross-host-execution-complete.mjs)。
 
