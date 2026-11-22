@@ -76,6 +76,6 @@ describe('PMO teams topic floating workspace state', () => {
     const output = container.querySelector('output')!
     expect(output.dataset.target).toBe('pmo-demand-one')
     expect(output.dataset.preview).toBe('false')
-    expect(output.dataset.keys).toBe('open,preview,targetTabId,targetTopicId')
+    expect(output.dataset.keys).toBe('inboxGroups,linkedMotes,open,preview,targetTabId,targetTopicId')
   })
 })
