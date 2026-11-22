@@ -13,7 +13,7 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, executorDetectionKey, prepareRendererUpdate } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { takeOverSession, takeoverInput, takeoverRequestId, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
+import { takeOverSession, takeoverExecution, takeoverInput, takeoverRequestId, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
@@ -111,6 +111,18 @@ async function mountPicker(onClose = vi.fn()) {
 
 // Built-in Takeover creation is owned by takeover-flow and takeover-flow-main.
 // This suite owns original menu/Stage cancellation, experience review and custom derived actions.
+
+it('reuses the original presentation lookup across Regions and preserves conflicting source facts', () => {
+  let unrelatedReads = 0
+  const unrelated = { ...original, get id() { unrelatedReads++; return 'other-presentation' } }
+  useAppStore.setState({ sessions: [original, unrelated] })
+  expect(takeoverExecution(original.id, [])?.hostId).toBe(original.control.hostId)
+  const afterFirstLookup = unrelatedReads
+  for (let i = 0; i < 100; i++) expect(takeoverExecution(original.id, [])?.executorId).toBe(original.executorId)
+  expect(unrelatedReads).toBe(afterFirstLookup)
+  useAppStore.setState({ sessions: [original, { ...original }] })
+  expect(takeoverExecution(original.id, [])).toBeNull()
+})
 
 it('the real Agent Region exposes Take over and opening/cancelling keeps its draft without launching', async () => {
   const launch = launchBoundary(), stop = vi.spyOn(api.sessions, 'stop')
