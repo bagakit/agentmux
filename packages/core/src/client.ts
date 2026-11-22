@@ -2017,11 +2017,17 @@ export class AgentMuxClient {
       })
       // list() 补齐 App 不在运行期间的终局；刚装好的事件订阅只提供此后的新变化。
       this.assertConnectionEpoch(epoch)
-      this.synchronizeAgentRuns(runs)
+      const byRunId = new Map(runs.map(run => [run.runId, run]))
+      const initialSessions = this.registry.list()
+      for (const session of initialSessions) {
+        const run = byRunId.get(session.run.runId)
+        if (run) this.assertAgentRun(session, run)
+      }
       observing('Hook restoration')
-      await this.tryRestoreHookIngress(runs)
+      await this.tryRestoreHookIngress(runs, initialSessions)
       this.assertConnectionEpoch(epoch)
-      for (const session of this.registry.list()) {
+      const handshakeSessions = this.registry.list()
+      for (const session of handshakeSessions) {
         const observation = this.currentHookIngressObservation(session)
         if (observation?.phase === 'listen' || observation?.phase === 'binding')
           this.sessionObservationRetries.queue({ session, epoch }, 'hook')
@@ -2030,8 +2036,8 @@ export class AgentMuxClient {
       // Store/identity invariants still fail this observation; auxiliary errors do not.
       observing('terminal capability observation')
       const handshakeErrors: unknown[] = []
-      await Promise.all(this.registry.list().map(async (session) => {
-        const run = runs.find((candidate) => candidate.runId === session.run.runId)
+      await Promise.all(handshakeSessions.map(async (session) => {
+        const run = byRunId.get(session.run.runId)
         if (run?.state.type !== 'running') return
         try {
           await this.ensureTerminalHandshakeOrDegrade(session, run)
@@ -2080,8 +2086,7 @@ export class AgentMuxClient {
       // Native status is semantic evidence, independent of terminal Attachment/PTY traffic.
       // Each contribution owns one exact retained source and reads only its changed bytes.
       observing('native status observation')
-      await Promise.all(this.registry.list().filter(session => runs.some(run =>
-        run.runId === session.run.runId && run.state.type === 'running')).map(async session => {
+      await Promise.all(this.registry.list().filter(session => byRunId.get(session.run.runId)?.state.type === 'running').map(async session => {
         await this.ensureNativeStatusObservation(session)
       }))
       // 缓刑期的起点。写在这里而不是只写在 `restored` 那侧，是因为首次 connect 也是「连接变健康」——
@@ -2093,9 +2098,10 @@ export class AgentMuxClient {
       this.connectionHealthySince = Date.now()
       void this.messageNotifications.restore()
       void this.moteInputs.restore()
-      this.recovery.restore(this.registry.list().filter(session => !unavailable.has(session.run.runId)))
-      for (const session of this.registry.list()) {
-        if (runs.some(run => run.runId === session.run.runId && run.state.type === 'running')) {
+      const recoverySessions = this.registry.list()
+      this.recovery.restore(recoverySessions.filter(session => !unavailable.has(session.run.runId)))
+      for (const session of recoverySessions) {
+        if (byRunId.get(session.run.runId)?.state.type === 'running') {
           this.queueNativeIdentityCapture(session)
         }
       }
@@ -11039,6 +11045,7 @@ export class AgentMuxClient {
   }
 
   private async recoverPendingInteractionResponses(runs: readonly CtxmuxAdapterRun[], sessions = this.registry.list()): Promise<void> {
+    let byRunId: Map<string, CtxmuxAdapterRun> | undefined
     for (const session of sessions) {
       const pending = session.pendingInteraction
       if (!pending || session.nativeSourceObservation) continue
@@ -11053,7 +11060,8 @@ export class AgentMuxClient {
       }
       const response = pending.response
       if (!response || pending.request.evidence.source !== 'native-hook' || pending.nativeInput) continue
-      const run = runs.find(candidate => candidate.runId === session.run.runId)
+      byRunId ??= new Map(runs.map(run => [run.runId, run]))
+      const run = byRunId.get(session.run.runId)
       if (!run || run.acceptedInputBytes === null || run.acceptedInputBytes < response.inputByteRange.endByte) {
         this.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId,
           code: 'AGENT_INTERACTION_UNCONFIRMED',
@@ -11092,14 +11100,6 @@ export class AgentMuxClient {
     // 恢复期主动停掉的 uncommitted run 也是「我们关的」——记下意图，让其退出事件同样归为 user-stopped。
     this.stopRequestedRuns.add(runId)
     await this.kernel.stop(await this.kernel.prepareStop(runId))
-  }
-
-  private synchronizeAgentRuns(runs: readonly CtxmuxAdapterRun[]): void {
-    const runsById = new Map(runs.map((run) => [run.runId, run]))
-    for (const session of this.registry.list()) {
-      const run = runsById.get(session.run.runId)
-      if (run) this.assertAgentRun(session, run)
-    }
   }
 
   private projectCurrentActivity(session: Pick<AgentMuxAgentSession, 'agentSessionId' | 'run' | 'nativeHandle' |
@@ -11360,12 +11360,12 @@ export class AgentMuxClient {
     return restoring
   }
 
-  private async tryRestoreHookIngress(runs: readonly CtxmuxAdapterRun[]): Promise<void> {
+  private async tryRestoreHookIngress(runs: readonly CtxmuxAdapterRun[], sessions = this.registry.list()): Promise<void> {
     const live = new Set(runs.filter(run => run.state.type === 'running').map(run => run.runId))
     for (const [id, observation] of this.hookIngressObservations) {
       if (this.registry.findByRun(observation.run)?.agentSessionId !== id) this.hookIngressObservations.delete(id)
     }
-    await Promise.all(this.registry.list().filter(session => live.has(session.run.runId)).map(session => this.restoreHookBinding(session)))
+    await Promise.all(sessions.filter(session => live.has(session.run.runId)).map(session => this.restoreHookBinding(session)))
   }
 
   private async requireHookIngressOwner(): Promise<void> {
