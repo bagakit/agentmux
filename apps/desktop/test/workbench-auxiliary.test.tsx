@@ -287,7 +287,8 @@ it('bookmark recovery is independent of opening the workbench and keeps exact ea
   const entered = barrier(), release = barrier(), values = auxiliaryUserValues()
   const [source] = JSON.parse(values.fragments.agentBookmarks).bookmarks
   const retained = (agentSessionId: string) => ({ ...source, agentSessionId, key: JSON.stringify(['local', agentSessionId]) })
-  const original = retained('original-agent'), moved = retained('moved-agent'), closed = retained('closed-agent')
+  const original = retained('original-agent'), closed = retained('closed-agent')
+  const moved = { ...retained('moved-agent'), sourceRuntimeId: 'original-bookmark-runtime' }
   values.fragments.agentBookmarks = JSON.stringify({ version: 1, bookmarks: [original, moved, closed, source] })
   const startup = fixture(false, { name: 'agentBookmarks', enter: entered.resolve, release: release.promise }, values)
   try {
@@ -322,6 +323,7 @@ it('bookmark recovery is independent of opening the workbench and keeps exact ea
       label: 'New visible reading', workspaceName: 'Original', bounds: pendingBounds })
     await act(async () => {
       pin(moved.agentSessionId); bookmarks.setBounds(moved.key, changedBounds)
+      bookmarks.updateSnapshot(moved.key, { label: 'Earlier provisional projection', workspaceName: 'Original', excerpt: 'Other source' })
       bookmarks.remove(closed.key); pin('new-agent')
       input.value = 'Original input in use'; input.focus()
     })

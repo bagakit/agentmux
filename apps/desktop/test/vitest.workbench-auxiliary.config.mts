@@ -18,6 +18,8 @@ const mutations = {
     'initializeMoteFloatingPreferences(), agentBookmarks.retry()])'],
   'replace-unread-bookmark': ['apps/desktop/src/renderer/src/lib/agent-bookmarks.ts', '(edit.remove ? undefined : byKey.get(key)) ?? edit.pin',
     'edit.pin ?? (edit.remove ? undefined : byKey.get(key))'],
+  'replace-bookmark-source': ['apps/desktop/src/renderer/src/lib/agent-bookmarks.ts', 'edit.snapshot && edit.snapshot.sourceRuntimeId === base.sourceRuntimeId ? edit.snapshot.value : undefined',
+    'edit.snapshot?.value'],
   'omit-note-read': ['apps/desktop/src/renderer/src/store.ts', 'try { await initializeLauncherState() }', 'try { await Promise.resolve() }'],
   'omit-schedule-read': ['apps/desktop/src/renderer/src/lib/schedule-controller.ts', 'try { await initializeLauncherState() }', 'try { await Promise.resolve() }'],
   'omit-progress-read': ['apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx', 'try { await initializeLauncherState() }', 'try { await Promise.resolve() }'],
