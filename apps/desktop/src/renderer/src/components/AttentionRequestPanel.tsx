@@ -2,8 +2,9 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { AgentMuxInteractionResponse } from '@agentmux/core'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import type { AgentMuxInteractionRequest, AgentMuxInteractionResponse } from '@agentmux/core'
+import { agentInteractionRequestsMatch } from '@agentmux/core/agent-interaction-state'
 import { useAppStore } from '../store'
 import { nextAttentionSessionId } from '../lib/agent-attention'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -19,7 +20,7 @@ const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
 
 type SubmittedInteraction = {
   hostId: string
-  requestId: string
+  request: AgentMuxInteractionRequest
   runId: string | undefined
 }
 
@@ -84,6 +85,10 @@ export function AttentionRequestPanel({
   const selectSession = useAppStore((state) => state.selectSession)
   const respondInteraction = useAppStore((state) => state.respondInteraction)
   const request = session?.kind === 'agent' ? session.pendingInteraction : undefined
+  const [requestTarget, setRequestTarget] = useState(request)
+  const sameTarget = useMemo(() => request === requestTarget ||
+    Boolean(request && requestTarget && agentInteractionRequestsMatch(request, requestTarget)), [request, requestTarget])
+  if (!sameTarget) setRequestTarget(request)
 
   // The parent owns whether the panel is mounted. Keep the initial opener so closing the panel
   // returns focus to the Review here control instead of leaving it on a detached node.
@@ -140,7 +145,7 @@ export function AttentionRequestPanel({
   useEffect(() => {
     setActionError(null)
     setCaughtUp(false)
-  }, [activeSessionId, session?.hostId, session?.kind === 'agent' ? session.control.run.runId : undefined, request?.id])
+  }, [activeSessionId, session?.hostId, session?.kind === 'agent' ? session.control.run.runId : undefined, requestTarget])
 
   useEffect(() => {
     const claim = failedCloseRef.current
@@ -163,7 +168,7 @@ export function AttentionRequestPanel({
     const target = panel.querySelector<HTMLElement>('.agent-interaction__dismiss:not([disabled])') ??
       panel.querySelector<HTMLElement>('.attention-request-panel__header button:not([disabled])')
     target?.focus()
-  }, [activeSessionId, request?.id, caughtUp])
+  }, [activeSessionId, requestTarget, caughtUp])
 
   // Core confirmation is the only success signal. A response promise can resolve before the hook
   // event has cleared pendingInteraction, so keep the card disabled until this effect observes the
@@ -176,14 +181,14 @@ export function AttentionRequestPanel({
       setActionError('This Session is temporarily unavailable. Its request was not marked complete.')
       return
     }
-    const currentRequestId = session.pendingInteraction?.id
+    const currentRequest = session.pendingInteraction
     const currentRunId = session.pendingInteraction ? interactionRunId(session, session.pendingInteraction) : runIdFor(session)
     if (session.hostId !== submitted.hostId || currentRunId !== submitted.runId) {
       clearSubmission(submitted)
       setActionError('The Session or Run changed. Showing its current request without confirming the old answer.')
       return
     }
-    if (currentRequestId === undefined) {
+    if (currentRequest === undefined) {
       setActionError(null)
       // Removing the answered typed request confirms that answer, not the Provider's semantic
       // state. Keep this Session visible while Core still says it needs attention.
@@ -203,11 +208,11 @@ export function AttentionRequestPanel({
       requestAnimationFrame(() => closeButtonRef.current?.focus())
       return
     }
-    if (currentRequestId !== submitted.requestId || currentRunId !== submitted.runId) {
+    if (requestTarget !== submitted.request) {
       clearSubmission(submitted)
       setActionError('The request changed while it was being answered. Showing the current request.')
     }
-  }, [activeSessionId, session, sessions, submitted, onSessionChange])
+  }, [activeSessionId, session, sessions, submitted, requestTarget, onSessionChange])
 
   function close(): void {
     const restoreFocus = panelRef.current?.contains(document.activeElement)
@@ -223,8 +228,8 @@ export function AttentionRequestPanel({
   }
 
   async function respond(response: AgentMuxInteractionResponse, intent: import('@agentmux/core').AgentMuxInteractionOperationIntent): Promise<void | import('@agentmux/core').AgentMuxInteractionOperationReceipt> {
-    if (!session || session.kind !== 'agent' || !request || submitted) return
-    const claim = { hostId: session.hostId, requestId: request.id, runId: interactionRunId(session, request) }
+    if (!session || session.kind !== 'agent' || !requestTarget || submitted) return
+    const claim = { hostId: session.hostId, request: requestTarget, runId: interactionRunId(session, requestTarget) }
     submittedRef.current = claim
     setSubmitted(claim)
     setActionError(null)
@@ -242,7 +247,7 @@ export function AttentionRequestPanel({
         // The Store already confirmed the old request (or the Session disappeared while recovering).
         // Do not let a late promise rejection paint an error onto the next request.
         clearSubmission(claim)
-      } else if (latest.hostId !== claim.hostId || latestRequest.id !== claim.requestId || latestRunId !== claim.runId) {
+      } else if (latest.hostId !== claim.hostId || latestRunId !== claim.runId || !agentInteractionRequestsMatch(latestRequest, claim.request)) {
         clearSubmission(claim)
         setActionError('The request changed before the answer was accepted. Showing the current request.')
       } else {

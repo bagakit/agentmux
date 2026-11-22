@@ -78,6 +78,7 @@ export function AgentInteractionCard({
   const [{ receipt, failure, receiptUnconfirmed }, setObservation] = useState<InteractionObservation>({ receipt: null, failure: null, receiptUnconfirmed: false })
   const requestIdentity = useRef(request)
   const currentRequest = useRef(request)
+  const [questionForm, setQuestionForm] = useState(() => ({ revision: 0, answers: initialQuestionAnswers(request) }))
   const [detailsOpen, setDetailsOpen] = useState(false)
   const detailsRef = useRef<HTMLButtonElement>(null)
   const panelId = useId()
@@ -85,6 +86,7 @@ export function AgentInteractionCard({
     currentRequest.current = request
     if (agentInteractionRequestsMatch(requestIdentity.current, request)) return
     requestIdentity.current = request
+    setQuestionForm(previous => ({ revision: previous.revision + 1, answers: initialQuestionAnswers(request) }))
     operation.current = null; submission.current = false
     setPhase('idle'); setObservation({ receipt: null, failure: null, receiptUnconfirmed: false }); setSelectedOption(null); setDetailsOpen(false)
   }, [request])
@@ -287,7 +289,10 @@ export function AgentInteractionCard({
   }
 
   if (request.canDecline || request.questions.length > 1 || request.questions.some(question => question.acceptsText)) {
-    return card(<NativeQuestionForm key={request.id} request={request} disabled={unavailable}
+    return card(<NativeQuestionForm key={questionForm.revision} request={request} disabled={unavailable}
+      answers={questionForm.answers} onAnswer={answer => setQuestionForm(current => ({
+        ...current, answers: new Map(current.answers).set(answer.questionId, answer)
+      }))}
       labels={labels} onRespond={respond} />)
   }
   const { question, choices, dismiss } = questionPlan(request)
@@ -312,15 +317,24 @@ export function AgentInteractionCard({
   </>)
 }
 
-function NativeQuestionForm({ request, disabled, labels, onRespond }: {
+function initialQuestionAnswers(request: AgentMuxInteractionRequest): Map<string, AgentMuxQuestionAnswer> {
+  const answers = new Map<string, AgentMuxQuestionAnswer>()
+  if (request.kind === 'question') {
+    for (const question of request.questions) {
+      if (question.textInitialValue !== undefined) answers.set(question.id, { questionId: question.id, text: question.textInitialValue })
+    }
+  }
+  return answers
+}
+
+function NativeQuestionForm({ request, disabled, labels, answers, onAnswer, onRespond }: {
   request: AgentMuxQuestionRequest
   disabled: boolean
   labels: AgentInteractionLabels
+  answers: ReadonlyMap<string, AgentMuxQuestionAnswer>
+  onAnswer(answer: AgentMuxQuestionAnswer): void
   onRespond(response: AgentMuxInteractionResponse): Promise<void>
 }) {
-  const [answers, setAnswers] = useState(() => new Map<string, AgentMuxQuestionAnswer>(request.questions.flatMap(question =>
-    question.textInitialValue === undefined ? [] : [[question.id, { questionId: question.id, text: question.textInitialValue }]])))
-  const setAnswer = (answer: AgentMuxQuestionAnswer) => setAnswers(current => new Map(current).set(answer.questionId, answer))
   const complete = request.questions.every(question => {
     const answer = answers.get(question.id)
     return answer?.optionId !== undefined || typeof answer?.text === 'string' &&
@@ -336,12 +350,12 @@ function NativeQuestionForm({ request, disabled, labels, onRespond }: {
       return <fieldset className="agent-question__field" key={question.id} disabled={disabled}>
         <legend>{question.prompt}</legend>
         {question.options.length ? <AgentQuestionChoices options={question.options} selectedId={answer?.optionId ?? null}
-          disabled={disabled} onChoose={optionId => setAnswer({ questionId: question.id, optionId })} /> : null}
+          disabled={disabled} onChoose={optionId => onAnswer({ questionId: question.id, optionId })} /> : null}
         {question.acceptsText && <label className="agent-question__custom">
           <span>{question.options.length ? labels.writeAlongsideOptions ?? defaultRecoveryLabels.writeAlongsideOptions
             : labels.writeAnswer ?? defaultRecoveryLabels.writeAnswer}</span>
           <textarea rows={2} value={answer?.text ?? ''} placeholder={question.textPlaceholder}
-            onChange={event => setAnswer({ questionId: question.id, text: event.target.value })} />
+            onChange={event => onAnswer({ questionId: question.id, text: event.target.value })} />
         </label>}
       </fieldset>
     })}
