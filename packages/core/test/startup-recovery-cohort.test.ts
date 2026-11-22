@@ -172,7 +172,7 @@ it('checks the sampled native binding again at Start admission', async () => {
   expect(current.nativeHandle?.sessionId).toBe('different-native')
 })
 
-it('samples an unavailable Runtime and accelerates the original startup cohort after it recovers', async () => {
+it('samples an unavailable Runtime and resumes the original startup cohort after it recovers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amx-startup-cohort-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key)) vi.stubEnv(key, undefined)
@@ -259,8 +259,9 @@ it('samples an unavailable Runtime and accelerates the original startup cohort a
   unavailable = false
   await expect(hosted.sdk.ensureAgentContinuity({ agentSessionId: 'manual', expectedRun: originalRun('manual'),
     operationId: 'manual-original', trigger: 'manual' })).resolves.toMatchObject({ kind: 'resumed' })
-  await vi.waitFor(async () => expect(await saved('peer')).toMatchObject({ kind: 'resumed', supervision: { attemptCount: 1 } }), { timeout: 7000 })
-  await vi.waitFor(async () => expect(await saved('pilot')).toMatchObject({ kind: 'resumed', supervision: { attemptCount: 1 } }), { timeout: 3500 })
+  await vi.waitFor(async () => {
+    for (const id of ['peer', 'pilot']) expect(await saved(id)).toMatchObject({ kind: 'resumed', supervision: { attemptCount: 1 } })
+  }, { timeout: 15_000 })
 
   for (const id of ['pilot', 'peer', 'manual']) {
     const current = await restarted.client.statusAgent(id)

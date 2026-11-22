@@ -112,8 +112,11 @@ it.each(['starting', 'unknown'] as const)('keeps an unconfirmed %s frontend quie
   expect(f.perform).not.toHaveBeenCalled()
   f.exit(1)
   await vi.waitFor(() => expect(f.perform).toHaveBeenCalledOnce())
-  expect(f.root().supervision.attemptCount).toBe(2)
-  expect(f.perform.mock.calls[0]![0].input).toBeUndefined()
+  // This mocked preflight never reaches Core's Start admission.
+  const attempt = f.perform.mock.calls[0]![0]
+  expect(f.root().supervision).toMatchObject({ attemptCount: 1, activeAttemptOperationId: attempt.operationId })
+  expect(attempt).toMatchObject({ expectedRun: f.current().run })
+  expect(attempt.input).toBeUndefined()
 })
 
 it.each([

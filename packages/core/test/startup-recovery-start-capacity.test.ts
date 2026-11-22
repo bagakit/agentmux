@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { AgentSessionContinuitySupervisor, startupBackgroundReceipt, startupStartDependency } from '../src/agent-session-recovery/supervisor.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxError } from '../src/errors.js'
 import type { CtxmuxAdapterRun } from '../src/ctxmux-run-adapter.js'
@@ -17,12 +18,13 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, 'Private Start capacity fixture cleanup failed')
 })
 
-async function capacityFixture(ids: string[], beforeStart: (id: string) => Promise<void>) {
+async function capacityFixture(ids: string[], beforeStart: (id: string, operationId: string) => Promise<void>) {
   const fixture = await rpcOwnerFixture(ids)
   cleanup.push(fixture.close)
   const provider = fixture.client.providers.get('codex')
   const core = fixture.client as unknown as {
     registry: { update(id: string, run: { runId: string }, change: (session: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession): Promise<unknown> }
+    recovery: { continuitySupervisor: { readyStartupStarts: ReadonlyMap<string, unknown> } }
     kernel: {
       creationRuntimeIdentity(): unknown
       status(id: string): Promise<CtxmuxAdapterRun>
@@ -65,7 +67,7 @@ async function capacityFixture(ids: string[], beforeStart: (id: string) => Promi
     const id = ids.find(value => spec.args.includes('native-' + value))
     if (id === undefined) throw new Error('Runtime Start did not name an original native Session')
     starts.push({ id, operation })
-    await beforeStart(id)
+    await beforeStart(id, operation)
     const resumed: CtxmuxAdapterRun = { ...fixture.run('resumed-' + id), program: spec.program, args: spec.args, lifecycleOperationId: operation }
     replacements.set(resumed.runId, resumed)
     return resumed
@@ -92,9 +94,177 @@ async function capacityFixture(ids: string[], beforeStart: (id: string) => Promi
   return { core, fixture, hosted, request, holdFirst, oldRun, starts, startedIds, observations }
 }
 
+async function pendingCapacitySessions(entries: Array<[id: string, executorRevision: string]>) {
+  const fixture = await rpcOwnerFixture(entries.map(([id]) => id))
+  cleanup.push(fixture.close)
+  return await Promise.all(entries.map(async ([id, executorRevision]) => {
+    const session = (await fixture.store.readMetadata(id))!
+    const nativeHandle = { kind: 'provider' as const, providerId: session.providerId, sessionId: 'native-' + id }
+    const observedAt = Date.now()
+    const receipt: AgentMuxContinuityOperation = {
+      agentSessionId: id, operationId: 'startup-' + id, kind: 'pending', reason: 'start-capacity', trigger: 'startup',
+      previousRun: session.run, nativeTarget: nativeHandle, admittedAt: observedAt, observedAt, rechecks: 0,
+      evidence: { kind: 'run-ended', state: 'interrupted', observedAt }, policy: normalizeAgentContinuityPolicy({}),
+      supervision: { phase: 'paused', reason: 'start-capacity', activeAttemptOperationId: 'startup-' + id,
+        attemptCount: 0, attemptLimit: 1, observedAt }
+    }
+    return { ...session, nativeHandle, creation: { createOperationId: 'create-' + id, executorRevision },
+      continuity: receipt, continuityOperations: { [receipt.operationId]: receipt } }
+  }))
+}
+
+it('leaves the Start budget available while unrelated qualification reads are pending', async () => {
+  const sessions = await pendingCapacitySessions([['slow-a', 'a'], ['slow-b', 'b']])
+  const waiting = Promise.withResolvers<AgentMuxStoredAgentSession | null>()
+  const readStartup = vi.fn((_id: string) => waiting.promise)
+  const neverPerform = vi.fn(async () => { throw new Error('A qualification read has not returned') })
+  const supervisor = new AgentSessionContinuitySupervisor({
+    readStartup, perform: neverPerform, read: neverPerform, lifecycle: neverPerform, status: neverPerform,
+    watch: neverPerform, update: neverPerform, failed: vi.fn()
+  })
+  cleanup.push(async () => { waiting.resolve(null); await supervisor.dispose() })
+  supervisor.restore(sessions)
+  await vi.waitFor(() => expect(readStartup.mock.calls).toEqual([['slow-a'], ['slow-b']]), { timeout: 2500 })
+  const release = supervisor.tryStartupStart('independent-ready-executor')
+  expect(release).toBeTypeOf('function')
+  release?.('finished')
+  expect(neverPerform).not.toHaveBeenCalled()
+})
+
+function qualificationFixture(records: AgentMuxStoredAgentSession[]) {
+  const sessions = new Map(records.map(session => [session.agentSessionId, session]))
+  const prepared: string[] = [], started: string[] = []
+  const unused = async () => { throw new Error('Only the exact Start capacity path is expected') }
+  const readStartup = vi.fn(async (id: string) => sessions.get(id) ?? null)
+  const supervisor = new AgentSessionContinuitySupervisor({
+    readStartup, read: unused, lifecycle: unused, status: unused,
+    watch: unused, update: unused, failed: vi.fn(),
+    async perform(_input, _intent, _source, _captured, observation) {
+      const original = observation!.receipt
+      expect(observation?.deferStart).toBeTypeOf('function')
+      prepared.push(original.agentSessionId)
+      const result = { kind: 'pending' as const, reason: 'start-capacity' as const, agentSessionId: original.agentSessionId,
+        previousRun: original.previousRun, evidence: { kind: 'run-ended' as const, state: 'interrupted' as const, observedAt: original.observedAt } }
+      observation!.deferStart!(async () => { started.push(original.agentSessionId); return result })
+      return { ...result, continuity: original }
+    }
+  })
+  return { supervisor, readStartup, prepared, started }
+}
+
+it('lets another dependency reach Start when one dependency has an active Start and a backlog', async () => {
+  const records = await pendingCapacitySessions([['a1', 'a'], ['a2', 'a'], ['other', 'b']])
+  const [a1, a2, other] = records
+  const { supervisor, readStartup, prepared, started } = qualificationFixture(records)
+  const release = supervisor.tryStartupStart(startupStartDependency(a1!))!
+  cleanup.push(async () => { release('finished'); await supervisor.dispose() })
+  supervisor.restore([a1!, a2!])
+  await vi.waitFor(() => expect(readStartup).toHaveBeenCalledWith('a2'), { timeout: 4000 })
+  supervisor.restore([other!])
+  await vi.waitFor(() => expect(started).toEqual(['other']), { timeout: 2500 })
+  expect(prepared).toEqual(['a1', 'other'])
+})
+
+it('returns obsolete ready places when their original Sessions are busy', async () => {
+  const records = await pendingCapacitySessions([['a', 'a'], ['b', 'b'], ['other', 'c']])
+  const [a, b, other] = records
+  const { supervisor, prepared, started } = qualificationFixture(records)
+  const held = Promise.withResolvers<void>()
+  const releaseA = supervisor.tryStartupStart(startupStartDependency(a!))!
+  let releaseB: typeof releaseA | undefined
+  cleanup.push(async () => { releaseA('finished'); releaseB?.('finished'); held.resolve(); await supervisor.dispose() })
+  await vi.waitFor(() => {
+    releaseB = supervisor.tryStartupStart(startupStartDependency(b!))
+    expect(releaseB).toBeTypeOf('function')
+  })
+  supervisor.restore([a!, b!])
+  await vi.waitFor(() => expect(prepared).toEqual(['a', 'b']))
+  const busy = ['a', 'b'].map(id => supervisor.serialize(id, () => held.promise))
+  releaseA('finished'); releaseB!('finished')
+  supervisor.restore([other!])
+  await vi.waitFor(() => expect(started).toEqual(['other']), { timeout: 7000 })
+  held.resolve()
+  await Promise.all(busy)
+})
+
+it('rechecks the original idle window when a ready recovery reaches Start', async () => {
+  const held = Promise.withResolvers<void>()
+  const { core, fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(['first', 'late'],
+    async id => { if (id === 'first') await held.promise })
+  const first = holdFirst(held.resolve)
+  await vi.waitFor(() => expect(startedIds()).toEqual(['first']), { timeout: 5000 })
+  const original = { ...request('late'), policy: { confirmedIdleWindowMs: 30_000 } }
+  await expect(hosted.sdk.ensureAgentContinuity(original)).resolves.toMatchObject({ kind: 'pending', reason: 'start-capacity' })
+  await vi.waitFor(() => expect(core.recovery.continuitySupervisor.readyStartupStarts.has('late')).toBe(true))
+
+  const now = Date.now.bind(Date)
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + 60_000)
+  held.resolve()
+  await expect(first).resolves.toMatchObject({ kind: 'resumed' })
+  await vi.waitFor(async () => expect(await fixture.store.readMetadata('late')).toMatchObject({
+    run: oldRun('late'), continuity: { operationId: original.operationId, kind: 'pending', reason: 'idle-window-expired',
+      supervision: { attemptCount: 0 } }
+  }), { timeout: 6000 })
+  expect(startedIds()).toEqual(['first'])
+})
+
+it('retains an unstarted supervised retry through an outage and charges it only at Start', async () => {
+  const probeEntered = Promise.withResolvers<void>(), releaseProbe = Promise.withResolvers<void>()
+  let refused = false, providerUnavailable = true
+  const { core, fixture, hosted, request, oldRun, starts, startedIds } = await capacityFixture(['retry'], async (_id, operationId) => {
+    if (refused) return
+    refused = true
+    throw new AgentMuxError('The original Runtime explicitly refused the first Start', 'CTXMUX_backend_unavailable',
+      undefined, undefined, undefined, { operationId, disposition: 'not_applied' })
+  })
+  const probe = core.probePreparedAgent.bind(core)
+  vi.spyOn(core, 'probePreparedAgent').mockImplementation(async () => {
+    if (refused) {
+      probeEntered.resolve()
+      await releaseProbe.promise
+      if (providerUnavailable) throw new AgentMuxError('The original retry Provider probe is temporarily unavailable', 'CONTROL_UNAVAILABLE')
+    }
+    return await probe()
+  })
+  cleanup.push(async () => { releaseProbe.resolve() })
+  const original = { ...request('retry'), policy: { recheckIntervalMs: 20, recheckMaxAttempts: 1,
+    retryInitialDelayMs: 25, retryMaxDelayMs: 25, retryMaxAttempts: 1 } }
+  await expect(hosted.sdk.ensureAgentContinuity(original)).resolves.toMatchObject({ kind: 'unavailable', reason: 'start-not-applied' })
+  await probeEntered.promise
+  const pending = (await fixture.store.readMetadata('retry'))!
+  const staged = pending.continuityOperations?.[original.operationId]?.supervision
+  expect(staged).toMatchObject({ attemptCount: 1, reason: 'attempt-preparing' })
+  expect(pending.continuity).toMatchObject({ operationId: staged?.activeAttemptOperationId, intentOperationId: original.operationId,
+    kind: 'pending', reason: 'start-capacity', previousRun: oldRun('retry') })
+  expect(startedIds()).toEqual(['retry'])
+  releaseProbe.resolve()
+  await vi.waitFor(async () => expect(await fixture.store.readMetadata('retry')).toMatchObject({
+    run: oldRun('retry'), continuity: { operationId: staged?.activeAttemptOperationId, reason: 'provider-unverified', rechecks: 1 },
+    continuityOperations: { [original.operationId]: { supervision: { attemptCount: 1, reason: 'attempt-preparing' } } }
+  }))
+  const parked = (await fixture.store.readMetadata('retry'))!
+  expect(parked.continuity?.nextActionAt).toBeUndefined()
+  const disabled = structuredClone(parked)
+  disabled.continuityOperations![original.operationId]!.policy.recheckMaxAttempts = 0
+  expect(startupBackgroundReceipt(disabled)).toBeUndefined()
+  const reopened = qualificationFixture([parked])
+  cleanup.push(() => reopened.supervisor.dispose())
+  reopened.supervisor.restore([parked])
+  await vi.waitFor(() => expect(reopened.readStartup).toHaveBeenCalledWith('retry'))
+  await vi.waitFor(() => expect(reopened.prepared).toEqual(['retry']))
+  await reopened.supervisor.dispose()
+  providerUnavailable = false
+  await vi.waitFor(async () => expect(await fixture.store.readMetadata('retry')).toMatchObject({
+    run: { runId: 'resumed-retry' },
+    continuityOperations: { [original.operationId]: { supervision: { activeAttemptOperationId: staged?.activeAttemptOperationId, attemptCount: 2 } } }
+  }), { timeout: 12_000 })
+  expect(startedIds()).toEqual(['retry', 'retry'])
+  expect(starts[1]!.operation).not.toBe(starts[0]!.operation)
+})
+
 it('paces same-dependency automatic Starts, preserving original operations and independent manual and healthy paths', async () => {
   const held = Promise.withResolvers<void>()
-  const { fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(
+  const { core, fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(
     ['first', 'queued', 'cancelled', 'manual', 'healthy'],
     async id => { if (id === 'first') await held.promise }
   )
@@ -104,7 +274,7 @@ it('paces same-dependency automatic Starts, preserving original operations and i
     vi.waitFor(() => expect(startedIds()).toEqual(['first']), { timeout: 5000 })
   ])
 
-  for (const id of ['queued', 'cancelled'] as const) {
+  for (const id of ['cancelled', 'queued'] as const) {
     await expect(hosted.sdk.ensureAgentContinuity(request(id))).resolves.toMatchObject({
       kind: 'pending', reason: 'start-capacity', previousRun: oldRun(id),
       continuity: { operationId: 'startup-' + id, supervision: { attemptCount: 0 } }
@@ -113,6 +283,7 @@ it('paces same-dependency automatic Starts, preserving original operations and i
       kind: 'pending', reason: 'start-capacity', supervision: { attemptCount: 0 }
     })
   }
+  await vi.waitFor(() => expect(core.recovery.continuitySupervisor.readyStartupStarts.has('cancelled')).toBe(true))
   await expect(hosted.sdk.controlAgentContinuity({ agentSessionId: 'cancelled', expectedRun: oldRun('cancelled'),
     operationId: 'cancel-start-capacity', intentOperationId: 'startup-cancelled', action: 'cancel' }))
     .resolves.toMatchObject({ receipt: { outcome: 'cancelled' } })
@@ -157,8 +328,10 @@ it('observes the original dispatched Start when its acknowledgement is unknown',
   })
 
   const status = core.kernel.status
+  const staleStatus = vi.fn()
   core.kernel.status = async id => {
     if (id === oldRun('unknown').runId && startedIds().includes('unknown')) {
+      staleStatus()
       throw new AgentMuxError('The old Run status wire is unavailable after Start dispatch', 'CTXMUX_DISCONNECTED')
     }
     return await status(id)
@@ -172,6 +345,7 @@ it('observes the original dispatched Start when its acknowledgement is unknown',
   }), { timeout: 5000 })
   expect(startedIds()).toEqual(['first', 'unknown'])
   const operation = starts[1]!.operation
+  expect(staleStatus).not.toHaveBeenCalled()
   expect(observations).toEqual([operation, operation, operation])
   expect((await current())?.run).toEqual(oldRun('unknown'))
   expect(Object.keys((await current())?.continuityOperations ?? {})).toEqual([original.operationId])
@@ -179,6 +353,29 @@ it('observes the original dispatched Start when its acknowledgement is unknown',
     kind: 'resume', operationId: operation, expectedRun: oldRun('unknown'),
     preparedSession: { continuity: { operationId: original.operationId } }
   })
+})
+
+it('keeps observing the same live frontend before it has a reconnect admission', async () => {
+  const { core, fixture, hosted, request, oldRun, startedIds } = await capacityFixture(['healthy'], async () => {})
+  const provider = fixture.client.providers.get('codex')
+  provider.reconnectTerminalFrontend = async () => { throw new Error('A frontend with no original observation cannot reconnect') }
+  await core.registry.update('healthy', oldRun('healthy'), session => ({ ...session,
+    nativeActor: { protocolId: 'fixture', actorId: 'healthy-actor', lifecycleOperationId: 'healthy-original',
+      token: 'a'.repeat(64), frontendControl: true, initializationControl: true, launch: { command: 'codex', args: [] } }
+  }))
+  const original = request('healthy')
+  await expect(hosted.sdk.ensureAgentContinuity(original)).resolves.toMatchObject({
+    kind: 'pending', reason: 'operation-unconfirmed', continuity: { evidence: { kind: 'run-running' } }
+  })
+  expect((await fixture.store.readMetadata('healthy'))?.continuity?.initializationRecovery).toBeUndefined()
+
+  const status = core.kernel.status
+  const restored = vi.spyOn(core.kernel, 'status').mockImplementation(async id => ({ ...await status(id), pid: 1234 }))
+  await expect(hosted.sdk.ensureAgentContinuity(original)).resolves.toMatchObject({
+    kind: 'pending', reason: 'provider-unverified', continuity: { evidence: { kind: 'run-running' } }
+  })
+  expect(restored).toHaveBeenCalledWith(oldRun('healthy').runId, expect.any(AbortSignal))
+  expect(startedIds()).toEqual([])
 })
 
 it('preserves a competing owner’s Start result when an older preflight reaches capacity waiting', async () => {

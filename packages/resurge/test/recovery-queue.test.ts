@@ -57,6 +57,31 @@ it('preserves a vacated dependency cooldown without slowing another dependency',
   }
 })
 
+it('accelerates only the dependency that made progress', async () => {
+  vi.useFakeTimers()
+  const observed: string[] = []
+  const queue = new RecoveryQueue({
+    concurrency: 2, dispatchIntervalMs: 10, quietIntervalMs: 100, progressIntervalMs: 10
+  }, async candidate => {
+    observed.push(candidate.key)
+    return candidate.key === 'progress' ? 'progress' : 'finished'
+  }, (_candidate, error) => { throw error })
+  try {
+    const notBefore = Date.now()
+    queue.offer({ key: 'progress', operation: 'first-a', dependency: 'a', notBefore })
+    queue.offer({ key: 'first-b', operation: 'first-b', dependency: 'b', notBefore })
+    queue.offer({ key: 'second-a', operation: 'second-a', dependency: 'a', notBefore })
+    queue.offer({ key: 'second-b', operation: 'second-b', dependency: 'b', notBefore })
+    await vi.advanceTimersByTimeAsync(55)
+    expect(observed).toEqual(['progress', 'first-b', 'second-a'])
+    await vi.advanceTimersByTimeAsync(60)
+    expect(observed).toEqual(['progress', 'first-b', 'second-a', 'second-b'])
+  } finally {
+    queue.close()
+    vi.useRealTimers()
+  }
+})
+
 it('does not let a later due time postpone another recovery in the same dependency', async () => {
   vi.useFakeTimers()
   const check = vi.fn(async () => 'finished' as const)
