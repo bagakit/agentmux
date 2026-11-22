@@ -115,7 +115,7 @@ import { meshDraftRecord, meshDraftForRuntime, restoredMeshDrafts, type MeshSett
 import type { DemandContentReference } from '@agentmux/demand'
 import { confirmedGoalContentReference, goalContentSource } from '../../shared/goal-content-references'
 import { describeError } from '@agentmux/client-ui/error-presentation'
-import { scratchTopicInvalidation } from './lib/scratch-topic-snapshots'
+import { scratchTopicInvalidation, scratchTopicReadIssues } from './lib/scratch-topic-snapshots'
 import type { AgentMuxPendingMessage } from '@agentmux/core/control'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 import { startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
@@ -296,7 +296,6 @@ import type {
 } from '../../shared/git-contracts'
 import {
   isScratchTopicId,
-  moteArchiveIssue,
   observeMoteArchive,
   PMO_TEAMS_TOPIC_ID,
   MOTE_COORDINATION_ROLE,
@@ -11630,8 +11629,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // A failed file read is no new identity fact. Keep the last complete object,
         // with the read failure alongside it rather than guessing away its SOUL.
         if (topic.readError && previousTopic) {
-          const { soul, moteArchive: _archive, moteArchiveIssue: _archiveIssue, ...retainedIdentity } = previousTopic
-          return { ...retainedIdentity, readError: topic.readError,
+          const { soul, moteArchive: _archive, moteArchiveIssue: _archiveIssue, motePersonalityIssue, ...retainedIdentity } = previousTopic
+          const personalityIssue = topic.motePersonalityIssue ?? (!topic.kind && !topic.soul ? motePersonalityIssue : undefined)
+          return { ...retainedIdentity, readError: topic.readError, ...(personalityIssue ? { motePersonalityIssue: personalityIssue } : {}),
             ...(topic.kind ? { kind: topic.kind } : {}),
             ...(topic.kind !== 'topic' && (topic.soul ?? soul) ? { soul: topic.soul ?? soul! } : {}),
             ...(topic.kind === 'topic' ? {} : observeMoteArchive(topic.moteArchive, previousTopic, topic.readError)) }
@@ -11660,8 +11660,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       const discoveryError = targetId ? get().scratchTopicSnapshots[workspaceId]?.discoveryError ?? null
         : topics.issues?.join(' · ') || null
-      const errors = [...discoveryError ? [discoveryError] : [], ...facts.flatMap(topic => topic.readError ? [`${topic.title}: ${topic.readError}`] :
-        moteArchiveIssue(topic) ? [`${topic.title}: Archive state unconfirmed · ${moteArchiveIssue(topic)}`] : [])]
+      const errors = [...discoveryError ? [discoveryError] : [], ...facts.flatMap(scratchTopicReadIssues)]
       set(current => ({ scratchTopicSnapshots: { ...current.scratchTopicSnapshots, [workspaceId]: {
         scope, revision, topics: facts, discoveryError, error: errors.length ? errors.join(' · ') : null, reading: false
       } } }))
@@ -11671,8 +11670,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const held = current.scratchTopicSnapshots[workspaceId]
         const facts = held?.topics?.map(topic => topic.id === targetId ? { ...topic, readError: presentError(error) } : topic) ?? null
         const discoveryError = targetId ? held?.discoveryError ?? null : presentError(error)
-        const errors = [...discoveryError ? [discoveryError] : [], ...facts?.flatMap(topic => topic.readError ? [`${topic.title}: ${topic.readError}`] :
-          moteArchiveIssue(topic) ? [`${topic.title}: Archive state unconfirmed · ${moteArchiveIssue(topic)}`] : []) ?? [],
+        const errors = [...discoveryError ? [discoveryError] : [], ...facts?.flatMap(scratchTopicReadIssues) ?? [],
           ...(targetId && !facts?.some(topic => topic.id === targetId) ? [presentError(error)] : [])]
         return { scratchTopicSnapshots: { ...current.scratchTopicSnapshots, [workspaceId]: {
           scope, revision, topics: facts, discoveryError, error: errors.join(' · ') || null, reading: false

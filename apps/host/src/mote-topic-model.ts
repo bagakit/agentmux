@@ -84,6 +84,8 @@ export type ScratchTopicSnapshot = {
   /** Confirmed independently of optional detail reads; absent means unconfirmed. */
   kind?: 'mote' | 'topic'
   soul?: { path: string; content: string; version: string }
+  /** Personality observation on an independently confirmed Mote. */
+  motePersonalityIssue?: string
   quickMode?: MoteQuickMode
   moteArchive?: MoteArchiveState
   /** Current observation when a client retained the last confirmed archive receipt. */

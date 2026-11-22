@@ -1534,10 +1534,10 @@ export async function registerIpc(args: {
     shell.showItemInFolder(await files.localPathForReveal(owner, path))
   })
   handle('scratch:readTopic', async (workspaceId: string, topicId: string, expectedResource?: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource']) =>
-    await args.scratchTopics.read(workspace(config, workspaceId, expectedResource), topicId)
+    await topicKnowledge.readDirectoryTopic(workspace(config, workspaceId, expectedResource), topicId)
   )
   handle('scratch:listTopics', async (workspaceId: string) => {
-    const topics = await args.scratchTopics.list(workspace(config, workspaceId))
+    const topics = await topicKnowledge.listDirectoryTopics(workspace(config, workspaceId))
     return { topics, issues: topics.issues ?? [] }
   })
   handle('scratch:ensureTopic', async (workspaceId: string, topicId: string) =>

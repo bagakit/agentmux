@@ -91,8 +91,7 @@ export class TopicSpatialOwner implements TopicSpatialPort {
     return (await this.readInspection([topic]))(topic)
   }
 
-  async readInspection(topics: readonly TopicSpatialIdentity[]) {
-    const workspace = this.ports.workspace()
+  async readInspection(topics: readonly TopicSpatialIdentity[], workspace = this.ports.workspace()) {
     const state = await this.ports.state.read()
     const graph = state?.graph
     const requested = new Set(topics.map(topic => topic.id))

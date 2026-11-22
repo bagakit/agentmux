@@ -1,5 +1,5 @@
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
-import { isMoteDirectoryEntry, moteDirectoryTopics, PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
+import { isMoteDirectoryEntry, moteArchiveIssue, moteDirectoryTopics, PMO_TEAMS_TOPIC_ID, PMO_TEAMS_TOPIC_TITLE, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
 
 /** Latest filesystem read; never persisted or copied into Tab/Session identity. */
 export type ScratchTopicsSnapshot = {
@@ -34,6 +34,12 @@ const DEFAULT_MOTE: ScratchTopicSnapshot = {
 export function scratchMoteTopics(topics: readonly ScratchTopicSnapshot[] | null | undefined): readonly ScratchTopicSnapshot[] {
   const all = moteDirectoryTopics(topics ?? [], 'all')
   return [all.find(topic => topic.id === PMO_TEAMS_TOPIC_ID) ?? DEFAULT_MOTE, ...all.filter(topic => topic.id !== PMO_TEAMS_TOPIC_ID)]
+}
+
+export function scratchTopicReadIssues(topic: ScratchTopicSnapshot): string[] {
+  const archive = moteArchiveIssue(topic)
+  return [topic.readError, topic.motePersonalityIssue, archive && 'Archive state unconfirmed · ' + archive]
+    .flatMap(message => message ? [topic.title + ': ' + message] : [])
 }
 
 export function scratchTopicKind(topicId: string, topics: readonly ScratchTopicSnapshot[] | null | undefined): 'mote' | 'topic' | 'unknown' {
