@@ -103,6 +103,37 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "Static envelope.", trigger: "Session Messages button." }
     }
   },
+  "mote-leader": {
+    "shapes": [
+      [
+        "path",
+        {
+          "d": "M7.18 2.18C7.61 1.94 7.96 2.2 7.78 2.68C7.05 4.27 6.88 5.47 7.59 6.25C8.37 7.1 9.93 7.24 11.67 8.02C14.44 9.26 16.61 10.78 18.8 10.79C20.27 10.8 21.51 10.36 22.52 9.72C23.02 9.4 23.34 9.74 23.11 10.35C22.65 11.67 21.89 12.98 20.87 13.99C20.46 14.42 20.16 14.83 19.93 15.43C18.39 19.56 15.05 21.72 10.24 21.77C4.92 21.83 1.4 19.43 1.11 15.32C.71 9.75 3.01 4.49 7.18 2.18Z M6.73 12.05a1.11 1.62 -8 1 0 .45 3.21a1.11 1.62 -8 1 0 -.45 -3.21Z M12.09 12.52a1.55 1.98 -8 1 0 .55 3.92a1.55 1.98 -8 1 0 -.55 -3.92Z",
+          "fill": "currentColor",
+          "stroke": "none",
+          "fill-rule": "evenodd"
+        }
+      ],
+      [
+        "path",
+        {
+          "d": "M19.93 15.43C20.16 14.83 20.46 14.42 20.87 13.99C20.76 14.58 20.44 15.11 19.93 15.43Z",
+          "fill": "currentColor",
+          "stroke": "none",
+          "opacity": ".62"
+        }
+      ]
+    ],
+    "design": {
+      "rest": "Leader 主对话角色沿 Goal 伙伴一高一低的双角，脸微向右，保留向左看的双眼与饱满主体。",
+      "motion": {
+        "kind": "still",
+        "animation": "none",
+        "description": "主对话角色标记保持静止，执行和输入状态由原事实 owner 表达。",
+        "trigger": "准确 Mote 的当前主对话角色已确认；不是普通成员、Mote 对象头像或 Goal 操作权限。"
+      }
+    }
+  },
   "agent-unit": {
     shapes: [["path", {"d":"M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5Z M8.5 10.2a1.5 2 0 1 0 0 4 1.5 2 0 1 0 0-4Z M15.5 10.2a1.5 2 0 1 0 0 4 1.5 2 0 1 0 0-4Z", "fill":"currentColor", "stroke":"none", "fill-rule":"evenodd"}]],
     design: {

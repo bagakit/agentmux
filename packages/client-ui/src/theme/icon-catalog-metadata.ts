@@ -21,6 +21,7 @@ const groups = {
 } as const
 
 const contexts: readonly [string, string][] = [
+  ['object.mote-main', 'Confirmed main-dialogue role of the exact Mote; saved avatars, ordinary members and operation eligibility keep their original owners.'],
   ['status.node-', 'Publication of the selected original Core; independent of listener, connection and authorization status.'],
   ['object.node', 'Original Core identity and publication boundary; the selected Runtime may be local or remote.'],
   ['object.hosts', 'Saved Host connections and their original allowed resources; a route is not an online claim.'],

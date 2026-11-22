@@ -37,6 +37,7 @@ const Down = semanticIconComponent('navigation.down')
 const Close = semanticIconComponent('action.close')
 const Settings = semanticIconComponent('action.quick-mode')
 const Conversations = semanticIconComponent('object.conversations')
+const Leader = semanticIconComponent('object.mote-main')
 const Search = semanticIconComponent('action.search')
 const Back = semanticIconComponent('navigation.back')
 const NeedsInput = semanticIconComponent('status.needs-input')
@@ -87,6 +88,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   const hasMainSnapshot = observedMain?.identity?.hostId === scope.workspace.hostId && observedMain.identity.moteId === scope.topic.id
   const primary = hasMainSnapshot ? observedMain.current ?? undefined : defaults.conversation ?? saved
   const roleConfirmed = Boolean(hasMainSnapshot && observedMain.status === 'ready' && !dialogue?.unavailable)
+  const mainRoleConfirmed = roleConfirmed && Boolean(primary)
   const primaryResolution = hasMainSnapshot ? resolveMoteDefaultConversation(useAppStore.getState(), { ...scope.topic,
     quickMode: { status: 'saved', version: observedMain.documentRevision ?? '', defaults: primary ? { conversation: primary } : {} } }, scope.workspace.id, primary ? moteDefaultCatalog(useAppStore.getState(), scope.topic, primary) : graph) : defaults
   const primaryIssue = primaryResolution.issue
@@ -287,10 +289,10 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   return <Dialog.Root modal={false} open={expanded && active} onOpenChange={setExpanded}>
     <section className="mote-cooperation mote-cooperation--navigation" data-mote-cooperation={scope.topic.id}
       data-mote-conversation-switcher={!attentionOnly || undefined} data-mote-attention-entry={attentionOnly || undefined} aria-label={attentionOnly ? popupTitle : 'Mote 对话'}>
-      {!attentionOnly && conversation && conversation.mode !== 'main' ? <button type="button" className="mote-cooperation__home" data-mote-main-entry aria-label="返回主对话" title="返回主对话" onClick={main}><Back size={14} /></button> : null}
+      {!attentionOnly && conversation && conversation.mode !== 'main' ? <button type="button" className="mote-cooperation__home" data-mote-main-entry aria-label="返回主对话" title="返回主对话" onClick={main}>{mainRoleConfirmed ? <Leader size={14} /> : <Back size={14} />}</button> : null}
       <Dialog.Trigger asChild><button type="button" ref={trigger} className="mote-cooperation__team" aria-label={popupTitle} title={attentionOnly ? popupTitle : conversation ? currentTitle : popupTitle}
         aria-expanded={expanded} aria-controls={id} data-needs-you={needed > 0 ? 'true' : undefined}>
-        {attentionOnly ? <NeedsInput size={14} /> : <Conversations size={14} />}<span>{attentionOnly ? popupTitle : conversation ? currentTitle : '对话'}</span>{needed ? <small aria-label={`${needed} 项待你处理`}>{needed}</small> : null}{!attentionOnly ? <Down size={12} /> : null}
+        {attentionOnly ? <NeedsInput size={14} /> : conversation?.mode === 'main' && mainRoleConfirmed ? <Leader size={14} /> : <Conversations size={14} />}<span>{attentionOnly ? popupTitle : conversation ? currentTitle : '对话'}</span>{needed ? <small aria-label={`${needed} 项待你处理`}>{needed}</small> : null}{!attentionOnly ? <Down size={12} /> : null}
       </button></Dialog.Trigger>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Content ref={setPanel} className="mote-cooperation mote-cooperation__popover" style={{ visibility: 'hidden' }} aria-describedby={undefined}
@@ -299,7 +301,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
             <Dialog.Close type="button" className="icon-button" aria-label={attentionOnly ? '关闭待处理列表' : '关闭对话切换'}><Close size={14} /></Dialog.Close></header>
           {issue || primaryIssue ? <p className="mote-cooperation__issue" role="status">{issue || primaryIssue}</p> : null}
           {!attentionOnly && conversation ? <button type="button" className="mote-cooperation__main" data-mote-main-entry aria-label="主对话" aria-current={conversation.mode === 'main' ? 'page' : undefined} onClick={main}>
-            <span><strong>主对话</strong><small>{mainDetail}</small></span>{conversation.mode === 'main' ? <small>当前</small> : <Forward size={14} />}
+            <span><strong>{mainRoleConfirmed ? <Leader size={17} /> : <Conversations size={17} />} 主对话</strong><small>{mainDetail}</small></span>{conversation.mode === 'main' ? <small>当前</small> : <Forward size={14} />}
           </button> : null}
           {!attentionOnly ? searchBox : null}
           {membersPanel}
