@@ -52,6 +52,7 @@ let nativeRecordPath
 let nativeRecordDescriptor
 let nativeOrdinal = 0
 let nativeTurnGeneration = 0
+const resumedInterrupted = isResume && process.env.AGENTMUX_RECOVERY_END_STATE === 'interrupted'
 const nativeActivityAge = isResume ? 0 : Number(process.env.AGENTMUX_FAKE_NATIVE_ACTIVITY_AGE_MS ?? 0)
 const writeNativeBoundary = (type) => {
   if (nativeRecordDescriptor === undefined) return
@@ -68,6 +69,7 @@ if (process.env.AGENTMUX_FAKE_NATIVE_RECORD === '1' && process.env.AGENTMUX_FAKE
   if (preserveNative) {
     const original = readFileSync(nativeRecordPath, 'utf8')
     const records = original.split('\n').filter(Boolean).map(line => JSON.parse(line))
+    if (resumedInterrupted) nativeOrdinal = Math.max(0, ...records.map(one => Number.isSafeInteger(one.ordinal) ? one.ordinal : 0))
     const metadata = records.find(one => one.type === 'session_meta')
     if (nonFlags[resumeIndex + 1] !== metadata?.payload.id || metadata.payload.cwd !== process.cwd()) {
       throw new Error('Native resume must select the exact retained conversation and execution directory')
@@ -95,7 +97,7 @@ if (process.env.AGENTMUX_FAKE_NATIVE_RECORD === '1' && process.env.AGENTMUX_FAKE
   if (preserveNative) writeSync(nativeRecordDescriptor, `${JSON.stringify({ type: 'fixture_resume', payload: {
     id: nonFlags[resumeIndex + 1], cwd: process.cwd()
   } })}\n`)
-  writeNativeBoundary('task_started')
+  if (!resumedInterrupted) writeNativeBoundary('task_started')
   process.once('exit', () => closeSync(nativeRecordDescriptor))
 }
 
@@ -268,7 +270,7 @@ const settleTurn = async () => {
   }
   if (readyMode === 'before') {
     writeReadyFrame()
-    await publishStop()
+    if (!resumedInterrupted) await publishStop()
     return
   }
   if (readyMode === 'before-delayed') {

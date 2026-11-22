@@ -84,6 +84,15 @@ window.continuityTerminalState = name => {
     text: terminal ? Array.from({ length: terminal.buffer.active.length }, (_, index) => terminal.buffer.active.getLine(index)?.translateToString() ?? '').join('\n') : '' }
 }
 window.continuityFlush = async () => { await prepareRendererUpdate('quit'); await request('flush') }
+async function mailboxElement(read, label) {
+  const deadline = performance.now() + 5000
+  do {
+    const element = read()
+    if (element) return element
+    await new Promise(resolve => requestAnimationFrame(resolve))
+  } while (performance.now() < deadline)
+  throw new Error('Private mailbox did not show ' + label)
+}
 // Presentation-only fixture: replace a Renderer copy, never the Core receipt or
 // a control fact. The real unknown-delivery behavior has its own Core gate.
 window.continuityShowNotice = async () => {
@@ -100,9 +109,11 @@ window.continuityShowNotice = async () => {
   const mailbox = region.querySelector('.composer-mailbox')
   mailbox.showPopover()
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  mailbox.querySelector('[role="tab"][id$="-system-tab"]').click()
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  Array.from(mailbox.querySelectorAll('button')).find(one => one.textContent.includes('Recovery input delivery is unconfirmed')).click()
+  const notices = await mailboxElement(() => mailbox.querySelector('[data-mailbox-folder="system"]'), 'Notices')
+  notices.click()
+  const notice = await mailboxElement(() => Array.from(mailbox.querySelectorAll('button'))
+    .find(one => one.textContent.includes('Recovery input delivery is unconfirmed')), 'the original recovery notice')
+  notice.click()
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   const detail = mailbox.querySelector('.composer-mailbox__detail')
   if (!detail?.textContent.includes(projected.recoveryDelivery.key.submissionId)) throw new Error('Original recovery input identity is absent from the actual notice')
@@ -130,15 +141,17 @@ window.continuityShowLaunchReceipt = async () => {
   if (!mailbox) throw new Error('The actual original idle mailbox is required')
   mailbox.showPopover()
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  mailbox.querySelector('[role="tab"][id$="-outbox-tab"]').click()
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  const row = mailbox.querySelector(`[data-operation-id="${entry.operationId}"]`)
-  if (!row) throw new Error('The original carrier record must remain readable')
-  row.querySelector('button').click()
-  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  if (!row.textContent.includes('Runtime 已确认') || !row.textContent.includes('CLI 是否采用')) throw new Error('The actual carrier distinction is absent from the mailbox')
+  const inputs = await mailboxElement(() => mailbox.querySelector('[data-mailbox-folder="user"]'), 'Inputs')
+  inputs.click()
+  const row = await mailboxElement(() => mailbox.querySelector(`[data-operation-id="${entry.operationId}"] button`), 'the original carrier record')
+  row.click()
+  const detail = await mailboxElement(() => mailbox.querySelector(`[data-record-key="queue:${entry.operationId}"].composer-mailbox__detail`), 'the original input detail')
+  const disclosure = detail.querySelector('summary')
+  if (disclosure && !disclosure.parentElement.open) disclosure.click()
+  await mailboxElement(() => detail.textContent.includes('Runtime 已确认') && detail.textContent.includes('CLI 是否采用') && detail,
+    'separate Runtime carriage and CLI acceptance')
   window.continuityHideLaunchReceipt = () => { mailbox.hidePopover(); useAppStore.setState({ layouts }) }
-  return { operationId: entry.operationId, inputKey: entry.resumeInputReceipt.key, text: row.textContent }
+  return { operationId: entry.operationId, inputKey: entry.resumeInputReceipt.key, text: detail.textContent }
 }
 
 // Capability scenario uses production Store actions and the mounted native Terminal.

@@ -16,7 +16,8 @@ record({ kind: 'process', agentSessionId, cwd: process.cwd(), argv: process.argv
 process.stdin.on('data', data => record({ kind: 'stdin', base64: Buffer.from(data).toString('base64') }))
 process.once('SIGTERM', () => {
   if (!isResume && process.env.AGENTMUX_RECOVERY_END_STATE === 'interrupted') {
-    const nativePath = join(process.env.HOME, '.codex', 'sessions', `rollout-${agentSessionId}.jsonl`)
+    const directory = process.env.AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY ?? join(process.env.HOME, '.codex', 'sessions')
+    const nativePath = join(directory, `rollout-${agentSessionId}.jsonl`)
     const records = readFileSync(nativePath, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
     const latest = records.filter(value => value.type === 'event_msg').at(-1)
     if (latest?.payload.type !== 'task_started') throw new Error('Only the exact active native turn may be interrupted')

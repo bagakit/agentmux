@@ -17,6 +17,7 @@ const capability = process.env.AGENTMUX_RECOVERY_CAPABILITY_PROOF === '1'
 const initialWaitSurface = process.env.AGENTMUX_CONTINUITY_INITIAL_WAIT_SURFACE === '1'
 const supervisionSurface = process.env.AGENTMUX_CONTINUITY_SUPERVISION_SURFACE === '1'
 const supervision = supervisionSurface || process.env.AGENTMUX_CONTINUITY_SUPERVISION_PROOF === '1'
+const verifyContinuation = !managed && !capability && !supervision
 const phases = supervisionSurface ? ['seed'] : ['seed', 'restore', 'reconnect']
 const desktop = path.resolve(import.meta.dirname, '..')
 const root = path.resolve(desktop, '../..')
@@ -47,7 +48,9 @@ const sourceFiles = [new URL(import.meta.url).pathname, bootstrap, path.join(des
   ...await files(path.join(desktop, 'src')), ...await files(path.join(root, 'packages/core/src')),
   ...await files(path.join(coreInputRoot, 'dist')), ...await files(path.join(coreInputRoot, 'bin')), ...await files(path.join(coreInputRoot, 'vendor/ctxmux')),
   path.join(root, 'packages/core/package.json'), ...(coreInputRoot === path.join(root, 'packages/core') ? [] : [path.join(coreInputRoot, 'package.json')]), path.join(root, 'packages/core/scripts/build.mjs'),
-  path.join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs'), path.join(root, 'patches/@xterm__xterm@6.1.0-beta.303.patch'), path.join(root, 'pnpm-lock.yaml'), electron]
+  path.join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs'),
+  ...(verifyContinuation ? [path.join(root, 'packages/core/test/fixtures/session-recovery-codex-cli.mjs')] : []),
+  path.join(root, 'patches/@xterm__xterm@6.1.0-beta.303.patch'), path.join(root, 'pnpm-lock.yaml'), electron]
 const hashes = async () => Object.fromEntries(await Promise.all(sourceFiles.map(async file => [path.relative(root, file), hash(await fs.readFile(file))])))
 const clientUiRoot = path.join(root, 'packages/client-ui') + path.sep
 const clientUiInputs = new Map()
@@ -94,13 +97,15 @@ try {
     return target ? [{ find: new RegExp('^' + ('@agentmux/core' + (key === '.' ? '' : key.slice(1))).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '$'), replacement: path.join(coreSnapshot, target) }] : []
   })
   await fs.copyFile(path.join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs'), path.join(privateRoot, 'fake-codex-cli.mjs'))
+  if (verifyContinuation) await fs.copyFile(path.join(root, 'packages/core/test/fixtures/session-recovery-codex-cli.mjs'), path.join(privateRoot, 'session-recovery-codex-cli.mjs'))
   if (managed) {
     const fake = path.join(privateRoot, 'fake-codex-cli.mjs')
     await fs.writeFile(fake, (await fs.readFile(fake, 'utf8')).replaceAll('`native-${agentSessionId}`', 'process.env.AGENTMUX_FIXTURE_NATIVE_ID'))
     await fs.copyFile(path.join(desktop, 'scripts/fixtures/managed-session-recovery/native-cli.mjs'), path.join(privateRoot, 'managed-native-cli.mjs'))
   }
   const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
-  await fs.writeFile(path.join(privateRoot, 'fake-codex'), '#!/bin/sh\ncase "$1" in --version|-V) printf "' + (managed ? 'codex-cli 0.163.0' : 'codex-fixture 0.0.0') + '\\n"; exit 0;; --help|-h) printf "Private Codex protocol fixture\\n"; exit 0;; esac\nexec ' + quote(process.execPath) + ' ' + quote(path.join(privateRoot, managed ? 'managed-native-cli.mjs' : 'fake-codex-cli.mjs')) + ' "$@"\n', { mode: 0o700 })
+  const nativeFixture = managed ? 'managed-native-cli.mjs' : verifyContinuation ? 'session-recovery-codex-cli.mjs' : 'fake-codex-cli.mjs'
+  await fs.writeFile(path.join(privateRoot, 'fake-codex'), '#!/bin/sh\ncase "$1" in --version|-V) printf "' + (managed ? 'codex-cli 0.163.0' : 'codex-fixture 0.0.0') + '\\n"; exit 0;; --help|-h) printf "Private Codex protocol fixture\\n"; exit 0;; esac\nexec ' + quote(process.execPath) + ' ' + quote(path.join(privateRoot, nativeFixture)) + ' "$@"\n', { mode: 0o700 })
   const rendererCache = managed && process.env.AGENTMUX_MANAGED_RENDERER_CACHE
   if (rendererCache) {
     const cached = JSON.parse(await fs.readFile(path.join(rendererCache, 'receipt.json'), 'utf8'))
@@ -237,17 +242,35 @@ try {
       const idleActivity = agentContinuityActivity(idle)
       assert.equal(idleActivity?.state, 'done')
       assert.ok(idleActivity?.at !== undefined && Date.now() - idleActivity.at > 24 * 60 * 60 * 1000)
+      await client.stopTerminal({ runId: ids.idle.run.runId })
+      const working = await client.statusAgent(ids.working.sessionId)
+      assert.equal(working.run.runId, ids.working.run.runId)
+      assert.equal(working.run.state, 'running')
+      assert.ok(working.run.pid)
+      assert.deepEqual(working.session.nativeHandle, ids.working.nativeHandle)
+      // Terminate the exact private process without issuing an Agent Stop intent.
+      // Its native handler closes the original turn before the Runtime sees exit.
+      process.kill(working.run.pid, 'SIGTERM')
+      const deadline = Date.now() + 10_000
+      let ended = await client.listRuns()
+      while (ended.find(run => run.runId === working.run.runId)?.state === 'running' && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 40))
+        ended = await client.listRuns()
+      }
+      assert.equal(ended.find(run => run.runId === working.run.runId)?.state, 'exited')
+      assert.notEqual(ended.find(run => run.runId === ids.idle.run.runId)?.state, 'running')
       receipt.originalNative = await fs.readFile(path.join(privateRoot, 'codex/sessions', `rollout-${ids.working.sessionId}.jsonl`), 'utf8')
-      receipt.originalBodies = receipt.originalNative.split('\n').filter(Boolean).map(line => JSON.parse(line))
+      const records = receipt.originalNative.split('\n').filter(Boolean).map(line => JSON.parse(line))
+      const originalTurn = records.filter(one => one.type === 'event_msg').at(-1)?.payload
+      assert.equal(originalTurn?.type, 'turn_aborted')
+      assert.equal(originalTurn.reason, 'interrupted')
+      assert.equal(originalTurn.thread_id, ids.working.nativeHandle.sessionId)
+      assert.ok(records.some(one => one.type === 'event_msg' && one.payload.type === 'task_started' && one.payload.turn_id === originalTurn.turn_id))
+      receipt.originalBodies = records
         .filter(one => one.type === 'response_item' && one.payload?.type === 'message')
         .map(one => ({ role: one.payload.role, text: one.payload.content.map(part => part.text ?? '').join('') }))
       assert.ok(receipt.originalBodies.some(one => one.role === 'user' && one.text))
       assert.ok(receipt.originalBodies.some(one => one.role === 'assistant' && one.text))
-      // Public Native lifecycle operations end these PRIVATE Runs only. Their
-      // semantic Sessions are not retired and their exact original records remain.
-      for (const name of ['working', 'idle']) await client.stopTerminal({ runId: ids[name].run.runId })
-      const ended = await client.listRuns()
-      for (const name of ['working', 'idle']) assert.notEqual(ended.find(run => run.runId === ids[name].run.runId)?.state, 'running')
       receipt.endedPrivateRuns = ['working', 'idle'].map(name => ({ name, run: ids[name].run }))
       await client.dispose(); client = null
     } else {
@@ -273,21 +296,19 @@ try {
       assert.deepEqual(readback.bodies, receipt.originalBodies)
       assert.equal(readback.bodySha256, hash(JSON.stringify(receipt.originalBodies)))
       const delivery = native.recoveryInput.recoveryDelivery
-      assert.equal(output.split('codex-launch-input:').length - 1, 1, 'Only one new native launch input is consumed across reconnects')
-      assert.equal(output.includes('codex-submit:'), false, 'The original launch input is never copied into PTY')
-      assert.equal(output.includes('codex-dropped-pre-ready-payload'), false)
-      const witness = JSON.parse(output.match(/codex-launch-input:([^\r\n]+)/u)?.[1] ?? 'null')
-      assert.ok(witness, 'The actual native process must read its own first argv prompt')
-      assert.equal(witness.prompt, native.recoveryInput.launchInput.prompt)
-      assert.equal(witness.promptSha256, hash(witness.prompt))
-      assert.equal(witness.nativeSessionId, ids.working.nativeHandle.sessionId)
-      assert.ok(witness.prompt.includes(delivery.continuation.text), 'The actual native consumer receives the frozen continuation')
-      assert.ok(witness.prompt.includes(delivery.reminder.text), 'The same actual native input carries the frozen recovery reminder')
-      const carried = records.filter(one => one.type === 'fixture_launch_input')
-      assert.equal(carried.length, 1, 'The original native conversation records one first input across both reconnects')
-      assert.deepEqual(carried[0].payload, witness)
-      assert.ok(records.some(one => one.type === 'response_item' && one.payload?.role === 'user' &&
-        one.payload.content?.some(part => part.text === witness.prompt)), 'The native process appends the exact carried body to its original conversation')
+      const witnesses = (await fs.readFile(path.join(privateRoot, 'native-input.ndjson'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+      const processes = witnesses.filter(one => one.kind === 'process' && one.isResume && one.agentSessionId === ids.working.sessionId)
+      assert.equal(processes.length, 1, 'The original native Session has one resumed input consumer')
+      assert.equal(processes[0].pid, runs.find(run => run.runId === working.run.runId)?.pid)
+      assert.equal(processes[0].argv.some(arg => arg.includes(delivery.continuation.text)), false)
+      const input = witnesses.filter(one => one.kind === 'stdin' && one.pid === processes[0].pid)
+        .map(one => Buffer.from(one.base64, 'base64')).join('')
+      assert.equal(input.split(delivery.continuation.text).length - 1, 1, 'The exact new Run receives one continuation over its actual terminal')
+      assert.equal(input.includes('Session recovery context'), false)
+      assert.equal(records.filter(one => one.type === 'fixture_launch_input').length, 0)
+      const accepted = records.filter(one => one.type === 'response_item' && one.payload?.role === 'user' &&
+        one.payload.content?.some(part => part.text === delivery.continuation.text))
+      assert.equal(accepted.length, 1, 'The original native conversation records one accepted continuation across reconnects')
       if (phase === 'restore') receipt.recoveryInput = delivery
       else assert.deepEqual(delivery, receipt.recoveryInput, 'The reconnect reads the original shared input receipt')
       receipt.nativeResume = { sessionId: working.agentSessionId, previousRun: ids.working.run, newRun: working.run,

@@ -24,19 +24,23 @@ const capability = process.env.AGENTMUX_RECOVERY_CAPABILITY_PROOF === '1'
 const initialWaitSurface = process.env.AGENTMUX_CONTINUITY_INITIAL_WAIT_SURFACE === '1'
 const supervisionSurface = process.env.AGENTMUX_CONTINUITY_SUPERVISION_SURFACE === '1'
 const supervision = process.env.AGENTMUX_CONTINUITY_SUPERVISION_PROOF === '1' || supervisionSurface
+const verifyContinuation = !managed && !capability && !supervision
 const executor = (mode: string) => ({ label: 'Private native continuity fixture', providerId: 'codex', command: path.join(privateRoot, 'fake-codex'), args: [],
   env: { AGENTMUX_FAKE_READY_MODE: mode, ...(managed ? { AGENTMUX_FIXTURE_ROOT: privateRoot } : {}), ...(frontendStartup ? { AGENTMUX_FIXTURE_FRONTEND_FAILURE: '1' } : {}), AGENTMUX_FAKE_NATIVE_RECORD: '1',
     AGENTMUX_FAKE_NATIVE_PRESERVE: '1', AGENTMUX_FAKE_NATIVE_LAUNCH_INPUT: '1', AGENTMUX_FAKE_NATIVE_CONTEXT: 'Original continuity task: retain decision sentinel continuity-body-7f41 and the independent unsent draft.',
+    ...(verifyContinuation ? { AGENTMUX_RECOVERY_INPUT_WITNESS: path.join(privateRoot, 'native-input.ndjson') } : {}),
     CODEX_HOME: path.join(privateRoot, 'codex'), AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: path.join(privateRoot, 'codex', 'sessions') }, injectAgentMuxGuide: false })
 const idleExecutor = executor('before')
-if (!managed && !capability && !supervision) Object.assign(idleExecutor.env, {
+const workingExecutor = executor('working-until-resume')
+if (verifyContinuation) Object.assign(workingExecutor.env, { AGENTMUX_RECOVERY_END_STATE: 'interrupted' })
+if (verifyContinuation) Object.assign(idleExecutor.env, {
   AGENTMUX_FAKE_NATIVE_ACTIVITY_AGE_MS: String(25 * 60 * 60 * 1000)
 })
 const supervisedExecutor = (mode: string, failure: string) => { const value = executor(mode); return { ...value, env: { ...value.env,
   AGENTMUX_FAKE_NATIVE_RESUME_FAILURE: failure, AGENTMUX_FAKE_NATIVE_RESUME_FAILURE_DIRECTORY: path.join(privateRoot, 'resume-failures') } } }
 const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private continuity proof' }],
   executors: { healthy: executor('before'), working: capability ? { ...executor('before'), env: { ...executor('before').env, AGENTMUX_FAKE_OMIT_HANDLE: '1' } }
-    : supervision ? supervisedExecutor('working-until-resume', 'once') : executor('working-until-resume'), idle: supervision ? supervisedExecutor('before', 'always') : idleExecutor },
+    : supervision ? supervisedExecutor('working-until-resume', 'once') : workingExecutor, idle: supervision ? supervisedExecutor('before', 'always') : idleExecutor },
   ...(managed ? { continuity: { activeRecovery: 'manual', ...(frontendStartup ? { retryMaxAttempts: 0 } : {}) } } : capability ? { continuity: { activeRecovery: 'manual' } } : supervision ? { continuity: { ...(initialWaitSurface ? { activeRecoveryDelayMs: 300000 } : {}), retryMaxAttempts: 0, retryInitialDelayMs: 30000, retryMaxDelayMs: 30000 } } : {}),
   workspaces: [{ id: 'continuity-workspace', hostId: 'local', name: 'Private continuity proof', path: path.join(privateRoot, 'workspace'), kind: 'folder' }],
   appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
@@ -190,21 +194,32 @@ app.whenReady().then(async () => {
       if (phase === 'reconnect') for (const previous of expected.sessions) {
         assert.deepEqual(result.initial.sessions.find((one: any) => one.id === previous.id)?.control.run, previous.control.run, 'Reconnecting must keep every recovered Run')
       }
-      result.recoveryInput = await wait('composed recovery input has a real shared receipt', async () => {
+      result.recoveryInput = await wait('post-launch continuation has an accepted input receipt', async () => {
         const working = (await store.load()).find(one => one.agentSessionId === ids.working.sessionId)
         return Object.values(working?.continuityOperations ?? {}).find((one: any) => one.recoveryDelivery?.phase === 'accepted')
       }, 30000)
       const delivery = result.recoveryInput.recoveryDelivery
-      assert.equal(delivery.reminder.selected, true)
+      assert.equal(result.recoveryInput.interruption.state, 'interrupted')
+      assert.equal(result.recoveryInput.interruption.source, 'native-protocol')
+      assert.deepEqual(result.recoveryInput.previousRun, ids.working.run)
+      assert.deepEqual(delivery.key.expectedRun, result.recoveryInput.newRun)
+      assert.equal(result.recoveryInput.launchInput, undefined)
+      assert.equal(delivery.reminder.selected, false)
+      assert.equal(delivery.systemContext, undefined)
       assert.equal(delivery.continuation.selected, true)
-      assert.equal(delivery.reminder.status, 'accepted')
+      assert.equal(delivery.continuation.text, '<amux:continue />')
       assert.equal(delivery.continuation.status, 'accepted')
-      assert.deepEqual(delivery.reminder.receiptRef, delivery.key)
       assert.deepEqual(delivery.continuation.receiptRef, delivery.key)
       assert.deepEqual(delivery.receipt.key, delivery.key)
-      assert.equal(delivery.receipt.status, 'launch-carried')
-      assert.equal(result.recoveryInput.launchInput.state, 'launch-carried')
-      assert.deepEqual(result.recoveryInput.launchInput.key, delivery.key)
+      assert.equal(delivery.receipt.status, 'terminal-confirmed')
+      const submitted = await client().inspectAgentPromptSubmission(delivery.key)
+      assert.equal(submitted?.admission?.acknowledged, true)
+      assert.equal(submitted?.terminalPromptSubmission?.submit.acknowledged, true)
+      assert.deepEqual(submitted?.terminalPromptSubmission?.run, delivery.key.expectedRun)
+      assert.deepEqual(submitted?.admission?.inputKey, delivery.key)
+      assert.equal(submitted?.admission?.intent?.prompt, delivery.continuation.text)
+      assert.equal(submitted?.admission?.intent?.message?.userContent, delivery.continuation.text)
+      assert.equal(submitted?.admission?.intent?.message?.systemContext, undefined)
       result.rendererRecoveryInput = await wait('actual Renderer consumes the settled original input receipt', async () => {
         const value = await state(), session = value.sessions.find((one: any) => one.id === ids.working.sessionId)
         const projected = session?.continuityOperations?.[result.recoveryInput.operationId]?.recoveryDelivery
@@ -226,16 +241,18 @@ app.whenReady().then(async () => {
         const replay = await client().readRunReplay(session.control.run)
         const output = Buffer.concat(replay.replay.map((chunk: any) => Buffer.from(chunk.dataBytes))).toString('utf8')
         const witness = JSON.parse(output.match(/codex-launch-input:([^\r\n]+)/u)?.[1] ?? 'null')
-        return witness?.prompt === 'Fresh explicit input resumes the retained idle conversation' ? { session, output, witness } : false
+        const original = (await store.load()).find(one => one.agentSessionId === ids.idle.sessionId)
+        const packet = Object.values(original?.continuityOperations ?? {}).find(one => one.trigger === 'input')?.launchInput
+        return witness && packet?.state === 'launch-carried' && witness.prompt === packet.prompt ? { session, output, witness, packet } : false
       }, 30000)
       assert.equal(result.manualExecution.output.split('codex-launch-input:').length - 1, 1, 'The native process consumes the original fresh launch prompt exactly once')
       assert.equal(result.manualExecution.output.includes('codex-submit:'), false, 'Launch-carried input must never be sent again through PTY')
       assert.equal(result.manualExecution.output.includes('codex-dropped-pre-ready-payload'), false)
       assert.equal(result.calls.filter((call: any) => call.operation === 'submit-prompt' && call.args[0].agentSessionId === ids.idle.sessionId).length, 0)
-      const inputRecovery: any = Object.values((await store.load()).find(one => one.agentSessionId === ids.idle.sessionId)?.continuityOperations ?? {}).find((one: any) => one.trigger === 'input' && one.launchInput)
-      result.manualInputReceipt = inputRecovery?.launchInput
-      assert.equal(result.manualInputReceipt.state, 'launch-carried')
-      assert.equal(result.manualInputReceipt.input.prompt, result.manualExecution.witness.prompt)
+      result.manualInputReceipt = result.manualExecution.packet
+      assert.equal(result.manualInputReceipt.input.prompt, 'Fresh explicit input resumes the retained idle conversation')
+      assert.equal(result.manualInputReceipt.message.userContent, result.manualInputReceipt.input.prompt)
+      assert.equal(result.manualInputReceipt.prompt, result.manualExecution.witness.prompt)
       assert.deepEqual(result.manualInputReceipt.key.expectedRun, result.manualExecution.session.control.run)
       const projected = (await state()).queues[ids.idle.sessionId]?.find((one: any) => one.operationId === result.manualInputReceipt.input.submissionId)
       assert.equal(projected?.resumeInputReceipt?.state, 'launch-carried', 'The actual queue consumes the truthful carrier receipt')

@@ -134,12 +134,17 @@ describe('Real private ctxmux recovery through the public Core owner', () => {
     expect(attached.attachment.run).toMatchObject({ runId: resumed.run.runId, state: 'running' })
     await until(() => nativeRecords(nativePath), values => values.some(value => value.type === 'fixture_resume'), 'new CLI reads the original native conversation')
     if (scenario.continuation) {
-      const settled = await until(() => client.agentSession(original.agentSessionId), value => value.continuity?.recoveryDelivery?.phase === 'accepted', 'exact continuation receipt accepted')
+      const settled = await until(() => client.agentSession(original.agentSessionId), value => value.continuity?.recoveryDelivery?.phase === 'accepted',
+        'exact continuation receipt accepted').catch(error => {
+        const delivery = client.agentSession(original.agentSessionId).continuity?.recoveryDelivery
+        throw new Error(`Original continuation was ${delivery?.phase ?? 'unobserved'}: ${delivery?.reason ?? 'receipt unavailable'}`, { cause: error })
+      })
       const delivery = settled.continuity!.recoveryDelivery!
       expect(delivery.continuation.text).toBe('<amux:continue />')
       expect(delivery.reminder.selected).toBe(false)
+      expect(delivery.systemContext).toBeUndefined()
       expect((await client.inspectAgentPromptSubmission(delivery.key))?.admission).toMatchObject({ acknowledged: true,
-        intent: { message: { userContent: '<amux:continue />' } } })
+        intent: { prompt: '<amux:continue />', message: { userContent: '<amux:continue />' } } })
     } else expect(client.agentSession(original.agentSessionId).continuity?.recoveryDelivery).toBeUndefined()
     await client.ensureAgentContinuity(request)
     const received = await witnesses(witness), processes = received.filter(value => value.kind === 'process' && value.isResume)
