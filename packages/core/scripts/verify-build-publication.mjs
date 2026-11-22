@@ -21,7 +21,7 @@ function build() {
 }
 try {
   await mkdir(core, { recursive: true })
-  for (const entry of ['patches', 'scripts', 'tsconfig.base.json', 'node_modules', 'package.json']) {
+  for (const entry of ['patches', 'scripts', 'tsconfig.base.json', 'pnpm-lock.yaml', 'node_modules', 'package.json']) {
     await symlink(join(repository, entry), join(scratch, entry))
   }
   for (const entry of await readdir(join(repository, 'packages'))) {
