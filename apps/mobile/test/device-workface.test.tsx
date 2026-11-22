@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -98,7 +99,7 @@ describe('one durable mobile workface owner', () => {
     await vi.waitFor(async () => {
       await act(async () => {})
       expect(view.element.querySelector('.mobile-region-content h1')?.textContent).toBe('准确长 ID 原文件')
-      expect(JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).presentation[family]).toEqual(reference)
+      expect(readDeviceWorkface().presentation[family]).toEqual(reference)
     })
     const owner = new DeviceWorkfaceStore(() => localStorage), durable = owner.snapshot().record, raw = localStorage.getItem(DEVICE_WORKFACE_KEY)
     expect(owner.snapshot().issue).toBeNull(); expect(durable.conversation).toEqual(seeded.conversation)
@@ -269,7 +270,7 @@ describe('one durable mobile workface owner', () => {
     expect(editor(view.element).textContent).toBe('原草稿')
     expect(view.element.textContent).toContain('重启前的消息还没确认送达')
     expect(button(view.element, 'Send').disabled).toBe(false); expect(f.submit).not.toHaveBeenCalled(); expect(f.respond).not.toHaveBeenCalled()
-    expect(domain(JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!))).toEqual({ ...original(), presentation: expect.objectContaining({ showSession: true, showGoalWork: false }) })
+    expect(domain(readDeviceWorkface())).toEqual({ ...original(), presentation: expect.objectContaining({ showSession: true, showGoalWork: false }) })
   })
   it('exports from the actual recovery action without including an authorization secret', async () => {
     await getDeviceWorkface().replaceBackup(original() as ReturnType<DeviceWorkfaceStore['snapshot']>['record'])

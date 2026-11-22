@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
@@ -124,7 +125,7 @@ describe('device-owned concurrent draft edits', () => {
     other.attempts.set(key, unknown); await other.save()
     await click(button(view.element, 'Send'))
     expect(f.submit).not.toHaveBeenCalled()
-    expect(JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).conversation.attempts[0][1].operationId).toBe(unknown.operationId)
+    expect(readDeviceWorkface().conversation.attempts[0][1].operationId).toBe(unknown.operationId)
     expect(view.element.textContent).toContain('保全的冲突内容')
     expect(view.element.textContent).toContain('当前页面的新正文')
   })

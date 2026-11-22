@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 // @vitest-environment node
 import './device-locks'
 import { act } from 'react'
@@ -45,7 +46,7 @@ const question = { id: 'exact-async-record', turnId: 'exact-async-turn', kind: '
   contentParts: [{ kind: 'text' as const, text: 'Original asynchronous question' }],
   questionRequest: { delivery: 'async' as const, questions: [{ id: 'exact-async-question', prompt: 'Keep this original work?', options: [{ id: 'keep', label: 'Keep original' }], acceptsText: true }] } }
 const page = (): AgentSessionHistoryPage => ({ agentSessionId: sid, source, items: [question], nextCursor: 'original-older-window' })
-const saved = () => JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).conversation
+const saved = () => readDeviceWorkface().conversation
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => {
   for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }

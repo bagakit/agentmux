@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MobileGoalLinks } from '../src/goals/MobileGoalLinks'
@@ -127,7 +128,7 @@ it('keeps an already-written request and records the confirmed receipt before pe
   const view = await mount(render(true)), input = view.element.querySelector<HTMLInputElement>('[aria-label="关联会话 ID"]')!
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'session-original'); input.dispatchEvent(new Event('input', { bubbles: true })) })
   await click(button(view.element, '关联会话'))
-  await vi.waitFor(() => expect(JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!).goalOperationRecords).toHaveLength(1))
+  await vi.waitFor(() => expect(readDeviceWorkface().goalOperationRecords).toHaveLength(1))
   await click(button(view.element, '复制请求')); await click(button(view.element, '已另行保全，移除本页副本…'))
   await click(button(view.element, '确认已保全并移除本页副本'))
   await vi.waitFor(() => expect(view.element.textContent).toContain('请求已写入设备记录'))
@@ -226,7 +227,7 @@ it('recognizes an exact confirmation recorded by another page and leaves that sa
   await click(button(view.element, '关联会话')); await vi.waitFor(() => expect(intercepted).toBe(true))
   await click(button(view.element, '复制请求')); await click(button(view.element, '已另行保全，移除本页副本…'))
   const copied = JSON.parse(copy.mock.calls.at(-1)![0]); delete copied.result
-  const saved = { ...copied, confirmation: 'confirmed' }, raw = JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!)
+  const saved = { ...copied, confirmation: 'confirmed' }, raw = readDeviceWorkface()
   localStorage.setItem('agentmux-mobile-workface-v1', JSON.stringify({ ...raw, goalOperationRecords: [saved] }))
   await click(button(view.element, '确认已保全并移除本页副本'))
   await vi.waitFor(() => expect(view.element.textContent).toContain('已收到确认'))
@@ -284,14 +285,14 @@ it('preserves a competing request while allowing explicit external preservation 
   await vi.waitFor(() => expect(intercepted).toBe(true))
   const original = JSON.parse(view.element.querySelector('pre')!.textContent!)
   const competing = { ...original, request: { ...original.request, sessionId: 'other-session' } }; delete competing.result
-  const raw = JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!)
+  const raw = readDeviceWorkface()
   localStorage.setItem('agentmux-mobile-workface-v1', JSON.stringify({ ...raw, goalOperationRecords: [competing] }))
   await click(button(view.element, '复制请求')); await click(button(view.element, '已另行保全，移除本页副本…'))
   await click(button(view.element, '确认已保全并移除本页副本'))
   await vi.waitFor(() => expect(owner.snapshot().record.goalOperationRecords).toEqual([competing]))
   expect(view.element.textContent).toContain('设备记录状态未知')
   expect(view.element.querySelector('[aria-label="未确认的目标操作"]')?.textContent).not.toContain('session-original')
-  expect(JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!).goalOperationRecords).toEqual([competing])
+  expect(readDeviceWorkface().goalOperationRecords).toEqual([competing])
   await act(async () => { receipt.resolve({ goal: { id: 'goal-original' } }); await receipt.promise })
   await vi.waitFor(() => expect(view.element.textContent).toContain('已收到确认'))
   const originalDetails = [...view.element.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent?.includes('已收到确认'))!
@@ -300,7 +301,7 @@ it('preserves a competing request while allowing explicit external preservation 
   await click(button(originalDetails, '已另行保全，移除本页副本…'))
   await click(button(originalDetails, '确认已保全并移除本页副本'))
   await vi.waitFor(() => expect(view.element.textContent).toContain('设备记录状态未知'))
-  expect(JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!).goalOperationRecords).toEqual([competing])
+  expect(readDeviceWorkface().goalOperationRecords).toEqual([competing])
   expect(rpc).toHaveBeenCalledOnce()
 })
 

@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MobileWebUpdateSafetyProvider, useMobileWebUpdateSafety } from '../src/mobile-web/update-safety'
@@ -41,6 +42,6 @@ it('ends each timed-out preflight observation without accumulating waiters or ca
   expect(fetch).not.toHaveBeenCalled(); expect(navigate).not.toHaveBeenCalled()
   expect(owner.snapshot().record.conversation.drafts).toEqual([['["draft","original"]', '原正文']])
   vi.useRealTimers(); release!(); await write
-  expect(JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!).conversation.drafts).toEqual([['["draft","original"]', '原正文']])
+  expect(readDeviceWorkface().conversation.drafts).toEqual([['["draft","original"]', '原正文']])
   expect(await apply()).toEqual({ status: 'navigating' }); expect(navigate).toHaveBeenCalledOnce()
 })

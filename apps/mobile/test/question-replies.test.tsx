@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxAgentSession, AgentSessionHistoryPage } from '@agentmux/core'
@@ -28,7 +29,7 @@ const page: AgentSessionHistoryPage = { ...history(), nextCursor: null, items: [
   { id: 'second', prompt: '补充说明', options: [], acceptsText: true }
 ] } }] }
 const held = { phase: 'unknown' as const, runtimeId: 'original-runtime', hostId: 'host-original', diagnostic: { code: 'ORIGINAL_UNKNOWN', message: '原答复回执仍未知' }, input: { ...target, operationId: 'original-operation', expectedRun: { runId: 'run-original' }, afterSubmissionId: 'original-predecessor', answers: [{ questionId: 'first', answer: 'Original frozen answer' }] } }
-const record = () => JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).conversation
+const record = () => readDeviceWorkface().conversation
 const attempt = (replyKey = key) => record().questions?.find(([id]: [string]) => id === replyKey)?.[1]
 function questionFixture(historyPage = page) {
   const f = fixture(); f.setPage(historyPage)
@@ -148,7 +149,7 @@ it('actual MobileApp edits two answers, copies a plain answer, opens the same or
   const draft = structuredClone(record().questionDrafts), frozen = structuredClone(attempt())
   await click(button(view.element, '打开原终端'))
   expect((await waitForElement(view.element, '.mobile-terminal')).getAttribute('data-control')).toBe('watch')
-  expect(JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).selectedSessionId).toBe(sid)
+  expect(readDeviceWorkface().selectedSessionId).toBe(sid)
   expect(f.write).not.toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled(); expect(f.rpc.mock.calls.some(([method]) => method === 'agent.question.reply' || method.includes('goal.pause'))).toBe(false)
   await click(button(view.element, '控制终端')); await click(button(view.element, '终端 Esc'))
   await vi.waitFor(() => expect(f.write).toHaveBeenCalledExactlyOnceWith({ agentSessionId: sid, expectedRun: { runId: 'run-original' }, data: '\u001b', source: 'user' }))

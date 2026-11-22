@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxAgentSession } from '@agentmux/core'
@@ -30,7 +31,7 @@ function retainOriginal(draft = body, phase: 'unknown' | 'sending' = 'unknown') 
 function retry(element: HTMLElement) {
   return [...element.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent?.trim() === '重试发送')
 }
-function stored() { return JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!).conversation }
+function stored() { return readDeviceWorkface().conversation }
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => {
   for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove() }

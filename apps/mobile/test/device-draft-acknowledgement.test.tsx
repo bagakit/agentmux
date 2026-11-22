@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { appendFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -58,11 +59,11 @@ it('keeps the mounted Mobile editor text through a failed second save and an exp
     await paste(view.element, ' second body')
     await act(async () => { release(); await internal.tail })
     expect(editor(view.element).textContent).toBe('first body second body')
-    expect(JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).conversation.drafts).toEqual([[key, 'first body']])
+    expect(readDeviceWorkface().conversation.drafts).toEqual([[key, 'first body']])
     await click(button(view.element, '重试保存'))
     await act(async () => { await internal.tail })
     expect(editor(view.element).textContent).toBe('first body second body')
-    expect(JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).conversation.drafts).toEqual([[key, 'first body second body']])
+    expect(readDeviceWorkface().conversation.drafts).toEqual([[key, 'first body second body']])
     expect(f.submit).not.toHaveBeenCalled()
   } finally { release(); internal.exclusive = exclusive }
 })
@@ -122,7 +123,7 @@ it('does not send from the mounted Mobile surface when import replaces the secon
     expect(completed).toBe(2)
     expect(f.submit).not.toHaveBeenCalled()
     expect(editor(view.element).textContent).toBe('original reader body')
-    expect(JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!).conversation.drafts).toEqual([[key, 'imported body']])
+    expect(readDeviceWorkface().conversation.drafts).toEqual([[key, 'imported body']])
     await click(button(view.element, '复制本页保全备份'))
     const exported = JSON.parse(copy.mock.calls.at(-1)![0]).workface.conversation
     expect(exported.drafts).toEqual([[key, 'original reader body']])
@@ -203,15 +204,18 @@ it.each(['Session', 'Mote'])('text-only %s edits keep128 unrelated question inte
   await paste(view.element, 'x')
   await act(async () => { await (owner as any).tail })
   const measured = { ...copies }, transactions = editing.mock.calls.map(([edits, recordId]) => ({ edits, recordId }))
-  const physical = writes.mock.calls.filter(([name]) => name === DEVICE_WORKFACE_KEY).map(([, bytes]) => new TextEncoder().encode(bytes).byteLength)
+  const physical = writes.mock.calls.filter(([name]) => name === DEVICE_WORKFACE_KEY || name.startsWith(DEVICE_WORKFACE_KEY + '/') || name.startsWith(DEVICE_WORKFACE_KEY + '.unconfirmed/')).map(([, bytes]) => new TextEncoder().encode(bytes).byteLength)
   cloning.mockRestore()
-  const saved = JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!)
+  const saved = readDeviceWorkface()
   if (process.env.MOBILE_DRAFT_COST_FACTS) appendFileSync(process.env.MOBILE_DRAFT_COST_FACTS, JSON.stringify({ mode, heldQuestions: 128,
-    measured, transactions, physicalWrites: physical.length, physicalBytes: physical, preservedOriginalQuestions: saved.conversation.questions.length }) + '\n')
+    measured, transactions, physicalWrites: physical.length, physicalBytes: physical, preservedOriginalQuestions: saved.conversation.questions!.length }) + '\n')
   expect(transactions).toHaveLength(1)
   expect(transactions[0]!.edits.every(edit => edit.bucket === 'drafts' || edit.bucket === 'moteTextSources')).toBe(true)
   expect(saved.conversation.questions).toEqual(record.conversation.questions)
   expect(f.submit).not.toHaveBeenCalled()
+  expect(measured.fullDeviceRecords).toBe(0)
+  expect(measured.fullConversationRecords).toBe(0)
+  expect(physical.reduce((sum,size) => sum + size, 0)).toBeLessThan(1024)
   expect(measured.serializeQuestionRecords, 'Text-only application path must not serialize unrelated original answers').toBe(0)
 })
 
@@ -224,7 +228,7 @@ it('keeps the original Mote text owner when the device record changes under its 
   </MobileMoteComposer>)
   await paste(view.element, 'Original live Mote text')
   await act(async () => { await (owner as any).tail })
-  const original = JSON.parse(localStorage.getItem(DEVICE_WORKFACE_KEY)!), textKey = original.conversation.drafts[0][0]
+  const original = readDeviceWorkface(), textKey = original.conversation.drafts[0][0]
   await owner.replaceBackup({ ...emptyDeviceWorkface(), conversation: { version: 1,
     drafts: [[textKey, 'Replacement record text']], attempts: [], responses: [] } })
   const replacement = localStorage.getItem(DEVICE_WORKFACE_KEY)

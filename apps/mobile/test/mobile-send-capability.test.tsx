@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -235,7 +236,7 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(view.element.querySelector('[data-phase="unknown"]')).not.toBeNull()
     expect(editor(view.element).textContent).toContain('PARTIAL_ORIGINAL_MESSAGE')
     const operationId = f.submit.mock.calls[0]![0].operationId
-    expect(JSON.parse(localStorage.getItem('agentmux-mobile-workface-v1')!).conversation.attempts[0][1]).toMatchObject({ operationId, phase: 'unknown' })
+    expect(readDeviceWorkface().conversation.attempts[0][1]).toMatchObject({ operationId, phase: 'unknown' })
     vi.spyOn(f.client, 'catalog').mockImplementation(() => { throw new Error('later capability failure') })
     await view.render(<MobileConversationSurface client={f.client} agentSessionId="original" connection={connected} platform={platform()} />)
     expect(f.submit).toHaveBeenCalledOnce(); expect(f.writes).toHaveLength(1)

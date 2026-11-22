@@ -1,3 +1,4 @@
+import { readDeviceWorkface } from './read-device-workface'
 import { act } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { MobileConnectionRoot } from '../src/connection/MobileConnectionRoot'
@@ -91,10 +92,10 @@ it('renders the original draft when a competing page tries to replace the record
   const workface = (session: string, body: string) => ({ ...emptyDeviceWorkface(), host, selectedSessionId: session,
     conversation: { version: 1 as const, drafts: [[JSON.stringify(['draft', session]), body] as [string, string]], attempts: [], responses: [] } })
   await owner.replaceBackup(workface('original-session', 'original retained draft'))
-  const original = localStorage.getItem(DEVICE_WORKFACE_KEY)!
+  const original = JSON.stringify(readDeviceWorkface())
   prepareReloadIdentity(identity, reloadOfferIdentity(offer), owner.recordIdentity())
   await owner.replaceBackup(workface('replacement-session', 'replacement draft'))
-  const replacement = localStorage.getItem(DEVICE_WORKFACE_KEY)!
+  const replacement = JSON.stringify(readDeviceWorkface())
   localStorage.setItem(DEVICE_WORKFACE_KEY, original)
   localStorage.setItem('agentmux.connection-offer.v2', JSON.stringify(offer))
   history.replaceState(null, '', '/mobile/new/' + 'a'.repeat(64) + '/index.html#amux-update')
