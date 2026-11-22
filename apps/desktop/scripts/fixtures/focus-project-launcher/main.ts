@@ -172,6 +172,54 @@ async function enter(text: string) {
 }
 const readDraft = () => evalJs(query(editor) + '.textContent.trim()')
 const back = () => click(panel + ' [aria-label="Return to previous Focus workface"]')
+async function assertSavedLocations(saveVisual: boolean) {
+  const saved = await evalJs('focusLauncherProof.retainAliasDrafts(true)') as { id: string; prompt: string }[]
+  const beta = heading('Beta')
+  await click(beta)
+  await click(locationField)
+  await until('!!' + query(options))
+  const rows = await evalJs(`[...document.querySelectorAll(${JSON.stringify(options)})].map(row => ({
+    id: row.dataset.value, text: row.textContent, accessibleName: row.getAttribute('aria-label')
+  }))`) as { id: string; text: string; accessibleName: string }[]
+  const retained = rows.filter(row => saved.some(draft => draft.id === row.id))
+  assert.equal(retained.length, 4)
+  assert.equal(rows.length - retained.length, 6, 'Retained same-directory drafts do not duplicate ordinary destinations')
+  assert.equal(new Set(retained.map(row => row.text)).size, 4, 'Saved setups in one pane have distinct visible labels')
+  assert.equal(new Set(retained.map(row => row.accessibleName)).size, 4, 'Saved setups in one pane have distinct accessible names')
+  const rowSelector = (id: string) => options + '[data-value=' + JSON.stringify(id) + ']'
+  if (saveVisual) {
+    await evalJs(query(rowSelector(saved[1]!.id)) + '.scrollIntoView({block:"center"})')
+    await capture('focus-project-launcher-saved-wide-dark.png', 1440, 'dark')
+    await capture('focus-project-launcher-saved-narrow-light.png', 980, 'light')
+    const narrowClues = await evalJs(`[${JSON.stringify(rowSelector(saved[0]!.id))}, ${JSON.stringify(rowSelector(saved[2]!.id))}].map((selector, index) => {
+      const description = document.querySelector(selector + ' .selection-field__description')
+      const text = description?.firstChild
+      const clue = ['Alpha', 'Beta'][index]
+      const offset = text?.textContent?.indexOf(clue) ?? -1
+      if (offset < 0 || !description || !text) return { clue, visible: false }
+      const range = new Range()
+      range.setStart(text, offset)
+      range.setEnd(text, offset + clue.length)
+      const rect = range.getBoundingClientRect()
+      const bounds = description.getBoundingClientRect()
+      return { clue, visible: rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 }
+    })`)
+    assert.deepEqual(narrowClues, [{ clue: 'Alpha', visible: true }, { clue: 'Beta', visible: true }],
+      'Different saved drafts have readable content clues in the narrow menu')
+    receipt.narrowDraftClues = narrowClues
+  }
+  for (const [index, draft] of saved.entries()) {
+    if (index) await click(locationField)
+    await click(rowSelector(draft.id))
+    await until(query(locationField) + '?.dataset.value === ' + JSON.stringify(draft.id))
+    await until('!!' + query(editor))
+    assert.equal(await readDraft(), draft.prompt)
+  }
+  await back()
+  await evalJs('focusLauncherProof.retainAliasDrafts(false)')
+  receipt.savedLocations = { visible: retained.map(row => row.text), accessible: retained.map(row => row.accessibleName),
+    exactDraftsRestored: saved.length, ordinaryDestinations: rows.length - retained.length }
+}
 async function capture(name: string, width: number, appearance: 'light' | 'dark') {
   win.setContentSize(width, 900)
   await evalJs('focusLauncherProof.theme(' + JSON.stringify(appearance) + ')')
@@ -204,7 +252,7 @@ async function interruptLaunch(selector: string, expectedCount: number) {
 app.whenReady().then(async () => {
   try {
     runtime.commit(await runtime.prepare(config))
-    if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview', 'repeated-location-resolution'].includes(phase ?? '')) {
+    if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview', 'duplicate-draft-label', 'repeated-location-resolution'].includes(phase ?? '')) {
       for (const workspace of config.workspaces.slice(0, 2)) originals.push(await runtime.launchAgent({
         executorId: 'codex', hostId: workspace.hostId, workspacePath: workspace.path
       }, config))
@@ -225,7 +273,9 @@ app.whenReady().then(async () => {
     assert.ok(before.tabs['alpha-tab'] && before.tabs['beta-tab'])
     assert.ok(((await spatial.read())?.graph.zones.filter(zone => zone.workspaceId === 'beta').length ?? 0) >= 3,
       'The private Core retains the registered project Zone and its two same-directory contexts')
-    if (phase === 'duplicate-location' || phase === 'wrong-pane-preview' || phase === 'repeated-location-resolution') {
+    if (phase === 'duplicate-draft-label') {
+      await assertSavedLocations(false)
+    } else if (phase === 'duplicate-location' || phase === 'wrong-pane-preview' || phase === 'repeated-location-resolution') {
       await open('Beta')
     } else if (phase === 'seed' || phase === 'mutation') {
       await open('Alpha')
@@ -255,6 +305,8 @@ app.whenReady().then(async () => {
           await capture('focus-project-launcher-wide-dark.png', 1440, 'dark'),
           await capture('focus-project-launcher-narrow-light.png', 980, 'light')
         ]
+        await back()
+        await assertSavedLocations(true)
         await writeFile(join(root!, 'original-runs.json'), JSON.stringify(runs))
       }
     } else if (phase === 'restore') {

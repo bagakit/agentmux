@@ -53,7 +53,7 @@ try {
     } }],
     build: { ssr: join(fixture, 'main.ts'), target: 'node22', outDir: join(temporary, 'main'), emptyOutDir: true,
       rollupOptions: { external: ['electron'], output: { format: 'es', entryFileNames: 'main.mjs' } } } })
-  const mutations = ['mutation', 'duplicate-location', 'wrong-pane-preview', 'repeated-location-resolution']
+  const mutations = ['mutation', 'duplicate-location', 'wrong-pane-preview', 'duplicate-draft-label', 'repeated-location-resolution']
   const variants = scenario === 'both' ? ['baseline', ...mutations] : scenario === 'mutation' ? mutations : ['baseline']
   for (const variant of variants) {
     stage = 'build-' + variant
@@ -85,11 +85,15 @@ try {
             return { code, map: null }
           }
           if (id !== product) return
-          if (variant === 'repeated-location-resolution') {
-            const anchor = 'select(target, owner, targets)'
+          if (variant === 'duplicate-draft-label' || variant === 'repeated-location-resolution') {
+            const anchor = variant === 'duplicate-draft-label'
+              ? "savedPane.count > 1 ? `Saved setup ${++savedPane.seen}` : 'Saved setup'"
+              : 'select(target, owner, targets)'
+            const replacement = variant === 'duplicate-draft-label' ? "'Saved setup'" : 'select(target, owner)'
             assert.equal(source.split(anchor).length, 2)
-            const code = source.replace(anchor, 'select(target, owner)')
-            receipt.loadedResolutionMutation = { original: hash(source), changed: hash(code) }
+            const code = source.replace(anchor, replacement)
+            receipt[variant === 'duplicate-draft-label' ? 'loadedDraftLabelMutation' : 'loadedResolutionMutation'] =
+              { original: hash(source), changed: hash(code) }
             return { code, map: null }
           }
           if (variant === 'wrong-pane-preview') {
@@ -128,6 +132,7 @@ try {
     if (variant === 'mutation') assert.ok(receipt.loadedMutation, 'The actual production component must load the mutation')
     if (variant === 'duplicate-location') assert.ok(receipt.loadedLocationMutation, 'The actual destination resolver must load the mutation')
     if (variant === 'wrong-pane-preview') assert.ok(receipt.loadedPaneMutation, 'The actual pane preview must load the mutation')
+    if (variant === 'duplicate-draft-label') assert.ok(receipt.loadedDraftLabelMutation, 'The actual option renderer must load the draft-label mutation')
     if (variant === 'repeated-location-resolution') assert.ok(receipt.loadedResolutionMutation, 'The actual Launcher opener must load the repeated-resolution mutation')
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       name !== 'ELECTRON_RUN_AS_NODE' && !name.startsWith('AGENTMUX_'))),
@@ -164,10 +169,13 @@ try {
         assert.equal(exit.exitCode, 1)
         assert.match(actual.failure?.message ?? '', /Each picture highlights the actual destination pane/)
         receipt.paneMutationRejected = true
-      } else if (phase === 'repeated-location-resolution') {
+      } else if (phase === 'duplicate-draft-label' || phase === 'repeated-location-resolution') {
         assert.equal(exit.exitCode, 1)
-        assert.match(actual.failure?.message ?? '', /Opening with the confirmed default enumerates project locations once/)
-        receipt.resolutionMutationRejected = true
+        const duplicateLabel = phase === 'duplicate-draft-label'
+        assert.match(actual.failure?.message ?? '', duplicateLabel
+          ? /Saved setups in one pane have distinct visible labels/
+          : /Opening with the confirmed default enumerates project locations once/)
+        receipt[duplicateLabel ? 'draftLabelMutationRejected' : 'resolutionMutationRejected'] = true
       } else if (phase === 'restore') {
         assert.equal(actual.passed, true, actual.failure?.message)
         assert.equal(exit.exitSignal, 'SIGKILL', 'The original Desktop must exit before the pending receipt')

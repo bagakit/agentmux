@@ -2,7 +2,8 @@ import { createElement } from 'react'
 import { createClientUiRoot } from '../../../test/helpers/client-ui-render'
 import { App } from '../../../src/renderer/src/App'
 import { useAppStore, prepareRendererUpdate, checkpointSpatialWorkbench } from '../../../src/renderer/src/store'
-import { checkpointLauncherState } from '../../../src/renderer/src/lib/launcher-state'
+import { checkpointLauncherState, useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
+import { focusLauncherId } from '../../../src/renderer/src/lib/focus-project-launcher'
 import { api } from '../../../src/renderer/src/lib/api'
 import { createRendererSessionEvents } from '../../../src/renderer/src/lib/session-events'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
@@ -45,7 +46,15 @@ api.ui.writeWorkbenchState = async value => {
 api.ui.importWorkbenchState = value => request('user-import', value)
 api.ui.requestStorageFlush = () => request('flush')
 
-if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview', 'repeated-location-resolution'].includes(setup.phase)) {
+const savedPrefix = 'Review the retained plan and compare delivery receipts before publishing'
+const savedAliases = [
+  { zoneId: 'beta-separate-context', field: 'prompt', value: savedPrefix + ' Alpha' },
+  { zoneId: 'beta-retained-context', field: 'prompt', value: savedPrefix + ' Alpha' },
+  { zoneId: 'beta-overlapping-draft', field: 'prompt', value: savedPrefix + ' Beta' },
+  { zoneId: 'beta-empty-draft', field: 'note', value: 'A note without an Agent prompt' }
+]
+
+if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview', 'duplicate-draft-label', 'repeated-location-resolution'].includes(setup.phase)) {
   const makeTab = (workspace, session) => createWorkbenchTab(workspace.id + '-tab', {
     regionId: workspace.id + '-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id
   })
@@ -70,7 +79,7 @@ if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview', 'repeated-l
   const betaZone = graph.zones.find(zone => zone.workspaceId === beta.id)
   if (!betaZone) throw new Error('The registered Beta Zone is required for the location regression')
   const betaBindings = graph.bindings.filter(binding => binding.zoneId === betaZone.zoneId)
-  for (const zoneId of ['beta-separate-context', 'beta-retained-context']) {
+  for (const { zoneId } of savedAliases) {
     graph.zones.push({ ...betaZone, zoneId })
     graph.bindings.push(...betaBindings.map(binding => ({ ...binding, zoneId })))
   }
@@ -92,6 +101,14 @@ window.focusLauncherProof = {
   locationResolutions: () => locationResolutions,
   updateUnrelatedStore() {
     useAppStore.setState(state => ({ timelines: { ...state.timelines } }))
+  },
+  retainAliasDrafts(ready) {
+    return savedAliases.map(({ zoneId, field, value }) => {
+      const id = focusLauncherId({ workspaceId: beta.id, displayWorkspaceId: beta.id, hostId: beta.hostId,
+        path: beta.path, zoneId, groupId: 'beta-group' })
+      if (!useLauncherState.getState().setDraft(id, field, ready ? value : '')) throw Error('The fixture could not retain the original draft')
+      return { id, prompt: field === 'prompt' ? value : '' }
+    })
   },
   theme(appAppearance) { updateThemeSelection({ themeId: 'graphite', appAppearance }) },
   facts() {
