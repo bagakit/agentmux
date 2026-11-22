@@ -246,7 +246,7 @@ try {
     }
     if (!needsNativeRoundTrip) { probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId }); return }
     const submission = once(probe, 'message')
-    probe.send({ approved: true, runtimeId: owner.runtimeId })
+    probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId })
     assert.equal((await submission)[0].submitted, true)
     const replay = await until(async () => (await device.client.readRunReplay(device.session.run, 0, 'raw')).replay.map(event => event.data).join(''),
       bytes => bytes.includes('codex-submit:Mesh private round trip:accepted'), 'Original PTY accepted the request')

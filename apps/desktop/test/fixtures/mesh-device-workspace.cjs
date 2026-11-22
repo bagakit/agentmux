@@ -469,17 +469,28 @@ async function exercise() {
     } finally { partition.webRequest.onBeforeRequest(null) }
     return
   }
-  await waitFor(`(() => {
-    if (document.body.innerText.includes('Original device agent')) return true
-    const retry = Array.from(document.querySelectorAll('button')).find(button => button.innerText === '重新读取 Focus')
-    if (retry && !window.fixtureRetriedFocus) { window.fixtureRetriedFocus = true; retry.click() }
-    return false
-  })()`, 'authorized original Session')
-  await clickText('Original device agent')
+  const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+  assert.ok(qualifications.agentSessionId, 'The approval fixture names the exact original Session')
+  const originalId = JSON.stringify(qualifications.agentSessionId)
+  const originalConversation = `document.querySelector('.mobile-conversation')?.dataset.agentSessionId === ${originalId}`
+  const originalTerminal = `document.querySelector('.mobile-terminal')?.dataset.agentSessionId === ${originalId}`
+  const originalRows = "document.querySelectorAll('.mobile-agent-row__open')"
+  const waitForOriginalSession = description => waitFor(`${originalConversation} || ${originalTerminal} || ${originalRows}.length === 1`, description)
+  async function openOriginalConversation(description) {
+    await waitForOriginalSession(description)
+    if (!await ev(`(${originalConversation}) && Boolean(${editor})`)) {
+      if (await ev(originalTerminal)) await ev("document.querySelector('[aria-label=\"查看对话\"]').click()")
+      else {
+        assert.equal(await ev(`${originalRows}.length`), 1, 'The isolated fixture exposes one Session row')
+        await ev(`${originalRows}[0].click()`)
+      }
+    }
+    await waitFor(`(${originalConversation}) && Boolean(${editor})`, description)
+  }
+  await openOriginalConversation('authorized original Session')
   await waitFor("document.body.innerText.includes('Original mobile conversation context')", 'native conversation')
   const location = await ev("window.readOriginalNodeLocation('device-proof')")
   assert.deepEqual(location.location, { source: 'node', latitude: 0, longitude: 0, label: 'Private office' })
-  const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
   await ev(`(${editor}.focus(), document.execCommand('insertText', false, 'Mesh private round trip'))`)
   await ev("document.querySelector('[aria-label=\"Send\"]').click()")
   await waitFor("document.body.innerText.includes('Mesh private round trip') && !document.querySelector('[aria-label=\"Message Agent\"]').innerText.trim()", 'message submission')
@@ -500,9 +511,7 @@ async function exercise() {
   window.destroy()
   await open()
   window = existingMeshDeviceWindow(url)
-  await waitFor("document.body.innerText.includes('Original device agent')", 'original device reopened with approved key')
-  await waitFor(`document.querySelector('[aria-label="查看对话"]') || ${editor} || Array.from(document.querySelectorAll('button')).some(x => x.innerText.includes('Original device agent'))`, 'recovered workspace controls')
-  await ev(`(() => { const conversation = document.querySelector('[aria-label="查看对话"]'); if (conversation) conversation.click(); else if (!${editor}) Array.from(document.querySelectorAll('button')).find(x => x.innerText.includes('Original device agent'))?.click() })()`)
+  await openOriginalConversation('original device reopened with approved key')
   await waitFor(`${editor}?.innerText.includes('Retained mesh draft')`, 'original unsent draft reopened')
   window.destroy()
   const { remoteHostView } = await import(pathToFileURL(join(work, 'main/remote-host-view.mjs')).href)
@@ -527,11 +536,10 @@ async function exercise() {
       const hostWindow = () => existingMeshDeviceWindow('host:' + JSON.stringify([owner.runtimeId, 'fixture-host']))
       await openHost()
       window = hostWindow()
-      await waitFor("document.body.innerText.includes('Original device agent')", 'configured Host original Session')
+      await openOriginalConversation('configured Host original Session')
       assert.equal(await ev("document.body.innerText.includes('复制访问公钥')"), false)
       const blocked = await ev("window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.owner.shutdown', {})")
       assert.equal(blocked.error.code, 'CONTROL_PERMISSION_DENIED')
-      await clickText('Original device agent')
       await waitFor("document.body.innerText.includes('Original mobile conversation context')", 'configured Host original conversation')
       await ev(`(${editor}.focus(), document.execCommand('insertText', false, 'Retained configured Host draft'))`)
       await waitFor("Object.keys(localStorage).some(key => localStorage.getItem(key).includes('Retained configured Host draft'))", 'configured Host durable draft')
@@ -582,7 +590,7 @@ async function exercise() {
     const directReceipt = await openDefault(opening)
     assert.deepEqual(directReceipt, { runtimeId: owner.runtimeId, link: directLink })
     window = existingMeshDeviceWindow(directLink)
-    await waitFor("document.body.innerText.includes('Original device agent')", 'authorized LAN workface')
+    await waitForOriginalSession('authorized LAN workface')
     const originalPartition = window.webContents.session
     window.destroy()
 
@@ -592,8 +600,7 @@ async function exercise() {
     const explicitGateway = existingMeshDeviceWindow(url)
     window = explicitGateway
     await waitFor(liveWorkface(new URL(url).host), 'authorized explicit Gateway reader')
-    await waitFor("document.body.innerText.includes('Original device agent')", 'explicit Gateway workface')
-    if (!await ev(editor)) await clickText('Original device agent')
+    await openOriginalConversation('explicit Gateway workface')
     await waitFor(`${editor}?.innerText.includes('Retained mesh draft')`, 'original explicit draft')
     const deviceWindows = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === originalPartition)
     assert.deepEqual(deviceWindows(), [explicitGateway])
@@ -630,8 +637,7 @@ async function exercise() {
       const selected = deviceWindows().find(candidate => candidate.webContents.getURL().includes('opening='))
       assert(selected && selected.isVisible(), 'A qualified workface was presented')
       window = selected
-      await waitFor("document.body.innerText.includes('Original device agent')", 'authorized Gateway workface')
-      if (!await ev(editor)) await clickText('Original device agent')
+      await openOriginalConversation('authorized Gateway workface')
       await waitFor(`${editor}?.innerText.includes('Retained mesh draft')`, 'same device draft over Gateway')
       assert.deepEqual(await openDefault(reordered), fallbackReceipt)
       assert.deepEqual(deviceWindows().map(value => value.id), [selected.id], 'reordered default window is retained')
@@ -644,7 +650,7 @@ async function exercise() {
     window = existingMeshDeviceWindow(directLink)
     assert.notEqual(window.id, gatewayWindow.id, 'explicit LAN must use its own window when the default uses Gateway')
     await waitFor(liveWorkface(directOffer.relay.endpoint), 'authorized explicit LAN reader')
-    await waitFor("document.body.innerText.includes('Original device agent')", 'explicit LAN workface')
+    await waitForOriginalSession('explicit LAN workface')
     assert.deepEqual(await openDefault({ ...opening, deviceLinks: [directLink] }), { runtimeId: owner.runtimeId, link: directLink })
     assert.deepEqual(deviceWindows().map(value => value.id).sort(), [window.id, gatewayWindow.id].sort(), 'only the requested current carrier may be reused')
     window.destroy()
@@ -673,7 +679,7 @@ async function exercise() {
     assert.deepEqual((await resume)[0], { gatewayRestored: true })
     await openDefault({ ...opening, deviceLinks: [url] })
     window = gatewayWindow = existingMeshDeviceWindow(url)
-    await waitFor("document.body.innerText.includes('Original device agent')", 'restored authorized Gateway workface')
+    await waitForOriginalSession('restored authorized Gateway workface')
 
     const settings = await rpc.call('settings.mesh.inspect', {})
     const { settings: withdrawn } = await rpc.call('settings.mesh.configure', {
