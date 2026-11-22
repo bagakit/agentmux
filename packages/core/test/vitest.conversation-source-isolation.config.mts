@@ -14,7 +14,7 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-source
       'restore-captured-throw': ['port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, String(cut.sequence))', 'port.signal?.throwIfAborted(); throw error; coverage[at] = unavailable(source, error, String(cut.sequence))'],
       'advance-failed-native': ['coverage[at] = unavailable(source, error, cut.checkpoint.cursor)', "cuts[cuts.indexOf(cut)] = { kind: 'native', checkpoint: { ...cut.checkpoint, cursor: 'unconfirmed-cut' } }; coverage[at] = unavailable(source, error, cut.checkpoint.cursor)"],
       'advance-failed-captured': ['coverage[at] = unavailable(source, error, String(cut.sequence))', "cuts[cuts.indexOf(cut)] = { kind: 'captured', epoch: cut.epoch, sequence: cut.sequence + 1 }; coverage[at] = unavailable(source, error, String(cut.sequence))"],
-      'ignore-captured-envelope': ['current.agentSessionId !== ref.agentSessionId || ', ''],
+      'ignore-captured-envelope': ['page.agentSessionId !== ref.agentSessionId || stream.epoch !== cut.epoch', 'stream.epoch !== cut.epoch'],
       'ignore-ordered-range': ['index > 0 && record.sequence <= page.records[index - 1]!.sequence', 'false'],
       'ignore-position-witness': ['(firstSequence !== undefined && record.firstSequence !== firstSequence)', 'false'],
       'accept-foreign-result': ['page.agentSessionId !== ref.agentSessionId || page.hostId !== ref.hostId ||', 'false || page.hostId !== ref.hostId ||']

@@ -6,7 +6,10 @@ import original, { conversationSourceAliases } from '../../../vitest.config.ts'
 const root = resolve(import.meta.dirname, '../../..')
 const changes: Record<string, [string, string, string]> = {
   'invert-tail-clock': ['packages/conversation/src/conversation-stream.ts', 'at > bt', 'at < bt'],
-  'accept-future-captured-cut': ['packages/core/src/conversation-reader.ts', ' || cut.sequence > current.stream.sequence', ''],
+  'accept-future-captured-cut': ['packages/core/src/conversation-reader.ts', 'cut.sequence > stream.sequence || ', ''],
+  'repeat-captured-changes-probe': ['packages/core/src/conversation-reader.ts', '        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,',
+    '        await port.captured({ limit: 1 })\n        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,'],
+  'accept-different-captured-upper': ['packages/core/src/conversation-reader.ts', ' || (throughSequence !== undefined && stream.sequence !== throughSequence)', ''],
   'advance-before-complete-unit': ['packages/core/src/conversation-reader.ts', 'frontier: complete ? snapshot.checkpoint : state.checkpoint!', 'frontier: snapshot.checkpoint'],
   'drop-accepted-window-contributions': ['packages/core/src/conversation-reader.ts', 'const accepted = loaded.rows, records = new Map(view.rows.map(record => [record.id, record]))', 'view.rows = []; const accepted = loaded.rows, records = new Map(view.rows.map(record => [record.id, record]))'],
   'trust-foreign-window-checkpoint': ['packages/core/src/conversation-changes.ts', 'checkpoint.sourceHostId !== source.hostId || !same(checkpoint.frontier.scope, accepted)', '!same(checkpoint.frontier.scope, accepted)'],

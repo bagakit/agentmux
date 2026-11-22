@@ -57,9 +57,9 @@ it('a rejected native primitive keeps its exact cut and body while actual captur
   if (parsed.kind === 'complete') { expect(ids(parsed.snapshot)).toEqual(ids(after)); expect(cut(parsed.snapshot, 'native')).toEqual(cut(before, 'native')); expect(parsed.snapshot.coverage.find(source => source.source.kind === 'native')!.current).toBe('unavailable') }
   untouched(f)
 })
-it.each(['refusal', 'epoch', 'future', 'range', 'foreign-current', 'foreign-page', 'unordered', 'changed-position', 'within-batch-position'] as const)('a captured %s failure keeps its exact cut and originals while native progress remains readable', async mode => {
+it.each(['refusal', 'epoch', 'future', 'range', 'omitted', 'foreign-page', 'unordered', 'changed-position', 'within-batch-position'] as const)('a captured %s failure keeps its exact cut and originals while native progress remains readable', async mode => {
   const f = await fixture(); await captured(f, 'retained-captured'); const before = await frame(f)
-  if (mode === 'range' || mode === 'foreign-page' || mode === 'unordered') await captured(f, 'unqualified-captured-row')
+  if (mode === 'range' || mode === 'omitted' || mode === 'foreign-page' || mode === 'unordered') await captured(f, 'unqualified-captured-row')
   if (mode === 'unordered') await captured(f, 'unqualified-captured-row-second')
   if (mode === 'within-batch-position') {
     await captured(f, 'same-batch-original')
@@ -73,9 +73,9 @@ it.each(['refusal', 'epoch', 'future', 'range', 'foreign-current', 'foreign-page
     if (mode === 'refusal') throw new AgentMuxError('The exact captured primitive refused its original cut.', 'CONTROL_PROTOCOL_ERROR')
     if (mode === 'epoch') return { ...page, stream: { ...page.stream, epoch: 'different-original-epoch' } }
     if (mode === 'future') return { ...page, stream: { ...page.stream, sequence: 0 } }
-    if (mode === 'foreign-current' && args[1]?.afterSequence === undefined) return { ...page, agentSessionId: 'foreign-current-source' }
     if (args[1]?.afterSequence !== undefined) {
       if (mode === 'range') throw new AgentMuxError('The exact captured range is unavailable.', 'AGENT_CONVERSATION_CAPTURED_GAP')
+      if (mode === 'omitted') return { ...page, records: [] }
       if (mode === 'foreign-page') return { ...page, agentSessionId: 'foreign-page-source' }
       if (mode === 'unordered') return { ...page, records: [...page.records].reverse() }
       if (mode === 'within-batch-position') {

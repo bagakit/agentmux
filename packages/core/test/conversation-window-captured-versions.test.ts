@@ -41,7 +41,10 @@ it('an older page keeps the live version of a captured record the window already
   const opened = await read()
   // A long-running tool call outside the first page finishes while the window is open.
   await write(40, 'complete', 'Task finished')
+  const capturedRead = vi.spyOn(store, 'readCapturedHistory')
   const live = await complete(value => client.readConversationChanges({ ...value, checkpoint: opened.window.checkpoint, view: opened.window.view! }), input)
+  const cut = opened.window.checkpoint.frontier.cuts.find(value => value.kind === 'captured')!
+  expect(capturedRead).toHaveBeenCalledExactlyOnceWith(ref.agentSessionId, { epoch: cut.epoch, afterSequence: cut.sequence, limit: 100 })
   expect(items(live).get('captured-40')).toMatchObject({ content: 'Task finished' })
   // The older page was frozen before the update, so it still holds the running version.
   const older = await read(live.window.navigation.older!)
@@ -90,12 +93,52 @@ it('opens one captured SQLite snapshot whose originals precede a late append and
   // The Store really retired the old body after the snapshot, so a later physical read cannot substitute for it.
   const oldCut = await f.store.readCapturedHistory(f.ref.agentSessionId, { epoch: stream.epoch, throughSequence: stream.sequence })
   expect(oldCut.records).toContainEqual(expect.objectContaining({ item: null, recordId: 'updated-later' }))
+  captured.mockClear()
+  const transactions = vi.spyOn(f.store as unknown as { withCapturedRead(): Promise<unknown> }, 'withCapturedRead')
   const live = await complete(value => f.rpc.call('agent.conversation.changes', { ...value, view: first.window.view!, checkpoint: first.window.checkpoint }), f.input)
+  expect(captured).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, { epoch: stream.epoch, afterSequence: stream.sequence, limit: 100 })
+  expect(transactions).toHaveBeenCalledOnce()
   expect(live.window.id).toBe(first.window.id)
   expect(live.window.checkpoint.frontier.cuts).toContainEqual({ ...cut, sequence: stream.sequence + 2 })
   expect(f.items(live).map(item => item.id)).toContain('late-captured')
   expect(f.items(live).filter(item => item.id === 'updated-later')).toMatchObject([{ content: 'Later captured version' }])
   expect(opening).toHaveBeenCalledTimes(1)
+  expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+})
+
+it('pages captured changes through the original frozen upper cut and rejects a different Store receipt', async () => {
+  const f = await publicCapturedOpening()
+  const { stream } = await f.write('captured-before', 1)
+  const { checkpoint: lower } = await f.rpc.call('agent.conversation.checkpoint', f.ref)
+  await f.write('inside-one', 2)
+  const { stream: upperStream } = await f.write('inside-two', 3)
+  const { checkpoint: through } = await f.rpc.call('agent.conversation.checkpoint', f.ref)
+  await f.write('outside-upper', 4)
+  const owner = f.store.readCapturedHistory.bind(f.store), captured = vi.spyOn(f.store, 'readCapturedHistory')
+  const read = (checkpoint = lower) => f.rpc.call('agent.conversation.changes', { ...f.ref, checkpoint, through, limit: 1 })
+  const first = await read()
+  const second = await read(first.checkpoint)
+  const originals = [first, second].map(page => {
+    const accepted = consumeConversationWindowPage(page)
+    if (accepted.kind !== 'complete') throw Error('Expected a complete bounded captured page')
+    return f.items(accepted.snapshot).map(item => item.id)
+  })
+  expect(originals).toEqual([['inside-one'], ['inside-two']])
+  expect([first.more, second.more]).toEqual([true, false])
+  const request = { epoch: stream.epoch, afterSequence: stream.sequence, throughSequence: upperStream.sequence, limit: 1 }
+  expect(captured.mock.calls).toEqual([[f.ref.agentSessionId, request], [f.ref.agentSessionId, { ...request, afterSequence: stream.sequence + 1 }]])
+  expect(second.checkpoint.frontier.cuts.find(value => value.kind === 'captured')).toEqual(through.frontier.cuts.find(value => value.kind === 'captured'))
+
+  captured.mockImplementationOnce((id, input) => {
+    const { throughSequence: _ignoredUpper, ...unbounded } = input!
+    return owner(id, unbounded)
+  })
+  const rejected = await read()
+  expect(rejected.coverage.find(value => value.source.kind === 'captured')).toMatchObject({ current: 'unavailable',
+    gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })] })
+  expect(rejected.checkpoint.frontier.cuts.find(value => value.kind === 'captured')).toEqual(lower.frontier.cuts.find(value => value.kind === 'captured'))
+  expect(rejected.items).toEqual([])
+  expect(rejected.more).toBe(false)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
