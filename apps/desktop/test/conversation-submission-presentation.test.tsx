@@ -50,8 +50,8 @@ it.each(['shared', 'desktop'])('uses native primary and each exact submission fa
     expect(summary.textContent).toContain('原生记录已对应'); expect(summary.querySelector('time')?.textContent).toBe(formatClock(submission().createdAt))
     expect(summary.textContent).not.toContain('Original device'); expect(summary.textContent).not.toContain('消息工具')
     expect(summary.textContent).not.toContain('source-owner'); expect(summary.querySelector('.log-turn__body')).toBeNull()
-    const preview = summary.querySelector<HTMLElement>('.message-disclosure__preview')!
-    expect(preview.textContent).toBe(original.replace(/\s+/gu, ' ').trim())
+    expect(summary.querySelector('.message-disclosure__preview')).toBeNull()
+    expect(summary.textContent).toContain('展开原文')
   }
   expect(entries[0]!.querySelector('summary')!.textContent).toContain('原生记录已对应')
   expect(entries[1]!.dataset.status).toBe('failed'); expect(entries[1]!.querySelector('summary')!.textContent).toContain('送达待核实')

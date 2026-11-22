@@ -12,6 +12,7 @@ const changes: Record<string, [string, string]> = {
   'off-keeps-full-card': ["const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')", "const compact = !options.original && state.confirmed && (confirmedMode !== 'keep' || !show)"],
   'lose-unique-original': ['const hidden = !state.attention && options.nativeReadable === true &&', 'const hidden = !state.attention &&'],
   'keep-motion-after-admission': ["const pending = !confirmed && item?.status !== 'failed' && status === 'waiting' && item?.inputSubmission?.observation === 'owned'", "const pending = item?.status !== 'failed'"],
+  'repeat-adopted-preview': ["preview={linkedNativeBody ? '' : conversationSubmissionPreview", 'preview={conversationSubmissionPreview'],
   'ignore-document-visibility': ["animation={visible ? 'spin' : 'none'}", 'animation="spin"']
 }
 const mutation = process.env.AGENTMUX_SEND_RECEIPT_MUTATION
@@ -20,7 +21,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
   name: 'send-receipt-effective-source', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     if (path !== policy && path !== component) return
-    const target = mutation === 'ignore-document-visibility' ? component : policy
+    const target = mutation === 'ignore-document-visibility' || mutation === 'repeat-adopted-preview' ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source

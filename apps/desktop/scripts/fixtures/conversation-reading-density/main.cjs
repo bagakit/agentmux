@@ -24,6 +24,18 @@ app.whenReady().then(async () => {
     assert.equal(await read(() => document.documentElement.scrollWidth <= innerWidth), true, 'No page-wide horizontal overflow')
     assert.equal(await read(() => { const previews = [...document.querySelectorAll('.conversation-reply-observation__toggle')]; return previews.length > 0 && previews.every(node => node.scrollWidth <= node.clientWidth + 1) }), true, 'Nonempty previews fit their own available width')
   }
+  const captureReceipt = async name => {
+    await until(() => document.querySelector('[data-native-record-id="adopted-input"] [data-linked-native-body] > details > summary'))
+    await read(() => document.querySelector('[data-native-record-id="adopted-input"]').scrollIntoView({ block: 'center' }))
+    assert.equal(await read(() => {
+      const row = document.querySelector('[data-native-record-id="adopted-input"] [data-linked-native-body] > details > summary')
+      const time = row.querySelector('time'), action = row.querySelector('.message-disclosure__action')
+      const center = node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2 }
+      return row.textContent.includes('原生记录已对应') && !row.querySelector('.message-disclosure__preview') && time.offsetWidth > 0
+        && Math.abs(center(time) - center(action)) <= 1 && row.scrollWidth <= row.clientWidth + 1
+    }), true, 'The confirmed receipt and its recorded time share one row without duplicate text')
+    await frame(name)
+  }
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
     await window.loadURL(url); await read(() => document.fonts.ready)
@@ -38,6 +50,7 @@ app.whenReady().then(async () => {
     window.setContentSize(332, 960); await settle(); await hasNoOverflow(); await frame('desktop-narrow-dark.png')
     await read(() => window.readingDensityPreview.appearance('light')); await settle(); await hasNoOverflow(); await frame('desktop-narrow-light.png')
     window.setContentSize(1000, 960); await settle(); await frame('desktop-wide-light.png')
+    await captureReceipt('desktop-linked-receipt.png')
     result.operations.push({ scene: 'desktop', actualActivityView: true, compactOriginalObservation: true, continuedExactIdentity: true, width: [1000, 332], themes: ['dark', 'light'] })
 
     await read(() => window.readingDensityPreview.appearance('dark'))
@@ -104,6 +117,7 @@ app.whenReady().then(async () => {
     await read(() => window.readingDensityPreview.appearance('light')); await settle()
     await read(() => document.querySelector('[data-captured-reply-observation]').scrollIntoView({ block: 'start' }))
     await hasNoOverflow(); await frame('mobile-original-light.png')
+    await captureReceipt('mobile-linked-receipt.png')
     assert.deepEqual(await read(() => window.readingDensityPreview.controls), [])
     result.operations.push({ scene: 'mobile', actualMobileConsumer: true, width: 390, originalCopy: true, keyboardExpand: true, themes: ['dark', 'light'], physicalDevice: false })
     assert.deepEqual(result.errors, []); result.passed = true
