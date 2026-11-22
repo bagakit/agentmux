@@ -24,11 +24,14 @@ it.each(['extract', 'learn'] as const)('starts the actual %s producer task in th
   expect(stored.initialInput!.prompt).not.toContain('No request yet.')
   expect(stored.initialInput!.message).toEqual({ systemContext: expect.stringContaining(task) })
   if (stage === 'extract') {
-    expect(stored.initialInput!.message.systemContext).toContain('lead with the strongest lesson')
-    expect(stored.initialInput!.message.systemContext).toContain('Keep an unverified method out of the recommendations')
-    expect(stored.initialInput!.message.systemContext).toContain('show proposed wording and its intended home')
-    expect(stored.initialInput!.message.systemContext).toContain('the uncertainty it could resolve')
-    expect(stored.initialInput!.message.systemContext).toContain('amux agent --skill')
+    expect(task).toContain('what did the Agent actually do')
+    expect(task).toContain('With only requests or plans')
+    expect(task).toContain('the observation that would distinguish it')
+    expect(task).toContain('propose exact wording and its intended home')
+    expect(task).toContain('amux agent --skill')
+  } else {
+    expect(task).toContain('If it already covers the lesson')
+    expect(task).toContain('read back the exact resource and saved version')
   }
   expect(h.started[0].args).toContain(stored.initialInput!.prompt)
   expect((await h.store.loadTimeline(input.agentSessionId)).items.filter(item => item.kind === 'user_message')).toEqual([])
