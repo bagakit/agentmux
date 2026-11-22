@@ -288,17 +288,16 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   /** The person, device, or one of this Mote's own Agents. Agents serving an external audience never see other conversations. */
   private async assertOwnAgent(target: MoteChatTarget, context: MoteChatCallContext): Promise<void> {
     if (context.actor.kind !== 'agent') return
-    // A Session id is unique only within one Host, so only this Host's lane or relationship makes the caller serve an audience.
     const hostId = context.agentHostId, agentSessionId = context.actor.id
-    if (hostId && this.store.generationBySession(agentSessionId)?.generation.executionHostId === hostId)
-      fail('CONTROL_PERMISSION_DENIED', 'An Agent serving an external private chat or group cannot read or act on this Mote’s other conversations.')
-    let member: boolean, relationship: RoomBinding | undefined
+    let member: boolean, servingLane: boolean, relationship: RoomBinding | undefined
     try {
       if (!hostId) throw new Error('The authenticating Host is unknown.')
-      member = await this.options.member?.(target, { hostId, agentSessionId }) ?? false
-      // A paused relationship publishes this Session's later replies again once it is resumed.
-      relationship = (await this.options.connections.bindings?.list({ agentSessionId, executionHostId: hostId }))?.bindings.find(binding => binding.state !== 'detached')
+      const runtimeId = this.options.executionRuntimeId?.(hostId), lane = this.store.generationBySession(agentSessionId)
+      servingLane = !!lane && this.sameExecution(hostId, runtimeId, lane.generation.executionHostId, lane.binding?.executionRuntimeId)
+      member = !servingLane && (await this.options.member?.(target, { hostId, agentSessionId }) ?? false)
+      relationship = member ? this.sharedRelationship(hostId, agentSessionId, runtimeId) : undefined
     } catch { return fail('MOTE_CHAT_MEMBERSHIP_UNCONFIRMED', 'Whether this Session is one of the Mote’s own Agents is unconfirmed. Its own conversation is unaffected; read the Mote again before retrying.') }
+    if (servingLane) fail('CONTROL_PERMISSION_DENIED', 'An Agent serving an external private chat or group cannot read or act on this Mote’s other conversations.')
     if (relationship) fail('CONTROL_PERMISSION_DENIED', `Group relationship ${relationship.bindingId} (${relationship.state}) can publish this Agent’s replies into an external group, so this Agent cannot read or act on this Mote’s other conversations. Detach that relationship, or use a Mote Agent without a group relationship.`)
     if (!member) fail('CONTROL_PERMISSION_DENIED', 'Only this Mote’s own Agents may read its chat events or contact its creator.')
   }
@@ -529,22 +528,25 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if ('refused' in selected) fail('MOTE_CHAT_QUOTA_EXHAUSTED', 'This person has no remaining Mote chat messages. The creator can allocate an allowance in this Mote Profile; no Agent was started.')
     return await this.ready(selected.generationId)
   }
-  /** Main intake owns one immutable role snapshot per original input, never a current-role registry. */
+  private sameExecution(hostId: string, runtimeId: string | undefined, relatedHost: string, bindingRuntimeId?: string): boolean {
+    const relatedRuntime = bindingRuntimeId ?? this.options.executionRuntimeId?.(relatedHost)
+    if (runtimeId && relatedRuntime) return runtimeId === relatedRuntime
+    if (hostId === relatedHost) return true
+    throw Error('A same-Session relationship has an unconfirmed original Runtime')
+  }
+  private sharedRelationship(hostId: string, agentSessionId: string, runtimeId?: string): RoomBinding | undefined {
+    if (!this.options.sharedAudience) throw Error('The original publication owner is unavailable')
+    const candidates = [...this.options.sharedAudience({ agentSessionId })]
+    const lane = this.store.generationBySession(agentSessionId)
+    if (lane?.binding) candidates.push(lane.binding)
+    return candidates.find(binding => !binding.inputOnly && binding.state !== 'detached' &&
+      this.sameExecution(hostId, runtimeId, binding.executionHostId, binding.executionRuntimeId))
+  }
+  /** Main intake owns one immutable role snapshot per original input. */
   private assertMainInputAudience(hostId: string, agentSessionId: string, executionRuntimeId?: string): void {
     let shared: RoomBinding | undefined
-    try {
-      if (!this.options.sharedAudience) throw Error('The original publication owner is unavailable')
-      const candidates = [...this.options.sharedAudience({ agentSessionId })]
-      const lane = this.store.generationBySession(agentSessionId)
-      if (lane?.binding && lane.binding.state !== 'detached') candidates.push(lane.binding)
-      shared = candidates.find(binding => {
-        if (binding.inputOnly || binding.state === 'detached') return false
-        const runtimeId = binding.executionRuntimeId ?? this.options.executionRuntimeId?.(binding.executionHostId)
-        if (executionRuntimeId && runtimeId) return executionRuntimeId === runtimeId
-        if (binding.executionHostId === hostId) return true
-        throw Error('A same-Session sharing relationship has an unconfirmed original Runtime')
-      })
-    } catch { return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'This Connector owner’s exact Main sharing relationships could not be read. The incoming message is retained; Main and its current work remain available.') }
+    try { shared = this.sharedRelationship(hostId, agentSessionId, executionRuntimeId) }
+    catch { return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'This Connector owner’s exact Main sharing relationships could not be read. The incoming message is retained; Main and its current work remain available.') }
     if (shared) fail('MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE', `This Connector owner has external relationship ${shared.bindingId} (${shared.state}), whose publication can expose a private input. Inspect that exact relationship with connection binding inspect, then explicitly resolve it before retrying this original message. Main and the relationship remain available.`)
   }
   private mainInputAudienceCode(admission: MoteChatMainAdmission): 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' | undefined {
