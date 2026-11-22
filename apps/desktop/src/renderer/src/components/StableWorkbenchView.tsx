@@ -137,7 +137,7 @@ class WorkbenchReadingSnapshot extends Component<{ host: HTMLElement; active: bo
 }
 
 /** One React/terminal tree; only its existing DOM host changes spatial parent. */
-export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegionId, active, visible = true, retainHiddenPlacement = true, retainedRegionId, homeNotice, surface, moteInputIntent, moteContextKey, survey, controlsOpen, onBrowserControlConfirmation, onSelectRegion, projection, reference, returnSelection, windowTarget, windowNoticeProjection, kind = 'tab', children }: {
+export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegionId, active, visible = true, retainHiddenPlacement = true, claimedDestinations, retainedRegionId, homeNotice, surface, moteInputIntent, moteContextKey, survey, controlsOpen, onBrowserControlConfirmation, onSelectRegion, projection, reference, returnSelection, windowTarget, windowNoticeProjection, kind = 'tab', children }: {
   homeId: string
   /** Only the unique primary View carries an input-retention identity. */
   primaryTabId?: string | undefined
@@ -149,6 +149,8 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
   visible?: boolean
   /** A content-role handoff can require its exact slot even while hidden. Ordinary reading keeps its placement. */
   retainHiddenPlacement?: boolean
+  /** Other presentations taking ownership of exact slots for the same original workface. */
+  claimedDestinations?: ReadonlySet<string> | undefined
   retainedRegionId: string | null
   surface?: import('../lib/workbench-presentation').WorkbenchViewTarget['surface']
   moteInputIntent?: 'main' | 'member' | undefined
@@ -263,7 +265,13 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
       const siblingHome = kind === 'region' && targetId === null
         ? Array.from(parking.current?.parentElement?.children ?? []).find(element => element.id === destinationId) : undefined
       const destination = windowPlacement?.destination ?? siblingHome ?? host.ownerDocument.getElementById(destinationId) ?? parentDocument.getElementById(destinationId) ?? surfaceDocument.getElementById(destinationId) ?? document.getElementById(destinationId)
-      if (!destination) return false
+      const displaced = placedHostId !== destinationId && claimedDestinations?.has(placedHostId)
+      if (!destination) {
+        // A replacement already owns this slot. Park the same tree while its exact home is restored.
+        if (displaced && host.parentElement?.id === placedHostId && parking.current?.isConnected)
+          parking.current.moveBefore(host, null)
+        return false
+      }
       if (host.parentElement !== destination) {
         // The pre-mutation owner protects same-document reading. This late
         // snapshot is consumed only when adoption crosses native documents;
@@ -275,7 +283,7 @@ export function StableWorkbenchView({ homeId, targetId, primaryTabId, nativeRegi
         // browser move destroys its scroll/selection even with moveBefore.
         // Keep the actual placement until reveal; explicit/window and detached
         // placements still run below and keep their original confirmations.
-        if (retainHiddenPlacement && !presentedVisible && wasVisible.current && !crossDocument && host.isConnected && parent?.isConnected && parent.id === placedHostId &&
+        if (retainHiddenPlacement && !displaced && !presentedVisible && wasVisible.current && !crossDocument && host.isConnected && parent?.isConnected && parent.id === placedHostId &&
           oldDocument.getElementById(placedHostId) === parent &&
           !windowPlacement && placementWaiters.current.length === 0) return true
         const hadDocumentFocus = crossDocument && oldDocument.hasFocus()

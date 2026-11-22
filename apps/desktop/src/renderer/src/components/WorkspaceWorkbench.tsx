@@ -1762,12 +1762,16 @@ const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, t
   // window notice. Native stage and input routing stay with the original Tab.
   const windowNoticeProjection = tabDetached ? regionTarget : undefined
   const contentTargets = windowNoticeProjection ? targets.filter(target => target !== windowNoticeProjection) : targets
+  const secondaryTargets = contentTargets.filter(target => target.hostId !== primaryHostId && target.hostId !== regionTarget?.hostId && target.reference)
+  const claimedDestinations = new Set(secondaryTargets.map(target => target.hostId))
+  if (regionTarget) claimedDestinations.add(regionTarget.hostId)
   return <WorkbenchBrowserTargetsContext.Provider value={contentTargets}>
-        {contentTargets.filter(target => target.hostId !== primaryHostId && target.hostId !== regionTarget?.hostId && target.reference).map(target =>
+        {secondaryTargets.map(target =>
           <WorkbenchSecondaryView key={target.hostId} target={target}>
             <WorkbenchBrowserPresentationSlots tab={tab} target={target} node={target.projection?.entity.kind === 'region' ? { type: 'leaf', regionId: target.projection.entity.regionId } : tab.layout.root} />
           </WorkbenchSecondaryView>)}
         <StableWorkbenchView homeId={homeId} targetId={targetId} primaryTabId={tab.id}
+          claimedDestinations={claimedDestinations}
           windowTarget={windowTargets.find(({ target }) => target?.kind === 'tab' && target.tabId === tab.id)?.target ?? undefined}
           windowNoticeProjection={windowNoticeProjection}
           active={tabProjection?.active ?? true}
