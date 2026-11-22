@@ -18,7 +18,7 @@ import { noteInlineLinkContent, noteWikiQueryForLabel } from './note-wikilinks.j
 import { NoteSourceError, validateNoteDocument, type NoteSourceRange } from './note-document-validation.js'
 import type { NoteDocument } from './note-document.js'
 
-type Md = { type: string; children?: Md[]; value?: string; alt?: string | null; align?: (string | null)[]; depth?: number; ordered?: boolean; start?: number | null; spread?: boolean; checked?: boolean | null; lang?: string | null; meta?: string | null; url?: string; title?: string | null; name?: string; attributes?: Record<string, string>; position?: RootContent['position'] }
+type Md = { type: string; children?: Md[]; value?: string; alt?: string | null; align?: (string | null)[]; depth?: number; ordered?: boolean; start?: number | null; spread?: boolean; checked?: boolean | null; lang?: string | null; meta?: string | null; url?: string; title?: string | null; name?: string; identifier?: string; attributes?: Record<string, string>; position?: RootContent['position'] }
 type Mark = NonNullable<JSONContent['marks']>[number]
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkDirective).use(remarkMath)
 class UnsupportedMarkdown extends Error {}
@@ -285,6 +285,10 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
         if (Object.keys(attrs).some(key => !['id','ref','target','path','workspace','forwarded'].includes(key)) || exact.blockId !== undefined || !attrs.ref || !isNoteWorkspaceRelativePath(attrs.path) || attrs.workspace !== undefined && (!attrs.workspace || /[\0\r\n]/u.test(attrs.workspace)) || node.children?.length) return fail('A shared Markdown include identity or locator is invalid.')
         result.push({ type: 'noteInclude', attrs: { blockId: attrs.id ? decode(attrs.id) : null, referenceId: decode(attrs.ref), noteId: exact.noteId, path: attrs.path, ...(attrs.workspace === undefined ? {} : { workspaceId: attrs.workspace }), ...(attrs.forwarded === undefined ? {} : { forwardedBlockIds: attrs.forwarded.split(',').map(decode) }) } }); continue
       }
+      if (node.type === 'definition') {
+        result.push({ type: 'noteRawBlock', attrs: { source: definitionMarkdown([node]).trimEnd(), format: 'definition', blockId: null } })
+        continue
+      }
       if (['paragraph','heading'].includes(node.type)) {
         const paragraph = paragraphContent(node, body)
         result.push({ ...paragraph, type: node.type, attrs: { ...paragraph.attrs, ...node.type === 'heading' ? { level: headingLevel === undefined ? node.depth : headingLevel } : {} } }); headingLevel = undefined; continue
@@ -329,10 +333,10 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
   return result
 }
 
-function noteCardSource(body: string, bodyOffset: number) {
+function noteCardSource(body: string, bodyOffset: number, original?: ReturnType<typeof markdownReadingGrammar.parse>) {
   const cards: { id: string; opening: NoteSourceRange; closing: NoteSourceRange }[] = []
   if (!body.includes(':::card')) return { bodyOffset, cards, issues: [] }
-  const tree = markdownReadingGrammar.parse(body)
+  const tree = original ?? markdownReadingGrammar.parse(body)
   const { groups, issues } = markdownCardGroups(body, tree.children, true)
   for (const { id, start, end } of groups) cards.push({
     id, opening: sourceRange(tree.children[start]!, bodyOffset)!, closing: sourceRange(tree.children[end]!, bodyOffset)!
@@ -341,12 +345,50 @@ function noteCardSource(body: string, bodyOffset: number) {
 }
 export type NoteCardSource = ReturnType<typeof noteCardSource>
 
+const definitionCompiler = unified().use(remarkStringify).freeze()
+const definitionMarkdown = (definitions: readonly Md[]) =>
+  definitionCompiler.stringify({ type: 'root', children: definitions } as never)
+
+function markdownDefinitions(root: Md | undefined): Map<string, Md> {
+  const definitions = new Map<string, Md>()
+  function collect(node: Md) {
+    if (node.type === 'definition' && node.identifier && !definitions.has(node.identifier)) definitions.set(node.identifier, node)
+    node.children?.forEach(collect)
+  }
+  if (root) collect(root)
+  return definitions
+}
+
+/** Use the original document-wide definitions without changing the recognized card boundaries. */
+function markdownBodyNodes(body: string, definitions: ReadonlyMap<string, Md>, prefix: string): Md[] {
+  const root = parser.parse(prefix + body) as unknown as Md
+  const nodes = root.children?.filter(node => (node.position?.start.offset ?? 0) >= prefix.length) ?? []
+  if (!definitions.size) return nodes
+  function resolve(node: Md) {
+    const position = node.position
+    if (position?.start.offset !== undefined) position.start.offset -= prefix.length
+    if (position?.end.offset !== undefined) position.end.offset -= prefix.length
+    const definition = node.identifier === undefined ? undefined : definitions.get(node.identifier)
+    if (definition && (node.type === 'linkReference' || node.type === 'imageReference')) {
+      node.type = node.type === 'linkReference' ? 'link' : 'image'
+      node.url = definition.url ?? ''
+      node.title = definition.title ?? null
+    }
+    node.children?.forEach(resolve)
+  }
+  nodes.forEach(resolve)
+  return nodes
+}
+
 function noteBodyBlocks(source: string, bodyOffset: number, locations?: WeakMap<object, NoteSourceRange>, onCards?: (source: NoteCardSource) => void): JSONContent[] {
-  const parse = (body: string, offset: number) => blocks((parser.parse(body) as unknown as Md).children ?? [], body, false, true, bodyOffset + offset, locations)
-  const cardSource = noteCardSource(source, bodyOffset)
+  const original = source.includes(']:') ? markdownReadingGrammar.parse(source) : undefined
+  const cardSource = noteCardSource(source, bodyOffset, original)
   onCards?.(cardSource)
   const { cards, issues } = cardSource, issue = issues[0]
   if (issue) throw new NoteSourceError(issue.message, { start: issue.start, end: issue.end })
+  const definitions = markdownDefinitions(original as unknown as Md | undefined)
+  const prefix = cards.length && definitions.size ? definitionMarkdown([...definitions.values()]) + '\n' : ''
+  const parse = (body: string, offset: number) => blocks(markdownBodyNodes(body, definitions, body.includes(']') ? prefix : ''), body, false, true, bodyOffset + offset, locations)
   if (!cards.length) return parse(source, 0)
   const result: JSONContent[] = []
   let from = 0
@@ -472,7 +514,13 @@ function blockMarkdown(nodes: readonly JSONContent[]): Md[] {
       if (attrs.language != null && typeof attrs.language !== 'string') return fail('The original code language cannot be represented without loss.')
       if (attrs.language === '' || attrs.language === 'note-raw' || /\s/u.test(attrs.language ?? '')) prelude.push(comment('code-language',encode(attrs.language)))
       block = { type: 'code', lang: prelude.length ? null : attrs.language ?? null, value: node.content?.map(child => child.text ?? '').join('') ?? '' }
-    } else if (node.type === 'noteRawBlock') block = { type: 'noteSource', value: noteRawFence(attrs.source, attrs.format) }
+    } else if (node.type === 'noteRawBlock') {
+      if (attrs.format === 'definition') {
+        const [definition, ...rest] = markdownReadingGrammar.parse(attrs.source).children
+        if (definition?.type !== 'definition' || rest.length) return fail('A Markdown definition needs one valid reference definition.')
+        block = definition as Md
+      } else block = { type: 'noteSource', value: noteRawFence(attrs.source, attrs.format) }
+    }
     else if (node.type === 'noteMathBlock') block = { type: 'math', value: attrs.latex }
     else if (node.type === 'horizontalRule') block = { type: 'thematicBreak' }
     else if (node.type === 'noteCard') return [{ type: 'noteCard', value: own!, children: blockMarkdown(node.content ?? []) }]
