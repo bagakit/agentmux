@@ -70,6 +70,24 @@ it('keeps original confirmation and Calendar rendering out of unrelated accepted
   expect(selection.toString()).toBe(selected); expect(selection.getRangeAt(0)).toBe(range)
   expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
 })
+it('reads the same target label once for many arrangements when another Session changes', async () => {
+  let labelReads = 0
+  const target = { ...defaultAgent, get label() { labelReads++; return defaultAgent.label } }
+  useAppStore.setState(state => ({ sessions: state.sessions.map(session => session === defaultAgent ? target : session) }))
+  const list = vi.mocked(api.schedule.list).getMockImplementation()!
+  vi.mocked(api.schedule.list).mockImplementation(async (...args) => {
+    const result = await list(...args)
+    return { ...result, schedules: [saved(), ...Array.from({ length: 31 }, (_, index) => ({ ...saved(), loopId: 'same-target-' + index }))] }
+  })
+  const h = await mounted()
+  expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(32)
+  const renders = h.commits()
+  labelReads = 0
+  for (let index = 0; index < 5; index++) await foreignStatus(index)
+  expect(labelReads).toBe(5)
+  expect(h.commits()).toBe(renders)
+})
+
 it('updates exact discussion labels and ambiguity without rebuilding spatial confirmation', async () => {
   await mounted()
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === defaultAgent.id ? { ...session, label: 'Changed original discussion' } : session) })))

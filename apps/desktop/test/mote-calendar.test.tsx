@@ -134,6 +134,12 @@ describe('Mote calendar original schedule consumer', () => {
       runId: neighborAgent.control.run.runId }
     await owner([{ ...base, agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote: moteTarget, thread: 'reuse' },
       lastMotePublication: receipt, lastOccurrenceAt: occurrenceAt, prompt: 'Review project evidence' }])
+    const presentation = { ...neighborAgent, id: 'original-thread-presentation' }
+    const alias = { ...neighborAgent, control: { ...neighborAgent.control, agentSessionId: 'unrelated-native-session' } }
+    useAppStore.setState(state => ({ sessions: state.sessions.map(item => item === neighborAgent ? presentation : item).concat(alias),
+      tabs: { ...state.tabs, [neighborTab.id]: { ...neighborTab, regions: { ...neighborTab.regions,
+        'neighbor-region': { ...neighborTab.regions['neighbor-region']!, sessionId: presentation.id }
+      } } } }))
     const onOpen = vi.fn(() => true)
     await dom.render(<MoteScheduledThreads mote={moteTarget} onOpen={onOpen} />)
     expect(api.schedule.list).not.toHaveBeenCalled()
@@ -142,7 +148,49 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(section.textContent).toContain('Review project evidence'))
     await button('Review project evidence')
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ tabId: neighborTab.id, regionId: 'neighbor-region' }))
+    await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(item => item.id !== presentation.id) })))
+    await button('Review project evidence')
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(dom.container.textContent).toContain('The original Thread is unavailable in this workface')
     expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
+  })
+
+  it.each([true, false])('opens an earlier internal occurrence only with its own Thread identity (%s)', async hasOriginal => {
+    const day = DateTime.fromMillis(now, { zone: 'UTC' })
+    const occurrenceAt = day.startOf('day').plus({ hours: 1 }).toMillis()
+    const later = occurrenceAt + 3600_000, scheduleId = 'internal-history'
+    const { futureIntentId: _, ...base } = saved(scheduleId)
+    await owner([{ ...base, agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote: moteTarget, thread: 'per-occurrence' },
+      lastMotePublication: { occurrenceAt: later, conversationId: 'later-thread', messageId: moteScheduleInputOperationId(scheduleId, later),
+        operationId: `scheduled/${scheduleId}/${later}`, agentSessionId: neighborAgent.control.agentSessionId, runId: neighborAgent.control.run.runId },
+      lastOccurrenceAt: later, lastOutcome: 'sent', prompt: 'Review original occurrence' }])
+    const original: ScheduleHistoryEntry = {
+      occurrenceAt, operationId: moteScheduleInputOperationId(scheduleId, occurrenceAt), runId: defaultAgent.control.run.runId,
+      delivery: 'native-admitted', nativeResult: { state: 'completed', observedAt: occurrenceAt + 1000 },
+      recap: { text: 'First original instruction', truncated: false },
+      ...(hasOriginal ? { threadId: 'original-thread', agentSessionId: defaultAgent.control.agentSessionId } : {})
+    }
+    vi.spyOn(api.schedule, 'history').mockImplementation(async query => ({
+      scheduleId: query.scheduleId, from: query.from, to: query.to, executionScope: 'connected-host',
+      coverage: 'recorded-inputs', nextCursor: null,
+      entries: !query.bucketStarts && occurrenceAt >= query.from && occurrenceAt < query.to ? [original] : [],
+      ...(query.bucketStarts ? { buckets: [] } : {})
+    }))
+    const open = vi.fn(() => true)
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active onSelectDiscussion={open} />)
+    const selected = () => dom.container.querySelector<HTMLButtonElement>(`[data-mote-date="${day.toISODate()}"]`)
+    await vi.waitFor(() => expect(selected()).not.toBeNull())
+    await act(async () => selected()!.click())
+    const event = () => dom.container.querySelector<HTMLButtonElement>('button[data-event-schedule="internal-history"]')
+    await vi.waitFor(() => expect(event()).not.toBeNull())
+    await act(async () => event()!.click())
+    expect(dom.container.textContent).toContain('First original instruction')
+    await button(hasOriginal ? 'Open original Thread' : 'Open original discussion')
+    if (hasOriginal) expect(open).toHaveBeenCalledWith(expect.objectContaining({ tabId: defaultTab.id }))
+    else {
+      expect(open).not.toHaveBeenCalled()
+      expect(dom.container.textContent).toContain('The original Thread is unavailable in this workface')
+    }
   })
 
   it('reads a cancelled subscription result only when its original Calendar occurrence is opened', async () => {
@@ -191,6 +239,9 @@ describe('Mote calendar original schedule consumer', () => {
     await button('Subscribe')
     const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('DreamingRSI'))
+    await edit('Search schedules', 'No definition with this name', dialog()!)
+    expect(dialog()?.querySelector('.schedule-subscription-dialog__message[role="status"]')?.textContent).toBe('No matching schedules.')
+    await edit('Search schedules', '', dialog()!)
     expect(calls.mock.calls.some(([method]) => method === 'schedule.subscribe')).toBe(false)
     expect(dialog()!.textContent).toContain('New subscriptions reuse a dedicated thread by default')
     const pick = dialog()!.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')!
@@ -354,6 +405,27 @@ describe('Mote calendar original schedule consumer', () => {
     }
   })
 
+  it('keeps a keyboard user’s new focus while their original subscription saves', async () => {
+    await owner([])
+    const send = vi.mocked(api.schedule.subscribe).getMockImplementation()!
+    const held = Promise.withResolvers<void>()
+    vi.mocked(api.schedule.subscribe).mockImplementation(async params => { await held.promise; return send(params) })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const options = () => document.querySelector<HTMLButtonElement>('[aria-label="Options for Daily work plan"]')
+    try {
+      await vi.waitFor(() => expect(options()).not.toBeNull())
+      await act(async () => options()!.click())
+      const submit = document.querySelector<HTMLButtonElement>('form[aria-label="Customize Daily work plan"] button[type="submit"]')!
+      await act(async () => { submit.focus(); submit.click() })
+      await vi.waitFor(() => expect(submit.getAttribute('aria-busy')).toBe('true'))
+      const search = document.querySelector<HTMLInputElement>('[aria-label="Search schedules"]')!
+      await act(async () => { search.focus(); held.resolve() })
+      await vi.waitFor(() => expect(document.querySelector('[aria-label="View Daily work plan subscription"]')).not.toBeNull())
+      expect(document.activeElement).toBe(search)
+    } finally { held.resolve() }
+  })
+
   it('customizes the subscription inline and saves the exact timing and Thread policy', async () => {
     await owner([])
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
@@ -364,6 +436,8 @@ describe('Mote calendar original schedule consumer', () => {
     await act(async () => { options()!.click() })
     const form = dialog().querySelector<HTMLFormElement>('form[aria-label="Customize Daily work plan"]')!
     expect(form.closest('li')?.querySelector('h4')?.textContent).toBe('Daily work plan')
+    const offered = createDefaultAgentMuxPluginRegistry().scheduleCatalog().find(entry => entry.reference.scheduleId === 'daily-work-plan')!
+    expect(form.textContent).toContain(`Definition v${offered.reference.version}`)
     expect(dialog().textContent).toContain('DreamingRSI')
     expect(api.schedule.subscribe).not.toHaveBeenCalled()
     const thumbnail = form.closest('li')!.querySelector('[data-schedule-thumbnail="official"]')!
@@ -372,8 +446,9 @@ describe('Mote calendar original schedule consumer', () => {
     expect(thumbnail.querySelectorAll('[data-beat]')).toHaveLength(1)
     expect(thumbnail.querySelector('strong')?.textContent).toBe('09:00')
     await edit('Schedule Thread', 'per-occurrence', form)
-    await act(async () => { form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click() })
-    await vi.waitFor(() => expect(dialog().querySelector('[aria-label="View Daily work plan subscription"]')).not.toBeNull())
+    const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    await act(async () => { submit.focus(); submit.click() })
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog().querySelector('[aria-label="View Daily work plan subscription"]')))
     expect(vi.mocked(api.schedule.subscribe).mock.calls[0]?.[0]).toMatchObject({ mote: { target: moteTarget, thread: 'per-occurrence' },
       definition: { scheduleId: 'daily-work-plan' }, timing: { calendar: { kind: 'weekly', weekday: 1, time: '09:00', timezone: 'UTC' } } })
     expect(dialog().querySelector('form')).toBeNull()
@@ -396,6 +471,8 @@ describe('Mote calendar original schedule consumer', () => {
     await act(async () => another.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     await vi.waitFor(() => expect(dialog().querySelector('[aria-label="Choose Daily work plan subscription"]')).toBeTruthy())
     const view = dialog().querySelector<HTMLButtonElement>('[aria-label="View Daily work plan subscription"]')!
+    expect(view.disabled).toBe(false)
+    await edit('Choose Daily work plan subscription', '', dialog())
     expect(view.disabled).toBe(true)
     expect(view.closest('li')?.querySelector('[data-beat]')).toBeNull()
     await edit('Choose Daily work plan subscription', savedId, dialog())

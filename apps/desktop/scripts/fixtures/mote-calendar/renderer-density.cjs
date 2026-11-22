@@ -181,6 +181,8 @@ app.whenReady().then(async () => {
       await waitFor('!!' + manage + ' && ' + manage + '.closest("li").textContent.includes("Care on")', 'original managed care status')
       await capture('subscriptions-catalog-agentmux')
       win.setContentSize(420, 680)
+      const managedVersion = locator('button[aria-label="Manage automatic care"]')
+      assert.match(await read(`${managedVersion}.closest('li').textContent`), /Official · v[\w.]+/)
       await capture('subscriptions-catalog-agentmux-narrow')
       win.setContentSize(1440, 900)
       await click(manage)
@@ -216,7 +218,8 @@ app.whenReady().then(async () => {
       await capture('subscriptions-dreaming-search-compact')
       win.setContentSize(1440, 900)
       await click(control(categories, 'Scenarios'))
-      await waitFor(`!${choose} && ${picker}.textContent.includes('No matching schedules.')`, 'an explicit category can narrow global search')
+      await waitFor(`!${choose} && ${picker}.querySelector('[role="status"].schedule-subscription-dialog__message')?.textContent === 'No matching schedules.'`,
+        'an explicit category can narrow global search and announce an empty result')
       await read(`(() => {
         const input = ${search}
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '')
@@ -232,6 +235,7 @@ app.whenReady().then(async () => {
       const form = locator('.schedule-subscription-dialog__options')
       await waitFor(`!!${form} && ${form}.closest('li').querySelector('h4').textContent === "DreamingRSI"`, 'inline options under the selected definition')
       assert.equal(await read(`document.querySelector('[aria-label="Schedule Thread"]').value`), 'reuse')
+      assert.match(await read(`${form}.querySelector('.schedule-subscription-dialog__version').textContent`), /^Definition v.+/)
       assert.equal(await read("window.moteCalendarScene.facts().calls.some(c=>c.method==='schedule.subscribe')"), false)
       await capture('subscriptions-options-wide')
       await read(`(() => {
@@ -262,9 +266,11 @@ app.whenReady().then(async () => {
       await assertToolbar()
       await click(subscribe, 0.15)
       await waitFor(`!!${choose}`, 'reopened catalog')
-      await click(choose)
+      await read(`(${choose}).focus()`)
+      key('Enter')
       const view = locator('[aria-label="View DreamingRSI subscription"]')
-      await waitFor(`!!${view} && ${picker}.innerText.includes('Subscribed')`, 'confirmed one-click subscription on the same row')
+      await waitFor(`!!${view} && ${picker}.innerText.includes('Subscribed') && document.activeElement === ${view}`,
+        'one-step subscription saves and hands keyboard focus to View on the same row')
       assert.equal(await read("window.moteCalendarScene.facts().calls.filter(c=>c.method==='schedule.subscribe').length"), 1)
       assert.equal(await read("window.moteCalendarScene.facts().calls.find(c=>c.method==='schedule.subscribe').params.mote.thread"), 'reuse')
       await capture('subscriptions-saved-inline-narrow')
