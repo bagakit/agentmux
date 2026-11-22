@@ -24,7 +24,7 @@ import { parseAgentMuxCreationTrustInput } from './agent-creation-admission.js'
 import { rpcString } from './rpc-business-codec.js'
 import { hostedAgentSessionSummary, hostedSessionProjection, hostedSessionIds, projectHostedSessionEvent, type AgentMuxHostedSessionScope, type AgentMuxHostedSessionProjection } from './hosted-session-summary.js'
 import { parseAgentExternalMessageAuthor, parseAgentExternalInteractionAuthor, type AgentExternalInputAuthorityPort } from './external-author.js'
-import { AGENTMUX_HOSTED_METHODS, AGENTMUX_HOSTED_PREPARATION, AGENTMUX_HOSTED_RPC_FIELDS, type AgentMuxHostedRuntimeMethod, type AgentMuxHostedBootstrap, type AgentMuxHostedInvocation,
+import { matchesHostedRun, AGENTMUX_HOSTED_METHODS, AGENTMUX_HOSTED_PREPARATION, AGENTMUX_HOSTED_RPC_FIELDS, type AgentMuxHostedRuntimeMethod, type AgentMuxHostedBootstrap, type AgentMuxHostedInvocation,
   type AgentMuxHostedStreamEvent, type AgentMuxHostedTransferChunk,
   type AgentMuxRuntimeOwnerIdentity, type AgentMuxRuntimeFence, type AgentMuxHostedAttachmentTarget } from './hosted-client-contract.js'
 import { decodeHostedValue, encodeHostedValue, hostedTransfer, parseHostedMessageQueuePath, parseHostedAgentSessionRead, AGENTMUX_HOSTED_TRANSFER_MAX_BYTES } from './hosted-value.js'
@@ -593,7 +593,7 @@ export class AgentMuxHostedRuntimeService {
         ? await observe(this.client.refreshRunAttachment({ runId }, afterByte, view, operationId), signal)
         : await observe(this.client.readRunReplay({ runId }, afterByte, view), signal)
       signal?.throwIfAborted(); this.assertFence(fence)
-      if (target.kind === 'terminal-run' && attachment.run.kind !== 'terminal' || session && attachment.run.agentSessionId !== session.agentSessionId) {
+      if (attachment.run.runId !== runId || !matchesHostedRun(target, attachment.run)) {
         throw new AgentMuxError('Attachment no longer belongs to its requested owner.', 'RUN_KIND_MISMATCH')
       }
       return { value: session ? { session: this.client.agentSession(session.agentSessionId), attachment } : attachment, dispose }
@@ -731,7 +731,7 @@ export class AgentMuxHostedRuntimeService {
       if (target.runId !== undefined && runId !== target.runId) throw new AgentMuxError('The Session now refers to another Run.', 'STALE_AGENT_SESSION_BINDING')
       if (target.kind === 'terminal-run') await observe(this.client.metadata.assertRawTerminal({ runId }), context.signal)
       const attachment = await observe(this.client.readRunReplay({ runId }, afterByte, p.view), context.signal)
-      if (target.kind === 'terminal-run' && attachment.run.kind !== 'terminal') throw new AgentMuxError('Run belongs to an Agent Session.', 'RUN_KIND_MISMATCH')
+      if (attachment.run.runId !== runId || !matchesHostedRun(target, attachment.run)) throw new AgentMuxError('Replay no longer belongs to its requested owner.', 'RUN_KIND_MISMATCH')
       context.signal?.throwIfAborted(); this.assertFence(p.fence)
       if (this.consumers.get(id) !== original) throw new AgentMuxError('Replay consumer closed during observation admission.', 'CONTROL_CANCELLED')
       let consumer!: Reader

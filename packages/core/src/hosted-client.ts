@@ -25,7 +25,7 @@ import { observeRead } from './observation-read.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import type { AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxAgentSession, AgentMuxRunAttachment, AgentMuxRunRef,
   AgentSessionHistoryObservation, AgentSessionHistoryObservationHandle, AgentSessionHistoryObservationOptions } from './types.js'
-import { AGENTMUX_HOSTED_METHODS, type AgentMuxRuntimeOwnerIdentity, type AgentMuxHostedClient, type AgentMuxHostedRpcPort,
+import { matchesHostedRun, AGENTMUX_HOSTED_METHODS, type AgentMuxRuntimeOwnerIdentity, type AgentMuxHostedClient, type AgentMuxHostedRpcPort,
   type AgentMuxHostedBootstrap, type AgentMuxHostedMethod, type AgentMuxHostedInvocation,
   type AgentMuxHostedSubscription, type AgentMuxRuntimeFence, type AgentMuxHostedForwardRpc, type AgentMuxHostedSubscribeRpc,
   type AgentMuxHostedAttachmentTarget, type AgentMuxHostedStreamValue } from './hosted-client-contract.js'
@@ -771,7 +771,12 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
                 if (initialSeen) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
                 const result = received.value as AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }
                 const attachment = 'attachment' in result ? result.attachment : result
-                if (target.kind === 'terminal-run' && attachment.run.kind !== 'terminal' || runId !== undefined && attachment.run.runId !== runId || 'session' in result && (target.kind !== 'agent-session' || result.session.agentSessionId !== target.agentSessionId || result.session.run.runId !== attachment.run.runId)) throw new AgentMuxError('Attachment belongs to another Session or Run.', 'STALE_AGENT_SESSION_BINDING')
+                const matchingSession = target.kind === 'agent-session'
+                  ? 'session' in result && result.session.agentSessionId === target.agentSessionId && result.session.run.runId === attachment.run.runId
+                  : !('session' in result)
+                if (!matchingSession || !matchesHostedRun(target, attachment.run) || runId !== undefined && attachment.run.runId !== runId) {
+                  throw new AgentMuxError('Attachment belongs to another Session or Run.', 'STALE_AGENT_SESSION_BINDING')
+                }
                 if ('session' in result) emit({ type: 'agent-session', session: result.session })
                 runId = attachment.run.runId
                 cursor = attachment.run.latestOutputBytes; initialSeen = true; resolve(result)

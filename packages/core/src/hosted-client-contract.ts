@@ -1,7 +1,7 @@
 import type { AgentMuxClient } from './client.js'
 import type { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from './runtime-owner-protocol.js'
 import type { AgentCatalogEntry, AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxRuntimeIdentity,
-  AgentMuxClientEventListener, AgentMuxClientEventListenerOptions,
+  AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxRunAttachment,
   AgentSessionHistoryObservation, AgentSessionHistoryObservationHandle } from './types.js'
 import type { AgentMuxRpcStreamParams } from './public-rpc.js'
 import type { AgentMuxRpcSubscriptionOptions } from './public-rpc-client.js'
@@ -293,6 +293,11 @@ export type AgentMuxHostedSubscription = {
 }
 export type AgentMuxHostedAttachmentTarget = { kind: 'agent-session'; agentSessionId: string; runId?: string } |
   { kind: 'terminal-run' | 'run'; runId: string }
+export function matchesHostedRun(target: AgentMuxHostedAttachmentTarget, run: AgentMuxRunAttachment['run']): boolean {
+  if (target.runId !== undefined && target.runId !== run.runId) return false
+  if (target.kind === 'agent-session') return run.kind === 'agent' && run.agentSessionId === target.agentSessionId
+  return target.kind === 'run' || run.kind === 'terminal'
+}
 export type AgentMuxHostedRuntimeParameterMap = {
   'runtime.owner.identity': { expectedRuntimeId?: string }
   'runtime.owner.shutdown': { fence: AgentMuxRuntimeFence }
