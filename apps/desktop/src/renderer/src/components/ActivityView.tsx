@@ -297,6 +297,7 @@ export function ActivityView({
     clearEarlierSpace()
   }, [sessionId, conversationReading?.identity, conversationReading?.reference.hostId])
   const nativeHistoryPage = readingWindow.page
+  const hasAcceptedFrame = Boolean(conversationReading && readingWindow.snapshot)
   const speakerOwner = useId()
   const readingSpeakers = useMemo(() => agentSessionIdsOfUserMessages(readingWindow.projection?.inputs ?? []), [readingWindow.projection])
   const traceDisclosure = useConversationTraceDisclosure(JSON.stringify([executionHostId, sessionId, conversationReading?.identity,
@@ -420,10 +421,11 @@ export function ActivityView({
       restoreReadingPosition(feedEl, anchorRef.current)
       markProgrammaticReadingScroll(feedEl)
     } else if (frameChanged) {
-      if (followRef.current.following) pinToBottom()
-      else markProgrammaticReadingScroll(feedEl)
+      if (!followRef.current.following) markProgrammaticReadingScroll(feedEl)
+      // Mote can already display its own messages while the original Reader waits.
+      else if (hasAcceptedFrame || moteConversation) pinToBottom()
     }
-  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, conversationReading?.enabled])
+  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, conversationReading?.enabled, hasAcceptedFrame, moteConversation])
   useEffect(() => {
     if (!conversationReading?.enabled || !conversationReading.opened || !conversationReading.onClose) return
     returnRef.current?.focus({ preventScroll: true })
@@ -815,7 +817,6 @@ export function ActivityView({
     || conversationRecords.some(record => record.source.kind === 'native')
   const hasItems = unifiedItems.length > 0 || conversationRecords.length > 0
   const readPending = readingEnabled && readingWindow.loading
-  const hasAcceptedFrame = Boolean(conversationReading && readingWindow.snapshot)
   const initialReadPending = readPending && !hasAcceptedFrame
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
   const hasReadContent = hasUserMessages || hasNativeRecords || hasItems || rulerRecords.length > 0
