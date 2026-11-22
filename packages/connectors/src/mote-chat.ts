@@ -10,7 +10,7 @@ import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupLaneKey, moteChatGroupsEnabled, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
+import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupLaneKey, moteChatGroupsEnabled, moteMainAccount, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
   type MoteChatReplyInput, type MoteChatReplyOperation, type MoteChatAllocate, type MoteChatAudienceInput, type MoteChatCallContext, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatEvent, type MoteChatEventsInput,
   type MoteChatDiagnosisInput, type MoteChatDiagnosisReply, type MoteChatGeneration, type MoteChatHistoryInput, type MoteChatInspect, type MoteChatOperation, type MoteChatPort, type MoteChatReviewInput, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type ConnectionActor, type ConnectionEffectiveGrant, type ConnectionIngressMessage,
@@ -105,7 +105,12 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (original) return parseMoteChatResult('space.mote.chat.configure', original, input)
     await this.options.assertTarget(input.target)
     const current = this.exact(input.target)
-    let creator = same(current?.values.connection?.application, input.values.connection?.application) ? current?.creator ?? null : null
+    if (input.mainIdentity !== undefined && (!current || !same(current.values, input.values))) {
+      fail('MOTE_CHAT_MAIN_POLICY_CHANGED', 'Read the current saved chat settings before changing the Main account. This action does not change chat policy.')
+    }
+    const sameApplication = same(current?.values.connection?.application, input.values.connection?.application)
+    let creator = sameApplication ? current?.creator ?? null : null
+    let mainIdentity = sameApplication ? current?.mainIdentity : undefined
     if (input.values.connection) {
       const ref = input.values.connection, connection = (await this.options.connections.inspect({ connectionId: ref.connectionId })).connection
       if (!connection || !same(connection.config.application, ref.application) || connection.revision !== input.expectedConnectionRevision) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The selected original application changed. Read it again before saving this chat configuration.')
@@ -116,6 +121,16 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         if (observation && (!same(observation.application, ref.application) || observation.connectionRevision !== connection.revision || observation.connectionId !== ref.connectionId)) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The application profile belongs to another original connection or revision. No chat configuration was replaced.')
         if (!observation?.creator) fail('MOTE_CHAT_CREATOR_UNCONFIRMED', 'This original native application creator is not confirmed. Existing proof, guest policy and conversations are retained; no identity update was saved.')
         creator = parseConnectionActor({ application: ref.application, ...observation.creator })
+      }
+      if (input.mainIdentity !== undefined) {
+        if (input.mainIdentity === null) mainIdentity = null
+        else {
+          const source = this.intake().readMessage(input.mainIdentity.ingressId)
+          if (!source || source.conversationKind !== 'direct' || !same(source.application, ref.application) || !same(source.actor.application, ref.application)) {
+            fail('MOTE_CHAT_MAIN_MESSAGE_UNCONFIRMED', 'Choose an original private message received by this bot. No Main account was changed.')
+          }
+          mainIdentity = source.actor
+        }
       }
     } else {
       if (input.refreshCreator) fail('MOTE_CHAT_CREATOR_UNCONFIRMED', 'Select an exact original application before explicitly qualifying its creator. Existing policy and conversations are retained.')
@@ -134,7 +149,8 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         const owner = this.store.route(ref.application, 'either')
         if ((input.values.enabled || moteChatGroupsEnabled(input.values)) && owner && owner.target.spaceId !== input.target.spaceId) fail('MOTE_CHAT_APPLICATION_IN_USE', 'This application already routes chat to another Mote. Choose another identity or explicitly disable that original route first.')
       }
-      const configuration = parseMoteChatConfiguration({ target: input.target, revision: (actual?.revision ?? 0) + 1, values: input.values, creator })
+      const configuration = parseMoteChatConfiguration({ target: input.target, revision: (actual?.revision ?? 0) + 1, values: input.values, creator,
+        ...(mainIdentity === undefined ? {} : { mainIdentity }) })
       const operation = parseMoteChatResult('space.mote.chat.configure', { operationId: input.operationId, action: 'configure', configuration }, input)
       this.store.saveConfiguration(configuration); this.store.saveOperation(intent, operation)
       return operation
@@ -283,7 +299,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       if (!configuration || configuration.revision !== input.expectedConfigurationRevision || !row || row.person.revision !== input.expectedPersonRevision) fail('MOTE_CHAT_REVISION_CONFLICT', 'This original person or Mote configuration changed. Read the current allocation before saving another intent.')
       if (!same(configuration.values.connection?.application, input.actor.application)) fail('MOTE_CHAT_CONNECTION_CHANGED', 'This person belongs to another original application. Keep their history and select the matching application before allocating access.')
       const qualified = this.person(configuration, input.actor, row)
-      if (qualified.person.creator) fail('MOTE_CHAT_CREATOR_UNLIMITED', 'The confirmed application creator already has unlimited chat access. Allocate an allowance to an exact guest instead.')
+      if (qualified.person.creator) fail('MOTE_CHAT_CREATOR_UNLIMITED', 'The linked Main account already has unlimited chat access. Allocate an allowance to an exact guest instead.')
       if (qualified.person.revision !== input.expectedPersonRevision) fail('MOTE_CHAT_REVISION_CONFLICT', 'This person’s current application role changed. Read their current allocation before explicitly saving another intent.')
       const person = parseMoteChatPerson({ ...qualified.person, revision: qualified.person.revision + 1, total: input.total, remaining: Math.max(0, input.total - qualified.person.used) })
       const operation = parseMoteChatResult('space.mote.chat.allocate', { operationId: input.operationId, action: 'allocate', configuration, person }, input)
@@ -495,7 +511,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   }
   private person(configuration: MoteChatConfiguration, actor: ConnectionActor, existing = this.store.person(personKey(configuration.target.spaceId, actor))): MoteChatPersonRow {
     if (existing && !same(configuration.values.connection?.application, actor.application)) return existing
-    const key = personKey(configuration.target.spaceId, actor), creator = same(configuration.creator, actor)
+    const key = personKey(configuration.target.spaceId, actor), creator = same(moteMainAccount(configuration), actor)
     if (existing?.person.creator === creator) return existing
     const total = creator ? null : existing?.person.total ?? configuration.values.strangerMessageLimit, used = existing?.person.used ?? 0
     return { key, spaceId: configuration.target.spaceId, person: parseMoteChatPerson({ ...(existing?.person ?? { actor }), creator,
@@ -518,7 +534,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (!configuration) return null
     this.assertService(configuration.values.connection!.connectionId)
     await this.options.assertTarget(configuration.target)
-    if (same(configuration.creator, incoming.actor)) return await this.prepareMain(incoming, configuration)
+    if (same(moteMainAccount(configuration), incoming.actor)) return await this.prepareMain(incoming, configuration)
     const key = laneKey(configuration.target.spaceId, incoming), observed = this.store.latest(key)
     let activity: number | null = null
     if (observed?.generation.phase === 'ready') {
@@ -586,7 +602,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const current = this.store.route(incoming.application)
       const retained = this.options.ingress?.()?.readMessage(incoming.ingressId)
       if (!current || current.revision !== configuration.revision || !sameMotePreferencesTarget(current.target, configuration.target) ||
-        !same(current.creator, incoming.actor) || current.values.connection?.connectionId !== incoming.connectionId ||
+        !same(moteMainAccount(current), incoming.actor) || current.values.connection?.connectionId !== incoming.connectionId ||
         retained?.state !== 'received' || retained.conversationKind !== 'direct' || !same(retained.actor, incoming.actor) ||
         !same(retained.application, incoming.application) || retained.externalMessageId !== incoming.externalMessageId ||
         retained.externalConversationId !== incoming.externalConversationId || retained.connectionId !== incoming.connectionId)
@@ -618,7 +634,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
         const original = this.store.admissionByIngress(incoming.ingressId)
         if (original) { if (original.kind !== 'main') return fail('MOTE_CHAT_ADMISSION_CONFLICT', 'The original input already has a private-chat admission.'); return this.mainBinding(original) }
         const current = this.store.route(incoming.application)
-        if (!current || current.revision !== configuration.revision || !sameMotePreferencesTarget(current.target, configuration.target) || !same(current.creator, incoming.actor))
+        if (!current || current.revision !== configuration.revision || !sameMotePreferencesTarget(current.target, configuration.target) || !same(moteMainAccount(current), incoming.actor))
           return fail('MOTE_CHAT_ROUTE_CHANGED', 'The original creator chat policy changed before this input was admitted. Its incoming message is retained.')
         this.assertService(current.values.connection!.connectionId)
         if (executionRuntimeId !== this.options.executionRuntimeId?.(source.current!.hostId)) return fail('MOTE_CHAT_MAIN_UNCONFIRMED', 'The original Main execution owner changed before admission. This incoming message is retained.')
@@ -641,7 +657,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   private mainActive(admission: MoteChatMainAdmission): boolean {
     const current = this.store.configuration(admission.target.spaceId), connection = this.options.connections.readConfiguration(admission.binding.connectionId)
     return !!current?.values.enabled && sameMotePreferencesTarget(current.target, admission.target) && same(current.values.connection?.application, admission.application) &&
-      same(current.creator, admission.actor) &&
+      same(moteMainAccount(current), admission.actor) &&
       !!connection?.config.enabled && same(connection.config.application, admission.application)
   }
   private mainBinding(admission: MoteChatMainAdmission): RoomBinding {

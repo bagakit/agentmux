@@ -34,9 +34,13 @@ export type MoteChatConfiguration = {
   target: MoteChatTarget
   revision: number
   values: MoteChatValues
-  /** Host-resolved native creator proof; null permits only explicitly allocated finite guests. */
+  /** Native creator proof used by platform-specific creator policy. */
   creator: ConnectionActor | null
+  /** Explicit private Main account. Null disables that path, including for the native creator. */
+  mainIdentity?: ConnectionActor | null
 }
+export const moteMainAccount = (configuration: MoteChatConfiguration): ConnectionActor | null =>
+  configuration.mainIdentity === undefined ? configuration.creator : configuration.mainIdentity
 export type MoteChatConfigure = {
   operationId: string
   target: MoteChatTarget
@@ -45,7 +49,11 @@ export type MoteChatConfigure = {
   values: MoteChatValues
   /** Explicit online qualification of the native application creator in this original intent. */
   refreshCreator?: true
+  /** Set Main from an original private intake, or revoke the current account with null. */
+  mainIdentity?: { ingressId: string } | null
 }
+export const changesMoteMainIdentity = (input: MoteChatConfigure): boolean =>
+  input.refreshCreator === true || input.mainIdentity !== undefined
 export type MoteChatPerson = {
   actor: ConnectionActor
   creator: boolean
