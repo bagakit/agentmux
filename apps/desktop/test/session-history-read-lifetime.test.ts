@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { api } from '../src/renderer/src/lib/api'
-import { useAppStore } from '../src/renderer/src/store'
+import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import type { AgentTimelineItem, AgentTimelineSnapshot, SessionSnapshot } from '../src/shared/contracts'
 
 const presentationId = 'saved-presentation'
@@ -54,6 +54,77 @@ function reconnectToOriginalHost() {
     type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: 2 }
   } })
 }
+
+const historyTransports = ['single', 'membership'] as const
+const runReplacement = session(original.hostId, original.control.agentSessionId, 'replacement-run')
+
+async function beginQueuedHistoryRead(transport: typeof historyTransports[number], flushAgentSteerQueue: typeof initial.flushAgentSteerQueue) {
+  useAppStore.setState({ sessions: [original], flushAgentSteerQueue })
+  if (transport === 'single') {
+    const pending = pendingHistory()
+    const read = vi.spyOn(api.sessions, 'timeline').mockReturnValue(pending.promise)
+    useAppStore.setState({ agentSteerQueues: { [presentationId]: originalQueue } })
+    const operation = state().resyncTimeline(presentationId)
+    expect(read).toHaveBeenCalledExactlyOnceWith(original.control)
+    return async (value: AgentTimelineSnapshot) => { pending.resolve(value); await operation }
+  }
+
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.timelineObservations>>>()
+  const source = { hostId: original.control.hostId, agentSessionId: original.control.agentSessionId }
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [original], recoveryCandidates: [] })
+  const read = vi.spyOn(api.sessions, 'timelineObservations').mockReturnValue(pending.promise)
+  reconnectToOriginalHost()
+  await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith([source]))
+  useAppStore.setState({ agentSteerQueues: { [presentationId]: originalQueue } })
+  return async (value: AgentTimelineSnapshot) => { pending.resolve([{ source, timeline: value }]); await pending.promise }
+}
+
+const wakeCases = historyTransports.flatMap(transport => [
+  { change: 'retains its control and queue', active: original, wake: true },
+  { change: 'switches Host', active: session('other-host'), wake: false },
+  { change: 'switches original Session', active: session(original.hostId, 'other-agent'), wake: false },
+  { change: 'switches Run', active: runReplacement, wake: false },
+  { change: 'replaces the queue by reference', active: original, wake: false }
+].map(testCase => ({ transport, ...testCase })))
+
+it.each(wakeCases)('rechecks the $transport history wake when a subscriber $change', async ({ transport, change, active, wake }) => {
+  const flush = vi.fn().mockResolvedValue(undefined)
+  const finish = await beginQueuedHistoryRead(transport, flush)
+  const returned = snapshot(original.control.agentSessionId, 5, 'prompt:captured')
+  let reconciled: AgentSteerQueueEntry[] | undefined
+  const unsubscribe = useAppStore.subscribe(current => {
+    if (reconciled || current.timelines[presentationId]?.revision !== returned.revision) return
+    const queue = current.agentSteerQueues[presentationId]
+    if (queue?.length !== 1) return
+    reconciled = queue
+    if (!wake) useAppStore.setState({ sessions: [active], agentSteerQueues: { [presentationId]:
+      change === 'replaces the queue by reference' ? queue.slice() : queue } })
+  })
+
+  try {
+    await finish(returned)
+    expect(reconciled).toEqual(originalQueue.slice(1))
+    expect(state().sessions[0]?.control).toEqual(active.control)
+    if (change === 'replaces the queue by reference') expect(state().agentSteerQueues[presentationId]).not.toBe(reconciled)
+    if (wake) expect(flush).toHaveBeenCalledExactlyOnceWith(presentationId)
+    else expect(flush).not.toHaveBeenCalled()
+  } finally {
+    unsubscribe()
+  }
+})
+
+it.each(historyTransports)('keeps durable %s history across a Run change without reconciling its replacement queue', async transport => {
+  const flush = vi.fn().mockResolvedValue(undefined)
+  const finish = await beginQueuedHistoryRead(transport, flush)
+  const replacementQueue = originalQueue.map(item => ({ ...item, runId: runReplacement.control.run.runId }))
+  const returned = snapshot(original.control.agentSessionId, 5, 'prompt:captured')
+  useAppStore.setState({ sessions: [runReplacement], agentSteerQueues: { [presentationId]: replacementQueue } })
+
+  await finish(returned)
+  expect(history()).toEqual(returned)
+  expect(state().agentSteerQueues[presentationId]).toBe(replacementQueue)
+  expect(flush).not.toHaveBeenCalled()
+})
 
 it.each(conflictingPresentations)('keeps the original queue and skips a gap read for conflicting Hosts with $order', async ({ sessions }) => {
   const { agentSessionId, hostId, run } = original.control
