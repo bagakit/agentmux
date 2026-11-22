@@ -98,6 +98,7 @@ export function agentSessionPresentationIndex(sessions: readonly SessionSnapshot
   const index = positions
   return {
     has: (id: string) => index.has(id),
+    positionsOf: (id: string): readonly number[] => index.get(id) ?? [],
     get: (id: string): readonly AgentSessionSnapshot[] | undefined =>
       index.get(id)?.map(position => sessions[position] as AgentSessionSnapshot)
   }

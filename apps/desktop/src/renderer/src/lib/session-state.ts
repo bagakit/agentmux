@@ -920,7 +920,10 @@ export function projectRuntimeEvent(
     const timelines = core.state !== 'running' && existingEventSession && ownsRunEvent(existingEventSession, core.agentSessionId, core.run) && core.evidence.observedAt >= existingEventSession.status.observedAt
       ? clearLiveTool(state.timelines, existingEventSession.id) : state.timelines
     let sessions = state.sessions
-    for (const [index, item] of state.sessions.entries()) {
+    const candidates = core.agentSessionId === undefined ? state.sessions.entries()
+      : agentSessionPresentationIndex(state.sessions).positionsOf(core.agentSessionId)
+        .map(position => [position, state.sessions[position]!] as const)
+    for (const [index, item] of candidates) {
       if (item.hostId !== event.hostId || (core.agentSessionId !== undefined && item !== existingEventSession) ||
         !ownsRunEvent(item, core.agentSessionId, core.run) || !(core.evidence.observedAt >= item.status.observedAt)) continue
       const incomingStatus = item.kind === 'agent' && core.state === 'running' && isAgentActivityStatusSource(item.status.source)
