@@ -4308,12 +4308,11 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
     const bySource = new Map(observations.map(result => [savedAgentExecutionKey(result.source.hostId, result.source.agentSessionId), result]))
     const changedQueues: string[] = []
     publishRuntimeObservation(state => {
-      const current = sessionPresentationById(state.sessions)
       const histories: Array<{ timeline: AgentTimelineSnapshot; sessionId: string; control: AgentSessionControl }> = []
       const completed: string[] = []
       const issues = new Map<string, NonNullable<Extract<SessionSnapshot, { kind: 'agent' }>['timelineObservation']>>()
       for (const original of sessions) {
-        const active = current.get(original.id)
+        const active = uniqueSessionPresentation(state.sessions, original.id)
         const control = original.control
         const key = savedAgentExecutionKey(control.hostId, control.agentSessionId)
         if (membershipTimelineReads.get(original.id) !== read || active?.kind !== 'agent' || active.control.hostId !== control.hostId ||
@@ -4355,13 +4354,14 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
       return reconciled
     })
     const current = useAppStore.getState()
-    for (const id of changedQueues) if (current.agentSteerQueues[id]?.length && !agentSteerDrains.has(id)) {
+    for (const id of changedQueues) if (current.agentSteerQueues[id]?.length && !agentSteerDrains.has(id) &&
+        uniqueSessionPresentation(current.sessions, id)?.kind === 'agent') {
       void current.flushAgentSteerQueue(id)
     }
   } catch (error) {
-    const state = useAppStore.getState(), active = sessionPresentationById(state.sessions)
+    const state = useAppStore.getState()
     if (generation === sessionObservationGeneration && sessions.some(session => {
-      const current = active.get(session.id), { hostId, agentSessionId } = session.control
+      const current = uniqueSessionPresentation(state.sessions, session.id), { hostId, agentSessionId } = session.control
       return current?.kind === 'agent' && current.control.hostId === hostId && current.control.agentSessionId === agentSessionId &&
         current.control.run.runId === session.control.run.runId &&
         membershipTimelineReads.get(session.id) === read && !read.refreshed.has(session.id)
@@ -4639,7 +4639,7 @@ function startSessionMembershipResync(
           if (current.kind === 'agent') dispatchStartupRecovery(current, false)
         }
         for (const sessionId of Object.keys(useAppStore.getState().agentSteerQueues)) {
-          const current = useAppStore.getState(), session = current.sessions.find((item) => item.id === sessionId)
+          const current = useAppStore.getState(), session = uniqueSessionPresentation(current.sessions, sessionId)
           if (session && restoredDuringRead.has(session.hostId)) continue
           if (!session || current.runtimeEndpointWarnings?.some(warning => warning.scope !== 'observation' && warning.hostId === session.hostId && warning.availability !== 'connected')) continue
           const pending = current.agentSteerQueues[sessionId]?.find((item) => !item.archived && !item.awaitingExplicitSend &&
@@ -15758,7 +15758,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return result
   },
   async resyncTimeline(sessionId, { observationOnly = false } = {}) {
-    const session = sessionPresentationById(get().sessions).get(sessionId)
+    const session = uniqueSessionPresentation(get().sessions, sessionId)
     if (session?.kind !== 'agent') return
     const existing = pendingTimelineResync(sessionId, session.control)
     if (existing) {
@@ -15769,7 +15769,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const entry: TimelineResync = { source: session.control, reconcileRequested: !observationOnly, promise: Promise.resolve() }
     timelineResyncs.set(sessionId, entry)
     const currentSession = () => {
-      const current = sessionPresentationById(get().sessions).get(sessionId)
+      const current = uniqueSessionPresentation(get().sessions, sessionId)
       return current?.kind === 'agent' && pendingTimelineResync(sessionId, current.control) === entry ? current : undefined
     }
     entry.promise = (async () => {

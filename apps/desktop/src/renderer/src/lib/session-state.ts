@@ -34,7 +34,7 @@ import {
   type WorkbenchTab
 } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
-import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions, sessionPresentationById } from './session-presentation'
+import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions, uniqueSessionPresentation } from './session-presentation'
 import { shallow } from 'zustand/shallow'
 
 export type SessionViewMode = 'terminal' | 'activity'
@@ -620,12 +620,11 @@ export function reduceTimelineSnapshots(
   state: SessionProjectionState,
   observations: ReadonlyArray<{ timeline: AgentTimelineSnapshot; sessionId: string; control?: AgentSessionControl | undefined }>
 ): SessionProjectionState {
-  const sessionsById = sessionPresentationById(state.sessions)
   let timelines = state.timelines
   let pendingAgentLaunches = state.pendingAgentLaunches
   const resolved = new Set<string>()
   for (const { timeline, sessionId, control } of observations) {
-    const session = sessionsById.get(sessionId)
+    const session = uniqueSessionPresentation(state.sessions, sessionId)
     const id = timeline.agentSessionId
     if (session?.kind !== 'agent' || session.control.agentSessionId !== id ||
       (control && (session.control.hostId !== control.hostId || id !== control.agentSessionId))) continue
@@ -759,12 +758,11 @@ export function reduceAgentMembershipSnapshot(
     const sessions = projectRuntimeEndpointSessions(state.sessions, snapshot.runtimeEndpointWarnings)
     return sessions === state.sessions ? state : { ...state, sessions }
   }
-  const existingById = sessionPresentationById(state.sessions)
   const canonicalById = new Map<string, (typeof canonicalAgents)[number] | null>()
   for (const candidate of canonicalAgents) {
-    const existing = existingById.get(candidate.id)
-    if (existing && (existing.kind !== 'agent' || existing.control.hostId !== candidate.control.hostId ||
-      existing.control.agentSessionId !== candidate.control.agentSessionId)) continue
+    const existing = uniqueSessionPresentation(state.sessions, candidate.id)
+    if (existing === null || (existing && (existing.kind !== 'agent' || existing.control.hostId !== candidate.control.hostId ||
+      existing.control.agentSessionId !== candidate.control.agentSessionId))) continue
     const prior = canonicalById.get(candidate.id)
     // A presentation ID without an original owner cannot choose between Hosts.
     if (prior === null) continue
@@ -784,7 +782,7 @@ export function reduceAgentMembershipSnapshot(
     return configValuesEqual(session, next) ? session : next
   })
   for (const [id, session] of canonicalById) {
-    if (session && !existingById.has(id)) sessions.push({ ...session, ...projectContinuityFacts(session) })
+    if (session && uniqueSessionPresentation(state.sessions, id) === undefined) sessions.push({ ...session, ...projectContinuityFacts(session) })
   }
   const projected = projectRuntimeEndpointSessions(sessions, snapshot.runtimeEndpointWarnings)
   const retained = projected.length === state.sessions.length && projected.every((session, index) => session === state.sessions[index]) ? state.sessions : projected

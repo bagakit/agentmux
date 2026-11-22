@@ -1,5 +1,5 @@
 import type { RuntimeSnapshot, SessionSnapshot } from '../../../shared/contracts'
-import { sessionPresentationById } from './session-presentation'
+import { uniqueSessionPresentation } from './session-presentation'
 import { runtimeSnapshotHostUnavailable } from './session-state'
 
 type AgentSession = Extract<SessionSnapshot, { kind: 'agent' }>
@@ -20,7 +20,6 @@ export function membershipHistoryBatches(
   sessions: readonly SessionSnapshot[],
   hasUnconfirmedInput: (id: string) => boolean
 ): AgentSession[][] {
-  const before = sessionPresentationById(previousSessions), current = sessionPresentationById(sessions)
   const availability = new Map<string, boolean>()
   const unavailable = (hostId: string): boolean => {
     const cached = availability.get(hostId)
@@ -39,8 +38,9 @@ export function membershipHistoryBatches(
   for (const session of snapshot.sessions) {
     if (session.kind !== 'agent') continue
     const { id, control: { hostId, agentSessionId } } = session
-    const active = current.get(id), original = before.get(id)
+    const active = uniqueSessionPresentation(sessions, id)
     if (active?.kind !== 'agent' || active.control.hostId !== hostId || active.control.agentSessionId !== agentSessionId) continue
+    const original = uniqueSessionPresentation(previousSessions, id)
     const key = savedAgentExecutionKey(hostId, agentSessionId)
     if (original?.kind !== 'agent' || original.control.hostId !== hostId || original.control.agentSessionId !== agentSessionId) {
       requests.sources.set(key, 'requested')

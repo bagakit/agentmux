@@ -1,5 +1,6 @@
 import type { AgentInputSubmissionReceipt, AgentPromptCondition, AgentPromptInputBinding, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionControl, SessionSnapshot } from '../../../shared/contracts'
+import { uniqueSessionPresentation } from './session-presentation'
 
 export function confirmedResumeInputDelivery(receipt?: { state: string }): boolean {
   return receipt?.state === 'launch-carried' || receipt?.state === 'terminal-confirmed' || receipt?.state === 'native-admitted'
@@ -53,7 +54,7 @@ export function reconcileDeliveredSteers<State extends {
   if (!queue?.some(needsCapturedDelivery)) return state
   const timeline = state.timelines[sessionId]
   if (!timeline) return state
-  const source = state.sessions.find(session => session.kind === 'agent' && session.id === sessionId)
+  const source = uniqueSessionPresentation(state.sessions, sessionId)
   const agentSessionId = source?.kind === 'agent' ? source.control.agentSessionId : undefined
   if (agentSessionId === undefined || timeline.agentSessionId !== agentSessionId) return state
   const delivered = new Set<string>()
