@@ -347,7 +347,7 @@ await client.dispose()
 
 知识目录不需要 App。`@agentmux/core/notebook-store` 的 `AgentMuxNotebookStore` 负责 `notebooks.root.json` 及相邻的 `notebooks.root.json.files/`，位置跟随 NotesStorage owner 的实际 Notes 目录，默认是 `~/.agentmux/notes/notebooks.root.json`；`AGENTMUX_STATE_DIRECTORY` 决定 locator 与旧目录导入入口，Desktop 消费同一个目录 owner。旧的 SQLite / JSON 目录只作一次导入输入，并保留备份。`@agentmux/core/notebook-catalog` 导出 `NotebookState`、`NotebookWrite`、`NotebookChange` 和严格读取类型。正文由资源 Host / Workspace 的文件能力持有，目录保存准确引用、页面层级、网页来源和真实的变化轨迹。归属和关闭语义由 [Notebook 行为合同](../../docs/design/behavior/knowledge-workflows.md#recallnotebook-与块知识)定义；这里列出公开调用方式。
 
-Note 正文是文件 owner 持有的 `.note.md`，格式与稳定块、引用标记见 [Note Markdown 与元数据](../../docs/specs/note-markdown.md)。`notebook inspect --note ID --content` 返回已保存的 Markdown、revision、块及同一 revision 的 `noteProvenance`；`file read/write` 按资源与 CAS 读改正文。作者由可信调用者确认，正文中的身份声明不构成归因。`notebook graph` / `notebook resolve` 读取同一正文派生的关系，不需要打开页面。
+Note 正文由文件 owner 持有。新建文件使用 `.recall.md`，格式与稳定块、引用标记见 [Note Markdown 与元数据](../../docs/specs/note-markdown.md)。`notebook inspect --note ID --content` 返回已保存的 Markdown、revision、块及同一 revision 的 `noteProvenance`；`file read/write` 按资源与 CAS 读改正文。作者由可信调用者确认，正文中的身份声明不构成归因。`notebook graph` / `notebook resolve` 读取同一正文派生的关系，不需要打开页面。
 
 ```sh
 amux notebook ls
