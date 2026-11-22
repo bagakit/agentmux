@@ -61,6 +61,8 @@ For a moved occurrence keep using its original rule time. Set `change` to
 `{kind:"move",at}`, `{kind:"skip"}`, or `{kind:"restore"}`. The Host saves the
 exception with the original arrangement. Future dates stay computed from its rule.
 When confirmation is lost, retain the exact request and inspect its operation ID.
+The receipt identifies that original edit even after another edit or a restart.
+An exact retry returns it with the current arrangement.
 
 ## Discover and subscribe
 
