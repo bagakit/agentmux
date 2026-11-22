@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -69,4 +70,27 @@ it('forwards current administration authority through the real facade after a se
   finally { release() }
   expect(await outcome).toMatchObject({ error: { code: 'CONTROL_PERMISSION_DENIED' } })
   expect(await owner.secrets.inspect('original-entry')).toBeNull()
+})
+
+it('retains the original connection directory during a publication table failure and retries the same database', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amux-query-directory-'))
+  cleanup.push(() => rm(directory, { recursive: true, force: true }))
+  const database = new DatabaseSync(join(directory, 'connections.sqlite'))
+  database.exec('CREATE TABLE connector_publication_operation (retained TEXT)')
+  database.close()
+  const noSource = vi.fn(async () => { throw Error('An empty binding owner cannot read a conversation') })
+  const services = await createConnectionServices({ directory, adapters: [], publication: {
+    checkpoint: noSource, changes: noSource, inspect: noSource, observe: noSource, notification: noSource, message: noSource
+  }, bindings: { spatial: { read: async () => null }, checkpoint: noSource } })
+  cleanup.push(() => services.close())
+  expect(await services.connections.list()).toEqual({ connections: [] })
+  const original = await services.openDatabase()
+  expect(original.prepare('SELECT * FROM connector_publication_operation').all()).toEqual([])
+  await expect(services.connections.delivery!.inspect({ operationId: 'original-delivery' })).rejects.toMatchObject({ code: 'CONNECTION_STORAGE_UNAVAILABLE' })
+  expect(await services.secrets.inspect('unchanged')).toBeNull()
+  original.exec('ALTER TABLE connector_publication_operation RENAME TO retained_original_table')
+  expect(await services.connections.delivery!.inspect({ operationId: 'original-delivery' })).toEqual({ delivery: null })
+  await expect(services.connections.delivery!.list({ connectionId: 'original', bindingId: 'absent', bindingRevision: 1 })).rejects.toMatchObject({ code: 'PUBLICATION_SOURCE_CONFLICT' })
+  expect(await services.openDatabase()).toBe(original)
+  expect(noSource).not.toHaveBeenCalled()
 })
