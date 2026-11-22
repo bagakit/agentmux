@@ -35,7 +35,7 @@ export function localRetainedInputs(drafts: Readonly<Record<string, string>>, qu
   return inputs
 }
 
-export function localInputPresentation(text: string) {
+export function localInputPresentation(text: string, { search = false } = {}) {
   const prose: string[] = [], attachments = new Set<string>()
   const collectText = (value: string) => {
     for (const segment of splitPastedImageReferences(value)) {
@@ -55,6 +55,6 @@ export function localInputPresentation(text: string) {
   return {
     excerpt: excerpt || (attachments.size ? [...attachments].join(' · ') : 'Saved input'),
     attachments: normalized ? [...attachments] : [],
-    searchText: `${text}\n${normalized}\n${[...attachments].join('\n')}`.toLocaleLowerCase(),
+    searchText: search ? [text, ...(normalized === text ? [] : [normalized]), ...attachments].join('\n').toLocaleLowerCase() : '',
   }
 }

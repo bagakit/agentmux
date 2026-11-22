@@ -6,13 +6,14 @@ import { observedInputHistory, type InputHistoryRecord } from './input-history-f
 
 type HistoryRead = {
   records: readonly InputHistoryRecord[]
+  previouslyRead: ReadonlySet<string>
   nextCursor: string | null
   coverage: AgentMuxSearchPage['coverage'] | null
   error: string | null
   retryCursor?: string | undefined
   loading: boolean
 }
-const empty: HistoryRead = { records: [], nextCursor: null, coverage: null, error: null, loading: false }
+const empty: HistoryRead = { records: [], previouslyRead: new Set(), nextCursor: null, coverage: null, error: null, loading: false }
 
 /** Aborting the Focus reader ends the request and preserves the original Sessions. */
 export function useInputHistory(active: boolean) {
@@ -31,10 +32,18 @@ export function useInputHistory(active: boolean) {
       const records = observedInputHistory(page.hits.flatMap(hit => hit.kind === 'history' ? [hit] : []))
       accepted.current = true
       setHistory(current => {
-        const known = new Map((cursor ? current.records : []).map(record => [record.id, record]))
-        for (const record of records) known.set(record.id, record)
+        const known = new Map(current.records.map(record => [record.id, record]))
+        const previouslyRead = new Set(cursor ? current.previouslyRead : known.keys())
+        for (const record of records) {
+          known.set(record.id, record)
+          previouslyRead.delete(record.id)
+        }
+        if (page.coverage.complete) {
+          for (const id of previouslyRead) known.delete(id)
+          previouslyRead.clear()
+        }
         const unavailable = [...(cursor ? current.coverage?.unavailable ?? [] : []), ...page.coverage.unavailable]
-        return { records: [...known.values()], nextCursor: page.nextCursor, coverage: { ...page.coverage, unavailable }, error: null, loading: false }
+        return { records: [...known.values()], previouslyRead, nextCursor: page.nextCursor, coverage: { ...page.coverage, unavailable }, error: null, loading: false }
       })
     } catch (error) {
       if (!controller.signal.aborted) setHistory(current => ({ ...current, loading: false, error: presentError(error), retryCursor: cursor }))

@@ -211,6 +211,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.focus-input-history__prior {
+  color: var(--text-2);
+  font-size: 10px;
+}
+
 .focus-input-history__status {
   display: inline-flex;
   align-items: center;

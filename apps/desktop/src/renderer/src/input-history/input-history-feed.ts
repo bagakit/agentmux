@@ -138,7 +138,7 @@ export function inputHistoryFeed(local: readonly LocalRetainedInput[], archive: 
   return [...originals, ...localRecords.values()].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity))
 }
 
-export function describeInputHistoryRecord(record: InputHistoryRecord) {
-  const presentation = localInputPresentation(record.text)
+export function describeInputHistoryRecord(record: InputHistoryRecord, options?: { search?: boolean }) {
+  const presentation = localInputPresentation(record.text, options)
   return { ...presentation, attachments: [...new Set([...presentation.attachments, ...(record.images ?? []).map(image => image.upload.name)])] }
 }

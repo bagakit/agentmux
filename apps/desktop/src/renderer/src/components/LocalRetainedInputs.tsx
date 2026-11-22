@@ -76,7 +76,7 @@ function LocalRetainedInputs({ target }: { target: LocalInputTarget }) {
       ...(original ? { target: { hostId: original.hostId, agentSessionId: original.agentSessionId } } : {}) }]
   }), [archive.entries, queues, target.hostId, target.agentSessionId])
   const search = query.trim().toLocaleLowerCase()
-  const matches = (input: LocalRetainedInput) => !search || localInputPresentation(input.text).searchText.includes(search)
+  const matches = (input: LocalRetainedInput) => !search || localInputPresentation(input.text, { search: true }).searchText.includes(search)
   const matchingInputs = useMemo(() => inputs.filter(matches), [inputs, search])
   const matchingArchived = useMemo(() => archived.filter(matches), [archived, search])
   const preview = matchingInputs.slice(0, limit)

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -59,6 +59,7 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
   const visibility = useWorkbenchDocumentVisibility(useWorkbenchDocument())
   const archive = useWorkbenchInputArchive(undefined, visibility)
   const history = useInputHistory(visibility)
+  const metricId = useId()
   const [filter, setFilter] = useState(initialFilter)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(pageSize)
@@ -79,14 +80,16 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
     return values
   }, [records])
   const search = query.trim().toLocaleLowerCase()
-  const matching = useMemo(() => records.filter(record => {
-    if (filter !== 'all' && record.status.filter !== filter) return false
-    if (!search) return true
-    const { searchText, attachments } = describeInputHistoryRecord(record)
+  const searching = Boolean(search)
+  const eligible = useMemo(() => filter === 'all' ? records : records.filter(record => record.status.filter === filter), [records, filter])
+  const searchable = useMemo(() => searching ? eligible.map(record => {
+    const { searchText, attachments } = describeInputHistoryRecord(record, { search: true })
     const label = record.route ? labels.get(sessionKey(record.route.hostId, record.route.agentSessionId)) ?? '' : ''
-    return searchText.includes(search) || [label, record.source, record.status.label, ...attachments]
-      .some(value => value.toLocaleLowerCase().includes(search))
-  }), [records, search, filter, labels])
+    const metadata = [label, record.source, record.status.label, ...attachments].map(value => value.toLocaleLowerCase())
+    return { record, fields: [searchText, ...metadata] }
+  }) : null, [eligible, labels, searching])
+  const matching = useMemo(() => searchable ? searchable.filter(({ fields }) => fields.some(value => value.includes(search)))
+    .map(({ record }) => record) : eligible, [eligible, searchable, search])
   const groups = useMemo(() => groupByDate(matching.slice(0, limit)), [matching, limit])
   const incomplete = Boolean(history.nextCursor || archive.nextCursor)
   const loading = archive.loading || history.loading
@@ -102,9 +105,10 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
   return <>
     <div className="focus-input-history__toolbar">
       <div className="focus-input-history__metrics" role="group" aria-label="Filter by input status">
-        {metrics.map(metric => <button type="button" key={metric.id} aria-label={metric.title} title={metric.id === 'confirmed' ? 'Agent acceptance confirmed' : undefined} aria-pressed={filter === metric.id} data-filter={metric.id}
+        {metrics.map(metric => <button type="button" key={metric.id} aria-label={metric.title} aria-describedby={metricId + metric.id}
+          title={metric.id === 'confirmed' ? 'Agent acceptance confirmed' : undefined} aria-pressed={filter === metric.id} data-filter={metric.id}
           onClick={() => { setFilter(metric.id); setLimit(pageSize) }}>
-          <span>{metric.title}</span><strong>{counts[metric.id].toLocaleString()}</strong>
+          <span>{metric.title}</span><strong id={metricId + metric.id}>{counts[metric.id].toLocaleString()}</strong>
         </button>)}
       </div>
       {records.length ? <div className="focus-input-history__distribution" aria-hidden="true">
@@ -114,8 +118,9 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
         placeholder="Search messages, files or sources…" value={query} onValueChange={value => { setQuery(value); setLimit(pageSize) }} />
       <div className="focus-input-history__scope">
         <span role="status">{search || filter !== 'all' ? matching.length + ' of ' + counts.all + ' loaded' : counts.all + ' loaded'}
-          {loading ? ' · Reading sources…' : incomplete ? ' · More records available' : null}
+          {loading ? ' · Reading sources…' : incomplete ? ' · More history to read' : null}
           {unavailable > 0 ? ' · ' + unavailable + (unavailable === 1 ? ' source incomplete' : ' sources incomplete') : null}
+          {history.previouslyRead.size > 0 ? ' · Includes previously read records' : null}
         </span>
         <Button type="button" disabled={loading || !visibility} onClick={() => { void archive.refresh(); void history.refresh() }}>Refresh</Button>
       </div>
@@ -136,7 +141,7 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
         <h3>{date}<span>{group.length}</span></h3>
         {group.map(record => {
           const key = record.draftKey
-          return <InputHistoryCard key={record.id} record={record} active={visibility}
+          return <InputHistoryCard key={record.id} record={record} active={visibility} previouslyRead={history.previouslyRead.has(record.id)}
             sessionLabel={record.route ? labels.get(sessionKey(record.route.hostId, record.route.agentSessionId)) : undefined}
             onContinue={key && onOpenLocation && draftTargets.get(key) ? () => continueDraft(key) : undefined} />
         })}

@@ -14,11 +14,12 @@ const CopyIcon = semanticIconComponent('action.copy')
 const ConfirmIcon = semanticIconComponent('action.confirm')
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
-export function InputHistoryCard({ record, sessionLabel, onContinue, active }: {
+export function InputHistoryCard({ record, sessionLabel, onContinue, active, previouslyRead }: {
   record: InputHistoryRecord
   sessionLabel?: string | undefined
   onContinue?: (() => void) | undefined
   active: boolean
+  previouslyRead: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -26,7 +27,7 @@ export function InputHistoryCard({ record, sessionLabel, onContinue, active }: {
   const presentation = useMemo(() => describeInputHistoryRecord(record), [record])
   const time = record.at === undefined ? null : new Date(record.at)
   const entry = record.local?.entry
-  const original = open ? restoreComposerInput(record.originalText, record.images) : ''
+  const original = useMemo(() => open ? restoreComposerInput(record.originalText, record.images) : '', [open, record.originalText, record.images])
   async function copy() {
     setCopyIssue(null)
     setCopied(await copyTextToClipboard(original, error => setCopyIssue(presentError(error))))
@@ -34,6 +35,7 @@ export function InputHistoryCard({ record, sessionLabel, onContinue, active }: {
   return <article className="focus-input-history__card">
     <div className="focus-input-history__card-head">
       <span className="focus-input-history__status" data-status={record.status.filter}>{record.status.label}</span>
+      {previouslyRead ? <span className="focus-input-history__prior">Previously read</span> : null}
       <span className="focus-input-history__source" title={record.route ? `${record.route.hostId} / ${record.route.agentSessionId}` : undefined}>
         {sessionLabel ? sessionLabel + ' · ' + record.source : record.source}
       </span>
