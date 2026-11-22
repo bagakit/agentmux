@@ -104,7 +104,7 @@ function roundTurns(points: readonly Point[], arrival: Arrival): Segment[] | nul
 }
 
 /** Prefer space around the cards, with stronger protection for the text than for the card edges. */
-export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], content: readonly Box[] = [],
+export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], textObstacles: readonly Box[] = [],
   anchors?: CreationAnchors): string | null {
   // Keep rail centres inside the visible stroke area, including when a longer approach is clipped.
   const inView = (point: Point) => ({
@@ -130,7 +130,7 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
   const ends = destinations.flatMap(port => {
     const projected = arrival(port)
     // Keep the same edge available when its nearest landing point sits behind a heading.
-    if (!content.some(box => insideFraction(projected.approach, port.tip, box) > 0)) return [projected]
+    if (!textObstacles.some(box => insideFraction(projected.approach, port.tip, box) > 0)) return [projected]
     const alternate = centered.find(entry => entry.normal.x === port.normal.x && entry.normal.y === port.normal.y)
     return alternate && distance(alternate.tip, port.tip) > 1 && arrowFits(alternate, view)
       ? [projected, arrival(alternate)] : [projected]
@@ -142,18 +142,24 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     if (chord < 8) return
     const points = sampledRoute(start, segments)
     let length = 0, extent = 0
+    let { x: left, y: top } = start, right = left, bottom = top
     const steps = points.slice(1).map((point, index) => {
       const previous = points[index]!, step = distance(previous, point)
       length += step
+      left = Math.min(left, point.x); right = Math.max(right, point.x)
+      top = Math.min(top, point.y); bottom = Math.max(bottom, point.y)
       extent = Math.max(extent, Math.abs((tip.x - start.x) * (point.y - start.y) - (tip.y - start.y) * (point.x - start.x)) / chord)
       return { previous, point, step }
     })
     const score = length + detourCost + Math.max(0, 6 - extent) * 6 + approachCost
     if (score >= bestScore) return
+    // The exact scorer uses these same sampled segments, all within these bounds.
+    const canOverlap = (box: Box) => box.left < right && box.right > left && box.top < bottom && box.bottom > top
+    const content = textObstacles.filter(canOverlap), nearbySurfaces = surfaces.filter(canOverlap)
     let overlap = 0
     for (const { previous, point, step } of steps) {
       for (const box of content) overlap += step * insideFraction(previous, point, box) * 6
-      for (const box of surfaces) overlap += step * insideFraction(previous, point, box) * .2
+      for (const box of nearbySurfaces) overlap += step * insideFraction(previous, point, box) * .2
       if (score + overlap >= bestScore) return
     }
     bestScore = score + overlap
