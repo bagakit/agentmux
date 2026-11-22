@@ -224,6 +224,8 @@ let responsiveWorkfaces = false
 const responsiveSource = { kind: 'file' as const, hostId: 'host-original', path: fixturePath('mote-resources') + '/BEHAVIOR.md' }
 const responsiveKnowledge = () => responsiveWorkfaces ? { ...knowledge, sources: [responsiveSource] } : knowledge
 const responsiveSecondKnowledge = () => ({ ...knowledge, entryId: '33333333-3333-4333-8333-333333333333', title: '第二周的对照观察', content: '# 对照观察\n\n这是另一个准确条目的正文，左侧选择它后应回到本条阅读。', form: 'derived', sources: [] })
+let failConversationRead = false
+let pendingConversationRead: ReturnType<typeof Promise.withResolvers<void>> | undefined
 let conversationStatusScene: 'active' | 'retired' | 'retired-reading' | 'unconfirmed' | 'parallel' = 'active'
 let agentMenuScene = false, densityScene = false, copyFails = false, auxiliaryDensityScene = false
 const auxiliaryReplies: string[] = []
@@ -420,7 +422,8 @@ const client = {
   },
   observeSessionHistory: async (id: string) => { record('sdk.observeSessionHistory', { id }); return { source: { providerId: 'codex', nativeSessionId: `native-${id}` }, dispose() { record('sdk.releaseHistory', { id }) } } },
   readAgentConversation: async (input: Parameters<AgentMuxHostedClient['readAgentConversation']>[0]) => {
-    if (['parallel', 'retired-reading'].includes(conversationStatusScene) && input.agentSessionId === main.agentSessionId) throw Error('Original history read failed [HISTORY_READ_FAILED]')
+    if (pendingConversationRead && input.agentSessionId === main.agentSessionId) await pendingConversationRead.promise
+    if ((failConversationRead || ['parallel', 'retired-reading'].includes(conversationStatusScene)) && input.agentSessionId === main.agentSessionId) throw Error('Original history read failed [HISTORY_READ_FAILED]')
     const sourceHostId = sessions.find(session => session.agentSessionId === input.agentSessionId)?.hostId ?? 'host-original'
     if (joinedNotice) record('sdk.noticeFrameIdentity', { routeHostId: input.hostId, sourceHostId, recipientAgentSessionId: input.agentSessionId })
     const rawHistory = await client.sessionHistoryPage(input.agentSessionId)
@@ -815,6 +818,9 @@ function Scene() {
     agentLocationStatus: () => heldAgentLocation?.signal && { pending: heldAgentLocation.pending, aborted: heldAgentLocation.signal.aborted },
     releaseAgentLocation: () => heldAgentLocation?.release(),
     invalidateAgentLocation: () => { catalog.locations = catalog.locations.filter(place => place.regionId !== 'region-other') },
+    failConversationRead: () => { failConversationRead = true },
+    holdConversationRead: () => { pendingConversationRead = Promise.withResolvers<void>() },
+    releaseConversationRead: () => { pendingConversationRead?.resolve(); pendingConversationRead = undefined },
     setConversationStatus: (state: typeof conversationStatusScene) => {
       conversationStatusScene = state
       publishClientEvent({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' } } as AgentMuxClientEvent)

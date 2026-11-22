@@ -69,11 +69,46 @@ it('keeps the empty first source opening visible until the original hosted Reade
   } finally { release(); await native.close() }
 })
 
+it('shows an explicit reread in the original header after the first read fails without a frame', async () => {
+  const f = fixture(), options = props(f)
+  const originalRead = f.client.readAgentConversation.bind(f.client)
+  const first = Promise.withResolvers<void>(), retry = Promise.withResolvers<void>()
+  const reads = vi.spyOn(f.client, 'readAgentConversation')
+    .mockImplementationOnce(async input => { await first.promise; return originalRead(input) })
+    .mockImplementationOnce(async input => { await retry.promise; return originalRead(input) })
+  function Surface() {
+    const [header, setHeader] = useState<HTMLElement | null>(null)
+    const [status, setStatus] = useState<MobileConversationStatus | null>(null)
+    const [diagnosing, setDiagnosing] = useState(false)
+    return <><header ref={setHeader} /><MobileConversationSurface {...options} statusTarget={header} visible={!diagnosing} onStatusChange={setStatus} />
+      <button type="button" onClick={() => setDiagnosing(true)}>打开读取诊断</button>
+      {diagnosing && status && <MobileConversationStatusDetails status={status} onConnection={() => {}} returnToConversation={() => setDiagnosing(false)} />}</>
+  }
+  const view = await mount(<Surface />)
+  const header = view.element.querySelector('header')!
+  expect(reads).toHaveBeenCalledTimes(1)
+  expect(header.textContent).not.toContain('正在重读')
+  await act(async () => first.reject(Error('Original first read failed')))
+  await wait(() => expect(header.textContent).toContain('读取失败'))
+  await click(button(view.element, '打开读取诊断'))
+  await click(button(view.element, '返回并重试原读取'))
+  await wait(() => expect(reads).toHaveBeenCalledTimes(2))
+  expect(reads.mock.calls[1]![0]).toEqual(reads.mock.calls[0]![0])
+  expect(view.element.querySelector('.mobile-session-diagnostic')).toBeNull()
+  expect(header.querySelector('[role="status"]')?.textContent).toBe('正在重读…')
+  expect(view.element.querySelector('.mobile-conversation__empty')).toBeNull()
+  await act(async () => retry.resolve())
+  await wait(() => expect(view.element.textContent).toContain('原生回答'))
+  expect(header.textContent).not.toContain('正在重读')
+})
+
 it('mobile reading navigation retries its failed cursor and returns to its accepted native source', async () => {
   const f = fixture(), originalRead = f.client.readAgentConversation.bind(f.client)
   let failed = false
+  const retry = Promise.withResolvers<void>()
   const read = vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async input => {
     if (input.cursor && !failed) { failed = true; throw new Error('Original reading cursor failed') }
+    if (input.cursor) await retry.promise
     return originalRead(input)
   })
   const options = props(f)
@@ -98,6 +133,8 @@ it('mobile reading navigation retries its failed cursor and returns to its accep
   expect(read).not.toHaveBeenCalled()
   await click(button(view.element, '返回并重试原读取'))
   await wait(() => expect(read.mock.calls[0]?.[0].cursor).toBe(failedCursor))
+  expect(view.element.querySelector('.mobile-conversation-read-status')?.textContent).toBe('正在重读…')
+  await act(async () => retry.resolve())
   await wait(() => expect(button(view.element, '较新消息')).toBeDefined())
   expect(read).toHaveBeenCalledTimes(1)
   expect(view.element.querySelector('.mobile-session-diagnostic')).toBeNull()

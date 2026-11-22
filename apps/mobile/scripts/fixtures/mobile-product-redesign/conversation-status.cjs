@@ -1,12 +1,33 @@
 const assert = require('node:assert/strict')
 
-module.exports = async ({ win, read, until, resize, tap, button, capture, result, openMote, detailsOnly }) => {
+module.exports = async ({ win, read, until, resize, tap, button, capture, result, openMote, detailsOnly, rereadOnly }) => {
+  if (rereadOnly) await read('mobileProductScene.prepareLocalConversationControls(); mobileProductScene.failConversationRead()')
   await button('Focus', '.mobile-navigation')
   await button('日常协作', '.mobile-focus-project')
   await until('!!document.querySelector(".mobile-conversation-panel:not([hidden]) [contenteditable=true]")')
   await read('window.statusOriginalEditor=document.querySelector(".mobile-conversation-panel:not([hidden]) [contenteditable=true]");statusOriginalEditor.focus()')
   await win.webContents.insertText('保留这份草稿，状态变化不挤动阅读。')
   await until('mobileProductScene.facts().record.conversation.drafts.some(([,text])=>text.includes("状态变化"))')
+  if (rereadOnly) {
+    const header = '.mobile-conversation-read-status'
+    await button('当前对话操作')
+    await until("!!document.querySelector('.mobile-session-diagnostic')")
+    await until(`document.querySelector('.mobile-session-diagnostic')?.textContent.includes('返回并重试原读取')`)
+    await read('mobileProductScene.holdConversationRead()')
+    await button('返回并重试原读取', '.mobile-session-diagnostic')
+    await until(`!document.querySelector('[role=dialog]') && document.querySelector('${header}')?.textContent === '正在重读…'`)
+    assert.equal(await read("!!document.querySelector('.mobile-conversation__empty')"), false)
+    for (const [width, height, appearance] of [[390, 844, 'light'], [320, 660, 'dark']]) {
+      await resize(width, height)
+      await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+      await capture(`first-reread-pending-${width}-${appearance}`)
+    }
+    await read('mobileProductScene.releaseConversationRead()')
+    await until(`document.querySelector('${header}')?.textContent === '读取失败'`)
+    assert.ok(await read('statusOriginalEditor.textContent.includes("状态变化")'))
+    await capture('first-reread-failed-320-dark')
+    return
+  }
   const start = await read('mobileProductScene.facts().calls.length')
   if (detailsOnly) {
     await resize(390, 660)
