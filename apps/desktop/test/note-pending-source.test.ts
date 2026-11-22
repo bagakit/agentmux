@@ -10,7 +10,7 @@ import { composerConfig } from './helpers/composer-dom-fixture'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const fixtureRoot = join(tmpdir(), 'note-pending-source')
-const sourceKey = 'notes\0source.note.md', destinationKey = 'notes\0destination.note.md', callbacks: Array<() => void> = []
+const sourceKey = 'notes\0source.recall.md', destinationKey = 'notes\0destination.recall.md', callbacks: Array<() => void> = []
 const initial = useAppStore.getState()
 afterEach(() => { callbacks.splice(0).reverse().forEach(stop => stop()); useAppStore.setState(initial, true) })
 function fixture(unanchored = false) {
@@ -24,12 +24,12 @@ function fixture(unanchored = false) {
  ] }
  const source = new Editor({ extensions: noteContentExtensions(), content }), destination = new Editor({ extensions: noteContentExtensions(), content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Destination' }] }] } })
  callbacks.push(() => source.destroy(), () => destination.destroy())
- useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] }, documents: { [sourceKey]: { path: 'source.note.md', content: serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'source', content }) }, [destinationKey]: { path: 'destination.note.md', content: serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'destination', content: destination.getJSON() }) } } })
+ useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] }, documents: { [sourceKey]: { path: 'source.recall.md', content: serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'source', content }) }, [destinationKey]: { path: 'destination.recall.md', content: serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'destination', content: destination.getJSON() }) } } })
  callbacks.push(retainNoteDraftEditor(sourceKey, source), retainNoteDraftEditor(destinationKey, destination))
  let changes = 0
  callbacks.push(observeNotePendingSource(sourceKey, 'source', source, () => { changes++ }))
  const initialChanges = changes
- const copy = copyNoteBlock(source, 0, { ...workspace, workspaceId: workspace.id, workspacePath: workspace.path, path: 'source.note.md', noteId: 'source' }, {} as never)
+ const copy = copyNoteBlock(source, 0, { ...workspace, workspaceId: workspace.id, workspacePath: workspace.path, path: 'source.recall.md', noteId: 'source' }, {} as never)
  const attrs = stageNoteShare(destinationKey, copy)
  return { source, destination, attrs, initialChanges, changes: () => changes, decorations: () => notePendingSourceDecorations(sourceKey, 'source', source.state.doc) }
 }
@@ -65,7 +65,7 @@ it('removes just the undone source range when another pending use of the same so
  const f = fixture()
  f.destination.commands.insertContentAt(f.destination.state.doc.content.size, { type: 'noteInclude', attrs: f.attrs })
  const position = f.source.state.doc.content.size - f.source.state.doc.lastChild!.nodeSize
- const copy = copyNoteBlock(f.source, position, { hostId: 'local', workspaceId: 'notes', workspacePath: fixtureRoot, path: 'source.note.md', noteId: 'source' }, {} as never)
+ const copy = copyNoteBlock(f.source, position, { hostId: 'local', workspaceId: 'notes', workspacePath: fixtureRoot, path: 'source.recall.md', noteId: 'source' }, {} as never)
  const attrs = stageNoteShare(destinationKey, copy)
  f.destination.chain().command(({ tr }) => { closeHistory(tr); return true }).insertContentAt(f.destination.state.doc.content.size, { type: 'noteInclude', attrs }).run()
  expect(f.decorations()).toHaveLength(5)

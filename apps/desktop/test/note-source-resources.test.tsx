@@ -13,7 +13,7 @@ import { composerDOM } from './helpers/composer-dom-fixture'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM()
-const resource = { hostId: 'original-host', workspaceId: 'original-workspace', workspacePath: new URL("original", new URL('/', import.meta.url)).pathname, path: 'reading/host.note.md' }
+const resource = { hostId: 'original-host', workspaceId: 'original-workspace', workspacePath: new URL("original", new URL('/', import.meta.url)).pathname, path: 'reading/host.recall.md' }
 function platform(open = vi.fn(async () => true)) {
   return { open, value: { openNoteLink: open, renderNoteImage: input => <span data-image-source={JSON.stringify(input.resource)}>{input.alt}</span>, overlayContainer: () => document.body, bindComposerFocus: () => () => {}, copyText: async () => true } as unknown as ClientUiPlatform }
 }
@@ -51,7 +51,7 @@ it('changes image context to the original shared file instead of the host Note d
   prepare(); const adapter = platform()
   const shared = { ...newNoteDocument('', 'shared-image', 'shared-paragraph'), kind: 'shared-block' as const }
   shared.content.content![0]!.content = [{ type: 'image', attrs: { src: './visual.png', alt: 'Shared illustration', title: null } }]
-  const sharedContent = serializeNoteDocument(shared), sharedPath = 'shared/source.note.md', revision = fileUploadRevision(new TextEncoder().encode(sharedContent))
+  const sharedContent = serializeNoteDocument(shared), sharedPath = 'shared/source.recall.md', revision = fileUploadRevision(new TextEncoder().encode(sharedContent))
   const host = newNoteDocument('', 'host-note', 'intro')
   host.content.content!.push({ type: 'noteInclude', attrs: { blockId: 'include', referenceId: 'include-reference', noteId: shared.noteId, path: sharedPath } })
   const originalShared = { ...resource, path: sharedPath }
@@ -64,8 +64,8 @@ it('changes image context to the original shared file instead of the host Note d
 })
 
 it('does not invent another Workspace resource or select one duplicate source', () => {
-  expect(resolveNoteSourceResource(resource, { workspaceId: 'another', path: 'source.note.md' })).toBeNull()
-  const original = { ...resource, path: 'shared/source.note.md' }
+  expect(resolveNoteSourceResource(resource, { workspaceId: 'another', path: 'source.recall.md' })).toBeNull()
+  const original = { ...resource, path: 'shared/source.recall.md' }
   const location = { workspaceId: resource.workspaceId, path: original.path }
   const row = { status: 'read', fileIdentity: 'confirmed', resource: original }
   expect(resolveNoteSourceResource(resource, location, { observations: [row, row] } as never)).toBeNull()

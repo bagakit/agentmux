@@ -21,7 +21,7 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { NoteSnapshotTestWorker } from './note-snapshot-test-worker'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
-const dom = composerDOM(), workspace = composerConfig.workspaces[0]!, path = 'original.note.md'
+const dom = composerDOM(), workspace = composerConfig.workspaces[0]!, path = 'original.recall.md'
 const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path }
 const surface = { kind: 'file' as const, regionId: 'note-original-region', workspaceId: workspace.id, path }, tab = createWorkbenchTab('note-original-tab', surface), key = documentKey(workspace.id, path)
 const presentation = { active: true, retainedRegionId: surface.regionId, tabHostId: 'note-original-host', reference: { displayWorkspaceId: workspace.id, groupId: 'note-original-group', tabId: tab.id, regionId: surface.regionId } }

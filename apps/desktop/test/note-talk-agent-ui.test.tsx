@@ -29,7 +29,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { NotebookNavigation, NotebookHome } from '../src/renderer/src/components/NotebookNavigation'
 const book: Notebook = { notebookId: 'quick-notes', name: 'Notes', createdAt: 1 }
 const page = (id: string): NotebookPage => ({ noteId: id, notebookId: book.notebookId, parentNoteId: null,
-  title: `Note ${id}`, resource: { hostId: 'local', workspaceId: '__notes__', workspacePath: _hygiene_fixturePath("notes"), path: `${id}.note.md` }, createdAt: _newTailFixtureEpoch(0, 0, 1), updatedAt: _newTailFixtureEpoch(0, 0, 2), sources: [], topics: [] })
+  title: `Note ${id}`, resource: { hostId: 'local', workspaceId: '__notes__', workspacePath: _hygiene_fixturePath("notes"), path: `${id}.recall.md` }, createdAt: _newTailFixtureEpoch(0, 0, 1), updatedAt: _newTailFixtureEpoch(0, 0, 2), sources: [], topics: [] })
 const a = page('A'), b = page('B')
 const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {
   one: { label: 'First Agent', providerId: 'codex', command: 'first-agent', args: [], env: {}, injectAgentMuxGuide: true },

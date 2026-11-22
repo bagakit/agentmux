@@ -19,7 +19,7 @@ afterEach(async () => { vi.restoreAllMocks(); for (const dispose of clean.splice
 async function fixture(creator: typeof person | typeof agent = person) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'note-history-action-'))); clean.push(() => rm(root, { recursive: true, force: true }))
   const workspace: WorkspaceRecord = { id: 'original-workspace', hostId: 'local', path: root, name: 'Notes', kind: 'folder' }
-  const path = 'original.note.md', resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: root, path }
+  const path = 'original.recall.md', resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: root, path }
   const metadata = new AgentMuxNotebookStore(join(root, 'notebooks.sqlite')), files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never)
   clean.push(() => files.dispose()); const writer = new NoteFileWriter(files, undefined, metadata)
   const note = newNoteDocument('Alpha', 'original-note', 'first', 'Original')

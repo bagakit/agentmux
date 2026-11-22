@@ -23,7 +23,7 @@ import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM(), noteId = 'original-note'
 const workspace = { id: 'canvas-original', hostId: 'local', path: join(tmpdir(), 'agentmux-canvas-navigation'), name: 'Original notes', kind: 'folder' as const }
-const path = 'original.note.md', docKey = documentKey(workspace.id, path)
+const path = 'original.recall.md', docKey = documentKey(workspace.id, path)
 const spaceId = directoryIdentity(workspace.hostId, workspace.path), zoneId = workspaceZoneId(spaceId, workspace.id)
 const savedNote = newNoteDocument('Saved original body', noteId, 'exact-original-block')
 savedNote.content.content![0]!.content!.push({ type: 'noteLink', attrs: { referenceId: 'self-heading-link', text: 'Original Note #Exact original', target: { noteId, blockId: 'exact-original-block' } }, content: [{ type: 'text', text: '[[Original Note #Exact original]]' }] })
@@ -55,7 +55,7 @@ afterEach(async () => { await act(async () => useNotebookLibrary.setState(initia
 function addTodaysDaily() {
   const daily = recallDailyAddress()
   const catalog = useNotebookLibrary.getState().state!
-  const movedPath = 'journal/today.note.md', noteId = 'independent-journal'
+  const movedPath = 'journal/today.recall.md', noteId = 'independent-journal'
   const savedDaily = { ...page, noteId, title: 'Renamed journal', journalDay: daily.day, notebookId: DEFAULT_NOTEBOOK_ID,
     resource: { ...page.resource, path: movedPath } }
   delete savedDaily.workface

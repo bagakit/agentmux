@@ -45,8 +45,8 @@ beforeEach(async () => {
   const workspace = { id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' as const }
   store = new AgentMuxNotebookStore(join(directory, 'notebooks.json'))
   for (const id of ['target', 'closed-source']) {
-    await writeFile(join(directory, id + '.note.md'), body(id, 'Saved ' + id, id !== 'target'))
-    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: 'Original ' + id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' } } }, { kind: 'user', id: 'ui-test' })
+    await writeFile(join(directory, id + '.recall.md'), body(id, 'Saved ' + id, id !== 'target'))
+    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: 'Original ' + id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' } } }, { kind: 'user', id: 'ui-test' })
   }
   const services = createNotebookObservationServices(store, { files: new WorkspaceFiles(() => new LocalExecutionHost()), workspace: () => workspace })
   const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false })
@@ -68,8 +68,8 @@ async function ready() { await vi.waitFor(() => expect(dom.container.querySelect
 const link = (referenceId: string, noteId: string, blockId?: string) => noteInlineLinkContent({ referenceId, text: noteId + (blockId ? ' #' + blockId : ''), target: { noteId, ...blockId ? { blockId } : {} } })
 const paragraph = (blockId: string, text: string) => ({ type: 'paragraph', attrs: { blockId }, content: [{ type: 'text', text }] })
 async function selectedFixture() {
-  await writeFile(join(directory, 'target.note.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'target', content: { type: 'doc', content: Array.from({ length: 6 }, (_, i) => paragraph('target-' + i, 'Exact target content ' + i)) } }))
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'closed-source', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'long-source' }, content: [
+  await writeFile(join(directory, 'target.recall.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'target', content: { type: 'doc', content: Array.from({ length: 6 }, (_, i) => paragraph('target-' + i, 'Exact target content ' + i)) } }))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'closed-source', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'long-source' }, content: [
     { type: 'text', text: 'The original source includes every exact decision: ' },
     ...Array.from({ length: 6 }, (_, i) => link('selected-' + i, 'target', 'target-' + i)),
     { type: 'text', text: ' The final written source sentence remains visible in comparison.' },
@@ -83,8 +83,8 @@ const sourceBlockNodes = () => [...dom.container.querySelectorAll<HTMLElement>('
 it('selects only the three original default-outside occurrences, compares each target with one shared source, and opens exact originals without more IO or layout changes', async () => {
   await selectedFixture()
   const open = vi.fn()
-  const draft = { path: 'closed-source.note.md', revision: 'unsaved', content: body('closed-source', 'My unsaved editor must remain') }
-  useAppStore.setState({ documents: { 'notes\0closed-source.note.md': draft }, dirtyDocuments: { 'notes\0closed-source.note.md': true } })
+  const draft = { path: 'closed-source.recall.md', revision: 'unsaved', content: body('closed-source', 'My unsaved editor must remain') }
+  useAppStore.setState({ documents: { 'notes\0closed-source.recall.md': draft }, dirtyDocuments: { 'notes\0closed-source.recall.md': true } })
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={open} />); await ready()
   await vi.waitFor(() => expect(dom.container.querySelector('.note-canvas-block-node[data-note-id="target"][data-block-node-id="target-2"]')).not.toBeNull())
   await vi.waitFor(() => expect(api.notebooks.content).toHaveBeenCalledTimes(2))
@@ -110,8 +110,8 @@ it('selects only the three original default-outside occurrences, compares each t
   expect(open).toHaveBeenLastCalledWith((await store.read()).pages.target, 'target-5')
   await act(async () => inspector.querySelector<HTMLButtonElement>('.note-canvas-comparison-from .note-canvas-inspector-actions button')!.click())
   expect(open).toHaveBeenLastCalledWith((await store.read()).pages['closed-source'], 'long-source')
-  expect(useAppStore.getState().documents['notes\0closed-source.note.md']).toEqual(draft)
-  expect(useAppStore.getState().dirtyDocuments['notes\0closed-source.note.md']).toBe(true)
+  expect(useAppStore.getState().documents['notes\0closed-source.recall.md']).toEqual(draft)
+  expect(useAppStore.getState().dirtyDocuments['notes\0closed-source.recall.md']).toBe(true)
   expect(useAppStore.getState().noteCanvasLayouts[noteCanvasScopeKey(scope)]).toEqual(layout)
   expect(api.notebooks.graph).toHaveBeenCalledTimes(1); expect(api.notebooks.content).toHaveBeenCalledTimes(2)
 })
@@ -131,14 +131,14 @@ it('keeps page targets whole and highlights their header without selecting an ar
 
 it('does not silently rebind a selected stored occurrence when its original reference ID is reused for a new target', async () => {
   await selectedFixture()
-  const original = noteFromMarkdown(await readFile(join(directory, 'closed-source.note.md'), 'utf8'))
+  const original = noteFromMarkdown(await readFile(join(directory, 'closed-source.recall.md'), 'utf8'))
   original.content.content![0]!.content = [link('same-reference', 'target', 'target-3')]
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument(original))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument(original))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await dom.click('.note-canvas-edge-label[data-target-kind="block"]')
   await vi.waitFor(() => expect(dom.container.querySelector('.note-canvas-comparison-to')?.textContent).toContain('Exact target content 3'))
   original.content.content![0]!.content = [link('same-reference', 'target', 'target-4')]
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument(original))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument(original))
   await dom.click('[aria-label="Refresh saved graph"]')
   await vi.waitFor(() => { const status = dom.container.querySelector('.note-canvas-inspector [role="status"]'); expect(status).not.toBeNull(); expect(status!.textContent).toContain('selected original occurrence is no longer') })
   expect(dom.container.querySelector('.note-canvas-inspector ol')).toBeNull()
@@ -151,13 +151,13 @@ it('reports partial expiry and keeps only unchanged original occurrences instead
   await selectedFixture()
   const baseLinks = [0, 1, 2].map(i => link('base-' + i, 'target', 'target-' + i))
   const content = { schema: 'agentmux.note.v1', noteId: 'closed-source', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'long-source' }, content: [...baseLinks, link('kept', 'target', 'target-3'), link('changed', 'target', 'target-4')] }] } }
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument(content as Parameters<typeof serializeNoteDocument>[0]))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument(content as Parameters<typeof serializeNoteDocument>[0]))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await vi.waitFor(() => expect(dom.container.querySelector('.note-canvas-edge-label[data-target-block="target-2"]')).not.toBeNull())
   await dom.click('.note-canvas-edge-label[data-target-kind="block"][data-target-attachment="summary"]')
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-canvas-comparison-to')).toHaveLength(2))
   content.content.content![0]!.content[4] = link('changed', 'target', 'target-5')
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument(content as Parameters<typeof serializeNoteDocument>[0]))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument(content as Parameters<typeof serializeNoteDocument>[0]))
   await dom.click('[aria-label="Refresh saved graph"]')
   await vi.waitFor(() => expect(dom.container.querySelector('.note-canvas-inspector [role="status"]')?.textContent).toContain('1 selected occurrence changed or disappeared. 1 unchanged occurrence remain selected.'))
   expect(dom.container.querySelectorAll('.note-canvas-comparison-to')).toHaveLength(1)
@@ -167,10 +167,10 @@ it('reports partial expiry and keeps only unchanged original occurrences instead
 
 it('keeps More for uncovered original roots when selection is a descendant already covered by a displayed parent', async () => {
   const parent = { type: 'listItem', attrs: { blockId: 'parent-item' }, content: [paragraph('selected-child', 'An exact child inside its original item')] }
-  await writeFile(join(directory, 'target.note.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'target', content: { type: 'doc', content: [
+  await writeFile(join(directory, 'target.recall.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'target', content: { type: 'doc', content: [
     { type: 'orderedList', attrs: { start: 4 }, content: [parent] }, ...Array.from({ length: 3 }, (_, i) => paragraph('other-' + i, 'Other root ' + i)),
   ] } }))
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'closed-source', content: { type: 'doc', content: ['selected-child', 'parent-item', 'other-0', 'other-1', 'other-2'].map((id, i) => ({ type: 'paragraph', attrs: { blockId: 'source-' + i }, content: [link('link-' + i, 'target', id)] })) } }))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'closed-source', content: { type: 'doc', content: ['selected-child', 'parent-item', 'other-0', 'other-1', 'other-2'].map((id, i) => ({ type: 'paragraph', attrs: { blockId: 'source-' + i }, content: [link('link-' + i, 'target', id)] })) } }))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await vi.waitFor(() => expect(targetCard().querySelector('.note-canvas-more')?.textContent).toBe('More 1 related blocks'))
   const exact = () => dom.container.querySelector<HTMLButtonElement>('.note-canvas-edge-label[data-target-block="selected-child"]')

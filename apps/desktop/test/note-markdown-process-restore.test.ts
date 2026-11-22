@@ -69,7 +69,7 @@ it('restores the same converted workface in a second real process, retaining the
   expect(first.pid).not.toBe(second.pid)
   expect(first.writes).toBe(1); expect(second.writes).toBe(0)
   expect(second.tab.id).toBe('original-tab'); expect(second.tab.layout).toEqual(first.tab.layout)
-  expect(second.tab.regions['original-region']).toMatchObject({ regionId: 'original-region', kind: 'file', path: 'original.note.md' })
+  expect(second.tab.regions['original-region']).toMatchObject({ regionId: 'original-region', kind: 'file', path: 'original.recall.md' })
   expect(second.graph.tabs).toEqual(first.graph.tabs); expect(second.graph.tabLayouts).toEqual(first.graph.tabLayouts)
   expect(second.documents).toEqual(first.documents)
   expect(second.documents.content).toContain('LATER UNSAVED INPUT')

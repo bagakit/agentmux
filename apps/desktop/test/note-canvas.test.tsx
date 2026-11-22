@@ -53,9 +53,9 @@ beforeEach(async () => {
   store = new AgentMuxNotebookStore(join(directory, 'notebooks.json'))
   for (const id of ['target', 'closed-source']) {
     const content = body(id, 'Saved ' + id, id !== 'target')
-    await writeFile(join(directory, id + '.note.md'), content)
-    await recordMarkdownProvenance(store, { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' }, content, { kind: 'agent', id: 'ExactResearchSession' })
-    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: 'Original ' + id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' } } }, { kind: 'user', id: 'ui-test' })
+    await writeFile(join(directory, id + '.recall.md'), content)
+    await recordMarkdownProvenance(store, { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' }, content, { kind: 'agent', id: 'ExactResearchSession' })
+    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: 'Original ' + id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' } } }, { kind: 'user', id: 'ui-test' })
   }
   const services = createNotebookObservationServices(store, { files: new WorkspaceFiles(() => new LocalExecutionHost()), workspace: () => workspace })
   const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false })
@@ -166,7 +166,7 @@ it('graph reading icons preserve exact original full and related content, action
   try {
     const original = noteFromMarkdown(body('target', 'Saved target'))
     original.content.content!.push({ type: 'paragraph', attrs: { blockId: 'context-only' }, content: [{ type: 'text', text: 'Extra original context outside this relationship' }] })
-    const saved = serializeNoteDocument(original), path = join(directory, 'target.note.md')
+    const saved = serializeNoteDocument(original), path = join(directory, 'target.recall.md')
     await writeFile(path, saved)
     const heldLayout = fixedReadingLayout(), open = vi.fn(), heldCatalog = await store.read()
     await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={open} />); await ready()
@@ -259,7 +259,7 @@ it('graph reading icons keep pending original reading static and uncatalogued ta
   try {
     const sourceNote = noteFromMarkdown(body('closed-source', 'Saved closed-source', true))
     sourceNote.content.content!.push({ type: 'blockReference', attrs: { blockId: 'outside-reference', referenceId: 'outside-original', target: { noteId: 'outside-note', blockId: 'outside-block' }, mode: 'reference' } })
-    await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument(sourceNote))
+    await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument(sourceNote))
     const layout = fixedReadingLayout(); layout.expandedNoteIds.push('closed-source')
     useAppStore.setState({ noteCanvasLayouts: { [noteCanvasScopeKey(scope)]: layout } })
     const readOriginal = vi.mocked(api.notebooks.content).getMockImplementation()!, resume: (() => void)[] = []
@@ -291,7 +291,7 @@ it('graph reading icons keep pending original reading static and uncatalogued ta
 it('keeps newer bytes out of an older card and refreshes explicitly without replacing graph truth with drafts', async () => {
   const readOriginal = vi.mocked(api.notebooks.content).getMockImplementation()!
   vi.mocked(api.notebooks.content).mockImplementation(async (id, options) => {
-    if (id === 'target') await writeFile(join(directory, 'target.note.md'), body('target', 'Later saved bytes'))
+    if (id === 'target') await writeFile(join(directory, 'target.recall.md'), body('target', 'Later saved bytes'))
     return readOriginal(id, options)
   })
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
@@ -303,8 +303,8 @@ it('keeps newer bytes out of an older card and refreshes explicitly without repl
   await vi.waitFor(() => expect(noteReaderText('target')).toContain('Later saved bytes'))
   expect(api.notebooks.graph).toHaveBeenCalledTimes(2)
   const readCount = vi.mocked(api.notebooks.content).mock.calls.length
-  const saved = await readFile(join(directory, 'target.note.md'), 'utf8')
-  await act(async () => useAppStore.setState({ config: { ...composerConfig, workspaces: [{ id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' }] }, documents: { 'notes\0target.note.md': { path: 'target.note.md', content: body('target', 'Unsaved draft is kept'), revision: 'draft' } }, dirtyDocuments: { 'notes\0target.note.md': true }, sessions: [...useAppStore.getState().sessions] }))
+  const saved = await readFile(join(directory, 'target.recall.md'), 'utf8')
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, workspaces: [{ id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' }] }, documents: { 'notes\0target.recall.md': { path: 'target.recall.md', content: body('target', 'Unsaved draft is kept'), revision: 'draft' } }, dirtyDocuments: { 'notes\0target.recall.md': true }, sessions: [...useAppStore.getState().sessions] }))
   const target = () => dom.container.querySelector('.react-flow__node[data-id="target"]')!
   await vi.waitFor(() => expect(noteReaderText('target')).toContain('Unsaved draft is kept'))
   await act(async () => target().querySelector<HTMLButtonElement>('[aria-label="Saved original"]')!.click())
@@ -312,8 +312,8 @@ it('keeps newer bytes out of an older card and refreshes explicitly without repl
   await act(async () => target().querySelector<HTMLButtonElement>('[aria-label="Current draft"]')!.click())
   await vi.waitFor(() => expect(noteReaderText('target')).toContain('Unsaved draft is kept'))
   expect(api.notebooks.graph).toHaveBeenCalledTimes(2); expect(api.notebooks.content).toHaveBeenCalledTimes(readCount)
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(saved)
-  expect(useAppStore.getState().documents['notes\0target.note.md']?.content).toContain('Unsaved draft is kept')
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(saved)
+  expect(useAppStore.getState().documents['notes\0target.recall.md']?.content).toContain('Unsaved draft is kept')
 })
 
 it('retains the last usable graph on failed refresh and aborts a hidden pending original observation', async () => {
@@ -346,7 +346,7 @@ it('persists completed keyboard moves through the same presentation owner and re
 
 it('keeps a missing target explicit and inspects its registered original without guessing an exact block', async () => {
   const original = noteFromMarkdown(body('target', 'Original target')); original.content.content![0]!.attrs!.blockId = 'another-original-block'
-  await writeFile(join(directory, 'target.note.md'), serializeNoteDocument(original))
+  await writeFile(join(directory, 'target.recall.md'), serializeNoteDocument(original))
   const open = vi.fn()
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={open} />); await ready()
   // Automatic reading splits the source occurrences once their actual paragraph handles are ready.
@@ -455,8 +455,8 @@ it('uses each exact target Block node rather than a nearby block', async () => {
   target.content.content!.push({ type: 'heading', attrs: { level: 2, blockId: 'target-other' }, content: [{ type: 'text', text: 'Second original block' }] })
   const source = noteFromMarkdown(body('closed-source', 'Original source', true))
   source.content.content!.find(block => block.attrs!.blockId === 'source-inline')!.content!.find(inline => inline.attrs?.referenceId === 'heading-link')!.attrs!.target.blockId = 'target-other'
-  await writeFile(join(directory, 'target.note.md'), serializeNoteDocument(target))
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument(source))
+  await writeFile(join(directory, 'target.recall.md'), serializeNoteDocument(target))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument(source))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await dom.click('[aria-label="Full note: Original target"]')
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-canvas-block-node[data-note-id="target"] [data-port-block-id]')).toHaveLength(2))
@@ -467,7 +467,7 @@ it('uses each exact target Block node rather than a nearby block', async () => {
 })
 
 it('keeps an expired raw occurrence explicit after a real saved-file revision refresh until the relationship is selected again', async () => {
-  await writeFile(join(directory, 'target.note.md'), body('target', 'See [[Original closed-source]]'))
+  await writeFile(join(directory, 'target.recall.md'), body('target', 'See [[Original closed-source]]'))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   const link = () => dom.container.querySelector<HTMLButtonElement>('.note-canvas-edge-label[data-source-note="target"][data-target-kind="page"]')!
   await vi.waitFor(() => expect(link()).not.toBeNull())
@@ -479,7 +479,7 @@ it('keeps an expired raw occurrence explicit after a real saved-file revision re
     expect(hasNoteReader('target')).toBe(true)
     expect(hasNoteReader('closed-source')).toBe(true)
   })
-  await writeFile(join(directory, 'target.note.md'), body('target', 'See [[Original closed-source]] with newer saved context'))
+  await writeFile(join(directory, 'target.recall.md'), body('target', 'See [[Original closed-source]] with newer saved context'))
   await dom.click('[aria-label="Refresh saved graph"]')
   await vi.waitFor(() => {
     const status = dom.container.querySelector('.note-canvas-inspector [role="status"]')
@@ -564,7 +564,7 @@ it('retains source occurrence evidence on a newer original and on failed refresh
   await dom.render(<NoteLinksPanel noteId="target" onOpen={() => {}} />)
   await dom.click('.note-links-toggle')
   await vi.waitFor(() => expect(dom.container.querySelector('.note-links-source-toggle')).not.toBeNull())
-  await writeFile(join(directory, 'closed-source.note.md'), body('closed-source', 'New unrelated revision'))
+  await writeFile(join(directory, 'closed-source.recall.md'), body('closed-source', 'New unrelated revision'))
   await dom.click('.note-links-source-toggle')
   await vi.waitFor(() => expect(dom.container.textContent).toContain('The saved source changed after this graph'))
   expect(dom.container.querySelectorAll('.note-links-occurrence')).toHaveLength(5)
@@ -604,8 +604,8 @@ it('does not revive a cancelled Arrange when a later original graph adds another
   expect(workers).toHaveLength(1)
   await act(async () => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
   const manual = useAppStore.getState().noteCanvasLayouts[key]!.positions.target
-  await writeFile(join(directory, 'new-child.note.md'), body('new-child', 'New saved related Note'))
-  await act(async () => { await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'later-child', change: { kind: 'register', noteId: 'new-child', parentNoteId: 'target', title: 'Later related child', resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'new-child.note.md' } } }, { kind: 'user', id: 'ui-test' }) })
+  await writeFile(join(directory, 'new-child.recall.md'), body('new-child', 'New saved related Note'))
+  await act(async () => { await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'later-child', change: { kind: 'register', noteId: 'new-child', parentNoteId: 'target', title: 'Later related child', resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'new-child.recall.md' } } }, { kind: 'user', id: 'ui-test' }) })
   await dom.click('[aria-label="Refresh saved graph"]')
   await vi.waitFor(() => expect(workers).toHaveLength(2))
   const later = workers[1]!
@@ -617,7 +617,7 @@ it('does not revive a cancelled Arrange when a later original graph adds another
 
 
 it('draws both directions and every relation kind on distinct lanes from original files, with incoming/outgoing counts', async () => {
-  await writeFile(join(directory, 'target.note.md'), body('target', 'See [[Original closed-source]]'))
+  await writeFile(join(directory, 'target.recall.md'), body('target', 'See [[Original closed-source]]'))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-canvas-edge-label').length).toBeGreaterThanOrEqual(5))
   const labels = [...dom.container.querySelectorAll<HTMLElement>('.note-canvas-edge-label')]
@@ -674,7 +674,7 @@ it('keeps an explicit filter even when it matches every Notebook page, until Sho
 it('keeps different self-reference and embed loops separately visible and selectable', async () => {
   const note = noteFromMarkdown(body('target', 'A Note can cite itself'))
   for (const mode of ['reference', 'embed']) note.content.content!.push({ type: 'blockReference', attrs: { blockId: 'self-' + mode, referenceId: 'occurrence-' + mode, mode, target: { noteId: 'target', blockId: 'target-block' } } })
-  await writeFile(join(directory, 'target.note.md'), serializeNoteDocument(note))
+  await writeFile(join(directory, 'target.recall.md'), serializeNoteDocument(note))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-canvas-edge-label[data-source-note="target"][data-target-note="target"]')).toHaveLength(2))
   const loops = [...dom.container.querySelectorAll<HTMLElement>('.note-canvas-edge-label[data-source-note="target"][data-target-note="target"]')]
@@ -691,19 +691,19 @@ it('highlights 1-hop neighborhood on block/area focus, moves single-host shared 
   sharedSingle.kind = 'shared-block'; sharedSingle.title = 'Single host block'
   const sharedBridge = noteFromMarkdown(body('shared-bridge', 'Multi-host bridge block'))
   sharedBridge.kind = 'shared-block'; sharedBridge.title = 'Bridge block'
-  await writeFile(join(directory, 'shared-single.note.md'), serializeNoteDocument(sharedSingle))
-  await writeFile(join(directory, 'shared-bridge.note.md'), serializeNoteDocument(sharedBridge))
+  await writeFile(join(directory, 'shared-single.recall.md'), serializeNoteDocument(sharedSingle))
+  await writeFile(join(directory, 'shared-bridge.recall.md'), serializeNoteDocument(sharedBridge))
   const targetNote = noteFromMarkdown(body('target', 'Saved target'))
   targetNote.content.content!.push(
-    { type: 'noteInclude', attrs: { blockId: 'target-inc-single', referenceId: 'ref-single', noteId: 'shared-single', path: 'shared-single.note.md' } },
-    { type: 'noteInclude', attrs: { blockId: 'target-inc-bridge', referenceId: 'ref-bridge-1', noteId: 'shared-bridge', path: 'shared-bridge.note.md' } },
+    { type: 'noteInclude', attrs: { blockId: 'target-inc-single', referenceId: 'ref-single', noteId: 'shared-single', path: 'shared-single.recall.md' } },
+    { type: 'noteInclude', attrs: { blockId: 'target-inc-bridge', referenceId: 'ref-bridge-1', noteId: 'shared-bridge', path: 'shared-bridge.recall.md' } },
   )
   const sourceNote = noteFromMarkdown(body('closed-source', 'Saved source', true))
   sourceNote.content.content!.push(
-    { type: 'noteInclude', attrs: { blockId: 'source-inc-bridge', referenceId: 'ref-bridge-2', noteId: 'shared-bridge', path: 'shared-bridge.note.md' } },
+    { type: 'noteInclude', attrs: { blockId: 'source-inc-bridge', referenceId: 'ref-bridge-2', noteId: 'shared-bridge', path: 'shared-bridge.recall.md' } },
   )
-  await writeFile(join(directory, 'target.note.md'), serializeNoteDocument(targetNote))
-  await writeFile(join(directory, 'closed-source.note.md'), serializeNoteDocument(sourceNote))
+  await writeFile(join(directory, 'target.recall.md'), serializeNoteDocument(targetNote))
+  await writeFile(join(directory, 'closed-source.recall.md'), serializeNoteDocument(sourceNote))
   const key = noteCanvasScopeKey(scope)
   useAppStore.setState({
     noteCanvasLayouts: {

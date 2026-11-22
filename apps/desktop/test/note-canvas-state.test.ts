@@ -23,7 +23,7 @@ const layout = { positions: { 'kept-note': { x: 421, y: -73 }, other: { x: -950,
 afterEach(() => { vi.restoreAllMocks(); useAppStore.setState(initial, true) })
 
 it('round trips the real original UI serialization without losing canvas choices, documents or workspaces', () => {
-  const document = { path: 'kept.note.md', revision: 'original', content: 'Unsaved original draft' }
+  const document = { path: 'kept.recall.md', revision: 'original', content: 'Unsaved original draft' }
   useAppStore.setState({ config, noteCanvasLayouts: { [key]: layout }, documents: { kept: document }, dirtyDocuments: { kept: true } })
   const serialized = JSON.parse(JSON.stringify(useAppStore.persist.getOptions().partialize!(useAppStore.getState())))
   expect(serialized.noteCanvasLayouts).toEqual({ [key]: layout })
@@ -61,7 +61,7 @@ it('keeps an interactive layout and explicit retry state when original presentat
 })
 
 function seedOriginalNote() {
-  const workspaceId = 'canvas-workspace', path = 'original.note.md', spaceId = directoryIdentity('local', workspacePath), zoneId = homeZoneId(spaceId)
+  const workspaceId = 'canvas-workspace', path = 'original.recall.md', spaceId = directoryIdentity('local', workspacePath), zoneId = homeZoneId(spaceId)
   const note = newNoteDocument('Original disk text', 'kept-note', 'original-block')
   const tab = { ...createWorkbenchTab('original-tab', { kind: 'file', regionId: 'original-region', workspaceId, path }), space: { spaceId, zoneId } }
   const docKey = documentKey(workspaceId, path), document = { path, content: serializeNoteDocument(note).replace('Original disk text', 'Kept unsaved draft'), revision: 'base' }

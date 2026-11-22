@@ -21,7 +21,7 @@ it('keeps the empty Note author inspectable through first typing, clearing and u
     const [note, setNote] = useState(initial)
     return <NoteBlockEditor note={note} knowledge={noteKnowledge([])} onOpen={() => {}} onSave={() => {}} onIssue={issue} onChange={content => {
       changed(content)
-      const parsed = parseNoteFile({ path: 'empty.note.md', content, revision: fileUploadRevision(new TextEncoder().encode(content)) })
+      const parsed = parseNoteFile({ path: 'empty.recall.md', content, revision: fileUploadRevision(new TextEncoder().encode(content)) })
       if (parsed.status !== 'valid') throw new Error('Edited Note must remain readable')
       setNote(parsed.note)
     }} />

@@ -40,9 +40,9 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/co
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 const dom = composerDOM(), birth = directoryIdentity('local', _hygiene_fixturePath("repo")), zoneId = homeZoneId(birth)
 const original = { ...createWorkbenchTab('mixed-original', { kind: 'launcher', workspaceId: 'workspace', regionId: 'mixed-launcher' }), space: { spaceId: birth, zoneId } }
-const sourceRegion: FileWorkbenchSurface = { kind: 'file', regionId: 'mixed-file', workspaceId: 'workspace', path: 'source.note.md' }
+const sourceRegion: FileWorkbenchSurface = { kind: 'file', regionId: 'mixed-file', workspaceId: 'workspace', path: 'source.recall.md' }
 const mixed = addWorkbenchRegion(original, 'mixed-launcher', 'right', sourceRegion)
-const referring: FileWorkbenchSurface = { kind: 'file', regionId: 'referring-file', workspaceId: 'workspace', path: 'referring.note.md' }
+const referring: FileWorkbenchSurface = { kind: 'file', regionId: 'referring-file', workspaceId: 'workspace', path: 'referring.recall.md' }
 const referringTab = { ...createWorkbenchTab('referring-tab', referring), space: { spaceId: birth, zoneId } }
 const source = newNoteDocument('Original finding', 'source-note', 'source-block')
 const reference = { schema: NOTE_SCHEMA, noteId: 'referring-note', content: { type: 'doc', content: [{ type: 'blockReference', attrs: { blockId: 'referring-block', referenceId: 'referring-reference', target: { noteId: 'source-note', blockId: 'source-block' }, mode: 'reference' } }] } }
@@ -91,7 +91,7 @@ it('saves real mounted wiki input through the original File store/writer and rea
   const server = new AgentMuxControlServer({ socketPath: join(rootPath, 'control.sock'), coreClients: () => [], notebookStore: store, notebookObservation: owner })
   try {
     const target = newNoteDocument('Target original', 'target-id', 'target-block')
-    for (const [note, title, path] of [[source, 'Source', sourceRegion.path], [target, 'Shared knowledge', 'target.note.md'], [newNoteDocument('Another same-title page', 'other-id', 'other-block'), 'Shared knowledge', 'other.note.md']] as const) {
+    for (const [note, title, path] of [[source, 'Source', sourceRegion.path], [target, 'Shared knowledge', 'target.recall.md'], [newNoteDocument('Another same-title page', 'other-id', 'other-block'), 'Shared knowledge', 'other.recall.md']] as const) {
       await writeFile(join(rootPath, path), serializeNoteDocument(note))
       await store.apply({ operationId: 'register:' + note.noteId, expectedRevision: (await store.read()).revision, change: { kind: 'register', noteId: note.noteId, title, resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: rootPath, path } } }, { kind: 'user', id: 'test-human' })
     }
@@ -372,7 +372,7 @@ it('uses the original catalog name for the file header and reference, updates af
 it('keeps the original filename when the same Note identity is catalogued at a different resource', async () => {
   const catalog = emptyNotebookState(), workspace = composerConfig.workspaces.find(workspace => workspace.id === 'workspace')!
   catalog.pages[source.noteId] = { noteId: source.noteId, title: 'Another original', notebookId: 'quick-notes', parentNoteId: null,
-    resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'other.note.md' }, sources: [], topics: [], createdAt: _tailRefreshFixtureEpoch(0, 0, 1), updatedAt: _tailRefreshFixtureEpoch(0, 0, 1) }
+    resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'other.recall.md' }, sources: [], topics: [], createdAt: _tailRefreshFixtureEpoch(0, 0, 1), updatedAt: _tailRefreshFixtureEpoch(0, 0, 1) }
   useNotebookLibrary.setState({ state: catalog })
   await mount(referring, referringTab.id)
   expect(dom.container.querySelector('.note-reference__source button')?.textContent).toBe(sourceRegion.path)
@@ -384,7 +384,7 @@ it('checks its real directory only on explicit refresh and leaves closed Note so
   vi.mocked(api.files.readDirectory).mockResolvedValue([
     { name: sourceRegion.path, path: sourceRegion.path, isDirectory: false, isSymlink: false },
     { name: referring.path, path: referring.path, isDirectory: false, isSymlink: false },
-    { name: 'closed-source.note.md', path: 'closed-source.note.md', isDirectory: false, isSymlink: false }
+    { name: 'closed-source.recall.md', path: 'closed-source.recall.md', isDirectory: false, isSymlink: false }
   ])
   await mount(); expect(api.files.readDirectory).not.toHaveBeenCalled()
   expect(dom.container.querySelector<HTMLDetailsElement>('.note-directory-sources')?.open).toBe(false)
@@ -395,12 +395,12 @@ it('checks its real directory only on explicit refresh and leaves closed Note so
   await click('Refresh directory')
   expect(api.files.readDirectory).toHaveBeenCalledExactlyOnceWith('workspace', '')
   expect(dom.container.querySelector('.note-directory-sources')?.textContent).toContain('2 confirmed in this directory · partial')
-  expect(dom.container.querySelector('.note-directory-sources')?.textContent).toContain('Not yet readclosed-source.note.md')
+  expect(dom.container.querySelector('.note-directory-sources')?.textContent).toContain('Not yet readclosed-source.recall.md')
   expect(dom.container.querySelector('.note-backlinks')?.textContent).toContain('Partial scope')
   expect(dom.container.querySelector('.note-backlinks summary')?.textContent).not.toContain('Partial scope')
   expect(useAppStore.getState().tabs).toBe(tabs); expect(useAppStore.getState().layouts).toBe(layouts)
   expect(useAppStore.getState().documents[sourceKey]).toBe(document)
-  expect(useAppStore.getState().documents[documentKey('workspace', 'closed-source.note.md')]).toBeUndefined()
+  expect(useAppStore.getState().documents[documentKey('workspace', 'closed-source.recall.md')]).toBeUndefined()
   expect(api.files.read).not.toHaveBeenCalled(); expect(api.files.write).not.toHaveBeenCalled()
 })
 it('retains a directory failure beside the original dirty Note without retrying, clearing it, or claiming complete knowledge', async () => {
@@ -492,7 +492,7 @@ it('honors a current explicit Region caret request while retaining an unknown sa
   expect(api.files.write).not.toHaveBeenCalled()
 })
 it('opens an explicitly chosen unread directory source through the original File owner in the current Zone', async () => {
-  const path = 'closed-source.note.md', note = newNoteDocument('Previously unread source', 'closed-note', 'closed-block')
+  const path = 'closed-source.recall.md', note = newNoteDocument('Previously unread source', 'closed-note', 'closed-block')
   vi.mocked(api.files.readDirectory).mockResolvedValue([{ name: sourceRegion.path, path: sourceRegion.path, isDirectory: false, isSymlink: false }, { name: path, path, isDirectory: false, isSymlink: false }])
   vi.mocked(api.files.read).mockResolvedValue({ status: 'read', document: { path, content: serializeNoteDocument(note), revision: 'closed-revision' } })
   await mount(); await click('Refresh directory')

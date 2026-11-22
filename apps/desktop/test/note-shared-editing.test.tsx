@@ -49,7 +49,7 @@ async function fixture(count = 2, undoAfterStage?: import('@agentmux/host/note-s
   const writer = new NoteFileWriter(files, { state: () => metadata.read(), owner: observation }, metadata)
   const notes = [newNoteDocument('Original knowledge', 'source', 'source-first'), newNoteDocument('Destination prose', 'destination', 'dest-first')]
   if (count === 3) notes.push(newNoteDocument('Another use', 'another', 'another-first'))
-  const surfaces = notes.map(note => ({ kind: 'file' as const, workspaceId: workspace.id, path: note.noteId + '.note.md', regionId: note.noteId + '-region' }))
+  const surfaces = notes.map(note => ({ kind: 'file' as const, workspaceId: workspace.id, path: note.noteId + '.recall.md', regionId: note.noteId + '-region' }))
   const tabs = surfaces.map(surface => ({ ...createWorkbenchTab(surface.path, surface), space: { spaceId: birth, zoneId } }))
   for (const [index, note] of notes.entries()) {
     note.content.content!.push({ type: 'paragraph', attrs: { blockId: note.noteId + '-outside' }, content: [{ type: 'text', text: 'Outside ' + note.noteId }] })
@@ -98,9 +98,9 @@ it('copies without files, pastes into an actual undo transaction and creates no 
   const f = await fixture(); await f.mount()
   expect(dom.container.querySelector('[aria-label="Reference block"]')).toBeNull()
   const copied = await f.copy(); expect(copied.getData('text/html')).toContain('data-note-share')
-  expect((await readdir(f.root)).filter(name => name.endsWith('.note.md'))).toHaveLength(2)
+  expect((await readdir(f.root)).filter(name => name.endsWith('.recall.md'))).toHaveLength(2)
   await f.paste(copied)
-  const ticket = Object.values(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.note.md')]!.noteEditing!.shares!)[0]!
+  const ticket = Object.values(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.recall.md')]!.noteEditing!.shares!)[0]!
   expect(ticket.copy.block.fingerprint).toMatch(/^sha256:[a-f0-9]{64}$/)
   expect(JSON.stringify(ticket)).not.toContain('Original knowledge')
   expect(f.rich(1).getJSON().content!.some(node => node.type === 'noteInclude')).toBe(true)
@@ -109,17 +109,17 @@ it('copies without files, pastes into an actual undo transaction and creates no 
   await act(async () => { await f.save() })
   expect(api.files.sharePublic).not.toHaveBeenCalled()
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toEqual([])
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).toContain('Original knowledge')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).toContain('Original knowledge')
 })
 async function richCopyFixture(kind: 'task' | 'table') {
-  const f = await fixture(), key = documentKey(f.workspace.id, 'source.note.md'), original = readNoteDocument(f.documents[key]!.content)
+  const f = await fixture(), key = documentKey(f.workspace.id, 'source.recall.md'), original = readNoteDocument(f.documents[key]!.content)
   if (original.status !== 'valid') throw Error('Original must parse')
   original.note.content.content!.unshift(kind === 'task'
     ? { type: 'taskList', content: [{ type: 'taskItem', attrs: { blockId: 'checked-item', checked: true }, content: [{ type: 'paragraph', attrs: { blockId: 'checked-body' }, content: [{ type: 'text', text: 'Original reusable task' }] }] }] }
     : { type: 'table', attrs: { blockId: 'whole-table' }, content: [{ type: 'tableRow', content: [{ type: 'tableHeader', content: [{ type: 'paragraph', attrs: { blockId: 'cell-body' }, content: [{ type: 'text', text: 'Original reusable table' }] }] }] }] })
-  const written = await f.writer.write(f.workspace, { path: 'source.note.md', content: serializeNoteDocument(original.note), expectedRevision: f.documents[key]!.revision })
+  const written = await f.writer.write(f.workspace, { path: 'source.recall.md', content: serializeNoteDocument(original.note), expectedRevision: f.documents[key]!.revision })
   if (written.status !== 'written') throw Error('Rich original must save')
-  const read = await f.writer.read(f.workspace, 'source.note.md'); if (read.status !== 'read') throw Error('Rich original must read')
+  const read = await f.writer.read(f.workspace, 'source.recall.md'); if (read.status !== 'read') throw Error('Rich original must read')
   useAppStore.setState(state => ({ documents: { ...state.documents, [key]: read.document } }))
   await f.mount()
   await act(async () => {
@@ -145,7 +145,7 @@ it.each(['task', 'table'] as const)('copies a nearby %s body as its clearly iden
 })
 it('keeps a known rejected legacy inner range and complete draft without freezing later explicit saving or reclassifying an old unknown', async () => {
   const f = await richCopyFixture('task'); await f.paste(await f.copy())
-  const key = documentKey(f.workspace.id, 'destination.note.md')
+  const key = documentKey(f.workspace.id, 'destination.recall.md')
   // A pending draft from the earlier copier may still contain its exact inner paragraph target.
   useAppStore.setState(state => { const doc = state.documents[key]!, shares = structuredClone(doc.noteEditing!.shares!); for (const ticket of Object.values(shares)) ticket.copy.block.blockId = 'checked-body'; return { documents: { ...state.documents, [key]: { ...doc, noteEditing: { ...doc.noteEditing, shares } } } } })
   const before = useAppStore.getState().documents[key]!.content
@@ -161,17 +161,17 @@ it('keeps a known rejected legacy inner range and complete draft without freezin
   await act(async () => f.rich(1).commands.undo())
   await act(async () => f.rich(1).commands.insertContent(' Kept ordinary edit'))
   await act(async () => await f.save())
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).toContain('Kept ordinary edit')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).toContain('Kept ordinary edit')
   expect(api.files.sharePublic).toHaveBeenCalledTimes(1)
 })
 it('does not release an earlier unknown share from a later structural rejection or replay its original request', async () => {
   const f = await richCopyFixture('task'); await f.paste(await f.copy())
   vi.mocked(api.files.sharePublic).mockRejectedValueOnce(Error('Original share transport unavailable'))
   await act(async () => await f.save())
-  const key = documentKey(f.workspace.id, 'destination.note.md'), before = useAppStore.getState().documents[key]!, request = before.noteEditing!.share!.params
+  const key = documentKey(f.workspace.id, 'destination.recall.md'), before = useAppStore.getState().documents[key]!, request = before.noteEditing!.share!.params
   expect(before.noteEditing!.attempt?.phase).toBe('unknown')
   vi.mocked(api.files.inspectSharePublic).mockResolvedValueOnce({ mode: 'request', result: { operationId: request.operationId, status: 'error', code: 'NOTE_SHARE_RANGE_UNSUPPORTED', message: 'A later range check cannot certify the original effects.', promotions: request.promotions.map(p => ({ operationId: p.operationId, shared: null, source: null })), destination: null } })
-  await act(async () => await useAppStore.getState().inspectNoteShare(f.workspace.id, 'destination.note.md'))
+  await act(async () => await useAppStore.getState().inspectNoteShare(f.workspace.id, 'destination.recall.md'))
   const current = useAppStore.getState().documents[key]!
   expect(current.noteEditing?.share?.params).toEqual(request); expect(current.noteEditing?.attempt?.phase).toBe('unknown')
   expect(current.noteEditing?.shareRejection).toBeUndefined(); expect(current.content).toBe(before.content)
@@ -179,12 +179,12 @@ it('does not release an earlier unknown share from a later structural rejection 
   expect(dom.container.querySelector('.note-shared-content')?.textContent).not.toContain('Cancel this use')
 })
 it('saves dirty previously unanchored source through the real multi-file owner and edits one shared FileDocument in two Notes', async () => {
-  const f = await fixture(), key = documentKey(f.workspace.id, 'source.note.md')
+  const f = await fixture(), key = documentKey(f.workspace.id, 'source.recall.md')
   // External ordinary Markdown has no paragraph anchor; copying must not require an initial manual save.
   const original = readNoteDocument(useAppStore.getState().documents[key]!.content); if (original.status !== 'valid') throw Error('Valid original required')
   delete original.note.content.content![0]!.attrs!.blockId
-  const raw = serializeNoteDocument(original.note); await writeFile(join(f.root, 'source.note.md'), raw)
-  useAppStore.setState(state => ({ documents: { ...state.documents, [key]: { path: 'source.note.md', content: raw, revision: noteHistoryRevision(raw) } } }))
+  const raw = serializeNoteDocument(original.note); await writeFile(join(f.root, 'source.recall.md'), raw)
+  useAppStore.setState(state => ({ documents: { ...state.documents, [key]: { path: 'source.recall.md', content: raw, revision: noteHistoryRevision(raw) } } }))
   await f.mount()
   await act(async () => f.rich(0).commands.insertContentAt(1, 'Unsaved '))
   const copied = await f.copy(); await f.paste(copied)
@@ -198,7 +198,7 @@ it('saves dirty previously unanchored source through the real multi-file owner a
   const sharedPath = names[0]!, sharedKey = documentKey(f.workspace.id, sharedPath)
   expect(sharedPath).toMatch(/\.recall\.md$/u)
   expect(await readFile(join(f.root, sharedPath), 'utf8')).toContain('Unsaved Original knowledge')
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).not.toContain('Original knowledge')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).not.toContain('Original knowledge')
   const left = f.rich(0, true), right = f.rich(1, true), rightSelection = right.state.selection.from
   const graphReads = vi.mocked(api.notebooks.graph).mock.calls.length
   expect(left).not.toBe(right)
@@ -212,7 +212,7 @@ it('saves dirty previously unanchored source through the real multi-file owner a
   await act(async () => left.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })))
   await vi.waitFor(() => expect(useAppStore.getState().dirtyDocuments[sharedKey]).toBe(false))
   expect(await readFile(join(f.root, sharedPath), 'utf8')).toContain('Shared edit Unsaved Original knowledge')
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('Shared edit')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('Shared edit')
 })
 
 
@@ -221,17 +221,17 @@ it('keeps shared dirty and failure status independent of a saved host and saves 
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-shared-content .note-block-content')).toHaveLength(2))
   const sharedPaths = (await readdir(f.root)).filter(name => name.startsWith('block-'))
   expect(sharedPaths).toHaveLength(1)
-  const sharedPath = sharedPaths[0]!, sharedKey = documentKey(f.workspace.id, sharedPath), hostKey = documentKey(f.workspace.id, 'destination.note.md')
+  const sharedPath = sharedPaths[0]!, sharedKey = documentKey(f.workspace.id, sharedPath), hostKey = documentKey(f.workspace.id, 'destination.recall.md')
   const host = dom.container.querySelector('[data-test-note="destination-region"]')!
   await act(async () => f.rich(1, true).commands.insertContentAt(1, 'Shared draft '))
   await act(async () => f.rich(1).commands.insertContentAt(1, 'Host draft '))
   const writesBeforeHost = vi.mocked(api.files.write).mock.calls.length
   await act(async () => { await f.save() })
-  expect(vi.mocked(api.files.write).mock.calls.slice(writesBeforeHost).map(([, input]) => input.path)).toEqual(['destination.note.md'])
+  expect(vi.mocked(api.files.write).mock.calls.slice(writesBeforeHost).map(([, input]) => input.path)).toEqual(['destination.recall.md'])
   expect(useAppStore.getState().dirtyDocuments[hostKey]).toBe(false)
   expect(useAppStore.getState().dirtyDocuments[sharedKey]).toBe(true)
   expect(host.querySelector('.note-shared-content')?.textContent).toContain('Unsaved changes')
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).toContain('Host draft ')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).toContain('Host draft ')
   expect(await readFile(join(f.root, sharedPath), 'utf8')).not.toContain('Shared draft ')
   vi.mocked(api.files.write).mockResolvedValueOnce({ status: 'error', code: 'EIO', message: 'Shared original write unavailable' })
   const sharedSave = host.querySelector<HTMLButtonElement>('.note-shared-content .note-shared-block__header button')!
@@ -246,7 +246,7 @@ it('keeps shared dirty and failure status independent of a saved host and saves 
   await vi.waitFor(() => expect(useAppStore.getState().dirtyDocuments[sharedKey]).toBe(false))
   expect(vi.mocked(api.files.write).mock.calls.slice(beforeRetry).map(([, input]) => input.path)).toEqual([sharedPath])
   expect(await readFile(join(f.root, sharedPath), 'utf8')).toContain('Shared draft ')
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('Shared draft ')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('Shared draft ')
 })
 
 it('routes host formatting and undo to the focused shared editor, preserves IME input and keeps normal prose outside', async () => {
@@ -274,7 +274,7 @@ it('routes host formatting and undo to the focused shared editor, preserves IME 
   await vi.waitFor(() => expect(useAppStore.getState().documents[sharedKey]!.content).toContain('知识'))
   await vi.waitFor(() => expect(left.getText()).toContain('知识'))
   await vi.waitFor(() => expect(right.getText()).toContain('Remote')); expect(right.view.dom).toBe(rightDOM)
-  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.note.md')]!.content).not.toContain('知识')
+  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.recall.md')]!.content).not.toContain('知识')
 })
 
 it('keeps both old reference modes readable and read-only after the source is promoted into a shared file', async () => {
@@ -285,7 +285,7 @@ it('keeps both old reference modes readable and read-only after the source is pr
   // Leave only the old structural references in the destination; their original addresses stay intact.
   await act(async () => { const editor = f.rich(1); let from = -1, size = 0; editor.state.doc.descendants((node, pos) => { if (node.type.name === 'noteInclude') { from = pos; size = node.nodeSize } }); if (from >= 0) editor.view.dispatch(editor.state.tr.delete(from, from + size)) })
   await vi.waitFor(() => { const references = dom.container.querySelectorAll('[data-test-note="destination-region"] .note-reference'); expect(references).toHaveLength(2); for (const reference of references) { expect(reference.textContent).toContain('Original knowledge'); expect(reference.textContent).not.toContain('Empty block'); expect(reference.querySelector('[contenteditable="true"]')).toBeNull() } })
-  const note = readNoteDocument(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.note.md')]!.content)
+  const note = readNoteDocument(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.recall.md')]!.content)
   expect(note).toMatchObject({ status: 'valid', note: { content: { content: expect.arrayContaining(['reference', 'embed'].map(mode => expect.objectContaining({ type: 'blockReference', attrs: expect.objectContaining({ mode, target: { noteId: 'source', blockId: 'source-first' } }) }))) } } })
 })
 
@@ -310,18 +310,18 @@ it('retains the whole original share request after a written destination loses i
     return record(input)
   })
   await f.mount(); await f.paste(await f.copy()); await act(async () => { await f.save() })
-  const destinationKey = documentKey(f.workspace.id, 'destination.note.md'), original = useAppStore.getState().documents[destinationKey]!.noteEditing!.share!
+  const destinationKey = documentKey(f.workspace.id, 'destination.recall.md'), original = useAppStore.getState().documents[destinationKey]!.noteEditing!.share!
   expect(original.params).toEqual(vi.mocked(api.files.sharePublic).mock.calls[0]![0])
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).toContain('::note-include')
   expect(useAppStore.getState().dirtyDocuments[destinationKey]).toBe(false)
   expect(useAppStore.getState().documents[destinationKey]!.noteEditing?.attempt).toBeUndefined()
   // Ordinary watch reconciliation can settle one file, never the entire first-use intent.
-  await act(async () => { await useAppStore.getState().refreshDocument(f.workspace.id, 'destination.note.md') })
+  await act(async () => { await useAppStore.getState().refreshDocument(f.workspace.id, 'destination.recall.md') })
   expect(useAppStore.getState().documents[destinationKey]!.noteEditing?.share?.params.operationId).toBe(original.params.operationId)
   const persisted = useAppStore.persist.getOptions().partialize!(useAppStore.getState()) as { documents: Record<string, import('../src/shared/contracts').FileDocument> }
   const restored = JSON.parse(JSON.stringify(persisted.documents))
   expect(restored[destinationKey].noteEditing.share.params).toEqual(original.params)
-  await act(async () => { useAppStore.setState({ documents: restored }); await useAppStore.getState().inspectNoteShare(f.workspace.id, 'destination.note.md') })
+  await act(async () => { useAppStore.setState({ documents: restored }); await useAppStore.getState().inspectNoteShare(f.workspace.id, 'destination.recall.md') })
   expect(vi.mocked(api.files.inspectSharePublic).mock.calls.at(-1)![0]).toEqual({ mode: 'request', request: original.params })
   expect(api.files.sharePublic).toHaveBeenCalledTimes(1)
   expect(useAppStore.getState().documents[destinationKey]!.noteEditing?.share?.params).toEqual(original.params)
@@ -332,7 +332,7 @@ it('reveals an old descendant address inside its actual shared editor after a li
   const f = await fixture(); await f.mount()
   await act(async () => { const editor = f.rich(0); editor.view.focus(); editor.commands.setTextSelection(2); editor.commands.toggleBulletList() })
   await f.paste(await f.copy()); await act(async () => { await f.save() })
-  const originalKey = documentKey(f.workspace.id, 'source.note.md')
+  const originalKey = documentKey(f.workspace.id, 'source.recall.md')
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-shared-content .note-block-content'), JSON.stringify({ text: dom.container.textContent, source: useAppStore.getState().documents[originalKey] })).toHaveLength(2), { timeout: 3000 })
   const source = readNoteDocument(useAppStore.getState().documents[originalKey]!.content)
   expect(source).toMatchObject({ status: 'valid', note: { content: { content: expect.arrayContaining([expect.objectContaining({ type: 'noteInclude', attrs: expect.objectContaining({ forwardedBlockIds: ['source-first'] }) })]) } } })
@@ -343,7 +343,7 @@ it('reveals an old descendant address inside its actual shared editor after a li
   await vi.waitFor(() => expect(useAppStore.getState().documentRevealTargets[originalKey]).toBeUndefined())
   expect(f.rich(0, true).state.selection.$from.parent.attrs.blockId).toBe('source-first')
   expect(useAppStore.getState().documents[originalKey]!.content).not.toContain('Original knowledge')
-  const destinationKey = documentKey(f.workspace.id, 'destination.note.md'), hostInclude = f.rich(1).getJSON().content!.find(node => node.type === 'noteInclude')!
+  const destinationKey = documentKey(f.workspace.id, 'destination.recall.md'), hostInclude = f.rich(1).getJSON().content!.find(node => node.type === 'noteInclude')!
   expect(hostInclude.attrs!.blockId).not.toBe('source-first')
   await act(async () => useAppStore.setState(state => ({ documentRevealTargets: { ...state.documentRevealTargets, [destinationKey]: { line: 1, noteBlock: { noteId: 'destination', blockId: hostInclude.attrs!.blockId } } } })))
   await vi.waitFor(() => expect(useAppStore.getState().documentRevealTargets[destinationKey]).toBeUndefined())
@@ -359,21 +359,21 @@ it('reveals an old descendant address inside its actual shared editor after a li
 it.each([false, true])('reuses the same system clipboard after its original source has already been promoted (original unanchored: %s)', async unanchored => {
   const f = await fixture(3)
   if (unanchored) {
-    const key = documentKey(f.workspace.id, 'source.note.md'), parsed = readNoteDocument(useAppStore.getState().documents[key]!.content); if (parsed.status !== 'valid') throw Error('Original source required')
+    const key = documentKey(f.workspace.id, 'source.recall.md'), parsed = readNoteDocument(useAppStore.getState().documents[key]!.content); if (parsed.status !== 'valid') throw Error('Original source required')
     delete parsed.note.content.content![0]!.attrs!.blockId
-    const raw = serializeNoteDocument(parsed.note); await writeFile(join(f.root, 'source.note.md'), raw)
-    useAppStore.setState(state => ({ documents: { ...state.documents, [key]: { path: 'source.note.md', content: raw, revision: noteHistoryRevision(raw) } } }))
+    const raw = serializeNoteDocument(parsed.note); await writeFile(join(f.root, 'source.recall.md'), raw)
+    useAppStore.setState(state => ({ documents: { ...state.documents, [key]: { path: 'source.recall.md', content: raw, revision: noteHistoryRevision(raw) } } }))
   }
   await f.mount()
   const clipboard = await f.copy(); await f.paste(clipboard); await act(async () => { await f.save() })
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-shared-content .note-block-content')).toHaveLength(2), { timeout: 3000 })
-  const first = readNoteDocument(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.note.md')]!.content)
+  const first = readNoteDocument(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.recall.md')]!.content)
   if (first.status !== 'valid') throw Error('First destination required')
   const originalInclude = first.note.content.content!.find(node => node.type === 'noteInclude')!.attrs!
   await f.paste(clipboard, 2); await act(async () => { await f.save(2) })
   expect(api.files.sharePublic).toHaveBeenCalledTimes(1)
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(1)
-  const next = readNoteDocument(await readFile(join(f.root, 'another.note.md'), 'utf8'))
+  const next = readNoteDocument(await readFile(join(f.root, 'another.recall.md'), 'utf8'))
   if (next.status !== 'valid') throw Error('Saved second destination required')
   const include = next.note.content.content!.find(node => node.type === 'noteInclude')!.attrs!
   expect(include.noteId).toBe(originalInclude.noteId); expect(include.referenceId).not.toBe(originalInclude.referenceId)
@@ -383,7 +383,7 @@ it.each([false, true])('reuses the same system clipboard after its original sour
 
 it('restores a pending source preview through the original FileDocument owner without opening a Tab or creating a file', async () => {
   const f = await fixture(); await f.mount(); await f.paste(await f.copy())
-  const destinationKey = documentKey(f.workspace.id, 'destination.note.md')
+  const destinationKey = documentKey(f.workspace.id, 'destination.recall.md')
   const restored = JSON.parse(JSON.stringify(useAppStore.getState().documents[destinationKey]))
   await dom.render(null)
   useAppStore.setState({ documents: { [destinationKey]: restored }, tabs: { [f.tabs[1]!.id]: f.tabs[1]! } })
@@ -392,9 +392,9 @@ it('restores a pending source preview through the original FileDocument owner wi
   await vi.waitFor(() => expect(dom.container.querySelector('.note-shared-content .ProseMirror')?.textContent).toContain('Original knowledge'))
   expect(vi.mocked(api.notebooks.content).mock.calls.slice(reads).some(([id]) => id === 'source')).toBe(true)
   expect(Object.keys(useAppStore.getState().tabs)).toEqual([f.tabs[1]!.id])
-  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'source.note.md')]?.content).toContain('Original knowledge')
+  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'source.recall.md')]?.content).toContain('Original knowledge')
   expect(api.files.sharePublic).not.toHaveBeenCalled()
-  expect((await readdir(f.root)).filter(name => name.endsWith('.note.md'))).toHaveLength(2)
+  expect((await readdir(f.root)).filter(name => name.endsWith('.recall.md'))).toHaveLength(2)
 })
 
 it('keeps a new pending paste dirty when it arrives during the original sharing save observation', async () => {
@@ -408,13 +408,13 @@ it('keeps a new pending paste dirty when it arrives during the original sharing 
   await act(async () => { const editor = f.rich(0); editor.view.focus(); editor.commands.setTextSelection(editor.state.doc.content.size - 1) })
   await f.paste(await f.copy())
   await act(async () => { release(); await saving })
-  const key = documentKey(f.workspace.id, 'destination.note.md'), saved = await readFile(join(f.root, 'destination.note.md'), 'utf8')
+  const key = documentKey(f.workspace.id, 'destination.recall.md'), saved = await readFile(join(f.root, 'destination.recall.md'), 'utf8')
   expect(saved.match(/::note-include/g)).toHaveLength(1)
   expect(useAppStore.getState().documents[key]!.content.match(/::note-include/g)).toHaveLength(2)
   expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
   expect(Object.keys(useAppStore.getState().documents[key]!.noteEditing!.shares!)).toHaveLength(1)
   await act(async () => { await f.save() })
-  expect((await readFile(join(f.root, 'destination.note.md'), 'utf8')).match(/::note-include/g)).toHaveLength(2)
+  expect((await readFile(join(f.root, 'destination.recall.md'), 'utf8')).match(/::note-include/g)).toHaveLength(2)
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(2)
 })
 
@@ -443,7 +443,7 @@ it('marks a lost whole share reply as unknown and checks the same request withou
   const share = vi.mocked(api.files.sharePublic).getMockImplementation()!
   vi.mocked(api.files.sharePublic).mockImplementationOnce(async params => { expect((await share(params)).status).toBe('committed'); throw Error('Transport dropped the original reply') })
   await act(async () => { await f.save() })
-  const key = documentKey(f.workspace.id, 'destination.note.md'), pending = useAppStore.getState().documents[key]!.noteEditing!
+  const key = documentKey(f.workspace.id, 'destination.recall.md'), pending = useAppStore.getState().documents[key]!.noteEditing!
   expect(pending.attempt?.phase).toBe('unknown'); expect(pending.share?.params.operationId).toBe(vi.mocked(api.files.sharePublic).mock.calls[0]![0].operationId)
   expect(useAppStore.getState().savingDocuments[key]).toBe(false)
   expect(dom.container.textContent).not.toContain('Original save in progress')
@@ -454,7 +454,7 @@ it('marks a lost whole share reply as unknown and checks the same request withou
   const check = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Check this sharing operation')!
   expect(check).toBeDefined()
   vi.mocked(api.files.inspectSharePublic).mockRejectedValueOnce(Error('Original Host inspection unavailable'))
-  await act(async () => { await useAppStore.getState().inspectNoteShare(f.workspace.id, 'destination.note.md') })
+  await act(async () => { await useAppStore.getState().inspectNoteShare(f.workspace.id, 'destination.recall.md') })
   expect(useAppStore.getState().documents[key]!.noteEditing?.share?.params.operationId).toBe(pending.share!.params.operationId)
   expect(dom.container.textContent).toContain('Original Host inspection unavailable')
   expect(api.files.sharePublic).toHaveBeenCalledTimes(1)
@@ -484,7 +484,7 @@ it('reads an unloaded original for an old clipboard while its immediate undoable
   const f = await fixture(3); await f.mount()
   const clipboard = await f.copy(); await f.paste(clipboard); await act(async () => { await f.save() })
   await f.mount([1, 2])
-  const originalKey = documentKey(f.workspace.id, 'source.note.md')
+  const originalKey = documentKey(f.workspace.id, 'source.recall.md')
   await act(async () => useAppStore.setState(state => { const documents = { ...state.documents }; delete documents[originalKey]; const tabs = { ...state.tabs }; delete tabs[f.tabs[0]!.id]; return { documents, tabs } }))
   const content = vi.mocked(api.notebooks.content).getMockImplementation()!
   let release!: () => void, entered!: () => void
@@ -495,7 +495,7 @@ it('reads an unloaded original for an old clipboard while its immediate undoable
   await act(async () => destination.commands.insertContentAt(1, 'Later prose '))
   expect(destination.getJSON().content!.some(node => node.type === 'noteInclude')).toBe(true)
   await act(async () => { release() })
-  await vi.waitFor(() => expect(Object.keys(useAppStore.getState().documents[documentKey(f.workspace.id, 'another.note.md')]!.noteEditing?.shares ?? {})).toHaveLength(0))
+  await vi.waitFor(() => expect(Object.keys(useAppStore.getState().documents[documentKey(f.workspace.id, 'another.recall.md')]!.noteEditing?.shares ?? {})).toHaveLength(0))
   expect(destination.getText()).toContain('Later prose Another use')
   expect(Object.keys(useAppStore.getState().tabs)).not.toContain(f.tabs[0]!.id)
   await act(async () => { await f.save(2) })
@@ -510,7 +510,7 @@ it('reads an unloaded original for an old clipboard while its immediate undoable
 
 it('does not resurrect an unloaded-source paste after Undo or create an entity on the following save', async () => {
   const f = await fixture(); await f.mount(); const clipboard = await f.copy(); await f.mount([1])
-  const originalKey = documentKey(f.workspace.id, 'source.note.md')
+  const originalKey = documentKey(f.workspace.id, 'source.recall.md')
   await act(async () => useAppStore.setState(state => { const documents = { ...state.documents }; delete documents[originalKey]; const tabs = { ...state.tabs }; delete tabs[f.tabs[0]!.id]; return { documents, tabs } }))
   const content = vi.mocked(api.notebooks.content).getMockImplementation()!
   let release!: () => void, entered!: () => void
@@ -523,7 +523,7 @@ it('does not resurrect an unloaded-source paste after Undo or create an entity o
   expect(f.rich(1).getJSON().content!.some(node => node.type === 'noteInclude')).toBe(false)
   expect(api.files.sharePublic).not.toHaveBeenCalled()
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(0)
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
 })
 
 it('groups a fresh copy nonce for the same precise pending source into one proposal and promotion', async () => {
@@ -541,11 +541,11 @@ it('groups a fresh copy nonce for the same precise pending source into one propo
 it('ignores a malformed shared-reference clipboard and leaves ordinary prose editable and saveable', async () => {
   const f = await fixture(); await f.mount()
   const original = await f.copy(), data = JSON.parse(original.getData('application/x-agentmux-note-share'))
-  const corrupt = new DataTransfer(); corrupt.setData('application/x-agentmux-note-share', JSON.stringify({ ...data, include: { noteId: 'broken', path: '../outside.note.md' } })); corrupt.setData('text/plain', 'Ordinary clipboard text')
+  const corrupt = new DataTransfer(); corrupt.setData('application/x-agentmux-note-share', JSON.stringify({ ...data, include: { noteId: 'broken', path: '../outside.recall.md' } })); corrupt.setData('text/plain', 'Ordinary clipboard text')
   await f.paste(corrupt)
   expect(f.rich(1).getJSON().content!.some(node => node.type === 'noteInclude')).toBe(false)
   await act(async () => { f.rich(1).commands.insertContent('More prose'); await f.save() })
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).toContain('More prose')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).toContain('More prose')
   expect(api.files.sharePublic).not.toHaveBeenCalled()
 })
 
@@ -579,7 +579,7 @@ it.each([false, true])('saves a naturally undone saved use without losing ordina
   expect(f.rich(1).getJSON().content!.some(node => node.type === 'noteInclude')).toBe(false)
   await act(async () => f.rich(1).commands.insertContentAt(1, 'After undo '))
   await act(async () => { await f.save() })
-  const destination = await readFile(join(f.root, 'destination.note.md'), 'utf8'), source = await readFile(join(f.root, 'source.note.md'), 'utf8')
+  const destination = await readFile(join(f.root, 'destination.recall.md'), 'utf8'), source = await readFile(join(f.root, 'source.recall.md'), 'utf8')
   expect(destination).toContain('After undo Before sharing Destination prose')
   expect(destination).not.toContain('::note-include')
   expect(source).toContain('Original knowledge'); expect(source).toContain('Outside source'); expect(source).not.toContain('::note-include')
@@ -594,9 +594,9 @@ it('saves one naturally undone saved use while another Note keeps the same edita
   await f.paste(clipboard, 2); await act(async () => { await f.save(2) })
   const shared = (await readdir(f.root)).find(name => name.startsWith('block-'))!
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
-  expect(await readFile(join(f.root, 'another.note.md'), 'utf8')).toContain('::note-include')
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
+  expect(await readFile(join(f.root, 'another.recall.md'), 'utf8')).toContain('::note-include')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).toContain('::note-include')
   expect(await readFile(join(f.root, shared), 'utf8')).toContain('Original knowledge')
   await vi.waitFor(() => expect(f.rich(2, true).getText()).toContain('Original knowledge'))
 })
@@ -607,8 +607,8 @@ it('saves a naturally undone saved use while preserving a known dirty shared dra
   const shared = (await readdir(f.root)).find(name => name.startsWith('block-'))!, sharedKey = documentKey(f.workspace.id, shared)
   await act(async () => f.rich(0, true).commands.insertContentAt(1, 'Later unsaved knowledge '))
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).toContain('::note-include')
   expect(await readFile(join(f.root, shared), 'utf8')).toContain('Original knowledge')
   expect(useAppStore.getState().documents[sharedKey]!.content).toContain('Later unsaved knowledge ')
   expect(useAppStore.getState().dirtyDocuments[sharedKey]).toBe(true)
@@ -629,13 +629,13 @@ it('saves a naturally undone saved use together with a later pending paste throu
   await act(async () => { await f.save() })
   const files = (await readdir(f.root)).filter(name => name.startsWith('block-'))
   const actual = await vi.mocked(api.files.sharePublic).mock.results.at(-1)?.value
-  const detail = JSON.stringify({ params: vi.mocked(api.files.sharePublic).mock.calls.at(-1)?.[0], actual, error: useAppStore.getState().error, issue: useAppStore.getState().documentIssues[documentKey(f.workspace.id, 'destination.note.md')] })
+  const detail = JSON.stringify({ params: vi.mocked(api.files.sharePublic).mock.calls.at(-1)?.[0], actual, error: useAppStore.getState().error, issue: useAppStore.getState().documentIssues[documentKey(f.workspace.id, 'destination.recall.md')] })
   expect(files, detail).toHaveLength(1); expect(files, detail).not.toContain(oldShared)
-  const saved = await readFile(join(f.root, 'destination.note.md'), 'utf8')
+  const saved = await readFile(join(f.root, 'destination.recall.md'), 'utf8')
   expect(saved).toContain('Kept alongside new use Destination prose')
   expect(saved.match(/::note-include/g)).toHaveLength(1)
   expect(await readFile(join(f.root, files[0]!), 'utf8')).toContain('Outside source')
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).toContain('Original knowledge')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).toContain('Original knowledge')
   expect(api.files.shareUndoPublic).not.toHaveBeenCalled()
   expect(vi.mocked(api.files.sharePublic).mock.calls.at(-1)![0]).toMatchObject({ undoReferenceIds: [expect.any(String)], promotions: [expect.any(Object)] })
 })
@@ -645,11 +645,11 @@ it('keeps the same saved-use removal request through a lost real owner reply, wa
   const actualUndo = vi.mocked(api.files.shareUndoPublic).getMockImplementation()!
   vi.mocked(api.files.shareUndoPublic).mockImplementationOnce(async params => { await actualUndo(params); throw Error('The original removal reply was lost') })
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
-  const key = documentKey(f.workspace.id, 'destination.note.md'), params = useAppStore.getState().documents[key]!.noteEditing!.shareUndo!.params
+  const key = documentKey(f.workspace.id, 'destination.recall.md'), params = useAppStore.getState().documents[key]!.noteEditing!.shareUndo!.params
   expect(params).toEqual(vi.mocked(api.files.shareUndoPublic).mock.calls[0]![0])
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toEqual([])
-  await act(async () => { await useAppStore.getState().refreshDocument(f.workspace.id, 'destination.note.md') })
+  await act(async () => { await useAppStore.getState().refreshDocument(f.workspace.id, 'destination.recall.md') })
   expect(useAppStore.getState().documents[key]!.noteEditing?.shareUndo?.params).toEqual(params)
   const persisted = useAppStore.persist.getOptions().partialize!(useAppStore.getState()) as { documents: Record<string, import('../src/shared/contracts').FileDocument> }
   await dom.render(null)
@@ -672,11 +672,11 @@ it('keeps ordinary exact-file saving when removal cleanup cannot confirm the pub
   await act(async () => f.rich(1).commands.undo())
   await act(async () => f.rich(1).commands.insertContentAt(1, 'Ordinary saving remains available '))
   await act(async () => { await f.save() })
-  const saved = await readFile(join(f.root, 'destination.note.md'), 'utf8')
+  const saved = await readFile(join(f.root, 'destination.recall.md'), 'utf8')
   expect(saved).toContain('Ordinary saving remains available Destination prose'); expect(saved).not.toContain('::note-include')
   expect(await readFile(join(f.root, shared), 'utf8')).toContain('Original knowledge')
   expect(api.files.shareUndoPublic).not.toHaveBeenCalled()
-  expect(api.files.write).toHaveBeenCalledWith(f.workspace.id, expect.objectContaining({ path: 'destination.note.md', content: expect.stringContaining('Ordinary saving remains available ') }))
+  expect(api.files.write).toHaveBeenCalledWith(f.workspace.id, expect.objectContaining({ path: 'destination.recall.md', content: expect.stringContaining('Ordinary saving remains available ') }))
   expect(dom.container.textContent).toContain('Shared-file cleanup was not checked: the original file mapping is unconfirmed.')
 })
 
@@ -686,13 +686,13 @@ it.each(['noteInclude', 'blockReference', 'noteLink'])('preserves a shared file 
   if (original.status !== 'valid') throw Error('The real shared file is required')
   if (type === 'noteInclude') await f.paste(clipboard, 2)
   else await act(async () => f.rich(2).commands.insertContentAt(f.rich(2).state.doc.content.size - 1, { type, attrs: { referenceId: 'draft-only-reference', ...(type === 'blockReference' ? { mode: 'reference' } : { text: 'Shared draft link' }), target: { noteId: original.note.noteId, ...(type === 'blockReference' ? { blockId: 'source-first' } : {}) } }, ...(type === 'noteLink' ? { content: [{ type: 'text', text: '[[Shared draft link]]' }] } : {}) }))
-  expect(await readFile(join(f.root, 'another.note.md'), 'utf8')).not.toContain(original.note.noteId)
+  expect(await readFile(join(f.root, 'another.recall.md'), 'utf8')).not.toContain(original.note.noteId)
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
   expect(await readFile(join(f.root, shared), 'utf8')).toContain('Original knowledge')
   expect(vi.mocked(api.files.shareUndoPublic).mock.calls.at(-1)![0].preserveNoteIds).toEqual(expect.arrayContaining(['another', original.note.noteId]))
-  expect(useAppStore.getState().dirtyDocuments[documentKey(f.workspace.id, 'another.note.md')]).toBe(true)
-  const kept = readNoteDocument(useAppStore.getState().documents[documentKey(f.workspace.id, 'another.note.md')]!.content)
+  expect(useAppStore.getState().dirtyDocuments[documentKey(f.workspace.id, 'another.recall.md')]).toBe(true)
+  const kept = readNoteDocument(useAppStore.getState().documents[documentKey(f.workspace.id, 'another.recall.md')]!.content)
   if (kept.status !== 'valid') throw Error('The same readable draft must be kept')
   const targets: string[] = [], visit = (node: typeof kept.note.content) => { const id = node.type === 'noteInclude' ? node.attrs?.noteId : node.attrs?.target?.noteId; if (typeof id === 'string') targets.push(id); node.content?.forEach(visit) }; visit(kept.note.content)
   expect(targets).toContain(original.note.noteId)
@@ -706,7 +706,7 @@ it('undoes only the later saved occurrence when the same Note still contains ano
   await act(async () => f.rich(1).commands.undo())
   expect(f.rich(1).getJSON().content!.filter(node => node.type === 'noteInclude').map(node => node.attrs!.referenceId)).toEqual([first])
   await act(async () => { await f.save() })
-  const saved = readNoteDocument(await readFile(join(f.root, 'destination.note.md'), 'utf8'))
+  const saved = readNoteDocument(await readFile(join(f.root, 'destination.recall.md'), 'utf8'))
   expect(saved).toMatchObject({ status: 'valid', note: { content: { content: expect.arrayContaining([expect.objectContaining({ type: 'noteInclude', attrs: expect.objectContaining({ referenceId: first }) })]) } } })
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(1)
 })
@@ -716,7 +716,7 @@ it('restores a promoted list through the original source editor while keeping it
   await act(async () => { f.rich(0).view.focus(); f.rich(0).commands.setTextSelection(2); f.rich(0).commands.toggleBulletList() })
   await f.paste(await f.copy()); await act(async () => { await f.save() })
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
-  const source = readNoteDocument(await readFile(join(f.root, 'source.note.md'), 'utf8'))
+  const source = readNoteDocument(await readFile(join(f.root, 'source.recall.md'), 'utf8'))
   expect(source).toMatchObject({ status: 'valid', note: { content: { content: expect.arrayContaining([expect.objectContaining({ type: 'bulletList', content: [expect.objectContaining({ type: 'listItem', content: [expect.objectContaining({ type: 'paragraph', attrs: expect.objectContaining({ blockId: 'source-first' }) })] })] })]) } } })
   await vi.waitFor(() => expect(f.rich(0).getJSON().content!.some(node => node.type === 'bulletList')).toBe(true))
   expect(dom.container.querySelector('[data-test-note="source-region"]')!.textContent).not.toContain('Incoming update recovery')
@@ -731,7 +731,7 @@ it('uses one destination save when the restored original and removed saved use b
   expect(f.rich(0).getJSON().content!.filter(node => node.type === 'noteInclude'), JSON.stringify({ beforeUndo, afterUndo: f.rich(0).getJSON() })).toHaveLength(1)
   await act(async () => f.rich(0).commands.insertContentAt(f.rich(0).state.doc.content.size - 1, ' Same-note prose kept'))
   await act(async () => { await f.save(0) })
-  const source = await readFile(join(f.root, 'source.note.md'), 'utf8')
+  const source = await readFile(join(f.root, 'source.recall.md'), 'utf8')
   expect(source).toContain('Original knowledge'); expect(source).toContain('Same-note prose kept'); expect(source).not.toContain('::note-include')
   expect(api.files.shareUndoPublic).toHaveBeenCalledTimes(1)
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(0)
@@ -739,32 +739,32 @@ it('uses one destination save when the restored original and removed saved use b
 
 it('keeps a shared file needed by queued input inside an existing retained File draft', async () => {
   const f = await fixture(3); await f.mount(); const clipboard = await f.copy(); await f.paste(clipboard); await act(async () => { await f.save() }); await f.paste(clipboard, 2)
-  const shared = (await readdir(f.root)).find(name => name.startsWith('block-'))!, key = documentKey(f.workspace.id, 'another.note.md')
+  const shared = (await readdir(f.root)).find(name => name.startsWith('block-'))!, key = documentKey(f.workspace.id, 'another.recall.md')
   const proposed = useAppStore.getState().documents[key]!.content, clean = f.documents[key]!
   await f.mount([0, 1])
   await act(async () => useAppStore.setState(state => ({ documents: { ...state.documents, [key]: clean }, dirtyDocuments: { ...state.dirtyDocuments, [key]: false }, retainedDocumentDrafts: { ...state.retainedDocumentDrafts,
     [key]: [{ ...clean, noteEditing: { input: { baseContent: clean.content, observedContent: clean.content, proposedContent: clean.content, resource: { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.workspace.path, path: clean.path }, phase: 'mapping', queued: [{ baseContent: clean.content, proposedContent: proposed }] } } }] } })))
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
   expect(await readFile(join(f.root, shared), 'utf8')).toContain('Original knowledge')
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
   expect(useAppStore.getState().retainedDocumentDrafts[key]![0]!.noteEditing!.input!.queued![0]!.proposedContent).toBe(proposed)
 })
 
 it('returns a definitively not-applied removal to the original conflict workflow and shares a later paste through exact overwrite', async () => {
   const f = await fixture(); await f.mount(); await f.paste(await f.copy()); await act(async () => { await f.save() })
-  const external = readNoteDocument(await readFile(join(f.root, 'destination.note.md'), 'utf8'))
+  const external = readNoteDocument(await readFile(join(f.root, 'destination.recall.md'), 'utf8'))
   if (external.status !== 'valid') throw Error('The original saved destination is required')
   external.note.content.content![0]!.content = [{ type: 'text', text: 'External overlapping destination' }]
   const native = f.files.write.bind(f.files); let injected = false
   vi.spyOn(f.files, 'write').mockImplementation(async (...args) => {
     const [, input] = args
-    if (!injected && input.path === 'destination.note.md') { injected = true; await writeFile(join(f.root, input.path), serializeNoteDocument(external.note)) }
+    if (!injected && input.path === 'destination.recall.md') { injected = true; await writeFile(join(f.root, input.path), serializeNoteDocument(external.note)) }
     return native(...args)
   })
   await act(async () => f.rich(1).commands.undo())
   await act(async () => f.rich(1).commands.insertContentAt(1, 'Local draft remains '))
   await act(async () => { await f.save() })
-  const key = documentKey(f.workspace.id, 'destination.note.md'), state = useAppStore.getState()
+  const key = documentKey(f.workspace.id, 'destination.recall.md'), state = useAppStore.getState()
   expect(state.documents[key]!.noteEditing?.shareUndo).toBeUndefined()
   expect(state.documents[key]!.noteEditing?.attempt).toBeUndefined()
   expect(state.documents[key]!.content).toContain('Local draft remains ')
@@ -774,11 +774,11 @@ it('returns a definitively not-applied removal to the original conflict workflow
   await act(async () => outside.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })))
   const clipboard = await f.copy(); expect(clipboard.getData('text/plain')).toBe('Outside source'); await f.paste(clipboard)
   await act(async () => { await useAppStore.getState().overwriteDocument(f.tabs[1]!.id, f.surfaces[1]!.regionId) })
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).toContain('Local draft remains ')
-  expect((await readFile(join(f.root, 'destination.note.md'), 'utf8')).match(/::note-include/gu)).toHaveLength(1)
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).toContain('Local draft remains ')
+  expect((await readFile(join(f.root, 'destination.recall.md'), 'utf8')).match(/::note-include/gu)).toHaveLength(1)
   const shared = (await readdir(f.root)).filter(name => name.startsWith('block-'))
   expect(shared).toHaveLength(1); expect(await readFile(join(f.root, shared[0]!), 'utf8')).toContain('Outside source')
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).toContain('Original knowledge')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).toContain('Original knowledge')
   expect(vi.mocked(api.files.sharePublic).mock.calls.at(-1)![0]).toMatchObject({ undoReferenceIds: [expect.any(String)], destination: { baseContent: serializeNoteDocument(external.note), expectedRevision: noteHistoryRevision(serializeNoteDocument(external.note)) } })
   expect(api.files.write).not.toHaveBeenCalled()
   expect(useAppStore.getState().documents[key]!.noteEditing?.shareUndo).toBeUndefined()
@@ -786,12 +786,12 @@ it('returns a definitively not-applied removal to the original conflict workflow
 
 it.each([false, true])('keeps confirmed source restoration visible through recovery when a later scope change prevents collection (inside metadata parent: %s)', async insideMetadataParent => {
   let root = ''
-  const f = await fixture(2, async stage => { if (stage === 'source') await writeFile(join(root, ...(insideMetadataParent ? ['state', 'later.note.md'] : ['later.note.md'])), serializeNoteDocument(newNoteDocument('A new managed Note', 'later', 'later-first'))) }); root = f.root
+  const f = await fixture(2, async stage => { if (stage === 'source') await writeFile(join(root, ...(insideMetadataParent ? ['state', 'later.recall.md'] : ['later.recall.md'])), serializeNoteDocument(newNoteDocument('A new managed Note', 'later', 'later-first'))) }); root = f.root
   await f.mount(); await f.paste(await f.copy()); await act(async () => { await f.save() })
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
-  const key = documentKey(f.workspace.id, 'destination.note.md')
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).toContain('Original knowledge')
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
+  const key = documentKey(f.workspace.id, 'destination.recall.md')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).toContain('Original knowledge')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(1)
   expect(useAppStore.getState().documents[key]!.noteEditing?.shareUndoReceipt?.status).toBe('partial')
   expect(useAppStore.getState().documents[key]!.noteEditing?.shareUndo).toBeUndefined()
@@ -802,7 +802,7 @@ it.each([false, true])('keeps confirmed source restoration visible through recov
   expect(dom.container.textContent).toContain('reference removal and original-source restoration were saved')
   expect(dom.container.textContent).not.toContain('Check this removal')
   await act(async () => { await f.save() })
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).toContain('Ordinary edits continue ')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).toContain('Ordinary edits continue ')
   expect(api.files.shareUndoPublic).toHaveBeenCalledTimes(1)
 })
 
@@ -840,13 +840,13 @@ it('keeps a shared file owned by another live IME composition before its text be
   try {
     await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
     expect(await readFile(join(f.root, shared), 'utf8')).toContain('Original knowledge')
-    expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
+    expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
     expect(vi.mocked(api.files.shareUndoPublic).mock.calls.at(-1)![0].preserveNoteIds).toContain(original.note.noteId)
   } finally { await act(async () => source.view.dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))) }
 })
 
 it('previews and shares a whole heading section with distinct source and reference editors', async () => {
-  const f = await fixture(), key = documentKey(f.workspace.id, 'source.note.md')
+  const f = await fixture(), key = documentKey(f.workspace.id, 'source.recall.md')
   const source = newNoteDocument('', 'source', 'unused')
   source.content.content = [
     { type: 'heading', attrs: { level: 2, blockId: 'section' }, content: [{ type: 'text', text: 'Shared chapter' }] },
@@ -856,9 +856,9 @@ it('previews and shares a whole heading section with distinct source and referen
     { type: 'heading', attrs: { level: 2, blockId: 'next-section' }, content: [{ type: 'text', text: 'Next chapter stays outside' }] },
     { type: 'paragraph', attrs: { blockId: 'next-body' }, content: [{ type: 'text', text: 'Outside chapter prose' }] },
   ]
-  const saved = await f.writer.write(f.workspace, { path: 'source.note.md', content: serializeNoteDocument(source), expectedRevision: f.documents[key]!.revision })
+  const saved = await f.writer.write(f.workspace, { path: 'source.recall.md', content: serializeNoteDocument(source), expectedRevision: f.documents[key]!.revision })
   expect(saved.status).toBe('written')
-  const read = await f.writer.read(f.workspace, 'source.note.md'); if (read.status !== 'read') throw Error('Original must read')
+  const read = await f.writer.read(f.workspace, 'source.recall.md'); if (read.status !== 'read') throw Error('Original must read')
   useAppStore.setState(state => ({ documents: { ...state.documents, [key]: read.document } }))
   await f.mount(); await f.paste(await f.copy())
   await vi.waitFor(() => {
@@ -883,15 +883,15 @@ it('previews and shares a whole heading section with distinct source and referen
 })
 
 it('keeps a self-containing pending heading finite, undoable and editable', async () => {
-  const f = await fixture(), key = documentKey(f.workspace.id, 'source.note.md')
+  const f = await fixture(), key = documentKey(f.workspace.id, 'source.recall.md')
   const source = newNoteDocument('', 'source', 'unused')
   source.content.content = [
     { type: 'heading', attrs: { level: 2, blockId: 'self-section' }, content: [{ type: 'text', text: 'A live chapter' }] },
     { type: 'paragraph', attrs: { blockId: 'self-body' }, content: [{ type: 'text', text: 'The same original body' }] }
   ]
-  const written = await f.writer.write(f.workspace, { path: 'source.note.md', content: serializeNoteDocument(source), expectedRevision: f.documents[key]!.revision })
+  const written = await f.writer.write(f.workspace, { path: 'source.recall.md', content: serializeNoteDocument(source), expectedRevision: f.documents[key]!.revision })
   expect(written.status).toBe('written')
-  const read = await f.writer.read(f.workspace, 'source.note.md'); if (read.status !== 'read') throw Error('Source must read')
+  const read = await f.writer.read(f.workspace, 'source.recall.md'); if (read.status !== 'read') throw Error('Source must read')
   useAppStore.setState(state => ({ documents: { ...state.documents, [key]: read.document } }))
   await f.mount(); await f.paste(await f.copy(), 0)
   await vi.waitFor(() => expect(dom.container.textContent).toContain('Circular reference'))
@@ -968,8 +968,8 @@ it('saves retained inner dependencies before an outer shared chapter without per
   })
   const requests = vi.mocked(api.files.sharePublic).mock.calls.map(([request]) => request)
   expect(requests).toHaveLength(2)
-  expect(requests[0]!.destination.expectedResource.path).toBe('destination.note.md')
-  expect(requests[1]!.destination.expectedResource.path).toBe('another.note.md')
+  expect(requests[0]!.destination.expectedResource.path).toBe('destination.recall.md')
+  expect(requests[1]!.destination.expectedResource.path).toBe('another.recall.md')
 })
 
 it('copies a pending include with its original proposal so another use can save it', async () => {
@@ -979,7 +979,7 @@ it('copies a pending include with its original proposal so another use can save 
   const { copyNoteBlock, writeNoteShareClipboard } = await import('../src/renderer/src/lib/note-share-staging')
   const first = JSON.parse(f.clipboard().getData('application/x-agentmux-note-share'))
   const { zoneId, spaceId, expectedResource } = first.read
-  writeNoteShareClipboard(document, copyNoteBlock(destination, destination.state.selection.from, { ...first.source, path: 'destination.note.md', noteId: 'destination' }, { zoneId, spaceId, expectedResource, path: 'destination.note.md' }), 'Original knowledge')
+  writeNoteShareClipboard(document, copyNoteBlock(destination, destination.state.selection.from, { ...first.source, path: 'destination.recall.md', noteId: 'destination' }, { zoneId, spaceId, expectedResource, path: 'destination.recall.md' }), 'Original knowledge')
   const copied = f.clipboard(), payload = JSON.parse(copied.getData('application/x-agentmux-note-share'))
   expect(payload.source.noteId).toBe('source')
   expect(payload.include).toBeUndefined()
@@ -1016,10 +1016,10 @@ it.each([false, true])('keeps the original inner request after its reply is lost
  share.mockImplementationOnce(async request => { if (applied) await original(request); throw Object.assign(Error('Reply transport lost'), { code: 'EPIPE' }) })
  const save = () => f.save(2)
  await act(async () => await save())
- const first = useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.note.md')]!.noteEditing!.share!
+ const first = useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.recall.md')]!.noteEditing!.share!
  expect(first).toBeTruthy()
  expect(share.mock.calls).toHaveLength(1)
- expect(Object.keys(useAppStore.getState().documents[documentKey(f.workspace.id, 'another.note.md')]!.noteEditing!.shares!)).toHaveLength(1)
+ expect(Object.keys(useAppStore.getState().documents[documentKey(f.workspace.id, 'another.recall.md')]!.noteEditing!.shares!)).toHaveLength(1)
  await act(async () => await save())
  expect(vi.mocked(api.files.inspectSharePublic).mock.calls).toHaveLength(1)
  expect(vi.mocked(api.files.inspectSharePublic).mock.calls[0]![0]).toMatchObject({ mode: 'request', request: { operationId: first.params.operationId } })
@@ -1028,7 +1028,7 @@ it.each([false, true])('keeps the original inner request after its reply is lost
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(2)
  } else {
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(0)
-  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.note.md')]!.noteEditing!.share!.params.operationId).toBe(first.params.operationId)
+  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.recall.md')]!.noteEditing!.share!.params.operationId).toBe(first.params.operationId)
  }
 })
 
@@ -1039,7 +1039,7 @@ it('rejects an actual self-containing heading before writing and preserves ordin
  await act(async () => await f.save(0))
  expect(api.files.sharePublic).not.toHaveBeenCalled()
  expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(0)
- expect(useAppStore.getState().documentIssues[documentKey(f.workspace.id, 'source.note.md')]).toMatchObject({ message: expect.stringContaining('contains its own shared use') })
+ expect(useAppStore.getState().documentIssues[documentKey(f.workspace.id, 'source.recall.md')]).toMatchObject({ message: expect.stringContaining('contains its own shared use') })
  await act(async () => { f.rich(0).commands.undo(); f.rich(0).commands.insertContent(' ordinary input') })
  expect(f.rich(0).getText()).toContain('ordinary input')
 })
@@ -1052,10 +1052,10 @@ it('does not save inner pending sources after the copied source identity changed
  await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-test-note="destination-region"] .note-block-action')!.click())
  await f.paste(f.clipboard(), 2)
  await f.mount([0, 1])
- const key = documentKey(f.workspace.id, 'destination.note.md'), state = useAppStore.getState(), parsed = readNoteDocument(state.documents[key]!.content)
+ const key = documentKey(f.workspace.id, 'destination.recall.md'), state = useAppStore.getState(), parsed = readNoteDocument(state.documents[key]!.content)
  if (parsed.status !== 'valid') throw Error('Expected original note')
  const raw = serializeNoteDocument({ ...parsed.note, noteId: 'another-original' })
- await writeFile(join(f.root, 'destination.note.md'), raw)
+ await writeFile(join(f.root, 'destination.recall.md'), raw)
  useAppStore.setState({ documents: { ...state.documents, [key]: { ...state.documents[key]!, content: raw, revision: noteHistoryRevision(raw) } } })
  await act(async () => await f.save(2))
  expect(api.files.sharePublic).not.toHaveBeenCalled()
@@ -1087,7 +1087,7 @@ it('does not submit a sharing write to another resource named by a mismatched cl
  const copied = await f.copy(), payload = JSON.parse(copied.getData('application/x-agentmux-note-share'))
  const second = { ...f.workspace, id: 'other-notes', path: join(f.root, 'other-workspace') }
  await mkdir(second.path)
- await writeFile(join(second.path, 'source.note.md'), await readFile(join(f.root, 'source.note.md'), 'utf8'))
+ await writeFile(join(second.path, 'source.recall.md'), await readFile(join(f.root, 'source.recall.md'), 'utf8'))
  const secondZone = workspaceZoneId(directoryIdentity(second.hostId, second.path), second.id)
  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, second] } })))
  payload.read = { ...payload.read, zoneId: secondZone, spaceId: directoryIdentity(second.hostId, second.path), expectedResource: { hostId: second.hostId, workspaceId: second.id, workspacePath: second.path } }
@@ -1099,7 +1099,7 @@ it('does not submit a sharing write to another resource named by a mismatched cl
  await f.paste(data)
  await act(async () => await f.save())
  expect(vi.mocked(api.files.sharePublic).mock.calls, JSON.stringify(vi.mocked(api.files.sharePublic).mock.calls)).toHaveLength(0)
- expect(await readFile(join(second.path, 'source.note.md'), 'utf8')).toBe(await readFile(join(f.root, 'source.note.md'), 'utf8'))
+ expect(await readFile(join(second.path, 'source.recall.md'), 'utf8')).toBe(await readFile(join(f.root, 'source.recall.md'), 'utf8'))
 })
 
 
@@ -1112,10 +1112,10 @@ it('keeps malformed metadata-directory replies unconfirmed instead of granting s
     return path === 'state' ? [...entries, { name: 'notes.root.json.files', path: 'another-entry', isDirectory: true, isSymlink: false }] : entries
   })
   await act(async () => f.rich(1).commands.undo()); await act(async () => { await f.save() })
-  expect(await readFile(join(f.root, 'destination.note.md'), 'utf8')).not.toContain('::note-include')
-  expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).toContain('::note-include')
+  expect(await readFile(join(f.root, 'destination.recall.md'), 'utf8')).not.toContain('::note-include')
+  expect(await readFile(join(f.root, 'source.recall.md'), 'utf8')).toContain('::note-include')
   expect((await readdir(f.root)).filter(name => name.startsWith('block-'))).toHaveLength(1)
-  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.note.md')]!.noteEditing?.shareUndoReceipt).toMatchObject({
+  expect(useAppStore.getState().documents[documentKey(f.workspace.id, 'destination.recall.md')]!.noteEditing?.shareUndoReceipt).toMatchObject({
     status: 'committed', retained: [{ code: 'scope-unconfirmed' }]
   })
   expect(await vi.mocked(api.files.shareUndoPublic).mock.results.at(-1)!.value).toMatchObject({

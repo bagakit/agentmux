@@ -153,7 +153,7 @@ it('persists deletion only on explicit save through the original revision-aware 
   const workspace = { id: 'workspace', hostId: 'local', path: rootPath, name: 'Notes', kind: 'folder' as const }
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' } as ExecutionHost))
   const metadata = new AgentMuxNotebookStore(join(rootPath, 'catalog.json')), writer = new NoteFileWriter(files, undefined, metadata)
-  const path = 'empty.note.md'
+  const path = 'empty.recall.md'
   try {
     const created = await writer.write(workspace, { path, expectedRevision: null, content: serializeNoteDocument(documentOf(paragraph('empty'), paragraph('original', 'Original text'))) }, { actor: { kind: 'agent', id: 'original-author' } })
     expect(created.status).toBe('written')

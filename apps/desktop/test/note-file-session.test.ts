@@ -41,7 +41,7 @@ function body(a = 'Original first', b = 'Original last') {
 }
 function fixture(initialContent = body()) {
   const workspace: WorkspaceRecord = { id: 'note-session', hostId: 'local', path: fixturePath('note-session'), name: 'Session', kind: 'folder' }
-  const path = 'original.note.md', key = documentKey(workspace.id, path), spaceId = directoryIdentity('local', workspace.path), zoneId = homeZoneId(spaceId)
+  const path = 'original.recall.md', key = documentKey(workspace.id, path), spaceId = directoryIdentity('local', workspace.path), zoneId = homeZoneId(spaceId)
   const tab = { ...createWorkbenchTab('note-tab', { kind: 'file', regionId: 'note-region', workspaceId: workspace.id, path }), space: { spaceId, zoneId } }
   let disk = initialContent
   const document = (): FileDocument => ({ path, content: disk, revision: noteHistoryRevision(disk) })

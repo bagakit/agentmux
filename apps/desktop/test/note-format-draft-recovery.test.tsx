@@ -20,7 +20,7 @@ let root: Root | undefined, container: HTMLDivElement | undefined
 const note = newNoteDocument('LATER UNSAVED 中文 INPUT', 'original-note', 'original-block'), raw = JSON.stringify(note), markdown = serializeNoteDocument(note)
 const oldRevision = 'sha256:' + 'a'.repeat(64), targetRevision = 'sha256:' + 'b'.repeat(64)
 const from = { hostId: 'local', workspaceId: '__scratch__', workspacePath: fixturePath('original-note-root'), path: 'original.note.json' }
-const to = { ...from, path: 'original.note.md' }, final = { ...to, workspaceId: '__notes__', workspacePath: fixturePath('notes-root') }
+const to = { ...from, path: 'original.recall.md' }, final = { ...to, workspaceId: '__notes__', workspacePath: fixturePath('notes-root') }
 const conversion: NotesResourceChange = { noteId: note.noteId, from, to, conversion: { sourceRevision: oldRevision, targetRevision } }
 const move: NotesResourceChange = { noteId: note.noteId, from: to, to: final }
 const oldKey = documentKey(from.workspaceId, from.path), key = documentKey(final.workspaceId, final.path)

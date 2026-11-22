@@ -9,7 +9,7 @@ const scope = { kind: 'notebook', notebookId: 'default' } as const
 
 function fixture(): NotebookGraphSnapshot {
   const catalog = emptyNotebookState()
-  for (const id of ['root', 'left', 'shared', 'right', 'closed']) catalog.pages[id] = { noteId: id, notebookId: id === 'closed' ? 'other' : 'default', title: id, parentNoteId: null, createdAt: _tailRefreshFixtureEpoch(0, 0, 1), updatedAt: _tailRefreshFixtureEpoch(0, 0, 1), sources: [], topics: [], resource: { hostId: 'local', workspaceId: 'notes', workspacePath: _tailRefreshFixturePath("notes"), path: id + '.note.md' } }
+  for (const id of ['root', 'left', 'shared', 'right', 'closed']) catalog.pages[id] = { noteId: id, notebookId: id === 'closed' ? 'other' : 'default', title: id, parentNoteId: null, createdAt: _tailRefreshFixtureEpoch(0, 0, 1), updatedAt: _tailRefreshFixtureEpoch(0, 0, 1), sources: [], topics: [], resource: { hostId: 'local', workspaceId: 'notes', workspacePath: _tailRefreshFixturePath("notes"), path: id + '.recall.md' } }
   const reference = (from: string, to: string, suffix = '') => ({ source: { noteId: from, blockId: from + suffix }, sourceResource: catalog.pages[from]!.resource, target: { kind: 'block' as const, noteId: to, blockId: to + suffix }, occurrence: { kind: 'stored' as const, referenceId: from + to + suffix }, mode: 'reference' as const, resolution: to === 'outside' ? 'unknown' as const : 'resolved' as const })
   return { catalog, graph: { catalogRevision: 0, scope: { kind: 'catalog' }, scannedScope: 'catalog', completeness: 'partial', duplicateNoteIds: [], observations: [], hierarchy: [{ parentNoteId: 'root', noteId: 'left' }], references: [reference('root', 'right'), reference('left', 'shared'), reference('right', 'shared'), reference('shared', 'root'), reference('closed', 'root'), reference('root', 'outside'), reference('root', 'root'), reference('root', 'right', 'second')] } }
 }
@@ -96,7 +96,7 @@ it('requires one confirmed shared file observation without manufacturing a catal
   observation.fileIdentity = 'unknown' as typeof observation.fileIdentity
   expect(canvasSharedObservation(snapshot, 'shared')).toBeUndefined()
   observation.fileIdentity = 'confirmed'
-  snapshot.graph.observations.push({ ...observation, resource: { ...resource, path: 'duplicate.note.md' } })
+  snapshot.graph.observations.push({ ...observation, resource: { ...resource, path: 'duplicate.recall.md' } })
   expect(canvasSharedObservation(snapshot, 'shared')).toBeUndefined()
   expect(projectNoteCanvas(snapshot, scope, [], ['shared']).notes[0]!.observation).toBeUndefined()
 })
@@ -104,8 +104,8 @@ it('requires one confirmed shared file observation without manufacturing a catal
 it('shows directly embedded shared originals even in a restored collapsed graph without expanding ordinary or nested neighbors', () => {
   const snapshot = fixture(), resource = snapshot.catalog.pages.root!.resource
   delete snapshot.catalog.pages.shared
-  snapshot.graph.observations.push({ noteId: 'shared', resource: { ...resource, path: 'block-shared.note.md' }, status: 'read', actualNoteId: 'shared', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'shared-revision', blockIds: ['shared-body'] })
-  snapshot.graph.observations.push({ noteId: 'nested', resource: { ...resource, path: 'block-nested.note.md' }, status: 'read', actualNoteId: 'nested', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'nested-revision', blockIds: ['nested-body'] })
+  snapshot.graph.observations.push({ noteId: 'shared', resource: { ...resource, path: 'block-shared.recall.md' }, status: 'read', actualNoteId: 'shared', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'shared-revision', blockIds: ['shared-body'] })
+  snapshot.graph.observations.push({ noteId: 'nested', resource: { ...resource, path: 'block-nested.recall.md' }, status: 'read', actualNoteId: 'nested', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'nested-revision', blockIds: ['nested-body'] })
   const embed = (from: string, to: string) => ({ source: { noteId: from, blockId: from + '-include' }, sourceResource: resource, target: { kind: 'page' as const, noteId: to }, occurrence: { kind: 'stored' as const, referenceId: from + '-' + to }, mode: 'embed' as const, resolution: 'resolved' as const })
   snapshot.graph.references.push(embed('root', 'shared'), embed('shared', 'nested'))
   const collapsed = projectNoteCanvas(snapshot, scope, [], ['root'])
@@ -122,8 +122,8 @@ it('assigns single-host shared blocks to their host Note area and multi-host sha
   const snapshot = fixture(), resource = snapshot.catalog.pages.root!.resource
   delete snapshot.catalog.pages.shared
   snapshot.graph.observations.push(
-    { noteId: 'shared-single', resource: { ...resource, path: 'single.note.md' }, status: 'read', actualNoteId: 'shared-single', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'r1', blockIds: ['b1'] },
-    { noteId: 'shared-bridge', resource: { ...resource, path: 'bridge.note.md' }, status: 'read', actualNoteId: 'shared-bridge', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'r2', blockIds: ['b2'] },
+    { noteId: 'shared-single', resource: { ...resource, path: 'single.recall.md' }, status: 'read', actualNoteId: 'shared-single', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'r1', blockIds: ['b1'] },
+    { noteId: 'shared-bridge', resource: { ...resource, path: 'bridge.recall.md' }, status: 'read', actualNoteId: 'shared-bridge', kind: 'shared-block', fileIdentity: 'confirmed', revision: 'r2', blockIds: ['b2'] },
   )
   const embed = (from: string, to: string) => ({ source: { noteId: from, blockId: from + '-' + to }, sourceResource: resource, target: { kind: 'page' as const, noteId: to }, occurrence: { kind: 'stored' as const, referenceId: from + '-' + to }, mode: 'embed' as const, resolution: 'resolved' as const })
   snapshot.graph.references.push(embed('root', 'shared-single'), embed('root', 'shared-bridge'), embed('right', 'shared-bridge'))

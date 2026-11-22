@@ -16,7 +16,7 @@ import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 vi.hoisted(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true) })
 const original = useAppStore.getState()
 const from = { hostId: 'local', workspaceId: 'conversion-workspace', workspacePath: fixturePath('note-conversion-clarity'), path: 'original.note.json' }
-const to = { ...from, path: 'original.note.md' }
+const to = { ...from, path: 'original.recall.md' }
 const oldKey = documentKey(from.workspaceId, from.path), key = documentKey(to.workspaceId, to.path)
 const raw = JSON.stringify(newNoteDocument('原输入\nkept intact', 'original-note', 'original-block'))
 const markdown = serializeNoteDocument(newNoteDocument('原输入\nkept intact', 'original-note', 'original-block'))

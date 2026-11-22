@@ -19,7 +19,7 @@ const dom = composerDOM()
 beforeEach(installNoteCanvasGeometry)
 afterEach(async () => { await dom.render(null) })
 afterAll(() => vi.unstubAllGlobals())
-const target = (noteId: string): NoteFileTarget => ({ hostId: 'local', workspaceId: 'notes', workspacePath: fixturePath('shared-details'), path: `${noteId}.note.md`, noteId })
+const target = (noteId: string): NoteFileTarget => ({ hostId: 'local', workspaceId: 'notes', workspacePath: fixturePath('shared-details'), path: `${noteId}.recall.md`, noteId })
 const resource = ({ noteId: _noteId, ...value }: NoteFileTarget) => value
 function fixture() {
   const host = target('reader'), shared = target('shared'), moved = target('moved-source'), origin = target('origin'), other = target('other')
@@ -75,7 +75,7 @@ it('counts direct saved occurrences separately from documents and follows the ex
 it('requires the original occurrence and resource and keeps healthy uses when the extraction position is unknown', () => {
   const f = fixture()
   f.snapshot.graph.references[0] = { ...f.snapshot.graph.references[0]!, occurrence: { kind: 'stored', referenceId: 'similar-source' } }
-  const current = { target: { ...f.host, path: 'different.note.md' }, referenceId: f.include.referenceId }
+  const current = { target: { ...f.host, path: 'different.recall.md' }, referenceId: f.include.referenceId }
   const wrong = noteSharedRelations(f.snapshot, f.shared.noteId, f.note.origin, current)
   expect(wrong.source).toBeUndefined(); expect(wrong.uses.filter(use => use.current)).toEqual([])
   expect(wrong.documents).toBe(3); expect(wrong.uses).toHaveLength(4)
@@ -174,7 +174,7 @@ it('copies a bound whole-file content link and a reusable original include throu
   const copy = readNoteShareClipboard(new ClipboardEvent('paste', { clipboardData: copied! }), document)
   expect(copy).toMatchObject({ source: f.shared, include: { noteId: f.shared.noteId, path: f.shared.path, workspaceId: f.shared.workspaceId } })
   expect(panel()!.textContent).toContain('Reference copied · paste to share')
-  const reuse = stageNoteShare('notes\0destination.note.md', copy!)
+  const reuse = stageNoteShare('notes\0destination.recall.md', copy!)
   expect(reuse).toMatchObject({ noteId: f.shared.noteId, path: f.shared.path }); expect(reuse.referenceId).not.toBe(f.include.referenceId)
   expect(reuse.forwardedBlockIds).toBeUndefined(); expect(f.onOpen).not.toHaveBeenCalled()
 })
@@ -211,7 +211,7 @@ it.each(['close', 'inactive', 'unmount', 'identity'] as const)('cancels a pendin
   if (reason === 'close') await act(async () => panel()!.querySelector<HTMLButtonElement>('[aria-label="Close shared details"]')!.click())
   else if (reason === 'inactive') await mount(f, false)
   else if (reason === 'unmount') await dom.render(null)
-  else { f.shared = { ...f.shared, path: 'moved-shared.note.md' }; await mount(f) }
+  else { f.shared = { ...f.shared, path: 'moved-shared.recall.md' }; await mount(f) }
   expect(signal?.aborted).toBe(true)
   if (reason === 'close') {
     await open()

@@ -95,12 +95,12 @@ it('indexes mathematical source text but creates no wiki references or binding r
   const prepared = prepareNoteWikiLinks(note, () => 'only-reference')
   expect(prepared.pending).toHaveLength(1); expect(prepared.pending[0]!.text).toBe('A page')
   const raw = serializeNoteDocument(note), revision = fileUploadRevision(new TextEncoder().encode(raw))
-  const knowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'math.note.md' }, document: { path: 'math.note.md', content: raw, revision } }], 'complete')
+  const knowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'math.recall.md' }, document: { path: 'math.recall.md', content: raw, revision } }], 'complete')
   expect(knowledge.references).toHaveLength(1)
   expect(knowledge.sources[0]!.blocks.get('math')!.text).toBe('[[not a page either]]')
   expect(knowledge.sources[0]!.blocks.get('body')!.text).toBe('Before [[not a page]] [[A page]]')
   const literalRaw = header + 'Literal \\$[[A real page]]\\$ ^literal\n'
-  const literalKnowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'literal.note.md' }, document: { path: 'literal.note.md', content: literalRaw, revision: 'literal-revision' } }])
+  const literalKnowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'literal.recall.md' }, document: { path: 'literal.recall.md', content: literalRaw, revision: 'literal-revision' } }])
   expect(literalKnowledge.references).toHaveLength(1)
 })
 
@@ -151,7 +151,7 @@ it('uses the original public file writer/read for formulas, stable blocks and tr
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-note-math-')))
   const workspace = { id: 'workspace', hostId: 'local', path: root, name: 'Notes', kind: 'folder' as const }
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never), metadata = new AgentMuxNotebookStore(join(root, 'catalog.json'))
-  const writer = new NoteFileWriter(files, undefined, metadata), path = 'math.note.md'
+  const writer = new NoteFileWriter(files, undefined, metadata), path = 'math.recall.md'
   const resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: root, zoneId: 'zone', zonePath: root, path }
   const owner = new FileReadOwner({ workspace: () => workspace, catalog: async () => ({ zones: [{ zoneId: 'zone', workspaceId: workspace.id, kind: 'directory', hostId: 'local', directoryPath: root }], bindings: [] }) as never, files: { read: writer.read.bind(writer), write: writer.write.bind(writer), listFiles: files.listFiles.bind(files) } })
   const rpc = new AgentMuxRpcService({ coreClients: () => [], files: owner })

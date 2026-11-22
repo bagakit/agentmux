@@ -57,9 +57,9 @@ beforeEach(async () => {
   store = new AgentMuxNotebookStore(join(directory, 'notebooks.json'))
   for (const id of ['target', 'closed-source']) {
     const content = body(id, 'Saved ' + id, id !== 'target')
-    await writeFile(join(directory, id + '.note.md'), content)
-    await recordMarkdownProvenance(store, { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' }, content, { kind: 'agent', id: 'ExactResearchSession' })
-    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: 'Original ' + id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' } } }, { kind: 'user', id: 'ui-test' })
+    await writeFile(join(directory, id + '.recall.md'), content)
+    await recordMarkdownProvenance(store, { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' }, content, { kind: 'agent', id: 'ExactResearchSession' })
+    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: 'Original ' + id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' } } }, { kind: 'user', id: 'ui-test' })
   }
   const services = createNotebookObservationServices(store, { files: files = new WorkspaceFiles(() => new LocalExecutionHost()), workspace: () => workspace })
   const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false })
@@ -82,8 +82,8 @@ it('shows late related original blocks and actual reference/embed content withou
   const file = noteFromMarkdown(body('target', 'The late decision is searchable'))
   file.content.content!.unshift(...Array.from({ length: 14 }, (_, i) => ({ type: 'paragraph', attrs: { blockId: 'unrelated-' + i }, content: [{ type: 'text', text: 'Unrelated context ' + i }] })))
   const content = serializeNoteDocument(file)
-  await writeFile(join(directory, 'target.note.md'), content)
-  await recordMarkdownProvenance(store, { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'target.note.md' }, content, { kind: 'agent', id: 'ExactResearchSession' })
+  await writeFile(join(directory, 'target.recall.md'), content)
+  await recordMarkdownProvenance(store, { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'target.recall.md' }, content, { kind: 'agent', id: 'ExactResearchSession' })
   const open = vi.fn()
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={open} />); await ready()
   await vi.waitFor(() => expect(noteReaderText('target')).toContain('The late decision is searchable'))
@@ -112,8 +112,8 @@ it('shows late related original blocks and actual reference/embed content withou
 it('bounds default original reads and preserves an explicit continuation beyond the automatic budget', async () => {
   for (let i = 0; i < 6; i++) {
     const id = 'extra-' + i
-    await writeFile(join(directory, id + '.note.md'), body(id, 'Readable related ' + i + ' [[Original target]]'))
-    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' } } }, { kind: 'user', id: 'ui-test' })
+    await writeFile(join(directory, id + '.recall.md'), body(id, 'Readable related ' + i + ' [[Original target]]'))
+    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' } } }, { kind: 'user', id: 'ui-test' })
   }
   const readOriginal = vi.mocked(api.notebooks.content).getMockImplementation()!
   let inFlight = 0, maximum = 0
@@ -138,7 +138,7 @@ it('bounds default original reads and preserves an explicit continuation beyond 
 it('keeps a changed original out of both excerpts and confirmed reference documents until an explicit graph refresh', async () => {
   const readOriginal = vi.mocked(api.notebooks.content).getMockImplementation()!
   vi.mocked(api.notebooks.content).mockImplementation(async (id, options) => {
-    if (id === 'target') await writeFile(join(directory, 'target.note.md'), body('target', 'Later revision is not the graph original'))
+    if (id === 'target') await writeFile(join(directory, 'target.recall.md'), body('target', 'Later revision is not the graph original'))
     return readOriginal(id, options)
   })
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
@@ -185,7 +185,7 @@ it('reads only an on-screen needed original, admits a newly viewed note, and reu
 })
 
 it('keeps an oversized original readable through an explicit full-budget continuation without pretending an automatic excerpt was empty', async () => {
-  await writeFile(join(directory, 'target.note.md'), body('target', 'Large original is readable. '.repeat(12000)))
+  await writeFile(join(directory, 'target.recall.md'), body('target', 'Large original is readable. '.repeat(12000)))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   const target = dom.container.querySelector('.react-flow__node[data-id="target"]')!
   await vi.waitFor(() => expect(target.querySelector('.note-canvas-body-state button')).not.toBeNull())
@@ -217,8 +217,8 @@ it('frames a fresh large graph at a readable zoom around the original focus and 
   vi.stubGlobal('Worker', LayoutWorker)
   for (let i = 0; i < 7; i++) {
     const id = 'wide-' + i
-    await writeFile(join(directory, id + '.note.md'), body(id, 'Related ' + i + ' [[Original target]]'))
-    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' } } }, { kind: 'user', id: 'ui-test' })
+    await writeFile(join(directory, id + '.recall.md'), body(id, 'Related ' + i + ' [[Original target]]'))
+    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-' + id, change: { kind: 'register', noteId: id, title: id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' } } }, { kind: 'user', id: 'ui-test' })
   }
   await dom.render(<ReactFlowProvider><ViewportProbe /><NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} /></ReactFlowProvider>)
   const viewport = () => JSON.parse(dom.container.querySelector('.actual-flow-viewport')!.textContent!)
@@ -240,11 +240,11 @@ it('frames a fresh large graph at a readable zoom around the original focus and 
 })
 
 it('reads the exact saved source of an unbound query without inventing a destination or borrowing a first paragraph', async () => {
-  await writeFile(join(directory, 'unbound.note.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'unbound', content: { type: 'doc', content: [
+  await writeFile(join(directory, 'unbound.recall.md'), serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'unbound', content: { type: 'doc', content: [
     { type: 'paragraph', attrs: { blockId: 'unrelated' }, content: [{ type: 'text', text: 'Do not use this introduction' }] },
     { type: 'paragraph', attrs: { blockId: 'written-source' }, content: [{ type: 'text', text: 'The unanswered decision: [[Unregistered original]]' }] },
   ] } }))
-  await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'unbound-page', change: { kind: 'register', noteId: 'unbound', title: 'Unbound original', resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'unbound.note.md' } } }, { kind: 'user', id: 'ui-test' })
+  await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'unbound-page', change: { kind: 'register', noteId: 'unbound', title: 'Unbound original', resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'unbound.recall.md' } } }, { kind: 'user', id: 'ui-test' })
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['unbound']} onOpen={() => {}} />)
   await vi.waitFor(() => expect(dom.container.querySelector('.note-canvas-reader')?.textContent).toContain('The unanswered decision'))
   expect(dom.container.querySelector('.note-canvas-reader')!.textContent).not.toContain('Do not use this introduction')
@@ -286,8 +286,8 @@ function noteFromMarkdown(content:string) { const read=readNoteDocument(content)
 it('automatically summarizes an unrelated unanchored page without creating paragraph entities', async () => {
   const note = noteFromMarkdown(body('target', 'Unused'))
   note.content.content = ['Opening context', 'Second useful paragraph', 'Third useful paragraph', 'Fourth kept in original'].map(text => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
-  await writeFile(join(directory, 'target.note.md'), serializeNoteDocument(note))
-  await writeFile(join(directory, 'closed-source.note.md'), body('closed-source', 'No links here'))
+  await writeFile(join(directory, 'target.recall.md'), serializeNoteDocument(note))
+  await writeFile(join(directory, 'closed-source.recall.md'), body('closed-source', 'No links here'))
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />)
   await vi.waitFor(() => expect(dom.container.querySelector('.note-canvas-reader')?.textContent).toContain('Opening context'))
   const target = dom.container.querySelector('.react-flow__node[data-id="target"]')!
@@ -307,13 +307,13 @@ async function sharedGraphFixture(duplicate = false) {
   shared.title = 'Research conclusion'
   shared.content.content!.push({ type: 'paragraph', attrs: { blockId: 'shared-child' }, content: [{ type: 'text', text: 'Precise evidence inside shared content' }] })
   const sharedContent = serializeNoteDocument(shared)
-  await writeFile(join(directory, 'block-shared.note.md'), sharedContent)
-  if (duplicate) await writeFile(join(directory, 'duplicate-shared.note.md'), sharedContent)
+  await writeFile(join(directory, 'block-shared.recall.md'), sharedContent)
+  if (duplicate) await writeFile(join(directory, 'duplicate-shared.recall.md'), sharedContent)
   for (const id of ['target', 'closed-source']) {
     const note = noteFromMarkdown(body(id, 'Host ordinary paragraph'))
-    note.content.content!.push({ type: 'noteInclude', attrs: { blockId: id + '-include', referenceId: id + '-use', noteId: shared.noteId, path: 'block-shared.note.md' } })
+    note.content.content!.push({ type: 'noteInclude', attrs: { blockId: id + '-include', referenceId: id + '-use', noteId: shared.noteId, path: 'block-shared.recall.md' } })
     if (id === 'target') note.content.content!.push({ type: 'blockReference', attrs: { blockId: 'specific-use', referenceId: 'specific-evidence', mode: 'reference', target: { noteId: shared.noteId, blockId: 'shared-child' } } })
-    await writeFile(join(directory, id + '.note.md'), serializeNoteDocument(note))
+    await writeFile(join(directory, id + '.recall.md'), serializeNoteDocument(note))
   }
   return { shared, sharedContent }
 }
@@ -336,7 +336,7 @@ it('reads one independent shared node for two hosts with whole-file include and 
   const sharedReadIndex = vi.mocked(api.notebooks.content).mock.calls.findIndex(([id]) => id === 'shared-content')
   const sharedOriginal = await vi.mocked(api.notebooks.content).mock.results[sharedReadIndex]!.value
   if (sharedOriginal.status !== 'read' || sharedOriginal.noteProvenance?.status !== 'unconfirmed') throw Error('The independent shared original must retain its unconfirmed document provenance')
-  expect(sharedOriginal.resource).toEqual({ hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'block-shared.note.md' })
+  expect(sharedOriginal.resource).toEqual({ hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'block-shared.recall.md' })
   const sharedMetadata = shared.querySelector<HTMLDetailsElement>('.note-reader-metadata')!
   expect(sharedMetadata.open).toBe(false)
   await act(async () => sharedMetadata.querySelector('summary')!.click())
@@ -386,20 +386,20 @@ it('opens the accurate unregistered shared Markdown after its body changes on di
   await sharedGraphFixture()
   const workspace = { id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' as const }
   const spaceId = directoryIdentity('local', directory)
-  const tab = { ...createWorkbenchTab('shared-file-tab', { kind: 'file', regionId: 'shared-file-region', workspaceId: 'notes', path: 'block-shared.note.md' }), space: { spaceId, zoneId: workspaceZoneId(spaceId, workspace.id) } }
+  const tab = { ...createWorkbenchTab('shared-file-tab', { kind: 'file', regionId: 'shared-file-region', workspaceId: 'notes', path: 'block-shared.recall.md' }), space: { spaceId, zoneId: workspaceZoneId(spaceId, workspace.id) } }
   useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] }, loading: false, mainSurface: 'recall', activeWorkspaceId: 'notes', tabs: { [tab.id]: tab }, layouts: { notes: createWorkspaceLayout('shared-file-group', [tab.id]) } })
   vi.spyOn(api.files, 'read').mockImplementation(async (_workspaceId, path) => files.read(workspace, path))
   vi.spyOn(api.files, 'observe').mockResolvedValue(undefined)
   const openPage = vi.fn()
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['shared-content']} onOpen={openPage} />)
   await vi.waitFor(() => expect(dom.container.querySelector('.note-canvas-reader')?.textContent).toContain('Reusable research conclusion'))
-  const current = await files.read(workspace, 'block-shared.note.md')
+  const current = await files.read(workspace, 'block-shared.recall.md')
   if (current.status !== 'read') throw new Error('Actual shared file was not read')
   const changed = noteFromMarkdown(current.document.content)
   changed.content.content![0]!.content = [{ type: 'text', text: 'Latest evidence remains a healthy original' }]
-  await writeFile(join(directory, 'block-shared.note.md'), serializeNoteDocument(changed))
+  await writeFile(join(directory, 'block-shared.recall.md'), serializeNoteDocument(changed))
   await dom.click('button.note-canvas-title')
-  const key = documentKey('notes', 'block-shared.note.md')
+  const key = documentKey('notes', 'block-shared.recall.md')
   await vi.waitFor(() => expect(useAppStore.getState().documents[key]?.content).toContain('Latest evidence remains a healthy original'))
   expect(useAppStore.getState().mainSurface).toBe('workbench')
   expect(openPage).not.toHaveBeenCalled()
@@ -412,8 +412,8 @@ it('continues automatic original reading when panning past the first six notes',
   const positions: Record<string, {x:number;y:number}> = {target:{x:0,y:0},'closed-source':{x:5000,y:0}}
   for(let i=0;i<5;i++) {
     const id='window-extra-'+i
-    await writeFile(join(directory,id+'.note.md'),body(id,'Window paragraph '+i+' [[Original target]]'))
-    await store.apply({expectedRevision:(await store.read()).revision,operationId:'register-window-'+i,change:{kind:'register',noteId:id,title:id,resource:{hostId:'local',workspaceId:'notes',workspacePath:directory,path:id+'.note.md'}}},{kind:'user',id:'ui-test'})
+    await writeFile(join(directory,id+'.recall.md'),body(id,'Window paragraph '+i+' [[Original target]]'))
+    await store.apply({expectedRevision:(await store.read()).revision,operationId:'register-window-'+i,change:{kind:'register',noteId:id,title:id,resource:{hostId:'local',workspaceId:'notes',workspacePath:directory,path:id+'.recall.md'}}},{kind:'user',id:'ui-test'})
     positions[id]={x:0,y:0}
   }
   useAppStore.setState({noteCanvasLayouts:{[noteCanvasScopeKey(scope)]:{positions,viewport:{x:0,y:0,zoom:1},expandedNoteIds:['target'],previewNoteIds:[]}}})
@@ -433,8 +433,8 @@ it('bounds retained bodies across a long reading session and rereads evicted ori
   const ids = ['target', 'closed-source']
   for (let i = 0; i < 11; i++) {
     const id = 'cache-' + i; ids.push(id)
-    await writeFile(join(directory, id + '.note.md'), body(id, 'Saved window ' + i))
-    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-cache-' + i, change: { kind: 'register', noteId: id, title: id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.note.md' } } }, { kind: 'user', id: 'ui-test' })
+    await writeFile(join(directory, id + '.recall.md'), body(id, 'Saved window ' + i))
+    await store.apply({ expectedRevision: (await store.read()).revision, operationId: 'register-cache-' + i, change: { kind: 'register', noteId: id, title: id, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: id + '.recall.md' } } }, { kind: 'user', id: 'ui-test' })
   }
   const snapshot = await api.notebooks.graph({})
   const state = () => JSON.parse(dom.container.querySelector('.reading-window')!.textContent!)
@@ -473,13 +473,13 @@ it('cancels a pending original that leaves the reading window and ignores its la
 
 async function currentCanvasDraft() {
   const saved = serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'target', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'saved-empty' } }] } })
-  await writeFile(join(directory, 'target.note.md'), saved)
-  const key = documentKey('notes', 'target.note.md'), draft = noteFromMarkdown(body('target', 'Private unsaved draft [[Only in draft]]'))
+  await writeFile(join(directory, 'target.recall.md'), saved)
+  const key = documentKey('notes', 'target.recall.md'), draft = noteFromMarkdown(body('target', 'Private unsaved draft [[Only in draft]]'))
   draft.content.content!.push(...Array.from({ length: 7 }, (_, i) => ({ type: 'paragraph', attrs: { blockId: 'draft-middle-' + i }, content: [{ type: 'text', text: 'Current middle paragraph ' + i }] })),
     ...noteSummaryContent(noteSummaryCases.find(example => example.name === 'nested tasks')!).content!,
     ...noteSummaryContent(noteSummaryCases.find(example => example.name === 'table cells')!).content!,
     { type: 'paragraph', attrs: { blockId: 'draft-late' }, content: [{ type: 'text', text: 'Late current draft beyond the summary' }] })
-  const current = { path: 'target.note.md', content: serializeNoteDocument(draft), revision: 'saved-original-base', noteEditing: { baseline: { content: saved, revision: 'saved-original-base' } } }
+  const current = { path: 'target.recall.md', content: serializeNoteDocument(draft), revision: 'saved-original-base', noteEditing: { baseline: { content: saved, revision: 'saved-original-base' } } }
   const workspace = { id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' as const }
   useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] }, dirtyDocuments: { [key]: true }, documents: { [key]: current } })
   return { saved, key, current, workspace }
@@ -527,7 +527,7 @@ it('reads the current exact-resource draft in notebook scope above a saved-empty
   expect(open).toHaveBeenCalledWith((await store.read()).pages.target)
   expect(useAppStore.getState().documents[f.key]).toBe(f.current)
   expect(useAppStore.getState().dirtyDocuments[f.key]).toBe(true)
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(f.saved)
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(f.saved)
   expect(await store.read()).toEqual(metadata)
   expect(api.notebooks.graph).toHaveBeenCalledTimes(1)
   const observed = await vi.mocked(api.notebooks.graph).mock.results[0]!.value
@@ -541,7 +541,7 @@ it.each(['workspace remap', 'document path mismatch', 'different Note identity',
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await vi.waitFor(() => expect(noteReaderText('target')).toContain('Private unsaved draft'))
   const changed = fault === 'workspace remap' ? f.current : { ...f.current,
-    ...fault === 'document path mismatch' ? { path: 'other.note.md' } : { content: fault === 'different Note identity' ? body('different-note', 'Wrong original draft must remain private') : '---\nschema: agentmux.note.md.v1\nnote-id: [invalid\n---\nWrong original draft must remain private' } }
+    ...fault === 'document path mismatch' ? { path: 'other.recall.md' } : { content: fault === 'different Note identity' ? body('different-note', 'Wrong original draft must remain private') : '---\nschema: agentmux.note.md.v1\nnote-id: [invalid\n---\nWrong original draft must remain private' } }
   await act(async () => useAppStore.setState({
     config: { ...composerConfig, workspaces: [{ ...f.workspace, path: fault === 'workspace remap' ? join(directory, 'remapped') : directory }] },
     documents: { [f.key]: changed },
@@ -551,13 +551,13 @@ it.each(['workspace remap', 'document path mismatch', 'different Note identity',
   expect(currentTargetCard().textContent).toMatch(/draft.*(?:unavailable|invalid|different|unconfirmed|match|mapped)|(?:unavailable|invalid|different|unconfirmed|match|mapped).*draft/iu)
   expect(useAppStore.getState().documents[f.key]).toBe(changed)
   expect(useAppStore.getState().dirtyDocuments[f.key]).toBe(true)
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(f.saved)
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(f.saved)
   expect(api.notebooks.graph).toHaveBeenCalledTimes(1)
 })
 
 it.each(noteSummaryCases)('uses readable $name on the real shared Graph node without rewriting the original file', async example => {
   await sharedGraphFixture()
-  const path = join(directory, 'block-shared.note.md')
+  const path = join(directory, 'block-shared.recall.md')
   const shared = noteFromMarkdown(await readFile(path, 'utf8'))
   delete shared.title
   if (example.title) shared.title = example.title
@@ -587,7 +587,7 @@ it.each(['pending', 'error'] as const)('keeps the current File draft readable wh
   expect(currentTargetCard().querySelector('[aria-label="Current draft"]')?.getAttribute('aria-pressed')).toBe('true')
   expect(noteReaderText('target')).toContain('Private unsaved draft')
   expect(useAppStore.getState().documents[f.key]).toBe(f.current)
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(f.saved)
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(f.saved)
   expect(api.notebooks.graph).toHaveBeenCalledTimes(1)
 })
 
@@ -612,12 +612,12 @@ it('reacts to accepted File draft edits, restored pre-edit content and undo to t
   await vi.waitFor(() => expect(noteReaderText('target')).toContain('Private unsaved draft'))
   expect(vi.mocked(api.notebooks.content).mock.calls).toHaveLength(readCount)
   expect(api.notebooks.graph).toHaveBeenCalledTimes(1)
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(f.saved)
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(f.saved)
 })
 
 it('keeps saved relationship ports and inspection on the exact saved passage even when a current draft reuses its block ID', async () => {
   const f = await currentCanvasDraft(), saved = body('target', 'Exact saved relationship passage')
-  await writeFile(join(directory, 'target.note.md'), saved)
+  await writeFile(join(directory, 'target.recall.md'), saved)
   await dom.render(<NoteCanvas scope={scope} seedNoteIds={['target']} onOpen={() => {}} />); await ready()
   await vi.waitFor(() => expect(noteReaderText('target')).toContain('Private unsaved draft'))
   const relationship = () => dom.container.querySelector<HTMLButtonElement>('.note-canvas-edge-label[data-target-note="target"][data-relationship-kind="reference"]')!
@@ -633,12 +633,12 @@ it('keeps saved relationship ports and inspection on the exact saved passage eve
   await vi.waitFor(() => expect(relationship()?.dataset.targetAttachment).toBe('summary'))
   expect(dom.container.querySelector('.note-canvas-comparison-to .note-canvas-reader')?.textContent).toContain('Exact saved relationship passage')
   expect(useAppStore.getState().documents[f.key]).toBe(f.current)
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(saved)
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(saved)
   expect(api.notebooks.graph).toHaveBeenCalledTimes(1)
 })
 
 it.each(['matching', 'hostId', 'workspaceId', 'workspacePath', 'path'] as const)('keeps current draft content while using authorship only from %s original metadata', async field => {
-  const f = await currentCanvasDraft(), resource = { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'target.note.md' }
+  const f = await currentCanvasDraft(), resource = { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'target.recall.md' }
   const noteProvenance = await recordMarkdownProvenance(store, resource, f.current.content, { kind: 'agent', id: 'ExactResearchSession' })
   if (field !== 'matching') noteProvenance.resource[field] += '-other-original'
   const current = { ...f.current, revision: noteProvenance.revision, noteProvenance }
@@ -651,18 +651,18 @@ it.each(['matching', 'hostId', 'workspaceId', 'workspacePath', 'path'] as const)
   if (field === 'matching') expect(author.getAttribute('aria-label')).toContain('Agent · Trusted')
   else expect(author.getAttribute('aria-label')).toBe('Block authors: Author unconfirmed')
   expect(useAppStore.getState().documents[f.key]).toBe(current)
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(f.saved)
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(f.saved)
 })
 
 it('renders unanchored draft paragraphs and pending shared noteInclude blocks as separate Block cards inside the Note area', async () => {
   const saved = serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'target', content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId: 'initial-anchor' } }] } })
-  await writeFile(join(directory, 'target.note.md'), saved)
+  await writeFile(join(directory, 'target.recall.md'), saved)
   const sourceDoc = noteFromMarkdown(body('closed-source', 'Shared origin paragraph from source'))
   const sourceBytes = serializeNoteDocument(sourceDoc)
-  await writeFile(join(directory, 'closed-source.note.md'), sourceBytes)
+  await writeFile(join(directory, 'closed-source.recall.md'), sourceBytes)
   const workspace = { id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' as const }
-  const sourceTarget = { noteId: 'closed-source', hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'closed-source.note.md' }
-  const include = { referenceId: 'pending-share-ref', noteId: 'pending-shared-id', path: 'block-pending-shared-id.note.md' }
+  const sourceTarget = { noteId: 'closed-source', hostId: 'local', workspaceId: 'notes', workspacePath: directory, path: 'closed-source.recall.md' }
+  const include = { referenceId: 'pending-share-ref', noteId: 'pending-shared-id', path: 'block-pending-shared-id.recall.md' }
   const draftNote = {
     schema: 'agentmux.note.v1' as const,
     noteId: 'target',
@@ -675,14 +675,14 @@ it('renders unanchored draft paragraphs and pending shared noteInclude blocks as
       ],
     },
   }
-  const targetKey = documentKey('notes', 'target.note.md'), sourceKey = documentKey('notes', 'closed-source.note.md')
+  const targetKey = documentKey('notes', 'target.recall.md'), sourceKey = documentKey('notes', 'closed-source.recall.md')
   useAppStore.setState({
     config: { ...composerConfig, workspaces: [workspace] },
     dirtyDocuments: { [targetKey]: true },
     documents: {
-      [sourceKey]: { path: 'closed-source.note.md', content: sourceBytes, revision: 'source-rev' },
+      [sourceKey]: { path: 'closed-source.recall.md', content: sourceBytes, revision: 'source-rev' },
       [targetKey]: {
-        path: 'target.note.md',
+        path: 'target.recall.md',
         content: serializeNoteDocument(draftNote),
         revision: 'saved-base',
         noteEditing: {
@@ -694,7 +694,7 @@ it('renders unanchored draft paragraphs and pending shared noteInclude blocks as
               copy: {
                 version: 1,
                 source: sourceTarget,
-                read: { zoneId: 'z1', path: 'closed-source.note.md', expectedResource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory } },
+                read: { zoneId: 'z1', path: 'closed-source.recall.md', expectedResource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory } },
                 block: { path: [0], blockId: 'closed-source-block', fingerprint: noteBlockFingerprint(sourceDoc.content.content![0]!) },
                 proposalId: 'pending-shared-id',
               },

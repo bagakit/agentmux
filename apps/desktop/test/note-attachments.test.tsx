@@ -17,7 +17,7 @@ import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const originalWorker = globalThis.Worker, originalObserver = globalThis.IntersectionObserver
 const dom = composerDOM(), workspace = composerConfig.workspaces[0]!
-const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'notes/source.note.md' }
+const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'notes/source.recall.md' }
 afterEach(async () => { await dom.render(null); vi.stubGlobal('Worker', originalWorker); vi.stubGlobal('IntersectionObserver', originalObserver) })
 const activeEditor = () => (dom.container.querySelector('.ProseMirror') as HTMLElement & { editor: Editor }).editor
 async function setup() {
@@ -94,8 +94,8 @@ it('relative images retain their original source resource and a foreign observed
   expect(dom.container.textContent).toContain('Original remote preview unavailable')
   await dom.render(<NoteImageResource resource={{ ...resource, hostId: 'foreign' }} src="./assets/picture.png" alt="Original picture" />)
   expect(dom.container.textContent).toContain('Original file resource unavailable'); expect(preview).toHaveBeenCalledTimes(1)
-  expect(resolveNoteSourceResource(resource, { workspaceId: 'foreign-workspace', path: 'source.note.md' })).toBeNull()
-  expect(resolveNoteSourceResource(resource, { workspaceId: workspace.id, path: 'nested/source.note.md' })).toEqual({ ...resource, path: 'nested/source.note.md' })
+  expect(resolveNoteSourceResource(resource, { workspaceId: 'foreign-workspace', path: 'source.recall.md' })).toBeNull()
+  expect(resolveNoteSourceResource(resource, { workspaceId: workspace.id, path: 'nested/source.recall.md' })).toEqual({ ...resource, path: 'nested/source.recall.md' })
 })
 it('attachment opening resolves the authored directory and refuses a changed original Host', async () => {
   const open = vi.spyOn(useAppStore.getState(), 'openFile').mockResolvedValue(true)

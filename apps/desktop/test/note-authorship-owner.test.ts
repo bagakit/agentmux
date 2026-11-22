@@ -25,13 +25,13 @@ afterEach(async () => { vi.restoreAllMocks(); await Promise.all(owners.splice(0)
 const actor = { kind: 'agent' as const, id: 'original-agent-session' }, human = { kind: 'user' as const, id: 'local-person' }
 const raw = (note: NoteDocument) => serializeNoteDocument(note)
 const provenance = (note: NoteDocument, index = 0) => note.content.content![index]!.attrs!.provenance
-const parsed = (content: string, noteProvenance?: NoteProvenanceSnapshot) => { const result = parseNoteFile({path:'original.note.md',content,revision:noteProvenance?.revision??'original',...(noteProvenance?{noteProvenance}:{})}); expect(result.status).toBe('valid'); if (result.status !== 'valid') throw Error(result.message); return result.note }
+const parsed = (content: string, noteProvenance?: NoteProvenanceSnapshot) => { const result = parseNoteFile({path:'original.recall.md',content,revision:noteProvenance?.revision??'original',...(noteProvenance?{noteProvenance}:{})}); expect(result.status).toBe('valid'); if (result.status !== 'valid') throw Error(result.message); return result.note }
 async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'note-authorship-'))); roots.push(root)
   const workspace: WorkspaceRecord = { id: 'original-workspace', hostId: 'local', name: 'Original', kind: 'folder', path: root }
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never); owners.push(files)
   const metadata=new AgentMuxNotebookStore(join(root,'notebooks.sqlite'))
-  return { workspace, files, writer: new NoteFileWriter(files,undefined,metadata), path: 'original.note.md',metadata }
+  return { workspace, files, writer: new NoteFileWriter(files,undefined,metadata), path: 'original.recall.md',metadata }
 }
 
 it('attributes real create/edit by stable block identity and preserves authors of untouched or reordered blocks', async () => {

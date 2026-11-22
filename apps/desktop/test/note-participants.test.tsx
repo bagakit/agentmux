@@ -44,7 +44,7 @@ beforeEach(async () => {
   vi.stubGlobal('Worker', NoteSnapshotTestWorker)
   directory = await realpath(await mkdtemp(join(tmpdir(), 'amx-note-participants-')))
   const workspace: WorkspaceRecord = { id: 'workspace', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' }
-  resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'original.note.md' }
+  resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'original.recall.md' }
   owner = new AgentMuxNotebookStore(join(directory, 'notebooks.sqlite'))
   files = new WorkspaceFiles(() => new LocalExecutionHost())
   const writer = new NoteFileWriter(files, undefined, owner)
@@ -102,7 +102,7 @@ it.each(['hostId', 'workspaceId', 'workspacePath', 'path', 'noteId', 'revision',
   const saved = structuredClone(savedDocument.noteProvenance!)
   if (field === 'noteId' || field === 'revision') saved[field] += '-unrelated'
   else if (field !== 'documentPath') saved.resource[field] += '-unrelated'
-  const original = { ...savedDocument, ...(field === 'documentPath' ? { path: 'another.note.md' } : {}), noteProvenance: saved }
+  const original = { ...savedDocument, ...(field === 'documentPath' ? { path: 'another.recall.md' } : {}), noteProvenance: saved }
   await dom.render(<Original original={original} />)
   const trigger = dom.container.querySelector('[aria-label="Page editors"]')!
   expect(trigger.textContent).toBe('Editors'); expect(trigger.getAttribute('aria-description')).toContain('not confirmed'); expect(trigger.querySelector('[data-semantic-icon="status.unknown"]')).not.toBeNull(); expect(trigger.querySelectorAll('[data-speaker-id]')).toHaveLength(0)

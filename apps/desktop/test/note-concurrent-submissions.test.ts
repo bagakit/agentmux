@@ -25,7 +25,7 @@ async function fixture() {
   close.push(() => rm(root, { recursive: true, force: true })); await mkdir(directory)
   const workspace: WorkspaceRecord = { id: '__notes__', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' }
   const storage = new AgentMuxNotesStorage(join(root, 'state', 'notes-location.json'), directory), metadata = new AgentMuxNotebookStore(undefined, storage)
-  const path = 'original.note.md', resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: directory, path }
+  const path = 'original.recall.md', resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: directory, path }
   await metadata.apply({ operationId: 'register-original', expectedRevision: 0, change: { kind: 'register', noteId: 'original-note', title: 'Original', resource } }, person)
   let config = { hosts: [], workspaces: [workspace], executors: {} } as unknown as AppConfig
   const configOwner = new ConfigOwner({ read: () => config, save: async value => value, publish: value => { config = value } })
@@ -92,7 +92,7 @@ it('pins request bytes, base digest, actor and resource to one durable operation
   expect(await f.save({ ...input, content: f.base.replace('Alpha', 'Different request') }, agent)).toMatchObject({ status: 'error', code: 'NOTE_OPERATION_CONFLICT' })
   expect(await f.save(input, person)).toMatchObject({ status: 'error', code: 'NOTE_OPERATION_CONFLICT' })
   expect(await f.save({ ...input, expectedRevision: noteHistoryRevision('wrong base') }, agent)).toMatchObject({ status: 'error', code: 'NOTE_SUBMISSION_INVALID' })
-  const other = 'other.note.md'; await writeFile(join(f.directory, other), f.base)
+  const other = 'other.recall.md'; await writeFile(join(f.directory, other), f.base)
   expect(await f.save({ ...input, path: other }, agent)).toMatchObject({ status: 'error', code: 'NOTE_OPERATION_CONFLICT' })
   expect(await readFile(join(f.directory, f.path), 'utf8')).toBe(before); expect(await readFile(join(f.directory, other), 'utf8')).toBe(f.base)
   expect((await f.writer.read(f.workspace, f.path))).toMatchObject({ status: 'read', document: { noteProvenance: { blocks: { first: { created: { actor: person }, lastEdited: { actor: agent } }, third: { created: { actor: person }, lastEdited: { actor: person } } } } } })
@@ -174,7 +174,7 @@ it('lets an authenticated Core Agent discover file relationships and submit a co
   const f = await fixture(), h = await rpcOwnerFixture(['knowledge-agent'])
   close.push(h.close)
   const evidence = serializeNoteDocument(newNoteDocument('Needle evidence', 'evidence-note', 'evidence-block', 'Evidence'))
-  expect((await f.save({ path: 'evidence.note.md', expectedRevision: null, content: evidence })).status).toBe('written')
+  expect((await f.save({ path: 'evidence.recall.md', expectedRevision: null, content: evidence })).status).toBe('written')
   const linked = await f.save({ path: f.path, expectedRevision: f.original.revision, content: f.base.replace('Alpha', 'Alpha [[Evidence]]') })
   expect(linked.status).toBe('written'); if (linked.status !== 'written' || !linked.content) throw Error('The exact linked baseline is required')
   const baseline = linked.content, basePath = join(f.root, 'agent-base.md'); await writeFile(basePath, baseline)

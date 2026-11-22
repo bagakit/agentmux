@@ -58,7 +58,7 @@ import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note
 let dispose: (() => Promise<void>) | undefined
 let api: typeof import('../src/renderer/src/lib/api')['api']
 let files: WorkspaceFiles
-const noteId = 'original-note', path = 'original.note.md', zoneId = 'original-zone', spaceId = 'original-space'
+const noteId = 'original-note', path = 'original.recall.md', zoneId = 'original-zone', spaceId = 'original-space'
 beforeEach(async () => {
   fixture.handlers.clear(); fixture.invokes.length = 0
   fixture.root = await realpath(await mkdtemp(join(tmpdir(), 'note-history-ipc-')))

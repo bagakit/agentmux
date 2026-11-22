@@ -42,7 +42,7 @@ vi.mock('@floating-ui/dom', async importOriginal => ({ ...(await importOriginal<
 }))
 
 const baseline = useAppStore.getState()
-const file: FileWorkbenchSurface = { kind: 'file', regionId: 'original-note-region', workspaceId: SCRATCH_WORKSPACE_ID, path: 'original.note.md' }
+const file: FileWorkbenchSurface = { kind: 'file', regionId: 'original-note-region', workspaceId: SCRATCH_WORKSPACE_ID, path: 'original.recall.md' }
 const split = addWorkbenchRegion(defaultTab, defaultTab.layout.activeRegionId, 'right', file)
 const mixed = { ...split, layout: { ...split.layout, activeRegionId: defaultTab.layout.activeRegionId } }
 const key = documentKey(file.workspaceId, file.path)
@@ -244,7 +244,7 @@ it('keeps passive updates, editing and hidden retention on the same original edi
   const hiddenCosts = { indexed: index.mock.calls.length, parsed: parse.mock.calls.length }
   const reads = vi.mocked(api.files.read).mock.calls.length
   await act(async () => useAppStore.setState(state => ({ documents: { ...state.documents,
-    [documentKey(SCRATCH_WORKSPACE_ID, 'another.note.md')]: { path: 'another.note.md', revision: 'unrelated', content: serializeNoteDocument(newNoteDocument('Unrelated loaded Note', 'other-note', 'other-block')) }
+    [documentKey(SCRATCH_WORKSPACE_ID, 'another.recall.md')]: { path: 'another.recall.md', revision: 'unrelated', content: serializeNoteDocument(newNoteDocument('Unrelated loaded Note', 'other-note', 'other-block')) }
   } })))
   expect({ indexed: index.mock.calls.length, parsed: parse.mock.calls.length }).toEqual(hiddenCosts)
   expect(originalEditor.isDestroyed).toBe(false); expect(originalEditor.state.doc).toBe(doc)

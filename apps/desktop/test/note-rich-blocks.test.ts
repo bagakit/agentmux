@@ -141,14 +141,14 @@ it('indexes task/table text and image alternate text without wiki bindings in im
   expect(indexNoteReferences(tree).map(item => item.blockId)).toEqual(['cell', 'taskBody'])
   const imageParagraph = tree.child(0).child(0).child(1).child(0)
   expect(noteSemanticText(imageParagraph)).toBe('[[not wiki]]')
-  const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: new URL('fixture', new URL('/', import.meta.url)).pathname, path: 'rich.note.md' }
+  const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: new URL('fixture', new URL('/', import.meta.url)).pathname, path: 'rich.recall.md' }
   const corpus = deriveNoteCorpus([{ resource, document: { path: resource.path, content: serializeNoteDocument(prepared.note), revision: 'revision' } }], true, 'not wiki')
   expect(corpus.search.hits).toMatchObject([{ blockId: 'image' }])
 })
 
 it('projects exact task body with its original checkbox and list context', () => {
   const note = read('- [x] <!--amux-item:task-->\n\n  Original ^body\n')
-  const knowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'rich.note.md' }, document: { path: 'rich.note.md', content: serializeNoteDocument(note), revision: 'revision' } }], 'complete')
+  const knowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'rich.recall.md' }, document: { path: 'rich.recall.md', content: serializeNoteDocument(note), revision: 'revision' } }], 'complete')
   const projected = projectNoteBlocks(knowledge.sources[0]!, ['body'])
   expect(projected.content.content![0]).toMatchObject({ type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: true }, content: [{ attrs: { blockId: 'body' } }] }] })
   noteContentSchema.nodeFromJSON(projected.content).check()
@@ -161,7 +161,7 @@ it('rejects malformed semantic identity and cell metadata without claiming unsup
 })
 
 it('canonical public writer preserves creators and untouched blocks while editing task, image and table content', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'note-rich-writer-'))), path = 'rich.note.md'
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'note-rich-writer-'))), path = 'rich.recall.md'
   const workspace = { id: 'workspace', hostId: 'local', path: root, name: 'Private Note', kind: 'folder' as const }
   const resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: root, zoneId: 'zone', zonePath: root, path }
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never)
@@ -202,13 +202,13 @@ it('canonical public writer preserves creators and untouched blocks while editin
       expect(result.code, result.stderr).toBe(0)
       const envelope = JSON.parse(result.stdout); expect(envelope.ok).toBe(true); return envelope.result
     }
-    const cliRead = ['file', 'read', '--zone', 'zone', '--path', 'cli.note.md', '--host', 'local', '--workspace', workspace.id, '--workspace-path', root]
+    const cliRead = ['file', 'read', '--zone', 'zone', '--path', 'cli.recall.md', '--host', 'local', '--workspace', workspace.id, '--workspace-path', root]
     const absent = await cli(cliRead); expect(absent.result.status).toBe('deleted')
-    const cliCreated = await cli(['file', 'create', '--input', '-'], JSON.stringify({ zoneId: 'zone', path: 'cli.note.md', expectedResource: absent.resource, expectedRevision: null, content: serializeNoteDocument({ ...note, noteId: 'rich-cli' }) }))
+    const cliCreated = await cli(['file', 'create', '--input', '-'], JSON.stringify({ zoneId: 'zone', path: 'cli.recall.md', expectedResource: absent.resource, expectedRevision: null, content: serializeNoteDocument({ ...note, noteId: 'rich-cli' }) }))
     expect(cliCreated.result.status).toBe('written')
     const observed = await cli(cliRead); expect(observed.result.status).toBe('read')
     const proposed = observed.result.document.content.replace('![original]', '![CLI alternate]')
-    const cliSaved = await cli(['file', 'write', '--zone', 'zone', '--path', 'cli.note.md', '--resource', JSON.stringify(observed.resource), '--expected-revision', observed.result.document.revision], proposed)
+    const cliSaved = await cli(['file', 'write', '--zone', 'zone', '--path', 'cli.recall.md', '--resource', JSON.stringify(observed.resource), '--expected-revision', observed.result.document.revision], proposed)
     expect(cliSaved.result.status).toBe('written')
     const cliAfter = (await cli(cliRead)).result.document
     expect(cliAfter.content).toBe(proposed)

@@ -38,8 +38,8 @@ beforeEach(async () => {
     inspect: id => titleWriter.inspect(id), write: intent => titleWriter.write(workspace, intent), current: (id, resource) => titleWriter.current(workspace, id, resource)
   } })
   titleWriter = new NoteTitleFileWriter(files, owner)
-  await writeFile(join(directory, 'original.note.md'), serializeNoteDocument(newNoteDocument('Original body', 'original', 'original-block', 'Original finding')))
-  await owner.apply({ operationId: 'register', expectedRevision: 0, change: { kind: 'register', noteId: 'original', title: 'Original finding', resource: { hostId: 'local', workspaceId: 'workspace', workspacePath: directory, path: 'original.note.md' }, source: { sourceId: 'original-web', title: 'Original web source', url: 'https://example.org/research', recordedAt: _newTailFixtureEpoch(0, 0, 1) } } }, actor)
+  await writeFile(join(directory, 'original.recall.md'), serializeNoteDocument(newNoteDocument('Original body', 'original', 'original-block', 'Original finding')))
+  await owner.apply({ operationId: 'register', expectedRevision: 0, change: { kind: 'register', noteId: 'original', title: 'Original finding', resource: { hostId: 'local', workspaceId: 'workspace', workspacePath: directory, path: 'original.recall.md' }, source: { sourceId: 'original-web', title: 'Original web source', url: 'https://example.org/research', recordedAt: _newTailFixtureEpoch(0, 0, 1) } } }, actor)
   await owner.apply({ operationId: 'destination', expectedRevision: 1, change: { kind: 'create', notebookId: 'research', name: 'Research' } }, actor)
   vi.spyOn(api.notebooks, 'actor').mockResolvedValue(actor)
   vi.spyOn(api.notebooks, 'read').mockImplementation(() => owner.read())
@@ -99,7 +99,7 @@ it('preserves title commit/cancel and moves the exact original through the same 
   await vi.waitFor(async () => expect((await owner.read()).pages.original!.title).toBe('A durable finding'))
   // Owner publication can precede the original operation's UI completion.
   await vi.waitFor(() => expect(title.disabled).toBe(false))
-  expect(readNoteDocument(await readFile(join(directory, 'original.note.md'), 'utf8'))).toMatchObject({ status: 'valid', note: { title: 'A durable finding' } })
+  expect(readNoteDocument(await readFile(join(directory, 'original.recall.md'), 'utf8'))).toMatchObject({ status: 'valid', note: { title: 'A durable finding' } })
   await choose('Move page')
   expect(dom.container.querySelector('[aria-label="Move Note page"] h3')?.textContent).toBe('Move page')
   const destination = dom.container.querySelector<HTMLSelectElement>('[aria-label="Destination notebook"]')!
@@ -115,7 +115,7 @@ it('preserves title commit/cancel and moves the exact original through the same 
   await vi.waitFor(async () => expect((await owner.read()).pages.original!.archivedAt).toBeDefined())
   await choose('Restore page')
   await vi.waitFor(async () => expect((await owner.read()).pages.original!.archivedAt).toBeUndefined())
-  expect((await owner.read()).pages.original!.resource.path).toBe('original.note.md')
+  expect((await owner.read()).pages.original!.resource.path).toBe('original.recall.md')
 })
 
 it('opens page options from a real pointer press and returns keyboard dismissal to the same trigger', async () => {
@@ -131,7 +131,7 @@ it('opens page options from a real pointer press and returns keyboard dismissal 
 
 it('shows the saved source title before a stale directory projection without making a rename on blur', async () => {
   const content = serializeNoteDocument(newNoteDocument('Original body', 'original', 'original-block', 'File title C'))
-  await writeFile(join(directory, 'original.note.md'), content)
+  await writeFile(join(directory, 'original.recall.md'), content)
   const check = vi.fn(), apply = vi.mocked(api.notebooks.apply)
   await dom.render(<Page sourceTitle="File title C" onCheckOriginal={check} />)
   const title = dom.container.querySelector<HTMLInputElement>('[aria-label="Page title"]')!
@@ -142,7 +142,7 @@ it('shows the saved source title before a stale directory projection without mak
   await dom.click('.notebook-change-issue button')
   expect(check).toHaveBeenCalledTimes(1)
   expect((await owner.read()).pages.original!.title).toBe('Original finding')
-  expect(await readFile(join(directory, 'original.note.md'), 'utf8')).toBe(content)
+  expect(await readFile(join(directory, 'original.recall.md'), 'utf8')).toBe(content)
 })
 
 it('labels a dirty source title as a draft and keeps the exact title editable', async () => {
@@ -174,7 +174,7 @@ it('retains typed titles through source changes while editing or a rename is in 
   expect(title.value).toBe('A committed file title')
   await act(async () => { release(); await pending })
   await vi.waitFor(async () => expect((await owner.read()).pages.original!.title).toBe('A committed file title'))
-  expect(readNoteDocument(await readFile(join(directory, 'original.note.md'), 'utf8'))).toMatchObject({ status: 'valid', note: { title: 'A committed file title' } })
+  expect(readNoteDocument(await readFile(join(directory, 'original.recall.md'), 'utf8'))).toMatchObject({ status: 'valid', note: { title: 'A committed file title' } })
 })
 
 it('retains the exact saved source and its recovery message through the new menu entry', async () => {
@@ -189,7 +189,7 @@ it('retains the exact saved source and its recovery message through the new menu
 
 it('keeps the grouped reference command wired to real original blocks and the canonical note change', async () => {
   const note = newNoteDocument('Current draft', 'current', 'current-block'), target = newNoteDocument('Exact finding', 'target', 'target-block', 'Original file title')
-  const knowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'target.note.md' }, document: { path: 'target.note.md', content: serializeNoteDocument(target), revision: 'target-r1' } }])
+  const knowledge = noteKnowledge([{ location: { workspaceId: 'workspace', path: 'target.recall.md' }, document: { path: 'target.recall.md', content: serializeNoteDocument(target), revision: 'target-r1' } }])
   const change = vi.fn()
   await dom.render(<NoteBlockEditor note={note} knowledge={knowledge} onChange={change} onSave={() => {}} onOpen={() => {}} onIssue={() => {}} />)
   const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
@@ -198,7 +198,7 @@ it('keeps the grouped reference command wired to real original blocks and the ca
   expect(dom.container.querySelector('[aria-label="Choose an original block"]')).not.toBeNull()
   expect(dom.container.querySelector('.note-reference-picker__row small')?.textContent).toBe('Original file title')
   expect(dom.container.querySelector('[role="group"][aria-label="Block references"] [aria-label="Reference block"]')).not.toBeNull()
-  await dom.click('[aria-label="Reference workspace · target.note.md · target-block"]')
+  await dom.click('[aria-label="Reference workspace · target.recall.md · target-block"]')
   await vi.waitFor(() => expect(change).toHaveBeenCalled())
   const read = readNoteDocument(change.mock.lastCall![0])
   expect(read.status).toBe('valid')

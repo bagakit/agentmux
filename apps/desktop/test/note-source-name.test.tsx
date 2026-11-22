@@ -12,7 +12,7 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
-const dom = composerDOM(), path = 'original.note.md', workspace = composerConfig.workspaces[0]!
+const dom = composerDOM(), path = 'original.recall.md', workspace = composerConfig.workspaces[0]!
 const key = documentKey(workspace.id, path)
 function Names({ note, sourcePath = path }: { note: NoteDocument; sourcePath?: string }) {
   const sourceTitle = useNoteSourceTitle(), fileTitle = useNoteFileName(workspace.id, path)
@@ -51,12 +51,12 @@ it('uses the current self-contained file title without a catalog and keeps it ah
 it('only falls back to a catalog title for the exact original Note resource when its file has no title', async () => {
   const note = newNoteDocument('Original text', 'original', 'block')
   useAppStore.setState({ documents: { [key]: { path, content: serializeNoteDocument(note), revision: 'original-revision' } } })
-  useNotebookLibrary.setState({ state: catalog('Another resource title', 'another.note.md') })
+  useNotebookLibrary.setState({ state: catalog('Another resource title', 'another.recall.md') })
   await dom.render(<Names note={note} />)
   expect([...dom.container.querySelectorAll('output')].map(node => node.textContent)).toEqual(['Unknown', 'Unknown'])
   await act(async () => useNotebookLibrary.setState({ state: catalog('Known original title') }))
   expect([...dom.container.querySelectorAll('output')].map(node => node.textContent)).toEqual(['Known original title', 'Known original title'])
-  await dom.render(<Names note={note} sourcePath="another.note.md" />)
+  await dom.render(<Names note={note} sourcePath="another.recall.md" />)
   expect([...dom.container.querySelectorAll('output')].map(node => node.textContent)).toEqual(['Unknown', 'Known original title'])
   expect(api.files.read).not.toHaveBeenCalled(); expect(api.notebooks.read).not.toHaveBeenCalled()
 })

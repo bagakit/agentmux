@@ -35,32 +35,32 @@ async function originals(child = false, mode: 'reference' | 'embed' = 'embed') {
   const owner = new NotebookObservationOwner({ workspace: () => workspace, files }), writer = new NoteFileWriter(files, { state: () => store.read(), owner }, store)
   await mkdir(join(directory, '.blocks'))
   const shared: NoteDocument = { ...newNoteDocument('Shared whole-file evidence.', 'shared', 'inner', 'Shared original'), kind: 'shared-block' }
-  const source: NoteDocument = { schema: 'agentmux.note.v1', noteId: 'source', title: 'Source', content: { type: 'doc', content: [{ type: 'noteInclude', attrs: { blockId: 'old-address', referenceId: 'shared-use', noteId: 'shared', path: '.blocks/old.note.md' } }] } }
+  const source: NoteDocument = { schema: 'agentmux.note.v1', noteId: 'source', title: 'Source', content: { type: 'doc', content: [{ type: 'noteInclude', attrs: { blockId: 'old-address', referenceId: 'shared-use', noteId: 'shared', path: '.blocks/old.recall.md' } }] } }
   const reading: NoteDocument = { schema: 'agentmux.note.v1', noteId: 'reading', title: 'Reader', content: { type: 'doc', content: [{ type: 'blockReference', attrs: { blockId: 'old-reference', referenceId: 'old-use', mode, target: { noteId: 'source', blockId: 'old-address' } } }] } }
   if (child) {
     source.content.content![0]!.attrs!.forwardedBlockIds = ['inner']
     reading.content.content![0]!.attrs!.target = { noteId: 'source', blockId: 'inner' }
   }
-  for (const [path, note] of [['reading.note.md', reading], ['source.note.md', source], ['.blocks/moved.note.md', shared]] as const) {
+  for (const [path, note] of [['reading.recall.md', reading], ['source.recall.md', source], ['.blocks/moved.recall.md', shared]] as const) {
     expect(await writer.write(workspace, { path, expectedRevision: null, content: serializeNoteDocument(note) })).toMatchObject({ status: 'written' })
     if (note !== shared) {
       const state = await store.read()
       await store.apply({ expectedRevision: state.revision, operationId: 'register-' + note.noteId, change: { kind: 'register', noteId: note.noteId, title: note.title!, resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path } } }, { kind: 'user', id: 'test' })
     }
   }
-  const body = await files.read(workspace, '.blocks/moved.note.md')
+  const body = await files.read(workspace, '.blocks/moved.recall.md')
   if (body.status !== 'read') throw Error('Shared original file was not saved')
   // The file entity survives normal, unanchored internal Markdown changes.
-  expect(await files.write(workspace, { path: '.blocks/moved.note.md', expectedRevision: body.document.revision, content: body.document.content + '\nA new unanchored ordinary paragraph.\n' })).toMatchObject({ status: 'written' })
+  expect(await files.write(workspace, { path: '.blocks/moved.recall.md', expectedRevision: body.document.revision, content: body.document.content + '\nA new unanchored ordinary paragraph.\n' })).toMatchObject({ status: 'written' })
   const state = await store.read(), graph = await owner.graph(state, { noteId: 'reading' })
   const snapshot = parseNotebookGraphSnapshot({ catalog: state, graph }, { noteId: 'reading' })
   const documents = []
-  for (const path of ['source.note.md', '.blocks/moved.note.md']) {
+  for (const path of ['source.recall.md', '.blocks/moved.recall.md']) {
     const value = await files.read(workspace, path)
     if (value.status !== 'read') throw Error('Original source unreadable')
     documents.push({ location: { workspaceId: 'notes', path }, document: value.document })
   }
-  const read = await files.read(workspace, 'reading.note.md')
+  const read = await files.read(workspace, 'reading.recall.md')
   if (read.status !== 'read') throw Error('Reader source unreadable')
   return { graph, snapshot, documents, read: read.document }
 }
@@ -81,7 +81,7 @@ it.each(['reference', 'embed'] as const)('renders an old block reference through
   expect(source.open).toBe(false); expect(source.querySelector('summary')!.textContent).toBe('')
   expect(source.querySelector('summary')!.getAttribute('aria-label')).toBe('Shared content source')
   await act(async () => source.querySelector('summary')!.click())
-  expect(source.open).toBe(true); expect(source.textContent).toContain('Shared original'); expect(source.textContent).toContain('.blocks/moved.note.md')
+  expect(source.open).toBe(true); expect(source.textContent).toContain('Shared original'); expect(source.textContent).toContain('.blocks/moved.recall.md')
   const reference = container.querySelector('[data-block-id="old-reference"]')!
   expect(reference.querySelector(':scope > strong')).toBeNull()
   const origin = reference.querySelector<HTMLDetailsElement>(':scope > .note-reader-source')!
@@ -98,7 +98,7 @@ it('retains a visible original-file read action when shared identity is unknown 
   expect(container.textContent).not.toContain('Shared whole-file evidence.')
   const button = [...container.querySelectorAll('button')].find(item => item.textContent === '读取共享原文')!
   expect(button).toBeDefined(); await act(async () => button.click())
-  expect(readInclude).toHaveBeenCalledWith({ noteId: 'shared', path: '.blocks/old.note.md' })
+  expect(readInclude).toHaveBeenCalledWith({ noteId: 'shared', path: '.blocks/old.recall.md' })
 })
 
 it('renders an old child reference from the actual shared original rather than a nonexistent host child', async () => {

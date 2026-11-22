@@ -10,7 +10,7 @@ import { noteKnowledge } from '../src/renderer/src/lib/note-knowledge'
 it('retains unsupported mark source through the actual rich view without a silent rewrite',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   const marker='KEEP_UNKNOWN_MARK_SOURCE',raw='---\nschema: agentmux.note.md.v1\nnote-id: original-note\n---\n\n<strong unknown-source="'+marker+'">Original text</strong> ^original-block\n'
-  const document={path:'original.note.md',content:raw,revision:'original'},host=window.document.createElement('div'),root=createRoot(host),change=vi.fn(),parsed=readNoteDocument(raw)
+  const document={path:'original.recall.md',content:raw,revision:'original'},host=window.document.createElement('div'),root=createRoot(host),change=vi.fn(),parsed=readNoteDocument(raw)
   window.document.body.append(host)
   try {
     await act(async()=>root.render(<NoteFileView document={document} knowledge={noteKnowledge([{location:{workspaceId:'r',path:document.path},document}])} onChange={change} onSave={()=>{}} onOpen={()=>{}}/>))

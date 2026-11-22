@@ -91,8 +91,8 @@ it('uses the nearest ordinary item inside a task instead of choosing its task an
 
 it('routes both host toolbar directions to the actual focused shared original and leaves the host draft untouched', async () => {
   installNoteCanvasGeometry(); vi.stubGlobal('Worker', NoteSnapshotTestWorker)
-  const workspace = composerConfig.workspaces[0]!, host = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'host.note.md', noteId: 'host-note' }
-  const shared = { ...host, path: 'original.note.md', noteId: 'shared-note' }, hostChange = vi.fn(), sharedChange = vi.fn(), save = vi.fn()
+  const workspace = composerConfig.workspaces[0]!, host = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'host.recall.md', noteId: 'host-note' }
+  const shared = { ...host, path: 'original.recall.md', noteId: 'shared-note' }, hostChange = vi.fn(), sharedChange = vi.fn(), save = vi.fn()
   await dom.render(<NoteSharedFileEditing target={host} active hasIncludes={false} occurrence="list-tools-originals" knowledge={knowledge} onOpen={() => {}}>
     <NoteBlockEditor note={original([list('bulletList')], host.noteId)} knowledge={knowledge} onChange={hostChange} onSave={save} onIssue={() => {}} onOpen={() => {}} />
     <NoteFileContext.Provider value={shared}><NoteBlockEditor note={original([list('taskList')], shared.noteId)} knowledge={knowledge} onChange={sharedChange} onSave={save} onIssue={() => {}} onOpen={() => {}} /></NoteFileContext.Provider>

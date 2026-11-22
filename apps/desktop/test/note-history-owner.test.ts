@@ -44,7 +44,7 @@ async function fixture() {
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never)
   close.push(() => files.dispose())
   const metadata = new AgentMuxNotebookStore(join(root, 'notebooks.root.json'))
-  const writer = new NoteFileWriter(files, undefined, metadata), path = 'original.note.md'
+  const writer = new NoteFileWriter(files, undefined, metadata), path = 'original.recall.md'
   const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: root, path }
   const query = { noteId: 'original-note', resource }
   const body = (text: string) => serializeNoteDocument(newNoteDocument(text, query.noteId, 'original-block'))
@@ -146,7 +146,7 @@ it('keeps foreign historical attribution out of an otherwise readable original N
   const f = await fixture(), result = await f.writer.write(f.workspace, { path: f.path, content: f.body('Original identity'), expectedRevision: null }, { actor: person })
   expect(result).toMatchObject({ status: 'written', noteHistory: { status: 'committed' } })
   const stored = await storedMetadata(f), entry = stored.value.history[0]
-  entry.provenance.noteId = 'foreign-note'; entry.provenance.resource.path = 'foreign.note.md'
+  entry.provenance.noteId = 'foreign-note'; entry.provenance.resource.path = 'foreign.recall.md'
   entry.provenance.blocks['original-block'].lastEdited.actor = { kind: 'agent', id: 'foreign-forged-author' }
   // Publish a checksum-valid foreign history. A checksum rejection alone would
   // not prove the identity fence, nor preserve independent trusted creators.

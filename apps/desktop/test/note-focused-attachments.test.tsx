@@ -13,8 +13,8 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM(), workspace = composerConfig.workspaces[0]!
-const host = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'host/reading.note.md', noteId: 'host-note' }
-const original = { ...host, path: 'shared/original.note.md', noteId: 'shared-note' }
+const host = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'host/reading.recall.md', noteId: 'host-note' }
+const original = { ...host, path: 'shared/original.recall.md', noteId: 'shared-note' }
 afterEach(async () => { await dom.render(null); vi.unstubAllGlobals() })
 
 it('the outer toolbar imports into the focused original editor resource and follows its pending operation', async () => {

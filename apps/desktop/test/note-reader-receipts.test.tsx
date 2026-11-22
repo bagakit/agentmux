@@ -14,7 +14,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 const revision=(content:string)=>fileUploadRevision(new TextEncoder().encode(content))
 it('consumes recorded authorship from the actual shared editor canonical save receipt without a refresh',async()=>{
  const content=serializeNoteDocument(newNoteDocument('Original body','review-shared','review-block'))
- const resource={hostId:'local',workspaceId:'workspace',workspacePath:_newTailFixturePath("original"),path:'shared.note.md'}
+ const resource={hostId:'local',workspaceId:'workspace',workspacePath:_newTailFixturePath("original"),path:'shared.recall.md'}
  const old={actor:{kind:'agent' as const,id:'old-agent'},at:_newTailFixtureEpoch(0, 0, 1)},fresh={actor:{kind:'agent' as const,id:'fresh-agent'},at:_newTailFixtureEpoch(0, 0, 2)}
  const noteProvenance={status:'recorded' as const,noteId:'review-shared',resource,revision:revision(content),blocks:{'review-block':{created:old,lastEdited:old}}}
  let latest=content
@@ -35,7 +35,7 @@ it('consumes recorded authorship from the actual shared editor canonical save re
 
 it('keeps later draft bytes and leaves their latest author unknown after an earlier save is acknowledged',async()=>{
  const content=serializeNoteDocument(newNoteDocument('Original body','review-later','review-block'))
- const resource={hostId:'local',workspaceId:'workspace',workspacePath:_newTailFixturePath("original"),path:'shared.note.md'}
+ const resource={hostId:'local',workspaceId:'workspace',workspacePath:_newTailFixturePath("original"),path:'shared.recall.md'}
  const old={actor:{kind:'agent' as const,id:'old-agent'},at:_newTailFixtureEpoch(0, 0, 1)},fresh={actor:{kind:'agent' as const,id:'saved-agent'},at:_newTailFixtureEpoch(0, 0, 2)}
  const noteProvenance={status:'recorded' as const,noteId:'review-later',resource,revision:revision(content),blocks:{'review-block':{created:old,lastEdited:old}}}
  let latest=content,sent='',release!:()=>void

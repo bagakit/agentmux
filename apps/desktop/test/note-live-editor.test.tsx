@@ -242,7 +242,7 @@ it('keeps both actual drafts for a moved block and compares or explicitly keeps 
 
 it('forwards the exact current Markdown source through NoteFileView rather than pretending its canonical whitespace is the original file', async () => {
   const retained = vi.fn(), kept = vi.fn()
-  const view = (content: string) => <NoteFileView document={{ path: 'original.note.md', content, revision: 'observed-revision' }} knowledge={knowledge} onChange={changed} onSave={() => {}} onOpen={() => {}} onSnapshotIssue={retained} onKeepDisplayedDraft={kept} />
+  const view = (content: string) => <NoteFileView document={{ path: 'original.recall.md', content, revision: 'observed-revision' }} knowledge={knowledge} onChange={changed} onSave={() => {}} onOpen={() => {}} onSnapshotIssue={retained} onKeepDisplayedDraft={kept} />
   await act(async () => root.render(view(serializeNoteDocument(note(paragraph('human', 'a'), paragraph('keep', 'b'))))))
   const original = editor()
   await act(async () => original.commands.insertContentAt(6, '++'))
@@ -262,7 +262,7 @@ it('acknowledges a pending Note focus in its actual child editor document after 
   const child = frame.contentDocument!, section = child.createElement('section')
   section.hidden = true
   child.body.append(section)
-  const file = { path: 'window.note.md', content: serializeNoteDocument(note(paragraph('A draft', 'a'))), revision: 'saved' }
+  const file = { path: 'window.recall.md', content: serializeNoteDocument(note(paragraph('A draft', 'a'))), revision: 'saved' }
   const canFocus = vi.fn(() => true), onFocused = vi.fn(() => canFocus.mockReturnValue(false))
   const view = (request?: number) => <NoteFileView document={file} knowledge={knowledge} onChange={changed}
     onSave={() => {}} onOpen={() => {}} {...(request ? { focusRequest: request, canFocus, onFocused } : {})} />

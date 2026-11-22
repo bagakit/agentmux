@@ -39,7 +39,7 @@ async function fixture(sharedHost = false) {
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never); cleanups.push(() => files.dispose())
   const metadata = new AgentMuxNotebookStore(join(root, 'catalog.sqlite'))
   const owner = new NotebookObservationOwner({ files, workspace: id => id === workspace.id ? workspace : undefined, metadata })
-  const resource = (id: string) => ({ hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: `${id}.note.md` })
+  const resource = (id: string) => ({ hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: `${id}.recall.md` })
   const shared = newNoteDocument('The shared body is not a location excerpt.', 'shared', 'shared-body'); shared.kind = 'shared-block'; shared.title = 'Shared evidence'
   await writeFile(join(root, resource('shared').path), serializeNoteDocument(shared))
   const host = newNoteDocument('', 'reader', 'empty')
@@ -124,7 +124,7 @@ it('does not borrow a later saved revision or a wrong resource, while original n
   expect(f.onOpen).toHaveBeenCalledOnce()
   vi.mocked(api.notebooks.content).mockImplementation(async (...args) => {
     const value = await read(...args)
-    return { ...value, resource: { ...value.resource, path: 'another.note.md' } }
+    return { ...value, resource: { ...value.resource, path: 'another.recall.md' } }
   })
   await open()
   await vi.waitFor(() => expect(row('use-1', panel()).textContent).toContain('Position context changed'))

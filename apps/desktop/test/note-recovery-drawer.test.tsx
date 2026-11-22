@@ -53,7 +53,7 @@ vi.mock('../src/renderer/src/components/ReadonlyDiffEditor', async () => {
 })
 
 const dom = composerDOM(), workspace = composerConfig.workspaces[0]!, tabId = 'recovery-tab', regionId = 'recovery-region'
-const path = 'original.note.md', key = documentKey(workspace.id, path)
+const path = 'original.recall.md', key = documentKey(workspace.id, path)
 const surface: FileWorkbenchSurface = { kind: 'file', regionId, workspaceId: workspace.id, path }
 const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path }
 const target = { noteId: 'original', zoneId: 'original-zone', path, expectedResource: { ...resource, zoneId: 'original-zone', zonePath: workspace.path } }
@@ -268,7 +268,7 @@ it('does not attach a late conversion retry failure from another original resour
   await mount(); await openDrafts()
   await vi.waitFor(() => expect(drawer()!.textContent).toContain('Original conversion needs retry'))
   await click('Retry original Note conversion', drawer()!)
-  const other: FileWorkbenchSurface = { ...surface, path: 'other.note.md' }, otherKey = documentKey(workspace.id, other.path)
+  const other: FileWorkbenchSurface = { ...surface, path: 'other.recall.md' }, otherKey = documentKey(workspace.id, other.path)
   await act(async () => useAppStore.setState({ tabs: { [tabId]: createWorkbenchTab(tabId, other) }, documents: { ...useAppStore.getState().documents, [otherKey]: { path: other.path, content: content('Other resource body', 'other'), revision: noteHistoryRevision(content('Other resource body', 'other')) } } }))
   await mount({ file: other })
   await vi.waitFor(() => expect(api.notesStorage.inspect).toHaveBeenCalledTimes(2))
@@ -285,7 +285,7 @@ it('does not derive the global Note graph for hidden updates and delivers the la
   expect(derive).toHaveBeenCalled()
   await mount({ visible: false, active: false })
   const calls = derive.mock.calls.length
-  const otherPath = 'unrelated.note.md', otherKey = documentKey(workspace.id, otherPath)
+  const otherPath = 'unrelated.recall.md', otherKey = documentKey(workspace.id, otherPath)
   await act(async () => useAppStore.setState({ documents: { ...useAppStore.getState().documents, [otherKey]: { path: otherPath, content: content('Unrelated loaded knowledge', 'unrelated'), revision: noteHistoryRevision(content('Unrelated loaded knowledge', 'unrelated')) } } }))
   expect(derive).toHaveBeenCalledTimes(calls)
   await act(async () => useAppStore.setState({ documents: { ...useAppStore.getState().documents, [key]: { ...useAppStore.getState().documents[key]!, content: content('Newest original Note while hidden') } } }))

@@ -14,7 +14,7 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 vi.mock('../src/renderer/src/monaco', () => ({}))
 vi.hoisted(() => { Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) }) })
 
-const dom = composerDOM(), workspace = composerConfig.workspaces[0]!, path = 'original.note.md', tabId = 'history-tab', regionId = 'history-file'
+const dom = composerDOM(), workspace = composerConfig.workspaces[0]!, path = 'original.recall.md', tabId = 'history-tab', regionId = 'history-file'
 const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path }
 const target = (noteId = 'original') => ({ noteId, zoneId: 'original-zone', path, expectedResource: { ...resource, zoneId: 'original-zone', zonePath: workspace.path } })
 const content = (text: string, noteId = 'original') => serializeNoteDocument(newNoteDocument(text, noteId, 'original-block', 'Original title'))

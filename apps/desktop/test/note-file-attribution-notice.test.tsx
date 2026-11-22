@@ -23,7 +23,7 @@ import { WorkspaceFiles } from '../src/main/workspace-files'
 import { NoteFileWriter } from '@agentmux/host/note-file-writer'
 import { NoteReader } from '@agentmux/client-ui/components/NoteReader'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
-const dom = composerDOM(), path = 'original.note.md', key = documentKey('workspace', path)
+const dom = composerDOM(), path = 'original.recall.md', key = documentKey('workspace', path)
 const surface = { kind: 'file' as const, regionId: 'original-note-region', workspaceId: 'workspace', path }, tab = createWorkbenchTab('original-note-tab', surface)
 let rootPath: string, files: WorkspaceFiles, writer: NoteFileWriter, reason: string, external: string
 beforeEach(async () => {

@@ -94,13 +94,13 @@ it('indexes literal raw source without minting wiki references', () => {
   expect(prepareNoteWikiLinks(note, () => 'ref-' + next++)).toMatchObject({ pending: [] })
   expect(next).toBe(0); expect(indexNoteReferences(noteContentSchema.nodeFromJSON(note.content))).toEqual([])
   const raw = serializeNoteDocument(note)
-  const corpus = deriveNoteCorpus([{ resource: { hostId: 'local', workspaceId: 'workspace', workspacePath: new URL("fixture", new URL('/', import.meta.url)).pathname, path: 'raw.note.md' }, document: { path: 'raw.note.md', content: raw, revision: 'revision' } }], true, 'needle')
+  const corpus = deriveNoteCorpus([{ resource: { hostId: 'local', workspaceId: 'workspace', workspacePath: new URL("fixture", new URL('/', import.meta.url)).pathname, path: 'raw.recall.md' }, document: { path: 'raw.recall.md', content: raw, revision: 'revision' } }], true, 'needle')
   expect(corpus.references).toEqual([])
   expect(corpus.search.hits).toMatchObject([{ blockId: 'source', excerpt: '<div>Search needle [[Never bind]]</div>' }])
   expect(corpus.pages[0]!.blocks.find(block => block.blockId === 'source')!.text).toContain('needle')
 })
 it('persists original raw regions and adjacent edits through the public writer and executable CLI', async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'note-raw-writer-'))), path = 'raw.note.md'
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'note-raw-writer-'))), path = 'raw.recall.md'
   const workspace = { id: 'workspace', hostId: 'local', path: root, name: 'Private Note', kind: 'folder' as const }
   const resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: root, zoneId: 'zone', zonePath: root, path }
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never)

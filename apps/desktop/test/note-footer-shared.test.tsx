@@ -30,7 +30,7 @@ async function fixture(partial = false) {
   const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never); cleanups.push(() => files.dispose())
   const metadata = new AgentMuxNotebookStore(join(root, 'catalog.sqlite'))
   const owner = new NotebookObservationOwner({ files, workspace: id => id === workspace.id ? workspace : undefined, metadata })
-  const resource = (id: string) => ({ hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: `${id}.note.md` })
+  const resource = (id: string) => ({ hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: `${id}.recall.md` })
   const shared = newNoteDocument('One shared original', 'shared', 'shared-body'); shared.kind = 'shared-block'; shared.title = 'Shared decision'
   shared.origin = { operationId: 'extract', sourceNoteId: 'source', sourcePath: resource('source').path, sourceRevision: noteHistoryRevision('Before extraction'), sourceBlockId: 'source-use' }
   await writeFile(join(root, resource('shared').path), serializeNoteDocument(shared))

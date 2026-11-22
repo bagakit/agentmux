@@ -30,7 +30,7 @@ async function fixture() {
   const store = new AgentMuxNotebookStore(join(root, 'notebooks.sqlite'))
   const observation = new NotebookObservationOwner({ files, workspace: () => workspace, metadata: store })
   const writer = new NoteFileWriter(files, { state: () => store.read(), owner: observation }, store)
-  const path = 'original.note.md', resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: root, path }
+  const path = 'original.recall.md', resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: root, path }
   const note = newNoteDocument('Original finding', 'original-note', 'first-block')
   note.content.content!.push({ type: 'paragraph', attrs: { blockId: 'untouched-block' }, content: [{ type: 'text', text: 'Keep this source' }] })
   return { root, workspace, files, store, observation, writer, path, resource, note }
@@ -64,7 +64,7 @@ it('external plain-text edits keep the known creator and do not claim an old Age
   expect(read.document.noteProvenance).toMatchObject({ status: 'unconfirmed', revision: read.document.revision, blocks: { 'first-block': { created: { actor }, lastEdited: null } } })
   const parsed = parseNoteFile(read.document); if (parsed.status !== 'valid') throw Error(parsed.message)
   expect(parsed.note.content.content![0]!.attrs!.provenance.lastEdited).toBeNull()
-  const wrong = parseNoteFile({ ...read.document, noteProvenance: { ...read.document.noteProvenance!, resource: { ...f.resource, path: 'another.note.md' } } })
+  const wrong = parseNoteFile({ ...read.document, noteProvenance: { ...read.document.noteProvenance!, resource: { ...f.resource, path: 'another.recall.md' } } })
   expect(wrong.status === 'valid' && wrong.note.content.content![0]!.attrs?.provenance).toBeFalsy()
 })
 it('returns written body and an honest recoverable attribution after SQLite recording fails', async () => {
@@ -127,7 +127,7 @@ it('uses the original public File service and Notebook content for exact revisio
 it('the actual executable CLI edits Markdown and observes the same saved authors, graph and exact target', async () => {
   const f = await fixture()
   const target = newNoteDocument('Original target finding', 'target-note', 'target-block')
-  const targetPath = 'target.note.md', targetResource = { ...f.resource, path: targetPath }
+  const targetPath = 'target.recall.md', targetResource = { ...f.resource, path: targetPath }
   await f.writer.write(f.workspace, { path: targetPath, content: serializeNoteDocument(target), expectedRevision: null }, { actor })
   await f.writer.write(f.workspace, { path: f.path, content: serializeNoteDocument(f.note), expectedRevision: null }, { actor })
   for (const [noteId, title, resource] of [[target.noteId, 'Target', targetResource], [f.note.noteId, 'Original', f.resource]] as const) {

@@ -43,7 +43,7 @@ async function fixture(mode: 'normal' | 'pending' | 'relocated' | 'pinned') {
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const original = join(root, 'original'), target = join(root, 'target'); await mkdir(original); await mkdir(target)
   const workspace: WorkspaceRecord = { id: '__notes__', hostId: 'local', path: original, name: 'Original Notes', kind: 'folder' }
-  const path = 'original.note.md', noteId = 'original-note', zoneId = 'original-zone'
+  const path = 'original.recall.md', noteId = 'original-note', zoneId = 'original-zone'
   const resource = { hostId: 'local', workspaceId: workspace.id, workspacePath: original, path }
   const storage = new AgentMuxNotesStorage(join(root, 'state', 'notes-location.json'), mode === 'pinned' ? target : original,
     mode === 'pending' ? { beforeSourceCleanup: async () => { throw Error('The original move acknowledgement is unavailable') } } : {})

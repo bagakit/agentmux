@@ -44,7 +44,7 @@ async function fixture(failAcknowledgement = false) {
 }
 it('initializes the original owner into Markdown, exact revision attribution and followers, then rejects the old same-Workspace write path', async () => {
   const f = await fixture(), snapshot = await f.owner.initialize()
-  const file = await readFile(join(f.directory, 'original.note.md'), 'utf8'), parsed = readNoteDocument(file)
+  const file = await readFile(join(f.directory, 'original.recall.md'), 'utf8'), parsed = readNoteDocument(file)
   expect(parsed.status).toBe('valid')
   if (parsed.status !== 'valid') throw new Error(parsed.message)
   expect(parsed.note.noteId).toBe(f.note.noteId)
@@ -63,11 +63,11 @@ it('initializes the original owner into Markdown, exact revision attribution and
   const save = vi.fn(async () => 'written')
   await expect(f.owner.write(f.configOwner.current.workspaces[0]!, { path: f.resource.path, content: f.bytes, expectedRevision: revision(f.bytes) }, save)).rejects.toMatchObject({ code: 'NOTE_RESOURCE_CHANGED' })
   expect(save).not.toHaveBeenCalled()
-  await f.owner.write(f.configOwner.current.workspaces[0]!, { path: 'original.note.md', content: file, expectedRevision: revision(file) }, save)
+  await f.owner.write(f.configOwner.current.workspaces[0]!, { path: 'original.recall.md', content: file, expectedRevision: revision(file) }, save)
   expect(save).toHaveBeenCalledOnce()
   const reopened = new NotesStorageOwner(f.configOwner, f.spatial, () => {}, new AgentMuxNotesStorage(f.storage.locatorPath, f.directory))
   await reopened.initialize()
-  expect(await readFile(join(f.directory, 'original.note.md'), 'utf8')).toBe(file)
+  expect(await readFile(join(f.directory, 'original.recall.md'), 'utf8')).toBe(file)
 })
 it('retains last original bytes after publication when Host acknowledgement fails and resumes the same operation with a fresh owner', async () => {
   const f = await fixture(true)
@@ -83,10 +83,10 @@ it('retains last original bytes after publication when Host acknowledgement fail
 })
 it('does not replace an occupied Markdown target or delete the original legacy Note', async () => {
   const f = await fixture()
-  await writeFile(join(f.directory, 'original.note.md'), 'unrelated original bytes')
+  await writeFile(join(f.directory, 'original.recall.md'), 'unrelated original bytes')
   const snapshot = await f.owner.initialize()
   expect(snapshot.conversionIssues).toContainEqual(expect.objectContaining({ noteId: f.note.noteId, resource: f.resource, message: expect.stringContaining('different bytes') }))
-  expect(await readFile(join(f.directory, 'original.note.md'), 'utf8')).toBe('unrelated original bytes')
+  expect(await readFile(join(f.directory, 'original.recall.md'), 'utf8')).toBe('unrelated original bytes')
   expect(await readFile(join(f.directory, f.resource.path), 'utf8')).toBe(f.bytes)
 })
 it('retains both legacy originals when another file claims the same Note identity', async () => {
@@ -96,7 +96,7 @@ it('retains both legacy originals when another file claims the same Note identit
   expect(result.conversionIssues?.filter(issue => issue.noteId === f.note.noteId)).toHaveLength(2)
   expect(await readFile(join(f.directory, f.resource.path), 'utf8')).toBe(f.bytes)
   expect(await readFile(join(f.directory, 'duplicate.note.json'), 'utf8')).toBe(f.bytes)
-  await expect(readFile(join(f.directory, 'original.note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(join(f.directory, 'original.recall.md'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 it('keeps remote and unavailable originals observable while healthy local conversion and saving remain available', async () => {
   const f = await fixture(), remote = { ...f.resource, hostId: 'original-remote', workspaceId: 'remote-workspace', path: 'remote.note.json' }
@@ -104,14 +104,14 @@ it('keeps remote and unavailable originals observable while healthy local conver
   catalog = applyNotebookChange(catalog, { operationId: 'register-unavailable', expectedRevision: catalog.revision, change: { kind: 'register', noteId: 'unavailable-note', title: 'Temporarily unavailable', resource: { ...f.resource, path: 'missing.note.json' } } }, { kind: 'user', id: 'original-person' }, fixtureTime(40))
   await writeFile(join(f.directory, 'notebooks.json'), JSON.stringify(catalog) + '\n')
   const observed = await f.owner.initialize(), store = new AgentMuxNotebookStore(undefined, f.storage)
-  expect(readNoteDocument(await readFile(join(f.directory, 'original.note.md'), 'utf8')).status).toBe('valid')
+  expect(readNoteDocument(await readFile(join(f.directory, 'original.recall.md'), 'utf8')).status).toBe('valid')
   expect((await store.read()).pages['remote-note']?.resource).toEqual(remote)
   expect(observed.conversionIssues).toEqual(expect.arrayContaining([
     expect.objectContaining({ noteId: 'remote-note', resource: remote, code: 'NOTE_CONVERSION_REMOTE' }),
     expect.objectContaining({ noteId: 'unavailable-note', code: 'ENOENT' })
   ]))
   const save = vi.fn(async () => 'saved')
-  await f.owner.write(f.configOwner.current.workspaces[0]!, { path: 'original.note.md', content: 'healthy draft', expectedRevision: 'saved' }, save)
+  await f.owner.write(f.configOwner.current.workspaces[0]!, { path: 'original.recall.md', content: 'healthy draft', expectedRevision: 'saved' }, save)
   expect(save).toHaveBeenCalledOnce()
   const reopened = new AgentMuxNotesStorage(f.storage.locatorPath, f.directory)
   expect((await reopened.inspect()).conversionIssues).toEqual(observed.conversionIssues)
@@ -133,18 +133,18 @@ it('adopts healthy scratch Markdown while retaining a bad local original, then a
   await f.configOwner.update(config => ({ ...config, workspaces: [...config.workspaces, { id: '__scratch__', name: 'Original scratch', hostId: 'local', path: scratchPath, kind: 'folder' as const }] }))
   const snapshot = await f.owner.initialize(), store = new AgentMuxNotebookStore(undefined, f.storage)
   const first = await store.read()
-  expect(first.pages[f.note.noteId]?.resource).toEqual({ ...f.resource, path: 'original.note.md' })
+  expect(first.pages[f.note.noteId]?.resource).toEqual({ ...f.resource, path: 'original.recall.md' })
   expect(first.pages['bad-original-note']?.resource).toEqual(bad)
   expect(snapshot.conversionIssues?.find(issue => issue.noteId === 'bad-original-note')?.resource).toEqual(bad)
   expect(await readFile(join(scratchPath, bad.path), 'utf8')).toBe(badBytes)
-  const saved = await readFile(join(f.directory, 'original.note.md'), 'utf8'), save = vi.fn(async () => 'written')
-  await f.owner.write(f.configOwner.current.workspaces.find(workspace => workspace.id === '__notes__')!, { path: 'original.note.md', content: saved, expectedRevision: revision(saved) }, save)
+  const saved = await readFile(join(f.directory, 'original.recall.md'), 'utf8'), save = vi.fn(async () => 'written')
+  await f.owner.write(f.configOwner.current.workspaces.find(workspace => workspace.id === '__notes__')!, { path: 'original.recall.md', content: saved, expectedRevision: revision(saved) }, save)
   expect(save).toHaveBeenCalledOnce()
   await writeFile(join(scratchPath, bad.path), JSON.stringify(newNoteDocument('Recovered original body', 'bad-original-note', 'bad-original-block')))
   const recovered = await f.owner.initialize(), second = await store.read()
-  expect(second.pages['bad-original-note']?.resource).toEqual({ ...f.resource, path: 'bad.note.md' })
+  expect(second.pages['bad-original-note']?.resource).toEqual({ ...f.resource, path: 'bad.recall.md' })
   expect(recovered.conversionIssues ?? []).toEqual([])
-  expect(readNoteDocument(await readFile(join(f.directory, 'bad.note.md'), 'utf8')).status).toBe('valid')
+  expect(readNoteDocument(await readFile(join(f.directory, 'bad.recall.md'), 'utf8')).status).toBe('valid')
 })
 it.each([
   { phase: 'prepared' as const, copy: false, source: true },
@@ -172,8 +172,8 @@ it.each([
   expect(recovered.kind).toBe('convert')
   const state = await new AgentMuxNotebookStore(undefined, f.storage).read()
   expect(state.operations[operationId + ':' + f.note.noteId]).toEqual(movedCatalog.operations[operationId + ':' + f.note.noteId])
-  expect(state.pages[f.note.noteId]?.resource).toEqual({ ...destination, path: 'original.note.md' })
-  expect(readNoteDocument(await readFile(join(target, 'original.note.md'), 'utf8')).status).toBe('valid')
+  expect(state.pages[f.note.noteId]?.resource).toEqual({ ...destination, path: 'original.recall.md' })
+  expect(readNoteDocument(await readFile(join(target, 'original.recall.md'), 'utf8')).status).toBe('valid')
   for (const file of recovered.files) {
     expect(await readFile(file.backup!, 'utf8')).toBe(f.bytes)
     await expect(readFile(file.source)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -203,7 +203,7 @@ it('mounted Notes settings shows the exact unavailable Note and retries conversi
       await changing
       await reading
     })
-    expect(readNoteDocument(await readFile(join(f.directory, 'missing.note.md'), 'utf8')).status).toBe('valid')
+    expect(readNoteDocument(await readFile(join(f.directory, 'missing.recall.md'), 'utf8')).status).toBe('valid')
     expect(change.mock.calls[0]?.[0]).toMatchObject({ directory: f.directory, expectedDirectory: f.directory })
     expect((await f.owner.inspect()).conversionIssues ?? []).toEqual([])
   } finally { await act(async () => root.unmount()); host.remove() }

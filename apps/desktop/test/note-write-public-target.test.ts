@@ -13,10 +13,10 @@ it('keeps the original base, operation and trusted actor through the exact Host 
     noteHistory: { eventId: operationId, batchId: operationId, status: 'committed' as const } }))
   const owner = new FileReadOwner({ workspace: () => workspace, catalog: async () => ({ zones: [{ zoneId: 'zone', workspaceId: workspace.id, kind: 'directory', hostId: 'local', directoryPath: workspace.path }], bindings: [] }) as never,
     files: { write, read: vi.fn(), listFiles: vi.fn() } })
-  const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, zoneId: 'zone', zonePath: workspace.path, path: 'page.note.md' }
+  const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, zoneId: 'zone', zonePath: workspace.path, path: 'page.recall.md' }
   const context = { actor: { kind: 'agent' as const, id: 'original-agent' } }, input = { zoneId: 'zone', path: resource.path, expectedResource: resource, content, expectedRevision, baseContent, operationId }
   expect(await owner.write(input, context)).toMatchObject({ resource, result: { status: 'written', noteHistory: { eventId: operationId } } })
   expect(write).toHaveBeenCalledExactlyOnceWith(workspace, { path: resource.path, content, expectedRevision, baseContent, operationId }, context)
-  await expect(owner.write({ ...input, expectedResource: { ...resource, zonePath: _historyFixturePath("fixture/rebound"), path: 'rebound/page.note.md' } }, context)).rejects.toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })
+  await expect(owner.write({ ...input, expectedResource: { ...resource, zonePath: _historyFixturePath("fixture/rebound"), path: 'rebound/page.recall.md' } }, context)).rejects.toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })
   expect(write).toHaveBeenCalledTimes(1)
 })

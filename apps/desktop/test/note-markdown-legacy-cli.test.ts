@@ -74,8 +74,8 @@ it('converts two original JSON Notes before the executable CLI reads, edits and 
   expect(converted.operation).toBeNull()
   expect(converted.conversionIssues ?? []).toEqual([])
   expect(converted.resourceChanges).toHaveLength(2)
-  const sourceMd = await readFile(join(directory, 'source.note.md'), 'utf8')
-  const targetMd = await readFile(join(directory, 'target.note.md'), 'utf8')
+  const sourceMd = await readFile(join(directory, 'source.recall.md'), 'utf8')
+  const targetMd = await readFile(join(directory, 'target.recall.md'), 'utf8')
   for (const [note, resource, bytes, markdown] of [[source, sourceResource, sourceBytes, sourceMd], [target, targetResource, targetBytes, targetMd]] as const) {
     expect(readNoteDocument(bytes).status).toBe('invalid')
     expect(converted.resourceChanges).toContainEqual({ noteId: note.noteId, from: resource, to: { ...resource, path: resource.path.replace(/\.json$/u, '.md') },
@@ -119,7 +119,7 @@ it('converts two original JSON Notes before the executable CLI reads, edits and 
   const before = await cli('notebook.inspect', ['notebook', 'inspect', '--note', source.noteId, '--content'])
   expect(before.resourceChanges).toEqual(converted.resourceChanges)
   expect(before.conversionIssues ?? []).toEqual([])
-  expect(before.pages[0]?.resource).toEqual({ ...sourceResource, path: 'source.note.md' })
+  expect(before.pages[0]?.resource).toEqual({ ...sourceResource, path: 'source.recall.md' })
   expect(before.content).toMatchObject({ status: 'read', revision: revision(sourceMd), actualNoteId: source.noteId,
     blockIds: ['source-block', 'pinned-block', 'original-embed-block'], noteProvenance: { status: 'recorded' } })
   if (before.content?.status !== 'read') throw new Error('Converted original content was not readable')
@@ -138,7 +138,7 @@ it('converts two original JSON Notes before the executable CLI reads, edits and 
     blockIds: [boundTarget.blockId], noteProvenance: { status: 'recorded', blocks: {
       [boundTarget.blockId]: target.content.content![0]!.attrs!.provenance
     } } })
-  const read = await cli('file.read', ['file', 'read', '--zone', 'original-zone', '--path', 'source.note.md', '--host', 'local', '--workspace', workspace.id, '--workspace-path', directory])
+  const read = await cli('file.read', ['file', 'read', '--zone', 'original-zone', '--path', 'source.recall.md', '--host', 'local', '--workspace', workspace.id, '--workspace-path', directory])
   expect(read.result.status).toBe('read')
   if (read.result.status !== 'read' || !read.resource) throw new Error('Converted original File read was not confirmed')
   expect(read.result.document.content).toBe(sourceMd)
@@ -146,7 +146,7 @@ it('converts two original JSON Notes before the executable CLI reads, edits and 
   const candidate = readNoteDocument(read.result.document.content)
   if (candidate.status !== 'valid') throw new Error(candidate.message)
   candidate.note.content.content![0]!.content = [{ type: 'text', text: 'CLI corrected original source finding' }]
-  const saved = await cli('file.write', ['file', 'write', '--zone', 'original-zone', '--path', 'source.note.md',
+  const saved = await cli('file.write', ['file', 'write', '--zone', 'original-zone', '--path', 'source.recall.md',
     '--resource', JSON.stringify(read.resource), '--expected-revision', read.result.document.revision], serializeNoteDocument(candidate.note))
   expect(saved.result).toMatchObject({ status: 'written', noteAttribution: { status: 'recorded' }, noteProvenance: { status: 'recorded' } })
   if (saved.result.status !== 'written') throw new Error('CLI CAS write was not confirmed')
@@ -161,7 +161,7 @@ it('converts two original JSON Notes before the executable CLI reads, edits and 
   expect(changed.lastEdited?.actor).toEqual(cliActor)
   expect(changed.lastEdited!.at).toBeGreaterThan(fixtureTime(10))
   for (const id of ['pinned-block', 'original-embed-block']) expect(after.content.noteProvenance!.blocks[id]).toEqual(beforeProvenance.blocks[id])
-  const finalMd = await readFile(join(directory, 'source.note.md'), 'utf8')
+  const finalMd = await readFile(join(directory, 'source.recall.md'), 'utf8')
   expect(finalMd).toBe(after.content.content)
   expect(revision(finalMd)).toBe(saved.result.revision)
   expect(finalMd).not.toBe(sourceMd)
@@ -180,7 +180,7 @@ it('converts two original JSON Notes before the executable CLI reads, edits and 
   expect(graph.completeness).toBe('complete'); expect(graph.references).toHaveLength(2)
   for (const [blockId, referenceId, mode] of [['pinned-block', 'original-inline-ref', 'link'], ['original-embed-block', 'original-embed-ref', 'embed']] as const) {
     expect(graph.references).toContainEqual(expect.objectContaining({ source: { noteId: source.noteId, blockId },
-      sourceResource: { ...sourceResource, path: 'source.note.md' }, target: { kind: 'block', ...boundTarget }, occurrence: { kind: 'stored', referenceId }, mode, resolution: 'resolved' }))
+      sourceResource: { ...sourceResource, path: 'source.recall.md' }, target: { kind: 'block', ...boundTarget }, occurrence: { kind: 'stored', referenceId }, mode, resolution: 'resolved' }))
   }
   const resolved = await cli('notebook.resolve', ['notebook', 'resolve', '--link', '[[Target #^target-block]]'])
   if (resolved.mode !== 'resolve') throw new Error('The exact original target was not resolved')
@@ -192,7 +192,7 @@ it('converts two original JSON Notes before the executable CLI reads, edits and 
     expect(await readFile(backup, 'utf8')).toBe(bytes)
     backups.push({ path: backup, revision: revision(bytes) })
   }
-  expect(await readFile(join(directory, 'target.note.md'), 'utf8')).toBe(targetMd)
+  expect(await readFile(join(directory, 'target.recall.md'), 'utf8')).toBe(targetMd)
   await persistEvidence({ accepted: true, sourceRevision: revision(sourceMd), savedRevision: saved.result.revision,
     targetRevision: revision(targetMd), backups, beforeProvenance, afterProvenance: after.content.noteProvenance,
     originalOperations: originalCatalog.operations, originalFollowers: originalCatalog.pages[source.noteId]!.followers,

@@ -23,7 +23,7 @@ import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM(), workspace = composerConfig.workspaces[0]!, initialLibrary = useNotebookLibrary.getState()
 const spaceId = directoryIdentity(workspace.hostId, workspace.path), zoneId = homeZoneId(spaceId)
-const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'shared/source.note.md' }
+const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'shared/source.recall.md' }
 const from = { displayWorkspaceId: workspace.id, groupId: 'attachment-group', tabId: 'source-tab', regionId: 'source-region' }
 const to = { ...from, tabId: 'attachment-tab', regionId: 'attachment-region' }
 const note = newNoteDocument('', 'attachment-navigation', 'link-block', 'Source')

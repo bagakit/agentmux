@@ -74,7 +74,7 @@ it('keeps an unfocused empty formula and a read-only formula from claiming keybo
   const pos = editor.state.doc.firstChild!.nodeSize
   await act(async () => { editor.commands.setNodeSelection(pos) })
   expect(input(true)).toBeNull(); expect(document.activeElement).toBe(other)
-  await dom.render(<NoteReader content={serializeNoteDocument(note)} path="formula.note.md" workspaceId="notes" revision="original" />)
+  await dom.render(<NoteReader content={serializeNoteDocument(note)} path="formula.recall.md" workspaceId="notes" revision="original" />)
   expect(dom.container.querySelector('[aria-label="Edit block formula"]')).toBeNull()
   expect(input(true)).toBeNull()
 })
@@ -130,9 +130,9 @@ it.each([false, true])('keeps the %s formula source input mounted and focused ac
     const [document, setDocument] = useState(() => {
       const content = serializeNoteDocument(note), revision = fileUploadRevision(new TextEncoder().encode(content))
       const author = { actor: { kind: 'user' as const, id: 'saved-author' }, at: 1 }
-      return { path: 'formula.note.md', content, revision, noteProvenance: {
+      return { path: 'formula.recall.md', content, revision, noteProvenance: {
         status: 'recorded' as const, noteId: note.noteId, revision,
-        resource: { hostId: 'local', workspaceId: 'notes', workspacePath: new URL("notes", new URL('/', import.meta.url)).pathname, path: 'formula.note.md' },
+        resource: { hostId: 'local', workspaceId: 'notes', workspacePath: new URL("notes", new URL('/', import.meta.url)).pathname, path: 'formula.recall.md' },
         blocks: Object.fromEntries(note.content.content!.map(block => [block.attrs!.blockId, { created: author, lastEdited: author }]))
       } }
     })

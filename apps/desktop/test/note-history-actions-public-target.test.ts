@@ -6,7 +6,7 @@ import type { WorkspaceRecord, WorkspaceFileRestoreInput, WorkspaceFileUndoInput
 
 afterEach(() => vi.restoreAllMocks())
 const workspace: WorkspaceRecord = { id: 'original-workspace', hostId: 'local', path: _historyFixturePath("fixture"), name: 'Original', kind: 'folder' }
-const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, zoneId: 'zone', zonePath: workspace.path, path: 'page.note.md' }
+const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, zoneId: 'zone', zonePath: workspace.path, path: 'page.recall.md' }
 const expectedRevision = fileUploadRevision(new TextEncoder().encode('original observed body'))
 const context = { actor: { kind: 'agent' as const, id: 'trusted-agent' } }
 const common = { zoneId: resource.zoneId, path: resource.path, expectedResource: resource, noteId: 'original-note', expectedRevision, operationId: 'original-action' }
@@ -20,7 +20,7 @@ it('forwards exact restore and undo selections through the original mapping and 
   expect(restore).toHaveBeenCalledExactlyOnceWith(workspace, { path: resource.path, noteId: common.noteId, expectedRevision, operationId: common.operationId, eventId: selectedEvent.eventId }, context)
   expect(await owner.undo(selectedBatch, context)).toEqual({ resource, result: reply })
   expect(undo).toHaveBeenCalledExactlyOnceWith(workspace, { path: resource.path, noteId: common.noteId, expectedRevision, operationId: common.operationId, batchId: selectedBatch.batchId, batchLastEventId: selectedBatch.batchLastEventId }, context)
-  const rebound = { ...resource, zonePath: _historyFixturePath("fixture/rebound"), path: 'rebound/page.note.md' }
+  const rebound = { ...resource, zonePath: _historyFixturePath("fixture/rebound"), path: 'rebound/page.recall.md' }
   await expect(owner.restore({ ...selectedEvent, expectedResource: rebound }, context)).rejects.toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })
   await expect(owner.undo({ ...selectedBatch, expectedResource: rebound }, context)).rejects.toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })
   expect(restore).toHaveBeenCalledTimes(1); expect(undo).toHaveBeenCalledTimes(1)

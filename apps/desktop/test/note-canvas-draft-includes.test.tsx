@@ -15,7 +15,7 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM(), workspace = composerConfig.workspaces[0]!
-const resource = (noteId: string) => ({ noteId, hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: noteId + '.note.md' })
+const resource = (noteId: string) => ({ noteId, hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: noteId + '.recall.md' })
 const source = resource('source-draft'), host = resource('host-draft'), key = (target: typeof source) => documentKey(target.workspaceId, target.path)
 const paragraph = (blockId: string, text: string): JSONContent => ({ type: 'paragraph', attrs: { blockId }, content: [{ type: 'text', text }] })
 const heading = (blockId: string, level: number, text: string): JSONContent => ({ type: 'heading', attrs: { blockId, level }, content: [{ type: 'text', text }] })
@@ -88,7 +88,7 @@ it('rejects remapped source resources and changed occurrence targets without bor
   expect(select(useAppStore.getState()).includes[0]?.status).toBe('read')
   const state = useAppStore.getState(), wrongConfig = { ...state.config!, workspaces: state.config!.workspaces.map(value => value.id === source.workspaceId ? { ...value, hostId: 'another-host' } : value) }
   expect(select({ ...state, config: wrongConfig }).includes).toEqual([])
-  const changed = { ...current(host), content: current(host).content.replace(include.path, 'another.note.md') }
+  const changed = { ...current(host), content: current(host).content.replace(include.path, 'another.recall.md') }
   const altered = { ...state, documents: { ...state.documents, [key(host)]: changed } }
   expect(noteCanvasDraftIncludeSelector(host, changed.content)(altered).includes).toEqual([])
   expect(noteCanvasDraftIncludeSelector({ ...host, noteId: 'another-note' }, content)(state).includes).toEqual([])

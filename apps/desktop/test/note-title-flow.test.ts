@@ -21,7 +21,7 @@ afterEach(async()=>{for(const child of children.splice(0))if(child.exitCode===nu
 const actor={kind:'user' as const,id:'person'}
 async function fixture(workspaceId = 'notes'){
   const root=await realpath(await mkdtemp(join(tmpdir(),'amx-title-')));roots.push(root)
-  const workspace:WorkspaceRecord={id:workspaceId,hostId:'local',path:root,name:'Private Notes',kind:'folder'},resource={hostId:'local',workspaceId,workspacePath:root,path:'page.note.md'}
+  const workspace:WorkspaceRecord={id:workspaceId,hostId:'local',path:root,name:'Private Notes',kind:'folder'},resource={hostId:'local',workspaceId,workspacePath:root,path:'page.recall.md'}
   const files=new WorkspaceFiles(()=>({kind:'local'} as ExecutionHost));fileOwners.push(files)
   let titleWriter!:NoteTitleFileWriter,writes=0
   const title:NoteTitlePort={inspect:id=>titleWriter.inspect(id),write:intent=>{writes++;return titleWriter.write(workspace,intent)},current:(id,r)=>titleWriter.current(workspace,id,r)}
@@ -63,7 +63,7 @@ it('publishes journal metadata through the CLI from the saved Note, and holds an
   const f = await fixture('__notes__')
   const noteId = 'independent-daily', blockId = 'journal-body'
   const day = new Date(0).toISOString().slice(0, 10), nextDay = new Date(86_400_000).toISOString().slice(0, 10)
-  const resource = { ...f.resource, path: 'renamed-journal.note.md' }, attempted = 'second-journal.note.md'
+  const resource = { ...f.resource, path: 'renamed-journal.recall.md' }, attempted = 'second-journal.recall.md'
   const observation = new NotebookObservationOwner({ workspace: id => id === f.workspace.id ? f.workspace : undefined, files: f.files })
   const writer = new NoteFileWriter(f.files, undefined, f.store)
   const original = { ...newNoteDocument('Saved in its own file', noteId, blockId, 'Journal original'), journalDay: day }
@@ -210,7 +210,7 @@ describe('file title is authoritative through original Notebook apply',()=>{
     expect(replay,JSON.stringify(replay)).toMatchObject({status:'recorded',resource:moved,history:{status:'committed'}})
     await writer.write(workspace,{operationId:'later-C',noteId:'note',resource:moved,title:'C',actor})
     expect((await store.apply(f.input,actor)).pages.note).toMatchObject({resource:moved,title:'C'})
-    const wrong=new NoteTitleFileWriter({write:f.files.write.bind(f.files),read:async(...args)=>{const read=await f.files.read(...args);return read.status==='read'?{...read,document:{...read.document,path:'other.note.md'}}:read}},store)
+    const wrong=new NoteTitleFileWriter({write:f.files.write.bind(f.files),read:async(...args)=>{const read=await f.files.read(...args);return read.status==='read'?{...read,document:{...read.document,path:'other.recall.md'}}:read}},store)
     expect(await wrong.current(workspace,'note',moved)).toMatchObject({status:'identity-mismatch'})
     expect(await wrong.write(workspace,{operationId:'wrong-reader',noteId:'note',resource:moved,title:'Wrong',actor})).toMatchObject({status:'unavailable'})
     expect(titleOf(await readFile(join(destination,moved.path),'utf8'))).toBe('C')
@@ -223,7 +223,7 @@ describe('file title is authoritative through original Notebook apply',()=>{
     if(saved.status!=='written')throw Error('fixture authored body failed')
     await f.store.apply(f.input,actor)
     const before=await f.store.readHistory({noteId:'note',resource:f.resource}),original=await f.store.readHistoryOperation(noteTitleEventId('rename-B'))
-    const moved={...f.resource,path:'moved.note.md'}
+    const moved={...f.resource,path:'moved.recall.md'}
     async function move(from:typeof moved,to:typeof moved,operationId:string){
       expect(await f.files.move(f.workspace,f.workspace,{source:{workspaceId:f.workspace.id,path:from.path},destination:{workspaceId:f.workspace.id,path:to.path}})).toEqual({status:'moved'})
       return f.store.apply({expectedRevision:(await f.store.read()).revision,operationId,change:{kind:'relocate',noteId:'note',from,resource:to}},actor)

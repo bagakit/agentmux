@@ -32,7 +32,7 @@ import { NoteViewToolbarContext } from '../src/renderer/src/lib/note-view-toolba
 
 const dom = composerDOM(), initialLibrary = useNotebookLibrary.getState()
 const workspace = composerConfig.workspaces[0]!
-const original: NoteFileTarget = { workspaceId: workspace.id, hostId: workspace.hostId, workspacePath: workspace.path, path: 'original.note.md', noteId: 'reading-original' }
+const original: NoteFileTarget = { workspaceId: workspace.id, hostId: workspace.hostId, workspacePath: workspace.path, path: 'original.recall.md', noteId: 'reading-original' }
 const from: Reference = { displayWorkspaceId: workspace.id, groupId: 'reading-group', tabId: 'reading-original-tab', regionId: 'reading-original-region' }
 const to: Reference = { ...from, tabId: 'reading-target-tab', regionId: 'reading-target-region' }
 const onward: Reference = { ...from, tabId: 'reading-onward-tab', regionId: 'reading-onward-region' }
@@ -62,7 +62,7 @@ function LinkSurface({ active = true, sourceIdentity = 'original', target = 'ind
 beforeEach(() => {
   resetJourney(); vi.stubGlobal('Worker', NoteSnapshotTestWorker)
   const tabs = Object.fromEntries([from, to, onward].map(reference => [reference.tabId, createWorkbenchTab(reference.tabId, {
-    kind: 'file', regionId: reference.regionId, workspaceId: workspace.id, path: reference === from ? original.path : reference === to ? 'target.note.md' : 'onward.note.md'
+    kind: 'file', regionId: reference.regionId, workspaceId: workspace.id, path: reference === from ? original.path : reference === to ? 'target.recall.md' : 'onward.recall.md'
   })]))
   useAppStore.setState({ config: composerConfig, activeWorkspaceId: workspace.id, mainSurface: 'recall',
     tabs, layouts: { [workspace.id]: createWorkspaceLayout(from.groupId, [from.tabId, to.tabId, onward.tabId]) },
@@ -86,15 +86,15 @@ async function originalSharedOwner() {
   const metadata = new AgentMuxNotebookStore(join(root, 'catalog.json'))
   const shared = { ...newNoteDocument('Independent saved content', 'independent-shared', 'inside-shared', 'Shared readable label'), kind: 'shared-block' as const }
   const host = newNoteDocument('', 'registered-host', 'host-block')
-  host.content.content = [{ type: 'noteInclude', attrs: { blockId: 'host-block', referenceId: 'saved-use', noteId: shared.noteId, path: 'shared.note.md' } }]
-  await writeFile(join(root, 'host.note.md'), serializeNoteDocument(host)); await writeFile(join(root, 'shared.note.md'), serializeNoteDocument(shared))
+  host.content.content = [{ type: 'noteInclude', attrs: { blockId: 'host-block', referenceId: 'saved-use', noteId: shared.noteId, path: 'shared.recall.md' } }]
+  await writeFile(join(root, 'host.recall.md'), serializeNoteDocument(host)); await writeFile(join(root, 'shared.recall.md'), serializeNoteDocument(shared))
   await metadata.apply({ operationId: 'register-host', expectedRevision: (await metadata.read()).revision,
-    change: { kind: 'register', noteId: host.noteId, title: 'Host', resource: { hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: 'host.note.md' } } }, { kind: 'user', id: 'reader' })
+    change: { kind: 'register', noteId: host.noteId, title: 'Host', resource: { hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: 'host.recall.md' } } }, { kind: 'user', id: 'reader' })
   const state = await metadata.read(), owner = new NotebookObservationOwner({ workspace: () => ownerWorkspace, files, metadata })
   const graph = await owner.graph(state, {})
   expect(graph.observations.find(item => item.noteId === shared.noteId)).toMatchObject({ kind: 'shared-block', fileIdentity: 'confirmed' })
   expect(state.pages[shared.noteId]).toBeUndefined()
-  return { state, owner, shared, resource: { hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: 'shared.note.md' } }
+  return { state, owner, shared, resource: { hostId: 'local', workspaceId: workspace.id, workspacePath: root, path: 'shared.recall.md' } }
 }
 
 it('opens an uncatalogued shared content link from the actual observation owner without synthesizing a page', async () => {
@@ -207,20 +207,20 @@ it.each(['applied', 'unconfirmed', 'later-navigation', 'cancelled-read'] as cons
   layout.root = { type: 'split', direction: 'horizontal', ratio: 0.5, first: { type: 'leaf', groupId: from.groupId }, second: { type: 'leaf', groupId: otherGroup } }
   layout.groups.push({ ...layout.groups[0]!, id: otherGroup, tabOrder: [to.tabId], activeTabId: to.tabId, recentTabIds: [to.tabId] })
   const tabs = Object.fromEntries([from, to].map(reference => [reference.tabId, { ...createWorkbenchTab(reference.tabId, { kind: 'file', regionId: reference.regionId,
-    workspaceId: workspace.id, path: reference === from ? original.path : 'target.note.md' }), space: { spaceId, zoneId } }]))
+    workspaceId: workspace.id, path: reference === from ? original.path : 'target.recall.md' }), space: { spaceId, zoneId } }]))
   const catalog: NotebookState = emptyNotebookState()
   catalog.pages['target-note'] = { noteId: 'target-note', notebookId: 'quick-notes', parentNoteId: null, title: 'Original target',
-    resource: { ...original, path: 'target.note.md' }, workface: { zoneId, workspaceId: workspace.id }, sources: [], topics: [], createdAt: 1, updatedAt: 1 }
+    resource: { ...original, path: 'target.recall.md' }, workface: { zoneId, workspaceId: workspace.id }, sources: [], topics: [], createdAt: 1, updatedAt: 1 }
   useNotebookLibrary.setState({ state: catalog })
   useAppStore.setState({ mainSurface: 'recall', layouts: { [workspace.id]: layout }, tabs,
     documents: { [documentKey(workspace.id, original.path)]: { ...draft, content: serializeNoteDocument(link) },
-      [documentKey(workspace.id, 'target.note.md')]: { path: 'target.note.md', content: serializeNoteDocument(target), revision: 'target-revision' } },
+      [documentKey(workspace.id, 'target.recall.md')]: { path: 'target.recall.md', content: serializeNoteDocument(target), revision: 'target-revision' } },
     spaceZoneBindings: {}, scratchTopicSnapshots: {}, spatialRequests: {}, recallZoneSelection: { zoneId, selection: [{ tabId: from.tabId, regionId: from.regionId }], active: { tabId: from.tabId, regionId: from.regionId } } })
   const projection = { entity: { kind: 'zone' as const, zoneId }, presentationId: 'recall-workbench', displayWorkspaceId: workspace.id,
     catalog: spatialCatalog(useAppStore.getState(), []), selection: [from], onSelect: vi.fn((reference: Reference) => {
       if (outcome === 'applied') useAppStore.getState().setRecallZoneSelection({ zoneId, selection: [reference], active: reference })
     }) }
-  const readResult = { status: 'read' as const, document: { path: 'target.note.md', content: serializeNoteDocument(target), revision: 'target-revision' } }
+  const readResult = { status: 'read' as const, document: { path: 'target.recall.md', content: serializeNoteDocument(target), revision: 'target-revision' } }
   let release!: (result: typeof readResult) => void
   const read = vi.spyOn(api.files, 'read').mockResolvedValue(readResult)
   if (outcome === 'later-navigation' || outcome === 'cancelled-read') read.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))

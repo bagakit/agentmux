@@ -35,12 +35,12 @@ async function original() {
   const files = new WorkspaceFiles(() => new LocalExecutionHost()); owners.push(files)
   const writer = new NoteFileWriter(files, undefined, new AgentMuxNotebookStore(join(path, 'notes.sqlite')))
   const note = newNoteDocument('Original paragraph', 'original', 'authored')
-  const created = await writer.write(workspace, { path: 'original.note.md', content: serializeNoteDocument(note), expectedRevision: null }, { actor: creator })
+  const created = await writer.write(workspace, { path: 'original.recall.md', content: serializeNoteDocument(note), expectedRevision: null }, { actor: creator })
   expect(created.status).toBe('written'); if (created.status !== 'written') throw Error('Original write failed')
   note.content.content![0]!.content![0]!.text = 'Reviewed paragraph'
-  const edited = await writer.write(workspace, { path: 'original.note.md', content: serializeNoteDocument(note), expectedRevision: created.revision }, { actor: editorActor })
+  const edited = await writer.write(workspace, { path: 'original.recall.md', content: serializeNoteDocument(note), expectedRevision: created.revision }, { actor: editorActor })
   expect(edited.status).toBe('written')
-  const read = await writer.read(workspace, 'original.note.md'); expect(read.status).toBe('read')
+  const read = await writer.read(workspace, 'original.recall.md'); expect(read.status).toBe('read')
   if (read.status !== 'read') throw Error('Original read failed')
   const parsed = parseNoteFile(read.document); if (parsed.status !== 'valid') throw Error('Original must parse')
   return { document: read.document, note: parsed.note, writer, workspace }
@@ -147,12 +147,12 @@ it.each(['rich editor', 'reader'] as const)('keeps checked-item and paragraph au
     { type: 'bulletList', content: [{ type: 'listItem', attrs: { blockId: 'plain-item' }, content: [p('plain-body', 'Plain item text')] }] },
     { type: 'codeBlock', attrs: { blockId: 'human-code' }, content: [{ type: 'text', text: 'Original code' }] },
     { type: 'blockquote', attrs: { blockId: 'quote' }, content: [p('quote-body', 'Original quote')] }]
-  const created = await f.writer.write(f.workspace, { path: 'items.note.md', content: serializeNoteDocument(note), expectedRevision: null }, { actor: human })
+  const created = await f.writer.write(f.workspace, { path: 'items.recall.md', content: serializeNoteDocument(note), expectedRevision: null }, { actor: human })
   if (created.status !== 'written') throw Error('Original list write must succeed')
   note.content.content![0]!.content![0]!.attrs!.checked = true
-  const checked = await f.writer.write(f.workspace, { path: 'items.note.md', content: serializeNoteDocument(note), expectedRevision: created.revision }, { actor: editorActor })
+  const checked = await f.writer.write(f.workspace, { path: 'items.recall.md', content: serializeNoteDocument(note), expectedRevision: created.revision }, { actor: editorActor })
   if (checked.status !== 'written') throw Error('Checked-only write must succeed')
-  const read = await f.writer.read(f.workspace, 'items.note.md')
+  const read = await f.writer.read(f.workspace, 'items.recall.md')
   if (read.status !== 'read') throw Error('Original list must read')
   const parsed = parseNoteFile(read.document)
   if (parsed.status !== 'valid') throw Error('Original list must parse')

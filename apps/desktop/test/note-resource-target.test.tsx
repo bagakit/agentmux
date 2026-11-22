@@ -21,10 +21,10 @@ import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 function fixture(worktree = false) {
   const root = fixturePath('note-resource-target'), workspace = { id: '__notes__', hostId: 'local', path: root + (worktree ? '/worktree' : ''), name: 'Notebook', kind: worktree ? 'worktree' as const : 'folder' as const, ...(worktree ? { repoPath: root } : {}) }
   const spaceId = directoryIdentity(workspace.hostId, workspace.repoPath ?? workspace.path), defaultZoneId = workspaceZoneId(spaceId, workspace.id), pageZoneId = 'page-workface-zone'
-  const tab = { ...createWorkbenchTab('original-page', { kind: 'file', regionId: 'original-region', workspaceId: workspace.id, path: 'original.note.md' }), space: { spaceId, zoneId: pageZoneId } }
+  const tab = { ...createWorkbenchTab('original-page', { kind: 'file', regionId: 'original-region', workspaceId: workspace.id, path: 'original.recall.md' }), space: { spaceId, zoneId: pageZoneId } }
   const state: SpatialWorkbench = { config: { ...composerConfig, workspaces: [workspace] }, sessions: [], tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('notebook-group', [tab.id]) },
     spaceZoneBindings: { [pageZoneId]: { spaceId, workspaceId: workspace.id, directoryPath: workspace.path, relations: { [spaceId]: false } } }, spatialRequests: {} }
-  const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'original.note.md' }
+  const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: 'original.recall.md' }
   return { state, workspace, resource, defaultZoneId, pageZoneId, spaceId }
 }
 function unavailableDefault(f: ReturnType<typeof fixture>) {
