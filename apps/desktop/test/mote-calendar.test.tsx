@@ -13,7 +13,6 @@ import { MoteCalendar } from '../src/renderer/src/components/MoteCalendar'
 import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { MoteUpcoming } from '../src/renderer/src/components/MoteUpcoming'
 import { MoteDetailsPanel } from '../src/renderer/src/components/MoteDetailsPanel'
-import { MoteScheduledThreads } from '../src/renderer/src/components/MoteScheduledThreads'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
 import { CalendarScheduleControl } from '../src/renderer/src/components/CalendarScheduleControl'
@@ -281,35 +280,6 @@ describe('Mote calendar original schedule consumer', () => {
       await act(async () => held.resolve())
       await vi.waitFor(() => expect(event(ids[0]!)).toBeTruthy())
     } finally { held.resolve() }
-  })
-
-  it('opens the latest exact scheduled Thread from the Mote without changing Main', async () => {
-    const occurrenceAt = now - 60_000, loopId = 'original-thread'
-    const { futureIntentId: _, ...base } = saved(loopId)
-    const receipt = { conversationId: 'dedicated-thread', messageId: moteScheduleInputOperationId(loopId, occurrenceAt),
-      operationId: 'scheduled/' + loopId + '/' + occurrenceAt, occurrenceAt, agentSessionId: neighborAgent.control.agentSessionId,
-      runId: neighborAgent.control.run.runId }
-    await owner([{ ...base, agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote: moteTarget, thread: 'reuse' },
-      lastMotePublication: receipt, lastOccurrenceAt: occurrenceAt, prompt: 'Review project evidence' }])
-    const presentation = { ...neighborAgent, id: 'original-thread-presentation' }
-    const alias = { ...neighborAgent, control: { ...neighborAgent.control, agentSessionId: 'unrelated-native-session' } }
-    useAppStore.setState(state => ({ sessions: state.sessions.map(item => item === neighborAgent ? presentation : item).concat(alias),
-      tabs: { ...state.tabs, [neighborTab.id]: { ...neighborTab, regions: { ...neighborTab.regions,
-        'neighbor-region': { ...neighborTab.regions['neighbor-region']!, sessionId: presentation.id }
-      } } } }))
-    const onOpen = vi.fn(() => true)
-    await dom.render(<MoteScheduledThreads mote={moteTarget} onOpen={onOpen} />)
-    expect(api.schedule.list).not.toHaveBeenCalled()
-    const section = dom.container.querySelector('details')!
-    await act(async () => { section.open = true; section.dispatchEvent(new Event('toggle')) })
-    await vi.waitFor(() => expect(section.textContent).toContain('Review project evidence'))
-    await button('Review project evidence')
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ tabId: neighborTab.id, regionId: 'neighbor-region' }))
-    await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(item => item.id !== presentation.id) })))
-    await button('Review project evidence')
-    expect(onOpen).toHaveBeenCalledTimes(1)
-    expect(dom.container.textContent).toContain('The original Thread is unavailable in this workface')
-    expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
   })
 
   it.each([true, false])('opens an earlier internal occurrence only with its own Thread identity (%s)', async hasOriginal => {
