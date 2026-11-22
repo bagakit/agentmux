@@ -261,7 +261,7 @@ import type { AgentMuxMessageApplication } from './agent-message-envelope.js'
 import type { AgentMuxCreationOrigin } from './agent-creation-admission.js';
 import type { AgentMuxHostExecutorOwner } from './executor-owner.js'
 import type { AgentContextWindowUsage, AgentExecutorConfig } from './types.js'
-import type { AgentMuxHostExecutorConfigureInput, AgentMuxHostExecutorRemoveInput } from './executor-contract.js'
+import { executorAllowsInteraction, type AgentMuxHostExecutorConfigureInput, type AgentMuxHostExecutorRemoveInput } from './executor-contract.js'
 
 /** Zero means no authoritative observation has been recorded. */
 const unobservedTimestamp = 0
@@ -6728,8 +6728,12 @@ export class AgentMuxClient {
       const session = await this.completePreparedCreate(pending, await this.inspectPreparedCreation(pending))
       return { session: this.projectSession(session), creation: session.creation!, promptConfirmed: creationPromptConfirmed(session.creation!, contextRequested) }
     }
-    if (input.terminalOnly && this.providers.get(input.providerId).managedStructured?.selects(input.launchOptions)) {
-      throw new AgentMuxError('The selected Executor is configured for Terminal. Choose Terminal or a different Executor.', 'AGENT_EXECUTOR_INTERACTION_UNSUPPORTED')
+    if (input.terminalOnly) {
+      const selected = this.providers.get(input.providerId)
+      if (!executorAllowsInteraction(selected.catalog.launchOptions, input.launchOptions?.interaction, input.terminalOnly) ||
+          selected.managedStructured?.selects(input.launchOptions)) {
+        throw new AgentMuxError('The selected Executor is configured for Terminal. Choose a Terminal interaction or a different Executor.', 'AGENT_EXECUTOR_INTERACTION_UNSUPPORTED')
+      }
     }
     // A new SID cannot stand in for the original namespace cut, even for an empty create.
     if (input.inputRuntimeId !== undefined && input.inputRuntimeId !== (await this.agentCreationAuthority()).runtimeId) throw new AgentMuxError('The original input belongs to another semantic Runtime.', 'RUNTIME_OWNER_MISMATCH')

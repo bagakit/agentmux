@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { ANTIGRAVITY_LAUNCH_OPTIONS } from './launch-options.js'
+import { ANTIGRAVITY_LAUNCH_OPTIONS, ANTIGRAVITY_TERMINAL_IMMEDIATE, antigravitySettingsArgument } from './launch-options.js'
 import { sameAntigravityTranscriptPair } from './transcript-source.js'
 
 export function acceptsAntigravityV1VersionTwo(result: Readonly<Record<string, unknown>>): boolean {
@@ -14,6 +14,8 @@ export function isAntigravityQuestionToolCall(id: string): boolean {
 }
 
 import type { ProviderHookServices } from '../hook-services.js'
+
+const nativeJson = JSON as JSON & { rawJSON(source: string): unknown }
 
 export const antigravityAcp = {
   protocolId: 'antigravity-acp.v1',
@@ -99,9 +101,34 @@ function managedHookPlan(services: ProviderHookServices<'antigravity'>, targetRo
 }
 
 export function antigravityProvider(services: ProviderHookServices<'antigravity'> & {
+  AgentMuxError: new (message: string, code: string) => Error
   buildPromptInputPayload(prompt: string): string
 }) {
   return {
+    launchOptionsForReopen: (choices: { interaction?: string } | undefined) => choices?.interaction === ANTIGRAVITY_TERMINAL_IMMEDIATE.id
+      ? { interaction: ANTIGRAVITY_TERMINAL_IMMEDIATE.id } : undefined,
+    terminalSettingsArgs(args: readonly string[], interaction: string | undefined): string[] | undefined {
+      if (interaction !== ANTIGRAVITY_TERMINAL_IMMEDIATE.id) return
+      const settings = ANTIGRAVITY_TERMINAL_IMMEDIATE.settings
+      const existing = antigravitySettingsArgument(args)
+      if (!existing) return [`--settings=${JSON.stringify(settings)}`, ...args]
+      if (existing.value?.trimStart().startsWith('{')) {
+        let authored: Record<string, unknown> | undefined
+        try {
+          authored = JSON.parse(existing.value, (_key, item: unknown, context?: { source: string }) =>
+            typeof item === 'number' ? nativeJson.rawJSON(context!.source) : item)
+        }
+        catch { /* AGY owns diagnostics for malformed authored settings. */ }
+        if (authored) {
+          if (authored.queuedMessages === settings.queuedMessages) return
+          return [...args.slice(0, existing.offset), `--settings=${JSON.stringify({ ...authored, ...settings })}`,
+            ...args.slice(existing.offset + existing.length)]
+        }
+      }
+      throw new services.AgentMuxError(
+        'Choose Terminal to use this Executor’s Antigravity --settings argument. To join the current turn, set queuedMessages to send-immediately in those settings.',
+        'AGENT_LAUNCH_OPTION_CONFLICT')
+    },
     planLocalHooks: (targetRoot: string) => managedHookPlan(services, targetRoot),
     catalog: {
       id: 'antigravity', label: 'Antigravity', executable: 'agy', expectedProcess: 'agy',

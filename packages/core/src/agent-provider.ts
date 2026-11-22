@@ -298,6 +298,8 @@ export type AgentProvider = {
     assertCurrent(): Promise<void>
   }, request: AgentTerminalFrontendRecoveryRequest): Promise<AgentTerminalFrontendObservation>
   resolveLaunchArgv(selections: LaunchOptionSelection): string[]
+  /** Provider-selected startup policy to retain when reopening the original native conversation. */
+  launchOptionsForReopen?(selections: LaunchOptionSelection | undefined): LaunchOptionSelection | undefined
   planPromptInput(prompt: string, context?: { execution?: AgentPromptExecution; currentTerminal?: true }): AgentPromptInputPlan
   /** Provider owns native terminal decoding; unavailable refuses only this immediate operation. */
   inspectPromptExecution?(screen: AgentTerminalScreenSnapshot, strategy?: NonNullable<AgentCatalogEntry['capabilities']['promptExecution']>['immediate']): AgentPromptExecutionContext
@@ -334,6 +336,7 @@ export type AgentProviderDefinition = {
   buildArgs(prompt: string, args: readonly string[]): string[]
   hook: AgentNativeHookSpecification
   launchOptions?: readonly LaunchOptionDeclaration[]
+  launchOptionsForReopen?: AgentProvider['launchOptionsForReopen']
   terminalHandshake?: AgentTerminalHandshake
   terminalPromptRender?: AgentTerminalPromptRenderMatcher
   promptPayloadConsumption?: AgentProviderPromptPayloadConsumption
@@ -608,6 +611,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.prepareToolExecutionLaunch ? { prepareToolExecutionLaunch: definition.prepareToolExecutionLaunch } : {}),
     ...(definition.prepareExecutionHelper ? { prepareExecutionHelper: definition.prepareExecutionHelper } : {}),
     ...(definition.prepareManagedLaunch ? { prepareManagedLaunch: definition.prepareManagedLaunch } : {}),
+    ...(definition.launchOptionsForReopen ? { launchOptionsForReopen: definition.launchOptionsForReopen } : {}),
     ...(definition.planQuestionReply ? { planQuestionReply: definition.planQuestionReply } : {}),
     ...(definition.prepareNativeInput ? { prepareNativeInput: definition.prepareNativeInput } : {}),
     ...(definition.promptPayloadConsumption ? { promptPayloadConsumption: definition.promptPayloadConsumption } : {}),

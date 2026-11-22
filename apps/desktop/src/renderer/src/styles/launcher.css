@@ -244,7 +244,7 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
 .launcher-file-references__directory { display: flex; align-items: center; gap: var(--sp-3); margin-block: var(--sp-4); color: var(--text-3); font: var(--fs-meta)/1.5 var(--font-mono); }
 .launcher-file-references__directory span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.launch-refine__choice-menu { width: min(320px, var(--radix-dropdown-menu-content-available-width)); }
+.launch-refine__choice-menu.selection-field__menu { width: min(320px, var(--choice-available-width)); }
 
 .launch-refine__panel[data-state='open'], .launch-refine__choice-menu[data-state='open'] { animation-name: launch-choice-in; }
 @keyframes launch-choice-in { from { opacity: 0; } to { opacity: 1; } }

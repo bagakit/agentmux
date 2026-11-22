@@ -45,8 +45,8 @@ const historyServices = { AgentMuxError, NativeJsonlHistoryReader, isNativeText,
 
 
 function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentProvider {
-  const { catalog: seed, planLocalHooks, ...provider } = antigravityProvider({
-    formatHookToolOutput, hookToolFields, hookCommandTimeout, runScopedHookCommand, buildPromptInputPayload
+  const { catalog: seed, planLocalHooks, terminalSettingsArgs, ...provider } = antigravityProvider({
+    AgentMuxError, formatHookToolOutput, hookToolFields, hookCommandTimeout, runScopedHookCommand, buildPromptInputPayload
   })
   const { readAntigravitySessionHistoryPage, readAntigravityConversationChanges } =
     antigravityNativeHistory<NativeText, AgentProviderSessionHistoryContext, AgentSessionHistoryItem,
@@ -58,7 +58,7 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
     antigravityNativeSession<AgentProviderSessionHistoryObservationContext>({
       AgentMuxError, nativeProcessBirth, nativeProcessFiles, observeNativeJsonlHistory
     })
-  return defineAgentProvider(withManagedAcp({
+  const managed = withManagedAcp({
     ...provider,
     catalog: catalog(seed),
     planManagedHooks: ({ env, workspacePath }) => planLocalHooks(executionPath(executionHomeDirectory(env), workspacePath)),
@@ -67,7 +67,14 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
     readConversationChanges: readAntigravityConversationChanges,
     observeSessionHistory: observeAntigravitySessionHistory
   }, { ...antigravityAcp, selectsAcp: choices => choices?.interaction === 'acp', acceptsV1VersionTwo: acceptsAntigravityV1VersionTwo,
-    ownerEntry: new URL('./antigravity-acp-owner.js', import.meta.url) }))
+    ownerEntry: new URL('./antigravity-acp-owner.js', import.meta.url) })
+  return defineAgentProvider({
+    ...managed,
+    prepareManagedLaunch(plan, operationId, context) {
+      const args = terminalSettingsArgs(plan.args, context.launchOptions?.interaction)
+      return managed.prepareManagedLaunch!(args === undefined ? plan : { ...plan, args }, operationId, context)
+    }
+  })
 }
 
 const hookServices = { formatHookToolOutput, hookCommandTimeout, hookToolFields, runScopedHookCommand,

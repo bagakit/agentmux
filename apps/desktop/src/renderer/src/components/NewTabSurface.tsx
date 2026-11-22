@@ -18,7 +18,7 @@ import { workbenchTabDisplayWorkspaceId } from '../lib/workbench-resource-displa
 import { currentHostCheck } from '../lib/host-check'
 import { formatPathForDisplay } from '../lib/copy-path-display'
 import { defaultExecutorChoice, hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
-import { executorLaunchOptions } from '@agentmux/core/executor-contract'
+import { executorAllowsInteraction, executorLaunchOptions } from '@agentmux/core/executor-contract'
 import { useLauncherExecutorRecovery } from '../hooks/useLauncherExecutorRecovery'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useLauncherInputs } from '../lib/launcher-inputs'
@@ -357,11 +357,6 @@ export function NewTabSurface({
   const selectedProviderId = selectedExecutor?.providerId
   const terminalOnly = sourceMode ? sourceLauncher.selected?.terminalOnly : selectedExecutor?.terminalOnly
   const draftOptions = selectedProviderId ? optionsByProvider[selectedProviderId] ?? EMPTY_LAUNCH_OPTION_SELECTION : EMPTY_LAUNCH_OPTION_SELECTION
-  const launchOptionSelection = useMemo(() => {
-    if (!terminalOnly || draftOptions.interaction === undefined) return draftOptions
-    const { interaction: _interaction, ...options } = draftOptions
-    return options
-  }, [draftOptions, terminalOnly])
   const toolsScope = JSON.stringify([regionId, workspace?.id, workspace?.hostId, workspace?.path, selectedProviderId])
   useEffect(() => { setFileReferencesOpen(false) }, [toolsScope, motionActive])
   const feedback = useComposerFeedback(toolsScope)
@@ -372,6 +367,11 @@ export function NewTabSurface({
       providerCatalog.find((entry) => entry.id === selectedProviderId)?.launchOptions ?? [], terminalOnly),
     [sourceMode, sourceLauncher.selected, providerCatalog, selectedProviderId, terminalOnly]
   )
+  const launchOptionSelection = useMemo(() => {
+    if (executorAllowsInteraction(launchOptions, draftOptions.interaction, terminalOnly)) return draftOptions
+    const { interaction: _interaction, ...options } = draftOptions
+    return options
+  }, [draftOptions, launchOptions, terminalOnly])
   // Each Provider keeps its own explicit choices. Changing the target closes the disclosure,
   // while returning to the original Provider restores its unsent selection.
   useEffect(() => {

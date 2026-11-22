@@ -59,7 +59,22 @@ export function parseHostExecutorDescriptor(value: unknown): AgentMuxHostExecuto
 }
 
 export function executorLaunchOptions(options: readonly LaunchOption[], terminalOnly?: true): LaunchOption[] {
-  return terminalOnly ? options.filter(option => option.id !== 'interaction') : [...options]
+  if (!terminalOnly) return [...options]
+  return options.flatMap(option => {
+    if (option.id !== 'interaction') return [option]
+    const choices = option.choices.filter(choice => isTerminalInteraction(choice.id))
+    return choices.some(choice => choice.id !== 'terminal') ? [{ ...option, choices }] : []
+  })
+}
+
+/** Reserved Interaction IDs for Terminal variants in the original launch choice wire. */
+function isTerminalInteraction(id: string): boolean {
+  return id === 'terminal' || id.startsWith('terminal-')
+}
+
+export function executorAllowsInteraction(options: readonly LaunchOption[], interaction?: string, terminalOnly?: true): boolean {
+  return !terminalOnly || interaction === undefined || interaction === 'terminal' ||
+    isTerminalInteraction(interaction) && options.some(option => option.id === 'interaction' && option.choices.some(choice => choice.id === interaction))
 }
 export function parseHostExecutorInventory(value: unknown): AgentMuxHostExecutorInventory {
   const p = rpcRecord(value, ['runtimeId', 'executors'], 'CONTROL_PROTOCOL_ERROR')
