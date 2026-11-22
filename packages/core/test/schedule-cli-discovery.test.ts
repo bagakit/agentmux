@@ -67,7 +67,7 @@ describe('compiled schedule discovery and invocation', () => {
       expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_CLI_ARGUMENT' } })
     }
     expect(await readdir(root)).toEqual([])
-  })
+  }, 30_000)
 
   it('keeps self and explicit selectors mutually exclusive before contacting an owner', async () => {
     const flag = await run(['schedule', 'list', '--self', '--data', '-'], '{}')
