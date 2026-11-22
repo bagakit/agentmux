@@ -15,9 +15,19 @@ export const managedHookRuntimeMutants = {
     test: 'runs the real bundled worker'
   },
   'framework-omitted': {
-    from: "['MacOS', 'Frameworks', 'Info.plist', 'PkgInfo']",
-    to: "['MacOS', 'Info.plist', 'PkgInfo']",
+    from: "for (const framework of frameworks)",
+    to: "for (const framework of [...frameworks].filter(name => name !== 'Electron Framework.framework'))",
     test: 'retains the actual Electron Framework'
+  },
+  'reap-shared-interpreter': {
+    from: "if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') continue",
+    to: "if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') { await rm(directory, { recursive: true, force: true }); continue }",
+    test: 'reclaims a shared interpreter'
+  },
+  'keep-retired-reference': {
+    from: 'try { await rmdir(join(references, marker)) }',
+    to: 'try { await lstat(join(references, marker)) }',
+    test: 'reclaims a shared interpreter'
   },
   'interpreter-per-worker': {
     from: "publishInterpreter(join(root, 'interpreters'), value.interpreter)",

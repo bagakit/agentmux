@@ -1,6 +1,6 @@
 import { constants, createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { prepareManagedHookRuntime } from '../src/managed-hook-runtime.js'
+import { prepareManagedHookRuntime, reclaimManagedHookInterpreters } from '../src/managed-hook-runtime.js'
 import { mutateManagedHookRuntime } from './vitest.managed-hook-runtime.config.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -29,7 +29,8 @@ afterEach(async () => {
 async function fixture(outsidePackage = false): Promise<Fixture> {
   // Repeated publishers use the repository volume; the first worker proof also
   // leaves its package resolution tree, with the same native COW copy operation.
-  const parent = outsidePackage ? tmpdir() : join(repositoryRoot, '.local/state/managed-hook-runtime-tests')
+  const parent = outsidePackage ? tmpdir()
+    : process.env.AGENTMUX_TEST_HOOK_RUNTIME_DIRECTORY ?? join(repositoryRoot, '.local/state/managed-hook-runtime-tests')
   await mkdir(parent, { recursive: true, mode: 0o700 })
   const root = await realpath(await mkdtemp(join(parent, outsidePackage ? 'amx-hook-runtime-case-' : 'case-')))
   roots.push(root)
@@ -37,8 +38,9 @@ async function fixture(outsidePackage = false): Promise<Fixture> {
   for (const path of [home, state, sourceDirectory, join(root, 'tmp')]) await mkdir(path, { mode: 0o700 })
   const source = { executablePath: join(sourceDirectory, 'node'), workerPath: join(sourceDirectory, 'worker.mjs') }
   const f = { root, home, state, sourceDirectory, source }
-  if (process.platform === 'darwin') await execFileAsync('/bin/cp', ['-c', process.execPath, source.executablePath], { env: privateEnvironment(f) })
-  else await copyFile(process.execPath, source.executablePath, constants.COPYFILE_FICLONE)
+  if (process.platform === 'darwin' && (await lstat(process.execPath)).dev === (await lstat(sourceDirectory)).dev) {
+    await execFileAsync('/bin/cp', ['-c', process.execPath, source.executablePath], { env: privateEnvironment(f) })
+  } else await copyFile(process.execPath, source.executablePath, constants.COPYFILE_FICLONE)
   // This is the real built worker, not a test replacement with the same filename.
   await copyFile(workerPath, source.workerPath)
   await chmod(source.executablePath, 0o755)
@@ -138,7 +140,7 @@ async function publisherHelper(f: Fixture): Promise<string> {
         : undefined)
     } }] })
   const helper = join(f.root, 'publish.mjs')
-  await writeFile(helper, `import { prepareManagedHookRuntime } from ${JSON.stringify(pathToFileURL(owner).href)}\n` +
+  await writeFile(helper, `import { prepareManagedHookRuntime, reclaimManagedHookInterpreters } from ${JSON.stringify(pathToFileURL(owner).href)}\n` +
     'const [state, source] = process.argv.slice(2)\n' +
     'process.stdout.write(JSON.stringify(await prepareManagedHookRuntime(state, JSON.parse(source))) + "\\n")\n')
   return helper
@@ -161,13 +163,14 @@ async function electronSource(f: Fixture): Promise<Source> {
   if (!original) throw new Error('The actual installed Electron runtime is required for the Darwin closure proof')
   const contents = join(f.sourceDirectory, 'Private Electron.app/Contents')
   await mkdir(contents, { recursive: true, mode: 0o700 })
+  const cloneMode = (await lstat(original)).dev === (await lstat(contents)).dev ? '-cR' : '-pR'
   for (const entry of ['MacOS', 'Frameworks', 'Info.plist', 'PkgInfo']) {
     const source = join(original, 'Contents', entry)
     try { await lstat(source) } catch (error) {
       if (entry === 'PkgInfo' && (error as NodeJS.ErrnoException).code === 'ENOENT') continue
       throw error
     }
-    await execFileAsync('/bin/cp', ['-cR', source, join(contents, entry)], { env: privateEnvironment(f) })
+    await execFileAsync('/bin/cp', [cloneMode, source, join(contents, entry)], { env: privateEnvironment(f) })
   }
   return { executablePath: join(contents, 'MacOS/Electron'), workerPath: f.source.workerPath, electron: true }
 }
@@ -205,6 +208,41 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
     expectPrivateRuntime(f, runtimes[0]!)
     await rm(f.sourceDirectory, { recursive: true })
     await verifyOriginalReceipt(f, runtimes[0]!)
+  })
+
+  it('reclaims a shared interpreter only after the last exact Run reference ends', async () => {
+    const f = await fixture()
+    const first = { runtimeId: 'private-a', operationId: 'start' }
+    const second = { runtimeId: 'private-b', operationId: 'start' }
+    const [a, b] = await Promise.all([first, second].map(use => prepareManagedHookRuntime(f.state, f.source, use)))
+    expect(a).toEqual(b)
+    await reclaimManagedHookInterpreters(f.state, [first])
+    await verifyOriginalReceipt(f, b!)
+    // A second reconciliation for the same original operation must be harmless.
+    await reclaimManagedHookInterpreters(f.state, [first])
+    await expect(lstat(b!.nodePath)).resolves.toBeDefined()
+    await reclaimManagedHookInterpreters(f.state, [second])
+    await expect(lstat(b!.nodePath)).rejects.toMatchObject({ code: 'ENOENT' })
+    const next = await prepareManagedHookRuntime(f.state, f.source, { ...first, operationId: 'next' })
+    expect(next.nodePath).not.toBe(a!.nodePath)
+    await verifyOriginalReceipt(f, next)
+  })
+
+  it('keeps both legacy and concurrently admitted runtime paths usable', async () => {
+    const f = await fixture()
+    const legacy = await prepareManagedHookRuntime(f.state, f.source)
+    const first = { runtimeId: 'private', operationId: 'first' }
+    const second = { runtimeId: 'private', operationId: 'second' }
+    const ended = await prepareManagedHookRuntime(f.state, f.source, first)
+    expect(ended.nodePath).not.toBe(legacy.nodePath)
+    const [, live] = await Promise.all([
+      reclaimManagedHookInterpreters(f.state, [first]),
+      prepareManagedHookRuntime(f.state, f.source, second)
+    ])
+    await verifyOriginalReceipt(f, legacy)
+    await verifyOriginalReceipt(f, live)
+    await reclaimManagedHookInterpreters(f.state, [second])
+    await expect(lstat(live.nodePath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('retains both immutable worker revisions while reusing the interpreter', async () => {
@@ -263,6 +301,10 @@ describe('managed Hook runtime preserves its executable lifetime', () => {
     const runtime = await prepareManagedHookRuntime(f.state, source)
     expectPrivateRuntime(f, runtime)
     const retainedFramework = resolve(dirname(runtime.nodePath), '../Frameworks/Electron Framework.framework')
+    const retainedFrameworks = resolve(dirname(runtime.nodePath), '../Frameworks')
+    const originalFrameworks = await readdir(dirname(sourceFramework))
+    expect(originalFrameworks.some(name => name.endsWith(' Helper.app'))).toBe(true)
+    expect((await readdir(retainedFrameworks)).every(name => name.endsWith('.framework'))).toBe(true)
     await expect(readlink(join(retainedFramework, 'Versions/Current'))).resolves.toBe(originalCurrentLink)
     await expect(readlink(join(retainedFramework, 'Electron Framework'))).resolves.toBe(originalExecutableLink)
     expect((await lstat(await realpath(join(retainedFramework, 'Electron Framework')))).mode & 0o777).toBe(originalFrameworkMode)
