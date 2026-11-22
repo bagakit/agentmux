@@ -40,6 +40,11 @@ export type GoalFiniteAccessInput = { reference: DemandSpaceMemberReference; acc
 export type GoalAgentControl = { kind: 'agent'; hostId: string; agentSessionId: string; run: AgentMuxRunRef; expectedRuntimeId?: string }
 export type GoalDispatchReference = { goalId: string; operationId: string; inputEpoch?: string }
 export type GoalExecutionClient = AgentMuxClient | AgentMuxHostedClient
+
+function isLocalInputOwner(hostId: string, client: GoalExecutionClient): client is AgentMuxClient {
+  return hostId === 'local' && !('runtimeOwnerIdentity' in client)
+}
+
 type Automation = { completionId?: string; restoredFrom?: string; futureIntent?: { intentId: string; occurrenceAt: number };
   inputByte?: number; isCurrent(): boolean; onDispatch?(): void; signal: AbortSignal }
 type Attention = { inputEpoch?: string; hostId: string; supervisorAgentSessionId: string; supervisorRunId: string; operationId: string; producer?: 'message'; expectedRuntimeId?: string }
@@ -203,9 +208,12 @@ export function createGoalRuntime(options: {
       signal.throwIfAborted()
       await assertCurrent?.()
       const client = exact(hostId)
-      return hostId === 'local'
-        ? await (client as AgentMuxClient).submitFutureMessageReminder(input, { requestSignal: signal, ...(assertCurrent && { assertCurrent }) })
-        : await awaitUntilCancelled(() => client.submitFutureMessageReminder(input), signal)
+      if (isLocalInputOwner(hostId, client))
+        return await client.submitFutureMessageReminder(input, { requestSignal: signal, ...(assertCurrent && { assertCurrent }) })
+      return await awaitUntilCancelled(() => {
+        signal.throwIfAborted()
+        return client.submitFutureMessageReminder(input)
+      }, signal)
     },
     observeInputOccupation: listener => options.subscribeInputOccupation?.(listener) ?? (() => {}),
     observeContinuousProgress: async (target, tickId, now, signal) => {
@@ -244,7 +252,7 @@ export function createGoalRuntime(options: {
           const session = client.agentSession(control.agentSessionId)
           await runtime.authorizeFutureIntent({ ...control, providerId: session.providerId, workspacePath: session.workspacePath }, authority)
         })
-        const originalAuthority = checkAuthority && control.hostId === 'local' && !('runtimeOwnerIdentity' in client)
+        const originalAuthority = checkAuthority && isLocalInputOwner(control.hostId, client)
           ? { assertCurrent: checkAuthority } : undefined
         const submit = (input: import('@agentmux/core').AgentMuxAgentPromptInput) => {
           const dispatch = async () => {
