@@ -22,6 +22,7 @@ const clientUiAliases = Object.entries(clientUi.exports).flatMap(([key, value]) 
  return [{ find: new RegExp('^' + name.split('*').map(escape).join('(.*)') + '$'), replacement: resolve(root, 'packages/client-ui', target.replace('*', '$1')) }]
 }).sort((a, b) => b.find.source.length - a.find.source.length)
 const viewMutations = new Map<string, [string, string]>([
+ ['wait-for-other-live-source', ["if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&", "if (false && current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&"]],
  ['disable-visible-resume', ["void read(parked ? 'resume' : 'latest')", "if (!parked) void read('latest') /* Source mutation: retained visible return never resumes */"]],
  ['serialize-first-view-watch', ['void openFirstViewWatch(complete, attempt.id, originalSource)', 'await openFirstViewWatch(complete, attempt.id, originalSource)']],
  ['watch-before-confirmed-page', ['if (discoverCurrent && prior) {', 'if (discoverCurrent && !prior) currentSource = openCurrentSource()\n          if (discoverCurrent && prior) {']],
@@ -66,6 +67,6 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   }
   return code === source ? undefined : { code, map: null }
  }}],
- test: { include: ['apps/desktop/test/conversation-latest-auto.integration.test.tsx'], passWithNoTests: false, fileParallelism: false, testTimeout: 15000,
+ test: { include: ['apps/desktop/test/conversation-latest-auto.integration.test.tsx', 'apps/desktop/test/conversation-live-source.test.tsx'], passWithNoTests: false, fileParallelism: false, testTimeout: 15000,
   globalSetup: [], setupFiles: [], server: { deps: { inline: ['@agentmux/client-ui'] } } }
 })

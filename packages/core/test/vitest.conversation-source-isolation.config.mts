@@ -19,7 +19,8 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-source
       'ignore-captured-envelope': ['page.agentSessionId !== ref.agentSessionId || stream.epoch !== cut.epoch', 'stream.epoch !== cut.epoch'],
       'ignore-ordered-range': ['index > 0 && record.sequence <= page.records[index - 1]!.sequence', 'false'],
       'ignore-position-witness': ['(firstSequence !== undefined && record.firstSequence !== firstSequence)', 'false'],
-      'accept-foreign-result': ['page.agentSessionId !== ref.agentSessionId || page.hostId !== ref.hostId ||', 'false || page.hostId !== ref.hostId ||']
+      'accept-foreign-result': ['page.agentSessionId !== ref.agentSessionId || page.hostId !== ref.hostId ||', 'false || page.hostId !== ref.hostId ||'],
+      'wait-for-unselected-source': ['if (state.changeSource && !same(state.changeSource, source)) continue', 'if (false && state.changeSource && !same(state.changeSource, source)) continue']
     }
     let output = source
     if (mutation) { const edit = edits[mutation]; if (!edit || source.split(edit[0]).length !== 2) throw Error('Missing unique source isolation mutation'); output = source.replace(edit[0], edit[1]) }

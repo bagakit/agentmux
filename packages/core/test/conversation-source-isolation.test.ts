@@ -40,6 +40,54 @@ async function availableFrame(f: Fixture, before: ConversationWindowSnapshot) {
 const ids = (snapshot: ConversationWindowSnapshot) => snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))
 const cut = (snapshot: ConversationWindowSnapshot, kind: 'native' | 'captured') => snapshot.window.checkpoint.frontier.cuts.find(cut => cut.kind === kind)
 const untouched = (f: Fixture) => expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+it.each(['native', 'captured'] as const)('a qualified live source advances while the other %s read is pending', async heldKind => {
+  const f = await fixture()
+  await captured(f, 'retained-captured')
+  const base = await frame(f), request = { ...f.ref, view: base.window.view!, checkpoint: base.window.checkpoint }
+  const readyKind = heldKind === 'native' ? 'captured' : 'native'
+  const heldSource = base.scope.sources.find(source => source.kind === heldKind)!
+  const readySource = base.scope.sources.find(source => source.kind === readyKind)!
+  await appendFile(f.path, jsonl([native('new-native')]))
+  await captured(f, 'new-captured')
+
+  const entered = Promise.withResolvers<void>(), unblock = Promise.withResolvers<void>()
+  const hold = <A extends unknown[], T>(read: (...args: A) => Promise<T>) => async (...args: A) => {
+    entered.resolve(); await unblock.promise; return await read(...args)
+  }
+  const provider = f.client.providers.get('claude')
+  const slow = heldKind === 'native' ? vi.spyOn(provider, 'readConversationChanges').mockImplementationOnce(hold(provider.readConversationChanges!.bind(provider)))
+    : vi.spyOn(f.store, 'readCapturedHistory').mockImplementationOnce(hold(f.store.readCapturedHistory.bind(f.store)))
+  const pending = f.rpc.call('agent.conversation.changes', { ...request, source: heldSource })
+    .then(page => ({ page, code: undefined }), error => ({ page: undefined, code: error.code }))
+  let next: Awaited<ReturnType<typeof frame>> | undefined
+  try {
+    await entered.promise
+    const ready = f.rpc.call('agent.conversation.changes', { ...request, source: readySource })
+    let received: Awaited<typeof ready> | undefined
+    void ready.then(page => { received = page }, () => undefined)
+    await vi.waitFor(() => expect(received, 'The accepted view must advance the requested source while the other read waits').toBeDefined(), { timeout: 1000 })
+    const completed = consumeConversationWindowPage(await ready)
+    if (completed.kind !== 'complete') throw Error('The original bounded updates must complete')
+    next = completed.snapshot
+    expect(next.window.id).toBe(base.window.id)
+    expect(ids(next)).toEqual(expect.arrayContaining(['retained-native', 'retained-captured', `new-${readyKind}`]))
+    expect(ids(next)).not.toContain(`new-${heldKind}`)
+    expect(cut(next, heldKind)).toEqual(cut(base, heldKind))
+    expect(next.coverage.find(source => source.source.kind === heldKind)).toEqual(base.coverage.find(source => source.source.kind === heldKind))
+    expect(slow).toHaveBeenCalledTimes(1)
+  } finally {
+    unblock.resolve()
+    const result = await pending
+    if (next) expect(result.code).toBe('AGENT_CONVERSATION_VIEW_EXPIRED')
+    slow.mockRestore()
+  }
+  const updated = { ...f.ref, view: next!.window.view!, checkpoint: next!.window.checkpoint }
+  await expect(f.rpc.call('agent.conversation.changes', { ...updated, source: { kind: 'captured', epoch: 'foreign-stream' } })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  const late = consumeConversationWindowPage(await f.rpc.call('agent.conversation.changes', { ...updated, source: heldSource }))
+  expect(late.kind === 'complete' && ids(late.snapshot)).toEqual(expect.arrayContaining(['new-native', 'new-captured']))
+  untouched(f)
+})
+
 it('a rejected native primitive keeps its exact cut and body while actual captured progress reaches public RPC and the compiled CLI', async () => {
   const f = await fixture(), before = await frame(f)
   await writeFile(f.path, jsonl([native('replacement-source-bytes')]))
