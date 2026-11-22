@@ -9,6 +9,8 @@ import { noteContentInCatalogScope, parseNoteContentObservation } from '@agentmu
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteInlineLinkContent } from '@agentmux/client-ui/note/note-wikilinks'
 import { NotebookObservationOwner } from '@agentmux/host/notebook-observation-owner'
+import { NotebookCopyOwner } from '@agentmux/host/notebook-copy-owner'
+import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { WorkspaceFiles } from '../src/main/workspace-files.js'
 import type { WorkspaceRecord } from '../src/shared/contracts.js'
 import { parseNotebookGraphSnapshot } from '../src/shared/notebook-observation.js'
@@ -81,6 +83,66 @@ describe('original Markdown corpus public consumer',()=>{
     const repeated = await apply()
     expect(repeated.code, repeated.stderr).toBe(0)
     expect((await store.read()).trail.filter(entry => entry.action === 'relocated')).toHaveLength(1)
+  }, 20_000)
+
+  it('creates a new ID for copies and adopts only a checked conflicting file through the real CLI', async () => {
+    const f = await fixture(), actor = { kind: 'user' as const, id: 'fixture' }
+    const resource = (name: string) => ({ hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/' + name + '.recall.md' })
+    const original = resource('target'), externalCopy = resource('outside'), duplicate = resource('duplicate')
+    const stored = f.originals['target.recall.md']
+    await writeFile(join(f.root, externalCopy.path), stored)
+    let copy: NotebookCopyOwner
+    const store: AgentMuxNotebookStore = new AgentMuxNotebookStore(join(f.root, 'copy-index.json'), undefined, { copyNote: (...args) => copy.apply(...args) })
+    copy = new NotebookCopyOwner({ workspace: id => id === f.workspace.id ? f.workspace : undefined,
+      observation: f.owner, files: f.files, metadata: store })
+    let baseline = await store.apply({ expectedRevision: 0, operationId: 'register-source', change: { kind: 'register', noteId: 'target', title: 'Shared title', resource: original } }, actor)
+    baseline = await store.apply({ expectedRevision: baseline.revision, operationId: 'follow-source', change: { kind: 'follow', noteId: 'target' } }, actor)
+    const { libraryId } = await store.readLibrary()
+    const server = new AgentMuxControlServer({ socketPath: join(f.root, 'copy.sock'), coreClients: () => [], notebookStore: store, notebookObservation: f.owner })
+    servers.push(server)
+    await server.start()
+    const run = (...args: string[]) => runCompiledObjectCli(args, objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }))
+    const cli = async (...args: string[]) => {
+      const result = await run(...args)
+      expect(result.code, result.stdout + result.stderr).toBe(0)
+      return JSON.parse(result.stdout).result
+    }
+    const observation = await cli('notebook', 'inspect', '--note', 'target', '--content')
+    const revision = observation.content.revision
+    expect(observation.content).toMatchObject({ status: 'read', resource: original, blockIds: ['finding', 'evidence'] })
+    const graph = await cli('notebook', 'graph', '--all', '--review-file-identities')
+    expect(parseNotebookGraphSnapshot({ catalog: baseline, graph }, { reviewFileIdentities: true }).graph.fileIdentities).toEqual({
+      coverage: 'complete', conflicts: [{ noteId: 'target', registered: original, possibleCopy: true,
+        files: expect.arrayContaining([{ resource: externalCopy, revision }, { resource: original, revision }]) }]
+    })
+    const change = (mode: 'duplicate' | 'adopt', noteId: string) => ({
+      kind: 'copy', mode, libraryId, noteId, title: 'Separate Note', notebookId: 'quick-notes',
+      resource: mode === 'adopt' ? externalCopy : duplicate,
+      source: { noteId: 'target', resource: mode === 'adopt' ? externalCopy : original, revision }
+    })
+    const args = (catalogRevision: number, operationId: string, action: ReturnType<typeof change>) =>
+      ['notebook', 'apply', '--revision', String(catalogRevision), '--operation-id', operationId, '--change-json', JSON.stringify(action)]
+    const duplicateArgs = args(baseline.revision, 'duplicate-note', change('duplicate', 'new-duplicate'))
+    const created = await cli(...duplicateArgs)
+    expect(created.state.pages['new-duplicate']).toMatchObject({ resource: duplicate, noteId: 'new-duplicate', title: 'Separate Note', sources: [] })
+    expect(created.state.pages['new-duplicate'].followers).toBeUndefined()
+    expect((await cli(...duplicateArgs)).state.revision).toBe(created.state.revision)
+    const adoptionArgs = args(created.state.revision, 'add-as-new', change('adopt', 'new-copy'))
+    await writeFile(join(f.root, externalCopy.path), stored + '\nEdited externally.\n')
+    const stale = await run(...adoptionArgs)
+    expect(stale.code).not.toBe(0)
+    expect((await store.read()).pages['new-copy']).toBeUndefined()
+    await writeFile(join(f.root, externalCopy.path), stored)
+    const adopted = await cli(...adoptionArgs)
+    expect(adopted.state.pages['new-copy'].resource).toEqual(externalCopy)
+    for (const [where, noteId] of [[externalCopy, 'new-copy'], [duplicate, 'new-duplicate']] as const) {
+      const content = readNoteMarkdownHeader(await readFile(join(f.root, where.path), 'utf8'))
+      expect(content).toMatchObject({ status: 'valid', noteId, body: readNoteMarkdownHeader(stored).status === 'valid' ? stored.slice(stored.indexOf('---', 3) + 4) : '' })
+      expect((await store.readHistory({ noteId, resource: where, limit: 2 })).entries).toMatchObject([{ noteId, status: 'committed', parentEventId: null }])
+    }
+    expect(await readFile(join(f.root, original.path), 'utf8')).toBe(stored)
+    expect((await cli('notebook', 'inspect', '--note', 'target', '--content')).content.resource).toEqual(original)
+    expect((await cli('notebook', 'graph', '--all', '--review-file-identities')).fileIdentities.conflicts).toEqual([])
   }, 20_000)
 
   it('uses one relocation scan for cross-Notebook links through the real CLI and Desktop snapshot', async () => {
