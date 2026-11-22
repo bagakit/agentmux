@@ -59,3 +59,19 @@ it('joins the icon rings from below when the incoming ring has little room on it
   expect(tokens?.slice(-2)).toEqual(['644', '144.5'])
   expect(path?.match(/[MCL]/g)?.at(-1)).toBe('C')
 })
+
+it('keeps the painted route and bounds reads of unrelated card geometry', () => {
+  const pane = box(0, 0, 1200, 1600)
+  const source = box(56, 62, 235, 144), target = box(420, 102, 602, 182)
+  const anchors = { outgoing: { x: 220, y: 129 }, incoming: { x: 588, y: 167 }, outgoingAtRight: true }
+  const text = box(285, 82, 388, 157)
+  const original = focusCardLinkPath(source, target, pane, pane, [], [text], anchors)
+  expect(original).toContain(' C ')
+  let farLeftReads = 0
+  const unrelated = Array.from({ length: 240 }, (_, index) => ({
+    get left() { farLeftReads++; return 1000 },
+    right: 1180, top: 220 + index * 5, bottom: 260 + index * 5
+  }))
+  expect(focusCardLinkPath(source, target, pane, pane, unrelated, [text, ...unrelated], anchors)).toBe(original)
+  expect(farLeftReads / unrelated.length).toBeLessThan(110)
+})
