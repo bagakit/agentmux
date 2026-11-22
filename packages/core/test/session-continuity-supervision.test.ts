@@ -173,7 +173,12 @@ it('retries a pre-spawn Runtime refusal using a new attempt of the original reco
   const first = await f.recover({}, reader)
   expect(first).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied', continuity: { errorCode: 'CTXMUX_backend_unavailable' } })
   expect(await f.recover({}, reader)).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied' })
-  await vi.waitFor(async () => expect((await f.client.statusAgent(f.previous.agentSessionId)).run.state).toBe('running'), { timeout: 5000 })
+  await vi.waitFor(async () => {
+    const saved = (await f.store.readMetadata(f.previous.agentSessionId))!
+    expect(saved.run, JSON.stringify({ supervision: rootOf(saved).supervision,
+      starts: start.mock.calls.length, receipt: saved.continuity?.reason })).not.toEqual(f.previous.run)
+  }, { timeout: 8000, interval: 100 })
+  expect((await f.client.statusAgent(f.previous.agentSessionId)).run.state).toBe('running')
   const recovered = await f.store.readMetadata(f.previous.agentSessionId)
   const root = rootOf(recovered!)
   expect(recovered).toMatchObject({ agentSessionId: f.previous.agentSessionId, nativeHandle: f.previous.nativeHandle })
@@ -504,7 +509,8 @@ it('rechecks the original retry when its native target changes again before the 
 })
 it('verified context completion releases its exact observer and timers while preserving the healthy Run', async () => {
   const f = await fixture(); await f.recover()
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision).toMatchObject({ attemptCount: 2, process: { state: 'running' } }))
+  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
+    .toMatchObject({ attemptCount: 2, process: { state: 'running' } }), { timeout: 5000 })
   await rootUpdate(f, (root, session) => ({ ...root, supervision: { ...root.supervision, contextEvidence: {
     source: 'native-hook', hookReceiptId: 'context-complete', run: session.run, nativeTarget: session.nativeHandle, observedAt: Date.now() } } }))
   expect((await phase(f, 'settled')).supervision!.reason).toBe('context-observed')

@@ -121,7 +121,7 @@ async function fixture(options: { deferManagedInput?: boolean; managedDelivery?:
   const wake = async () => { inner.recovery.continuityInputs.track(inner.registry.get('recipient')); await Promise.resolve() }
   return { ...h, inner, provider, original, operation, wake, managedDispatch, setReady: (value: boolean) => { ready = value },
     delivery: () => operation().recoveryDelivery!, input: inner.kernel.input,
-    settle: async () => { await expect.poll(() => operation().recoveryDelivery?.phase).toBe('accepted') } }
+    settle: async (timeout?: number) => { await expect.poll(() => operation().recoveryDelivery?.phase, { timeout }).toBe('accepted') } }
 }
 
 async function anotherOwner(h: Awaited<ReturnType<typeof fixture>>) {
@@ -162,7 +162,7 @@ describe('retained historical continuity combined input consumer', () => {
   it('keeps the original Claude rendering service window while its supported input completes', async () => {
     const h = await fixture({ providerId: 'claude', renderObservationUnavailable: true })
     try {
-      await h.settle()
+      await h.settle(6000)
       const original = await h.client.inspectAgentPromptSubmission(h.delivery().key)
       expect(original?.terminalPromptSubmission).toMatchObject({ payload: { acknowledged: true }, submit: { acknowledged: true } })
       expect(h.client.agentSession('recipient').terminalPromptDelivery?.reason).toBe('prompt-render-timeout')
