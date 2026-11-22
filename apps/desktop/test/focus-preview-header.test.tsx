@@ -270,15 +270,25 @@ it('keeps Header insets scoped to each mounted presentation of the same Session'
 })
 
 it('keeps a durable Region identity and original connecting surface when its Session is unobserved', async () => {
+  const draft = 'Keep the original draft.\nIt stays readable while connecting.'
+  useAppStore.setState(state => ({ agentComposerDrafts: { ...state.agentComposerDrafts, [sessionIds[0]!]: draft } }))
   const before = useAppStore.getState()
   useAppStore.setState({ sessions: before.sessions.filter(session => session.id !== sessionIds[0]) })
   await mount()
   expect(toolbar().querySelectorAll('.agent-region-header')).toHaveLength(0)
   expect(region().querySelector('.agent-region-header__name')!.textContent).toBe(name)
   expect(region().querySelector('.agent-region-header')!.getAttribute('data-agent-session-id')).toBe(sessionIds[0])
-  expect(region().querySelector('[data-agent-surface-mode="connecting"]')).not.toBeNull()
-  expect(region().querySelector('[data-agent-surface-mode="connecting"]')!.getAttribute('data-agent-header-placement')).toBe('local')
-  expect(region().querySelector('[role="status"]')).not.toBeNull()
+  const surface = region().querySelector('[data-agent-surface-mode="connecting"]')!
+  expect(surface).not.toBeNull()
+  expect(surface.getAttribute('data-agent-header-placement')).toBe('local')
+  const body = surface.querySelector(':scope > .agent-body')!
+  expect(body).not.toBeNull()
+  expect(body.querySelector(':scope > .session-connecting[role="status"] > .full-page-loading__stage')).not.toBeNull()
+  const composer = surface.querySelector(':scope > .agent-input-stack--connecting')!
+  const editor = composer.querySelector('.tiptap')!
+  expect(editor.getAttribute('contenteditable')).toBe('false')
+  for (const line of draft.split('\n')) expect(editor.textContent).toContain(line)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(useAppStore.getState().tabs).toBe(before.tabs)
   expect(useAppStore.getState().sessions.map(session => session.id)).toEqual([sessionIds[1]])
 })
