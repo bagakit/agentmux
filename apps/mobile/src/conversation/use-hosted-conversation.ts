@@ -132,18 +132,20 @@ export function useHostedConversation(client: MobileConversationClient | null, i
     void sessionMetadata()
     return () => { live = false; if (expiry) clearTimeout(expiry); document.removeEventListener('visibilitychange', foreground); unlisten?.() }
   }, [client, id, active, activityOwner, view.resume, answers.resume, hasQuestion, readMetadata])
-  const refresh = useCallback(async (includeMetadata = true) => { await Promise.all([view.refresh(), ...(includeMetadata ? [readMetadata()] : [])]) }, [view.refresh, readMetadata])
+  const refresh = useCallback(async (includeMetadata = true, afterActivation = false) => {
+    await Promise.all([view.refresh({ afterActivation }), ...(includeMetadata ? [readMetadata()] : [])])
+  }, [view.refresh, readMetadata])
   const failedRead = Boolean(view.error || view.observationError)
   const failedAnswers = Boolean(answers.error || answers.observationError)
-  const retryReading = useCallback(async () => {
-    await Promise.all([failedRead && view.retry(), failedAnswers && answers.retry()])
+  const retryReading = useCallback(async (afterActivation = false) => {
+    await Promise.all([failedRead && view.retry({ afterActivation }), failedAnswers && answers.retry({ afterActivation })])
   }, [failedRead, view.retry, failedAnswers, answers.retry])
   const activity = active && selected.activity?.owner === activityOwner &&
     selected.activity.hostId === selected.session?.hostId && selected.activity.runId === selected.session?.run.runId ? selected.activity.observation : null
   return { id: selected.id, metadataClient: selected.owner, agentIssue: selected.agentIssue, session: selected.session, metadata: selected.metadata, disconnected: selected.disconnected, activity, readProcessDetail: view.readProcessDetail, held: view.held, acceptHeld: view.acceptHeld, page: reading?.historyPage ?? null, timeline: reading?.captured ?? null, projection: reading,
     frame: view.snapshot, readDirection: view.readDirection, failedOperation: view.errorOperation,
     readError: view.error, readActivity: { sourceRead: view.sourceRead, loading: view.loading },
-    pageOwner: view.snapshot ? pageOwner.current?.owner ?? null : null, answerContext, reading: view.loading,
+    pageOwner: view.snapshot ? pageOwner.current?.owner ?? null : null, answerContext, reading: view.loading, explicitReading: view.explicitReading || answers.explicitReading,
     olderWindow: view.historical, capturedHasMore: view.hasMore, newerAvailable: view.newerAvailable || view.held,
     notice: [view.error, view.observationError, answers.error, answers.observationError].flatMap(error => error ? [error.message] : []).join('\n') || null,
     refresh, retryReading: failedRead || failedAnswers ? retryReading : null, returnToLatest: view.returnToLatest, older: view.earlier, newer: view.newer, hasNewer: view.hasNewer }

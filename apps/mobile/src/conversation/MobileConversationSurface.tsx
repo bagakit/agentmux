@@ -201,11 +201,12 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const runId = reading.session?.run.runId
   const current = useRef({ client, agentSessionId, runId })
   current.current = { client, agentSessionId, runId }
-  const refreshConversation = useCallback(async () => {
+  const refreshConversation = useCallback(async (afterActivation?: boolean) => {
     if (current.current.client !== client || current.current.agentSessionId !== agentSessionId) return
     onRetryMember?.()
-    await reading.refresh()
-  }, [client, agentSessionId, reading.refresh, onRetryMember])
+    // When returning, the original metadata observer starts with the Reader.
+    await reading.refresh(!afterActivation || connection.state !== 'connected', afterActivation)
+  }, [client, agentSessionId, reading.refresh, onRetryMember, connection.state])
   const conversationStatus = useMemo<MobileConversationStatus>(() => ({ client, agentSessionId,
     session: reading.id === agentSessionId && reading.metadataClient === client ? reading.session : null,
     metadata: reading.id === agentSessionId && reading.metadataClient === client ? reading.metadata : { state: 'loading', issue: null },
@@ -589,7 +590,10 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       }}>
         {(reading.page?.nextCursor || reading.capturedHasMore) && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); follow.current.following = false; void reading.older() }}>更早消息</button>}
         {reading.hasNewer && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); void reading.newer() }}>较新消息</button>}
-        {inShellSlot(statusTarget, conversationStatus.metadata.state === 'retired' ? <span className="mobile-conversation-history-state">历史对话</span> : workingObservedAt !== undefined ? <span className="mobile-active-state" role="status" data-activity-current={currentActivity}
+        {inShellSlot(statusTarget, visible && reading.frame && reading.explicitReading
+          ? <span className="mobile-conversation-read-status" role="status">正在重读…</span>
+          : reading.retryReading ? <span className="mobile-conversation-read-status" role="status">{reading.failedOperation ? '读取失败' : '读取未确认'}</span>
+          : conversationStatus.metadata.state === 'retired' ? <span className="mobile-conversation-history-state">历史对话</span> : workingObservedAt !== undefined ? <span className="mobile-active-state" role="status" data-activity-current={currentActivity}
           title={`最后观察：${new Date(workingObservedAt).toLocaleString()}`}><SemanticIcon name="status.presence-working" size={5} />{currentActivity ? '正在执行' : '最近观察：执行中'}</span> : null)}
         {inShellSlot(noticeTarget, !moteDirectAgent && moteTarget ? <MobileMoteSourceNotice roleIssue={moteMainIssue} readingIssue={moteDialogue?.issue} configurationIssue={moteConfigurationIssue}
           refresh={() => { moteDialogue?.refresh(); onRefreshMoteConfiguration?.() }} onMain={onReturnMoteMain} /> : null)}

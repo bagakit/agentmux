@@ -19,7 +19,8 @@ export type ConversationSourceRead = { reference: ConversationRef; nativeSource:
 export type ConversationReadProgress = (sourceRead: ConversationSourceRead | null) => (() => void) | undefined
 type LiveSource = NonNullable<ConversationChangesInput['source']>
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'> & { latestOfAcceptedSource?: true; liveSource?: LiveSource }
-type ViewReadOptions = ConversationReadOptions & { background?: boolean; yieldLiveSource?: true; progress?: ConversationReadProgress; sourceSupplement?: {
+type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean }
+type ViewReadOptions = ConversationReadOptions & { background?: boolean; explicit?: boolean; yieldLiveSource?: true; progress?: ConversationReadProgress; sourceSupplement?: {
   source: CurrentSourceObservation; capturedKey: string; recoverNativeCut: boolean; transfer(): void
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
@@ -27,7 +28,7 @@ type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean;
   admission?: { accept(): void; cancel(): void } }
 type PreparedObservation = { install(): void; dispose(): void }
 type CurrentSourceObservation = { ready: Promise<ConversationObservationHandle | undefined>; intent: number; detachFromRead(): void; dispose(): void }
-type ReadAttempt = { id: string; operation: Operation; background: boolean; superseded: boolean; error: Error | null; liveSource?: LiveSource;
+type ReadAttempt = { id: string; operation: Operation; background: boolean; explicit: boolean; superseded: boolean; error: Error | null; liveSource?: LiveSource;
   localProgress?: { operation: Operation; sourceRead: ConversationSourceRead | null; loading: true } }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; releaseView(): void }
 type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: Operation | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
@@ -150,6 +151,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const diagnostics = useRef(options.diagnostics); diagnostics.current = options.diagnostics
   const operation = useRef<(kind: Operation, selection?: Selection, recoverObservation?: boolean, readOptions?: ViewReadOptions) => Promise<void>>(async () => {})
   const retryOperation = useRef<{ client: ConversationViewClient | null; key: string; kind: Operation; selection: Selection }>({ client, key, kind: 'latest', selection: {} })
+  const nextActiveRead = useRef<(ReadIntent & { client: ConversationViewClient; key: string }) | null>(null)
+  const readExplicitly = useCallback((intent: ReadIntent, afterActivation?: boolean) => {
+    if (afterActivation && client && !committed.current.active) {
+      nextActiveRead.current = { client, key, ...intent }
+      return Promise.resolve()
+    }
+    return operation.current(intent.kind, intent.selection, intent.recoverObservation, { explicit: afterActivation === true })
+  }, [client, key])
 
   useEffect(() => {
     if (!active || !reference || !client) return
@@ -435,7 +444,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (current.timer) { clearTimeout(current.timer); current.timer = null }
       const requestController = new AbortController(), requestSignal = requestController.signal
       current.request = requestController
-      const attempt: ReadAttempt = { id: String(++attempts), operation: kind, background: kind === 'older' && readOptions.background === true, superseded: false, error: null,
+      const attempt: ReadAttempt = { id: String(++attempts), operation: kind, background: kind === 'older' && readOptions.background === true, explicit: readOptions.explicit === true, superseded: false, error: null,
         ...(selection.liveSource ? { liveSource: selection.liveSource } : {}) }
       current.attempt = attempt
       publishedDeferral = null
@@ -739,7 +748,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
       return pending
     }
     operation.current = read
-    void read(parked ? 'resume' : 'latest')
+    // A user returning to the Reader can explicitly replace its usual resume with the original failed request.
+    const explicit = nextActiveRead.current
+    nextActiveRead.current = null
+    if (explicit?.client === client && explicit.key === key) void read(explicit.kind, explicit.selection, explicit.recoverObservation, { explicit: true })
+    else void read(parked ? 'resume' : 'latest')
     return () => {
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
         current.attempt.superseded = true
@@ -754,6 +767,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
     }
   }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection])
   useEffect(() => () => {
+    const explicit = nextActiveRead.current
+    if (explicit?.client === client && explicit.key === key) nextActiveRead.current = null
     const value = retained.current
     if (value && value.client === client && value.key === key) {
       replaceRetained(null)
@@ -772,7 +787,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const selectSource = useCallback((nativeSource: NonNullable<ConversationTimelineReadInput['nativeSource']>) => operation.current('latest', { nativeSource }), [])
   const selectRecord = useCallback((record: NonNullable<ConversationTimelineReadInput['record']>, readOptions?: ConversationReadOptions) => operation.current('latest', { record }, false, readOptions), [])
   const reveal = useCallback((anchor: NonNullable<ConversationTimelineReadInput['anchor']>) => operation.current('latest', { anchor }), [])
-  const refresh = useCallback(() => operation.current('latest'), [])
+  const refresh = useCallback((options?: { afterActivation?: boolean }) => readExplicitly({ kind: 'latest' }, options?.afterActivation), [readExplicitly])
   const returnToLatest = useCallback(() => operation.current('latest', { latestOfAcceptedSource: true }), [])
   const resume = useCallback(() => operation.current(owner.current?.snapshot ? 'resume' : 'latest'), [])
   const settle = useCallback(async () => {
@@ -809,12 +824,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
       watch: { binding: Boolean(current?.binding), bound: Boolean(current?.handle), closed: current?.handle?.closed.aborted ?? null,
         windowId: current?.observed?.frame.windowId ?? null, invalidations: current?.invalidations ?? 0, unavailable: current?.unavailable ?? 0 } }
   }, [])
-  const retry = useCallback(() => {
-    const value = committed.current.state
-    return value.observationError && !value.error && !value.sourceError
-      ? operation.current('resume', {}, true)
-      : operation.current(retryOperation.current.kind, retryOperation.current.selection, Boolean(value.observationError))
-  }, [])
+  const retry = useCallback((options?: { afterActivation?: boolean }) => {
+    const { state: value, snapshot } = committed.current
+    const recoverObservation = Boolean(value.observationError)
+    const intent: ReadIntent = (snapshot || !options?.afterActivation) && recoverObservation && !value.error && !value.sourceError
+      ? { kind: 'resume' }
+      : retryOperation.current
+    return readExplicitly({ kind: intent.kind, selection: intent.selection, recoverObservation }, options?.afterActivation)
+  }, [readExplicitly])
   const acceptHeld = useCallback(() => {
     const current = owner.current
     const frame = current?.pending
@@ -837,6 +854,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     current.note(event); current.flush('progress')
   }, [])
   const reading = useMemo(() => snapshot ? projectConversationWindowReading(snapshot) : null, [snapshot])
-  const progress = owner.current?.key === key && owner.current.inFlight && !owner.current.request?.signal.aborted ? owner.current.attempt?.localProgress : undefined
-  return { ...state, ...progress, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
+  const attempt = owner.current?.key === key && owner.current.inFlight && !owner.current.request?.signal.aborted ? owner.current.attempt : null
+  const progress = attempt?.localProgress
+  return { ...state, ...progress, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
 }

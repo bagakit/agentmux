@@ -880,7 +880,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         </> : sheet === 'notices' ? <>
           <Dialog.Description id="mobile-sheet-description">本设备的提醒呈现</Dialog.Description>
           {webObservation && <MobileWebDiagnostics observation={webObservation} copyText={platform.copyText} />}
-          {conversationStatus && <><MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} /><button type="button" className="mobile-text-button" onClick={returnToConversation}>返回这段对话</button></>}
+          {conversationStatus && <><MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} returnToConversation={returnToConversation} /><button type="button" className="mobile-text-button" onClick={returnToConversation}>返回这段对话</button></>}
           <MobileGoalOperationRecovery copyText={platform.copyText} />
           <MobileNoticeRestore onRestored={() => setSheet(null)} />
         </> : sheet === 'identity' && profileIdentity ? <>
@@ -898,7 +898,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         </> : sheet === 'actions' ? <>
           {moteConversation && !moteDirectAgent && moteDialogue.page?.main.status === 'ready' && moteDialogue.page.main.current && <button type="button" className="mobile-menu-row" aria-label="新一轮" onClick={beginMoteRound}><ThemeObjectConversationIcon size={20} /><span>新一轮<small>旧对话保留，继续同一个 Mote</small></span></button>}
           <Dialog.Description id="mobile-sheet-description">{sessionTitle ?? 'Agent'} · {objectIdentity?.project ?? '项目未确认'}</Dialog.Description>
-          {conversationStatus && <MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} />}
+          {conversationStatus && <MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} returnToConversation={returnToConversation} />}
           {workface.selectedSessionId && <button type="button" className="mobile-menu-row mobile-goal-menu-entry" aria-label="目标与结果" onClick={event => { sheetFocus.current = null; showConversationGoals(sessionActionsButton.current ?? event.currentTarget); setSheet(null) }}><ThemeObjectGoalIcon size={18} /><span>目标与结果</span></button>}
           {native && selected && !showGoalWork && workface.panel !== 'terminal' && <button className="mobile-menu-row" aria-label="撰写消息" onClick={() => { composeAfterClose.current = { client, sessionId: selected.agentSessionId }; setSheet(null) }}><ThemeActionComposeIcon size={17} /><span>撰写消息</span></button>}
           {workface.selectedSessionId && <MobileAgentActions client={conversationClient} agentSessionId={workface.selectedSessionId} connected={connected} copyText={platform.copyText} />}
