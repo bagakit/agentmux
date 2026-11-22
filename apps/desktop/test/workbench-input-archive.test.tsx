@@ -208,7 +208,11 @@ it('Focus enumerates original messages, combines proven copies and keeps loaded 
       content: text, contentParts: [{ kind: 'text', text }], recordedAt,
       sourceRecord: { record: { hostId: different ? 'other-source' : agent.hostId, agentSessionId, source }, revision: '2'.repeat(64) } }
   }
-  const adopted = { ...native('native-adopted', originalText, 26), conversation: { adoptedInput: { key: inputRef } } }
+  const adoptedOriginal = native('native-adopted', originalText, 26)
+  const turnId = 'retained-native-turn'
+  const adopted = { ...adoptedOriginal, turnId, conversation: { adoptedInput: { key: inputRef }, nativeInput: {
+    turnId, source: { providerId: 'codex', nativeSessionId: 'native' }, clientCorrelation: 'amux-input-v1.retained', semanticItemId: 'retained-native-input',
+  } } }
   const issue = { source: 'native', hostId: 'offline-route', code: 'SOURCE_UNAVAILABLE', message: 'Original transcript unavailable', recovery: 'Retry original source' }
   const search = vi.spyOn(api.search, 'query').mockResolvedValueOnce(historyPage([historyHit(captured), historyHit(adopted),
     historyHit(native('old-one', first, 12, true), 'other-route', 'other-source')], 'previous-page'))
@@ -238,6 +242,82 @@ it('Focus enumerates original messages, combines proven copies and keeps loaded 
   expect(historyCards().filter(row => row.textContent?.includes(first))).toHaveLength(2)
   expect(document.querySelector('.focus-input-history')?.textContent).toMatch(/unavailable/iu)
   expect(submit).not.toHaveBeenCalled()
+})
+
+it('Focus keeps the original identity of records with cross-Session claims', async () => {
+  const key = archiveEntry().inputReceipt!.key
+  const peer = 'original-peer'
+  const originalSource = { kind: 'native', providerId: 'codex', nativeSessionId: 'original-native', recordId: 'peer-input' } as const
+  const remote: AgentSessionUserMessage = { id: 'peer-input', rawId: 'peer-input', agentSessionId: peer, source: originalSource,
+    author: { kind: 'unknown' }, content: 'Unrelated native input', contentParts: [{ kind: 'text', text: 'Unrelated native input' }],
+    turnId: 'peer-turn', conversation: { adoptedInput: { key }, nativeInput: { source: originalSource, turnId: 'peer-turn',
+      clientCorrelation: 'amux-input-v1.qualified', semanticItemId: 'peer-semantic-item' } },
+    sourceRecord: { record: { hostId: agent.hostId, agentSessionId: peer, source: originalSource }, revision: '1'.repeat(64) } }
+  const capture: AgentSessionUserMessage = { id: 'own-input', rawId: 'own-input', agentSessionId: agent.id,
+    source: { kind: 'captured', submissionId: 'own-input' }, author: { kind: 'human' }, publicContent: 'confirmed', inputRef: key,
+    content: 'Original local input', contentParts: [{ kind: 'text', text: 'Original local input' }],
+    conversation: { sameEvent: remote.sourceRecord!.record }, sourceRecord: { record: { hostId: agent.hostId, agentSessionId: agent.id,
+      source: { kind: 'captured', recordId: 'own-input' } }, revision: '2'.repeat(64) } }
+  vi.spyOn(api.search, 'query').mockResolvedValue(historyPage([historyHit(capture), historyHit(remote)], null))
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+  useAppStore.setState({ agentComposerDrafts: {}, agentSteerQueues: {} })
+  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+  await focusScanAction(dom.container, 'Input history')
+  expect(historyCards()).toHaveLength(2)
+  expect(historyCards().map(item => item.textContent)).toEqual([expect.stringContaining('Original local input'), expect.stringContaining('Unrelated native input')])
+  expect(historyCards().some(item => item.textContent?.includes('Agent accepted'))).toBe(false)
+})
+
+it('Focus excludes confirmed agent aliases when their exact evidence arrives on a later page', async () => {
+  const source = { kind: 'native', providerId: 'codex', nativeSessionId: 'original-native', recordId: 'native-agent-alias' } as const
+  const alias: AgentSessionUserMessage = { id: source.recordId, rawId: source.recordId, agentSessionId: agent.id, source,
+    author: { kind: 'unknown' }, content: 'Agent-authored input', contentParts: [{ kind: 'text', text: 'Agent-authored input' }],
+    sourceRecord: { record: { hostId: agent.hostId, agentSessionId: agent.id, source }, revision: '1'.repeat(64) } }
+  const capture: AgentSessionUserMessage = { id: 'agent-input', rawId: 'agent-input', agentSessionId: agent.id, source: { kind: 'captured', submissionId: 'agent-input' },
+    author: { kind: 'agent', agentSessionId: 'original-sender' }, content: alias.content, contentParts: alias.contentParts,
+    conversation: { sameEvent: alias.sourceRecord!.record }, sourceRecord: { record: { hostId: agent.hostId, agentSessionId: agent.id,
+      source: { kind: 'captured', recordId: 'agent-input' } }, revision: '2'.repeat(64) } }
+  const otherSource = { ...source, recordId: 'independent-same-body' }
+  const unknown = { ...alias, id: otherSource.recordId, rawId: otherSource.recordId, source: otherSource,
+    sourceRecord: { record: { ...alias.sourceRecord!.record, source: otherSource }, revision: '3'.repeat(64) } }
+  vi.spyOn(api.search, 'query').mockResolvedValueOnce(historyPage([historyHit(alias), historyHit(unknown)], 'captured-author'))
+    .mockResolvedValueOnce(historyPage([historyHit(capture)], null))
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+  useAppStore.setState({ agentComposerDrafts: {}, agentSteerQueues: {} })
+  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+  await focusScanAction(dom.container, 'Input history')
+  expect(historyCards()).toHaveLength(2)
+  await click(historyButton('Load more history'))
+  expect(historyCards()).toHaveLength(1)
+  await disclose(historyCards()[0]!.querySelector('details')!)
+  await disclose(historyCards()[0]!.querySelector('.focus-input-history__diagnostics')!)
+  expect(historyCards()[0]?.textContent).toContain('independent-same-body')
+})
+
+it('Focus keeps retained provenance when the exact historical input has no location or attachments', async () => {
+  const moteSource = { spaceId: 'original-mote', zoneId: 'original-zone', tabId: 'original-tab', regionId: 'original-region' }
+  const sourceEntry = archiveEntry()
+  const key = sourceEntry.inputReceipt!.key
+  const entry = { ...sourceEntry, moteSource, inputImages: [{ start: 0, end: 4, bodyRevision: '1'.repeat(64),
+    upload: { hostId: agent.hostId, agentSessionId: agent.id, expectedRun: key.expectedRun, operationId: 'original-upload',
+      name: 'original-attachment.png', mimeType: 'image/png', byteLength: 4, revision: '2'.repeat(64) } }] }
+  const input: AgentSessionUserMessage = { id: 'retained-input', rawId: 'retained-input', agentSessionId: agent.id,
+    source: { kind: 'captured', submissionId: 'retained-input' }, author: { kind: 'human' }, publicContent: 'confirmed', inputRef: key,
+    content: entry.text, contentParts: [{ kind: 'text', text: entry.text }],
+    sourceRecord: { record: { hostId: agent.hostId, agentSessionId: agent.id, source: { kind: 'captured', recordId: 'retained-input' } }, revision: '1'.repeat(64) } }
+  const search = vi.spyOn(api.search, 'query').mockResolvedValueOnce(historyPage([], null)).mockResolvedValueOnce(historyPage([historyHit(input)], null))
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+  useAppStore.setState({ agentComposerDrafts: {}, agentSteerQueues: { [agent.id]: [entry] } })
+  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+  await focusScanAction(dom.container, 'Input history')
+  await vi.waitFor(() => expect(historyCards()).toHaveLength(1))
+  expect(historyCards()[0]?.querySelector('.focus-input-history__mote')?.textContent).toContain('original-mote')
+  await click(historyButton('Refresh'))
+  expect(search).toHaveBeenCalledTimes(2)
+  expect(historyCards()).toHaveLength(1)
+  expect(historyCards()[0]?.querySelector('.focus-input-history__mote')?.textContent).toContain('original-mote')
+  expect(historyCards()[0]?.textContent).toContain('original-attachment.png')
+  expect(historyButton('Block matching messages', historyCards()[0])).toBeNull()
 })
 
 it('Focus retains previously read messages until a refreshed search is complete', async () => {

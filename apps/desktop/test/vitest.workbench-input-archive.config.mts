@@ -9,6 +9,10 @@ const mutations = {
   'reparse-history-search': ['input-history/InputHistoryPanel.tsx', '[eligible, searching])', '[eligible, searching, search])'],
   'substring-block': ['input-history/input-history-feed.ts', 'return !Object.hasOwn(rules, phrase) || blockableInputPhrase(record) !== phrase',
     'return !Object.keys(rules).some(rule => phrase.includes(rule)) || !blockableInputPhrase(record)'],
+  'erase-retained-provenance': ['input-history/input-history-feed.ts', 'related.find(item => item.moteSource) ?? retained', 'related.find(item => item.moteSource)'],
+  'trust-unqualified-adoption': ['input-history/input-history-feed.ts', 'status: group.nativeAdmitted ?', 'status: (group.nativeAdmitted || selected.conversation?.adoptedInput) ?'],
+  'expose-agent-alias': ['input-history/input-history-feed.ts', "if (group.author.kind === 'agent') continue", 'if (false) continue'],
+  'miscount-shown': ['input-history/InputHistoryPanel.tsx', '{shown} shown · {records.length} loaded', '{matching.length} shown · {records.length} loaded'],
   'omit-cli-archive': ['store.ts', 'messages: [...messages, ...archived.filter(message => !activeIds.has(message.pendingId))]', 'messages'],
 } as const
 const mutation = process.env.AGENTMUX_INPUT_ARCHIVE_MUTATION
@@ -30,5 +34,5 @@ export default defineConfig({ ...base, cacheDir: '.tmp/workbench-input-archive-c
     }
     if (store) return code
   } }],
-  test: { ...base.test, include: ['apps/desktop/test/workbench-input-archive.test.tsx'], maxWorkers: 1, passWithNoTests: false }
+  test: { ...base.test, include: ['apps/desktop/test/workbench-input-archive.test.tsx', 'apps/desktop/test/focus-input-history-*.test.tsx'], maxWorkers: 1, passWithNoTests: false }
 })

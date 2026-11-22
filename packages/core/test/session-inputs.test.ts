@@ -148,7 +148,9 @@ it('preserves journal-only human, agent, external, platform and unknown authors 
 
 it('uses queried original relation facts without needing latest canonical rows or admitting their unmatched bodies', () => {
   const f = reading(), capture = f.messages.find(message => message.source.kind === 'captured')!
-  expect(projectSessionInputs({ ...ref, messages: f.messages, mailbox: [journal()] })).toHaveLength(1)
+  const nativeAndCapture = projectSessionInputs({ ...ref, messages: f.messages, mailbox: [journal()] })
+  expect(nativeAndCapture).toHaveLength(1)
+  expect(nativeAndCapture[0]?.nativeAdmitted).toBe(true)
   const only = projectSessionInputs({ ...ref, messages: [capture], inputs: f.inputs, mailbox: [journal()] })
   expect(only).toHaveLength(1); expect(only[0]!.primary).toBe(capture); expect(only[0]!.messages).toEqual([capture])
   expect(projectSessionInputs({ ...ref, messages: [], inputs: f.inputs })).toEqual([])
@@ -186,7 +188,9 @@ it('invalidates old query proof on current original revision changes or withdraw
   const capture = original.messages.find(message => message.source.kind === 'captured')!
   expect(projectSessionInputs({ ...ref, messages: [capture], inputs: changedCapture.inputs, mailbox: [journal()] })).toHaveLength(2)
   const revised = reading([{ ...native, contentParts: [{ kind: 'text', text: 'same relation, new original version' }] }])
-  expect(projectSessionInputs({ ...ref, messages: original.messages, inputs: revised.inputs, mailbox: [journal()] })).toHaveLength(2)
+  const revisedGroups = projectSessionInputs({ ...ref, messages: original.messages, inputs: revised.inputs, mailbox: [journal()] })
+  expect(revisedGroups).toHaveLength(2)
+  expect(revisedGroups.some(group => group.nativeAdmitted)).toBe(false)
   const foreignCanonical = original.inputs.map(entity => ({ ...entity, hostId: 'different-route' }))
   const withoutFacts = original.messages.map(({ conversation: _conversation, inputRef: _inputRef, ...message }) => message)
   expect(projectSessionInputs({ ...ref, messages: withoutFacts, inputs: foreignCanonical })).toHaveLength(2)
