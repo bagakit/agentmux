@@ -348,6 +348,10 @@ export function normalizeSessionHistoryPage(
   return { source: { ...source }, items, nextCursor: page.nextCursor as string | null,
     ...(page.changesCursor === undefined ? {} : { changesCursor: page.changesCursor as string }),
     ...(page.replayCursor === undefined ? {} : { replayCursor: page.replayCursor as string }),
+    ...(page.supplementalRecords && typeof page.supplementalRecords === 'object' ? {
+      supplementalRecords: Object.fromEntries(Object.entries(page.supplementalRecords).filter(([id, token]) =>
+        ids.has(id) && typeof token === 'string' && token.length > 0 && token.length <= 512)) as Record<string, string>
+    } : {}),
     ...(Number.isSafeInteger(page.sourceSizeBytes) && (page.sourceSizeBytes as number) >= 0
       ? { sourceSizeBytes: page.sourceSizeBytes as number } : {}) }
 }

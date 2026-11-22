@@ -12,9 +12,11 @@ import { parseConversationTimelineReadInput, parseConversationChangesInput, pars
   CONVERSATION_DEFAULT_READ_BYTES, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, CONVERSATION_MAX_WINDOW_RECORDS, type ConversationTimelineReadInput, type ConversationChangesInput, type ConversationFrontier,
   type ConversationCheckpoint, type ConversationCheckpointPage, type AgentConversationReadPage, type ConversationChangesPage, type ConversationUnit,
   type ConversationBaseRange, type ConversationRelativeUpdate, type ConversationUnitEntry, type ConversationVersionedAnchor, type ConversationReadWindow } from './conversation-changes.js'
-import type { NativeConversationCheckpoint, NativeConversationChangesPage } from './session-history-changes.js'
+import type { NativeConversationCheckpoint, ConversationNativeChangesPage } from './session-history-changes.js'
 import type { ConversationRef, ConversationItemRef } from './conversation.js'
-import type { AgentSessionHistoryDescriptor, AgentSessionHistoryPage, AgentSessionHistoryItem, AgentCapturedTimelineRead, AgentCapturedTimelinePage } from './types.js'
+import type { AgentSessionHistoryDescriptor, AgentSessionHistoryPage, AgentProviderSessionHistoryPage, AgentSessionHistoryItem, AgentCapturedTimelineRead, AgentCapturedTimelinePage } from './types.js'
+
+type NativeReadingPage = AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords'>
 
 export type ConversationReaderPort = {
   state: ConversationReaderState
@@ -24,9 +26,10 @@ export type ConversationReaderPort = {
   committedInput?: boolean
   captured(input: AgentCapturedTimelineRead): Promise<AgentCapturedTimelinePage>
   capturedOpening?(limit: number): Promise<CapturedHistoryOpening>
-  nativePage(cursor: string | undefined, limit: number): Promise<AgentSessionHistoryPage>
+  nativePage(cursor: string | undefined, limit: number): Promise<NativeReadingPage>
   nativeCheckpoint(position?: 'beginning', snapshot?: 'scope' | 'range'): Promise<NativeConversationCheckpoint>
-  nativeChanges(checkpoint: NativeConversationCheckpoint, limit: number, through?: NativeConversationCheckpoint, recover?: NativeConversationCheckpoint): Promise<NativeConversationChangesPage>
+  nativeChanges(checkpoint: NativeConversationCheckpoint, limit: number, through?: NativeConversationCheckpoint, recover?: NativeConversationCheckpoint,
+    supplementalRecords?: Readonly<Record<string, string>>): Promise<ConversationNativeChangesPage>
   /** Original Provider interface fact. Unsupported sources retain complete process bodies. */
   nativeRecordAvailable?: boolean
   nativeRecord(source: { providerId: string; nativeSessionId: string }, id: string, checkpoint?: NativeConversationCheckpoint): Promise<AgentSessionHistoryItem>
@@ -41,12 +44,15 @@ type Cursor = ConversationRef & { processDetails?: 'deferred'; inputProjection?:
 type HistoryPosition = { position: Position; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
   native?: { witness: string; first: string; last: string; count: number; membership?: string };
   captured?: { first: number; last: number; count: number; membership?: string };
-  head?: { page: AgentSessionHistoryPage; rows: ConversationSourceRecord[] }
-  live?: { native?: NativeLiveReceipt; captured?: CapturedLiveMember[] } }
+  head?: { page: NativeReadingPage; rows: ConversationSourceRecord[] }
+  live?: { native?: NativeLiveReceipt; captured?: CapturedLiveMember[] };
+  supplemental?: Readonly<Record<string, SupplementalMember>> }
+type SupplementalMember = { token: string; originalRevision: string; accepted?: { checkpoint: NativeConversationCheckpoint; revision: string } }
 type NativeLiveRange = { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint }
 type NativeLiveReceipt = NativeLiveRange & { members: (readonly [id: string, revision: string, replacement?: NativeLiveRange])[] }
 type CapturedLiveMember = { recordId: string; firstSequence: number; readable: boolean }
-type LoadedBatch = { rows: ConversationSourceRecord[]; batch: Batch; nativePage?: AgentSessionHistoryPage; newCaptured?: CapturedLiveMember[] }
+type LoadedBatch = { rows: ConversationSourceRecord[]; batch: Batch; nativePage?: NativeReadingPage; newCaptured?: CapturedLiveMember[];
+  supplementalRecords?: Readonly<Record<string, string>>; supplementalUpdates?: AgentSessionHistoryItem[] }
 /** Live originals one span holds per source; bounds the forward re-read that recovers them. */
 const LIVE_SPAN_RECORDS = 100
 type CompleteUnit = { event: ConversationEvent; records: ConversationSourceRecord[] }
@@ -257,8 +263,8 @@ function row(ref: ConversationRef, original: ConversationSourceRecord['original'
 }
 /** `capturedThrough` reads captured history at a later cut of the same stream: the same records, at the versions the view accepted. */
 async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number,
-  capturedThrough?: number, capturedOpening?: CapturedHistoryOpening): Promise<{ rows: ConversationSourceRecord[]; batch: Batch; nativePage?: AgentSessionHistoryPage }> {
-  let nativePage: AgentSessionHistoryPage | undefined
+  capturedThrough?: number, capturedOpening?: CapturedHistoryOpening): Promise<LoadedBatch> {
+  let nativePage: NativeReadingPage | undefined
   let capturedBodyGap: CapturedBodyGap | undefined
   const rows: ConversationSourceRecord[] = [], after: Position = { ...state.position }
   let checkpoint = state.checkpoint!
@@ -336,10 +342,12 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
     ...(capturedBodyGap ? { capturedBodyGap } : {}),
     more: native !== undefined && after.native !== null || !!state.position.capturedCut && after.capturedBefore !== null } }
 }
-async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number, acceptedRecord: (id: string) => ConversationSourceRecord | undefined): Promise<LoadedBatch> {
+async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number,
+  acceptedRecord: (id: string) => ConversationSourceRecord | undefined, pendingSupplemental?: Readonly<Record<string, string>>): Promise<LoadedBatch> {
   const checkpoint = state.checkpoint!, rows: ConversationSourceRecord[] = [], coverage = state.scope.sources.map(initialCoverage), cuts = [...checkpoint.cuts]
   let more = false, nativeRecoveryRange: ConversationChangesPage['nativeRecoveryRange']
   let capturedBodyGap: CapturedBodyGap | undefined, newCaptured: CapturedLiveMember[] | undefined
+  let supplementalRecords: LoadedBatch['supplementalRecords'], supplementalUpdates: LoadedBatch['supplementalUpdates']
   for (const source of state.scope.sources) {
     const at = coverage.findIndex(c => conversationSourceKey(c.source) === conversationSourceKey(source))
     if (source.kind === 'native') {
@@ -351,7 +359,8 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
         if (state.recover && (state.recover.sourceHostId !== ref.hostId || state.recover.frontier.hostId !== ref.hostId || !same(state.recover.frontier.scope, checkpoint.scope))) throw new AgentMuxError('The recovery scope belongs to another original source vector.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
         const original = state.recover?.frontier.cuts.find(c => c.kind === 'native')
         if (state.recover && original?.kind !== 'native') throw new AgentMuxError('Recovery requires the original native sharing cut.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
-        const page = await port.nativeChanges(cut.checkpoint, limit, upper?.kind === 'native' ? upper.checkpoint : undefined, original?.kind === 'native' ? original.checkpoint : undefined)
+        const page = await port.nativeChanges(cut.checkpoint, limit, upper?.kind === 'native' ? upper.checkpoint : undefined,
+          original?.kind === 'native' ? original.checkpoint : undefined, pendingSupplemental)
         if (page.agentSessionId !== ref.agentSessionId || page.hostId !== ref.hostId ||
           page.source.providerId !== source.providerId || page.source.nativeSessionId !== source.nativeSessionId ||
           page.checkpoint.agentSessionId !== ref.agentSessionId || page.checkpoint.source.providerId !== source.providerId || page.checkpoint.source.nativeSessionId !== source.nativeSessionId)
@@ -360,8 +369,13 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
         const sourceRows = [...new Map(page.items.map((item, indexInPage) => [item.id, row(ref, { kind: 'native', item }, { kind: 'native-page' as const, source, indexInPage,
           pageWitness, ...(page.digests?.[item.id] ? { recordDigest: page.digests[item.id] } : {}), ...(page.identities?.[item.id] ? { recordIdentity: page.identities[item.id] } : {}) })])).values()]
         nativeRecoveryRange = page.recoveryRange
-        const nextCoverage: ConversationSourceCoverage = { ...initialCoverage(source), current: page.more ? 'partial' : 'complete-through-cut', readExtent: { from: cut.checkpoint.cursor, through: page.checkpoint.cursor } }
+        const nextCoverage: ConversationSourceCoverage = { ...initialCoverage(source), current: page.more || page.supplementalUnconfirmed ? 'partial' : 'complete-through-cut',
+          readExtent: { from: cut.checkpoint.cursor, through: page.checkpoint.cursor },
+          gaps: page.supplementalUnconfirmed ? [{ code: 'AGENT_CONVERSATION_SUPPLEMENT_UNAVAILABLE',
+            message: 'The supplemental native history could not be confirmed. The original primary records remain available.' }] : [] }
         rows.push(...sourceRows); cuts[cuts.indexOf(cut)] = { kind: 'native', checkpoint: page.checkpoint }
+        supplementalRecords = page.supplementalRecords
+        supplementalUpdates = page.supplementalUpdates?.filter(item => pendingSupplemental && Object.hasOwn(pendingSupplemental, item.id))
         more ||= page.more; coverage[at] = nextCoverage
       } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, cut.checkpoint.cursor) }
     } else if (source.kind === 'captured' && source.epoch) {
@@ -422,7 +436,9 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
       } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, String(cut.sequence)) }
     } else coverage[at] = unresolvedSourceCoverage(source)
   }
-  return { rows, ...(newCaptured?.length ? { newCaptured } : {}), batch: { index: 0, offset: 0, after: state.position, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: { ...checkpoint, cuts }, more, ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) } }
+  return { rows, ...(newCaptured?.length ? { newCaptured } : {}), ...(supplementalRecords ? { supplementalRecords } : {}),
+    ...(supplementalUpdates ? { supplementalUpdates } : {}),
+    batch: { index: 0, offset: 0, after: state.position, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: { ...checkpoint, cuts }, more, ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) } }
 }
 type NativeCut = Extract<ConversationFrontier['cuts'][number], { kind: 'native' }>
 type CapturedCut = Extract<ConversationFrontier['cuts'][number], { kind: 'captured' }>
@@ -434,6 +450,103 @@ function nativeLiveMemberIndex(members: NativeLiveReceipt['members']): Map<strin
   let positions = nativeLiveMemberIndexes.get(members)
   if (!positions) { positions = new Map(members.map(([id], index) => [id, index])); nativeLiveMemberIndexes.set(members, positions) }
   return positions
+}
+
+function supplementalMembers(items: readonly ConversationSourceRecord[], candidates?: Readonly<Record<string, string>>) {
+  return Object.fromEntries(candidates ? items.flatMap(row => {
+    const id = row.original.item.id
+    return row.original.kind === 'native' && Object.hasOwn(candidates, id) ? [[id, { token: candidates[id]!, originalRevision: liveNativeRevision(row) }] as const] : []
+  }) : [])
+}
+
+function supplementalVersion(ref: ConversationRef, prior: ConversationSourceRecord, update: AgentSessionHistoryItem) {
+  if (prior.original.kind !== 'native' || prior.original.item.kind !== update.kind) return
+  const { followUpPrompts: _previous, ...original } = prior.original.item
+  return row(ref, { kind: 'native', item: { ...original, contentParts: update.contentParts,
+    ...(update.followUpPrompts ? { followUpPrompts: update.followUpPrompts } : {}) } }, prior.order)
+}
+
+function acceptedSupplementalRecords(history: readonly HistoryPosition[], rows: readonly ConversationSourceRecord[]) {
+  const pending = new Map(history.flatMap(position => position.native && position.supplemental
+    ? [[position.native.witness, position.supplemental] as const] : []))
+  if (!pending.size) return
+  const selected = rows.flatMap(record => {
+    const position = record.order.kind === 'native-page' ? pending.get(record.order.pageWitness ?? '') : undefined
+    const id = record.original.item.id
+    const member = position && Object.hasOwn(position, id) ? position[id] : undefined
+    return member && !member.accepted && member.originalRevision === liveNativeRevision(record) ? [[record.original.item.id, member.token]] : []
+  })
+  return selected.length ? Object.fromEntries(selected) as Readonly<Record<string, string>> : undefined
+}
+
+function acceptSupplementalUpdates(ref: ConversationRef, history: HistoryPosition[], loaded: LoadedBatch,
+  records: ReadonlyMap<string, ConversationSourceRecord>) {
+  const checkpoint = loaded.batch.end?.cuts.find((cut): cut is NativeCut => cut.kind === 'native')?.checkpoint
+  if (!checkpoint || !loaded.supplementalUpdates?.length) return
+  const appended = new Set(loaded.rows.map(record => record.id))
+  for (const item of loaded.supplementalUpdates) {
+    const source = { kind: 'native' as const, ...checkpoint.source, recordId: item.id }
+    const id = conversationRecordId({ ...ref, source })
+    const prior = records.get(id)
+    if (!prior || prior.original.kind !== 'native' || appended.has(id)) continue
+    const index = history.findIndex(position => position.native?.witness === (prior.order.kind === 'native-page' && prior.order.pageWitness) &&
+      position.supplemental && Object.hasOwn(position.supplemental, item.id))
+    if (index === -1) continue
+    const position = history[index]!, member = position.supplemental![item.id]!
+    if (member.accepted) continue
+    const updated = supplementalVersion(ref, prior, item)
+    if (!updated || updated.revision === prior.revision) continue
+    history[index] = { ...position, supplemental: { ...position.supplemental,
+      [item.id]: { ...member, accepted: { checkpoint, revision: liveNativeRevision(updated) } } } }
+    loaded.rows.push(updated)
+  }
+}
+
+/** Navigation verifies the original position before applying corrections accepted by this view. */
+async function replaySupplementalUpdates(ref: ConversationRef, port: ConversationReaderPort, position: HistoryPosition, loaded: LoadedBatch,
+  records: ReadonlyMap<string, ConversationSourceRecord>) {
+  const { rows } = loaded
+  const batches = new Map<NativeConversationCheckpoint, Record<string, string>>()
+  const found = new Map(rows.flatMap((record, index) => record.original.kind === 'native' ? [[record.original.item.id, index] as const] : []))
+  for (const [id, member] of Object.entries(position.supplemental ?? {})) {
+    const index = found.get(id)
+    if (!member.accepted || index === undefined) continue
+    const retained = records.get(rows[index]!.id)
+    if (retained && liveNativeRevision(retained) === member.accepted.revision) { rows[index] = retained; continue }
+    const batch = batches.get(member.accepted.checkpoint) ?? Object.create(null) as Record<string, string>
+    batch[id] = member.token
+    batches.set(member.accepted.checkpoint, batch)
+  }
+  const unavailableIndexes: number[] = []
+  for (const [checkpoint, batch] of batches) {
+    const remaining = new Set(Object.keys(batch))
+    try {
+      const page = await port.nativeChanges(checkpoint, 1, checkpoint, undefined, batch)
+      if (page.hostId === ref.hostId && page.agentSessionId === ref.agentSessionId && same(page.source, checkpoint.source) &&
+          page.checkpoint.cursor === checkpoint.cursor) {
+        for (const item of page.supplementalUpdates ?? []) {
+          const index = found.get(item.id), revision = position.supplemental?.[item.id]?.accepted?.revision
+          if (index === undefined || !remaining.has(item.id) || !revision) continue
+          const updated = supplementalVersion(ref, rows[index]!, item)
+          if (updated && liveNativeRevision(updated) === revision) { rows[index] = updated; remaining.delete(item.id) }
+        }
+      }
+    } catch { port.signal?.throwIfAborted() }
+    for (const id of remaining) {
+      const index = found.get(id)!, record = rows[index]!
+      unavailableIndexes.push(index)
+      const at = loaded.batch.coverage.findIndex(entry => entry.source.kind === 'native' && same(checkpoint.source,
+        { providerId: entry.source.providerId, nativeSessionId: entry.source.nativeSessionId }))
+      const coverage = loaded.batch.coverage[at]
+      if (coverage) {
+        loaded.batch.coverage[at] = { ...coverage, current: 'partial', gaps: [...coverage.gaps, {
+          code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', message: 'The accepted supplemental version is unavailable. The original reading position is retained.',
+          ...(record.reference ? { record: record.reference } : {})
+        }] }
+      }
+    }
+  }
+  for (const index of unavailableIndexes.sort((left, right) => right - left)) rows.splice(index, 1)
 }
 /** Revisit each original source independently; a failed source leaves its exact span retryable. */
 async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort, scope: ConversationFrontier['scope'], span: HistoryPosition, frontier: ConversationFrontier): Promise<LoadedBatch> {
@@ -520,7 +633,10 @@ function recordLiveSpan(history: HistoryPosition[], loaded: LoadedBatch, lower: 
       const { index } = owner, offset = owner.members.get(id)!, span = history[index]!, receipt = span.live!.native!, revision = liveNativeRevision(record)
       if (receipt.members[offset]![1] !== revision) {
         const members = receipt.members.slice(); members[offset] = [id, revision, nativeRange]
-        history[index] = { ...span, live: { ...span.live, native: { ...receipt, members } } }
+        const supplemental = { ...span.supplemental }
+        delete supplemental[id]
+        Object.assign(supplemental, supplementalMembers([record], loaded.supplementalRecords))
+        history[index] = { ...span, live: { ...span.live, native: { ...receipt, members } }, supplemental }
       }
       if (record.order.kind === 'native-page') record.order = { ...record.order, pageWitness: span.native!.witness, indexInPage: offset }
       restoresNativePosition ||= !records.has(record.id)
@@ -555,7 +671,9 @@ function recordLiveSpan(history: HistoryPosition[], loaded: LoadedBatch, lower: 
   const span: HistoryPosition = { position: {}, after: {}, checkpoint: extend?.checkpoint ?? lower, limit: LIVE_SPAN_RECORDS, more: false,
     live: { ...(capturedReceipt ? { captured: capturedReceipt } : {}), ...(updatedNative ? { native: updatedNative } : {}) },
     ...(native.length ? { native: { witness, first: extend?.native?.first ?? native[0]!.id, last: native.at(-1)!.id, count: base + native.length } } : extend?.native ? { native: extend.native } : {}),
-    ...capturedLiveExtent(capturedReceipt) }
+    ...capturedLiveExtent(capturedReceipt),
+    ...(loaded.supplementalRecords || extend?.supplemental ? { supplemental: { ...extend?.supplemental,
+      ...supplementalMembers(native, loaded.supplementalRecords) } } : {}) }
   if (extend) history[0] = span; else history.unshift(span)
   return restoresNativePosition
 }
@@ -734,7 +852,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const originalPort = previousPosition?.head ? { ...port, nativePage: async () => previousPosition.head!.page } : port
       let indexed: Map<string, ConversationSourceRecord> | undefined
       const indexAccepted = () => indexed ??= new Map(view.rows.map(record => [record.id, record]))
-      const loaded: LoadedBatch = mode === 'changes' ? await changesBatch(ref, port, state, input.limit ?? 30, id => indexAccepted().get(id))
+      const loaded: LoadedBatch = mode === 'changes' ? await changesBatch(ref, port, state, input.limit ?? 30, id => indexAccepted().get(id),
+        state.through || state.recover ? undefined : acceptedSupplementalRecords(history, view.rows) ?? {})
         : ('anchor' in input && input.anchor) ? await anchorBatch(input, port, state)
         : previousPosition?.live ? await liveSpanBatch(ref, port, state.scope, previousPosition, view.checkpoint)
         : await inspectBatch(ref, originalPort, state, previousPosition?.limit ?? input.limit ?? 30,
@@ -745,7 +864,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const capturedBodyGap = loaded.batch.capturedBodyGap ?? view.capturedBodyGap
       if (capturedBodyGap && !loaded.batch.capturedBodyGap) loaded.batch.coverage = loaded.batch.coverage.map(source => source.source.kind === 'captured'
         ? { ...source, current: source.current === 'complete-through-cut' ? 'partial' : source.current, gaps: [...source.gaps, capturedBodyGap] } : source)
-      if (relativeView && state.viewRevision === view.revision && !loaded.rows.length && !loaded.batch.more &&
+      if (relativeView && state.viewRevision === view.revision && !loaded.rows.length && !loaded.supplementalUpdates?.length && !loaded.batch.more &&
           !loaded.batch.capturedBodyGap && !loaded.batch.nativeRecoveryRange && same(loaded.batch.end, state.checkpoint)) {
         const prior = [...view.snapshots].find(([, snapshot]) => snapshot.acceptedWindow && snapshot.revision === view.revision)
         // The accepted cut is identical. Keep its historical extent and compare
@@ -778,6 +897,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
             first: native[0]!.id, last: native.at(-1)!.id, count: native.length, membership: hash(JSON.stringify(native.map(row => [row.id, row.revision]))) } } : {}),
           ...(capturedPositions.length ? { captured: { first: Math.min(...capturedPositions), last: Math.max(...capturedPositions), count: captured.length,
             membership: hash(JSON.stringify(captured.map((row, index) => [row.id, capturedPositions[index]]))) } } : {}),
+          ...(page?.supplementalRecords ? { supplemental: supplementalMembers(native, page.supplementalRecords) } : {}),
           ...(page && !page.replayCursor && state.position.native === undefined ? { head: { page, rows: native } } : {}) }
         if (previousPosition) {
           // Reopening an original position may report a failure for one source.
@@ -791,6 +911,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         }
         history[pageIndex] = previousPosition ?? position
       } else if (mode === 'changes') restoresNativePosition = recordLiveSpan(history, loaded, state.checkpoint!, records)
+      if (mode === 'changes') acceptSupplementalUpdates(ref, history, loaded, records)
+      else if (previousPosition?.supplemental) await replaySupplementalUpdates(ref, port, previousPosition, loaded, records)
       const accepted = previousPosition?.live && mode === 'inspect' ? loaded.rows.map(record => {
         const prior = records.get(record.id)
         return prior && record.original.kind === 'native' && prior.revision !== record.revision && liveNativeRevision(prior) === liveNativeRevision(record) ? prior : record

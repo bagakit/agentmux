@@ -633,7 +633,11 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.assertNativeResumeSource ? { assertNativeResumeSource: definition.assertNativeResumeSource } : {}),
     ...(definition.recoveryFiles ? { recoveryFiles: definition.recoveryFiles } : {}),
     ...(definition.readConversationChanges ? { async readConversationChanges(context: ProviderConversationChangesContext) {
-      return projectFollowUpPage(await definition.readConversationChanges!(context), SESSION_HISTORY_MAX_PAGE_BYTES)
+      const page = await definition.readConversationChanges!(context)
+      const projected = projectFollowUpPage(page, SESSION_HISTORY_MAX_PAGE_BYTES)
+      if (!projected.supplementalUpdates) return projected
+      const update = projectFollowUpPage({ items: projected.supplementalUpdates }, SESSION_HISTORY_MAX_PAGE_BYTES)
+      return { ...projected, supplementalUpdates: update.items }
     } } : {}),
     ...(definition.readSessionHistoryPage ? { async readSessionHistoryPage(context: AgentProviderSessionHistoryContext) {
       return projectFollowUpPage(await definition.readSessionHistoryPage!(context), SESSION_HISTORY_MAX_PAGE_BYTES)

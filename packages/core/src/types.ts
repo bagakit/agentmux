@@ -993,6 +993,8 @@ export type AgentProviderNativeResumeContext = AgentProviderNativeSessionListCon
 export type AgentProviderSessionHistoryContext = {
   /** Core identity of the original reader, when invoked through a Core Session. */
   agentSessionId?: string
+  /** A live reading window can retain exact witnesses for supplemental records. */
+  trackSupplementalRecords?: true
   /** Exact retained native writer has ended. A content phase alone cannot supply this fact. */
   nativeWriterEnded?: true
   /** Recheck that writer after capturing bytes, before making the fact durable. */
@@ -1070,7 +1072,10 @@ export type AgentSessionQuestionReplyReceipt = {
   outcome: 'submitted'
 }
 
-export type AgentProviderSessionHistoryPage = Omit<AgentSessionHistoryPage, 'agentSessionId'>
+export type AgentProviderSessionHistoryPage = Omit<AgentSessionHistoryPage, 'agentSessionId'> & {
+  /** Provider-issued witnesses for original records whose supplemental fields can arrive later. */
+  supplementalRecords?: Readonly<Record<string, string>>
+}
 
 /** Read an exact Provider-issued persisted conversation without adopting a Core Session or Run. */
 export type AgentNativeHistoryReadOptions = { source: AgentNativeResumeSource } & Pick<AgentSessionHistoryPageOptions,

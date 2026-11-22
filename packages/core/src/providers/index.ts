@@ -10,6 +10,7 @@ import { NativeJsonlHistoryReader, readNativeConversationChanges, readNativeHist
 import { isNativeText, nativeJsonStringify, nativeTextConcat, nativeTextHasSpeech, nativeTextJoin, nativeTextBase64, nativeTextTrim, type NativeText } from '../native-history-value.js'
 import { nativeTextBetween } from '../native-history-source.js'
 import type { ProviderConversationChangesContext, ProviderConversationChangesPage } from '../session-history-changes.js'
+import { SESSION_HISTORY_MAX_PAGE_BYTES } from '../session-history.js'
 import type { AgentProviderSessionHistoryContext, AgentProviderSessionHistoryObservationContext, AgentSessionHistoryItem } from '../types.js'
 import { executionEnvironmentValue, executionHomeDirectory, executionPath, executionTemporaryDirectory } from './execution-environment.js'
 import { buildPromptInputPayload, catalog, hookCommandTimeout, hookToolFields, inspectHookDisableSetting, runScopedHookCommand } from './shared.js'
@@ -50,7 +51,8 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
   const { readAntigravitySessionHistoryPage, readAntigravityConversationChanges } =
     antigravityNativeHistory<NativeText, AgentProviderSessionHistoryContext, AgentSessionHistoryItem,
       ProviderConversationChangesContext, ProviderConversationChangesPage, NativeJsonlHistoryReader>({
-      ...historyServices, nativeTextHasSpeech, nativeTextTrim, nativeTextBetween, readNativeConversationChanges
+      ...historyServices, nativeTextHasSpeech, nativeTextTrim, nativeTextBetween, readNativeConversationChanges,
+      supplementalByteBudget: Math.floor(SESSION_HISTORY_MAX_PAGE_BYTES / 2)
     })
   const { discoverAntigravityNativeSession, observeAntigravitySessionHistory } =
     antigravityNativeSession<AgentProviderSessionHistoryObservationContext>({

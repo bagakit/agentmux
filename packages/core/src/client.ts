@@ -85,7 +85,8 @@ import { parseAgentInputMailboxRead, type AgentInputMailboxRead, type AgentInput
 import { classifyExecutable, executorUnavailableError, type AgentExecutableProbeContext } from './executable-probe.js'
 import { unconfirmedExecutableObservation } from './executable-observation.js'
 import { parseAgentExternalMessageAuthor, parseAgentExternalInteractionAuthor } from './external-author.js'
-import { parseNativeConversationCheckpoint, parseNativeConversationChangesPage, type NativeConversationCheckpoint, type NativeConversationChangesPage } from './session-history-changes.js'
+import { parseNativeConversationCheckpoint, parseNativeConversationChangesPage, type NativeConversationCheckpoint,
+  type NativeConversationChangesPage, type ConversationNativeChangesPage } from './session-history-changes.js'
 import type { AgentSessionHistoryItem } from './types.js'
 import type { AgentConversationReadPage, ConversationRef } from './conversation.js'
 import { readAgentConversation as readUnifiedConversation, conversationCheckpoint as cutUnifiedConversation, readConversationChanges as readUnifiedChanges,
@@ -3802,10 +3803,10 @@ export class AgentMuxClient {
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
-      nativePage: (cursor, limit) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(options.signal ? { signal: options.signal } : {}) }, source),
+      nativePage: (cursor, limit) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(options.signal ? { signal: options.signal } : {}) }, source, true),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,
-      nativeChanges: (checkpoint, limit, through, recover) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(options.signal ? { signal: options.signal } : {}) }, source),
+      nativeChanges: (checkpoint, limit, through, recover, supplementalRecords) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source),
       nativeRecord: (source, id, checkpoint) => this.readConversationNativeRecord(input.agentSessionId, source, id, options.signal, checkpoint ? { nativeSnapshotCursor: checkpoint.cursor } : {}) } }
   }
 
@@ -4621,7 +4622,8 @@ export class AgentMuxClient {
     agentSessionId: string,
     options: AgentSessionHistoryPageOptions = {}
   ): Promise<AgentSessionHistoryPage> {
-    return this.readSessionHistoryPage(agentSessionId, options)
+    const { supplementalRecords: _supplemental, ...page } = await this.readSessionHistoryPage(agentSessionId, options)
+    return page
   }
 
   private nativeWriterEvidence(binding: NativeHistoryBinding, metadata: AgentMuxStoredAgentSession | null): Pick<import('./types.js').AgentProviderSessionHistoryContext, 'nativeWriterEnded' | 'confirmNativeWriterEnded'> {
@@ -4642,7 +4644,7 @@ export class AgentMuxClient {
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
-    originalSource?: AgentSessionHistorySource): Promise<AgentSessionHistoryPage> {
+    originalSource?: AgentSessionHistorySource, trackSupplementalRecords?: true): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     }
@@ -4677,6 +4679,7 @@ export class AgentMuxClient {
       const metadata = await read(this.store.readMetadata(agentSessionId)), contentSigningSecret = metadata?.hookToken
       const page = await read(provider.readSessionHistoryPage({
         agentSessionId, ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), source, limit, signal: controller.signal,
+        ...(trackSupplementalRecords ? { trackSupplementalRecords } : {}),
         ...this.nativeWriterEvidence(binding, metadata),
         command: resolveAgentExecutable(options.commandOverride, provider.executable),
         args: options.args ?? [], env: options.env ?? {}, workspacePath: session.workspacePath,
@@ -4712,11 +4715,13 @@ export class AgentMuxClient {
   async readSessionHistoryChanges(agentSessionId: string, options: Pick<AgentSessionHistoryPageOptions, 'signal' | 'commandOverride' | 'args' | 'env' | 'limit' | 'nativeSource'> & { checkpoint: NativeConversationCheckpoint }): Promise<NativeConversationChangesPage> {
     const checkpoint = parseNativeConversationCheckpoint(options.checkpoint)
     if (checkpoint.agentSessionId !== agentSessionId) throw new AgentMuxError('The checkpoint belongs to another original Session.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
-    return this.nativeHistoryChangesPage(agentSessionId, { ...options, checkpoint })
+    const { supplementalRecords: _records, supplementalUpdates: _updates, supplementalUnconfirmed: _unconfirmed, ...page } =
+      await this.nativeHistoryChangesPage(agentSessionId, { ...options, checkpoint })
+    return page
   }
 
-  private async nativeHistoryChangesPage(agentSessionId: string, options: Pick<AgentSessionHistoryPageOptions, 'signal' | 'commandOverride' | 'args' | 'env' | 'limit' | 'nativeSource'> & { checkpoint?: NativeConversationCheckpoint; through?: NativeConversationCheckpoint; recover?: NativeConversationCheckpoint; tail?: true; head?: true; snapshot?: 'scope' | 'range' },
-    originalSource?: AgentSessionHistorySource): Promise<NativeConversationChangesPage> {
+  private async nativeHistoryChangesPage(agentSessionId: string, options: Pick<AgentSessionHistoryPageOptions, 'signal' | 'commandOverride' | 'args' | 'env' | 'limit' | 'nativeSource'> & { checkpoint?: NativeConversationCheckpoint; through?: NativeConversationCheckpoint; recover?: NativeConversationCheckpoint; tail?: true; head?: true; snapshot?: 'scope' | 'range'; supplementalRecords?: Readonly<Record<string, string>> },
+    originalSource?: AgentSessionHistorySource): Promise<ConversationNativeChangesPage> {
     if (this.providerReadsDisposed) throw new AgentMuxError('Conversation reader was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     const limit = options.limit ?? 30
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new AgentMuxError('Changes require a finite limit from 1 to 100.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
@@ -4738,7 +4743,8 @@ export class AgentMuxClient {
         nativeSnapshotDirectory: join(this.agentSessionStorePath() ? dirname(this.agentSessionStorePath()!) : this.kernel.stateDirectory, 'native-source-snapshots'), ...(nativeSnapshotSecret ? { nativeSnapshotSecret } : {}), ...(options.snapshot ? { snapshot: options.snapshot } : {}),
         command: resolveAgentExecutable(executor.commandOverride, provider.executable), args: executor.args ?? [], env: executor.env ?? {}, workspacePath: session.workspacePath,
         ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), ...(handle.transcriptPath === undefined ? {} : { transcriptPath: handle.transcriptPath }),
-        ...(options.through ? {through:options.through.cursor} : {}), ...(options.recover ? {recover:options.recover.cursor} : {}), ...(options.checkpoint ? { after: options.checkpoint.cursor } : {}), ...(options.tail ? { tail: true as const } : {}), ...(options.head ? { head: true as const } : {}) }))
+        ...(options.through ? {through:options.through.cursor} : {}), ...(options.recover ? {recover:options.recover.cursor} : {}), ...(options.checkpoint ? { after: options.checkpoint.cursor } : {}), ...(options.tail ? { tail: true as const } : {}), ...(options.head ? { head: true as const } : {}),
+        ...(options.supplementalRecords ? { supplementalRecords: options.supplementalRecords } : {}) }))
       if (options.snapshot && !page.cursor.startsWith('nsc1.')) throw new AgentMuxError('This Provider does not expose immutable source custody. Ordinary reads remain available.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
       await read(binding.assertCurrent())
       const nativeSnapshot = decodeNativeSnapshotCursor({ agentSessionId, source, ...(nativeSnapshotSecret ? { nativeSnapshotSecret } : {}), contentSigningSecret: contentSigningSecret ?? '', transcriptPath: handle.transcriptPath ?? '', command: '', args: [], env: {}, workspacePath: session.workspacePath, limit, signal: controller.signal }, page.cursor)
@@ -4748,7 +4754,14 @@ export class AgentMuxClient {
       const normalized = parseNativeConversationChangesPage({ ...ref, source: page.source, items: page.items, ...(page.digests ? { digests: page.digests } : {}), ...(page.identities ? { identities: page.identities } : {}), ...(page.recoveryRange ? { recoveryRange: { from: { agentSessionId, source, cursor: page.recoveryRange.from }, through: { agentSessionId, source, cursor: page.recoveryRange.through } } } : {}), checkpoint, more: page.more }, { ...ref, checkpoint: options.checkpoint ?? checkpoint, limit })
       const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source, key => this.inspectAgentPromptSubmission(key), controller.signal))
       await this.observeNotificationAdoptions(items)
-      return { ...normalized, items: normalizeSessionHistoryPage(source, { source, items, nextCursor: null }, limit).items }
+      const appended = normalizeSessionHistoryPage(source, { source, items, nextCursor: null, supplementalRecords: page.supplementalRecords }, limit)
+      const supplementalUpdates = options.supplementalRecords && page.supplementalUpdates
+        ? normalizeSessionHistoryPage(source, { source, items: page.supplementalUpdates, nextCursor: null }, Object.keys(options.supplementalRecords).length).items
+        : undefined
+      return { ...normalized, items: appended.items,
+        ...(appended.supplementalRecords ? { supplementalRecords: appended.supplementalRecords } : {}),
+        ...(supplementalUpdates ? { supplementalUpdates } : {}),
+        ...(page.supplementalUnconfirmed ? { supplementalUnconfirmed: true } : {}) }
     } finally { options.signal?.removeEventListener('abort', cancel); lifetime.close() }
   }
 

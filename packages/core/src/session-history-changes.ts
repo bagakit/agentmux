@@ -26,6 +26,12 @@ export type NativeConversationChangesPage = ConversationRef & {
   checkpoint: NativeConversationCheckpoint
   more: boolean
 }
+/** Local owner port, omitted from public native changes replies. */
+export type ConversationNativeChangesPage = NativeConversationChangesPage & {
+  supplementalRecords?: Readonly<Record<string, string>>
+  supplementalUpdates?: AgentSessionHistoryItem[]
+  supplementalUnconfirmed?: true
+}
 export type ProviderConversationChangesContext = Omit<AgentProviderSessionHistoryContext, 'cursor'> & {
   /** Capture one source observation; ordinary reads do not require this capability. */
   snapshot?: 'scope' | 'range'
@@ -36,8 +42,11 @@ export type ProviderConversationChangesContext = Omit<AgentProviderSessionHistor
   tail?: true
   /** Cut-only at the original source beginning, without consuming its first record. Not combined with after/tail. */
   head?: true
+  /** Originals already accepted in this view. Never accepted from the public wire. */
+  supplementalRecords?: Readonly<Record<string, string>>
 }
-export type ProviderConversationChangesPage = { source: AgentSessionHistorySource; items: AgentSessionHistoryItem[]; digests?: Readonly<Record<string, string>>; identities?: Readonly<Record<string, 'protocol' | 'position'>>; cursor: string; replayGroup?: string; more: boolean; recoveryRange?: { from: string; through: string } }
+export type ProviderConversationChangesPage = { source: AgentSessionHistorySource; items: AgentSessionHistoryItem[]; digests?: Readonly<Record<string, string>>; identities?: Readonly<Record<string, 'protocol' | 'position'>>; cursor: string; replayGroup?: string; more: boolean; recoveryRange?: { from: string; through: string };
+  supplementalRecords?: Readonly<Record<string, string>>; supplementalUpdates?: AgentSessionHistoryItem[]; supplementalUnconfirmed?: true }
 
 function rpcString(value: unknown, label: string): string {
   if (typeof value !== 'string' || !value || value.length > 16_384) throw new AgentMuxError(`${label} requires bounded original identity.`, 'INVALID_CONTROL_REQUEST')
