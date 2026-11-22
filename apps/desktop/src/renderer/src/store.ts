@@ -1151,25 +1151,24 @@ function originalResumeInputReceipt(session: SessionSnapshot, entry: AgentSteerQ
   if (!original) return
   const { operation, receipt } = original
   if (receipt.state === 'not-applied') return receipt
-  if (receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== session.id || receipt.key.submissionId !== entry.operationId ||
+  if (receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== session.control.agentSessionId || receipt.key.submissionId !== entry.operationId ||
       receipt.key.expectedRun.runId !== operation.newRun?.runId || !confirmedResumeInputDelivery(receipt) ||
       receipt.state === 'launch-carried' && (receipt.delivery !== 'launch' || receipt.receipt?.kind !== 'runtime-launch' ||
         receipt.receipt.operationId !== receipt.lifecycleOperationId || receipt.receipt.run.runId !== operation.newRun.runId)) return
   return receipt
 }
 
-function projectResumeInputReceipts(state: Pick<AppState, 'agentSteerQueues' | 'sessions'>, sessionId: string): Partial<AppState> {
-  const queue = state.agentSteerQueues[sessionId]
-  if (!queue?.some(entry => entry.resumeInputIntent && !entry.resumeInputReceipt)) return {}
-  const session = state.sessions.find(session => session.id === sessionId)
-  if (!session) return {}
+function reconcileResumeInputReceipts(queues: AppState['agentSteerQueues'], session: SessionSnapshot | undefined): AppState['agentSteerQueues'] {
+  if (session?.kind !== 'agent') return queues
+  const queue = queues[session.id]
+  if (!queue?.some(entry => entry.resumeInputIntent && !entry.resumeInputReceipt)) return queues
   let changed = false
   const projected = queue.map(entry => {
     if (entry.resumeInputReceipt) return entry
     const receipt = originalResumeInputReceipt(session, entry)
     if (!receipt) return entry
     changed = true
-    if (receipt.state === 'not-applied' && session.kind === 'agent') return { ...entry,
+    if (receipt.state === 'not-applied') return { ...entry,
       runId: session.control.run.runId, resumeInputReceipt: structuredClone(receipt), status: 'deferred' as const,
       promptCondition: { expectedRun: { ...session.control.run }, afterSubmissionId: session.promptSubmissionPredecessor ?? null },
       awaitingExplicitSend: true as const, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED',
@@ -1178,7 +1177,7 @@ function projectResumeInputReceipts(state: Pick<AppState, 'agentSteerQueues' | '
     return { ...original, runId: receipt.key?.expectedRun.runId, resumeInputReceipt: structuredClone(receipt),
       inputIntakeStarted: true as const, archived: true as const, status: 'deferred' as const }
   })
-  return changed ? { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: projected } } : {}
+  return changed ? { ...queues, [session.id]: projected } : queues
 }
 
 function projectInputReceipt(state: AppState, sessionId: string, receipt: AgentInputSubmissionReceipt): Partial<AppState> {
@@ -4363,6 +4362,9 @@ function startSessionMembershipResync(
           let reconciled = { ...projected, agentSteerQueues: state.agentSteerQueues }
           for (const session of snapshot.sessions) {
             if (!runtimeSnapshotHostUnavailable(snapshot, session.hostId)) reconciled = reconcileDeliveredSteers(reconciled, session.id)
+          }
+          for (const session of projected.sessions) {
+            reconciled.agentSteerQueues = reconcileResumeInputReceipts(reconciled.agentSteerQueues, session)
           }
           let runtimeEndpointWarnings = events.reduce<RuntimeEndpointWarning[] | undefined>((warnings, pending) => {
             const next = pending.event.event.type === 'connection-state' && pending.event.event.state === 'restored' && pending.event.endpointWarning === null
@@ -14241,13 +14243,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const session = get().sessions.find(item => item.id === sessionId)
     if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session &&
         confirmedResumeInputDelivery(originalResumeInputReceipt(session, entry))) {
-      set(current => projectResumeInputReceipts(current, sessionId))
+      set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, session) }))
       return 'submitted'
+    }
+    if (entry && get().agentSteerInFlight[sessionId] === operationId) {
+      return confirmedResumeInputDelivery(entry.resumeInputReceipt) || originalInputDeliveryConfirmed(entry.inputReceipt)
+        ? 'submitted' : 'unconfirmed'
     }
     // A queued intent keeps its original request wait. Fresh Send binds at admission.
     if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.resumeInputIntent &&
         !entry.directInputBinding && !entry.inputIntakeStarted && entry.promptCondition === null &&
-        get().agentSteerInFlight[sessionId] !== operationId && !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
+        !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
       const binding = manualComposerBinding(sessionId, entry.text, 'manual', { ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
       if (binding) {
         entry = { ...entry, directInputBinding: binding, directInputControl: structuredClone(entry.browserRecipient ?? entry.browserInput?.control ?? session.control), runId: binding.expectedRun.runId, execution: 'immediate' }
@@ -14269,8 +14275,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ...(entry ? { prompt: composeAgentPrompt(entry.text, entry.agentMuxNote).text } : {}) })
     const attempt: SteerDeliveryAttempt = admission?.stage === 'queue-admission' ? admission : { seed, stage: 'queue-validation' }
     attempt.stage = 'queue-validation'
-    if (entry && get().agentSteerInFlight[sessionId] === operationId) throw controlFailure(
-      'AGENT_PROMPT_SUBMISSION_BUSY', 'This original message already has an active send attempt. Its original input is kept.')
     try {
       if (!entry) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is no longer in the pending queue.')
       if (entry.archived) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is archived. Restore it before choosing Send.')
@@ -14308,7 +14312,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const originalDrain = agentSteerDrains.get(sessionId)
       await pending
       const carrier = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)?.resumeInputReceipt
-      if (carrier?.state === 'launch-carried' || carrier?.state === 'terminal-confirmed') return 'submitted'
+      if (confirmedResumeInputDelivery(carrier)) return 'submitted'
       if (carrier?.state === 'not-applied') return 'unconfirmed'
       if (originalDrain?.submitted.has(operationId) || !entry.directInputBinding && confirmedSteerDelivery(get().timelines[sessionId], session?.kind === 'agent' ? session.control : undefined, operationId)) return 'submitted'
       if (originalDrain?.failures.has(operationId)) throw originalDrain.failures.get(operationId)
@@ -14639,7 +14643,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 const receipt = originalResumeInputReceipt(recovered, { ...entry, resumeInputIntent })
                 if (!receipt) throw new Error('The original recovery input delivery is unconfirmed. The message and its operation are kept; inspect this recovery before retrying.')
                 if (receipt.state === 'not-applied') {
-                  set(current => projectResumeInputReceipts(current, sessionId))
+                  set(current => ({ agentSteerQueues: reconcileResumeInputReceipts(current.agentSteerQueues, recovered) }))
                   return
                 }
                 set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
@@ -14775,6 +14779,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             if (!get().agentSteerQueues[sessionId]?.some(item =>
               drain.explicitSteers.has(item.operationId))) return
           } catch (error) {
+            const receipt = get().agentSteerQueues[sessionId]?.find(item => item.operationId === entry.operationId)?.resumeInputReceipt
+            if (confirmedResumeInputDelivery(receipt)) {
+              drain.submitted.add(entry.operationId)
+              continue
+            }
             if (entry.freshComposerIntent && entry.directInputBinding && !entry.originalMember && !entry.recoveredSourceInput &&
                 savingOriginalInput && isAgentInputIntakeRetryable(error)) {
               // The Core receipt covers this exact attempt only. Keep the same frozen
@@ -15307,7 +15316,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             ? { ...session, ...(recovery.continuity ? projectContinuityFacts({ continuity: recovery.continuity,
                 continuityOperations: { ...session.continuityOperations, [recovery.continuity.operationId]: recovery.continuity } }, session) : {}),
                 status: { ...session.status, detail: agentContinuityDetail(recovery.continuity) } } : session) }
-          return { ...next, ...projectResumeInputReceipts({ ...state, ...next }, sessionId) }
+          const session = next.sessions.find(session => session.id === sessionId)
+          return { ...next, agentSteerQueues: reconcileResumeInputReceipts(state.agentSteerQueues, session) }
         })
         return
       }
@@ -15657,7 +15667,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         ? reconcileDeliveredSteers({ ...projected, agentSteerQueues: state.agentSteerQueues }, eventSourceId)
         : projected
       return core.type === 'agent-session' ? { ...next,
-        ...projectResumeInputReceipts({ agentSteerQueues: state.agentSteerQueues, sessions: next.sessions }, core.session.agentSessionId),
+        ...(state.agentSteerQueues[eventSourceId ?? core.session.agentSessionId] ? {
+          agentSteerQueues: reconcileResumeInputReceipts(state.agentSteerQueues, runtimeEventSession(next.sessions, event))
+        } : {}),
         ...resolvedSessionNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
           noticeReadReceipts: next.noticeReadReceipts ?? state.noticeReadReceipts }, {
           kind: 'agent', hostId: event.hostId, agentSessionId: core.session.agentSessionId, run: core.session.run
