@@ -18,8 +18,12 @@ current Session. The confirmed Mote Main gets the original Mote's calendar, incl
 subscriptions and official care, through the same schedule owner as Calendar.
 
 Read `selfScope.target` for the exact authenticated Session and `selfScope.mote`
-for the selected Mote, when present. `selfScope.issue` reports incomplete or ambiguous
-role discovery. With no selected Mote, the returned schedules still cover the exact Session.
+for the selected Mote, when present. The Host uses observed role assignments and
+reconfirms the selected role against its original settings without waiting for unrelated
+Mote files. With no unique confirmed match, the result covers the exact Session.
+`selfScope.issue` reports incomplete discovery or multiple matches. A single confirmed
+match may still return its Mote calendar with an issue for incomplete discovery.
+
 For a selected Mote, also check `moteScope.status`. Unconfirmed directories leave
 explicitly assigned Mote work readable. Treat an empty list with a scope issue as an
 incomplete observation and retry the same query.
