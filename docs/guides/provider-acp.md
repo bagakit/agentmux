@@ -9,7 +9,7 @@ amux agent provider probe --host HOST --runtime RUNTIME --executor EXECUTOR \
   --config-revision REVISION --workspace WORKSPACE_PATH
 ```
 
-在 Launcher 中选择 **Antigravity** 创建托管 Agent。**Interaction** 提供 **Terminal** 和 **ACP**，默认以 Terminal 启动，两种方式都提供 Message Tool 和视图切换。选择 ACP 后默认打开对话，已保存的视图选择优先。在普通 Terminal 中手动执行 `agy` 时，工作面仍是普通 Terminal。使用 CLI 创建 ACP Agent 时，将 `{"interaction":"acp"}` 作为 `agent open --launch-options` 的 JSON 输入，使用原 Executor 和明确的显示位置。用 `amux agent open --help` 查看该位置可用的参数。[Agent 输入行与视图切换](../design/behavior/conversation-input.md#agent-输入行与视图切换)
+在 Launcher 选择 **Antigravity**，打开 **Options → Interaction**。默认的 **Terminal** 使用 AGY 的队列设置，也可选 **Terminal · Join turn** 或 **ACP**。选择 ACP 后默认打开对话，已保存的视图选择优先。Terminal-only Executor 提供两个 Terminal 选项。在普通 Terminal 中手动执行 `agy` 时，工作面仍是普通 Terminal。使用 CLI 时，将 `{"interaction":"acp"}` 或 `{"interaction":"terminal-immediate"}` 写入 `agent open --launch-options FILE|-` 的 JSON 输入，同时指定 Executor 和显示位置。 [Agent 输入行与视图切换](../design/behavior/conversation-input.md#agent-输入行与视图切换)
 
 DeepSeek Harness 使用 `dsh --profile acp` 启动。Kiro CLI 和 Oh My Pi 默认以 Terminal 启动，也可在 **Interaction** 选择 ACP，对应 `kiro-cli acp` 和 `omp --mode acp`。各 Provider 使用原 Executor 的命令、配置和账号环境。[DeepSeek Harness CLI](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) · [Kiro CLI](https://kiro.dev/docs/reference/cli-commands/) · [Oh My Pi CLI](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md)
 
@@ -26,6 +26,8 @@ Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早
 原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，原 prompt 回包报告该次请求的终态。原生拒绝或 JSON-RPC 错误会留下已有输出及失败状态。AGY Terminal 的托管输入用括号粘贴传送多行正文，PTY 回执记录字节投递。
 
 使用 Antigravity **Terminal** 时，从 Message Tool 直接发送会把输入提交到当前终端，AGY 仍按自身的 **Queued Messages** 设置处理。AGY 若在已排队消息旁提示 `Alt+M to send immediately`，按原终端显示的快捷键提交该条消息。经常需要把新消息加入当前回合时，可在 AGY 的 `/config` 中将 **Queued Messages** 改为 **Send Immediately**。等待回执时可以先核对原终端的队列和原生对话的输入记录，避免重复提交。[Steer 与 Provider 输入能力](../design/behavior/agent-capabilities-and-messaging.md#steer-与-provider-输入能力)
+
+**Terminal · Join turn** 为这一个托管 Terminal 会话选择 AGY 的 `send-immediately`。在支持该行为的 AGY 版本中，从 Message Tool 直接发送的新消息会在当前步骤之后加入本轮。Message Tool 的 **Queue** 继续等原发送条件，已进入 AGY 队列的消息沿原终端提示处理。恢复及从历史重开会沿用原选择。该选项保留 Executor 行内设置的其他键。Executor 用设置文件时，选普通 **Terminal** 并在该文件里设置 `queuedMessages`。 [AGY 设置](https://antigravity.google/docs/cli-settings) · [AGY 1.5.13 更新日志](https://antigravity.google/docs/changelog?tab=cli)
 
 Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
