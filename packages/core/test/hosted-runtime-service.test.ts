@@ -26,6 +26,9 @@ function fixture() {
     workspacePath: fixturePath("private-workspace"), pid: 421, state: 'running', cols: 100, rows: 30,
     observedAt: reshapeFixtureEpoch(0, 0, 1), latestOutputBytes: 0, acceptedInputBytes: 0
   }, replay: [], gap: null, terminal: { type: 'not-requested' }, resizeRevision: 0 }
+  const readRun = async (ref = { runId: attachment.run.runId }) => ({
+    ...attachment, run: { ...attachment.run, runId: ref.runId },
+  })
   const core = {
     connect: vi.fn(async () => {}),
     connectRuntime: vi.fn(async () => {}),
@@ -33,9 +36,9 @@ function fixture() {
     runtimeIdentity: () => ({ hostId: 'local', instanceId: 'original-daemon', buildIdentity: 'private-fixture', protocolVersion: 1, processId: 123, ownership: 'owned' as const }),
     catalog: () => [], agentSessions: () => [], agentMessageQueuePath: () => fixturePath("original-store/messages.ndjson"),
     async readAgentSessions() { return this.agentSessions() },
-    metadata: { pendingIds: () => [], read: async () => {}, retainObservation: () => null,
+    metadata: { pendingIds: () => [], read: async () => {}, retainObservation: () => null, assertRawTerminal: vi.fn(async () => {}),
       resolveRaw: async (id: string): Promise<import('../src/types.js').AgentMuxAgentSession> => (core as unknown as AgentMuxClient).agentSession(id) },
-    refreshRunAttachment: vi.fn(async () => attachment), readRunReplay: vi.fn(async () => attachment),
+    refreshRunAttachment: vi.fn(readRun), readRunReplay: vi.fn(readRun),
     runtimeProjection: vi.fn(async () => ({ hostId: 'local', subjects: [{ kind: 'terminal', run: attachment.run }] })),
     observeSessionHistory: vi.fn(async (_id: string, _listener: (value: AgentSessionHistoryObservation) => void) => ({ source: { providerId: 'codex', nativeSessionId: 'original-native' }, dispose: vi.fn() })),
     submitAgentPrompt: vi.fn(async (..._args: unknown[]) => {}),
@@ -459,6 +462,8 @@ describe('semantic Host observation consumers', () => {
     const f = fixture(), bridge = rpcPort(f.service), subscribe = bridge.port.subscribe
     const original = { kind: 'agent', agentSessionId: 'a123456789012345', providerId: 'codex', executorId: 'codex', hostId: 'local', workspacePath: fixturePath("private-workspace"), run: { runId: 'original-run' }, retiredRuns: [], createdAt: reshapeFixtureEpoch(0, 0, 1), updatedAt: reshapeFixtureEpoch(0, 0, 1) }
     Object.assign(f.core, { agentSession: (id: string) => { expect(id).toBe(original.agentSessionId); return original } })
+    const attachment = await f.core.readRunReplay(original.run)
+    f.core.refreshRunAttachment.mockResolvedValue({ ...attachment, run: { ...attachment.run, kind: 'agent', agentSessionId: original.agentSessionId } })
     bridge.port.subscribe = (async (...args: Parameters<AgentMuxHostedRpcPort['subscribe']>) => {
       if (args[0] === 'runtime.events') throw new Error('Private general observation unavailable')
       return await subscribe(...args)
@@ -470,6 +475,20 @@ describe('semantic Host observation consumers', () => {
       expect(f.core.releaseRunAttachment).toHaveBeenCalledExactlyOnceWith(original.run)
       expect(f.core.stopTerminal).not.toHaveBeenCalled()
     } finally { await client.dispose(); await f.service.dispose() }
+  })
+  it('rejects a replay whose observed Session no longer matches the exact reader', async () => {
+    const f = fixture(), run = { runId: 'original-run' }, agentSessionId = 'original-agent'
+    Object.assign(f.core, { agentSession: () => ({ run, agentSessionId }) })
+    const attachment = await f.core.readRunReplay(run)
+    f.core.readRunReplay.mockResolvedValue({ ...attachment, run: { ...attachment.run, kind: 'agent', agentSessionId: 'different-agent' } })
+    const emit = vi.fn()
+    try {
+      await expect(f.service.subscribe('runtime.replay-watch', { fence, consumerId: 'original-reader',
+        target: { kind: 'agent-session', agentSessionId, ...run }, afterByte: 0, view: 'raw' }, emit))
+        .rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+      expect(emit).not.toHaveBeenCalled()
+      expect(f.core.releaseRunAttachment).not.toHaveBeenCalled()
+    } finally { await f.service.dispose() }
   })
   it('shares one Core attachment and releasing one viewer retains the other and the healthy Run', async () => {
     const f = fixture()
