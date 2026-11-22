@@ -102,6 +102,26 @@ it('default Desktop registration carries authenticated Gateway input through Cor
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
+it('native Discord reply addressing only qualifies an actual reply in the original channel', async () => {
+  const f = await fixture()
+  await readyTerminalConversation(f, 'original-agent')
+  const parent = f.wire.historyMessage('698', 'Original bot message', { author: { id: '200', bot: true } })
+  const scoped = { message_id: parent.id, channel_id: discordRoomId }
+  f.wire.message('710', 'Explicit native reply', { mentions: [], type: 19, message_reference: scoped })
+  f.wire.message('711', 'Forward of the same original', { mentions: [], message_reference: { ...scoped, type: 1 } })
+  f.wire.message('712', 'A reference in another channel', { mentions: [], type: 19, message_reference: { ...scoped, channel_id: '301' } })
+  f.wire.message('713', 'An explicit mention also addresses the Agent', { message_reference: { ...scoped, type: 1 } })
+  await until(async () => {
+    const list = (await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses
+    const row = (id: string) => list.find(item => item.kind !== 'action' && item.externalMessageId === id)
+    expect(row('710')).toMatchObject({ state: 'claimed', addressing: { state: 'confirmed', selection: 'reply' } })
+    expect(row('711')).toMatchObject({ state: 'refused', code: 'INGRESS_INPUT_OUTSIDE_SCOPE' })
+    expect(row('712')).toMatchObject({ state: 'refused', code: 'INGRESS_INPUT_OUTSIDE_SCOPE' })
+    expect(row('713')).toMatchObject({ state: 'claimed' })
+  })
+  expect(f.wire.calls.filter(call => call.method === 'GET' && call.path === `/channels/${discordRoomId}/messages/${parent.id}`)).toHaveLength(1)
+})
+
 it('default Discord processing feedback keeps native own-reactions on the original query and retires only its earlier marker', async () => {
   const f = await fixture(), message = f.wire.message()
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())

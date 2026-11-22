@@ -10,6 +10,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/discord-chan
       transport: ['adapters/discord/index.ts', 'await input.receive({ raw: witness.raw, transportProof: witness }, () => undefined)', 'await Promise.resolve()'],
       publication: ['adapters/discord/render.ts', ": '') + text", ": '') + 'Lost public reply'"],
       identity: ['adapters/discord/protocol.ts', 'userId: discordId(author.id)', 'userId: discordId(botId)'],
+      'reference-kind': ['adapters/discord/index.ts', "if (discordReplyTo(payload.d) !== event.replyToMessageId) return 'message'", 'void 0'],
       resource: ['adapters/discord/publication.ts', 'data: Buffer.from(context.readResource(file))', 'data: Buffer.from("Changed original bytes")'],
       purpose: ['publication-content.ts', "if (item.kind === 'activity') return part.kind === 'resource'", "if (item.kind === 'activity') return false && part.kind === 'resource'"],
       question: ['adapters/discord/actions.ts', 'question.options[Number(value)]?.id', 'question.options[0]?.id'],
