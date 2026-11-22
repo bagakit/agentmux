@@ -54,9 +54,7 @@ it('compares the selected Host and hands off the exact Provider even when anothe
   expect(rows()).toEqual(['grok', 'antigravity'])
   const first = dom.container.querySelector<HTMLTableRowElement>('tbody tr[data-provider-id="grok"]')!
   const second = dom.container.querySelector<HTMLTableRowElement>('tbody tr[data-provider-id="antigravity"]')!
-  const followUps = [...dom.container.querySelectorAll('th[scope="col"]')].findIndex(header => header.textContent === 'Follow-ups')
-  expect(first.cells[followUps]?.querySelector('.provider-comparison__fact')?.textContent).toBe('Supported')
-  expect(second.cells[followUps]?.querySelector('.provider-comparison__fact')?.textContent).toBe('None declared')
+  expect([...dom.container.querySelectorAll('th[scope="col"]')].map(header => header.textContent)).not.toContain('Follow-ups')
   expect(first.querySelector('th[scope="row"]')?.textContent).toBe('Remote Grokgrok')
   expect(first.querySelector('[data-semantic-icon="object.activity"]')?.parentElement?.textContent).toBe('Recorded events')
   expect(first.querySelector('[data-semantic-icon="status.permission"]')?.parentElement?.textContent).toBe('Observe')

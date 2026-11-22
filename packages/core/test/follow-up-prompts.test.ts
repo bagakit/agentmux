@@ -1,6 +1,6 @@
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { join } from 'node:path'
-import { appendFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it } from 'vitest'
 import { renderAmuxProtocol } from '../src/amux-protocol.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
@@ -9,6 +9,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import type { AgentConversationReadPage } from '../src/conversation.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { grokChunk, grokDone, grokUpdate, grokUser } from './fixtures/grok-updates.js'
 
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close() })
@@ -18,6 +19,9 @@ const answer = 'The narrow layout still needs verification.'
 const prompts = ['How does the panel behave at 320 px?', 'Which inputs should we verify first?']
 const output = answer + '\n\n' + renderAmuxProtocol('follow-ups', 'wire', { json: JSON.stringify(prompts) })
 const malformed = answer + '\n\n' + renderAmuxProtocol('follow-ups', 'wire', { json: '["next", "next"]' })
+const escaped = answer + '\n\n' + renderAmuxProtocol('follow-ups', 'wire', {
+  json: prompts.map(prompt => JSON.stringify([prompt])).join('\n')
+}).replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 function codexMessage(id: string, text: string, role = 'assistant', phase = 'final_answer') {
   return { type: 'response_item', payload: { type: 'message', id, role, phase,
@@ -26,6 +30,33 @@ function codexMessage(id: string, text: string, role = 'assistant', phase = 'fin
 function claudeMessage(uuid: string, text: string, role = 'assistant', stopReason = 'end_turn') {
   return { type: role, sessionId, uuid, message: { id: uuid, role, stop_reason: stopReason, content: [{ type: 'text', text }] } }
 }
+
+it('reads finalized Grok follow-ups after background updates through the public original history route', async () => {
+  const f = await nativeHistoryFixture('grok', jsonl([
+    grokUser(sessionId, 'Original question'), grokChunk(sessionId, escaped), grokDone(sessionId),
+    grokUpdate(sessionId, { sessionUpdate: 'memory_dream_completed' }, 'prompt-1', '_x.ai/session/update')
+  ]), { relativePath: 'updates.jsonl', nativeSessionId: sessionId })
+  closes.push(f.close)
+  await writeFile(join(f.root, 'summary.json'), JSON.stringify({ info: { id: sessionId, cwd: f.root } }))
+  const stored = (await f.store.readMetadata(f.session.agentSessionId))!
+  await f.store.compareAndSwapMetadata(stored, { ...stored, updatedAt: 3000,
+    nativeSourceObservation: { run: stored.run, state: 'unknown', reason: 'current-main-unconfirmed', observedAt: 3000 } })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start()
+  closes.push(() => server.stop())
+  const load = async () => {
+    const result = await runCompiledObjectCli(['agent', 'history', '--host', 'local', '--session', f.session.agentSessionId,
+      '--source', 'native', '--kind', 'follow-ups', '--run', f.session.run.runId], objectCliEnvironment(f.root))
+    expect(result.code, result.stderr).toBe(0)
+    return JSON.parse(result.stdout).result
+  }
+  expect((await load()).followUpReply).toMatchObject({ atHead: false, prompts })
+  const original = (await f.client.sessionHistoryPage(f.session.agentSessionId)).items.find(item => item.followUpPrompts)
+  expect(original?.contentParts).toMatchObject([{ text: escaped, readingRange: { start: 0, end: answer.length } }])
+  await appendFile(f.path, jsonl([grokUser(sessionId, 'Newest question', 'prompt-2')]))
+  expect((await load()).followUpReply).toBeUndefined()
+  for (const control of f.controls) expect(control).not.toHaveBeenCalled()
+})
 
 it.each(['codex', 'claude'] as const)('%s provides suggestions only on the original qualifying reply', async provider => {
   const fixture = await nativeHistoryFixture(provider, root => jsonl(provider === 'codex' ? [

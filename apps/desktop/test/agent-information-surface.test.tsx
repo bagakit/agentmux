@@ -104,10 +104,11 @@ it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const
   } else expect(followUpReports()).toEqual([])
 })
 
-it.each(['complete-through-cut', 'unavailable'] as const)('uses a working Terminal’s original tail for draft suggestions from %s coverage', async openingCoverage => {
-  const base = composerSession(), nativeSource = { providerId: 'antigravity', nativeSessionId: 'native-original' }
+it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Grok tail for draft suggestions from %s coverage', async openingCoverage => {
+  const base = composerSession(), nativeSource = { providerId: 'grok', nativeSessionId: 'native-original' }
   const original = { ...base, providerId: nativeSource.providerId, capabilities: { ...base.capabilities, followUpPrompts: 'assistant-reply' as const },
-    status: { state: 'working', source: 'native-hook', observedAt: 10 } as const,
+    status: { state: 'running', source: 'native-hook', observedAt: 10 } as const,
+    nativeSourceObservation: { run: base.control.run, state: 'unknown', reason: 'current-main-unconfirmed', observedAt: 10 } as const,
     nativeHandle: { kind: 'provider', providerId: nativeSource.providerId, sessionId: nativeSource.nativeSessionId } as const }
   const dispose = vi.fn(), send = vi.spyOn(useAppStore.getState(), 'send')
   const source = { kind: 'native', ...nativeSource } as const
@@ -122,7 +123,7 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses a working Termin
   const empty: AgentSessionHistoryReadPage = { hostId: 'local', agentSessionId: base.id, source: 'native', kind: 'follow-ups', revision: 'a'.repeat(64),
     availability: 'empty', order: 'chronological-page', nextCursor: null, budgetBytes: 65536, nativeSource, items: [] }
   const available: AgentSessionHistoryReadPage = { ...empty, availability: 'available', revision: 'b'.repeat(64), followUpReply: {
-    recordId: 'original-reply', atHead: true, prompts: ['Check the original reply'] } }
+    recordId: 'original-reply', atHead: false, prompts: ['Check the original reply'] } }
   let answer = Promise.resolve(openingCoverage === 'unavailable' ? available : empty)
   const readOriginal = api.sessions.readHistory
   const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) => args[1].kind === 'follow-ups' ? answer : readOriginal(...args))
@@ -135,7 +136,7 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses a working Termin
   answer = Promise.resolve(available)
   await invalidate()
   expect(choice()?.textContent).toBe('Check the original reply')
-  expect(read.mock.calls.filter(([, input]) => input.kind === 'follow-ups').map(([, input]) => input.limit)).toEqual(openingCoverage === 'unavailable' ? [1] : [1, 1])
+  expect(read.mock.calls.filter(([, input]) => input.kind === 'follow-ups').map(([, input]) => input.limit)).toEqual(openingCoverage === 'unavailable' ? [12] : [12, 12])
   await click(choice()!)
   expect(dom.draft()).toBe('Keep my draft\n\nCheck the original reply')
   expect(send).not.toHaveBeenCalled()
