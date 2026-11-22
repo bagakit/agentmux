@@ -68,13 +68,15 @@ export type AgentSessionRecoveryPorts = {
     closeRunBinding(runId: string, binding?: AgentHookBinding): Promise<void>;
     releaseUnusedBinding(binding: AgentHookBinding, operationId: string, retainPending: boolean): Promise<void>;
     forgetPendingBinding(operationId: string): void;
+    discardUndispatchedHookRuntime(operationId: string): void;
     ensureManagedHooks(
     provider: AgentProvider,
     workspacePath: string,
     agentSessionId: string,
     env: Readonly<Record<string, string>>,
     endpoint?: { url: string; token: string },
-    launchIssue?: { code: string; message: string }
+    launchIssue?: { code: string; message: string },
+    operationId?: string
   ): Promise<boolean>;
     prepareOwnedWorkspaceTrust(provider: AgentProvider, workspacePath: string, agentSessionId: string, env: Readonly<Record<string, string>>, lifecycleOperationId: string, toolExecution?: import('../agent-tool-execution.js').AgentToolExecutionBinding): Promise<import('../workspace-trust-preparation.js').AgentWorkspaceTrustPreparation | undefined>;
     requireHookIngressOwner(): Promise<void>;

@@ -434,6 +434,7 @@ export class AgentSessionRunLifecycle {
     let operationError: unknown = null
     let preserveUnconfirmedRun = false
     let launchAttempted = false
+    let hookLaunchFrozen = false
     let hookBound = false
     try {
       const retirement = reservation.kind === 'reopen' ? reservation.expectedRetirement : undefined
@@ -581,7 +582,8 @@ export class AgentSessionRunLifecycle {
         current.agentSessionId,
         input.env ?? {},
         hookBinding.endpoint,
-        plan.hookLaunchIssue
+        plan.hookLaunchIssue,
+        lifecycleOperationId
       )
       const workspaceTrust = await this.ports.hooks.prepareOwnedWorkspaceTrust(provider, current.workspacePath, current.agentSessionId, input.env ?? {}, lifecycleOperationId, current.toolExecution)
       if (continuity && workspaceTrust) continuity.workspaceTrust = workspaceTrust
@@ -611,6 +613,7 @@ export class AgentSessionRunLifecycle {
             evidence: { source: 'agentmux', run: { ...current.run }, observedAt: Date.now() } })
           return null
         }) : null
+      hookLaunchFrozen = true
       const launchEnvironment = this.ports.hooks.agentEnvironment(plan.env, current.agentSessionId, current.providerId, current.executorId,
         hookBinding, lifecycleOperationId, invocationCapability, launchHooksReady)
       const launch = { program: plan.command, args: plan.args, cwd: current.workspacePath, env: launchEnvironment,
@@ -945,6 +948,7 @@ export class AgentSessionRunLifecycle {
       }
       throw error
     } finally {
+      if (!hookLaunchFrozen) this.ports.hooks.discardUndispatchedHookRuntime(lifecycleOperationId)
       const cleanupErrors: unknown[] = []
       if (hookBinding && !preserveUnconfirmedRun) {
         try {

@@ -115,7 +115,7 @@ import { parseAgentNativeSessionConfirmation } from './agent-native-session-conf
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
 import { nativeCatalogIssue } from './providers/native-session-catalog-files.js'
 import { retainedHookEnvironment } from './providers/shared.js'
-import { prepareManagedHookRuntime, type ManagedHookRuntime } from './managed-hook-runtime.js'
+import { prepareManagedHookRuntime, reclaimManagedHookInterpreters, type ManagedHookRuntime, type ManagedHookRuntimeUse } from './managed-hook-runtime.js'
 import { agentForkIdentityReminder, assertAgentForkSource, parseAgentForkSource } from './agent-fork.js';
 import { agentInteractionActiveRequest, agentInteractionResponseUnavailableReason, agentInteractionResponseSettled, agentInteractionRequestTarget } from './agent-interaction-state.js'
 import { normalizeLaunchOptionSelection } from './agent-launch-option.js';
@@ -1350,8 +1350,10 @@ export class AgentMuxClient {
   private readonly acp: AgentMuxAcpBridge
   private readonly hookServer: AgentHookServer
   private readonly hookInstaller: AgentManagedHookInstaller
-  private hookRuntimePreparation: Promise<ManagedHookRuntime> | undefined
-  private hookRuntime?: ManagedHookRuntime
+  private readonly preparedHookRuntimes = new Map<string, { runtime: ManagedHookRuntime; use: ManagedHookRuntimeUse }>()
+  private readonly retiredHookUses = new Map<string, ManagedHookRuntimeUse>()
+  private hookRuntimeReclaiming = false
+  private readonly hookBindingDrains = new Map<string, Promise<void>>()
   private readonly ownedWorkspaceRoots: (workspacePath: string) => Promise<readonly string[]>
   private unsubscribeKernel: (() => void) | null = null
   private unsubscribeKernelErrors: (() => void) | null = null
@@ -1784,6 +1786,7 @@ export class AgentMuxClient {
             !(retainPending && this.pendingLifecycleBindings.get(operationId) === binding)) await binding.close()
         },
         forgetPendingBinding: operationId => { this.pendingLifecycleBindings.delete(operationId) },
+        discardUndispatchedHookRuntime: operationId => this.discardUndispatchedHookRuntime(operationId),
         ensureManagedHooks: (...args) => this.ensureManagedHooks(...args),
         prepareOwnedWorkspaceTrust: (...args) => this.prepareOwnedWorkspaceTrust(...args),
         requireHookIngressOwner: (...args) => this.requireHookIngressOwner(...args),
@@ -2595,9 +2598,13 @@ export class AgentMuxClient {
    * 路径一致：台账里的 `undefined` 表示「有记录但当时不可分类」。
    */
   private backfillEndedRuns(runs: readonly CtxmuxAdapterRun[]): void {
+    this.scheduleHookRuntimeReclamation(true)
     for (const run of runs) {
       if (run.state.type === 'running') continue
-      if (this.endedRuns.has(run.runId)) continue
+      if (this.endedRuns.has(run.runId)) {
+        if (run.state.type === 'exited' && run.lifecycleOperationId) this.observeEndedHookRuntime(runRef(run.runId), run)
+        continue
+      }
       const stopRequested = this.stopRequestedRuns.delete(run.runId)
       this.endedRuns.set(run.runId, {
         exitReason: run.state.type === 'exited'
@@ -2611,7 +2618,7 @@ export class AgentMuxClient {
         endedAt: Date.now()
       })
       const agentSession = this.registry.findByRun(runRef(run.runId))
-      this.releaseEndedRunHook(runRef(run.runId), agentSession)
+      this.releaseEndedRunHook(runRef(run.runId), agentSession, run)
       if (agentSession) { this.invalidateEndedRunReadiness(agentSession, runRef(run.runId)); this.recovery.wake(agentSession.agentSessionId) }
     }
   }
@@ -6747,6 +6754,7 @@ export class AgentMuxClient {
     let persisted: AgentMuxStoredAgentSession | null = null
     let preservePreparedCreation = false
     let startAttempted = false
+    let hookLaunchFrozen = false
     let creationError: unknown
     try {
       reservation = await preparation(async () => reservation = await this.registry.reserveNew(agentSessionId, lifecycleOperationId))
@@ -6841,7 +6849,8 @@ export class AgentMuxClient {
         agentSessionId,
         input.env ?? {},
         hookBinding.endpoint,
-        plan.hookLaunchIssue
+        plan.hookLaunchIssue,
+        lifecycleOperationId
       )
       const workspaceTrust = await this.prepareOwnedWorkspaceTrust(provider, input.workspacePath, agentSessionId, input.env ?? {}, lifecycleOperationId, input.toolExecution)
       const launchOptions = normalizeLaunchOptionSelection(input.launchOptions)
@@ -6878,6 +6887,7 @@ export class AgentMuxClient {
         ...(input.cols === undefined ? {} : { cols: input.cols }),
         ...(input.rows === undefined ? {} : { rows: input.rows })
       }
+      hookLaunchFrozen = true
       const preparedRequest = this.kernel.prepareStart(startInput)
       const preparedDispatch = { prepared: { createOperationId: lifecycleOperationId, workspacePath: input.workspacePath,
         launch: JSON.stringify({ createOperationId: lifecycleOperationId, request: preparedRequest }) }, runtime: this.kernel.creationRuntimeIdentity() }
@@ -7120,6 +7130,8 @@ export class AgentMuxClient {
       creationError = reservation && !startAttempted ? agentCreationNotAppliedError(error, lifecycleOperationId) : error
       throw creationError
     } finally {
+      if (!hookLaunchFrozen) this.discardUndispatchedHookRuntime(lifecycleOperationId)
+      else this.preparedHookRuntimes.delete(lifecycleOperationId)
       const cleanup: Array<() => Promise<void>> = []
       if (hookBinding && !preservePreparedCreation && ![...this.hookBindings.values()].includes(hookBinding)) {
         const unusedBinding = hookBinding
@@ -7272,24 +7284,24 @@ export class AgentMuxClient {
     agentSessionId: string,
     env: Readonly<Record<string, string>>,
     endpoint?: { url: string; token: string },
-    launchIssue?: import('./types.js').AgentLaunchPlan['hookLaunchIssue']
+    launchIssue?: import('./types.js').AgentLaunchPlan['hookLaunchIssue'],
+    operationId?: string
   ): Promise<boolean> {
     const hookStrategy = provider.catalog.hookStrategy
     if (hookStrategy.kind !== 'native' || hookStrategy.installation === 'unmanaged') return true
     try {
       if (launchIssue) throw new AgentMuxError(launchIssue.message, launchIssue.code)
-      if (provider.hook.launchCarried || provider.hook.retainedRuntime) {
-        const preparation = this.hookRuntimePreparation ??= prepareManagedHookRuntime(this.hookInstaller.stateDirectory)
-        try { this.hookRuntime = await preparation }
-        catch (error) {
-          if (this.hookRuntimePreparation === preparation) this.hookRuntimePreparation = undefined
-          throw error
-        }
-      }
       const plan = this.managedHookPlan(provider, { workspacePath, env, ...(endpoint ? { endpoint } : {}) })
-      if (hookStrategy.installation === 'launch-carried') return true
-      if (!plan) throw new AgentMuxError('The exact managed Hook planning context is unavailable.', 'HOOK_PLAN_CONTEXT_UNAVAILABLE')
-      await this.hookInstaller.ensure(plan)
+      if (hookStrategy.installation !== 'launch-carried') {
+        if (!plan) throw new AgentMuxError('The exact managed Hook planning context is unavailable.', 'HOOK_PLAN_CONTEXT_UNAVAILABLE')
+        await this.hookInstaller.ensure(plan)
+      }
+      if (operationId && (provider.hook.launchCarried || provider.hook.retainedRuntime)) {
+        const use = { runtimeId: this.kernel.creationRuntimeIdentity().runtimeId, operationId }
+        const runtime = await prepareManagedHookRuntime(this.hookInstaller.stateDirectory, undefined, use)
+        this.preparedHookRuntimes.set(operationId, { runtime, use })
+        this.scheduleHookRuntimeReclamation()
+      }
       return true
     } catch (error) {
       this.publisher.publish({
@@ -10954,20 +10966,74 @@ export class AgentMuxClient {
     }
   }
 
+  private discardUndispatchedHookRuntime(operationId: string): void {
+    const prepared = this.preparedHookRuntimes.get(operationId)
+    this.preparedHookRuntimes.delete(operationId)
+    if (prepared) this.recordRetiredHookUse(prepared.use)
+  }
+
+  private recordRetiredHookUse(use: ManagedHookRuntimeUse): void {
+    this.preparedHookRuntimes.delete(use.operationId)
+    this.retiredHookUses.set(JSON.stringify([use.runtimeId, use.operationId]), use)
+    this.scheduleHookRuntimeReclamation()
+  }
+
+  private scheduleHookRuntimeReclamation(sweep = false): void {
+    if (this.hookRuntimeReclaiming || (!sweep && !this.retiredHookUses.size)) return
+    this.hookRuntimeReclaiming = true
+    queueMicrotask(() => {
+      const pending = new Map(this.retiredHookUses)
+      let succeeded = false
+      void reclaimManagedHookInterpreters(this.hookInstaller.stateDirectory, [...pending.values()]).then(() => {
+        for (const [key, use] of pending) if (this.retiredHookUses.get(key) === use) this.retiredHookUses.delete(key)
+        succeeded = true
+      }).catch(error => this.publisher.publish({ type: 'agent-error', code: 'HOOK_RUNTIME_RECLAIM_UNCONFIRMED',
+        message: `Cleaning retired Hook runtimes is unconfirmed. It will retry at the next launch or reconciliation. ${error instanceof Error ? error.message : String(error)}`,
+        evidence: { source: 'agentmux', observedAt: Date.now() } })).finally(() => {
+        this.hookRuntimeReclaiming = false
+        if (succeeded) this.scheduleHookRuntimeReclamation()
+      })
+    })
+  }
+
   /** Both native exit events and reconnected terminal facts release the same exact Hook owner. */
-  private releaseEndedRunHook(run: AgentMuxRunRef, session?: AgentMuxStoredAgentSession): void {
+  private releaseEndedRunHook(run: AgentMuxRunRef, session?: AgentMuxStoredAgentSession,
+    observation?: CtxmuxAdapterRun, exited = observation?.state.type === 'exited'): void {
     this.contextWindows.delete(run.runId)
     if (session) this.releaseStructuredRunBinding(session.agentSessionId, run)
     const binding = this.hookBindings.get(run.runId)
     this.forgetHookBinding(run.runId)
-    if (binding) void binding.close().catch(error => this.publisher.publish({ type: 'agent-error',
-      ...(session ? { agentSessionId: session.agentSessionId } : {}), code: 'HOOK_BINDING_RELEASE_UNCONFIRMED',
-      message: `The original Run ended, but draining its Hook binding is unconfirmed. ${error instanceof Error ? error.message : String(error)}`,
-      evidence: { source: 'agentmux', run: { ...run }, observedAt: Date.now() } }))
     if (session) {
       this.hookIngressObservations.delete(session.agentSessionId)
       this.sessionObservationRetries.cancel(session.agentSessionId)
     }
+    if (binding) {
+      const drained = binding.close()
+      this.hookBindingDrains.set(run.runId, drained)
+      void drained.then(() => { this.hookBindingDrains.delete(run.runId) }, error => this.publishHookReleaseFailure(run, error, session))
+    }
+    if (exited) this.observeEndedHookRuntime(run, observation)
+  }
+
+  private observeEndedHookRuntime(run: AgentMuxRunRef, observation?: CtxmuxAdapterRun): void {
+    void (async () => {
+      if (!this.kernel.isConnected()) return
+      const runtimeId = this.kernel.creationRuntimeIdentity().runtimeId
+      await this.hookBindingDrains.get(run.runId)
+      if (!this.kernel.isConnected() || this.kernel.creationRuntimeIdentity().runtimeId !== runtimeId) return
+      const found = observation ?? await this.kernel.status(run.runId)
+      if (found.runId === run.runId && found.state.type === 'exited' && found.lifecycleOperationId &&
+          this.kernel.isConnected() && this.kernel.creationRuntimeIdentity().runtimeId === runtimeId) {
+        this.recordRetiredHookUse({ runtimeId, operationId: found.lifecycleOperationId })
+      }
+    })().catch(error => this.publishHookReleaseFailure(run, error, this.registry.findByRun(run)))
+  }
+
+  private publishHookReleaseFailure(run: AgentMuxRunRef, error: unknown, session?: AgentMuxStoredAgentSession): void {
+    this.publisher.publish({ type: 'agent-error', ...(session ? { agentSessionId: session.agentSessionId } : {}),
+      code: 'HOOK_BINDING_RELEASE_UNCONFIRMED',
+      message: `The original Run ended, but releasing its Hook resources is unconfirmed. ${error instanceof Error ? error.message : String(error)}`,
+      evidence: { source: 'agentmux', run: { ...run }, observedAt: Date.now() } })
   }
 
   private releaseStructuredRunBinding(agentSessionId: string, run: AgentMuxRunRef): void {
@@ -11113,7 +11179,7 @@ export class AgentMuxClient {
       ...(usage ? { AGENTMUX_USAGE_TRANSCRIPT_FORMAT: usage.transcriptFormat } : {}),
       AGENTMUX_HOOK_USAGE_EVENTS: JSON.stringify(provider.hook.usageFinalizationEvents ?? []),
       ...(source?.kind === 'payload' ? { AGENTMUX_HOOK_PAYLOAD_KEY: source.payloadKey } : {}),
-      ...retainedHookEnvironment(retainedRuntime === true, launchHooksReady, retainedRuntime ? this.hookRuntime : undefined)
+      ...retainedHookEnvironment(retainedRuntime === true, launchHooksReady, this.preparedHookRuntimes.get(lifecycleOperationId)?.runtime)
     }
     if (source?.kind !== 'payload') {
       delete resolved.AGENTMUX_HOOK_PAYLOAD_KEY
@@ -14331,7 +14397,7 @@ export class AgentMuxClient {
     // 拒收（见 acceptHookEvent），以及 snapshot 重投影时还能说出「它为什么没了」。必须记在分类**之后**：
     // 意图已经在上一行被读走并删掉，事后再没有第二次机会算出这个答案。
     this.endedRuns.set(event.runId, { exitReason, endedAt: event.observedAt })
-    this.releaseEndedRunHook(runRef(event.runId), agentSession)
+    this.releaseEndedRunHook(runRef(event.runId), agentSession, undefined, event.state.type === 'exited')
     if (agentSession) {
       const frontendWatch = this.terminalFrontendWatches.get(agentSession.agentSessionId)
       if (frontendWatch && JSON.parse(frontendWatch.key)[0] === event.runId) { frontendWatch.controller.abort(); this.terminalFrontendWatches.delete(agentSession.agentSessionId) }
