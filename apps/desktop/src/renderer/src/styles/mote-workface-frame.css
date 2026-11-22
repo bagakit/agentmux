@@ -371,7 +371,6 @@
 .mote-composer-workface { overflow: hidden; }
 .mote-composer-stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .mote-composer-stage > .mote-workface__original { height: auto; }
-.mote-composer-workface .mote-start__composer { display: none; }
 .mote-composer-surface { flex: none; min-width: 0; width: 100%; background: var(--surface-0); }
 .mote-composer-surface[hidden] { display: none; }
 .mote-composer-surface > .composer { box-sizing: border-box; }

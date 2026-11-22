@@ -103,8 +103,8 @@ export function AgentComposer({
   const hasContent = Boolean(value.trim()) || hasPendingContent
   const canSubmit = !disabled && Boolean(onSubmit) && hasContent
   const referenceTools = <>
-          <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
-            label="Reference files for the Agent to read" />
+          {onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
+            label="Reference files for the Agent to read" /> : null}
           {/* A shortcut to the file already open, not a second way to attach — so it appears only
               when there is one, rather than sitting permanently greyed out. */}
           {activeFile && onReferenceActiveFile ? (

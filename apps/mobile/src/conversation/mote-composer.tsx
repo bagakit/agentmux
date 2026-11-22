@@ -32,10 +32,10 @@ export const mobileWelcomeComposerSource = (mode: 'start' | 'new') => JSON.strin
 export function useMobileMoteComposer() { return useContext(Context) }
 
 /** Ordinary Session surfaces own an ordinary Composer; only the Mote publishes into its Host. */
-export function MobileComposerSource({ sourceKey, ...props }: AgentComposerProps & { sourceKey: string }) {
+export function MobileComposerSource({ sourceKey, value, onChange, ...props }: AgentComposerProps & { sourceKey: string }) {
   const binding = useMobileMoteComposer()
   return binding ? <ComposerSource {...props} ownerKey={binding.ownerKey} sourceKey={sourceKey} enabled={binding.sourceCurrent(sourceKey)} />
-    : <AgentComposer {...props} />
+    : <AgentComposer {...props} value={value} onChange={onChange} />
 }
 
 /** Fixed input position. The existing Device owner retains text; Sources retain input qualification. */

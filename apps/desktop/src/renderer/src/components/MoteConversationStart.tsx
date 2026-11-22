@@ -136,6 +136,13 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
         submission.current = { ...query, draft: useLauncherState.getState().drafts[key], lifetime: lifetime.current }; setSent({ ...query, key })
         void state.submit(query, undefined, releaseDraft)
       }} />
+      <ComposerSource ownerKey={key} sourceKey="welcome" disabled={false} active={active} placeholder="写下你想聊的事…"
+        {...(state.ready && !state.busy && active && !persistenceIssue && !automatic && (mode === 'new' || !state.reading?.dialogue.main.current) ? { onSubmit: () => {
+          const draft = useLauncherState.getState().drafts[key]
+          const query = { operationId: mintObjectId(), prompt: draft?.prompt ?? '', ...(draft?.focusTask ? { focusTask: draft.focusTask } : {}), draft, lifetime: lifetime.current }
+          submission.current = query; setSent({ operationId: query.operationId, prompt: query.prompt, key })
+          void state.submit({ operationId: query.operationId, prompt: query.prompt, ...(query.focusTask ? { focusTask: query.focusTask } : {}) }, undefined, releaseDraft)
+        } } : {})} />
       <StartScene name={scope.topic.title} active={active}
       mode={state.reading && !state.reading.issue ? mode : 'unconfirmed'}
       portrait={<SpaceObjectIcon kind="mote" name={scope.topic.title} manualIcon={icon} avatarObjectKey={iconTarget?.key}
@@ -153,14 +160,6 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
         } }} /> : undefined
       })()}
       actions={<button type="button" className="mote-start__settings" onClick={event => onConfigure(event.currentTarget)} aria-label="Mote 快捷配置">设置</button>}
-      composer={<ComposerSource ownerKey={key} sourceKey="welcome" value={draft} disabled={false} active={active} placeholder="写下你想聊的事…"
-        onChange={value => { useLauncherState.getState().setDraft(key, 'prompt', value) }}
-        {...(state.ready && !state.busy && active && !persistenceIssue && !automatic && (mode === 'new' || !state.reading?.dialogue.main.current) ? { onSubmit: () => {
-          const draft = useLauncherState.getState().drafts[key]
-          const query = { operationId: mintObjectId(), prompt: draft?.prompt ?? '', ...(draft?.focusTask ? { focusTask: draft.focusTask } : {}), draft, lifetime: lifetime.current }
-          submission.current = query; setSent({ operationId: query.operationId, prompt: query.prompt, key })
-          void state.submit({ operationId: query.operationId, prompt: query.prompt, ...(query.focusTask ? { focusTask: query.focusTask } : {}) }, undefined, releaseDraft)
-        } } : {})} />}
       notice={<>{mode === 'new' ? <p>新一轮只接收你明确发送的新消息；旧对话和未确认的消息留在原处，不会重发。</p> : null}
         {state.pending.length ? <div className="mote-main-recovery__actions" data-main-original-request>
           <span>原开始请求已保留，创建与交接分别核对。</span>

@@ -7,7 +7,7 @@ import '../styles/mote-conversation-start.css'
  * The backdrop is pure CSS around this Mote's portrait: no decoded artwork, no paint containment band,
  * and at most one composited layer in motion. The app brand stays a small mark beside the wordmark. */
 export function MoteConversationStart({ name, portrait, brand, composer, history, notice, actions, pending, held, mode = 'start', active = true, drafting = false }: {
-  name: string | undefined; portrait: ReactNode; brand?: ReactNode; composer: ReactNode; history?: ReactNode
+  name: string | undefined; portrait: ReactNode; brand?: ReactNode; composer?: ReactNode; history?: ReactNode
   notice?: ReactNode; actions?: ReactNode; mode?: 'start' | 'new' | 'unconfirmed' | 'reading'; active?: boolean
   /** True while the host's draft has text; the scene recedes without searching the composer subtree. */
   drafting?: boolean
@@ -38,7 +38,7 @@ export function MoteConversationStart({ name, portrait, brand, composer, history
         </div>}
       </div>}
       {held && !pending ? <div className="mote-start__held">{held}</div> : null}
-      <div className="mote-start__composer">{composer}</div>
+      {composer ? <div className="mote-start__composer">{composer}</div> : null}
       {notice && <div className="mote-start__notice">{notice}</div>}
       {history && !pending && <div className="mote-start__history">{history}</div>}
     </div>

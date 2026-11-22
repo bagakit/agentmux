@@ -24,7 +24,7 @@ export const MoteWorkfaceContext = createContext<(MoteWorkfaceScope & {
   mainService?: { hostId: string; agentSessionId: string; runId: string; composerHint: string } | undefined
   memberIntent?: boolean
   /** Presentation and draft address only; Core still qualifies the logical Main input. */
-  composer?: { draftKey: string; sourceKey: string; active: boolean; reference: MoteDefaultConversation | null; connection?: ComposerConnection | null | undefined } | undefined
+  composer?: { draftKey: string; active: boolean; reference: MoteDefaultConversation | null; connection?: ComposerConnection | null | undefined } | undefined
   entryToken?: string | undefined
   showThreads?(): void
   showThread?(reference: WorkbenchProjectionSelection): boolean

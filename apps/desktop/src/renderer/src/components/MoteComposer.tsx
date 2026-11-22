@@ -20,13 +20,14 @@ export function useMoteComposerText(key: string | null): string {
 }
 
 /** Existing Launcher persistence owns this text before and after a Main is loaded. */
-export function DesktopMoteComposerHost({ scope, sourceKey, reference, active, onHold, children }: {
-  scope: MoteWorkfaceScope; sourceKey: string; reference?: MoteDefaultConversation | null | undefined; active: boolean; onHold?: (() => void) | undefined; children: ReactNode
+export function DesktopMoteComposerHost({ scope, sourceKey, reference, active, placeholder, feedback, onHold, children }: {
+  scope: MoteWorkfaceScope; sourceKey: string; reference?: MoteDefaultConversation | null | undefined; active: boolean
+  placeholder: string; feedback?: ReactNode; onHold?: (() => void) | undefined; children: ReactNode
 }) {
   const key = moteEntryDraftKey(scope), value = useMoteComposerText(key)
   const onChange = useCallback((text: string) => { useAppStore.getState().setAgentComposerDraft(reference?.sessionId ?? null, text, key) }, [key, reference?.sessionId])
   return <ComposerHost ownerKey={key} sourceKey={sourceKey} value={value} onChange={onChange} active={active}
-    unbound={{ disabled: false, placeholder: '写下你想聊的事…', ...(onHold && value.trim() ? { onSubmit: onHold } : {}) }}>
+    unbound={{ disabled: false, placeholder, feedback, ...(onHold ? { onSubmit: onHold } : {}) }}>
     {children}
   </ComposerHost>
 }

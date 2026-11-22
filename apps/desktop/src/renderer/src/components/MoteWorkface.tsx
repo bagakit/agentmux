@@ -283,12 +283,12 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const mainService = service && serviceSession?.kind === 'agent' ? { hostId: serviceSession.control.hostId, agentSessionId: serviceSession.control.agentSessionId,
     runId: serviceSession.control.run.runId, composerHint: service.hint } : undefined
   const context = useMemo(() => scope ? { ...scope, floating, defaultConversation: defaults.conversation, presentation, section, memberIntent, entryToken, bodyVisible: showOriginal && !calendarOpen, mainService,
-    composer: { draftKey: moteEntryDraftKey(scope), sourceKey: composerSource, active: composerActive, reference: readingMain ?? null },
+    composer: { draftKey: moteEntryDraftKey(scope), active: composerActive, reference: readingMain ?? null },
     showOriginalWorkface: () => setLocal(previous => ({ ...previous, owner, original: true })),
     showConversation: showDiscussion, startRollover, showThreads, showThread, selectReference, heldInput, settleHeldInput,
     selectTab: (tabId: string, groupId: string) => onTabSelect ? onTabSelect(tabId, groupId) : useAppStore.getState().activateTab(workspaceId, groupId, tabId, 'local')
   } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, startRollover,
-    heldInput?.operationId, settleHeldInput, composerSource, composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
+    heldInput?.operationId, settleHeldInput, composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
   const issue = scope?.issue ?? defaults.issue
   const selectedReference = selected?.groupId && selected.tabId && selected.regionId ? {
     displayWorkspaceId: 'displayWorkspaceId' in selected ? selected.displayWorkspaceId : selected.workspaceId,
@@ -345,7 +345,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
           workspaceLabel={floating ? (currentLocal.original ? '返回对话' : '原工作区') : undefined} menuFooter={floating ? newDiscussion : null}
           onRefresh={dialogue?.refresh} onPendingCreation={reportPendingCreation} onInspectRecovery={recovery === 'unconfirmed' && !pendingCreation ? entryRecovery.inspect : undefined} />
       </>, (floating ? floatingActionsHost : sharedFrame?.actionsHost)!) : null}
-      {scope && entry === 'reading' ? <MoteEntryReading scope={scope} active={visible} held={entryHold.held} onHold={entryHold.hold} onRelease={entryHold.release} /> : null}
+      {scope && entry === 'reading' ? <MoteEntryReading scope={scope} active={visible} held={entryHold.held} onRelease={entryHold.release} /> : null}
       {scope && entry === 'current' && currentMain ? <p role="status" className="mote-conversation__issue">{scope.topic.title} 已有当前主对话，原对话和草稿都在。{entryHold.held ? '读取中写下的那条消息会在打开主对话后发出。' : null}<Button type="button" onClick={() => openMain(currentMain)}>打开当前主对话</Button></p> : null}
       {scope && entry === 'unconfirmed' && !main?.current ? <p role="status" className="mote-conversation__issue">主对话的来源尚未确认，不会当作没有主对话而新建。原对话和草稿仍保留，读取中写下的消息没有发出。<Button type="button" onClick={dialogue?.refresh}>重新核对</Button><Button type="button" onClick={() => showThreads()}>查看 Threads</Button></p> : null}
       {scope && entry === 'welcome' ? <MoteConversationStart scope={scope} active={visible} mode={currentLocal.start ? 'new' : 'start'} automatic={currentLocal.rollover}
@@ -367,5 +367,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     </div>
   </MoteComposerPresentation>
   return scope ? <DesktopMoteComposerHost scope={scope} sourceKey={composerSource} reference={currentMain} active={composerActive}
+    placeholder={entryHold.held ? '接着写，下一条在这里' : entry || !showOriginal ? '写下你想聊的事…' : '主对话输入待确认，可继续编辑草稿…'}
+    feedback={showOriginal && composerActive ? <div className="mote-conversation__issue" role="status">原主对话的消息工具尚未接通，草稿已保留。 <Button type="button" onClick={showDiscussion}>重新打开主对话</Button></div> : undefined}
     onHold={entry === 'reading' && !entryHold.held ? entryHold.hold : undefined}>{body}</DesktopMoteComposerHost> : body
 }

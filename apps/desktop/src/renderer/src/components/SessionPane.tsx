@@ -1059,7 +1059,7 @@ export function SessionPane({
   </>
   const connectingComposer = () => <PaneAgentComposer {...composerExecutionProps}
     pendingDeliveryObscured={promotionCoversPrimary} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout}
-    reading={mailboxReading} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} />
+    reading={mailboxReading} mailboxOrigin={mailboxOrigin} key={sessionId} sessionId={sessionId} visible={visible} disabled {...(tabName ? { tabName } : {})} />
   if (!session && acceptedLaunch && retainedHistory?.state !== 'deleted') {
     const acceptedSurface = <FullPageLoadingSurface scope="region" phase="parked"
         eyebrow="Original Session" title="Session created"
@@ -1409,7 +1409,9 @@ export function SessionPane({
       renderFrame={renderPresentationFrame} selectRegion={() => onPresentationSelected?.(target)}
       {...(hasAgentComposer ? { renderComposer: (pendingLayout: PendingDeliveryLayout) => <ProjectedAgentComposer {...composerExecutionProps} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} target={target} origin={linkOrigin} reveal={revealMailboxMessage} sessionId={session.id}
         pendingDeliveryObscured={promotionCovers(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!))}
-        visible={target.visible !== false && viewMode !== 'terminal' && canReadConversation} {...(tabName ? { tabName } : {})} /> } : {})}
+        // In the floating Main, this producer supplies the shared Message Tool outside the reader.
+        visible={target.visible !== false && (target.surface === 'mote' && target.moteInputIntent === 'main' ||
+          viewMode !== 'terminal' && canReadConversation)} {...(tabName ? { tabName } : {})} /> } : {})}
     />) : null}
     <PrimarySessionSurface surfaceRef={surfaceRef} mode={session.kind === 'agent' ? viewMode : 'terminal'}
       composer={hasAgentComposer && session.kind === 'agent'

@@ -1,5 +1,4 @@
 import { useMemo } from 'react'
-import { ComposerSource } from '@agentmux/client-ui/components/ComposerHost'
 import { MoteConversationStart as StartScene, MoteConversationHistory } from '@agentmux/client-ui/components/MoteConversationStart'
 import { MoteFirstMessage } from '@agentmux/client-ui/components/MoteFirstMessage'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
@@ -16,10 +15,9 @@ import type { MoteWorkfaceScope } from '../lib/mote-workface'
  * workface delivers it once, through the Main it then confirms, or through the welcome's first message.
  * Nothing here can create, bind or send.
  */
-export function MoteEntryReading({ scope, active, held, onHold, onRelease }: {
+export function MoteEntryReading({ scope, active, held, onRelease }: {
   scope: MoteWorkfaceScope; active: boolean
   held: MoteHeldEntryInput | null
-  onHold(): void
   onRelease(): void
 }) {
   const bindings = useAppStore(state => state.spaceZoneBindings)
@@ -34,8 +32,5 @@ export function MoteEntryReading({ scope, active, held, onHold, onRelease }: {
     drafting={Boolean(draft.trim())}
     held={held ? <MoteFirstMessage messageId={'mote-held:' + held.operationId} prompt={held.prompt} name={scope.topic.title} stage="held"
       action={{ label: '撤回', onClick: onRelease }} /> : undefined}
-    composer={<ComposerSource ownerKey={key} sourceKey="reading" value={draft} disabled={false} active={active} placeholder={held ? '接着写，下一条在这里' : '写下你想聊的事…'}
-      onChange={value => useLauncherState.getState().setDraft(key, 'prompt', value)}
-      {...(!held && draft.trim() ? { onSubmit: onHold } : {})} />}
     history={<MoteConversationHistory items={[]} reading onOpen={() => {}} />} />
 }

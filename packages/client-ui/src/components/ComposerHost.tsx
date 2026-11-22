@@ -3,10 +3,11 @@ import { AgentComposer, type AgentComposerProps } from './AgentComposer.js'
 
 type Target = { ownerKey: string; sourceKey: string; generation: number }
 type Lease = Target & { publisher: object }
-type Source = { lease: Lease; props: AgentComposerProps }
+type ComposerActions = Omit<AgentComposerProps, 'value' | 'onChange'>
+type Source = { lease: Lease; props: ComposerActions }
 export type ComposerConnection = {
   claim(ownerKey: string, sourceKey: string, publisher: object): Lease | null
-  publish(lease: Lease, props: AgentComposerProps): void
+  publish(lease: Lease, props: ComposerActions): void
   release(lease: Lease): void
 }
 const DispatchContext = createContext<ComposerConnection | null>(null)
@@ -17,7 +18,7 @@ const SurfaceContext = createContext<{ ownerKey: string; props: AgentComposerPro
 /** One presentation slot. Draft storage, target qualification and delivery stay with its callers. */
 export function ComposerHost({ ownerKey, sourceKey, value, onChange, active, unbound, children }: {
   ownerKey: string; sourceKey: string; value: string; onChange(value: string): void; active: boolean
-  unbound: Omit<AgentComposerProps, 'value' | 'onChange'>; children: ReactNode
+  unbound: ComposerActions; children: ReactNode
 }) {
   const target = useRef<Target>({ ownerKey, sourceKey, generation: 0 })
   if (target.current.ownerKey !== ownerKey || target.current.sourceKey !== sourceKey)
@@ -50,7 +51,7 @@ export function ComposerHost({ ownerKey, sourceKey, value, onChange, active, unb
 }
 
 /** Publishes only the explicitly selected source; mounting or updating this node performs no input action. */
-export function ComposerSource({ ownerKey, sourceKey, enabled = true, connection, ...props }: AgentComposerProps & {
+export function ComposerSource({ ownerKey, sourceKey, enabled = true, connection, ...props }: ComposerActions & {
   ownerKey: string; sourceKey: string; enabled?: boolean; connection?: ComposerConnection | null | undefined
 }) {
   const inherited = useContext(DispatchContext), dispatcher = connection ?? inherited, publisher = useRef({}), lease = useRef<Lease | null>(null)

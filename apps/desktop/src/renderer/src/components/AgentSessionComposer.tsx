@@ -170,10 +170,10 @@ function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined
 
 
 /** Direct Session intent keeps its editor; logical Mote intent publishes to its permanent Host. */
-function SessionComposerSurface({ source, ...props }: AgentComposerProps & {
+function SessionComposerSurface({ source, value, onChange, ...props }: AgentComposerProps & {
   source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined } | undefined
 }) {
-  return source ? <ComposerSource {...props} {...source} /> : <AgentComposer {...props} />
+  return source ? <ComposerSource {...props} {...source} /> : <AgentComposer {...props} value={value} onChange={onChange} />
 }
 
 export function AgentSessionComposer({
@@ -233,8 +233,11 @@ export function AgentSessionComposer({
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
   const memberInput = motePresentation.moteInputIntent === 'member' || Boolean(moteWorkface?.memberIntent)
+  const composerReference = moteWorkface?.composer?.reference
   const moteComposer = !memberInput && moteWorkface?.presentation === 'conversation' && moteWorkface.section === 'discussion' &&
-    moteWorkface.composer?.reference?.sessionId === sessionId ? moteWorkface.composer : undefined
+    composerReference && mailboxOrigin && composerReference.displayWorkspaceId === mailboxOrigin.workspaceId &&
+    composerReference.groupId === mailboxOrigin.tabGroupId && composerReference.tabId === mailboxOrigin.tabId &&
+    composerReference.regionId === mailboxOrigin.regionId ? moteWorkface.composer : undefined
   const moteDraftKey = moteComposer?.draftKey
   const draftOwner = moteDraftKey ?? ownerKey
   // The fixed Host observes the Mote text. A Source only supplies actions and never mirrors that text into a Session.
@@ -526,9 +529,10 @@ export function AgentSessionComposer({
   } })
   const inbox = useServiceNotices(ownerKey, notices, session?.kind === 'agent')
 
-  const sourceProps = moteComposer ? { ownerKey: moteComposer.draftKey, connection: moteComposer.connection,
-    sourceKey: moteComposerSessionKey(moteComposer.reference!, moteMain?.expectedRoleRevision),
-    enabled: Boolean(visible && moteComposer.active && moteMain && session?.kind === 'agent' && moteComposer.reference?.hostId === session.control.hostId) } : undefined
+  const sourceProps = moteComposer && composerReference ? { ownerKey: moteComposer.draftKey, connection: moteComposer.connection,
+    sourceKey: moteComposerSessionKey(composerReference, main?.roleRevision),
+    enabled: visible && moteComposer.active && session?.kind === 'agent' &&
+      composerReference.hostId === session.control.hostId && composerReference.sessionId === session.control.agentSessionId } : undefined
 
   const control = session?.kind === 'agent' ? session.control : undefined
   const compositionOwner = useRef({})
