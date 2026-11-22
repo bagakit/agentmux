@@ -148,5 +148,24 @@ it('discloses original properties on demand, preserves their nodes, and edits th
   await act(async () => properties.querySelector('summary')!.click())
   expect(properties.open).toBe(false)
   expect(properties.querySelector('[aria-label="Goal priority"]')).toBe(priority)
+  expect(properties.querySelector('.goals-detail__properties-chevron')?.getAttribute('data-semantic-icon')).toBe('navigation.disclosure')
   expect(useAppStore.getState().selectedDemandId).toBe(goal.id)
+})
+
+it('omits empty Execution records for ended Goals with no work and keeps one solid primary CTA on reviewable Goals', async () => {
+  const doneWithoutWork: DemandRecord = { ...record(), id: 'done-unverified', status: 'done', activities: [] }
+  useAppStore.setState({ demands: { [doneWithoutWork.id]: doneWithoutWork }, selectedDemandId: doneWithoutWork.id, mainSurface: 'board', goalReadingEntry: null })
+  await dom.render(<GlobalBoardSurface />)
+  expect(dom.container.querySelector('[data-goal-reading-section="execution"]')).toBeNull()
+
+  const reviewable: DemandRecord = {
+    ...record(), id: 'reviewable-goal', status: 'in_review',
+    alignment: { summary: 'Agreed', criteria: [{ id: 'c1', text: 'Done' }], openQuestions: [], revision: 1, confirmedAt: 2 },
+    grounding: { alignmentRevision: 1, summary: 'Ready', submissionId: 'sub-1', acceptedAt: null,
+      checks: [{ criterionId: 'c1', outcome: 'met', evidence: ['out.txt:1'], note: '' }] }
+  }
+  useAppStore.setState({ demands: { [reviewable.id]: reviewable }, selectedDemandId: reviewable.id, mainSurface: 'board', goalReadingEntry: null })
+  await dom.render(<GlobalBoardSurface />)
+  const primaries = [...dom.container.querySelectorAll<HTMLButtonElement>('.goals-detail .primary-button')].map(el => el.textContent?.trim())
+  expect(primaries).toEqual(['Accept and finish'])
 })

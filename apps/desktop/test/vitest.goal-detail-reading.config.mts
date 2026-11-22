@@ -12,7 +12,9 @@ const mutations = {
   'wrong-destination': ["readingTargets[id].current", "id === 'overview' ? planRef.current : readingTargets[id].current"],
   'orphaned-discussion': ['className="goals-section-heading goals-detail__overview-heading"', 'className="goals-section-heading"'],
   'missing-discussion-icon': ['<DiscussionIcon size={14} aria-hidden="true" />', ''],
-  'properties-disclosure': ['<details className="goals-detail__properties"', '<details open className="goals-detail__properties"']
+  'properties-disclosure': ['<details className="goals-detail__properties"', '<details open className="goals-detail__properties"'],
+  'empty-done-execution': ['(!goalConclusion(demand).closed && !goalWorkEnded(demand.status))', '!goalConclusion(demand).closed'],
+  'competing-review-primary': ['variant="secondary" onClick={() => revealGoalReview(readDefinition)}', "variant={reviewResults && !currentDelivery ? 'primary' : 'secondary'} onClick={() => revealGoalReview(readDefinition)}"]
 } as const
 const mutationOwner = mutation === 'selected-reading' ? outline : owner
 if (mutation && !(mutation in mutations)) throw Error('Unknown detail reading mutation')
