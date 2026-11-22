@@ -590,7 +590,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       }}>
         {(reading.page?.nextCursor || reading.capturedHasMore) && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); follow.current.following = false; void reading.older() }}>更早消息</button>}
         {reading.hasNewer && <button className="mobile-reading-action" disabled={reading.reading} onClick={() => { gesture.cancel(); void reading.newer() }}>较新消息</button>}
-        {inShellSlot(statusTarget, visible && reading.frame && reading.explicitReading
+        {inShellSlot(statusTarget, visible && reading.explicitReading
           ? <span className="mobile-conversation-read-status" role="status">正在重读…</span>
           : reading.retryReading ? <span className="mobile-conversation-read-status" role="status">{reading.failedOperation ? '读取失败' : '读取未确认'}</span>
           : conversationStatus.metadata.state === 'retired' ? <span className="mobile-conversation-history-state">历史对话</span> : workingObservedAt !== undefined ? <span className="mobile-active-state" role="status" data-activity-current={currentActivity}
@@ -605,7 +605,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           {...(onShowMoteThreads ? { onShowThreads: onShowMoteThreads } : {})}
           readingGeometry={readingGeometry}
           renderCurrent={insertions => <>
-            {!insertions.length && !reading.readError && conversationAwaitingFirstContent(reading.frame) &&
+            {!insertions.length && !reading.explicitReading && !reading.readError && conversationAwaitingFirstContent(reading.frame) &&
               <p className="mobile-conversation__empty" role="status">正在读取对话…</p>}
             <ConversationView key={readingKey} insertions={insertions}
             readProcessDetail={reading.readProcessDetail} sourceLabelsInDetails detailsOnlyMetadata coverageSummary="阅读范围与来源" readingGeometry={readingGeometry} presentation={{ controller: presentation, pending: reading.held, onRelease: reading.acceptHeld, intent: presentationIntent.current }} page={reading.page} readActivity={reading.readActivity} timeline={reading.timeline ?? undefined} questionAnswerContext={reading.answerContext} records={reading.projection?.records ?? []} originalRecords={reading.projection?.originalRecords ?? []} coverage={reading.projection?.timeline.coverage ?? []} showInputSource={false} sessionId={agentSessionId} describeSpeaker={describeSpeaker}
