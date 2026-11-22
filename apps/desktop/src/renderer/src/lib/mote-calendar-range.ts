@@ -50,6 +50,14 @@ export function calendarScheduleGroups(items: readonly ScheduleOccurrence[], rec
 
 export type CalendarCellLine = { record: ContinuousProgressLoop; at: number; text: string; attention?: boolean; recorded?: number; lastAt?: number; originalLabel?: string | null; planned?: number }
 
+export function calendarPlanStatus(item: ScheduleOccurrence, due: string | undefined, planned = 'Planned'): string {
+  if (item.kind === 'last-accepted') return 'Input accepted'
+  if (item.kind === 'skipped') return 'Skipped this time'
+  const state = due && due !== 'Active' ? due : undefined
+  if (item.originalAt !== undefined) return state ? state + ' · Rescheduled' : 'Rescheduled'
+  return state ?? planned
+}
+
 export function editableCalendarOccurrence(item: ScheduleOccurrence | undefined, record: ContinuousProgressLoop, now: number): number | undefined {
   if (!item || record.status === 'stopped' || !record.revision || !supportsScheduleOccurrenceOverrides(record) ||
       item.at <= now || item.kind === 'last-accepted' || (item.repeat?.count ?? 1) > 1 ||

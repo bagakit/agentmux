@@ -170,6 +170,7 @@
 .mote-calendar__plan-total strong { color: var(--text); font-weight: 620; }
 .mote-calendar__events { display: grid; gap: var(--sp-5); min-width: 0; }
 .mote-calendar__focus { display: grid; }
+.mote-calendar__focus[hidden] { display: none; }
 .mote-calendar__highlight {
   --event-ink: var(--text-2);
   --event-surface: var(--surface-3);

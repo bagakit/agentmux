@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { dequal } from 'dequal'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleParamsMap } from '@agentmux/core'
-import { matchesScheduleList, type MoteScheduleScope, scheduleMatchesCreation, scheduleMatchesOccurrenceEdit, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { matchesScheduleList, type MoteScheduleScope, type ScheduleOccurrenceEdit, scheduleMatchesCreation, scheduleMatchesOccurrenceEdit, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
@@ -125,12 +125,12 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
 function sameRequest(a: ScheduleRequest | undefined, b: ScheduleRequest) {
   return a?.action === b.action && a.params.operationId === b.params.operationId
 }
-function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop): boolean {
+function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop, edit?: ScheduleOccurrenceEdit): boolean {
   if (request.action === 'create') return scheduleMatchesCreation(record, request.params) &&
     (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
   if (request.action === 'subscribe') return scheduleMatchesSubscription(record, request.params) &&
     (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
-  if (request.action === 'editOccurrence') return scheduleMatchesOccurrenceEdit(record, request.params)
+  if (request.action === 'editOccurrence') return scheduleMatchesOccurrenceEdit(edit, request.params)
   return record.loopId === request.params.scheduleId && record.lastMutation?.operationId === request.params.operationId &&
     record.lastMutation.action === request.action && record.lastMutation.expectedRevision === request.params.expectedRevision &&
     (!('phase' in record.lastMutation) || record.lastMutation.phase !== 'prepared') &&
@@ -183,8 +183,16 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       return receipt.schedule
     } catch (failure) {
       const code = failure instanceof Error && 'code' in failure ? failure.code : undefined
-      if (request.action === 'editOccurrence' && (code === 'SCHEDULE_OCCURRENCE_CONFLICT' ||
-          code === 'SCHEDULE_OCCURRENCE_UNAVAILABLE' || code === 'SCHEDULE_NO_FUTURE_OCCURRENCE')) finish(request)
+      if (request.action === 'editOccurrence') {
+        if (code === 'SCHEDULE_OCCURRENCE_CONFLICT' || code === 'SCHEDULE_OCCURRENCE_UNAVAILABLE' ||
+            code === 'SCHEDULE_NO_FUTURE_OCCURRENCE' || code === 'SCHEDULE_REVISION_CONFLICT') finish(request)
+        if (code === 'SCHEDULE_REVISION_CONFLICT') {
+          try {
+            const result = await api.schedule.inspect({ scheduleId: request.params.scheduleId })
+            if (isCurrent() && result.schedule?.loopId === request.params.scheduleId) accept(result.schedule)
+          } catch { /* The original conflict remains visible and polling can recover the arrangement. */ }
+        }
+      }
       setError(presentError(failure))
       return null
     }
@@ -201,7 +209,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
       // Inspection reports current facts, not the durable confirmation of a past write.
-      setError(sameIdentity && requestMatches(request, receipt.schedule!)
+      setError(sameIdentity && requestMatches(request, receipt.schedule!, receipt.occurrenceEdit)
         ? 'The Host now shows the requested state. The original save receipt is still unconfirmed; retry retains the same operation.'
         : 'The original operation is still unconfirmed. Its request and saved arrangement are kept.')
     } catch (failure) { setError(presentError(failure)) }

@@ -4,7 +4,7 @@ import { DateTime } from 'luxon'
 import type { ScheduleOccurrence } from '@agentmux/core/schedule-calendar'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { scheduleCalendarLabel, scheduleStateLabel, scheduleDisplayTitle } from './ScheduleArrangementRow'
-import { editableCalendarOccurrence, type CalendarSchedule } from '../lib/mote-calendar-range'
+import { calendarPlanStatus, editableCalendarOccurrence, type CalendarSchedule } from '../lib/mote-calendar-range'
 
 const pageSize = 12
 
@@ -44,12 +44,9 @@ export function MoteCalendarTimes({ heartbeatSourceId, items, schedules, timezon
         const saved = schedules.get(item.scheduleId)
         if (!saved) return null
         const local = DateTime.fromMillis(item.at, { zone: timezone })
-        const status = scheduleStateLabel(saved.record, now)
+        const status = item.kind === 'next-due' ? scheduleStateLabel(saved.record, now) : undefined
         const editedAt = editableCalendarOccurrence(item, saved.record, now)
-        const state = item.kind === 'last-accepted' ? 'Input accepted'
-          : item.kind === 'skipped' ? 'Skipped this time'
-          : 'originalAt' in item && item.originalAt !== undefined ? 'Rescheduled'
-          : item.kind === 'projected' ? 'Planned' : status === 'Active' ? 'Next planned' : status
+        const state = calendarPlanStatus(item, status, item.kind === 'next-due' ? 'Next planned' : 'Planned')
         return <li key={JSON.stringify([item.scheduleId, item.at])} data-occurrence-kind={item.kind}>
           <time dateTime={new Date(item.at).toISOString()}>{local.toFormat(repeatedHour ? 'HH:mm ZZ' : 'HH:mm')}</time>
           <button type="button" title={scheduleDisplayTitle(saved.record)} onClick={click => editedAt === undefined ? onOpen(item.scheduleId, item.kind === 'last-accepted') : onEditOccurrence(item.scheduleId, editedAt, click.currentTarget)}>{scheduleCalendarLabel(saved.record, isMoteHeartbeatSchedule(saved.record, heartbeatSourceId))}</button>

@@ -1,5 +1,5 @@
 import type { MoteScheduleThreadPolicy } from '@agentmux/core/schedule-rpc'
-import type { ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
+import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleCatalogEntry, ScheduleParamsMap } from '@agentmux/core'
 import type { AgentScheduleCheckInPolicy } from '@agentmux/core/schedule'
 
@@ -35,6 +35,9 @@ export type ScheduleDraft = SubscriptionEntryDraft & {
   form?: ScheduleFormDraft
   subscriptions?: Record<string, SubscriptionEntryDraft>
 }
+export const scheduleOccurrenceDraftKey = (record: Pick<ContinuousProgressLoop, 'hostId' | 'loopId'>) =>
+  'schedule-occurrence:' + JSON.stringify([record.hostId, record.loopId])
+
 export const scheduleDefinitionKey = ({ pluginId, scheduleId, version, digest }: ScheduleCatalogEntry['reference']) =>
   JSON.stringify([pluginId, scheduleId, version, digest])
 

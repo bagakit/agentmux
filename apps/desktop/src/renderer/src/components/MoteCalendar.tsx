@@ -345,8 +345,10 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   }
   function closeOccurrenceEditor() {
     setOccurrenceEditor(undefined)
-    if (editing?.invoker.isConnected) editing.invoker.focus({ preventScroll: true })
-    else periodTitle.current?.focus({ preventScroll: true })
+    requestAnimationFrame(() => {
+      if (editing?.invoker.isConnected) editing.invoker.focus({ preventScroll: true })
+      else periodTitle.current?.focus({ preventScroll: true })
+    })
   }
 
   useLayoutEffect(() => {
@@ -583,13 +585,12 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
           <section className="mote-calendar__window-info" aria-label={timed ? 'Selected hour' : 'Selected date'}
             key={selected + ':' + (timed ? selectedHour : 'day')}>
             {editedRecord && editing ? <MoteCalendarOccurrenceEditor key={JSON.stringify([editing.scheduleId, editing.originalAt])}
-              draftKey={'mote-schedule-occurrence:' + JSON.stringify([scheduleScopeKey, editing.scheduleId, editing.originalAt])}
               record={editedRecord} originalAt={editing.originalAt} timezone={timezone} now={now} accept={source.accept}
               close={closeOccurrenceEditor} openSeries={() => { closeOccurrenceEditor(); revealArrangement(editing.scheduleId) }} /> : null}
             {source.observed && eventWindow ? <MoteCalendarEvents heartbeatSourceId={heartbeatSourceId}
               key={JSON.stringify([query, eventWindow.from, eventWindow.to])} window={eventWindow}
               schedules={byId} items={selectedEvents} timezone={timezone} now={now}
-              focusOccurrence={periodFocus?.date === selected ? periodFocus : undefined}
+              focusOccurrence={periodFocus?.date === selected ? periodFocus : undefined} editing={editing}
               active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} onEditOccurrence={editOccurrence} />
               : <p className="mote-calendar__period-empty">{source.observed ? 'This hour does not exist in the calendar timezone.' : 'Arrangements are unconfirmed.'}</p>}
             {selectedPlans.length && timed && selectedSlot ? <MoteCalendarTimes heartbeatSourceId={heartbeatSourceId} items={selectedPlans}

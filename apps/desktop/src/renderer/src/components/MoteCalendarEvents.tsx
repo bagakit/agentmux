@@ -8,7 +8,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { validateScheduleRpcResult, type ScheduleResultMap } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleOccurrence, ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
-import { deliveryLabel, editableCalendarOccurrence, needsAttention, turnLabel } from '../lib/mote-calendar-range'
+import { calendarPlanStatus, deliveryLabel, editableCalendarOccurrence, needsAttention, turnLabel } from '../lib/mote-calendar-range'
 import { api } from '../lib/api'
 import type { CalendarSchedule } from '../lib/mote-calendar-range'
 import { MotePublishedAssignment, scheduleCalendarLabel, scheduleStateLabel } from './ScheduleArrangementRow'
@@ -46,11 +46,8 @@ function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: numb
   const nativeStatus = result && turnLabel(result)
   const publication = 'publication' in event ? event.publication : record.moteWork?.kind !== 'internal' && record.lastMotePublication?.occurrenceAt === at ? record.lastMotePublication : undefined
   const status = publication ? 'Assignment published' : receipt ? nativeStatus ?? deliveryLabel(receipt.delivery)
-    : planned?.kind === 'last-accepted' ? 'Input accepted'
-    : planned?.kind === 'skipped' ? 'Skipped this time'
-    : planned?.originalAt !== undefined ? 'Rescheduled'
-    : planned?.repeat && planned.repeat.count > 1 ? formatCount.format(planned.repeat.count) + ' planned'
-    : state && state !== 'Active' ? state : 'Planned'
+    : planned ? calendarPlanStatus(planned, state, planned.repeat && planned.repeat.count > 1
+      ? formatCount.format(planned.repeat.count) + ' planned' : 'Planned') : 'Planned'
   const heartbeat = isMoteHeartbeatSchedule(record, heartbeatSourceId)
   const title = !heartbeat && receipt && !receipt.recap ? 'Scheduled input'
     : scheduleCalendarLabel(receipt?.recap ? { ...record, prompt: receipt.recap.text } : record, heartbeat)
@@ -84,7 +81,7 @@ function HeartbeatEventGroup({ first, last, count, timezone, children }: {
   </li>
 }
 
-export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items, timezone, now, active, focusOccurrence, onOpenRule, onOpenDiscussion, onEditOccurrence }: {
+export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items, timezone, now, active, focusOccurrence, editing, onOpenRule, onOpenDiscussion, onEditOccurrence }: {
   heartbeatSourceId: string
   window: ScheduleOccurrenceWindow
   schedules: ReadonlyMap<string, CalendarSchedule>
@@ -93,6 +90,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   now: number
   active: boolean
   focusOccurrence?: { scheduleId: string; at: number } | undefined
+  editing?: { scheduleId: string; originalAt: number } | undefined
   onOpenRule(scheduleId: string): void
   onEditOccurrence(scheduleId: string, originalAt: number, invoker: HTMLElement): void
   onOpenDiscussion(record: ContinuousProgressLoop, occurrence: Pick<Receipt, 'agentSessionId'>): void
@@ -255,11 +253,13 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       {recap(event, false)}
     </li>
   }
-  const focusEditable = focus && editableCalendarOccurrence(focus.planned, focus.record, now) !== undefined
+  const focusOriginalAt = focus && editableCalendarOccurrence(focus.planned, focus.record, now)
+  const focusEditable = focusOriginalAt !== undefined
+  const editedFocus = !!focus && editing?.scheduleId === focus.record.loopId && editing.originalAt === focusOriginalAt
   const FocusIcon = focus?.attention ? Warning : focus?.upcoming ? CalendarTime : History
 
   return <div className="mote-calendar__events" aria-busy={busy}>
-    {focus ? <div className="mote-calendar__focus">
+    {focus ? <div className="mote-calendar__focus" hidden={editedFocus} inert={editedFocus}>
       <button type="button" className="mote-calendar__highlight" data-focus-event={focus.key} data-attention={focus.attention || undefined}
         aria-expanded={focus.receipt || focus.publication ? isExpanded(focus, true) : undefined} onClick={click => openEvent(focus, true, click.currentTarget)}>
         <span className="mote-calendar__highlight-heading"><FocusIcon size={15} aria-hidden /><span>{focusLabel}</span><EventTime at={focus.at} timezone={timezone} /></span>

@@ -8,7 +8,7 @@ import { MoteAssignmentButton } from '@agentmux/client-ui/components/MoteAssignm
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { api } from '../lib/api'
 import { useScheduleOperation } from '../lib/schedule-controller'
-import { ScheduleOperationNotice } from './ScheduleOperationNotice'
+import { ScheduleOccurrenceRecovery, ScheduleOperationNotice } from './ScheduleOperationNotice'
 import { ScheduleResultPanel } from './ScheduleResultPanel'
 import { describeContinuousProgressDecision } from './ContinuousProgressPanel'
 
@@ -138,6 +138,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
       {inspection ? <p role="status">{inspection}</p> : null}
       <dl className="schedule-arrangement__identity"><dt>Arrangement</dt><dd>{schedule.loopId}</dd>{work?.kind === 'internal' ? <><dt>Thread</dt><dd>{thread?.conversationId ?? 'Created on first run'}</dd></> : <><dt>Original Agent</dt><dd>{schedule.agentSessionId}</dd></>}</dl>
     </details>
+    <ScheduleOccurrenceRecovery record={schedule} timezone={timezone} accept={onReceipt} />
     <ScheduleOperationNotice operation={operation} />
   </li>
 }
