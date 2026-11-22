@@ -89,6 +89,25 @@ it('Stop inspection crosses the actual preload and registered IPC with the origi
   } finally { forget.mockRestore(); progress.mockRestore(); await dispose() }
 })
 
+it('Restart inspection crosses preload and Main even when Native and the optional projection are unavailable', async () => {
+  const { client, dispose } = await owningBridge()
+  const original = { agentSessionId: control.agentSessionId, expectedRun: control.run, operationId: 'original-restart' }
+  const receipt = { ...original, previousRun: control.run, newRun: { runId: 'successor' }, phase: 'restarted', canRetry: false, observedAt: 20 }
+  const inspectAgentRestart = vi.fn(async () => ({ ...receipt, session: { ...control, run: receipt.newRun } }))
+  const restartAgent = vi.fn()
+  Object.assign(client, { inspectAgentRestart, restartAgent })
+  const connections = client as { connect: ReturnType<typeof vi.fn>; connectRuntime: ReturnType<typeof vi.fn> }
+  connections.connect.mockRejectedValue(new Error('Semantic attachment is unavailable.'))
+  connections.connectRuntime.mockRejectedValue(new Error('Native is unavailable.'))
+  try {
+    expect(unwrapSessionObservationResult(await bridge.api!.sessions.restart(control, original.operationId, true))).toEqual(receipt)
+    expect(inspectAgentRestart).toHaveBeenCalledExactlyOnceWith(original)
+    expect(restartAgent).not.toHaveBeenCalled()
+    expect(connections.connect).not.toHaveBeenCalled()
+    expect(connections.connectRuntime).not.toHaveBeenCalled()
+  } finally { await dispose() }
+})
+
 it('Stop inspection routes the exact Host even when another Host has the same Session id', async () => {
   const { client, dispose, runtime } = await owningBridge()
   const localInspect = vi.fn(async () => { throw new Error('Wrong Host was read.') })

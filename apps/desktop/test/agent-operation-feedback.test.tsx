@@ -8,7 +8,7 @@ import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
-import { agentOperationKey, beginAgentOperation, inspectAgentOperation, settleAgentCreation, updateAgentOperation, type AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation-feedback'
+import { agentOperationKey, beginAgentOperation, inspectAgentOperation, settleAgentCreation, submitSessionRestart, updateAgentOperation, type AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation-feedback'
 import * as operationReferences from '../src/renderer/src/lib/agent-operation'
 import { agentOperationsForSubject, persistedAgentOperations, restoredAgentOperations } from '../src/renderer/src/lib/agent-operation'
 import { stopSessionInBackground } from '../src/renderer/src/lib/session-stop-background'
@@ -69,6 +69,41 @@ it('restored references remain static and checking the original Stop cannot send
   expect(inspect).toHaveBeenCalledExactlyOnceWith(session.control, original.operationId)
   expect(stop).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentOperations[agentOperationKey(original)]?.phase).toBe('unconfirmed')
+})
+
+it('continues a retained Stop only after the original owner explicitly says it was never admitted', async () => {
+  const original = operation('original-not-admitted')
+  useAppStore.setState({ agentOperations: restoredAgentOperations({ [agentOperationKey(original)]: original }) })
+  const write = vi.spyOn(api.sessions, 'stop').mockResolvedValue(receipt(original.operationId))
+  const check = vi.spyOn(api.sessions, 'inspectStop').mockResolvedValue({ agentSessionId: subject.agentSessionId, expectedRun: session.control.run,
+    phase: 'not-requested', operationIdMatched: false, canRetry: true, observedAt: 8 })
+  await act(async () => { await inspectAgentOperation(original) })
+  expect(check).toHaveBeenCalledExactlyOnceWith(session.control, original.operationId)
+  expect(write).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentOperations[agentOperationKey(original)]?.canContinue).toBe(true)
+  await act(async () => {
+    await stopSessionInBackground({ control: session.control, operationId: original.operationId }, { continueOriginal: true })
+  })
+  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, original.operationId)
+})
+
+it('reads a completed Restart while its original write reply is pending and ignores the late lost reply', async () => {
+  let loseReply!: (error: Error) => void
+  const operationId = 'one-pending-restart'
+  const restart = vi.spyOn(api.sessions, 'restart').mockImplementation(async (_target, id, observeOnly) => {
+    if (!observeOnly) return await new Promise((_done, fail) => { loseReply = fail })
+    return { agentSessionId: subject.agentSessionId, operationId: id, expectedRun: session.control.run,
+      previousRun: session.control.run, newRun: { runId: 'successor' }, phase: 'restarted', canRetry: false, observedAt: 2 }
+  })
+  const submission = submitSessionRestart(session, operationId)
+  await vi.waitFor(() => expect(restart).toHaveBeenCalledExactlyOnceWith(session.control, operationId, false))
+  const original = Object.values(useAppStore.getState().agentOperations)[0]!
+  await act(async () => { await inspectAgentOperation(original) })
+  expect(restart.mock.calls).toEqual([[session.control, operationId, false], [session.control, operationId, true]])
+  expect(useAppStore.getState().agentOperations[agentOperationKey(original)]?.phase).toBe('succeeded')
+  loseReply(Error('Original write acknowledgement was lost'))
+  await submission
+  expect(useAppStore.getState().agentOperations[agentOperationKey(original)]?.phase).toBe('succeeded')
 })
 
 it('a wrong original receipt cannot turn a healthy source into a completed Stop', async () => {

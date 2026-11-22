@@ -45,7 +45,7 @@ async function fixture(ended = false, native = true, resumable = true, fatal = f
   const daemon = spawn(process.env.AGENTMUX_TEST_CTXMUXD ?? resolve(import.meta.dirname, '../vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'),
     ['--socket', join(runtime, 'ctxmux.sock'), '--state-dir', join(state, 'ctxmux'), '--readiness-fd', '3'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] })
   let error = ''; daemon.stderr!.on('data', bytes => { error += String(bytes) })
-  cleanups.push(async () => { if (daemon.exitCode === null && daemon.signalCode === null) { const exited = once(daemon, 'exit'); daemon.kill('SIGTERM'); await exited }; await rm(root, { recursive: true, force: true }) })
+  cleanups.push(async () => { if (daemon.exitCode === null && daemon.signalCode === null) { const exited = once(daemon, 'exit'); daemon.kill('SIGTERM'); await exited }; await rm(root, { recursive: true, force: true, maxRetries: 2 }) })
   await Promise.race([once(daemon.stdio[3]!, 'data'), once(daemon, 'exit').then(() => { throw new Error(error) })])
   const storePath = join(root, 'sessions.sqlite'), readers: any[] = []
   async function reader(observe?: (event: any) => void) {
@@ -709,8 +709,14 @@ it('keeps an original Start with mismatching launch evidence unknown instead of 
     return { ...result, observation: { ...observation, run: { ...observation.run, spec: { ...observation.run.spec, args: ['foreign-native-target'] } } } }
   })
   const inspection = await f.client.inspectAgentRestart(f.request)
-  expect(inspection).toMatchObject({ ...f.request, phase: 'unconfirmed', canRetry: false, failure: { code: 'PREPARED_START_UNCONFIRMED' } })
+  expect(inspection).toMatchObject({ ...f.request, phase: 'unconfirmed', canRetry: false, detail: expect.stringContaining('complete frozen launch') })
   expect(inspection.newRun).toBeUndefined()
+  const server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start(); cleanups.push(() => server.stop())
+  const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanups.push(() => rpc.dispose())
+  await expect(rpc.call('agent.restart.inspect', f.request)).resolves.toMatchObject({
+    ...f.request, phase: 'unconfirmed', canRetry: false, detail: inspection.detail
+  })
   await expect(f.restart()).rejects.toMatchObject({ code: 'PREPARED_START_UNCONFIRMED' })
   expect(f.start).toHaveBeenCalledTimes(1); expect(f.stop).toHaveBeenCalledTimes(1)
   expect((await f.inner.kernel.status(actual.runId)).state.type).toBe('running')
