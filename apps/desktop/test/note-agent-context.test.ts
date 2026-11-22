@@ -102,6 +102,30 @@ it('opens one ordinary Launcher right of the exact dirty Note without a Tab, Ses
   expect(api.sessions.launchAgent).not.toHaveBeenCalled(); expect(api.files.write).not.toHaveBeenCalled()
 })
 
+it('opens discussion next to the confirmed relocated file and attaches its actual resource', async () => {
+  useAppStore.setState({ documents: {}, dirtyDocuments: {} })
+  const resource = { ...page.resource, path: 'relocated.recall.md' }
+  const document = { path: resource.path, content: serializeNoteDocument(disk), revision: 'relocated-revision' }
+  const libraryId = 'original-library', state = useNotebookLibrary.getState().state!
+  vi.spyOn(api.notebooks, 'readLibrary').mockResolvedValue({ libraryId, state })
+  vi.spyOn(api.notebooks, 'content').mockResolvedValue({ libraryId, noteId: page.noteId, status: 'read',
+    actualNoteId: page.noteId, resource, relocatedFrom: page.resource, blockIds: ['original-block'], revision: document.revision, content: document.content })
+  vi.mocked(api.files.read).mockImplementation(async (_, path) => path === page.resource.path
+    ? { status: 'deleted' } : { status: 'read', document })
+
+  const target = await openNoteAgentLauncher(input())
+  const current = useAppStore.getState(), tab = current.tabs[target.tabId]!
+  expect(Object.values(tab.regions)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'file', path: resource.path }),
+    expect.objectContaining({ kind: 'launcher', regionId: target.regionId })
+  ]))
+  const context = JSON.parse(current.agentComposerNotes[target.regionId]!.split('Note reference data (JSON):\n')[1]!)
+  expect(context).toMatchObject({ page: { noteId: page.noteId, resource }, document: { savedRevision: document.revision, body: disk } })
+  expect(current.tabs[reference.tabId]?.regions[reference.regionId]).toMatchObject({ kind: 'file', path: page.resource.path })
+  expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+  expect(api.files.write).not.toHaveBeenCalled()
+})
+
 it.each(['chosen', 'alternative'])('the ordinary mounted Launcher selects %s by Executor identity and sends its original context only on explicit launch', async executorId => {
   const target = await openNoteAgentLauncher(input()), state = useAppStore.getState(), context = state.agentComposerNotes[target.regionId]
   await mountLauncher(target)

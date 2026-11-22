@@ -156,13 +156,17 @@ it('reopens a moved Note from its directory after an exact missing-file receipt'
   const receipt: NoteContentObservation = { status: 'read', libraryId, noteId: page.noteId, actualNoteId: page.noteId, resource, relocatedFrom: page.resource,
     blockIds: ['original-block'], revision: moved.revision, content: moved.content }
   const content = vi.spyOn(api.notebooks, 'content').mockImplementationOnce(async () => {
+    const originalSelection = useAppStore.getState().recallZoneSelection
     useAppStore.getState().setRecallNotebook('another-notebook')
+    expect(useAppStore.getState().recallNotebookId).toBe('another-notebook')
+    useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId)
+    expect(useAppStore.getState().recallZoneSelection).toBe(originalSelection)
     return receipt
   }).mockResolvedValue(receipt)
 
   await expect(openNotebookPage(page)).resolves.toBe(false)
   expect(originalRead.mock.calls.map(([, path]) => path)).toEqual([page.resource.path])
-  expect(useAppStore.getState().recallNotebookId).toBe('another-notebook')
+  expect(useAppStore.getState().recallNotebookId).toBe(page.notebookId)
 
   useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId)
   const target = { noteId: page.noteId, blockId: 'original-block' }
