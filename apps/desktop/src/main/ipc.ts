@@ -2177,6 +2177,8 @@ export async function registerIpc(args: {
   handleWithEvent('schedule:create', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.create']) => {
     return callUserRpc('schedule.create', input)
   })
+  handleWithEvent('schedule:editOccurrence', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.occurrence.edit']) =>
+    sessionInputOperationResult(() => callUserRpc('schedule.occurrence.edit', input)))
   handleWithEvent('schedule:pause', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.pause']) => {
     return callUserRpc('schedule.pause', input)
   })

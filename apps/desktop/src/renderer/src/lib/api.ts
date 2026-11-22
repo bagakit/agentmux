@@ -1046,6 +1046,7 @@ const mockApi: AgentMuxDesktopApi = {
     history: async () => { throw new Error('Recorded arrangement history requires its connected background Host.') },
     inspect: async () => { throw new Error('Arrangement inspection requires the connected background Host. The original reference is retained.') },
     create: async () => { throw new Error('Saving an arrangement requires the connected background Host. The message is retained.') },
+    editOccurrence: async () => { throw new Error('Saving an occurrence change requires the connected background Host. The request is retained.') },
     pause: async () => { throw new Error('Pausing an arrangement requires the connected background Host. Its state is unconfirmed.') },
     resume: async () => { throw new Error('Resuming an arrangement requires the connected background Host. Its state is unconfirmed.') },
     cancel: async () => { throw new Error('Cancelling an arrangement requires the connected background Host. Its state is unconfirmed.') }

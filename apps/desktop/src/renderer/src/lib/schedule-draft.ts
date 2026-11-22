@@ -7,6 +7,7 @@ import type { AgentScheduleCheckInPolicy } from '@agentmux/core/schedule'
 export type ScheduleRequest =
   | { action: 'create'; params: ScheduleParamsMap['schedule.create'] }
   | { action: 'subscribe'; params: ScheduleParamsMap['schedule.subscribe'] }
+  | { action: 'editOccurrence'; params: ScheduleParamsMap['schedule.occurrence.edit'] }
   | { action: 'pause' | 'resume' | 'cancel'; params: ScheduleParamsMap['schedule.pause'] }
 export type ScheduleFormDraft = {
   open: boolean

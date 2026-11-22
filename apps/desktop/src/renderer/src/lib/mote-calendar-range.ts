@@ -1,6 +1,6 @@
 import type { ScheduleHistoryEntry, ScheduleHistoryGroup } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
-import { scheduleForecastCount, type ScheduleOccurrence, type ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
+import { scheduleForecastCount, supportsScheduleOccurrenceOverrides, type ScheduleOccurrence, type ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
 import { DateTime } from 'luxon'
 
 const deliveryLabels: Record<ScheduleHistoryEntry['delivery'], string> = {
@@ -32,7 +32,7 @@ export function calendarHourWindows(date: DateTime): ReadonlyMap<number, Schedul
 }
 
 export function calendarScheduleGroups(items: readonly ScheduleOccurrence[], records: ReadonlyMap<string, CalendarSchedule>, now: number) {
-  const groups = new Map<string, { record: ContinuousProgressLoop; firstPlannedAt?: number; planned: number; accepted?: ScheduleOccurrence; due?: ScheduleOccurrence }>()
+  const groups = new Map<string, { record: ContinuousProgressLoop; firstPlannedAt?: number; planned: number; accepted?: ScheduleOccurrence; due?: ScheduleOccurrence; skipped?: ScheduleOccurrence }>()
   for (const item of items) {
     const saved = records.get(item.scheduleId)
     if (!saved) continue
@@ -40,6 +40,7 @@ export function calendarScheduleGroups(items: readonly ScheduleOccurrence[], rec
     const forecast = scheduleForecastCount(item, saved.record, now)
     if (forecast && group.firstPlannedAt === undefined) group.firstPlannedAt = item.at
     group.planned += forecast
+    if (item.kind === 'skipped') group.skipped ??= item
     if (item.kind === 'last-accepted') group.accepted = item
     if (item.kind === 'next-due') group.due = item
     groups.set(item.scheduleId, group)
@@ -48,6 +49,13 @@ export function calendarScheduleGroups(items: readonly ScheduleOccurrence[], rec
 }
 
 export type CalendarCellLine = { record: ContinuousProgressLoop; at: number; text: string; attention?: boolean; recorded?: number; lastAt?: number; originalLabel?: string | null; planned?: number }
+
+export function editableCalendarOccurrence(item: ScheduleOccurrence | undefined, record: ContinuousProgressLoop, now: number): number | undefined {
+  if (!item || record.status === 'stopped' || !record.revision || !supportsScheduleOccurrenceOverrides(record) ||
+      item.at <= now || item.kind === 'last-accepted' || (item.repeat?.count ?? 1) > 1 ||
+      record.pendingCompletion && item.at === record.nextCheckAt) return undefined
+  return item.originalAt ?? item.at
+}
 
 export type CalendarForecastGroup = ReturnType<typeof calendarScheduleGroups>[number]
 export type CalendarReceiptRow = {
@@ -75,8 +83,9 @@ export function calendarCellContribution(record: ContinuousProgressLoop, at: num
   }
   lines.push(...byStatus.values())
   if (!forecast) return lines
-  const { accepted, planned, due, firstPlannedAt } = forecast
-  const hasReceipt = lines.length > 0
+  const { accepted, planned, due, firstPlannedAt, skipped } = forecast
+  if (skipped) lines.push({ record, at: skipped.at, text: 'Skipped this time' })
+  const hasReceipt = Boolean(publication || byStatus.size)
   if (accepted && !hasReceipt) lines.push({ record, at: accepted.at,
     text: record.lastMotePublication?.occurrenceAt === accepted.at ? 'Assignment published' : 'Input accepted', recorded: 1 })
   if (planned && firstPlannedAt !== undefined) lines.push({ record, at: firstPlannedAt, text: 'planned', planned })

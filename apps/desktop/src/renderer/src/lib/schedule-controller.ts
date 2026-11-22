@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { dequal } from 'dequal'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleParamsMap } from '@agentmux/core'
-import { matchesScheduleList, type MoteScheduleScope, scheduleMatchesCreation, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { matchesScheduleList, type MoteScheduleScope, scheduleMatchesCreation, scheduleMatchesOccurrenceEdit, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
@@ -130,6 +130,7 @@ function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop
     (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
   if (request.action === 'subscribe') return scheduleMatchesSubscription(record, request.params) &&
     (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
+  if (request.action === 'editOccurrence') return scheduleMatchesOccurrenceEdit(record, request.params)
   return record.loopId === request.params.scheduleId && record.lastMutation?.operationId === request.params.operationId &&
     record.lastMutation.action === request.action && record.lastMutation.expectedRevision === request.params.expectedRevision &&
     (!('phase' in record.lastMutation) || record.lastMutation.phase !== 'prepared') &&
@@ -173,13 +174,20 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
       await checkpointLauncherState()
       const receipt = request.action === 'create' ? await api.schedule.create(request.params)
         : request.action === 'subscribe' ? await api.schedule.subscribe(request.params)
-          : await api.schedule[request.action](request.params)
-      validateScheduleRpcResult(`schedule.${request.action}`, receipt, request.params)
+          : request.action === 'editOccurrence' ? await api.schedule.editOccurrence(request.params)
+            : await api.schedule[request.action](request.params)
+      validateScheduleRpcResult(request.action === 'editOccurrence' ? 'schedule.occurrence.edit' : `schedule.${request.action}`, receipt, request.params)
       if (isCurrent()) accept(receipt.schedule)
       onConfirmed?.(receipt.schedule, request)
       finish(request)
       return receipt.schedule
-    } catch (failure) { setError(presentError(failure)); return null }
+    } catch (failure) {
+      const code = failure instanceof Error && 'code' in failure ? failure.code : undefined
+      if (request.action === 'editOccurrence' && (code === 'SCHEDULE_OCCURRENCE_CONFLICT' ||
+          code === 'SCHEDULE_OCCURRENCE_UNAVAILABLE' || code === 'SCHEDULE_NO_FUTURE_OCCURRENCE')) finish(request)
+      setError(presentError(failure))
+      return null
+    }
     finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
   }
   async function inspect() {

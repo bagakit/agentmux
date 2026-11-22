@@ -8,7 +8,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { validateScheduleRpcResult, type ScheduleResultMap } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleOccurrence, ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
-import { deliveryLabel, needsAttention, turnLabel } from '../lib/mote-calendar-range'
+import { deliveryLabel, editableCalendarOccurrence, needsAttention, turnLabel } from '../lib/mote-calendar-range'
 import { api } from '../lib/api'
 import type { CalendarSchedule } from '../lib/mote-calendar-range'
 import { MotePublishedAssignment, scheduleCalendarLabel, scheduleStateLabel } from './ScheduleArrangementRow'
@@ -47,6 +47,8 @@ function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: numb
   const publication = 'publication' in event ? event.publication : record.moteWork?.kind !== 'internal' && record.lastMotePublication?.occurrenceAt === at ? record.lastMotePublication : undefined
   const status = publication ? 'Assignment published' : receipt ? nativeStatus ?? deliveryLabel(receipt.delivery)
     : planned?.kind === 'last-accepted' ? 'Input accepted'
+    : planned?.kind === 'skipped' ? 'Skipped this time'
+    : planned?.originalAt !== undefined ? 'Rescheduled'
     : planned?.repeat && planned.repeat.count > 1 ? formatCount.format(planned.repeat.count) + ' planned'
     : state && state !== 'Active' ? state : 'Planned'
   const heartbeat = isMoteHeartbeatSchedule(record, heartbeatSourceId)
@@ -82,7 +84,7 @@ function HeartbeatEventGroup({ first, last, count, timezone, children }: {
   </li>
 }
 
-export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items, timezone, now, active, focusOccurrence, onOpenRule, onOpenDiscussion }: {
+export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items, timezone, now, active, focusOccurrence, onOpenRule, onOpenDiscussion, onEditOccurrence }: {
   heartbeatSourceId: string
   window: ScheduleOccurrenceWindow
   schedules: ReadonlyMap<string, CalendarSchedule>
@@ -92,6 +94,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   active: boolean
   focusOccurrence?: { scheduleId: string; at: number } | undefined
   onOpenRule(scheduleId: string): void
+  onEditOccurrence(scheduleId: string, originalAt: number, invoker: HTMLElement): void
   onOpenDiscussion(record: ContinuousProgressLoop, occurrence: Pick<Receipt, 'agentSessionId'>): void
 }) {
   const { from, to } = window
@@ -209,8 +212,13 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   function isExpanded(event: EventDetails, inFocus: boolean) {
     return disclosure?.key === event.key && disclosure.inFocus === inFocus && disclosure.open
   }
-  function openEvent(event: EventDetails, inFocus: boolean) {
-    if (event.receipt || event.publication) setDisclosure({ key: event.key, inFocus, open: !isExpanded(event, inFocus) })
+  function openEvent(event: EventDetails, inFocus: boolean, invoker: HTMLElement) {
+    if (event.receipt || event.publication) {
+      setDisclosure({ key: event.key, inFocus, open: !isExpanded(event, inFocus) })
+      return
+    }
+    const originalAt = editableCalendarOccurrence(event.planned, event.record, now)
+    if (originalAt !== undefined) onEditOccurrence(event.record.loopId, originalAt, invoker)
     else onOpenRule(event.record.loopId)
   }
   function recap(event: EventDetails, inFocus: boolean) {
@@ -238,7 +246,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
     return <li key={event.key} data-event-result={event.result} data-event-kind={event.receipt || event.publication ? 'recorded' : event.planned?.kind}>
       <button type="button" className="mote-calendar__event" data-event-schedule={event.record.loopId} data-attention={event.attention || undefined}
         data-event-occurrence={event.at}
-        aria-expanded={event.receipt || event.publication ? isExpanded(event, false) : undefined} onClick={() => openEvent(event, false)}>
+        aria-expanded={event.receipt || event.publication ? isExpanded(event, false) : undefined} onClick={click => openEvent(event, false, click.currentTarget)}>
         <EventTime at={event.at} timezone={timezone} />
         <Icon size={14} aria-hidden />
         <span className="mote-calendar__event-copy"><strong>{event.label}</strong><small>{event.status}</small></span>
@@ -247,16 +255,18 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
       {recap(event, false)}
     </li>
   }
+  const focusEditable = focus && editableCalendarOccurrence(focus.planned, focus.record, now) !== undefined
   const FocusIcon = focus?.attention ? Warning : focus?.upcoming ? CalendarTime : History
 
   return <div className="mote-calendar__events" aria-busy={busy}>
     {focus ? <div className="mote-calendar__focus">
       <button type="button" className="mote-calendar__highlight" data-focus-event={focus.key} data-attention={focus.attention || undefined}
-        aria-expanded={focus.receipt || focus.publication ? isExpanded(focus, true) : undefined} onClick={() => openEvent(focus, true)}>
+        aria-expanded={focus.receipt || focus.publication ? isExpanded(focus, true) : undefined} onClick={click => openEvent(focus, true, click.currentTarget)}>
         <span className="mote-calendar__highlight-heading"><FocusIcon size={15} aria-hidden /><span>{focusLabel}</span><EventTime at={focus.at} timezone={timezone} /></span>
         <strong>{focus.label}</strong>
         <small>{focus.status}</small>
-        {focus.receipt || focus.publication ? <Down className="mote-calendar__event-arrow" size={14} aria-hidden /> : <Forward className="mote-calendar__event-arrow" size={14} aria-hidden />}
+        {focusEditable ? <span className="mote-calendar__edit-once">Edit once <Forward size={14} aria-hidden /></span>
+          : focus.receipt || focus.publication ? <Down className="mote-calendar__event-arrow" size={14} aria-hidden /> : <Forward className="mote-calendar__event-arrow" size={14} aria-hidden />}
       </button>
       {recap(focus, true)}
     </div> : null}

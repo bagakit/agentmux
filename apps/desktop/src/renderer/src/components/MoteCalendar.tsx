@@ -25,6 +25,7 @@ import { ScheduleCreateForm, type CalendarCreateSelection } from './ScheduleCrea
 import '../styles/mote-calendar-filter.css'
 import { MoteCalendarTimes } from './MoteCalendarTimes'
 import { MoteCalendarEvents } from './MoteCalendarEvents'
+import { MoteCalendarOccurrenceEditor } from './MoteCalendarOccurrenceEditor'
 import { ScheduleSubscriptionDialog } from './ScheduleSubscriptionDialog'
 import { ScheduleThumbnail } from './ScheduleThumbnail'
 import { topicSpaceIconTarget } from '../lib/space-object-appearance'
@@ -74,6 +75,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const now = useScheduleClock(active, mode === 'upcoming' ? 1000 : 60000)
   const [selected, setSelected] = useState(() => DateTime.now().setZone(timezone).toISODate()!)
   const [period, setPeriod] = useState(selected)
+  const [occurrenceEditor, setOccurrenceEditor] = useState<{ from: number; scheduleId: string; originalAt: number; invoker: HTMLElement }>()
   const [selectedHour, setSelectedHour] = useState(() => DateTime.fromMillis(now, { zone: timezone }).hour)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const detailsInvoker = useRef<HTMLElement | null>(null)
@@ -246,6 +248,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     setDetailsOpen(true)
   }
   function closePeriod() {
+    setOccurrenceEditor(undefined)
     setDetailsOpen(false)
     if (detailsInvoker.current?.isConnected) detailsInvoker.current.focus({ preventScroll: true })
   }
@@ -335,6 +338,17 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const hourKeyOfSelection = selected + ':' + selectedHour
   const selectedSlot = hourly.get(hourKeyOfSelection)
   const eventWindow = timed ? hourWindows.get(hourKeyOfSelection) : calendarDayWindow(selectedDate)
+  const editing = detailsOpen && occurrenceEditor?.from === eventWindow?.from ? occurrenceEditor : undefined
+  const editedRecord = editing && byId.get(editing.scheduleId)?.record
+  function editOccurrence(scheduleId: string, originalAt: number, invoker: HTMLElement) {
+    if (eventWindow) setOccurrenceEditor({ from: eventWindow.from, scheduleId, originalAt, invoker })
+  }
+  function closeOccurrenceEditor() {
+    setOccurrenceEditor(undefined)
+    if (editing?.invoker.isConnected) editing.invoker.focus({ preventScroll: true })
+    else periodTitle.current?.focus({ preventScroll: true })
+  }
+
   useLayoutEffect(() => {
     if (periodReader.current) periodReader.current.scrollTop = 0
   }, [eventWindow?.from, eventWindow?.to])
@@ -568,14 +582,18 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
         <div className="mote-calendar__period-scroll" ref={periodReader}>
           <section className="mote-calendar__window-info" aria-label={timed ? 'Selected hour' : 'Selected date'}
             key={selected + ':' + (timed ? selectedHour : 'day')}>
+            {editedRecord && editing ? <MoteCalendarOccurrenceEditor key={JSON.stringify([editing.scheduleId, editing.originalAt])}
+              draftKey={'mote-schedule-occurrence:' + JSON.stringify([scheduleScopeKey, editing.scheduleId, editing.originalAt])}
+              record={editedRecord} originalAt={editing.originalAt} timezone={timezone} now={now} accept={source.accept}
+              close={closeOccurrenceEditor} openSeries={() => { closeOccurrenceEditor(); revealArrangement(editing.scheduleId) }} /> : null}
             {source.observed && eventWindow ? <MoteCalendarEvents heartbeatSourceId={heartbeatSourceId}
               key={JSON.stringify([query, eventWindow.from, eventWindow.to])} window={eventWindow}
               schedules={byId} items={selectedEvents} timezone={timezone} now={now}
               focusOccurrence={periodFocus?.date === selected ? periodFocus : undefined}
-              active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} />
+              active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} onEditOccurrence={editOccurrence} />
               : <p className="mote-calendar__period-empty">{source.observed ? 'This hour does not exist in the calendar timezone.' : 'Arrangements are unconfirmed.'}</p>}
-            {selectedCount && timed && selectedSlot ? <MoteCalendarTimes heartbeatSourceId={heartbeatSourceId} items={selectedPlans}
-              schedules={byId} timezone={timezone} now={now} repeatedHour={selectedSlot.window.to - selectedSlot.window.from > 3_600_000} onOpen={revealArrangement} /> : null}
+            {selectedPlans.length && timed && selectedSlot ? <MoteCalendarTimes heartbeatSourceId={heartbeatSourceId} items={selectedPlans}
+              schedules={byId} timezone={timezone} now={now} repeatedHour={selectedSlot.window.to - selectedSlot.window.from > 3_600_000} onOpen={revealArrangement} onEditOccurrence={editOccurrence} /> : null}
           </section>
         </div>
       </section> : null}

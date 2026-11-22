@@ -328,3 +328,60 @@
   .mote-calendar__grid[data-view="three-days"] .mote-calendar__date > small > span { display: none; }
   .mote-calendar__grid[data-view="three-days"] .mote-calendar__date { gap: var(--sp-1); }
 }
+
+.mote-calendar__occurrence-editor {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  margin-block-end: var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.mote-calendar__occurrence-editor > header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-2);
+}
+.mote-calendar__occurrence-editor > header > svg { color: var(--accent); margin-block-start: 2px; }
+.mote-calendar__occurrence-editor :is(h5, p) { margin: 0; }
+.mote-calendar__occurrence-editor h5 { font-size: var(--fs-body); }
+.mote-calendar__occurrence-editor header p { color: var(--text-2); overflow-wrap: anywhere; font-size: var(--fs-meta); }
+.mote-calendar__occurrence-origin {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+.mote-calendar__occurrence-origin time { color: var(--text); font-variant-numeric: tabular-nums; }
+.mote-calendar__occurrence-editor form,
+.mote-calendar__occurrence-editor label { display: grid; gap: var(--sp-2); min-width: 0; }
+.mote-calendar__occurrence-editor label { color: var(--text-2); font-size: var(--fs-meta); }
+.mote-calendar__occurrence-editor :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  color-scheme: inherit;
+  font: inherit;
+}
+.mote-calendar__occurrence-editor :is(input, select):focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.mote-calendar__occurrence-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.mote-calendar__occurrence-notice { color: var(--text); font-size: var(--fs-meta); }
+.mote-calendar__occurrence-editor > .mote-calendar__reader-action { justify-self: start; }
+.mote-calendar__edit-once {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  grid-column: 2;
+  grid-row: 2 / span 2;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
