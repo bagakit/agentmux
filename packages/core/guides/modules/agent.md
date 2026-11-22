@@ -235,7 +235,8 @@ Load only the journey needed now:
   Delivery, saved knowledge and later use remain separate.
   As proposer, tell the reviewer what happened in one source case, which lesson is
   worth adopting, who could use it, and where its evidence runs out. Keep detailed
-  sources in the candidate. If an existing rule could improve, offer exact wording
+  sources after the lesson. When the record contains only a request or a plan, name
+  the missing execution or result before proposing any change. If an existing rule could improve, offer exact wording
   for review. If a different perspective could change the conclusion, name the
   question it would answer. Follow-up suggestions leave approval with the user.
 - Independent Session communication: amux message --skill for the full shared contract.
