@@ -79,7 +79,9 @@ it('qualifies a terminal-only Executor without removing Antigravity ACP from the
       injectAgentMuxGuide: false, terminalOnly: true
     } } })
     const exact = (await rpc.call('settings.executors.discover', { hostId: 'local', executorId })).executors[0]
-    expect(exact).toMatchObject({ executorId, terminalOnly: true, launchOptions: [{ id: 'sandbox' }] })
+    expect(exact).toMatchObject({ executorId, terminalOnly: true, launchOptions: [{ id: 'interaction', choices: [
+      { id: 'terminal' }, { id: 'terminal-immediate' }
+    ] }, { id: 'sandbox' }] })
     const original = (await rpc.call('settings.executors.discover', { hostId: 'local', executorId: 'antigravity' })).executors[0]
     expect(original?.launchOptions?.map(option => option.id)).toEqual(['interaction', 'sandbox'])
 
@@ -111,6 +113,67 @@ it('qualifies a terminal-only Executor without removing Antigravity ACP from the
     } finally { await scope.cleanup() }
   }
 }, 30000)
+
+it('uses the selected Antigravity terminal delivery policy through Executor discovery and public launch', async () => {
+  const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
+    ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
+  const core = await scope.client()
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
+  const started: { agentSessionId: string; run: AgentMuxRunRef }[] = []
+  try {
+    const trace = join(scope.root, 'agy-terminal-launch.ndjson')
+    const command = join(scope.root, 'terminal-fixture.mjs')
+    await writeFile(command, `#!${process.execPath}
+import { appendFileSync } from 'node:fs'
+appendFileSync(process.env.AGY_TERMINAL_TRACE, JSON.stringify(process.argv.slice(2)) + '\\n')
+setInterval(() => {}, 1000)
+`, { mode: 0o700 })
+    const file = join(scope.root, 'native-settings.json')
+    const originalSettings = '{"queuedMessages":"queue","historySize":9223372036854775807}'
+    await writeFile(file, originalSettings)
+    for (const [executorId, args] of [['agy-terminal', []], ['agy-inline', ['--prompt-interactive', '--', '-settings', originalSettings]],
+      ['agy-file', [`--settings=${file}`]], ['agy-wrapper', []]] as const) {
+      await core.configureHostExecutor({ executorId, config: { providerId: 'antigravity', label: executorId, command,
+        args: [...args], env: { AGY_TERMINAL_TRACE: trace }, injectAgentMuxGuide: false,
+        ...(executorId === 'agy-wrapper' ? { terminalOnly: true as const } : {}) } })
+    }
+    const advertised = (await rpc.call('settings.executors.discover', { hostId: 'local', executorId: 'agy-terminal' })).executors[0]
+    expect(advertised?.launchOptions?.find(option => option.id === 'interaction')?.choices.map(choice => choice.id))
+      .toEqual(['terminal', 'terminal-immediate', 'acp'])
+    const state = await new AgentMuxSpatialStateStore(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json')).read()
+    const { spaceId, zoneId } = state!.graph.bindings[0]!
+    const options = join(scope.root, 'launch-options.json')
+    await writeFile(options, JSON.stringify({ interaction: 'terminal-immediate' }))
+    const cli = [entry('../bin/amux'), '--endpoint', `unix:${scope.socketPath}`, 'agent', 'open', '--space', spaceId, '--zone', zoneId, '--new-tab']
+    const selectPolicy = ['--launch-options', options]
+    const open = async (executorId: string, operationId: string, selected: readonly string[]) => {
+      const opened = await exec(process.execPath, [...cli, '--executor', executorId, '--operation-id', operationId, ...selected], { env: scope.env })
+      const { agentSessionId, runId } = JSON.parse(opened.stdout).result.agent
+      started.push({ agentSessionId, run: { runId } })
+      return await core.readAgentSession(agentSessionId)
+    }
+    const session = await open('agy-terminal', 'open-terminal-immediate', selectPolicy)
+    expect(session?.launchOptions).toMatchObject({ interaction: 'terminal-immediate' })
+    await open('agy-inline', 'open-with-inline-settings', selectPolicy)
+    const rejected = async (executorId: string, operationId: string) =>
+      await exec(process.execPath, [...cli, '--executor', executorId, '--operation-id', operationId, ...selectPolicy], { env: scope.env })
+        .then(result => result.stdout, error => error.stdout || error.stderr)
+    expect(await rejected('agy-file', 'refuse-settings-replacement')).toContain('AGENT_LAUNCH_OPTION_CONFLICT')
+    await open('agy-wrapper', 'open-terminal-only-with-policy', selectPolicy)
+    await open('agy-file', 'open-with-authored-settings', [])
+    const invocations = await until(() => readFile(trace, 'utf8').then(body => body.trim().split('\n').map(line => JSON.parse(line))),
+      values => values.length === 4, 'the original terminal launch argument lists')
+    expect(invocations).toEqual([['--settings={"queuedMessages":"send-immediately"}'],
+      ['--prompt-interactive', '--', '--settings={"queuedMessages":"send-immediately","historySize":9223372036854775807}'],
+      ['--settings={"queuedMessages":"send-immediately"}'], [`--settings=${file}`]])
+    expect(await readFile(file, 'utf8')).toBe(originalSettings)
+  } finally {
+    try {
+      for (const original of started) await core.stopAgent(original.agentSessionId, original.run).catch(() => {})
+      await rpc.dispose()
+    } finally { await scope.cleanup() }
+  }
+}, 60000)
 
 it.each([
   { providerId: 'dsh', argv: ['--profile', 'acp'], selectedMode: false },

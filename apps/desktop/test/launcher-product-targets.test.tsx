@@ -29,7 +29,7 @@ beforeEach(() => {
 const launcher = () => <NewTabSurface tabGroupId="quality-group" tabId={tabId} regionId={regionId} />
 
 describe('Launcher exact presentation and action targets', () => {
-  it('keeps Terminal launch usable when a previous ACP choice belongs to another Executor', async () => {
+  it.each(['acp', 'terminal-immediate'])('submits only offered Interaction choices for a terminal-only Executor (%s)', async interaction => {
     const catalog = await api.providers.list()
     const provider = catalog.find(item => item.id === 'antigravity')!
     expect(provider.launchOptions.map(option => option.id)).toContain('interaction')
@@ -38,18 +38,18 @@ describe('Launcher exact presentation and action targets', () => {
       config: { ...composerConfig, executors: { wrapper: { label: 'Terminal wrapper', providerId: provider.id, command: 'agy-wrapper',
         args: [], env: {}, injectAgentMuxGuide: true, terminalOnly: true } } },
       providerCatalog: catalog, launchAgent: launch,
-      launcherOptionDrafts: { [regionId]: { antigravity: { interaction: 'acp', sandbox: 'sandboxed' } } }
+      launcherOptionDrafts: { [regionId]: { antigravity: { interaction, sandbox: 'sandboxed' } } }
     })
     await dom.render(launcher())
     await dom.click('[aria-label="Launch options"]')
     const refine = document.querySelector('[role="dialog"]')!
     expect(refine.textContent).toContain('Sandbox')
-    expect(refine.textContent).not.toContain('Interaction')
+    expect(refine.textContent).toContain('Interaction')
     await act(async () => refine.querySelector<HTMLButtonElement>('[aria-label="Close launch options"]')!.click())
     await dom.click('.launcher-launch-button')
     expect(launch).toHaveBeenCalledOnce()
-    expect(launch.mock.calls[0]?.[4]).toEqual({ sandbox: 'sandboxed' })
-    expect(useAppStore.getState().launcherOptionDrafts[regionId]?.antigravity?.interaction).toBe('acp')
+    expect(launch.mock.calls[0]?.[4]).toEqual({ sandbox: 'sandboxed', ...(interaction === 'terminal-immediate' ? { interaction } : {}) })
+    expect(useAppStore.getState().launcherOptionDrafts[regionId]?.antigravity?.interaction).toBe(interaction)
   })
 
   it('derives actual Mote and Survey defaults without saving a preference or remounting the input', async () => {

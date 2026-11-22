@@ -12,7 +12,7 @@ import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { retiredReopenFixture } from './fixtures/retired-reopen.js'
 const close: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of close.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
-async function endpoint(transport: 'unix' | 'http', provider: 'claude' | 'codex' = 'claude', withUnrelatedHost = false) {
+async function endpoint(transport: 'unix' | 'http', provider: 'claude' | 'codex' | 'antigravity' = 'claude', withUnrelatedHost = false) {
   const f = await retiredReopenFixture(provider); close.push(f.close)
   const identity: AgentMuxRuntimeOwnerIdentity = { runtimeId: 'private-reopen-runtime', ownerInstanceId: 'private-reopen-owner',
     protocolVersion: 2, processId: process.pid, ctxmux: f.client.runtimeIdentity(), availability: 'connected' }
@@ -31,6 +31,18 @@ async function endpoint(transport: 'unix' | 'http', provider: 'claude' | 'codex'
     : { transport, url: `http://127.0.0.1:${owner.httpAddress!.port}/`, token: 'private-reopen' } })
   close.push(() => rpc.dispose()); return { ...f, owner, rpc, unrelatedRead }
 }
+it.each([false, true])('reopens the exact Antigravity terminal with a retained or explicitly overridden policy (%s)', async override => {
+  const f = await endpoint('unix', 'antigravity')
+  const input = override ? { ...f.input, launchOptions: { interaction: 'terminal' } } : f.input
+  const { session } = await f.rpc.call('agent.reopen', input)
+  expect(session).toMatchObject({ agentSessionId: f.old.agentSessionId, nativeHandle: f.old.nativeHandle,
+    launchOptions: { interaction: override ? 'terminal' : 'terminal-immediate' } })
+  expect(f.starts.map(start => start.args)).toEqual([[
+    ...(override ? [] : ['--settings={"queuedMessages":"send-immediately"}']),
+    '--conversation', f.old.nativeHandle!.sessionId
+  ]])
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
 it.each(['unix', 'http'] as const)('typed agent.reopen over real %s returns the same native identity and original retirement facts', async transport => {
   const f = await endpoint(transport), result = await f.rpc.call('agent.reopen', f.input)
   expect(result.session.agentSessionId).toBe(f.old.agentSessionId)

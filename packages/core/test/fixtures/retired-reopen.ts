@@ -9,7 +9,7 @@ import type { AgentMuxStoredAgentSession } from '../../src/types.js'
 import type { CtxmuxAdapterRun } from '../../src/ctxmux-run-adapter.js'
 
 /** Actual Provider, FileStore, Registry and Client. Only the private process/Hook seams are controlled. */
-export async function retiredReopenFixture(providerId: 'claude' | 'pi' | 'codex' = 'claude', historyItems = 1, creationRunId?: string) {
+export async function retiredReopenFixture(providerId: 'claude' | 'pi' | 'codex' | 'antigravity' = 'claude', historyItems = 1, creationRunId?: string) {
   const root = await mkdtemp(join(tmpdir(), 'amx-retired-reopen-'))
   for (const key of Object.keys(process.env).filter(key => key.startsWith('AGENTMUX_'))) vi.stubEnv(key, undefined)
   await mkdir(join(root, 'runtime'))
@@ -32,6 +32,7 @@ export async function retiredReopenFixture(providerId: 'claude' | 'pi' | 'codex'
   const old: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-agent', providerId, executorId: providerId,
     hostId: 'local', workspacePath: root, run: { runId: 'original-run' }, retiredRuns: [], createdAt: 1, updatedAt: 2,
     hookBindingId: 'old-binding', hookToken: 'old-token', nativeHandle: { kind: 'provider', providerId, sessionId: 'native-main', transcriptPath: path },
+    ...(providerId === 'antigravity' ? { launchOptions: { interaction: 'terminal-immediate', sandbox: 'sandboxed' } } : {}),
     // A Session resumed before it was closed: its creation fact still names the first Run.
     ...(creationRunId ? { retiredRuns: [{ runId: creationRunId }], creation: { createOperationId: 'original-create', initialPrompt: 'confirmed' as const,
       createdRun: { runId: creationRunId }, initialInputKey: { kind: 'prompt' as const, agentSessionId: 'original-agent',
