@@ -50,6 +50,25 @@ async function fixture(records: ContinuousProgressLoop[], options: { goals?: Goa
   }
 }
 
+it('returns the explicit action receipt while unrelated Mote maintenance remains pending', async () => {
+  const f = await fixture([record('original')])
+  const entered = deferred(), unrelated = deferred(), release = deferred()
+  const maintain = vi.fn(async () => { unrelated.resolve(); await release.promise })
+    .mockImplementationOnce(async () => { entered.resolve(); await release.promise })
+  const detach = f.manager.setMaintenanceOwner({ maintain, qualify: async () => ({ action: 'continue' }) })
+  const tick = f.manager.check(100)
+  try {
+    await entered.promise
+    const action = f.action('original', 'check', 'explicit-check')
+    await expect(Promise.race([action, unrelated.promise.then(() => 'unrelated maintenance')])).resolves.toMatchObject({ loop: { loopId: 'original' } })
+    expect(maintain).toHaveBeenCalledTimes(1)
+  } finally {
+    release.resolve()
+    await tick
+    detach()
+  }
+})
+
 it('skips copying an in-flight due schedule and still checks another target', async () => {
   const f = await fixture([
     record('held', { afterMs: 20, nextCheckAt: 100 }),
