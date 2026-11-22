@@ -5,6 +5,10 @@ export { consumeJsonReadEntry, type JsonReadAssembly, type JsonReadEntry } from 
 import { parseAgentExternalMessageAuthor } from './external-author.js'
 import { AgentMuxError } from './errors.js'
 import { parseAgentInputJournalCut, parseAgentInputSubmissionObservation } from './agent-input-conversation.js'
+import { agentInputContextCaptureProofFields } from './agent-input-context-capture.js'
+import { parseAgentInputImages } from './agent-input-resource.js'
+import { parseAuthorProfile } from './author-profile.js'
+import { browserInputContextFields } from './browser-input-context.js'
 import { rpcRecord } from './rpc-data.js'
 import { decodeBase64, encodeBase64 } from './hosted-value.js'
 import { normalizeMessageChannel } from './message-origin.js'
@@ -214,7 +218,7 @@ export function parseUserMessageHistoryPage(value: unknown, input: AgentSessionH
   if (input.source === 'captured' && page.nativeSource !== undefined || nativeSource &&
     (typeof nativeSource.providerId !== 'string' || !nativeSource.providerId || typeof nativeSource.nativeSessionId !== 'string' || !nativeSource.nativeSessionId)) return bad()
   for (const value of page.userMessages) {
-    const message = rpcRecord(value, ['id', 'rawId', 'agentSessionId', 'turnId', 'source', 'sourceRecord', 'inputRef', 'inputSubmission', 'conversation', 'author', 'publicContent', 'declaredTrigger', 'content', 'contentParts', 'questionAnswers', 'questionDiagnostic', 'recordedAt', 'deliveryStatus'], 'CONTROL_PROTOCOL_ERROR')
+    const message = rpcRecord(value, ['id', 'rawId', 'agentSessionId', 'turnId', 'source', 'sourceRecord', 'inputRef', 'inputSubmission', 'conversation', 'author', 'authorProfile', 'inputImages', 'inputContext', 'inputContextSource', 'inputContextCaptureProof', 'publicContent', 'declaredTrigger', 'content', 'contentParts', 'questionAnswers', 'questionDiagnostic', 'recordedAt', 'deliveryStatus'], 'CONTROL_PROTOCOL_ERROR')
     if (typeof message.id !== 'string' || !message.id || typeof message.rawId !== 'string' || !message.rawId || message.agentSessionId !== input.agentSessionId || typeof message.content !== 'string' ||
       !Array.isArray(message.contentParts) || message.recordedAt !== undefined && (!Number.isSafeInteger(message.recordedAt) || (message.recordedAt as number) < 0) ||
       message.deliveryStatus !== undefined && !['complete', 'failed', 'unverified'].includes(String(message.deliveryStatus))) return bad()
@@ -222,6 +226,13 @@ export function parseUserMessageHistoryPage(value: unknown, input: AgentSessionH
     if (message.publicContent !== undefined && message.publicContent !== 'confirmed' && message.publicContent !== 'unknown') return bad()
     const source = rpcRecord(message.source, input.source === 'native' ? ['kind', 'providerId', 'nativeSessionId', 'recordId'] : ['kind', 'submissionId', 'channel', 'device'], 'CONTROL_PROTOCOL_ERROR')
     try {
+      const { authorProfile, inputImages, inputContext, inputContextSource, inputContextCaptureProof } = message
+      const context = { inputContext, inputContextSource, inputContextCaptureProof }
+      if (input.source === 'native' && [authorProfile, inputImages, ...Object.values(context)].some(value => value !== undefined) ||
+          authorProfile !== undefined && !sameOriginal(parseAuthorProfile(authorProfile), authorProfile) ||
+          inputImages !== undefined && !sameOriginal(parseAgentInputImages(inputImages), inputImages)) return bad()
+      const parsedContext = { ...browserInputContextFields(context), ...agentInputContextCaptureProofFields(context) }
+      if (!sameOriginal(parsedContext, Object.fromEntries(Object.entries(context).filter(([, value]) => value !== undefined)))) return bad()
       if (message.inputRef !== undefined) {
         const key = validateAgentPromptInputKey(message.inputRef)
         if (input.source !== 'captured' || message.publicContent !== 'confirmed' || key.agentSessionId !== message.agentSessionId || !sameOriginal(key, message.inputRef)) return bad()
