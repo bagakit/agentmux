@@ -63,6 +63,8 @@ import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput 
 import { ordinarySourceLauncherRequests, sendSourceLauncherRequest } from '../lib/source-launcher-request'
 import { newSourceAgentInput } from '../lib/new-source-agent-input'
 import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
+import { focusLauncherId, type FocusLauncherTarget } from '../lib/focus-project-launcher'
+import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 
 const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosure')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
@@ -79,6 +81,7 @@ export function NewTabSurface({
   regionId,
   emptyGroupWorkspaceId,
   creationTarget,
+  focusProject,
   visible = true
 }: {
   tabGroupId: string
@@ -88,14 +91,22 @@ export function NewTabSurface({
   emptyGroupWorkspaceId?: string
   /** Confirmed empty Zone; materialize only on an explicit action. */
   creationTarget?: { workspaceId: string; displayWorkspaceId: string; zoneId: string }
+  focusProject?: {
+    target: FocusLauncherTarget
+    current(): boolean
+    valid(): boolean
+    onMaterialized(reference: WorkbenchProjectionSelection): void
+  }
   /** Hidden Workbench slots stay mounted, but only the visible launcher may own the warm PTY. */
   visible?: boolean
 }) {
   const presentationActive = useWorkbenchPresentationActive()
   const presentation = useWorkbenchBrowserPresentation()
+  const autoWarmTerminal = focusProject === undefined && presentation.surface !== 'focus'
   const projection = useContext(WorkbenchProjectionContext)
   const emptyWorkspaceId = !tabId && !regionId ? emptyGroupWorkspaceId : undefined
   const ordinaryEmptyGroup = emptyWorkspaceId !== undefined && !isOriginalSourceWorkspaceProjection(emptyWorkspaceId)
+  const projectScopedLauncher = focusProject !== undefined || ordinaryEmptyGroup
   const settings = useContext(SettingsNavigation)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const operationHosts = useAppStore(useShallow(useMemo(() => {
@@ -149,16 +160,17 @@ export function NewTabSurface({
   const [manualChoice, setManualChoice] = useState<{ regionId: string | undefined; executorId: string; moteId?: string | undefined } | null>(null)
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   // Every Launcher has an input owner, including a Workspace's first empty Tab Group.
-  const launcherId = creationTarget && !regionId
+  const launcherId = focusProject ? focusLauncherId(focusProject.target) : creationTarget && !regionId
     ? `zone:${JSON.stringify([creationTarget.zoneId, creationTarget.displayWorkspaceId, tabGroupId])}`
     : warmLauncherId({ tabGroupId, regionId })
   const sourceValue = useLauncherState(state => state.drafts[launcherId]?.sourceExecution)
+  const focusArrangement = useLauncherState(state => focusProject ? state.drafts[launcherId]?.focusProject : undefined)
   const sourceInputs = useAppStore(state => state.mountedSpaceInputs)
-  const rawSourceSelection = useAppStore(state => !ordinaryEmptyGroup && Boolean(state.workbenchSpaceSelection?.sourceRuntimeId &&
+  const rawSourceSelection = useAppStore(state => !projectScopedLauncher && Boolean(state.workbenchSpaceSelection?.sourceRuntimeId &&
     !isOriginalSourceWorkspaceProjection(state.workbenchSpaceSelection.workspaceId)))
   const rawSourceUnknown = useAppStore(state => rawSourceSelection && !originalRawSourceOccurrenceConfirmed(state, currentCoreSpatialGraph()))
   // A registered Source beside an ordinary Tab is context, not the Launcher's execution owner.
-  const implicitSourceKey = useAppStore(state => ordinaryEmptyGroup || rawSourceSelection || !tabId || !state.tabs[tabId]?.source
+  const implicitSourceKey = useAppStore(state => projectScopedLauncher || rawSourceSelection || !tabId || !state.tabs[tabId]?.source
     ? undefined : originalSourceEntryForSelection(state)?.key)
   const implicitSourceObservation = useAppStore(state => implicitSourceKey ? state.mountedSpaceObservations[implicitSourceKey] : undefined)
   const implicitSource = useMemo(() => implicitSourceKey ? originalSourceLauncherExecution(useAppStore.getState(), tabId, regionId, currentCoreSpatialGraph()) : undefined,
@@ -179,9 +191,11 @@ export function NewTabSurface({
   const [optionsExpanded, setOptionsExpanded] = useState(false)
   const [fileReferencesOpen, setFileReferencesOpen] = useState(false)
   useEffect(() => { if (!motionActive) setOptionsExpanded(false) }, [motionActive])
-  const sourceSlot = tabId && regionId ? { kind: 'region' as const, tabId, regionId } : undefined
+  const sourceSlot = tabId && regionId ? { kind: 'region' as const, tabId, regionId }
+    : focusProject && sourceExecution ? { kind: 'new-work' as const, zoneId: sourceExecution.target.zoneId, launcherId } : undefined
   const operationKey = sourceMode && sourceExecution && sourceSlot ? mountedAgentOpenKey(sourceExecution.target, sourceSlot) : launcherId
   const [busy, setBusy] = useState<{ kind: 'agent' | 'terminal' | 'browser' | 'note'; key: string } | null>(null)
+  const activeOperation = useRef<string | null>(null)
   const busyKind = busy?.key === operationKey ? busy.kind : null
   const [executionPreparing, setExecutionPreparing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -209,11 +223,12 @@ export function NewTabSurface({
   const launchAgent = useAppStore((state) => state.launchAgent)
   const prewarmTerminal = useAppStore((state) => state.prewarmTerminal)
   const releaseWarmTerminal = useAppStore(state => state.releaseWarmTerminal)
-  const controlNavigation = useAppStore(state => state.workbenchNavigationInputPolicy !== null ||
-    state.workbenchSpaceSelection !== null && state.workbenchSpaceSelection.tabId === null)
+  const controlNavigation = useAppStore(state => !focusProject && (state.workbenchNavigationInputPolicy !== null ||
+    state.workbenchSpaceSelection !== null && state.workbenchSpaceSelection.tabId === null))
   // A visible Tab can contain an unselected Launcher created by Control. Only its
   // selected Region may acquire input; the original empty-group Launcher has no Region.
   const inputRegionActive = useAppStore(state => {
+    if (focusProject) return true
     if (ordinaryEmptyGroup) return state.layouts[creationTarget?.displayWorkspaceId ?? emptyWorkspaceId!]?.activeGroupId === tabGroupId
     if (!tabId || !regionId) return tabId === undefined && regionId === undefined
     if (state.tabs[tabId]?.regions[regionId]?.kind !== 'launcher') return false
@@ -229,23 +244,26 @@ export function NewTabSurface({
   // 判定（resolveLauncherWorkspaceId）。分开算的症状不是报错：标题写着 A、点下去建到 B。
   const resolvedWorkspaceId = resolveLauncherWorkspaceId({
     launcherWorkspaceId,
-    launcherTabWorkspaceId: tabWorkspaceId ?? creationTarget?.workspaceId ?? emptyWorkspaceId,
+    launcherTabWorkspaceId: tabWorkspaceId ?? focusProject?.target.workspaceId ?? creationTarget?.workspaceId ?? emptyWorkspaceId,
     activeWorkspaceId
   })
   const workspace = useMemo(() => {
     const state = useAppStore.getState()
-    return originalSpaceWorkspace(ordinaryEmptyGroup ? { ...state, workbenchSpaceSelection: null } : state,
+    return originalSpaceWorkspace(projectScopedLauncher ? { ...state, workbenchSpaceSelection: null } : state,
       resolvedWorkspaceId, currentCoreSpatialGraph())
-  }, [ordinaryEmptyGroup, resolvedWorkspaceId, config, sourceInputs, implicitSourceObservation, rawSourceUnknown])
+  }, [projectScopedLauncher, resolvedWorkspaceId, config, sourceInputs, implicitSourceObservation, rawSourceUnknown])
   const host = workspace ? config?.hosts.find((candidate) => candidate.id === workspace.hostId) : undefined
-  const splitExecution = agentTarget?.agentWorkspaceId !== undefined
-  const agentWorkspace = splitExecution ? config?.workspaces.find(item => item.id === agentTarget.agentWorkspaceId) : workspace
+  const explicitAgentWorkspaceId = focusArrangement?.agentWorkspaceId ?? agentTarget?.agentWorkspaceId ?? undefined
+  const splitExecution = explicitAgentWorkspaceId !== undefined
+  const agentWorkspace = splitExecution ? config?.workspaces.find(item => item.id === explicitAgentWorkspaceId) : workspace
   const splitWorkspaceSupported = Boolean(workspace && agentWorkspace && !isScratchWorkspaceId(workspace.id) && !isScratchWorkspaceId(agentWorkspace.id))
   const splitProjectUnsupported = Boolean(workspace && isScratchWorkspaceId(workspace.id) || agentWorkspace && isScratchWorkspaceId(agentWorkspace.id))
   const agentHost = agentWorkspace ? config?.hosts.find(candidate => candidate.id === agentWorkspace.hostId) : undefined
   const usesHostInventory = !sourceMode && (splitExecution || agentHost?.kind === 'ssh')
   const inventory = useAppStore(state => agentWorkspace ? state.hostExecutorInventories[agentWorkspace.hostId] : undefined)
-  const displayedExecutorId = sourceMode ? sourceLauncher.executorId ?? '' : splitExecution ? agentTarget?.agentExecutor?.executorId ?? '' : ordinaryExecutorId
+  const displayedExecutorId = sourceMode ? sourceLauncher.executorId ?? ''
+    : focusProject ? focusArrangement?.executorId || ordinaryExecutorId
+      : splitExecution ? agentTarget?.agentExecutor?.executorId ?? '' : ordinaryExecutorId
   const checkAgents = (hostId: string, options?: { onlyUnconfirmed?: boolean }) => sourceMode ? sourceLauncher.refresh() : detectExecutors(hostId, { ...options, ...(splitExecution ? { source: 'host' as const } : {}) })
   const localHome = useAppStore(state => state.localHome)
   const displayPath = workspace ? formatPathForDisplay(workspace.path, {
@@ -256,7 +274,7 @@ export function NewTabSurface({
   // Only show a warm shell created for this exact host and working directory.
   // It remains outside the ordinary Session list until the user claims it.
   const warmKey = workspace ? warmTerminalKey(workspace.hostId, workspace.path) : null
-  const warmTerminal = useAppStore(state => sourceMode ? null : warmTerminalForLauncher(
+  const warmTerminal = useAppStore(state => sourceMode || focusProject ? null : warmTerminalForLauncher(
     warmKey === null ? undefined : state.warmTerminals[warmKey], launcherId))
   // 「这次启动来自哪个 launcher Region」——五个动作共用的同一个实参，只在这里算一次。
   // 手抄五遍时任何一处写成 `regionId ? …`（漏掉 tabId）都会让那一个动作静默丢掉 launcher 上下文，
@@ -281,12 +299,15 @@ export function NewTabSurface({
   const savedSections = useLauncherState(state => workspace ? state.sections[workspace.id] : undefined)
   const sections = { ...DEFAULT_LAUNCHER_SECTIONS,
     terminal: presentation.surface === 'mote' || presentation.surface === 'recall' || presentation.surface === 'survey' || presentation.survey ? 'collapsed' as const : 'expanded' as const,
-    ...savedSections }
+    ...savedSections,
+    ...(focusProject && !savedSections?.terminal ? { terminal: 'collapsed' as const } : {}) }
   const persistenceIssue = useLauncherState(state => state.persistenceIssue)
   const saveSection = useLauncherState(state => state.setSection)
   const saveExecutor = useLauncherState(state => state.selectExecutor)
   const savedExecutor = useLauncherState(state => workspace ? state.executors[workspace.id] : undefined)
-  const selectedExecutor = executors.find(executor => executor.id === displayedExecutorId && (sourceMode || !splitExecution || agentTarget?.agentExecutor?.hostId === agentWorkspace?.hostId && agentTarget?.agentExecutor?.executorRevision === executor.executorRevision))
+  const selectedExecutor = executors.find(executor => executor.id === displayedExecutorId &&
+    (sourceMode || !splitExecution || (focusProject ? Boolean(executor.executorRevision) :
+      agentTarget?.agentExecutor?.hostId === agentWorkspace?.hostId && agentTarget?.agentExecutor?.executorRevision === executor.executorRevision)))
   const unconfirmedAvailability = (splitExecution || agentHost?.kind === 'ssh') && (!hostExecutorInventoryMatches(inventory, agentHost) || inventory.state !== 'ready') ||
     executors.some(executor => executor.detection?.state !== 'ready' && executor.detection?.state !== 'missing')
   const emptyHostInventoryUnconfirmed = executors.length === 0 && (sourceMode ? sourceLauncher.inventoryState !== 'ready' :
@@ -307,6 +328,10 @@ export function NewTabSurface({
   }, [sections.agents, motionActive])
   function chooseExecutor(id: string) {
     if (sourceMode) { if (sourceExecution) useLauncherState.getState().setSourceExecution(launcherId, { ...sourceExecution, executorId: id }); return }
+    if (focusProject) {
+      useLauncherState.getState().setFocusProject(launcherId, { ...focusArrangement, executorId: id })
+      return
+    }
     if (splitExecution) {
       const target = materializeLauncher()
       if (target) useAppStore.getState().setLauncherAgentExecutor(target, id)
@@ -356,17 +381,17 @@ export function NewTabSurface({
   useEffect(() => {
     // Acquisition is idempotent for this Launcher. Retaining its original candidate
     // also keeps an unknown request from being retried by ordinary rendering.
-    if (!sourceUnavailable && workspace && visible && presentationActive && inputRegionActive && !controlNavigation && sections.terminal === 'expanded') {
+    if (autoWarmTerminal && !sourceUnavailable && workspace && visible && presentationActive && inputRegionActive && !controlNavigation && sections.terminal === 'expanded') {
       prewarmTerminal(workspace.id, launcherId)
     }
-  }, [prewarmTerminal, sourceUnavailable, visible, presentationActive, inputRegionActive, controlNavigation, workspace?.id, launcherId, warmSlotHeld, warmTerminal?.session?.id, warmKey, sections.terminal])
+  }, [prewarmTerminal, autoWarmTerminal, sourceUnavailable, visible, presentationActive, inputRegionActive, controlNavigation, workspace?.id, launcherId, warmSlotHeld, warmTerminal?.session?.id, warmKey, sections.terminal])
 
   useEffect(() => {
-    if (sourceUnavailable || !workspace || !visible || !presentationActive || sections.terminal !== 'expanded') return
+    if (!autoWarmTerminal || sourceUnavailable || !workspace || !visible || !presentationActive || sections.terminal !== 'expanded') return
     // Losing input focus leaves the visible preview intact. Only removing its
     // presentation makes this still-unused candidate available to another Launcher.
     return () => releaseWarmTerminal(workspace.id, launcherId)
-  }, [releaseWarmTerminal, sourceUnavailable, workspace?.id, warmKey, launcherId, visible, presentationActive, sections.terminal])
+  }, [releaseWarmTerminal, autoWarmTerminal, sourceUnavailable, workspace?.id, warmKey, launcherId, visible, presentationActive, sections.terminal])
 
   useEffect(() => {
     if (sourceMode || sections.agents === 'hidden') return
@@ -377,6 +402,11 @@ export function NewTabSurface({
 
   useEffect(() => {
     if (sourceMode) return
+    if (focusProject) {
+      const fallback = defaultExecutorChoice(executors, splitExecution ? undefined : savedExecutor)
+      if (fallback) setExecutorId(fallback.id)
+      return
+    }
     if (splitExecution) {
       const fallback = defaultExecutorChoice(executors)
       if (!agentTarget?.agentExecutor && fallback && launcherRef) chooseExecutor(fallback.id)
@@ -386,12 +416,13 @@ export function NewTabSurface({
     if (installedExecutors.some((executor) => executor.id === executorId)) return
     const fallback = defaultExecutorChoice(executors, savedExecutor)
     if (fallback) setExecutorId(fallback.id)
-  }, [executorId, executors, installedExecutors, savedExecutor, moteId, explicitSavedExecutor, moteExecutor, manualChoice, splitExecution, sourceMode, agentTarget?.agentExecutor])
+  }, [executorId, executors, installedExecutors, savedExecutor, moteId, explicitSavedExecutor, moteExecutor, manualChoice, splitExecution, sourceMode, agentTarget?.agentExecutor, focusProject])
 
   async function run<T>(kind: 'agent' | 'terminal' | 'browser' | 'note', action: () => Promise<T>): Promise<void> {
     if (kind !== 'agent' && sourceUnavailable) { setError(sourceUnavailable); return }
     const owner = operationKey
-    if (busy?.key === owner) return
+    if (activeOperation.current === owner) return
+    activeOperation.current = owner
     setBusy({ kind, key: owner })
     setError(null)
     try {
@@ -406,6 +437,7 @@ export function NewTabSurface({
         }
       } else setError(presentError(cause))
     } finally {
+      if (activeOperation.current === owner) activeOperation.current = null
       setBusy(current => current?.key === owner ? null : current)
     }
   }
@@ -416,50 +448,59 @@ export function NewTabSurface({
   try { if (sourceExecution && sourceSlot) sourceOriginal = mountedAgentOpenInput(sourceInputs, mountedAgentOpenKey(sourceExecution.target, sourceSlot)) }
   catch (cause) { sourceSelectionIssue = presentError(cause) }
   const readiness = {
-    hasWorkspace: sourceMode ? Boolean(sourceExecution && sourceExecution.kind !== 'source-coordinator' && launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
+    hasWorkspace: sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
+      launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
     busy: busyKind !== null || executionPreparing || !!sourceOriginal,
-    installedExecutorCount: sourceMode ? sourceLauncher.selected ? 1 : 0 : splitExecution ? selectedExecutor ? 1 : 0 : primaryBotUnconfirmed && !explicitExecutorChoice ? 0 : installedExecutors.length
+    installedExecutorCount: sourceMode ? sourceLauncher.selected ? 1 : 0 : splitExecution || focusProject ? selectedExecutor ? 1 : 0 : primaryBotUnconfirmed && !explicitExecutorChoice ? 0 : installedExecutors.length
   }
   const launchLabel = retainedSourceRequests.inputs.length ? 'Launch new task' : 'Launch'
   // 启动这一件事也只写一次：按钮的 onClick 与键盘那条路调的是同一个函数。抄两遍时任何一处漏掉
   // launchOptionSelection 或那两个名字，就变成「用鼠标点带着精调启动、用键盘发就丢掉精调」。
   function launchFromLauncher(): void {
     if (!launcherCanLaunch(readiness) || sourceOriginal) return
-    void run('agent', () => {
+    void run('agent', async () => {
+      if (focusProject && sourceMode && sourceExecution?.kind !== 'source-coordinator') {
+        assertFocusProject()
+        return launchAtSource(sourceSlot)
+      }
       const target = materializeLauncher()
-      if (!target) return Promise.resolve()
-      if (sourceMode) return launchAtSource(target)
-      return launchAgent(
+      if (!target) return
+      if (sourceMode) return launchAtSource({ kind: 'region', ...target })
+      await launchAgent(
         displayedExecutorId,
         expandSemanticReferences(prompt),
         tabGroupId,
         target,
         launchOptionSelection,
         // trim 后为空即不传：空白不该变成一个 "launch" 档的名字，也绝不阻塞启动。
-        { agentName: names.agentName.trim() || undefined, tabName: names.tabName.trim() || undefined }
+        { agentName: names.agentName.trim() || undefined, tabName: names.tabName.trim() || undefined },
+        undefined, undefined, undefined, focusProject ? { launcherId, prompt, names, optionsByProvider } : undefined
       )
     })
   }
 
-  async function launchAtSource(slot: { tabId: string; regionId: string }, original?: MountedAgentOpenInput) {
+  async function launchAtSource(slot: MountedAgentOpenInput['slot'] | undefined, original?: MountedAgentOpenInput) {
+    if (!slot) throw Error('The original Source launch destination is unavailable. Your draft is kept.')
     if (!original && (!sourceExecution || !launcherSourceMatches(sourceExecution, workspace))) throw Error('The original Source project changed. Its draft and request are retained.')
     const source = sourceExecution
     if (!original && !source) throw Error('The original Source target is unavailable. Your draft is retained.')
-    if (!original && source?.kind === 'source-coordinator') {
+    if (!original && source?.kind === 'source-coordinator' && slot.kind === 'region') {
       const selected = sourceLauncher.selected
       if (!selected || selected.executorId !== displayedExecutorId) throw Error('The selected original Coordinator declaration is unconfirmed. Your input is retained.')
       return await useAppStore.getState().launchAgent(selected.executorId, expandSemanticReferences(prompt), tabGroupId, slot,
-        { ...launchOptionSelection }, { ...names }, undefined, undefined, { selection: source, executor: selected })
+        { ...launchOptionSelection }, { ...names }, undefined, undefined, { selection: source, executor: selected },
+        focusProject ? { launcherId, prompt, names, optionsByProvider } : undefined)
     }
     const sourceOwned = source && source.kind !== 'source-coordinator' ? source : undefined
-    const key = mountedAgentOpenKey(original?.target ?? source!.target, original?.slot ?? { kind: 'region', ...slot }), token = Symbol(key)
+    const key = mountedAgentOpenKey(original?.target ?? source!.target, slot), token = Symbol(key)
     if (sourceBusy.current.has(key)) return
     sourceBusy.current.set(key, token)
     try {
-      const note = useAppStore.getState().agentComposerNotes[slot.regionId]
+      const note = slot.kind === 'region' ? useAppStore.getState().agentComposerNotes[slot.regionId] : undefined
       const sourceInput = original ? undefined : await newSourceAgentInput(sourceOwned!.target, sourceOwned!.agentTarget)
       const input: MountedAgentOpenInput = original ?? { kind: 'agent-open', target: source!.target, ...(sourceInput?.issue ? { issue: sourceInput.issue } : {}),
-        slot: { kind: 'region', ...slot }, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: warmLauncherId({ tabGroupId, regionId: slot.regionId }), project: source!.project, names: { ...names } },
+        slot, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: slot.kind === 'region'
+          ? warmLauncherId({ tabGroupId, regionId: slot.regionId }) : launcherId, project: source!.project, names: { ...names } },
         request: { operationId: crypto.randomUUID(), content: { kind: 'new-agent', executorId: displayedExecutorId, agentTarget: sourceOwned!.agentTarget, ...sourceInput?.fields,
           prompt: expandSemanticReferences(prompt), launchOptions: { ...launchOptionSelection },
           ...(note === undefined ? {} : { agentMuxNote: note }) },
@@ -469,15 +510,38 @@ export function NewTabSurface({
     finally { if (sourceBusy.current.get(key) === token) sourceBusy.current.delete(key) }
   }
 
+  function assertFocusProject() {
+    if (focusProject && (!focusProject.current() || !focusProject.valid())) {
+      throw new Error('The original project or Group could not be confirmed. Return to its project heading and check the target again. Your draft is kept.')
+    }
+  }
+
   function materializeLauncher() {
     if (launcherRef) return launcherRef
     if (!workspace) return undefined
-    const createdId = useAppStore.getState().openLauncher({ workspaceId: workspace.id, ...creationTarget, tabGroupId,
-      reveal: Boolean(creationTarget && !projection),
-      initialInputs: { prompt, names, optionsByProvider, sourceLauncherId: launcherId } })
+    assertFocusProject()
+    const store = useAppStore.getState()
+    const destination = focusProject?.target ?? creationTarget
+    const createdId = store.openLauncher({ workspaceId: workspace.id,
+      ...(destination ? { displayWorkspaceId: destination.displayWorkspaceId, zoneId: destination.zoneId } : {}), tabGroupId,
+      reveal: !focusProject && Boolean(creationTarget && !projection),
+      ...(focusProject && !sourceMode && splitExecution ? { initialExecution: { resourceWorkspaceId: workspace.id, agentWorkspaceId: explicitAgentWorkspaceId } } : {}),
+      initialInputs: { prompt, names, optionsByProvider, sourceLauncherId: launcherId, retainSource: Boolean(focusProject) } })
     const created = createdId ? useAppStore.getState().tabs[createdId] : undefined
-    if (!created) return undefined
+    if (!created) {
+      if (focusProject) throw new Error('This Launcher could not be placed in its original Group. Your draft is kept.')
+      return undefined
+    }
     const target = { tabId: created.id, regionId: created.layout.activeRegionId }
+    if (focusProject) {
+      const reference = { displayWorkspaceId: focusProject.target.displayWorkspaceId, groupId: tabGroupId, ...target }
+      useLauncherState.getState().setFocusProject(launcherId, { ...focusArrangement, placement: reference })
+      if (!sourceMode && selectedExecutor) {
+        if (splitExecution) store.setLauncherAgentExecutor(target, selectedExecutor.id)
+        else store.setLauncherExecutionWorkspace(target, workspace.id, selectedExecutor.id)
+      }
+      focusProject.onMaterialized(reference)
+    }
     if (projection) projection.onSelect({ displayWorkspaceId: creationTarget?.displayWorkspaceId ?? workspace.id,
       groupId: tabGroupId, ...target })
     return target
@@ -486,7 +550,7 @@ export function NewTabSurface({
   function getTakeoverOrigin() {
     const target = materializeLauncher()
     if (!target || !workspace) return undefined
-    const displayWorkspaceId = projection?.displayWorkspaceId ?? creationTarget?.displayWorkspaceId ??
+    const displayWorkspaceId = focusProject?.target.displayWorkspaceId ?? projection?.displayWorkspaceId ?? creationTarget?.displayWorkspaceId ??
       workbenchTabDisplayWorkspaceId(useAppStore.getState().layouts, target.tabId, tabGroupId)
     return displayWorkspaceId ? { workspaceId: displayWorkspaceId, tabGroupId, ...target } : undefined
   }
@@ -498,6 +562,15 @@ export function NewTabSurface({
       if (selection.source) {
         if (selection.resourceWorkspaceId !== workspace.id || !launcherSourceMatches(selection.source, workspace)) throw Error('The original Source selection belongs to another project. Your draft is kept.')
         return useLauncherState.getState().setSourceExecution(launcherId, selection.source)
+      }
+      if (focusProject) {
+        assertFocusProject()
+        if (selection.resourceWorkspaceId !== workspace.id) throw Error('Choose this project’s original Launcher. Your draft is kept.')
+        const owner = useLauncherState.getState()
+        const saved = owner.setFocusProject(launcherId, { ...focusArrangement, agentWorkspaceId: selection.agentWorkspaceId,
+          ...(focusArrangement?.agentWorkspaceId === selection.agentWorkspaceId ? {} : { executorId: '' }) })
+        if (!saved) return false
+        return owner.setSourceExecution(launcherId, undefined)
       }
       const state = useAppStore.getState()
       if (launcherRef) {
@@ -551,7 +624,7 @@ export function NewTabSurface({
       style={{ '--launcher-hero': `url("${launcherHero}")`, ...(regionHeight === null ? {} : { '--launcher-region-height': `${regionHeight}px` }) } as CSSProperties} body={<>
       <LauncherEnvironment workspace={workspace} host={host} check={hostCheck} displayPath={displayPath}
         executionControl={workspace && sections.agents === 'expanded' ? <LauncherAgentDevice key={launcherId} hosts={config?.hosts ?? []} workspace={workspace} agentWorkspace={agentWorkspace}
-          explicitAgentWorkspaceId={agentTarget?.agentWorkspaceId} sourceExecution={sourceExecution} disabled={busyKind !== null} active={motionActive}
+          explicitAgentWorkspaceId={explicitAgentWorkspaceId} sourceExecution={sourceExecution} disabled={busyKind !== null} active={motionActive}
           onSelect={chooseArrangement} onPreparingChange={setExecutionPreparing}
           onEditArrangement={settings ? () => settings.open('remote-execution') : undefined} /> : undefined} />
       {regionId ? operationHosts.map(hostId => <AgentOperationFeedback key={hostId} compact subject={{ hostId, regionId }} />) : null}
@@ -563,7 +636,7 @@ export function NewTabSurface({
         actions={<><Button type="button" disabled={detecting} onClick={sourceLauncher.refresh}>Check Source</Button>
           {settings && workspace ? <Button type="button" onClick={() => settings.openHost(workspace.hostId)}>Project device settings</Button> : null}</>} /> : null}
       {retainedSourceRequests.inputs.map(input => <SourceLauncherRequest key={`${mountedAgentOpenKey(input.target, input.slot)}:${input.request.operationId}`} input={input} busy={busyKind !== null} active={motionActive && !moteId}
-        onContinue={original => { if (original.slot.kind === 'region') void run('agent', () => launchAtSource({ tabId: original.slot.kind === 'region' ? original.slot.tabId : '', regionId: original.slot.kind === 'region' ? original.slot.regionId : '' }, original)) }} />)}
+        onContinue={original => { void run('agent', () => launchAtSource(original.slot, original)) }} />)}
       {retainedSourceRequests.issue ? <p role="status">{retainedSourceRequests.issue}</p> : null}
       <SourceCoordinatorRequests active={motionActive && !moteId} origin={{ launcherId }} />
       {splitExecution && !splitWorkspaceSupported ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
@@ -648,7 +721,7 @@ export function NewTabSurface({
       {regionId ? <AgentLifecycleFeedback owner={{ regionId }} visible={visible} busy={busyKind !== null} retry={launchFromLauncher} /> : null}
       {error ? <div className="surface-inline-error" role="alert">{error}</div> : null}
       <LauncherSecondarySurfaces workspace={workspace} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}
-        materializeLauncher={creationTarget ? materializeLauncher : undefined}
+        materializeLauncher={creationTarget || focusProject ? materializeLauncher : undefined}
         sections={sections} onSectionChange={setSection} warmPreview={warmPreview}
         terminalThemeId={terminalThemeId} terminalFontSize={terminalFontSize} visible={visible} busy={busyKind}
         sourceUnavailable={sourceUnavailable}

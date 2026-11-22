@@ -12,6 +12,7 @@ import { createFocusTimeFormatters } from '../lib/focus-timeline-ruler'
 import { ProjectIcon } from './ProjectIcon'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { useAppStore } from '../store'
+import { FocusProjectLauncherButton } from './FocusProjectLauncher'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { FocusInteractionAge } from './FocusInteractionAge'
 import { formatRelativeAge } from '../lib/relative-age'
@@ -66,12 +67,13 @@ function FocusCollectionHeadingIcon({ lane, icons, resourceMenus }: { lane: Focu
 }
 
 
-export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, interactionTimes }: {
+export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, revealRequestId, onSelect, renderLane, rowsRef, rowsOverlay, boardHistory = EMPTY_PROJECT_HISTORY, revealHistory = false, onRead, visible = true, origins, leading, resourceMenus = false, quietLanes, protectedLanes, forceExpanded = false, revealedLaneIds, renderDiscussion, interactionTimes, onLaunch }: {
   interactionTimes?: ReadonlyMap<string, number> | undefined
   quietLanes?: ReadonlySet<string>; protectedLanes?: ReadonlySet<string>; forceExpanded?: boolean; revealedLaneIds?: ReadonlySet<string>
   /** Only a real resource consumer opts in; Settings examples remain static. */
   resourceMenus?: boolean
   renderDiscussion?(lane: FocusScanLane, state: FocusDiscussionSlot): ReactNode
+  onLaunch?: import('react').ComponentProps<typeof FocusProjectLauncherButton>['onOpen']
   leading?: ReactNode
   origins?: ReadonlyMap<string, FocusLaneOrigin>
   visible?: boolean
@@ -244,6 +246,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
               {first.summary ? <span className="focus-project-lanes__summary" title={first.summary}>{first.summary}</span> : null}
               {first.recovery ? <span className="focus-project-lanes__recovery">{first.recovery === 'removed' ? 'Worktree removed' : 'Workspace unregistered'}</span> : null}</> : null}
             <FocusProjectActivity at={activityAt} now={now} interactionAt={interactionTimes ? interactionAt(frame.lanes) : undefined} />
+            {onLaunch ? <FocusProjectLauncherButton project={{ key, name }} onOpen={onLaunch} /> : null}
             {resourceMenus ? <><FocusZoneLayoutToggle containerKey={containerKey} name={name} presentation={mode} defaultPresentation={focusZonePresentation(null, 'project', undefined)} />
               {groupPreferences}</> : null}
           </header>
@@ -280,6 +283,7 @@ export function FocusProjectLanes({ lanes, selectedProjectKey, currentLaneId, re
             {lane.summary ? <span className="focus-project-lanes__recovery focus-project-lanes__collection-notice" role="status" title={lane.summary}>Details unconfirmed</span> : null}
             {lane.collection.pending ? <span className="focus-project-lanes__recovery focus-project-lanes__collection-notice" role="status" title="Collection membership changed. Finish editing or leave the current card to update its grouping.">Update pending</span> : null}
             <span className="focus-project-lanes__collection-count">{collectionCountLabel(lane)}</span>
+            {onLaunch ? <FocusProjectLauncherButton project={{ key: lane.id, name: lane.name, collection: lane.collection }} onOpen={onLaunch} /> : null}
           </> : <><FocusProjectOrigin origin={origins?.get(lane.id)} />
           {!frame.project || lane.labels.length > 1 ? <FocusLaneHeadingMenu enabled={resourceMenus} lane={lane} onRename={renameCategory} onChangeIcon={changeIcon}><button type="button" className="focus-project-lanes__axis" data-focus-project-scope-control aria-describedby={lane.summary ? descriptionId + lane.id : undefined} aria-current={currentLaneId === lane.id ? 'location' : undefined} aria-pressed={selectedProjectKey === focusLaneProjectKey(lane)} title={[`${lane.name} · ${lane.activeAgentRefs.length} live`, hosts?.find(host => host.id === lane.hostId)?.label ?? lane.hostId, displayPath(lane.path, lane.hostId)].filter(Boolean).join('\n')} onClick={() => onSelect(focusLaneProjectKey(lane))}>
             {lane.objectKind === 'topic' || lane.objectKind === 'mote'

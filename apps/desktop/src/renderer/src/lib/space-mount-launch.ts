@@ -3,7 +3,7 @@ import { parseHostRouteAgentTarget, type HostRouteAgentTarget } from '@agentmux/
 import type { SpaceMountRecord } from '../../../shared/space-mount'
 import { editMountedSpaceInput, mountedSpaceInputs, mountedSpaceInput } from './space-mount-view'
 
-export type MountedLauncherSlot = { kind: 'region'; tabId: string; regionId: string } | { kind: 'new-work'; zoneId: string }
+export type MountedLauncherSlot = { kind: 'region'; tabId: string; regionId: string } | { kind: 'new-work'; zoneId: string; launcherId?: string }
 export type MountedLauncherSelection = { agentHostId: string; agentTarget?: HostRouteAgentTarget | undefined; executorId: string; prompt?: string }
 /** Original user intent, retained beside this Window's private view; never a source Session or phase. */
 export type MountedAgentOpenInput = { kind: 'agent-open'; target: SpaceMountRecord; slot: MountedLauncherSlot;
@@ -37,7 +37,8 @@ export function editMountedLauncherSelection(value: unknown, key: string, slot: 
   })
 }
 export const mountedLauncherSlotKey = (reference: SpaceMountRecord['reference'], slot: MountedLauncherSlot) =>
-  JSON.stringify([reference.runtimeId, reference.spaceId, ...(slot.kind === 'region' ? ['region', slot.tabId, slot.regionId] : ['new-work', slot.zoneId])])
+  JSON.stringify([reference.runtimeId, reference.spaceId, ...(slot.kind === 'region' ? ['region', slot.tabId, slot.regionId]
+    : ['new-work', slot.zoneId, ...(slot.launcherId === undefined ? [] : [slot.launcherId])])])
 export const mountedAgentOpenKey = (target: SpaceMountRecord, slot: MountedLauncherSlot) => JSON.stringify(['agent-open', mountedLauncherSlotKey(target.reference, slot)])
 
 export function mountedAgentOpenInput(value: unknown, key: string): MountedAgentOpenInput | undefined {
@@ -45,7 +46,9 @@ export function mountedAgentOpenInput(value: unknown, key: string): MountedAgent
   if (entry === undefined) return undefined
   if (!object(entry) || entry.kind !== 'agent-open' || !object(entry.target) || !text(entry.target.hostId) || !object(entry.target.reference) ||
     !text(entry.target.reference.runtimeId) || !text(entry.target.reference.spaceId) || !text(entry.target.zoneId) || !text(entry.target.workspaceId) ||
-    !object(entry.slot) || (entry.slot.kind === 'region' ? !text(entry.slot.tabId) || !text(entry.slot.regionId) : entry.slot.kind !== 'new-work' || entry.slot.zoneId !== entry.target.zoneId) || typeof entry.submitted !== 'boolean' || entry.receipt !== undefined && (!object(entry.receipt) || entry.receipt.operationId !== (object(entry.request) ? entry.request.operationId : undefined)) ||
+    !object(entry.slot) || (entry.slot.kind === 'region' ? !text(entry.slot.tabId) || !text(entry.slot.regionId) :
+      entry.slot.kind !== 'new-work' || entry.slot.zoneId !== entry.target.zoneId || entry.slot.launcherId !== undefined && !text(entry.slot.launcherId)) ||
+    typeof entry.submitted !== 'boolean' || entry.receipt !== undefined && (!object(entry.receipt) || entry.receipt.operationId !== (object(entry.request) ? entry.request.operationId : undefined)) ||
     entry.issue !== undefined && typeof entry.issue !== 'string' || !object(entry.request)) return unavailable()
   const request = entry.request, content = request.content, destination = request.destination
   // Only this producer's current public request shape is adoptable. Other bytes remain opaque.

@@ -1744,7 +1744,7 @@ export type AppState = GitReadingActions & {
   openLauncher(target: { workspaceId: string; displayWorkspaceId?: string; tabGroupId?: string; topicId?: string; zoneId?: string; reveal: boolean;
     initialExecution?: LauncherExecutionSelection
     /** Claim an empty Group's original input in its new real Region, without navigating another surface. */
-    initialInputs?: { prompt: string; names: LauncherNames; optionsByProvider: LauncherProviderOptions; sourceLauncherId?: string }
+    initialInputs?: { prompt: string; names: LauncherNames; optionsByProvider: LauncherProviderOptions; sourceLauncherId?: string; retainSource?: boolean }
   }): string | undefined
   prepareWorkbenchClose(input: Omit<SpaceClosePrepare, 'operationId'> & { operationId?: string }): Promise<SpaceCloseReceipt>
   applyWorkbenchClose(record: SpaceCloseReceipt): Promise<boolean>
@@ -1971,7 +1971,8 @@ export type AppState = GitReadingActions & {
     names?: { agentName?: string | undefined; tabName?: string | undefined; nameSource?: 'derived' },
     agentMuxNote?: string,
     pmo?: { intent: GoalPmoIntent; onCreated: (result: AgentLaunchResult) => void },
-    sourceStart?: SourceCoordinatorStart
+    sourceStart?: SourceCoordinatorStart,
+    virtualLauncherDraft?: { launcherId: string; prompt: string; names: LauncherNames; optionsByProvider: LauncherProviderOptions }
   ): Promise<void>
   launchTerminal(
     tabGroupId: string,
@@ -9803,12 +9804,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         launcherNameDrafts: { ...state.launcherNameDrafts, [tab.layout.activeRegionId]: initialInputs.names },
         launcherOptionDrafts: { ...state.launcherOptionDrafts, [tab.layout.activeRegionId]: initialInputs.optionsByProvider }
       } : {}),
-      layouts: { ...state.layouts, [displayId]: reveal || initialInputs ? nextLayout : retainLayoutSelection(layout, nextLayout) }
+      layouts: { ...state.layouts, [displayId]: reveal || initialInputs && !initialInputs.retainSource ? nextLayout : retainLayoutSelection(layout, nextLayout) }
     }))
     if (reveal && selectedObject) requestDesktopFocusWorkfaceReveal(selectedObject)
     // Publish the durable Region owner before releasing only its unchanged Group inputs.
     // Utility drafts and Note receipts retain the original Group record.
-    if (initialInputs) useLauncherState.getState().clearAgentInputsIfUnchanged(
+    if (initialInputs && !initialInputs.retainSource) useLauncherState.getState().clearAgentInputsIfUnchanged(
       initialInputs.sourceLauncherId ?? warmLauncherId({ tabGroupId: targetTabGroupId, regionId: undefined }), initialInputs)
     return tab.id
   },
@@ -12615,7 +12616,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   inspectNoteHistory: (tabId, regionId, noteId) => readNoteHistoryTarget(tabId, regionId, noteId, true),
   applyNoteHistory: enqueueNoteHistoryAction,
-  async launchAgent(executorId, prompt, tabGroupId, launcher, launchOptions, names, agentMuxNote, pmo, sourceStart) {
+  async launchAgent(executorId, prompt, tabGroupId, launcher, launchOptions, names, agentMuxNote, pmo, sourceStart, virtualLauncherDraft) {
     const state = get()
     const launcherTab = launcher ? state.tabs[launcher.tabId] : undefined
     const launcherSurface = launcherTab && launcher
@@ -12705,6 +12706,37 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     } : undefined
     // Pending presentation and durable user intention share the exact same request.
     if (reachInput) reachRequest = reachInput.request
+    const launchRequest: AgentLaunchInput = reachRequest ?? {
+      ...(launcher ? { launcher: { tabId, regionId }, executionWorkspaceId: workspace.id } : {}),
+      ...(toolWorkspace ? { toolWorkspace } : {}),
+      executorId,
+      ...(executor?.executorRevision ? { executorRevision: executor.executorRevision } : {}),
+      hostId: workspace.hostId,
+      workspacePath: workspace.path,
+      ...(scratchTopicId ? { scratchTopicId } : {}),
+      ...(launchOptions && Object.keys(launchOptions).length > 0 ? { launchOptions } : {}),
+      prompt, ...(inputEpoch === undefined ? {} : { inputEpoch }),
+      ...(launchNote === undefined ? {} : { agentMuxNote: launchNote }),
+      agentSessionId: sessionId,
+      createOperationId
+    }
+    const retainLauncherRequest = Boolean(launcher && !sourceStart && !pmo && (virtualLauncherDraft ||
+      Object.values(useLauncherState.getState().drafts).some(({ focusProject }) =>
+        focusProject?.placement?.tabId === tabId && focusProject.placement.regionId === regionId)))
+    if (virtualLauncherDraft || retainLauncherRequest) {
+      try {
+        // Core's creation consumes the original Launcher Region. Save it before
+        // replacing the live presentation with the pending Agent projection.
+        await checkpointSpatialWorkbench()
+        if (virtualLauncherDraft) {
+          await checkpointWorkbenchUserDocument()
+          await checkpointLauncherState()
+        }
+      } catch (error) {
+        get().reportError(error, { kind: 'indeterminate', lifecycle: { step: 'launch', regionId, tabId, hostId: executionHostId } })
+        throw error
+      }
+    }
     const live = get(), liveTargetTab = launcher ? live.tabs[tabId] : targetTab
     const liveLayout = live.layouts[displayWorkspaceId!]
     if (!liveTargetTab || launcher && liveTargetTab.regions[regionId] !== launcherSurface ||
@@ -12734,16 +12766,22 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       },
       pendingAgentLaunches: {
         ...current.pendingAgentLaunches,
-        [sessionId]: { events: [], overflowed: false, request: reachRequest ?? { executorId, hostId: workspace.hostId, workspacePath: workspace.path, createOperationId, prompt, ...(inputEpoch === undefined ? {} : { inputEpoch }),
-          ...(launcher ? { launcher: { tabId, regionId }, executionWorkspaceId: workspace.id } : {}),
-          ...(launchOptions ? { launchOptions } : {}),
-          ...(toolWorkspace ? { toolWorkspace, executionWorkspaceId: workspace.id, executorRevision: executor!.executorRevision! } : {}),
-          ...(launchNote === undefined ? {} : { agentMuxNote: launchNote }), ...(pmo ? { goalPmo: pmo.intent } : {}) } }
+        [sessionId]: { events: [], overflowed: false,
+          request: pmo ? { ...launchRequest, goalPmo: pmo.intent } : launchRequest,
+          ...(retainLauncherRequest ? { retainUntilReply: true } : {}) }
       }
     }))
     let dispatchStarted = false
     let creationObserved = false
     try {
+      if (virtualLauncherDraft || retainLauncherRequest) {
+        // Keep the exact request through restart until the Core reply arrives.
+        await checkpointWorkbenchUserDocument()
+        if (!ownsSessionLaunch(findWorkbenchRegion(get().tabs, regionId)?.surface, 'agent', sessionId)) {
+          throw new Error('The original project Launcher changed before dispatch. Its draft and saved request are retained.')
+        }
+      }
+      if (virtualLauncherDraft) useLauncherState.getState().clearAgentInputsIfUnchanged(virtualLauncherDraft.launcherId, virtualLauncherDraft)
       if (reachInput) {
         get().retainSourceCoordinatorInput(sourceCoordinatorInputKey(reachInput.request), () => ({ ...reachInput, submitted: true }))
         await checkpointMountedSpaceInputs()
@@ -12764,20 +12802,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         })
       }
       dispatchStarted = true
-      const launched = await api.sessions.launchAgent(reachRequest ?? {
-        ...(launcher ? { launcher: { tabId, regionId }, executionWorkspaceId: workspace.id } : {}),
-        ...(toolWorkspace ? { toolWorkspace } : {}),
-        executorId,
-        ...(executor?.executorRevision ? { executorRevision: executor.executorRevision } : {}),
-        hostId: workspace.hostId,
-        workspacePath: workspace.path,
-        ...(scratchTopicId ? { scratchTopicId } : {}),
-        ...(launchOptions && Object.keys(launchOptions).length > 0 ? { launchOptions } : {}),
-        prompt, ...(inputEpoch === undefined ? {} : { inputEpoch }),
-        ...(launchNote === undefined ? {} : { agentMuxNote: launchNote }),
-        agentSessionId: sessionId,
-        createOperationId
-      }, pmo?.intent)
+      const launched = await api.sessions.launchAgent(launchRequest, pmo?.intent)
       creationObserved = true
       if (reachInput) void associateCreatedSourceCoordinator(reachInput, launched.created).catch(error => {
         get().retainSourceCoordinatorInput(sourceCoordinatorInputKey(reachInput.request), current => current?.request === reachInput.request

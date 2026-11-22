@@ -1,4 +1,5 @@
 import type {
+  AgentLaunchInput,
   AgentLaunchResult,
   AppConfig,
   AgentSessionControl,
@@ -113,8 +114,10 @@ type AgentTimelineRuntimeEvent = RuntimeEvent & {
 
 export type PendingAgentLaunch = {
   /** Exact submitted request, captured before launch; never reconstructed from an editable draft. */
-  request?: { launcher?: import('../../../shared/contracts').AgentLaunchInput['launcher']; toolWorkspace?: import('../../../shared/contracts').AgentLaunchInput['toolWorkspace']; sourceCoordinator?: import('../../../shared/contracts').AgentLaunchInput['sourceCoordinator']; executionWorkspaceId?: string; executorRevision?: string; executorId: string; hostId?: string; workspacePath?: string; createOperationId?: string; inputEpoch?: string; inputRuntimeId?: string; prompt?: string; launchOptions?: import('../../../shared/contracts').AgentLaunchInput['launchOptions']; agentMuxNote?: string; goalPmo?: import('@agentmux/host/goal-pmo-origin').GoalPmoIntent }
-  /** This exact invocation rejected. It does not establish a Core creation or Run outcome. */
+  request?: Pick<AgentLaunchInput, 'executorId'> & Partial<AgentLaunchInput> & { goalPmo?: import('@agentmux/host/goal-pmo-origin').GoalPmoIntent }
+  /** The Focus Launcher request survives restart before its reply, including an in-place retry. */
+  retainUntilReply?: true
+  /** The client lost confirmation of this invocation's outcome. */
   requestIssue?: { message: string; code: string | null
     storageCapacity?: import('@agentmux/core/delivery-attempt').DeliveryFailure['storageCapacity']
     executionRecovery?: import('../../../shared/contracts').AgentExecutionRecoveryReference }
@@ -145,7 +148,7 @@ export function reduceLegacyExecutionReference(state: SessionProjectionState,
     { ...pending.requestIssue, executionRecovery: target })
 }
 
-/** The existing native user document retains only rejected original invocations, never Runtime event buffers. */
+/** The native user document retains original invocations, without Runtime event buffers. */
 export type RetainedPendingAgentLaunches = Record<string, Pick<PendingAgentLaunch, 'request' | 'requestIssue'>>
 let previousRetainedLaunches: RetainedPendingAgentLaunches = {}
 let previousPendingLaunches: Record<string, PendingAgentLaunch> | undefined
@@ -154,10 +157,10 @@ export function retainedPendingAgentLaunches(pending: Record<string, PendingAgen
   previousPendingLaunches = pending
   const next: RetainedPendingAgentLaunches = {}
   for (const [id, value] of Object.entries(pending)) {
-    if (!value.requestIssue || !value.request?.hostId || !value.request.createOperationId) continue
+    if ((!value.requestIssue && !value.retainUntilReply) || !value.request?.hostId || !value.request.createOperationId) continue
     const previous = previousRetainedLaunches[id]
     next[id] = previous?.request === value.request && previous.requestIssue === value.requestIssue
-      ? previous : { request: value.request, requestIssue: value.requestIssue }
+      ? previous : { request: value.request, ...(value.requestIssue ? { requestIssue: value.requestIssue } : {}) }
   }
   // Event-only changes must not serialize the whole workbench again.
   if (Object.keys(next).length === Object.keys(previousRetainedLaunches).length &&
@@ -171,9 +174,15 @@ export function restoredPendingAgentLaunches(retained: RetainedPendingAgentLaunc
     const request = value?.request, issue = value?.requestIssue
     if (!request || typeof request.executorId !== 'string' || typeof request.hostId !== 'string' ||
       typeof request.createOperationId !== 'string' || !request.createOperationId ||
-      !issue || typeof issue.message !== 'string' || !(issue.code === null || typeof issue.code === 'string') ||
       request.prompt !== undefined && typeof request.prompt !== 'string') continue
-    pending[id] = { request, requestIssue: issue, events: [], overflowed: false }
+    if (issue !== undefined) {
+      if (typeof issue?.message !== 'string' || !(issue.code === null || typeof issue.code === 'string')) continue
+      pending[id] = { request, requestIssue: issue, events: [], overflowed: false }
+    } else if (request.agentSessionId === id && request.launcher?.tabId && request.launcher.regionId && request.executionWorkspaceId) {
+      pending[id] = { request, requestIssue: {
+        message: 'Desktop restarted before receiving the original launch result.', code: 'AGENT_CREATION_UNCONFIRMED'
+      }, events: [], overflowed: false }
+    }
   }
   return pending
 }

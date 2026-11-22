@@ -54,7 +54,8 @@ export async function sendSourceLauncherRequest(input: MountedAgentOpenInput, co
 
 /** Explicit presentation handoff. The ACK and current Source occurrence must agree;
  * this does not copy business graph or Sessions into the observer's local workbench. */
-export async function openSourceLauncherWork(input: MountedAgentOpenInput, report: NonNullable<MountedAgentOpenInput['receipt']>) {
+export async function openSourceLauncherWork(input: MountedAgentOpenInput, report: NonNullable<MountedAgentOpenInput['receipt']>,
+  current: () => boolean = () => true) {
   const address = report.to
   if (report.operationId !== input.request.operationId || !address || address.spaceId !== input.target.reference.spaceId || address.zoneId !== input.target.zoneId)
     throw Error('The original Source location is unconfirmed. Keep this request and check its original result.')
@@ -63,7 +64,7 @@ export async function openSourceLauncherWork(input: MountedAgentOpenInput, repor
   if (!acceptsMountedSnapshot(input.target, snapshot) || !snapshot.scope.tabs.some(tab => tab.tabId === address.tabId && tab.regionIds.includes(address.regionId)) ||
     !snapshot.scope.regions.some(region => region.regionId === address.regionId && region.creationOperationId === input.request.operationId))
     throw Error('The original Source occurrence is not currently confirmed. Its request and your Launcher remain available.')
-  if (fileNavigationSelection(useAppStore.getState()) !== navigation) return
+  if (!current() || fileNavigationSelection(useAppStore.getState()) !== navigation) return
   const store = useAppStore.getState()
   store.mountSpace(input.target, false)
   store.observeSpaceMount(input.target, { snapshot, reading: false })

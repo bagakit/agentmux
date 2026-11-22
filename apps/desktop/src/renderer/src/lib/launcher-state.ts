@@ -36,6 +36,11 @@ export type LauncherDraft = { browser: string; note: string; noteCreation?: Note
   prompt?: string; focusTask?: PreparedMoteTask['focusTask']; names?: LauncherNames; optionsByProvider?: LauncherProviderOptions
   /** Exact Source selection shares this original private draft; future values remain opaque. */
   sourceExecution?: unknown
+  focusProject?: {
+    agentWorkspaceId?: string | null
+    executorId?: string
+    placement?: import('./workbench-projection').WorkbenchProjectionSelection
+  }
   /** Browser-owned unsent creation options share this existing utility-draft persistence owner. */
   browserAgent?: { executorId?: string; split?: SplitDirection; hostId?: string }
   /** A Mote message sent while its Main was read. It stays on this device until delivered; a reopened view returns it to the prompt. */
@@ -73,6 +78,7 @@ type LauncherState = {
   retainProgressUpdate(launcherId: string, notDispatched?: boolean): boolean
   setAgentName(launcherId: string, field: LauncherNameField, value: string): boolean
   setSourceExecution(launcherId: string, value: import('./launcher-source').LauncherSourceExecution | undefined): boolean
+  setFocusProject(launcherId: string, value: NonNullable<LauncherDraft['focusProject']>): boolean
   setAgentOption(launcherId: string, providerId: string, optionId: string, choiceId: string | null): boolean
   copyUtilityDraft(fromLauncherId: string, toLauncherId: string): boolean
   clearAgentInputsIfUnchanged(launcherId: string, submitted: Pick<LauncherDraft, 'prompt' | 'focusTask' | 'names' | 'optionsByProvider'>): boolean
@@ -94,6 +100,16 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
   reportStorageIssue = message => { try { save({ persistenceIssue: storageReadConfirmed ? message : 'Saved Launcher preferences could not be read. Current input remains available; existing storage was not cleared.' }) } catch { /* The in-memory warning is already retained. */ } }
   return {
   persistenceIssue: null, sections: {}, drafts: {}, executors: {}, moteTopicId: null,
+  setFocusProject(launcherId, focusProject) {
+    try {
+      set(state => ({ persistenceIssue: null, drafts: { ...state.drafts,
+        [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), focusProject } } }))
+      return true
+    } catch {
+      reportStorageIssue('The project Launcher could not be saved. Current input remains available.')
+      return false
+    }
+  },
   setSourceExecution(launcherId, value) {
     try { set(state => {
       const draft = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT

@@ -54,7 +54,7 @@ export function SourceLauncherRequest({ input, busy, onContinue, active = true }
   async function open() {
     if (!report) return
     const owner = scope.current
-    try { await openSourceLauncherWork(input, report) }
+    try { await openSourceLauncherWork(input, report, () => scope.current === owner && owner.active) }
     catch (cause) { if (scope.current === owner && owner.active) setRead(prior => ({ ...(prior?.owner === owner ? prior : {}), owner, issue: presentError(cause) })) }
   }
   const snapshot = useMemo(() => JSON.stringify(sourceLaunchDiagnostics(input, historical, observed, Boolean(issue)), null, 2), [input.target, input.request.operationId, historical, observed, Boolean(issue)])

@@ -26,6 +26,7 @@ import { AttentionRequestPanel } from './AttentionRequestPanel'
 import { SessionObservationRegions } from './SessionObservationRegions'
 import { AgentTopologySummary } from './AgentTopologySummary'
 import { FocusProjectLanes, FocusRetainedProjects } from './FocusProjectLanes'
+import { useFocusProjectLauncher } from './FocusProjectLauncher'
 import { FocusSavedHistory } from './FocusSavedTaskRow'
 import { FocusScanLaneContent } from './FocusScanLaneContent'
 import { filterFocusScanLanes, focusScanPreferenceKey, focusScanProjectKey, focusTopicContextKey } from '../lib/focus-collection-lanes'
@@ -116,6 +117,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
 } = {}) {
   const surfaceVisible = useAppStore(state => state.mainSurface === 'agents' && state.focusView === 'list')
   const visible = hostVisible && surfaceVisible
+  const { panel: projectLauncher, open: openProjectLauncher, dismiss: dismissProjectLauncher, back: returnFromProjectLauncher } =
+    useFocusProjectLauncher(onSelectLocation)
   const groupPinPreferences = useAppStore(useShallow(state => Object.fromEntries(Object.entries(state.pinnedItems)
     .filter(([scope]) => scope === FOCUS_AGENT_PIN_SCOPE || scope.startsWith(`${FOCUS_AGENT_PIN_SCOPE}:`)))))
   const [query, setQuery] = useState('')
@@ -134,7 +137,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const contextSelector = useMemo(createFocusProjectionSelector, [])
   const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts, pmoAttention} = useAppStore(state => contextSelector(state, visible, trimmedQuery ? 'full' : 'metadata', filtering || inspectingFilters))
   const [sourceChoices, setSourceChoices] = useState<{ locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void } | null>(null)
-  const chooseSourceLocation = useCallback((request: NonNullable<typeof sourceChoices>) => setSourceChoices(request), [])
+  const chooseSourceLocation = useCallback((request: NonNullable<typeof sourceChoices>) => {
+    dismissProjectLauncher(); setSourceChoices(request)
+  }, [dismissProjectLauncher])
   const observedProjectLanes = useRef<readonly FocusProjectLane[]>([])
   const recordSourceFocus = useCallback((context: import('../lib/focus-context').FocusContext) => {
     const memberships = observedProjectLanes.current.filter(lane => lane.contextRefs.some(ref => ref.hostId === context.hostId && ref.id === context.id))
@@ -215,7 +220,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const currentSurface = currentReference && tabs[currentReference.tabId]?.regions[currentReference.regionId]
   const currentContext = sourceSelection?.context ?? (currentSurface && (currentSurface.kind === 'agent' || currentSurface.kind === 'terminal') && currentReference
     ? focusContextAtRegion(executionRows.filter(context => context.id === currentSurface.sessionId), currentReference, agentRegionExecution) : null)
-  const showWorkspace = Boolean(sourceChoices) || (workspaceOpen ?? Boolean(sourceSelection || projection || presentation?.unselected || presentation?.issue || selectedId))
+  const showWorkspace = Boolean(projectLauncher || sourceChoices) || (workspaceOpen ?? Boolean(sourceSelection || projection || presentation?.unselected || presentation?.issue || selectedId))
   const selectedSessionIds = useMemo(() => selectedId ? [selectedId] : [], [selectedId])
   const sessions = useAppStore(useShallow(state => selectedTab ? [] : selectedSessionIds.flatMap(id => { const session = sessionPresentationById(state.sessions).get(id); return session ? [session] : [] })))
   // A Session Core still lists, with no Region occurrence at all: the reachable recovery is to give it one.
@@ -238,6 +243,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const executionTargets = useRef({ contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows })
   executionTargets.current = { contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows }
   const focusExecutionSession = useCallback((id: string, reference?: WorkbenchProjectionSelection) => {
+    dismissProjectLauncher()
     clearReveal()
     const source = executionTargets.current.contexts.find(context => context.id === id)?.access
     if (source) { source.select(); return }
@@ -249,11 +255,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     })
     if (!reference && !hasOriginalPosition && aliases) { aliases.select(); return }
     selectOriginalContext(id, reference)
-  }, [clearReveal, selectOriginalContext])
+  }, [clearReveal, selectOriginalContext, dismissProjectLauncher])
   const selectTimelineContext = useCallback((context: import('../lib/focus-context').FocusContext) => {
-    if (context.access) { clearReveal(); context.access.select(); return }
+    if (context.access) { dismissProjectLauncher(); clearReveal(); context.access.select(); return }
     focusExecutionSession(context.id)
-  }, [clearReveal, focusExecutionSession])
+  }, [clearReveal, focusExecutionSession, dismissProjectLauncher])
   const openPinnedAgent = useCallback((context: import('../lib/focus-context').FocusContext) => {
     if (!context.access) {
       const state = useAppStore.getState(), original = sessionPresentationById(state.sessions).get(context.id)
@@ -343,7 +349,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     setQuery(''); setFilters(EMPTY_FOCUS_FILTERS); setAllTimelineProjects(false)
     searchRef.current?.focus()
   }
-  const closeWorkspace = () => { setSourceChoices(null); onCloseWorkspace?.(); searchRef.current?.focus() }
+  const closeWorkspace = () => {
+    if (projectLauncher) { returnFromProjectLauncher(); return }
+    setSourceChoices(null); onCloseWorkspace?.(); searchRef.current?.focus()
+  }
   const focusLayoutRef = useRef<HTMLDivElement | null>(null)
   const resizingFocusRef = useRef(false)
   const adjustWorkspaceRatio = (next: number) => setWorkspaceRatio(Math.min(0.76, Math.max(0.38, next)))
@@ -632,6 +641,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }, [moteChoices])
   useEffect(() => { setMoteChoices(null) }, [query, filters, visible])
   const openMoteContext = (id: string, exactReference?: WorkbenchProjectionSelection) => {
+    dismissProjectLauncher()
     const current = useAppStore.getState()
     const session = sessionPresentationById(current.sessions).get(id)
     const topicSnapshots = scratchTopicsForConfig(current.config, current.scratchTopicSnapshots)
@@ -701,7 +711,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       </div> : null}
   </> : undefined
   return <SpaceSourceReaders><section className={`global-board-surface global-focus-surface ${showWorkspace ? 'global-board-surface--session-open' : ''}`} aria-label="Focus" data-desktop-focus-view="list" data-task-layout={taskLayout} data-focus-reply-lines={replyLines} data-focus-topic-presentation={topicPresentation} hidden={!surfaceVisible} inert={!visible} aria-hidden={!surfaceVisible} style={{ ...focusSelectionStyle(config?.focus), display: surfaceVisible ? undefined : 'none', '--focus-workspace-width': `calc(${workspaceRatio * 100}% - 6px)`, '--focus-reply-lines': replyLines, '--focus-card-track-height': `${focusCardTrackHeight(replyLines)}px` } as CSSProperties}>
-    <FocusToolbar layoutRows={boardRowsRef} onOpenCollaboration={!sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={visible} selectedId={sourceSelection?.context.id ?? shownSessionId} selected={selected} tabId={sourceSelection ? null : selectedTab?.id ?? null} reference={projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={projection || sourceSelection ? onToggleRegion : undefined}>
+    <FocusToolbar layoutRows={boardRowsRef} onOpenCollaboration={!projectLauncher && !sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={visible} selectedId={projectLauncher ? null : sourceSelection?.context.id ?? shownSessionId} selected={selected} tabId={projectLauncher || sourceSelection ? null : selectedTab?.id ?? null} reference={!projectLauncher && projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={!projectLauncher && (projection || sourceSelection) ? onToggleRegion : undefined}>
       <div className="focus-filters">
         <div className="global-board-toolbar__controls">
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={visible} onClear={clearLocalFilters} onHistory={() => startHistorySearch()} historyAvailable={Boolean(trimmedQuery)}
@@ -745,7 +755,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div> : <div className="global-board-columns" aria-label="Filtered Focus contexts">
         <FocusSavedHistory catalogue={catalogue} visible={visible && documentActive}><div className="focus-project-board">
           <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" data-empty={!hasBoardLanes && !leadingResults || undefined}>
-            {hasBoardLanes || leadingResults ? <FocusProjectLanes interactionTimes={interactionTimes} resourceMenus renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
+            {hasBoardLanes || leadingResults ? <FocusProjectLanes interactionTimes={interactionTimes} resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
               rowsOverlay={visible && documentActive && cardRelations?.edges.length
                 ? <FocusCreationConnections edges={cardRelations.edges} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && coordinationResults.length === 0 ? <p className="focus-project-lanes__empty">
@@ -780,7 +790,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         if (event.key === 'End') { event.preventDefault(); adjustWorkspaceRatio(0.76) }
       }}
     /><aside className="global-session-workspace" aria-label="Focus workspace">
-      {sourceChoices ? <div className="focus-location-choices" role="group" aria-label="Choose original workface">
+      {projectLauncher ?? (sourceChoices ? <div className="focus-location-choices" role="group" aria-label="Choose original workface">
         <p>Choose the exact workface for this Agent.</p>{sourceChoices.locations.map(location => <Button type="button" className="focus-location-choice" key={JSON.stringify(location)} onClick={() => { sourceChoices.choose(location); setSourceChoices(null) }}><strong>Tab {location.tabId}</strong><small>Region {location.regionId}</small>{location.originalPosition ? <small>Group {location.originalPosition.groupId} · {location.originalPosition.displayWorkspaceId}</small> : null}</Button>)}
         <Button type="button" onClick={() => setSourceChoices(null)}>Dismiss location choices</Button>
       </div> : projection
@@ -817,7 +827,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           </div>
           : presentation?.unselected ? <div className="global-session-workspace__empty" data-focus-unselected>
             <strong>Choose a work surface</strong><span>Select a context or Region to continue here.</span>
-          </div> : <><AgentTopologySummary sessionIds={selectedSessionIds} sessions={sessions} tabs={tabs} config={config} /><SessionObservationRegions sessionIds={selectedSessionIds} contextId={`agent:${selectedId}`} /></>}
+          </div> : <><AgentTopologySummary sessionIds={selectedSessionIds} sessions={sessions} tabs={tabs} config={config} /><SessionObservationRegions sessionIds={selectedSessionIds} contextId={`agent:${selectedId}`} /></>)}
     </aside></> : null}
     </div>
     <RecentFocusTimeline projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} lanes={allLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
