@@ -185,7 +185,11 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, avatar, ti
           <label className="schedule-subscription-dialog__search">
             <Search size={16} aria-hidden />
             <input ref={searchField} type="search" aria-label="Search schedules" placeholder="Search schedules" value={search}
-              onChange={event => setSearch(event.currentTarget.value)} />
+              onChange={event => {
+                const next = event.currentTarget.value
+                if (!search.trim() && next.trim()) setCategory('all')
+                setSearch(next)
+              }} />
           </label>
           {available.length > 1 ? <div className="schedule-subscription-dialog__categories" role="group" aria-label="Schedule category">
             <button type="button" aria-pressed={selected === 'all'} onClick={() => setCategory('all')}>All</button>

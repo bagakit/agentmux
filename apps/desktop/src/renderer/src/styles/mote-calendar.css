@@ -41,7 +41,7 @@
 .mote-calendar.calendar-schedules { container: mote-calendar / inline-size; display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; scrollbar-gutter: auto; }
 .mote-calendar__surface { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; background: var(--surface-1); }
 .mote-calendar__board > :is(.calendar-schedules__notice, section) { padding: var(--sp-4); }
-.mote-calendar__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-height: 54px; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line-soft); background: var(--surface-2); }
+.mote-calendar__toolbar { display: flex; flex: none; -webkit-app-region: no-drag; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-height: 54px; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line-soft); background: var(--surface-2); }
 .mote-calendar__toolbar > .surface-mode-switch { margin: 0 0 0 auto; min-width: 0; max-width: 100%; overflow-x: auto; padding: 2px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-1); }
 .mote-calendar__toolbar > .surface-mode-switch button { flex: none; min-height: 28px; padding-inline: var(--sp-3); white-space: nowrap; }
 .mote-calendar__navigation { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
