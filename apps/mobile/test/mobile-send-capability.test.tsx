@@ -56,7 +56,7 @@ async function hostedFixture(protocol: 'ordinary' | 'interrupt' | 'stale-adverti
   // Strip capabilities that require specific contributions not provided by this PTY fixture:
   // nativeConversationInput→prepareNativeInput, asyncQuestionReply→prepareNativeInput+planQuestionReply,
   // providerResume→buildResumeArgs, providerFork→buildForkArgs (already removed).
-  const { promptExecution: _unused, providerFork: _fork, nativeConversationInput: _nci, asyncQuestionReply: _aqr, providerResume: _res, ...ordinaryCapabilities } = template.capabilities
+  const { promptExecution: _unused, providerFork: _fork, followUpPrompts: _followUps, nativeConversationInput: _nci, asyncQuestionReply: _aqr, providerResume: _res, ...ordinaryCapabilities } = template.capabilities
   const provider = defineAgentProvider({ catalog: { ...template, id: providerId, label: 'Private native protocol',
     // resumeStrategy must agree with providerResume (removed above); override to 'none'.
     resumeStrategy: { kind: 'none' },
