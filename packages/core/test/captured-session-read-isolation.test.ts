@@ -251,6 +251,20 @@ it('committed Unix Latest repeats its write-phase proof after the read connectio
   }
 })
 
+it('current-source observation does not acquire a Captured opening body', async () => {
+  const f = await conversationFixture(), [pause] = pauseCommits(f.store), pending: Promise<unknown>[] = []
+  try {
+    const write = f.publishNext(); pending.push(write); await pause!.entered
+    const source = vi.spyOn(f.store, 'readHistorySource'), opening = vi.spyOn(f.store, readConversationDuringCapturedWrite)
+    const observation = f.client.observeConversation({ hostId: 'local', agentSessionId: f.sid, inputProjection: 'committed' }, () => {})
+      .then(handle => { handle.dispose(); return handle.scope }); pending.push(observation)
+    await vi.waitFor(() => expect(source.mock.calls.length + opening.mock.calls.length).toBeGreaterThan(0), { timeout: 1200, interval: 10 })
+    expect(opening, 'background source observation has no opening body to present').not.toHaveBeenCalled()
+    pause!.release(); await write
+    expect((await observation).sources).toContainEqual({ kind: 'captured', epoch: f.cut.epoch })
+  } finally { pause!.release(); await Promise.allSettled(pending) }
+})
+
 it('committed Unix Latest waits for a preceding metadata write that binds a different native source', async () => {
   const f = await conversationFixture(), nativeHandle = await nativeFixtureHandle(f), pending: Promise<unknown>[] = []
   const [pause] = pauseCommits(f.store)
