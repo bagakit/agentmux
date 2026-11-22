@@ -9,7 +9,7 @@ import type { NoteFileTarget } from './file-document-consumers'
 import { canvasSharedObservation } from './note-canvas-model'
 
 type Resolution = Extract<NotebookResolveResult, { mode: 'resolve' }>
-type Request = { link: NoteLinkOpenRequest; select?: NoteLinkTarget; result?: Resolution; issue?: string; busy: boolean }
+type Request = { link: NoteLinkOpenRequest; select: NoteLinkTarget | undefined; result?: Resolution; issue?: string; busy: boolean }
 
 /** Opening consumes the same original lookup as completion. It never writes a read-only source. */
 export function useNoteLinkNavigation(onOpen: (page: NotebookPage, blockId?: string, signal?: AbortSignal) => void | Promise<void>, catalog?: NotebookState | null, active = true,
