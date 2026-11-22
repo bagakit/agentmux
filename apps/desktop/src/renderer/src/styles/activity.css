@@ -258,6 +258,7 @@
 .activity-feed__reading-header[data-initial-reading] > .reading-find__floating-trigger { grid-row: 1; }
 .activity-feed__reading-header[data-initial-reading] > .activity-feed__reading { grid-row: 1; }
 .activity-feed__empty-reading.full-page-loading--region { color: var(--text-2); font: var(--fs-meta)/1.5 var(--font-sans); }
+.activity-feed__empty-reading.full-page-loading--region[data-loading-intro] { animation: none; }
 .activity-feed__empty-reading.full-page-loading--region .full-page-loading__stage { display: contents; }
 .activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__empty-reading[data-loading-phase='loading'] { grid-column: 1 / -1; grid-row: 2; min-height: 0; padding: 0; }
 .activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__empty-reading[data-loading-phase='loading'] { position: absolute; inset: 0; z-index: 0; background: none; pointer-events: none; }
@@ -291,6 +292,7 @@
 .activity-feed__empty-reading { --reading-tint: var(--green); --reading-light: 15%; --reading-pool: 10%; --reading-lift: 60%; --reading-cycle: calc(var(--dur-sweep) * 4); }
 :root[data-appearance='light'] .activity-feed__empty-reading { --reading-tint: oklch(from var(--green) .9 c h); --reading-light: 40%; --reading-pool: 28%; --reading-lift: 0%; }
 .activity-feed__empty-reading .activity-feed__reading-light { pointer-events: none; inset: 0; z-index: -1; overflow: hidden;
+  animation: var(--region-loading-entrance, none);
   background:
     radial-gradient(64% 74% at 14% 96%, color-mix(in oklab, var(--reading-tint) var(--reading-pool), transparent), color-mix(in oklab, var(--reading-tint) calc(var(--reading-pool) * .45), transparent) 42%, color-mix(in oklab, var(--reading-tint) calc(var(--reading-pool) * .12), transparent) 72%, transparent),
     radial-gradient(52% 58% at 82% 24%, color-mix(in oklab, var(--surface-3) var(--reading-lift), transparent), color-mix(in oklab, var(--surface-3) calc(var(--reading-lift) * .375), transparent) 50%, transparent);
@@ -313,6 +315,7 @@
   72% { opacity: .9; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .activity-feed__empty-reading .activity-feed__reading-light { animation: none; }
   .activity-feed__reading-light::before { animation: none; opacity: .9; transform: translate3d(42%, -20%, 0); }
   .activity-feed__reading-light::after { animation: none; }
 }

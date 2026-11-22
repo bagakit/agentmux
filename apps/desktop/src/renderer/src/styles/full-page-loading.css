@@ -73,7 +73,10 @@
 .full-page-loading--app .full-page-loading__detail { animation: full-page-loading-item-arrive var(--dur-exit) var(--ease-enter) both; animation-delay: calc(var(--dur-fast) * .5); }
 .full-page-loading--region { --recovery-accent: var(--green); background: var(--surface-0);  }
 /* A load that finishes during the hold never shows; recovery, parked and failed surfaces carry facts and appear at once. */
-.full-page-loading--region[data-loading-intro] { animation: full-page-loading-enter var(--dur-indicator) ease-out calc(var(--dur-fast) * 2) backwards; }
+.full-page-loading--region[data-loading-intro] {
+  --region-loading-entrance: full-page-loading-enter var(--dur-indicator) ease-out calc(var(--dur-fast) * 2) backwards;
+  animation: var(--region-loading-entrance);
+}
 .full-page-loading--region::before {
   content: ''; position: absolute; z-index: -1; pointer-events: none;
   width: min(560px, 100%); height: min(420px, 100%); left: 50%; top: 50%; transform: translate(-50%, -50%);
