@@ -22,7 +22,7 @@ Core does not depend on this package. Core consumes it through the `ConnectionPo
 
 ## Embedding
 
-The product's [independent Host](../../apps/host/src/connections.ts) opens everything through `createConnectionServices({ directory, ... })`. It creates the connection directory with mode `0700`, opens one SQLite database there (WAL journal, `synchronous=FULL`), and composes the owners below on that database. Services that receive or publish take an OS lock on `connections.owner.lock`, so a second live process for the same directory fails with `CONNECTION_OWNER_BUSY` instead of receiving or sending twice. A storage failure stays inside the connection service; Core and healthy Agents keep running, and the next operation on the same directory retries.
+The product's [independent Host](../../apps/host/src/connections.ts) opens everything through `createConnectionServices({ directory, ... })`. It creates the connection directory with mode `0700`, opens one SQLite database there (WAL journal, `synchronous=FULL`), and composes the owners below on that database. Services that receive or publish take an OS lock on `connections.owner.lock`, so a second live process for the same directory fails with `CONNECTION_OWNER_BUSY` instead of receiving or sending twice. Catalog and configuration reads use the connection database directly. If publication tables are unavailable, these reads can still return the original connections. Delivery operations retry publication against the same database.
 
 A minimal headless embedding injects the configuration owner into an existing semantic Runtime:
 
