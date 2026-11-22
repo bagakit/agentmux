@@ -21,6 +21,8 @@ import { spaceMountKey } from '../../../src/shared/space-mount'
 // Reuse the maintained actual App/preview setup. Only original image transport
 // is routed to this private Main's real projectAppearance recognition owner.
 const before = useAppStore.getState(), alpha = before.config.workspaces.find(workspace => workspace.id === 'alpha')
+const fixtureMode = new URL(window.location.href).searchParams.get('fixtureMode')
+const savedInputs = fixtureMode === '--saved-inputs'
 const root = { ...alpha, name: 'AgentMux' }, beta = { ...before.config.workspaces.find(workspace => workspace.id === 'beta'), name: 'Design Systems' }
 const branches = ['interface', 'protocol'].map(branch => ({ ...root, id: 'branch-' + branch, repoPath: root.path, path: root.path + '/.worktrees/' + branch, branch, name: branch }))
 const unknown = { ...root, id: 'unknown-image', name: 'Research project with a long original name', path: root.path + '-research' }
@@ -95,8 +97,6 @@ useAppStore.setState({ config: { ...before.config, workspaces: [root, beta, ...b
 // component tests do. Missing directory observations are not confirmed projects.
 const arrangedBefore = useAppStore.getState()
 const topics = Object.values(arrangedBefore.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics)
-const fixtureMode = new URL(window.location.href).searchParams.get('fixtureMode')
-const savedInputs = fixtureMode === '--saved-inputs'
 const takeoverRecipients = fixtureMode === '--takeover-recipients' ? prepareTakeoverRecipients(arrangedBefore, topics) : null
 const arranged = takeoverRecipients?.arranged ?? arrangedBefore
 await save(arranged.config, await api.config.get())
@@ -117,6 +117,7 @@ api.sessions.snapshot = snapshot
 useAppStore.setState(arranged, true)
 const savedInputArchiveCalls = [], inputHistoryCalls = []
 let knownInputContext
+let emptyInputHistory = false
 if (savedInputs) {
   const now = Date.now(), day = 86_400_000
   const capturedSession = 'alpha-working'
@@ -126,7 +127,8 @@ if (savedInputs) {
   if (!originalMote || !moteTab?.space?.zoneId || !moteRegion) throw Error('The fixture requires an original Mote workface.')
   const moteSource = { spaceId: moteTab.space.spaceId, zoneId: moteTab.space.zoneId, tabId: moteTab.id, regionId: moteRegion.regionId }
   const recordedAt = now - 270_000
-  knownInputContext = { moteName: originalMote.title, recordedAt: new Date(recordedAt).toISOString() }
+  const agentName = 'Layout review Agent for release verification and documentation'
+  knownInputContext = { agentName, moteName: originalMote.title, recordedAt: new Date(recordedAt).toISOString() }
   const historyHit = (recordId, content, recordedAt, sourceKind = 'captured', status, inputMoteSource) => {
     const route = sourceKind === 'captured' ? 'local' : 'team-host'
     const sourceHostId = sourceKind === 'captured' ? 'local' : 'team-workstation'
@@ -161,6 +163,9 @@ if (savedInputs) {
   api.search.query = async query => {
     if (query.mode !== 'history' || query.kind !== 'user-message') throw Error('Input history must request original user messages.')
     inputHistoryCalls.push({ cursor: query.cursor ?? null })
+    if (emptyInputHistory) return { mode: query.mode, query: query.query, scope: { kind: query.kind }, budgetBytes: 1024 * 1024,
+      hits: [latest[1]], nextCursor: null,
+      coverage: { complete: true, examined: 1, totalSources: 1, completedSources: 1, remainingSources: 0, unavailableCount: 0, unavailable: [] } }
     const earlier = Boolean(query.cursor)
     if (!earlier && inputHistoryCalls.length === 3) throw Error('The original history could not be refreshed.')
     const refreshed = !earlier && inputHistoryCalls.length > 1
@@ -190,10 +195,11 @@ if (savedInputs) {
   const earlierArchive = { ownerKey: 'retained-design', entry: archivedInput('archive-earlier-brush', 'Earlier brush studies are ready. Keep the original wording available without reopening or sending anything.') }
   api.ui.readWorkbenchInputArchive = async query => {
     savedInputArchiveCalls.push({ after: query.after ?? null })
+    if (emptyInputHistory) return { entries: [], nextCursor: null }
     return query.after ? { entries: [earlierArchive], nextCursor: null } : { entries: [firstArchive], nextCursor: 'earlier-saved-inputs' }
   }
   useAppStore.setState(state => ({
-    agentNames: { ...state.agentNames, [capturedSession]: 'Layout review Agent' },
+    agentNames: { ...state.agentNames, [capturedSession]: agentName },
     agentComposerDrafts: {
       'original-region': 'Refine the launch composition with a quieter brush and a clearer reading rhythm.\n\nKeep the final copy calm, spacious and precise.',
       'survey-region': '@/workspace/.agentmux/pasted/brush-reference.png\nCompare this reference with the latest saved direction and preserve the attachment.',
@@ -207,6 +213,10 @@ let preserved
 window.appearanceProof = {
   knownInputContext: () => knownInputContext,
   savedInputHistoryPhrases: () => JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY) ?? 'null')?.state?.inputHistoryBlockedPhrases ?? null,
+  isolateSingleRecord() {
+    emptyInputHistory = true
+    useAppStore.setState({ agentComposerDrafts: {}, agentSteerQueues: {} })
+  },
   inputHistoryCalls: () => inputHistoryCalls.slice(),
   savedInputArchiveCalls: () => savedInputArchiveCalls.slice(),
   settings: requestDesktopSettingsNavigation,

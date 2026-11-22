@@ -19,6 +19,10 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
   }).sort()`)
   const sourceReads = () => read('({ local:window.appearanceProof.savedInputArchiveCalls().length, history:window.appearanceProof.inputHistoryCalls().length })')
   const hidden = count => read(`document.querySelector('${root} .focus-input-history__scope [role="status"]').textContent.split(' · ').includes('${count} hidden')`)
+  const openHistory = async () => {
+    await click('[aria-label="Focus actions"]')
+    await click(await mark('.focus-scan-actions__menu [role="menuitem"]', 'Input history'))
+  }
   const reachable = async selector => {
     await read(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block:'nearest'})`); await settle()
     const visible = await read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return false;const r=e.getBoundingClientRect(),p=e.closest('${root}').getBoundingClientRect();return r.top>=p.top&&r.bottom<=p.bottom&&r.left>=p.left&&r.right<=p.right&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`)
@@ -40,8 +44,7 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
   }
 
   win.setContentSize(1440, 900); await read("window.appearanceProof.theme('dark')")
-  await click('[aria-label="Focus actions"]')
-  await click(await mark('.focus-scan-actions__menu [role="menuitem"]', 'Input history'))
+  await openHistory()
   await until('mixed original history and local records', () => read(`document.querySelectorAll('${card}').length >= 8`))
   await stable()
   await centered()
@@ -56,7 +59,7 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
     mote:row.querySelector('.focus-input-history__mote span')?.textContent,
     recordedAt:row.querySelector('time[datetime]')?.dateTime
   }})()`)
-  assert.deepEqual(firstHeader, { agent: 'Layout review Agent', provider: 'Codex', mote: originalContext.moteName, recordedAt: originalContext.recordedAt })
+  assert.deepEqual(firstHeader, { agent: originalContext.agentName, provider: 'Codex', mote: originalContext.moteName, recordedAt: originalContext.recordedAt })
   result.originalInputContext = firstHeader
   await frame('dark-confirmed-wide.png', 'Original Agent, Mote, date and time, with the same Recall action', 'local')
   await click(card + ' details > summary')
@@ -103,6 +106,14 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
   await reachable(searchInput)
   await centered()
   await frame('light-history-narrow.png', 'Narrow history with reachable search and status filters', 'local')
+  await search('Compare the final layout')
+  const narrowIdentity = await read(`(()=>{const row=document.querySelector('${card}');return {
+    name:row?.querySelector('.focus-input-history__agent strong')?.textContent,
+    mote:row?.querySelector('.focus-input-history__mote span')?.textContent,
+    clips:row ? row.scrollWidth > row.clientWidth : null
+  }})()`)
+  assert.deepEqual(narrowIdentity, { name: originalContext.agentName, mote: originalContext.moteName, clips: false })
+  await frame('light-long-identity-narrow.png', 'Long original Agent and Mote names share the narrow header with the receipt time', 'local')
   await search('继续')
   assert.deepEqual(await matchingPhrase(), ['draft', 'pending'])
   await button('Blocked phrases')
@@ -158,4 +169,19 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
   result.preservation = await read('window.appearanceProof.preservation()')
   for (const name of ['sameTabs', 'sameLayouts', 'sameDrafts', 'sameQueues', 'sameRuns']) assert.equal(result.preservation[name], true, 'Reading preserves the original workface: ' + name)
   assert.ok(Object.values(result.preservation.controls).every(value => value === 0), 'Reading and copying never control a Session or Run')
+
+  await read('window.appearanceProof.isolateSingleRecord()')
+  await openHistory()
+  await until('complete fixture with one submitted message', async () => (await matchingPhrase()).join() === 'confirmed')
+  await button('Block matching messages')
+  await until('complete history with all records hidden', () => read(`!document.querySelector('${card}') &&
+    document.querySelector('${root} .focus-input-history__empty')?.textContent.includes('All loaded messages are hidden.')`))
+  assert.equal(await hidden(1), true)
+  await button('Blocked phrases')
+  await reachable(unblock)
+  await frame('light-all-hidden-narrow.png', 'All matching records hidden while the exact rule and restore action remain available', 'local')
+  await click(unblock)
+  await until('only original message restored from the empty state', async () => (await matchingPhrase()).join() === 'confirmed')
+  result.allHiddenRestored = true
+  await button('Close input history')
 }

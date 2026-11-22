@@ -26,7 +26,9 @@ const beta = { ...alpha, id: 'beta', path: fixturePath('focus-composable/beta'),
 const scratch = { ...alpha, id: SCRATCH_WORKSPACE_ID, path: fixturePath('focus-composable/scratch'), name: 'Scratch' }
 const topic = { id: 'launcher:filter-topic', title: 'Composing readable filters', kind: 'topic', summary: 'Combine source, project and state without losing the original work surface.',
   directoryPath: scratch.path + '/topic--launcher--filter-topic', topicPath: scratch.path + '/topic--launcher--filter-topic/topic.md', collaborators: [] }
-const mote = { ...topic, id: 'launcher:filter-mote', title: 'Research Mote · coordination', kind: 'mote', directoryPath: scratch.path + '/topic--launcher--filter-mote',
+const inputHistory = new URL(window.location.href).searchParams.get('fixtureMode') === '--saved-inputs'
+const moteTitle = inputHistory ? 'Research Mote for contract review, product accessibility and cross-team coordination' : 'Research Mote · coordination'
+const mote = { ...topic, id: 'launcher:filter-mote', title: moteTitle, kind: 'mote', directoryPath: scratch.path + '/topic--launcher--filter-mote',
   topicPath: scratch.path + '/topic--launcher--filter-mote/topic.md', soul: { path: scratch.path + '/topic--launcher--filter-mote/SOUL.md', content: '# Research coordinator', version: 'fixture-v1' } }
 const writer = { ...mote, id: 'launcher:filter-writer', title: 'Writing Mote · coordination', directoryPath: scratch.path + '/topic--launcher--filter-writer',
   topicPath: scratch.path + '/topic--launcher--filter-writer/topic.md', soul: { ...mote.soul, path: scratch.path + '/topic--launcher--filter-writer/SOUL.md' } }
