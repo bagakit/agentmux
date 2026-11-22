@@ -74,6 +74,14 @@ function sourceReadError(snapshot: ConversationWindowSnapshot): Error | null {
   return Object.assign(new Error(`${message} Existing messages remain available.`), { code: 'AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE' })
 }
 
+function continuesOriginalScope(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot, allowOpening: boolean): boolean {
+  if (prior.hostId !== next.hostId || prior.sourceHostId !== next.sourceHostId || prior.agentSessionId !== next.agentSessionId) return false
+  return prior.scope.sources.length === next.scope.sources.length &&
+    (next.scope.sources.every(source => prior.scope.sources.some(original => conversationSourceKey(source) === conversationSourceKey(original))) ||
+      allowOpening && next.window.revision > prior.window.revision &&
+      conversationOpeningRefinesScope(prior.window.checkpoint.frontier, next.window.checkpoint.frontier))
+}
+
 function observedNativeSource(opening: ConversationObservationHandle | undefined, ref: ConversationRef & { sourceHostId: string }) {
   if (!opening || opening.closed.aborted || opening.hostId !== ref.hostId || opening.sourceHostId !== ref.sourceHostId || opening.agentSessionId !== ref.agentSessionId) return
   const source = opening.scope.sources.find(value => value.kind === 'native')
@@ -549,23 +557,54 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (!isCurrent()) return
           }
           let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined
+          let base = prior
+          let recovery: 'replay' | 'continue' | undefined
+          const replayView = prior?.window.view
+          const direction = kind === 'older' || kind === 'newer' ? kind : undefined
+          const recoverBase = (error: unknown) => {
+            const code = (error as { code?: string } | null)?.code
+            if (recovery || !replayView || !(direction || change) || !isCurrent() ||
+              code !== 'AGENT_CONVERSATION_VIEW_EXPIRED' && code !== 'AGENT_CONVERSATION_BASE_MISMATCH') throw error
+            // A lost receipt can leave Core ahead of the displayed cut. Ask the
+            // same view for its complete frame before spending another cursor.
+            recovery = 'replay'; assembly = undefined; cursor = undefined
+          }
           let more = false
           do {
-            const page = change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } : {}) }, { signal: requestSignal })
-              : await client.readAgentConversation({ ...request, ...(cursor ? { cursor, limit } : {}) }, { signal: requestSignal })
-            if ('update' in page && page.update === 'unchanged') {
-              if (!isCurrent()) return
-              consumeConversationWindowPage(page, assembly, prior ?? undefined)
-              note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: 0 })
+            const options = { signal: requestSignal }
+            let page: Awaited<ReturnType<ConversationViewClient['readConversationChanges' | 'readAgentConversation']>>
+            try {
+              page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
+                ...(prior?.processDetails ? { processDetails: prior.processDetails } : {}), ...(cursor ? { cursor } : {}) }, options)
+                : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } : {}) }, options)
+                : await client.readAgentConversation({ ...request, ...(cursor ? { cursor, limit } : {}) }, options)
+            } catch (error) { recoverBase(error); continue }
+            const unchanged = 'update' in page && page.update === 'unchanged'
+            if (!unchanged) {
+              const nextLease = custody(client, ref, page.window)
+              releaseResponse?.(); releaseResponse = nextLease
+            }
+            if (!isCurrent()) { releaseComplete(); return }
+            let result: ReturnType<typeof consumeConversationWindowPage>
+            try { result = consumeConversationWindowPage(page, assembly, base ?? undefined) }
+            catch (error) { recoverBase(error); continue }
+            note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: page.items.length })
+            if (unchanged) {
               setState(value => value.errorOperation === kind ? { ...value, error: null, errorOperation: null } : value)
               return
             }
-            const nextLease = custody(client, ref, page.window)
-            releaseResponse?.(); releaseResponse = nextLease
-            if (!isCurrent()) { releaseComplete(); return }
-            note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: page.items.length })
-            const result = consumeConversationWindowPage(page, assembly, prior ?? undefined)
             if (result.kind === 'complete') {
+              if (recovery === 'replay') {
+                const replay = result.snapshot
+                if (!prior || replay.window.id !== prior.window.id || replay.window.revision <= prior.window.revision || !continuesOriginalScope(prior, replay, true))
+                  throw Object.assign(new Error('The original view did not supply a newer frame for this reading position.'), { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+                const next = direction && replay.window.navigation[direction]
+                if (next) {
+                  base = replay; request.cursor = requestRelativeConversationView(next)
+                  recovery = 'continue'; assembly = undefined; cursor = undefined
+                  continue
+                }
+              }
               // On return, keep readable history until the original source supplies
               // content. Its empty opening has an exact continuation independent of the watch.
               if (readOptions.sourceSupplement || latestOfAcceptedSource && conversationAwaitingFirstContent(result.snapshot)) {
@@ -573,7 +612,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
                 if (opening?.continuation) { assembly = undefined; cursor = opening.continuation; continue }
               }
               complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
-              more = 'more' in page && Boolean(page.more); break
+              more = recovery === 'replay' && kind === 'changes' || 'more' in page && Boolean(page.more); break
             }
             assembly = result.pending
             if (!page.nextCursor || page.nextCursor === cursor) throw new Error('The original conversation window did not complete. Its displayed records are kept.')
@@ -589,14 +628,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
           if (selection.record && !complete.units.some(unit => unit.records.some(record => record.id === conversationRecordId(selection.record!))))
             throw Object.assign(new Error('The requested original record is absent from this complete location window. The displayed window is retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           note({ phase: 'assembly-complete', attemptId: attempt.id, operation: kind, ...conversationDiagnosticFrame(complete) })
-          if (prior && kind !== 'latest') {
+          if (base && kind !== 'latest') {
             // Exact Host, source epoch and view identity precede revision arithmetic.
-            if (complete.hostId !== prior.hostId || complete.sourceHostId !== prior.sourceHostId || complete.agentSessionId !== prior.agentSessionId ||
-              (kind !== 'reopen' && complete.window.id !== prior.window.id) || complete.scope.sources.length !== prior.scope.sources.length ||
-              complete.scope.sources.some(source => !prior.scope.sources.some(original => conversationSourceKey(source) === conversationSourceKey(original))) &&
-              !(kind === 'changes' && complete.window.revision > prior.window.revision && conversationOpeningRefinesScope(prior.window.checkpoint.frontier, complete.window.checkpoint.frontier)))
+            if ((kind !== 'reopen' && complete.window.id !== base.window.id) || !continuesOriginalScope(base, complete, kind === 'changes' || recovery === 'replay'))
               throw Object.assign(new Error('The original conversation scope changed. Its displayed frame and position are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
-            if (kind !== 'reopen' && complete.window.revision < prior.window.revision) throw Object.assign(new Error('This response predates the accepted conversation frame. Its displayed originals are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
+            if (kind !== 'reopen' && (complete.window.revision < base.window.revision || recovery === 'continue' && complete.window.revision === base.window.revision))
+              throw Object.assign(new Error('This response did not advance the original conversation frame. Its displayed originals are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           }
           const sourceError = sourceReadError(complete)
           // A replacement may carry a source gap. Keep the old cut only when
@@ -800,15 +837,17 @@ export function useConversationView(client: ConversationViewClient | null, refer
   }, [])
   const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot, progress?: ConversationReadProgress) => {
     const current = owner.current
-    if (!current || current.snapshot !== displayed || current.held) return null
+    if (!current || current.held) return null
     if (current.inFlight) {
-      if (direction !== 'older' || current.attempt?.operation !== 'older' || !current.attempt.background || current.attempt.superseded) return null
+      if (direction !== 'older' || current.snapshot?.window.id !== displayed.window.id ||
+        current.attempt?.operation !== 'older' || !current.attempt.background || current.attempt.superseded) return null
       // The original page may already have advanced this view at Core. An
       // explicit Earlier consumes that receipt before using its next cursor.
       current.attempt.background = false
       current.intent++
       return settle()
     }
+    if (current.snapshot !== displayed) return null
     const initiated = operation.current(direction, {}, false, progress ? { progress } : {})
     // A read with no cursor returns immediately without replacing the pending operation.
     return current.inFlight === initiated ? settle() : null
@@ -822,6 +861,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       error: accepted.state.error ?? accepted.state.sourceError,
       pending: current?.held ? current.snapshot : null,
       dirty: current?.dirty ?? null, inFlight: Boolean(current?.inFlight),
+      backgroundEarlier: Boolean(current?.inFlight && current.attempt?.background && !current.attempt.superseded),
       watch: { binding: Boolean(current?.binding), bound: Boolean(current?.handle), closed: current?.handle?.closed.aborted ?? null,
         windowId: current?.observed?.frame.windowId ?? null, invalidations: current?.invalidations ?? 0, unavailable: current?.unavailable ?? 0 } }
   }, [])

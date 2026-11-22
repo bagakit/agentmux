@@ -340,7 +340,10 @@ export function ActivityView({
   const readAhead = useConversationReadAhead({
     identity: JSON.stringify([sessionId, conversationReading?.identity, conversationReading?.reference.hostId, nativeHistoryPage?.source]),
     active: readingActive,
-    get loading() { return readingWindow.inspect().loading && !readingWindow.coverageLoading },
+    get loading() {
+      const { inFlight, backgroundEarlier } = readingWindow.inspect()
+      return inFlight && !backgroundEarlier
+    },
     frame: readingWindow.snapshot,
     canRead: readingWindow.canReadDirection,
     nearEdge: direction => Boolean(feedEl && feedEl.clientHeight > 0 && readingEdgeIsNear(direction, feedEl, 0, 3)),

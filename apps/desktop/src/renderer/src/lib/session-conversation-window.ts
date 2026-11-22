@@ -173,9 +173,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const coverageLoading = view.loading && view.operation === 'older' && intent.current === 'coverage'
   const prepareDirection = (direction: ReadingDirection, progress?: ConversationReadProgress): Promise<ConversationWindowSnapshot | null> | null => {
     const original = view.snapshot
-    const takingCoverage = coverageLoading && direction === 'earlier'
     cancelCoverage()
-    if (!original || (view.inspect().loading && !takingCoverage) || !canReadDirection(direction)) return null
+    if (!original || !canReadDirection(direction)) return null
     const operation = direction === 'earlier' ? 'older' : 'newer'
     const pending = view.readDirection(operation, original, progress)
     if (!pending) return null
@@ -230,7 +229,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     showCurrent: () => {
       cancelCoverage()
       markNavigation('latest')
-      void (error ? view.refresh() : view.returnToLatest())
+      const staleWindow = readErrorCode === 'AGENT_CONVERSATION_VIEW_EXPIRED' || readErrorCode === 'AGENT_CONVERSATION_BASE_MISMATCH'
+      void (error && (!staleWindow || previousSource || bindingChanged) ? view.refresh() : view.returnToLatest())
     },
     showCurrentSource: () => selectSource(currentSource), showPreviousSource: () => selectSource(handleSource(reading?.nativeSourceFacts?.nativeConfirmation?.previousNativeHandle)) }
 }

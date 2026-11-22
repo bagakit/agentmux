@@ -30,11 +30,13 @@ export function useConversationReadAhead(input: {
     }
     if (!value.canRead(next.direction)) { demand.current = null; return }
     if (!next.remaining || !next.force && !value.nearEdge(next.direction)) { demand.current = null; return }
+    // Core may have finished while React still presents the previous frame.
+    // Keep the same demand until the Reader can attach it to the accepted page.
+    const read = value.read(next.direction, next.accepted !== null)
+    if (!read) return
     next.force = false
     next.remaining--
     next.waiting = true
-    const read = value.read(next.direction, next.accepted !== null)
-    if (!read) { demand.current = null; return }
     const settle = (accepted: ConversationWindowSnapshot | null) => {
       if (demand.current !== next) return
       if (!accepted) { demand.current = null; return }
