@@ -25,7 +25,7 @@ it.skipIf(process.env.MOBILE_MEMBER_REOPEN==='1')('the actual Native Skills and 
  for(const [key,node] of [['b',f.b],['d',f.d]] as const){
   Reflect.set(node.core,'creationAuthority',new AgentMuxCreationAuthority({stateDirectory:join(node.root,'creation-authority'),runtimeId:node.owner.runtimeId}))
   await new DurableAgentMuxMessageQueue(node.core.agentMessageQueuePath()).append({messageId:'same-message',operationId:'same-mail-operation',createdAt:1,sender:{kind:'agent-session',agentSessionId:sid},recipient:{kind:'agent-session',agentSessionId:'peer'},senderSessionId:sid,senderRunId:'original-mail-run',recipientSessionId:'peer',recipientRunId:'peer-run',threadId:'thread',correlationId:'correlation',replyTo:null,workspaceId:null,body:key==='d'?'D ORIGINAL MAIL BODY':'B NAMESAKE MAIL BODY'})
-  node.core.providers.register({...provider,catalog:{...provider.catalog,composer:{...provider.catalog.composer,skillRoots:['skills']}}})
+  node.core.providers.replace({...provider,catalog:{...provider.catalog,composer:{...provider.catalog.composer,skillRoots:['skills']}}})
   await mkdir(join(node.root,'skills','original'),{recursive:true})
   await writeFile(join(node.root,'skills','original','SKILL.md'),`---\nname: ${key==='d'?'Original D skill':'Source B namesake skill'}\ndescription: Exact original private workspace\n---\nPrivate skill\n`)
   const service=Reflect.get(node.server,'service'),ports=Reflect.get(service,'ports')
