@@ -18,7 +18,7 @@ import { sameNativeHandle, sameRun } from '../agent-session-identity.js'
 import { AgentMuxError, storageCapacityFailure } from '../errors.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
-import { isInitialContinuityObservationReason, normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
+import { isInitialContinuityObservationReason, normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult, type AgentMuxAgentContinuityRunEvidence } from './continuity-contract.js'
 import { decideAgentSessionContinuity, agentContinuityAdmission, agentSessionHasNoNativeConversation } from './continuity-policy.js'
 import { startupIdlePredecessor } from './continuity-activity.js'
 import type { AgentCapabilitySnapshot, AgentMuxRun, AgentMuxStoredAgentSession } from '../types.js'
@@ -554,6 +554,44 @@ export async function performAgentContinuity(
     return { kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun }, reason: 'intent-cancelled',
       evidence: { kind: 'run-unknown', observedAt: now, message: 'The original waiting recovery was explicitly cancelled.' }, continuity: structuredClone(prior) }
   }
+  const lifecycleId = agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId)
+  const exactPreparedStart = reservation?.kind === 'resume' && reservation.operationId === lifecycleId &&
+    reservation.preparedSession?.continuity?.operationId === input.operationId
+  const originalStart = prior && (exactPreparedStart || prior.kind === 'starting' || prior.reason === 'operation-unconfirmed') ? prior : undefined
+  const waitForOriginalStart = (evidence: AgentMuxAgentContinuityRunEvidence) => {
+    receipt.rechecks++
+    return pending('operation-unconfirmed', evidence,
+      receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined)
+  }
+  const reconcileOriginalStart = async (original: AgentMuxContinuityOperation, evidence: AgentMuxAgentContinuityRunEvidence) => {
+    let unconfirmed = !original.frontendReconnect && !original.initializationRecovery
+    try {
+      const prepared = exactPreparedStart ? reservation : await ports.sessions.store.loadResumeCorrelation(input.agentSessionId, lifecycleId)
+      if (prepared?.kind === 'resume' && prepared.preparedSession?.continuity?.operationId === input.operationId) {
+        // The original Start is reconciled even when its old Run can no longer be read.
+        unconfirmed = true
+        const recovered = await lifecycle.completePreparedResume(prepared)
+        if (recovered) {
+          current = ports.sessions.registry.get(input.agentSessionId)
+          return record({ kind: 'resumed', session: ports.events.projectSession(current),
+            previousRun: { ...input.expectedRun }, run: { ...current.run }, evidence: { kind: 'provider-native', providerId: current.providerId,
+              nativeSessionId: current.nativeHandle!.sessionId, previousRun: evidence } }, recovered.continuity?.reason ?? original.reason)
+        }
+      }
+    } catch (error) {
+      unconfirmed = true
+      const known = await recordKnownSupervisedStart(error)
+      if (known) return known
+      recordFailure(error, error instanceof AgentMuxError ? error.code : 'AGENT_CONTINUITY_UNCONFIRMED')
+    }
+    if (unconfirmed) return waitForOriginalStart(evidence)
+  }
+  if (current && originalStart && (exactPreparedStart || !originalStart.frontendReconnect && !originalStart.initializationRecovery)) {
+    const evidence = originalStart.evidence
+    const originalEvidence = 'observedAt' in evidence && evidence.kind !== 'user-retired' ? evidence
+      : { kind: 'run-unknown' as const, observedAt: now, message: 'The original Start is awaiting its receipt.' }
+    return await reconcileOriginalStart(originalStart, originalEvidence) ?? waitForOriginalStart(originalEvidence)
+  }
   let run: AgentMuxRun | null = null
   if (current) {
     try { const observed = await status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current) }
@@ -562,9 +600,11 @@ export async function performAgentContinuity(
         kind: 'conflict', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun },
         reason: 'session-run-changed', evidence: { kind: 'agent-session-store' } })
       if (!(error instanceof AgentMuxError && error.code === 'CTXMUX_run_not_found')) {
+        const evidence = { kind: 'run-unknown' as const, observedAt: now, message: error instanceof Error ? error.message : String(error) }
+        if (originalStart) return await reconcileOriginalStart(originalStart, evidence) ?? waitForOriginalStart(evidence)
         if (prior) receipt.rechecks++
         const next = receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined
-        return pending('runtime-unverified', { kind: 'run-unknown', observedAt: now, message: error instanceof Error ? error.message : String(error) }, next)
+        return pending('runtime-unverified', evidence, next)
       }
     }
   }
@@ -584,32 +624,9 @@ export async function performAgentContinuity(
     if (prior?.kind === 'reattachable' && prior.frontendReconnect?.frontendId) throw new AgentMuxError(
       'The original frontend reconnection completed. This ended Run needs a new explicit recovery operation.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
       { disposition: 'not_applied', confirmedInputBytes: null })
-    // A prior start with no receipt is observation-only. Never dispatch another start or old input.
-    if (prior?.kind === 'starting' || prior?.reason === 'operation-unconfirmed') {
-      const lifecycleId = agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId)
-      let startUnconfirmed = !prior.frontendReconnect && !prior.initializationRecovery
-      try {
-        const reservation = await ports.sessions.store.loadResumeCorrelation(input.agentSessionId, lifecycleId)
-        if (reservation?.preparedSession) {
-          // Old-Run frontend/initialization observations cannot hide this operation's
-          // durable Start. Reconcile its existing Run before considering another launch.
-          startUnconfirmed = true
-          const recovered = await lifecycle.completePreparedResume(reservation)
-          if (recovered) { current = ports.sessions.registry.get(input.agentSessionId); return record({ kind: 'resumed', session: ports.events.projectSession(current),
-            previousRun: { ...input.expectedRun }, run: { ...current.run }, evidence: { kind: 'provider-native', providerId: current.providerId,
-              nativeSessionId: current.nativeHandle!.sessionId, previousRun: evidence } }, recovered.continuity?.reason ?? prior.reason) }
-        }
-      } catch (error) {
-        startUnconfirmed = true
-        const known = await recordKnownSupervisedStart(error)
-        if (known) return known
-        recordFailure(error, error instanceof AgentMuxError ? error.code : 'AGENT_CONTINUITY_UNCONFIRMED')
-      }
-      if (startUnconfirmed) {
-        receipt.rechecks++
-        return pending('operation-unconfirmed', evidence,
-          receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined)
-      }
+    if (originalStart) {
+      const reconciled = await reconcileOriginalStart(originalStart, evidence)
+      if (reconciled) return reconciled
     }
     if (receipt.intentOperationId) {
       const root = current.continuityOperations?.[receipt.intentOperationId]
