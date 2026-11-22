@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { AgentMuxSearchPage } from '@agentmux/core/search'
 import { api } from '../lib/api'
-import { observedInputHistory, type InputHistoryRecord } from './input-history-feed'
+import { inputHistoryRecordId, observedInputHistory, type InputHistoryRecord } from './input-history-feed'
 
 type HistoryRead = {
   records: readonly InputHistoryRecord[]
@@ -14,6 +14,12 @@ type HistoryRead = {
   loading: boolean
 }
 const empty: HistoryRead = { records: [], previouslyRead: new Set(), nextCursor: null, coverage: null, error: null, loading: false }
+
+// The caller has already matched the original Host, Session and record.
+function sameMessageVersion(current: InputHistoryRecord, earlier: InputHistoryRecord): boolean {
+  const revision = earlier.message?.sourceRecord?.revision
+  return current.message === earlier.message || (revision !== undefined && current.message?.sourceRecord?.revision === revision)
+}
 
 /** Aborting the Focus reader ends the request and preserves the original Sessions. */
 export function useInputHistory(active: boolean) {
@@ -35,7 +41,9 @@ export function useInputHistory(active: boolean) {
         const known = new Map(current.records.map(record => [record.id, record]))
         const previouslyRead = new Set(cursor ? current.previouslyRead : known.keys())
         for (const record of records) {
-          known.set(record.id, record)
+          const prior = known.get(record.id)
+          known.set(record.id, prior?.fullTextLoaded && sameMessageVersion(record, prior)
+            ? { ...record, text: prior.text, fullTextLoaded: true } : record)
           previouslyRead.delete(record.id)
         }
         if (page.coverage.complete) {
@@ -55,6 +63,16 @@ export function useInputHistory(active: boolean) {
       if (pending.current === controller) pending.current = null
     }
   }, [])
+  const rememberText = useCallback((source: InputHistoryRecord, text: string) => {
+    if (!source.message || !source.original || !source.route) return
+    // A merged card may use its captured ID while the full text belongs to the native record.
+    const id = inputHistoryRecordId(source.route.hostId, source.original)
+    setHistory(current => {
+      const record = current.records.find(item => item.id === id)
+      if (!record || !sameMessageVersion(record, source) || (record.fullTextLoaded && record.text === text)) return current
+      return { ...current, records: current.records.map(item => item === record ? { ...record, text, fullTextLoaded: true } : item) }
+    })
+  }, [])
   useEffect(() => {
     if (!active) return
     if (!accepted.current) void read()
@@ -66,6 +84,7 @@ export function useInputHistory(active: boolean) {
   }, [active, read])
   return {
     ...history,
+    rememberText,
     refresh: () => read(),
     retry: () => read(history.retryCursor),
     loadMore: () => history.nextCursor ? read(history.nextCursor) : undefined,

@@ -99,7 +99,8 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
   const matching = useMemo(() => searchBodies ? eligible.filter((_, index) =>
     searchBodies[index]?.some(value => value.includes(search)) ||
     searchContext?.[index]?.some(value => value?.includes(search))) : eligible, [eligible, searchBodies, searchContext, search])
-  const groups = useMemo(() => groupByDate(matching.slice(0, limit)), [matching, limit])
+  const shown = Math.min(matching.length, limit)
+  const groups = useMemo(() => groupByDate(matching.slice(0, shown)), [matching, shown])
   const incomplete = Boolean(history.nextCursor || archive.nextCursor)
   const loading = archive.loading || history.loading
   const unavailable = history.coverage?.unavailableCount ?? 0
@@ -150,7 +151,7 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
         </li>)}</ul> : <p>No blocked phrases.</p>}
       </section> : null}
       <div className="focus-input-history__scope">
-        <span role="status">{search || filter !== 'all' ? matching.length + ' of ' + counts.all + ' shown' : counts.all + ' shown'}
+        <span role="status">{shown} shown · {records.length} loaded
           {hidden ? ' · ' + hidden + ' hidden' : null}
           {loading ? ' · Reading sources…' : incomplete ? ' · More history to read' : null}
           {unavailable > 0 ? ' · ' + unavailable + (unavailable === 1 ? ' source incomplete' : ' sources incomplete') : null}
@@ -171,7 +172,7 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
         </details> : null}
       </div> : null}
       {!matching.length && !loading ? <p className="focus-input-history__empty">
-        {hidden && !visible.length ? 'All loaded messages are hidden. Open Blocked phrases to restore them.' :
+        {hidden && !visible.length ? 'All loaded messages are hidden. Restore them in Blocked phrases.' :
           search || filter !== 'all' ? 'No matching visible inputs.' :
           incomplete || failed ? 'No inputs loaded from the available sources yet.' : 'No recorded inputs yet.'}
       </p> : null}
@@ -179,7 +180,8 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
         <h3>{date}<span>{group.length}</span></h3>
         {group.map(record => {
           const key = record.draftKey
-          return <InputHistoryCard key={record.id} record={record} active={visibility} previouslyRead={history.previouslyRead.has(record.id)}
+          return <InputHistoryCard key={record.id} record={record} active={visibility} onTextRead={history.rememberText}
+            previouslyRead={record.historyEvidenceIds?.some(id => history.previouslyRead.has(id)) ?? history.previouslyRead.has(record.id)}
             context={inputHistoryContext(record, { sessions, agentNames }, motes, localHostId)}
             onBlock={phrase => void saveRule({ phrase, blocked: true })}
             onContinue={key && onOpenLocation && draftTargets.get(key) ? () => continueDraft(key) : undefined} />
