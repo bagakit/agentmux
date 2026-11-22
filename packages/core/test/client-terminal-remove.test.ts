@@ -1,27 +1,35 @@
 import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { activateRuntime, type CtxmuxClient, type RuntimeActivation, type RunId } from '@ctxmux/sdk'
 import { AgentMuxError } from '../src/errors.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { AgentMuxClient } from '../src/client.js'
-import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
-import type { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
+import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import type { AgentMuxClientEvent, AgentMuxStoredAgentSession } from '../src/types.js'
 
-it('public terminal removal refuses both current and retired Agent bindings without changing their durable facts',async()=>{
-  const store=new AgentMuxMemoryAgentSessionStore()
+it('cold public terminal removal preserves both current and retired Agent bindings from an exited Core owner',async()=>{
+  const directory = await mkdtemp(fixturePath('tmp/amx-cold-remove-'))
+  const storePath = join(directory, 'sessions')
   const session:AgentMuxStoredAgentSession={kind:'agent',agentSessionId:'semantic-guard',providerId:'codex',executorId:'codex',hostId:'local',
     workspacePath:fixturePath("private/toolkit-remove"),run:{runId:'current-agent'},retiredRuns:[{runId:'retired-agent'}],
     hookBindingId:'binding',hookToken:'token',createdAt:1,updatedAt:1}
-  await store.compareAndSwap(null,session)
-  const client=new AgentMuxClient({store}),inner=client as unknown as {connected:boolean;registry:AgentMuxAgentSessionRegistry;kernel:{remove(id:string):Promise<void>;isConnected():boolean}}
-  await inner.registry.load('local');inner.connected=true
+  const store = new AgentMuxFileAgentSessionStore(storePath)
+  const client = new AgentMuxClient({ store }), inner = client as unknown as {
+    connected: boolean; kernel: { remove(id: string): Promise<void>; isConnected(): boolean }
+  }
+  inner.connected = true
   const remove=vi.spyOn(inner.kernel,'remove').mockResolvedValue(undefined)
   const connected=vi.spyOn(inner.kernel,'isConnected').mockReturnValue(true)
   try {
+    await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+      const { AgentMuxFileAgentSessionStore } = await import(process.argv[1])
+      await new AgentMuxFileAgentSessionStore(process.argv[2]).compareAndSwap(null, JSON.parse(process.argv[3]))
+    `, new URL('../dist/agent-session-store.js', import.meta.url).href, storePath, JSON.stringify(session)])
     const codes=[]
     for(const runId of ['current-agent','retired-agent']) {
       codes.push(await client.removeTerminal({runId}).then(()=>null,error=>error.code))
@@ -30,7 +38,7 @@ it('public terminal removal refuses both current and retired Agent bindings with
     expect(remove).not.toHaveBeenCalled();expect(await store.load()).toEqual([session])
     await expect(client.removeTerminal({runId:'actual-terminal'})).resolves.toBeUndefined()
     expect(remove.mock.calls).toEqual([['actual-terminal']])
-  } finally {remove.mockRestore();connected.mockRestore();await client.dispose()}
+  } finally {remove.mockRestore();connected.mockRestore();await client.dispose();await rm(directory,{recursive:true,force:true})}
 })
 
 it('successful terminal retirement releases only its exact metadata while failed removal preserves authoritative facts',async()=>{
