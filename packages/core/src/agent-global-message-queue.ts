@@ -1269,8 +1269,8 @@ export class DurableAgentMuxMessageQueue {
     }
   }
 
-  private async readInputSnapshot<T>(read: () => Promise<T>): Promise<T | null> {
-    try { return await this.withLock(read, false, { snapshot: true }) }
+  private async readInputSnapshot<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T | null> {
+    try { return await this.withLock(read, false, { snapshot: true, ...(signal ? { signal } : {}) }) }
     catch (error) {
       if (error instanceof AgentMuxError && (error.cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' &&
           await messageJournalAbsent(this.path)) return null
@@ -1643,11 +1643,15 @@ export class DurableAgentMuxMessageQueue {
     }
   }
 
+  private moteInputObservation(id: string): MoteInputObservation | null {
+    const row = this.db.prepare('SELECT r.json FROM mote_input_observations m JOIN records r ON r.sequence=m.state_sequence WHERE m.id=?').get(id)
+    return row ? parseMoteInputObservation((JSON.parse(String(row.json)) as Extract<JournalRecord, {kind:'mote-input-observation'}>).observation) : null
+  }
   async readMoteInputObservation(id: string): Promise<MoteInputObservation | null> {
-    return this.withLock(async () => {
-      const row = this.db.prepare('SELECT r.json FROM mote_input_observations m JOIN records r ON r.sequence=m.state_sequence WHERE m.id=?').get(id)
-      return row ? parseMoteInputObservation((JSON.parse(String(row.json)) as Extract<JournalRecord, {kind:'mote-input-observation'}>).observation) : null
-    })
+    return this.withLock(async () => this.moteInputObservation(id))
+  }
+  async readMoteInputObservationSnapshot(id: string, signal?: AbortSignal): Promise<MoteInputObservation | null> {
+    return this.readInputSnapshot(async () => this.moteInputObservation(id), signal)
   }
   async listMoteInputObservations(participant?: string): Promise<MoteInputObservation[]> {
     return this.withLock(async () => {

@@ -85,7 +85,7 @@ export class MoteInputOwner {
     signal?.throwIfAborted()
     try {
       const origin = { kind: 'prompt' as const, key }
-      const original = await observeRead(this.deps.queue.readMoteInputObservation(moteInputObservationId(origin)), signal)
+      const original = await observeRead(this.deps.queue.readMoteInputObservationSnapshot(moteInputObservationId(origin), signal), signal)
       signal?.throwIfAborted()
       return original && (original.sourceStatus === 'confirmed' || original.sourceStatus === 'self') &&
         isDeepStrictEqual(original.origin, origin) ? original.source : undefined
