@@ -13,7 +13,7 @@ const pdf = 'packages/editor-extensions/src/pdf/PdfReader.tsx'
 const mutations = {
   offset: [owner, 'offset + read)', 'read)'],
   caller: [owner, "if (source.caller !== caller) return failure('unavailable', 'WORKSPACE_FILE_SOURCE_NOT_OWNED'", "if (false) return failure('unavailable', 'WORKSPACE_FILE_SOURCE_NOT_OWNED'"],
-  borrowed: [owner, 'await Promise.all(source.pending); await source.file.handle.close()', 'await source.file.handle.close()'],
+  borrowed: [owner, 'await Promise.all(source.pending); await source.file.close()', 'await source.file.close()'],
   cancel: [owner, 'source.reads.get(readId)?.abort()', 'void source.reads.get(readId)'],
   stale: [hook, 'if (!current()) { void api.files.releaseSource(id).catch(() => {}); return }', 'if (false) { void api.files.releaseSource(id).catch(() => {}); return }'],
   prefetch: [pdf, 'disableAutoFetch: true, disableStream: true', 'disableAutoFetch: false, disableStream: true'],
