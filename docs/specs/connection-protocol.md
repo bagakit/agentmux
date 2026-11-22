@@ -8,7 +8,7 @@
 
 Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcServiceOptions.connections` 注入一个 [`ConnectionPort`](../../packages/core/src/connections-contract.ts)；其中 `rooms`、`bindings`、`delivery`、`ingress`、`setup`、`enrollment`、`profile`、`metadata`、`service`、`applicationAccess`、`credential`、`receiver`、`api` 与删除方法都是可选子端口。某个子端口没有注入时，只有对应方法返回 `CONTROL_UNAVAILABLE`，其他方法、已有连接和 Agent 照常可用。
 
-一个 endpoint 没有注入 `ConnectionPort` 但配置了控制转发时，除 `connection.owner.inspect`（由本 endpoint 应答）和 `connection.credential.*`（只在持有连接器的 endpoint 执行，从不转发）外，请求转发到持有连接器的 Host；两者都没有时返回 `CONTROL_UNAVAILABLE`。`connection.owner.inspect` 报告本 endpoint 的注册情况：`local`（本 endpoint 持有连接器）、`forwarded`（只有转发入口）或 `unavailable`。这里的 `local` 指这个 endpoint，不是用户的本机；该读取不打开连接器数据库，不说明凭据、平台连接或投递状态，也不授予配置或成员管理权限。
+一个 endpoint 没有注入 `ConnectionPort` 但配置了控制转发时，除 `connection.owner.inspect`（由本 endpoint 应答）、`connection.credential.*` 和 `connection.link-preview`（只在持有连接器的 endpoint 执行）外，请求转发到持有连接器的 Host；两者都没有时返回 `CONTROL_UNAVAILABLE`。`connection.owner.inspect` 报告本 endpoint 的注册情况：`local`（本 endpoint 持有连接器）、`forwarded`（只有转发入口）或 `unavailable`。这里的 `local` 指这个 endpoint，不是用户的本机；该读取不打开连接器数据库，不说明凭据、平台连接或投递状态，也不授予配置或成员管理权限。
 
 连接器托管 Host 与 Binding 的执行 Host 是两个事实：前者持有应用、凭据和收发，后者运行 Agent。请求带有 Runtime fence 时，服务在派发或转发前校验它。
 
@@ -57,6 +57,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 方法：`connection.credential.store`、`connection.credential.inspect`。合同：[connection-credential-contract](../../packages/core/src/connection-credential-contract.ts)。
 
 `store` 接收 `{ operationId, secret }`，只返回 `{ credentialRef }`；`inspect` 返回原操作的引用或 `null`。没有任何方法能读回凭据值。CLI 只从 stdin 读取明文；凭据不应出现在参数、环境变量、输入文件、活动记录或诊断里。`null` 只是当前观察，不能证明在途写入一定没有提交。凭据查找失败时，通过连接记录中 `authentication` / `transport` 阶段的原因（`credential-missing`、`credential-format-unsupported`、`credential-unavailable`）和 `connection.diagnose` 的有限原因报告，不新增写入命令，也不授予管理权限。存储格式、权限和旧格式处理见 [Host 凭据存储](../../apps/host/credential-storage.md)。
+
+## 个人链接标题
+
+`connection.link-preview` 只接受原 Unix 用户和原 Runtime fence。用户使用 `amux connection link-preview --input FILE|-`，沿 [typed 入口](../../packages/core/src/connection-link-preview.ts)读取 `status`，选择准确应用的 Connection 与修订发起 `authorize`，随后用相同的 `authorizationId` 执行 `confirm`、`disable` 或读取精确 HTTPS 原地址的 `read`。
+
+确认完成前仅返回公开验证地址和供用户核对的 code。Host 以内存保留当前进程的个人授权，读取结果只含原 URL、授权 ID 和标题或当前不可用原因。原 user token、设备授权码、文档正文和浏览器 Cookie 没有公开字段。这项局部权限和 [原生应用 API](#原生-api) 分别成立。
 
 ## 服务策略
 
