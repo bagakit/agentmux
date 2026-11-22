@@ -502,10 +502,32 @@ describe('Goal plan graph', () => {
     expect(index.querySelector('[aria-current] strong')?.textContent).toBe('Node api')
     expect(graph()!.querySelector('[data-goal-time-row="d-api"][data-selected]')).not.toBeNull()
     expect(document.activeElement).not.toBe(graph()!.querySelector('.goal-plan__reading h3'))
+    expect(delivery.querySelector<HTMLDetailsElement>('.goal-delivery__form')?.open).toBe(false)
     const view = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'View delivery')!
     await act(async () => view.click())
     expect(document.activeElement).toBe(graph()!.querySelector('.goal-plan__reading h3'))
     expect(graph()!.querySelector('[data-goal-delivery="d-api"]')).toBe(delivery)
+    expect(delivery.querySelector<HTMLDetailsElement>('.goal-delivery__form')?.open).toBe(true)
+  })
+
+  it('opens the chosen original report and review when multiple deliveries await a decision', async () => {
+    seed(goal({ plan: plan([node('api'), node('ui', [], { criterionIds: ['ui'] })]), delegations: [reported('api'), reported('ui')] }))
+    await dom.render(<GlobalBoardSurface />)
+    const trigger = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Choose delivery')!
+    expect(graph()!.querySelector('[data-goal-delivery]')).toBeNull()
+    const menu = await openGoalMenu(trigger)
+    const choices = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(choices.map(choice => choice.textContent)).toEqual(['Node api', 'Node ui'])
+    await act(async () => choices[1]!.click())
+    await vi.waitFor(() => expect(menu.isConnected).toBe(false))
+    const reading = graph()!.querySelector('.goal-plan__reading')!
+    const exact = reading.querySelector('[data-goal-delivery="d-ui"]')!
+    expect(exact.querySelector('[data-goal-delivery-report="r-ui"]')?.textContent).toContain('Delivered ui')
+    expect(exact.querySelector<HTMLDetailsElement>('.goal-delivery__form')?.open).toBe(true)
+    expect(document.activeElement).toBe(reading.querySelector('h3'))
+    await act(async () => reading.querySelector<HTMLButtonElement>('.goal-plan__reading-header button')!.click())
+    expect(document.activeElement).toBe(trigger)
+    expect(graph()!.querySelectorAll('[data-goal-plan-node]')).toHaveLength(2)
   })
 
   it('highlights exactly one next step: requested changes first, then the first ready node', async () => {
