@@ -181,6 +181,7 @@ Provider / ACP 的语义状态和待处理的 Permission / Question 也是 Core 
 
 普通 Prompt 通过 `submitAgentPrompt` 投递。在第一次可能执行的调用之前，用 `agentPromptCondition(await client.refreshAgentSession(agentSessionId, expectedRun))` 读取该 Session 的准入条件，与 operationId、正文和 Run 一起存进调用方的发送意图。排队的消息到真正派发时才读取条件；重试和丢回执恢复复用存下的条件，不按最新状态重新绑定。
 
+- `@agentmux/core/input-receipt-projection` 的 `projectInputReceipt(prior, next)` 按原输入键和 generation 归并进展。冻结的投递身份发生冲突时返回明确错误，晚到的旧观察保留已确认回执。
 - `agentPromptNotApplied(session)` 依据 Core 的准入记录和分阶段回执，确认整个逻辑输入完全没有生效。这是该操作的稳定终局：用同一 ID 恢复会返回 `AGENT_PROMPT_INPUT_NOT_APPLIED` / `not_applied`，不会再次输入。用户下一次明确发送时，使用新的 operationId 和当前的 `agentPromptCondition`，原正文和拒绝记录保留。
 - 以下情况都不构成整个操作的终局，`unknown` / `partial` 仍沿原请求继续：本次调用写入零字节、准备失败、单独的重绘被拒、正文已接受而提交未完成。
 - `afterSubmissionId: null` 表示已确认没有前序准入，字段缺失表示未知。
