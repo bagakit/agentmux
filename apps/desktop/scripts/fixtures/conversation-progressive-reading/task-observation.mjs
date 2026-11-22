@@ -1,3 +1,6 @@
+// A fixed observation opportunity after Earlier becomes readable.
+export const POST_EARLIER_OBSERVATION_MS = 250
+
 /** Preserve original completed task entries without claiming coverage of the current snapshot task. */
 export function observeReadingTasks() {
   const longTasks = [], longTaskEntries = []

@@ -387,7 +387,12 @@ app.whenReady().then(async () => {
     }
     if (proofMode === 'continuity') {
       const latest = await ready('readingProof.latestWitness()')
-      const cut = await ready(`(() => { const owner=readingProof.consumer(); return owner?.watch.bound && !owner.inFlight && readingProof.nativeCut() })()`)
+      const cut = await ready(`(() => {
+        const owner = readingProof.consumer();
+        const cut = owner?.watch.bound && !owner.inFlight && readingProof.nativeCut();
+        if (cut) readingProof.mark('live-append-intent');
+        return cut;
+      })()`)
       const appended = appendRow(scene, 'continuity')
       const written = await append([appended])
       const live = await ready(`readingProof.nativeReadingWitness(${JSON.stringify(appended.payload.id)},true)`)
@@ -409,6 +414,10 @@ app.whenReady().then(async () => {
       result.taskMetrics = await taskMetrics()
       result.continuity = { latest, live, written, older, wheelAt: wheel.at, electron: process.versions.electron,
         olderReservePx: await read('document.querySelector(".activity-feed").scrollTop') }
+      // Keep the original whole-trial sample frozen. The same Renderer has a
+      // separate, fixed period to expose work deferred until after Earlier.
+      result.phaseObservation = await read(
+        `readingProof.observeAfterEarlier(${JSON.stringify(older.at)},${result.readingMetrics.frames.length},${JSON.stringify(older.windowId)})`)
       result.passed = true
       return
     }

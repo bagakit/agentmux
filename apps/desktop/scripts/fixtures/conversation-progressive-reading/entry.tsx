@@ -17,7 +17,7 @@ import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spati
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { draft, surfacePending, sceneRows, appendRow } from './scene.mjs'
 import { acceptedEarlierWindow, earlierRequestWindow } from './earlier-frame.mjs'
-import { observeReadingTasks } from './task-observation.mjs'
+import { observeReadingTasks, POST_EARLIER_OBSERVATION_MS } from './task-observation.mjs'
 import { mailboxMessageKey } from '../../../src/renderer/src/lib/session-mailbox-messages'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
@@ -87,8 +87,9 @@ api.spatial.onChange = listener => boundary.onSpatial(listener)
 const events: unknown[] = []
 const mark = (type: string, detail?: unknown) => {
   if (setup.continuity) {
-    events.push({ type, at: performance.now(), detail })
-    return
+    const at = performance.now()
+    events.push({ type, at, detail })
+    return at
   }
   const feed = document.querySelector<HTMLElement>('.activity-feed')
   const selected = (window as any).readingSelectedBody as HTMLElement | undefined
@@ -238,6 +239,48 @@ const frame = (now: number) => {
 }
 requestAnimationFrame(frame)
 const snapshotTasks = observeReadingTasks()
+let continuityActivityAt: number | undefined
+let continuityVisibility: DocumentVisibilityState | undefined
+let continuityHidden = false
+function observeAfterEarlier(earlierAt: number, frozenFrameCount: number, windowId: string) {
+  const activityAt = continuityActivityAt
+  if (activityAt === undefined) throw new Error('The original Activity intent is missing')
+  const deadline = earlierAt + POST_EARLIER_OBSERVATION_MS
+  return new Promise((resolve, reject) => {
+    let frame = 0
+    const stop = () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('visibilitychange', checkVisibility)
+    }
+    const checkVisibility = () => {
+      if (continuityVisibility === 'visible' && !continuityHidden && document.visibilityState === 'visible') return true
+      stop()
+      reject(new Error('The original reading workface was hidden during phase observation'))
+      return false
+    }
+    const sample = () => {
+      if (!checkVisibility()) return
+      if ((frameEnds.at(-1) ?? 0) < deadline) { frame = requestAnimationFrame(sample); return }
+      stop()
+      const tasks = snapshotTasks()
+      const consumer = readingConsumer()
+      const presented = Boolean(consumer?.matchesExpectedRun && consumer.accepted?.id === windowId &&
+        consumer.gates.enabled && consumer.gates.visible && consumer.gates.activityShown &&
+        consumer.viewport.connected && !consumer.viewport.hidden && consumer.viewport.width > 0 && consumer.viewport.height > 0)
+      resolve({ activityAt, earlierAt, deadline, visible: true, presented, frameEnds: frameEnds.slice(frozenFrameCount),
+        longTaskObservation: PerformanceObserver.supportedEntryTypes.includes('longtask'),
+        observedThrough: tasks.observation.observedThrough,
+        longTaskEntries: tasks.longTaskEntries.filter(task =>
+          task.startTime < deadline && task.startTime + task.duration > activityAt) })
+    }
+    // The original rAF sampler keeps running. This waits for its frame past the
+    // deadline without further DOM inspection or repeated IPC polling.
+    if (checkVisibility()) {
+      document.addEventListener('visibilitychange', checkVisibility)
+      frame = requestAnimationFrame(sample)
+    }
+  })
+}
 new MutationObserver(changes => {
   if (setup.continuity) {
     if (changes.some(change => change.target instanceof Element && change.target.closest('.activity-feed'))) mark('dom-commit')
@@ -258,7 +301,7 @@ let latestWitness: ReturnType<typeof nativeReadingWitness> = null
 function nativeReadingWitness(recordId: string, inViewport: boolean) {
   const viewport = feed()
   const body = viewport?.querySelector<HTMLElement>(`[data-native-record-id="${CSS.escape(recordId)}"] .log-turn__body`)
-  if (!viewport || !body?.textContent?.trim() || setup.directionInput && body.matches('.conversation-progressive-body__placeholder') ||
+  if (!viewport || !body?.textContent?.trim() || body.matches('.conversation-progressive-body__placeholder') ||
     body.querySelector('.conversation-progressive-body__placeholder')) return null
   const bounds = viewport.getBoundingClientRect(), rect = body.getBoundingClientRect()
   if (!rect.height || inViewport && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return null
@@ -312,6 +355,7 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   snapshotMetrics() {
     return { ...structuredClone(metrics), ...(setup.continuity ? { frameEnds: [...frameEnds] } : {}), ...snapshotTasks() }
   },
+  observeAfterEarlier,
   inFlightCalls() { return [...pendingCalls] },
   consumer: readingConsumer,
   directionState,
@@ -382,5 +426,9 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   async flush() { prepareRendererUpdate(); await request('flush') }
 }
 const root = createRoot(document.getElementById('root')!)
-if (setup.continuity) mark('activity-reading-start', { sessionId: ids.sessionId, regionId: 'reading-region' })
+if (setup.continuity) {
+  continuityVisibility = document.visibilityState
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') continuityHidden = true })
+  continuityActivityAt = mark('activity-reading-start', { sessionId: ids.sessionId, regionId: 'reading-region' })
+}
 root.render(<DesktopClientUiProvider><App /></DesktopClientUiProvider>)

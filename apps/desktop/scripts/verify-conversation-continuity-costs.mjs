@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { draft } from './fixtures/conversation-progressive-reading/scene.mjs'
+import { POST_EARLIER_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
 
 const scenes = ['dense', 'longbody']
 const fixtureDirectory = 'apps/desktop/scripts/fixtures/conversation-progressive-reading/'
@@ -19,11 +20,15 @@ function quantile(samples, p) {
   return ordered[Math.ceil(p * ordered.length) - 1] ?? null
 }
 
-function readingPhaseCosts({ frames, frameEnds, longTaskEntries }, phases) {
-  if (!frameEnds) return undefined
+function assertFrameTimeline(frames, frameEnds) {
   assert.equal(frameEnds.length, frames.length)
   assert.ok(frameEnds.every((end, index) => Number.isFinite(end) && frames[index] > 0 &&
     (index === 0 || Math.abs(end - frames[index] - frameEnds[index - 1]) < 0.05)), 'Frame deltas must share one Renderer timeline')
+}
+
+function readingPhaseCosts({ frames, frameEnds, longTaskEntries }, phases) {
+  if (!frameEnds) return undefined
+  assertFrameTimeline(frames, frameEnds)
   const overlap = (start, end, low, high) => Math.max(0, Math.min(end, high) - Math.max(start, low))
   return Object.fromEntries(Object.entries(phases).map(([name, [start, end]]) => {
     assert.ok(Number.isFinite(start) && Number.isFinite(end) && start <= end, `Invalid reading phase: ${name}`)
@@ -35,6 +40,51 @@ function readingPhaseCosts({ frames, frameEnds, longTaskEntries }, phases) {
     return [name, { elapsedMs: end - start, frames: intervals.length,
       frameP95: quantile(intervals, 0.95), frameP99: quantile(intervals, 0.99), blockingMs }]
   }))
+}
+
+export function readingObservationCosts(metrics, observation, { activityAt, latestAt, appendAt, liveAt, wheelAt, earlierAt }) {
+  const deadline = earlierAt + POST_EARLIER_OBSERVATION_MS
+  const boundaries = [activityAt, latestAt, appendAt, liveAt, wheelAt, earlierAt, deadline]
+  assert.ok(boundaries.every((at, index) => Number.isFinite(at) && (!index || at >= boundaries[index - 1])),
+    'Reading stages must share ordered Renderer times')
+  assert.ok(observation?.visible === true && observation.presented === true,
+    'Phase observation must keep the original reading workface visible')
+  assert.equal(observation.activityAt, activityAt, 'The absolute observation starts at the original Activity intent')
+  assert.equal(observation.earlierAt, earlierAt, 'The post-Earlier observation uses the original readable witness')
+  assert.equal(observation.deadline, deadline, 'Every trial observes the same post-Earlier opportunity')
+  assert.ok(metrics.frameEnds?.length && metrics.frameEnds.length === metrics.frames.length && observation.frameEnds?.length,
+    'The frozen and post-Earlier sequences must both contain actual Renderer frames')
+  assertFrameTimeline(metrics.frames, metrics.frameEnds)
+  const firstFrameAt = metrics.frameEnds[0] - metrics.frames[0]
+  const frameEnds = [...metrics.frameEnds, ...observation.frameEnds]
+  assert.ok(Number.isFinite(firstFrameAt) && frameEnds.every((end, index) =>
+    Number.isFinite(end) && end > (index ? frameEnds[index - 1] : firstFrameAt)), 'Renderer frames must advance on one continuous clock')
+  assert.ok(frameEnds.at(-1) >= deadline && Number.isFinite(observation.observedThrough) &&
+    observation.observedThrough >= frameEnds.at(-1), 'Renderer frames must actually cover the post-Earlier deadline')
+  const tasks = observation.longTaskEntries
+  assert.ok(observation.longTaskObservation === true && Array.isArray(tasks) &&
+    tasks.every(task => Number.isFinite(task.startTime) && Number.isFinite(task.duration) &&
+    task.duration >= 50 && task.startTime < deadline && task.startTime + task.duration > activityAt &&
+    task.startTime + task.duration <= observation.observedThrough), 'Expected completed long tasks overlapping the original reading window')
+  const containsTask = new Set(tasks.map(task => `${task.startTime}:${task.duration}`))
+  assert.ok(metrics.longTaskEntries.every(task => task.startTime >= deadline || task.startTime + task.duration <= activityAt ||
+    containsTask.has(`${task.startTime}:${task.duration}`)), 'Extended observation must keep the already observed in-window long tasks')
+
+  const gaps = frameEnds.map((end, index) => [index ? frameEnds[index - 1] : firstFrameAt, end])
+  // Frames may first start after Activity intent. Retain the original wait for
+  // that first opportunity separately from full intervals between rAF callbacks.
+  const firstFrameWaitMs = Math.max(0, firstFrameAt - activityAt)
+  const names = ['activityToLatest', 'latestToAppend', 'appendToDom', 'appendToWheel', 'wheelToEarlier', 'afterEarlier']
+  const overlap = (start, end, low, high) => Math.max(0, Math.min(end, high) - Math.max(start, low))
+  return { firstFrameWaitMs, deadline, observedThrough: observation.observedThrough,
+    stages: Object.fromEntries(names.map((name, index) => {
+      const [start, end] = [boundaries[index], boundaries[index + 1]]
+      const maxFrameGapMs = gaps.reduce((max, [from, to]) => overlap(from, to, start, end) ? Math.max(max, to - from) : max, 0)
+      const frameExcessMs = gaps.reduce((total, [from, to]) => total + overlap(from + 50, to, start, end), 0)
+      const blockingMs = tasks.reduce((total, task) =>
+        total + overlap(task.startTime + 50, task.startTime + task.duration, start, end), 0)
+      return [name, { elapsedMs: end - start, maxFrameGapMs, frameExcessMs, blockingMs }]
+    })) }
 }
 
 function fixtureInputs(receipt) {
@@ -137,9 +187,19 @@ function trial(receipt, scene) {
     wheelToEarlier: [wheelAt, older.at],
     earlierReplyToDom: [olderReply, older.at],
   })
+  let absolutePhases
+  if (actual.phaseObservation !== undefined) {
+    const appends = actual.events.filter(event => event.type === 'live-append-intent')
+    assert.equal(appends.length, 1, 'The native append has one original Renderer intent')
+    assert.ok(actual.events.some(event => event.type === 'wheel' && event.at === wheelAt && event.detail?.trusted && event.detail.deltaY < 0),
+      'Earlier observation starts at the original trusted wheel input')
+    absolutePhases = readingObservationCosts(actual.readingMetrics, actual.phaseObservation, {
+      activityAt: readingStartedAt, latestAt: latest.at, appendAt: appends[0].at, liveAt: live.at, wheelAt, earlierAt: older.at })
+  }
   return { candidate: receipt.candidate, startedAt: receipt.startedAt, completedAt: receipt.completedAt,
     electron, pid: actual.pid,
-    costs, ...(phaseCosts ? { phaseCosts } : {}), olderReservePx, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
+    costs, ...(phaseCosts ? { phaseCosts } : {}), ...(absolutePhases ? { absolutePhases } : {}),
+    olderReservePx, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
 }
 
 function distributions(pairs) {
@@ -174,6 +234,10 @@ async function compare(input, expectedCandidate) {
   assert.equal(new Set(receipts.map(([, candidate]) => candidate.candidate)).size, 1)
   const candidateCommit = receipts[0][1].candidate
   if (expectedCandidate) assert.equal(candidateCommit, expectedCandidate, 'The candidate receipts must belong to the current checkout HEAD')
+  const phaseObservations = receipts.flat().flatMap(receipt =>
+    receipt.phases.map(phase => phase.actual.phaseObservation !== undefined))
+  assert.ok((!expectedCandidate && phaseObservations.every(value => !value)) || phaseObservations.every(Boolean),
+    'Current paired trials must all cover the fixed post-Earlier window. Historical trials without it can be read together offline.')
   const restartReceipt = JSON.parse(await readFile(path.resolve(path.dirname(input), restart), 'utf8'))
   const restored = verifyConversationRestart(restartReceipt, candidateCommit)
   assert.deepEqual(fixtureInputs(restartReceipt), harness, 'Restart and paired executions must use the same reading fixture inputs')
@@ -194,6 +258,7 @@ async function compare(input, expectedCandidate) {
     return { scene, trials, metrics, regressions: Object.keys(metrics).filter(metric => metrics[metric].sustainedRegression) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
+    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Full Renderer frame intervals are reported in each stage they intersect. Frame and task excess after 50ms is apportioned by overlap. Post-Earlier uses a fixed observed opportunity. These additional measurements do not change the original gate.' } : {}),
     scenes: summary, restored, fixtureInputs: harness, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
