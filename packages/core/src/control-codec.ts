@@ -1961,7 +1961,7 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
   }
   if (operation === 'browser.history') {
     if (!Array.isArray(result.operations) || result.operations.length > 10_000) throw new AgentMuxError('Control browser history is invalid.', 'CONTROL_PROTOCOL_ERROR')
-    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { operations: result.operations.map(browserOperation) } }
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { operations: result.operations.map(browserOperation), ...(result.warning === undefined ? {} : { warning: text(result.warning, 'Browser history warning', 'CONTROL_PROTOCOL_ERROR') }) } }
   }
   if (operation === 'browser.replay') {
     if (result.mode === 'preview') {

@@ -56,6 +56,7 @@ export class BrowserOperationFileStore implements BrowserOperationJournalStore {
         if (header === null) {
           if (this.existed) throw new Error('Original Browser journal is temporarily missing.')
           this.loaded = true
+          this.unavailable = false
           return { version: BROWSER_OPERATION_JOURNAL_VERSION, operations: [], events: [] }
         }
         this.existed = true

@@ -981,7 +981,7 @@ export type AgentMuxControlResult =
   | { operation: 'browser.release'; receipt: AgentMuxBrowserReleaseReceipt }
   | ({ operation: 'browser.agent-workspace.prepare' } & import('./browser-agent-workspace.js').BrowserAgentWorkspaceResult)
   | ({ operation: 'browser.targets' } & AgentMuxBrowserTargetsResult)
-  | { operation: 'browser.history'; operations: AgentMuxControlBrowserOperation[] }
+  | { operation: 'browser.history'; operations: AgentMuxControlBrowserOperation[]; warning?: string }
   | {
       operation: 'browser.replay'
       mode: 'run' | 'step'

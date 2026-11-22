@@ -954,7 +954,7 @@ export async function registerIpc(args: {
   ): Promise<AgentMuxControlResult> => {
     if (request.operation === 'browser.targets') return { operation: request.operation, ...await readBrowserTargets(request.workspaceId) }
     if (request.operation === 'browser.history') return projectBrowserControlResult({ operation: request.operation,
-      operations: await browsers.listOperationHistory(request.browserId) })
+      ...await browsers.readOperationHistory(request.browserId) })
     if (request.operation === 'browser.operation') return projectBrowserControlResult({ operation: request.operation,
       ...(request.resultRead
         ? await readBrowserOperationResult(request.operationId, request.resultRead, { getOperation: id => browsers.getOperation(id), readStepResult: readRetainedStepResult })

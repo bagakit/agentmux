@@ -3428,6 +3428,11 @@ export class BrowserViewManager {
     })
   }
 
+  async readOperationHistory(browserId?: string) {
+    const operations = await this.listOperationHistory(browserId), warning = this.operationJournal?.getPersistenceWarning()
+    return { operations, ...(warning ? { warning } : {}) }
+  }
+
   async listOperationHistory(browserId?: string): Promise<BrowserOperation[]> {
     return this.operationJournal ? await this.operationJournal.list(browserId) : []
   }

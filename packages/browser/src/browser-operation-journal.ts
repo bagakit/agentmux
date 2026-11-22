@@ -157,6 +157,7 @@ export class BrowserOperationJournal {
   private readonly maxEvents: number
   private readonly onPersistenceChange: JournalOptions['onPersistenceChange']
   private loadWarning: string | undefined
+  private reloading: Promise<void> | undefined
   private saveWarning: { revision: number; message: string } | undefined
   private persistenceRetry: Promise<boolean> | undefined
   /** 序号属于实际事件引用；裁剪可从中间移除事件，不能从数组下标反推。重启后重新发号。 */
@@ -366,13 +367,14 @@ export class BrowserOperationJournal {
 
   async list(browserId?: string): Promise<BrowserOperation[]> {
     await this.ready()
-    if (browserId === undefined) return historyWindow(this.document.operations, this.maxOperations, protectedInHistory).map(cloneOperation)
     if (this.loadWarning) {
-      throw new Error('Original Browser history could not be loaded. Restore its storage and reopen the journal; live Browser work remains available.')
+      this.reloading ??= this.load().finally(() => { this.reloading = undefined })
+      await this.reloading
     }
+    if (browserId === undefined) return historyWindow(this.document.operations, this.maxOperations, protectedInHistory).map(cloneOperation)
 
     const resident = this.document.operations.filter(operation => operation.browserId === browserId)
-    const originalIds = this.saveStore.loadedBrowserOperations?.(browserId)
+    const originalIds = this.loadWarning ? undefined : this.saveStore.loadedBrowserOperations?.(browserId)
     if (!originalIds?.length) return historyWindow(resident, this.maxOperations, protectedInHistory).map(cloneOperation)
 
     // Every original active or indeterminate operation is already resident. A cold
@@ -497,30 +499,30 @@ export class BrowserOperationJournal {
   }
 
   private async load(): Promise<void> {
+    const previous = this.persistenceStatus()
+    let history: BrowserOperationJournalDocument
     try {
       const loaded = await this.saveStore.load({ maxOperations: this.maxOperations, protectedPhases: [...ACTIVE_PHASES, 'indeterminate'] })
-      if (loaded && isJournalDocument(loaded)) {
-        this.document = normalizeDocument(loaded)
-      } else {
-        this.document = emptyDocument()
-        this.loadWarning = 'Browser activity history is unavailable because its journal is damaged or unreadable.'
-        this.publishPersistenceChange(null)
+      if (!loaded || !isJournalDocument(loaded)) throw new Error('The original journal is damaged or unreadable.')
+      history = normalizeDocument(loaded)
+      const restored = new Set(history.operations.map(operation => operation.id))
+      for (const id of this.operations.keys()) if (restored.has(id) || this.saveStore.hasLoadedOperation?.(id)) {
+        throw new Error('An original stored operation and a live operation have the same identity. Both histories are retained.')
       }
     } catch (error) {
-      this.document = emptyDocument()
       this.loadWarning = `Browser activity history is unavailable: ${error instanceof Error ? error.message : String(error)}`
-      this.publishPersistenceChange(null)
-      // 这条早退臂不必补号：`emptyDocument()` 没有事件，而 `sequenced` 的初值本来就是 0，
-      // 两者已经一致。写一句 `this.sequenced = 0` 只是把同一个事实说两遍。
+      this.publishPersistenceChange(previous)
       return
     }
-    for (const operation of this.document.operations) this.indexOperation(operation)
-    for (const event of this.document.events) {
-      this.eventFacts.set(event, { sequence: ++this.sequenced, published: true })
-    }
+    this.loadWarning = undefined
+    this.document.operations = [...history.operations, ...this.document.operations]
+    this.document.events = [...history.events, ...this.document.events]
+    this.publishPersistenceChange(previous)
+    for (const operation of history.operations) this.indexOperation(operation)
+    for (const event of history.events) this.eventFacts.set(event, { sequence: ++this.sequenced, published: true })
     let recovered = false
     const at = this.now()
-    for (const operation of this.document.operations) {
+    for (const operation of history.operations) {
       if (!ACTIVE_PHASES.has(operation.phase)) continue
       operation.phase = 'indeterminate'
       operation.finishedAt = at
@@ -541,11 +543,11 @@ export class BrowserOperationJournal {
       this.markDirty(operation)
       recovered = true
     }
-    if (recovered) {
+    if (recovered || this.dirtyOperations.size || this.dirtyEvents.size) {
       this.trim()
       await this.persist()
     }
-    for (const event of this.document.events) this.eventFacts.get(event)!.published = true
+    for (const event of this.document.events) if (event.type === 'operation-recovered') this.eventFacts.get(event)!.published = true
   }
 
   private indexOperation(operation: BrowserOperation): void {
@@ -646,6 +648,7 @@ export class BrowserOperationJournal {
 
   private persist(operation?: BrowserOperation, step?: BrowserOperationStep): Promise<boolean> {
     if (operation) this.markDirty(operation, step)
+    if (this.loadWarning) return Promise.resolve(false)
     return (async () => {
       // Capture exact immutable facts at the transaction boundary. Concurrent changes acquire new
       // references; an ACK only clears the facts included in this save, never later mutations.
