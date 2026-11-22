@@ -106,7 +106,7 @@ describe('Note graph original owner through Renderer, preload and scoped Main ob
       const signal=options!.signal!;signals.set(noteId,signal);if(signals.size===2)entered.resolve()
       await new Promise<void>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));throw new Error('Unreachable')
     }}
-    const requests=new NotebookObservationRequests({read:async()=>state,readLibrary:async()=>({state,libraryId:'library'})},owner),a=new Sender(),b=new Sender()
+    const requests=new NotebookObservationRequests({readLibrary:async()=>({state,libraryId:'library'})},owner),a=new Sender(),b=new Sender()
     const first=requests.content(a,{requestId:'same',noteId:'a'}),second=requests.content(b,{requestId:'same',noteId:'b'});const firstResult=first.catch(e=>e),secondResult=second.catch(e=>e)
     await entered.promise;requests.cancel(a,'same');await firstResult;expect(signals.get('b')!.aborted).toBe(false)
     b.emit('did-start-navigation',{isMainFrame:false,isSameDocument:false});expect(signals.get('b')!.aborted).toBe(false)
@@ -116,7 +116,7 @@ describe('Note graph original owner through Renderer, preload and scoped Main ob
   })
   it('cancels a pending catalog read before invoking the original scanner, and rejects duplicate active request IDs',async()=>{
     const captured=deferred<ReturnType<typeof emptyNotebookState>>(),entered=deferred<void>(),graph=vi.fn()
-    const requests=new NotebookObservationRequests({read:()=>{entered.resolve();return captured.promise},readLibrary:vi.fn()},{resolve:vi.fn(),graph,content:vi.fn()}),sender=new Sender()
+    const requests=new NotebookObservationRequests({readLibrary:async()=>{entered.resolve();return {state:await captured.promise,libraryId:'library'}}},{resolve:vi.fn(),graph,content:vi.fn()}),sender=new Sender()
     const pending=requests.graph(sender,{requestId:'original',params:{}});const result=pending.catch(e=>e);await entered.promise
     await expect(requests.graph(sender,{requestId:'original',params:{}})).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
     requests.cancel(sender,'original');captured.resolve(emptyNotebookState());expect((await result).name).toBe('AbortError');expect(graph).not.toHaveBeenCalled();expect(sender.listenerCount('destroyed')).toBe(0)

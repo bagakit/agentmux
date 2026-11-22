@@ -34,6 +34,55 @@ async function fixture(){
 }
 
 describe('original Markdown corpus public consumer',()=>{
+  it('confirms only an unchanged external move into a selected Host directory through the real catalog CLI', async () => {
+    const f = await fixture(), actor = { kind: 'user' as const, id: 'fixture' }
+    const remoteDirectory = await realpath(await mkdtemp(join(tmpdir(), 'amx-note-destination-')))
+    roots.push(remoteDirectory)
+    const remote = { id: 'remote-notes', name: 'Remote', hostId: 'remote', kind: 'folder' as const, path: remoteDirectory }
+    const from = { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/target.recall.md' }
+    const to = { hostId: remote.hostId, workspaceId: remote.id, workspacePath: remote.path, path: 'moved.recall.md' }
+    let selected: string | null = null, available = true
+    const owner = new NotebookObservationOwner({ files: f.files, workspace: id => id === remote.id ? available ? remote : undefined : id === f.workspace.id ? f.workspace : undefined,
+      recoveryRoots: libraryId => selected === libraryId ? [{ ...to, path: '.' }] : [] })
+    const store = new AgentMuxNotebookStore(join(f.root, 'confirm-index.json'), undefined, { verifyExternalRelocation: owner.verifyExternalRelocation.bind(owner) })
+    const registered = await store.apply({ expectedRevision: 0, operationId: 'register-original', change: { kind: 'register', title: 'Shared title', noteId: 'target', resource: from } }, actor)
+    const { libraryId } = await store.readLibrary()
+    expect(libraryId).toBeTruthy()
+    await rename(join(f.root, from.path), join(remoteDirectory, to.path))
+    const server = new AgentMuxControlServer({ socketPath: join(f.root, 'confirmation.sock'), coreClients: () => [], notebookStore: store, notebookObservation: owner })
+    servers.push(server)
+    await server.start()
+    const run = (...args: string[]) => runCompiledObjectCli(args, objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }))
+    const read = async () => {
+      const result = await run('notebook', 'inspect', '--note', 'target', '--content')
+      expect(result.code, result.stderr).toBe(0)
+      return JSON.parse(result.stdout).result.content
+    }
+    expect(await read()).toMatchObject({ status: 'missing', resource: from })
+    selected = libraryId
+    const recovered = await read()
+    expect(recovered).toMatchObject({ status: 'read', resource: to, relocatedFrom: from, relocationRoot: { ...to, path: '.' } })
+    expect(await store.read()).toEqual(registered)
+    available = false
+    expect(await read()).toMatchObject({ status: 'unknown', resource: from })
+    available = true
+    const change = { kind: 'relocate', noteId: 'target', from, resource: to, external: { libraryId, revision: recovered.revision } }
+    const apply = () => run('notebook', 'apply', '--revision', String(registered.revision), '--operation-id', 'confirm-checked-location', '--change-json', JSON.stringify(change))
+    await writeFile(join(remoteDirectory, to.path), body('target', 'Modified title', 'New saved bytes'))
+    const stale = await apply()
+    expect(stale.code).not.toBe(0)
+    expect(JSON.parse(stale.stderr).error.code).toBe('NOTEBOOK_RELOCATION_CHANGED')
+    expect(await store.read()).toEqual(registered)
+    await writeFile(join(remoteDirectory, to.path), f.originals['target.recall.md'])
+    const applied = await apply()
+    expect(applied.code, applied.stderr).toBe(0)
+    expect((await store.read()).pages.target?.resource).toEqual(to)
+    await rename(join(remoteDirectory, to.path), join(remoteDirectory, 'moved-again.recall.md'))
+    const repeated = await apply()
+    expect(repeated.code, repeated.stderr).toBe(0)
+    expect((await store.read()).trail.filter(entry => entry.action === 'relocated')).toHaveLength(1)
+  }, 20_000)
+
   it('uses one relocation scan for cross-Notebook links through the real CLI and Desktop snapshot', async () => {
     const f = await fixture()
     const actor = { kind: 'user' as const, id: 'fixture' }
