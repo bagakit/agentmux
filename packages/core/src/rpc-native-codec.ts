@@ -1,3 +1,4 @@
+import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
 import { parseAgentInformationInspect, parseAgentInformationInspection } from './agent-information.js'
 import { parseAgentTakeoverCancellation, parseAgentTakeoverCancellationResult } from './agent-takeover-cancellation.js'
 import { parseRpcAgentSession, normalizeAgentInteractionRequest } from './agent-session-codec.js'
@@ -371,6 +372,7 @@ function activity(value: unknown): void {
 export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, params: unknown,
   credentials?: AgentMuxRpcCredentials): Record<string, unknown> {
   try {
+    if (method === 'agent.recovery.activity') return parseRecoveryActivitySnapshot(value, parseRecoveryActivityQuery(params).hostId)
     if (Object.hasOwn(FOCUS_METHODS, method)) return parseFocusResult(method as FocusMethod, value, parseFocusParams(method as FocusMethod, params)) as unknown as Record<string, unknown>
     if (isNameControlMethod(method)) return parseNameControlResult(method, value, parseNameControlParams(method, params)) as unknown as Record<string, unknown>
     if (method === 'space.member.call') {

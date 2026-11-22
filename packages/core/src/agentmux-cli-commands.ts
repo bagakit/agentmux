@@ -1,3 +1,4 @@
+import { parseRecoveryActivityQuery } from './agent-session-recovery/activity.js'
 import { parseAgentInformationInspect } from './agent-information.js'
 import { parseMessageReplySelector } from './agent-message-query.js'
 import { parseAgentConfigurationInspect, parseAgentConfigurationSet } from './agent-configuration.js'
@@ -504,6 +505,11 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
       if (!(typeof nativeRequestId === 'string' || typeof nativeRequestId === 'number' && Number.isSafeInteger(nativeRequestId))) invalid('--request-json requires the original JSON string or safe integer.')
       return { hostId: id(f, '--host', true), bindingId: id(f, '--binding', true), streamGeneration: id(f, '--generation', true), nativeRequestId }
     }, 'Requires a transport-authenticated user or device. Use the exact original machine-protocol Host, binding, generation and request ID; JSON 0 and JSON "0" identify different operations. Returns metadata or null, never request or response bytes. Unknown outcome does not authorize replay, a new request ID or a new generation. local means the receiving Core Host; no other Host is searched.'),
+  command('agent.recovery.activity', '--host ID [--since-ms UNIX_MS]', 'Read the exact Host’s recovery queue, original receipts and coverage.',
+    { '--host': 'data', '--since-ms': 'value' }, f => {
+      const since = value(f, '--since-ms')
+      return parseRecoveryActivityQuery({ hostId: id(f, '--host', true), ...(since === undefined ? {} : { since: /^\d+$/u.test(since) ? Number(since) : NaN }) })
+    }, 'Requires an authenticated person or device. The retained coverage starts at this Core recovery observer or at the oldest retained event after truncation. Queue or Start slots do not prove native recovery. Use agent inspect with the event’s original Session for its full receipt. Reads never start, retry or send input.'),
   command('agent.inspect', '(--session ID|--run ID|--provider-native ID --provider ID|--acp-native ID --adapter ID)', 'Inspect the service routeHostId, original Core identity and Desktop display facts separately.',
     { '--session': 'data', '--run': 'data', '--provider-native': 'data', '--provider': 'data', '--acp-native': 'data', '--adapter': 'data' }, f => ({ target: inspectTarget(f) }),
     'status.observation.semantic aggregates original main and child activity; mainSession and subagentSessions retain separate native observations. status.session.semanticStatus.failure carries code, message, recovery, nativeTurnId and available nativeCode/httpStatusCode. Failed turns retain their original healthy Run; observation errors are reported separately.'),

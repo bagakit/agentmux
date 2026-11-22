@@ -7589,6 +7589,10 @@ export class AgentMuxClient {
     return { session: this.requireAgentSession(agentSessionId), attached }
   }
 
+  readRecoveryActivity(since?: number) {
+    return this.recovery.readActivity(since)
+  }
+
   async ensureAgentContinuity(
     input: AgentMuxAgentContinuityInput, context?: AgentInputCallContext
   ): Promise<AgentMuxAgentContinuityResult> {

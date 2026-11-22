@@ -1,3 +1,4 @@
+import { RecoveryActivity } from './activity.js'
 import { parseStandingIntentReference } from '../automatic-input-source.js'
 import { performAgentContinuity } from './continuity-attempt.js'
 import { AgentSessionRunLifecycle } from './lifecycle.js'
@@ -41,6 +42,7 @@ function creationFrontendIntent(session: AgentMuxStoredAgentSession): string | u
 
 /** One recovery owner over the original Session/Runtime/Provider authorities. */
 export class AgentSessionRecoveryService {
+  private readonly activity = new RecoveryActivity()
   private readonly continuityInputs: AgentSessionContinuityInputs
   private readonly continuityInputsUnsubscribe: () => void
   private readonly continuitySupervisor: AgentSessionContinuitySupervisor
@@ -103,14 +105,22 @@ export class AgentSessionRecoveryService {
         ports: this.ports, supervisor: this.continuitySupervisor, lifecycle: this.lifecycle,
         reconciler: this.reconciler, signal: this.lifetime.signal, ...(startupObservation ? { startupObservation } : {})
       }, input, intentOperationId, inputContextSource, captured),
+      activity: (lane, event) => this.activity.queue(lane, event),
       failed: (agentSessionId, error, run) => this.ports.events.publisher.publish({ type: 'agent-error', agentSessionId,
         code: 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED', message: `Original recovery observation is unconfirmed. The Session, Run and input are retained. ${error instanceof Error ? error.message : String(error)}`,
         evidence: { source: 'agentmux', observedAt: Date.now(), ...(run ? { run } : {}) } })
     })
     this.lifecycle = new AgentSessionRunLifecycle(this.ports, this.continuitySupervisor, this.reconciler, this.lifetime.signal)
     this.continuityInputsUnsubscribe = this.ports.events.publisher.onStatusEvent(event => {
-      if (event.type === 'agent-session') this.continuityInputs.observe(this.ports.sessions.registry.get(event.session.agentSessionId))
+      if (event.type !== 'agent-session') return
+      const session = this.ports.sessions.registry.get(event.session.agentSessionId)
+      this.activity.receipt(session)
+      this.continuityInputs.observe(session)
     })
+  }
+
+  readActivity(since?: number) {
+    return this.activity.snapshot(since, this.continuitySupervisor.queueSnapshot())
   }
 
   /** Report what the exact ended Run can resume now, without creating a recovery attempt. */

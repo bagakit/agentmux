@@ -1011,7 +1011,7 @@ export async function performAgentContinuity(
       reason: 'start-capacity', evidence, continuity: structuredClone(startupObservation.receipt) }
   }
   if (dependency === undefined) return await start()
-  const release = startupObservation ? undefined : supervisor.tryStartupStart(dependency)
+  const release = startupObservation ? undefined : supervisor.tryStartupStart(dependency, { key: receipt.agentSessionId, operation: receipt.intentOperationId ?? receipt.operationId })
   if (!release) return pending('start-capacity', evidence)
   let outcome: RecoveryCheck = 'finished'
   try {

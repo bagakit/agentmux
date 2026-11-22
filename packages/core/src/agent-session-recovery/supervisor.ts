@@ -1,4 +1,4 @@
-import { RecoveryQueue, type RecoveryCandidate, type RecoveryCheck } from '@agentmux/resurge'
+import { RecoveryQueue, type RecoveryCandidate, type RecoveryCheck, type RecoveryQueueEvent } from '@agentmux/resurge'
 import { optionalInputEpoch } from '../agent-prompt-condition.js'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -21,6 +21,7 @@ type Dependencies = {
   update(session: AgentMuxStoredAgentSession, change: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession): Promise<AgentMuxStoredAgentSession>
   perform(input: AgentMuxAgentContinuityInput, intentOperationId?: string, inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource,
     captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture, startupObservation?: StartupRecoveryObservation): Promise<AgentMuxAgentContinuityResult>
+  activity?(lane: 'observation' | 'start', event: RecoveryQueueEvent): void
   failed(id: string, error: unknown, run?: AgentMuxRunRef): void
 }
 const sameRun = (a: AgentMuxRunRef, b: AgentMuxRunRef) => a.runId === b.runId
@@ -169,10 +170,12 @@ export class AgentSessionContinuitySupervisor {
   private readonly watchErrors = new Map<string, { run: string; error: AgentMuxError }>()
   private readonly observationController = new AbortController()
   private readonly startupObservations = new RecoveryQueue(startupObservationSchedule,
-    candidate => this.sampleStartup(candidate), (candidate, error) => this.deps.failed(candidate.key, error))
+    candidate => this.sampleStartup(candidate), (candidate, error) => this.deps.failed(candidate.key, error),
+    event => this.deps.activity?.('observation', event))
   private readonly readyStartupStarts = new Map<string, { source: RecoveryCandidate; start: () => Promise<AgentMuxAgentContinuityResult> }>()
   private readonly startupStarts = new RecoveryQueue(startupStartSchedule,
-    candidate => this.dispatchStartupStart(candidate), (candidate, error) => this.deps.failed(candidate.key, error))
+    candidate => this.dispatchStartupStart(candidate), (candidate, error) => this.deps.failed(candidate.key, error),
+    event => this.deps.activity?.('start', event))
   private disposed = false
   constructor(private readonly deps: Dependencies) {}
 
@@ -392,8 +395,12 @@ export class AgentSessionContinuitySupervisor {
     }
   }
 
-  tryStartupStart(dependency: string): ((outcome: RecoveryCheck) => void) | undefined {
-    return this.startupStarts.tryAcquire(dependency)
+  tryStartupStart(dependency: string, subject?: Pick<RecoveryCandidate, 'key' | 'operation'>): ((outcome: RecoveryCheck) => void) | undefined {
+    return this.startupStarts.tryAcquire(dependency, subject)
+  }
+
+  queueSnapshot() {
+    return { observation: this.startupObservations.snapshot(), start: this.startupStarts.snapshot() }
   }
 
   private enqueueStartupStart(session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation): void {

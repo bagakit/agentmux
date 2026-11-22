@@ -1,3 +1,4 @@
+import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
 import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberOrigin, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult } from './mote/group-member-origin.js'
 import { delegatedMoteGroupMember } from './host-route-gateway.js'
 import { MOTE_GROUP_THREAD_CALL, MOTE_GROUP_THREAD_DISCUSSION_CLAIM, isMoteGroupThreadMethod, moteGroupDiscussionBodyDigest,
@@ -260,6 +261,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
     remoteTransportObservation?: import('./hosted-client-contract.js').AgentMuxHostedClient['remoteTransportObservation']
     agentSessionResourceSnapshot?: AgentMuxClient['agentSessionResourceSnapshot']
     runningSavedAgentResourceSnapshot?: AgentMuxClient['runningSavedAgentResourceSnapshot']
+    readRecoveryActivity?: AgentMuxClient['readRecoveryActivity']
     forwardRpc?: import('./hosted-client-contract.js').AgentMuxHostedForwardRpc
     subscribeRpc?: import('./hosted-client-contract.js').AgentMuxHostedSubscribeRpc
     handOff(...args: Parameters<AgentMuxClient['handOff']>):
@@ -582,6 +584,7 @@ const NATIVE_FIELDS = {
   'agent.role.register': ['role', 'providerId'], 'agent.role.resolve': ['role', 'workspacePath'],
   'agent.input.changes': ['hostId', 'agentSessionId', 'limit', 'cursor', 'after'],
   'agent.input.epoch': ['hostId'],
+  'agent.recovery.activity': ['hostId', 'since'],
   'agent.input.ls': ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes'],
   'agent.input.submit': AGENT_INPUT_SUBMIT_FIELDS,
   'agent.progress.list': ['target','operationId'],
@@ -2487,6 +2490,32 @@ export class AgentMuxRpcService {
       })
       await assertRoute()
       return parseProviderProbeObservation({ ...result, routeHostId: hostId }, query) as AgentMuxRpcResult<M>
+    }
+    if (method === 'agent.recovery.activity') {
+      const input = parseRecoveryActivityQuery(params)
+      if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind)) {
+        throw new AgentMuxError('Recovery activity requires an authenticated user or device.', 'CONTROL_PERMISSION_DENIED')
+      }
+      if (!this.ports.coreClients && !this.local) {
+        throw new AgentMuxError('The original recovery observer is unavailable. No Runtime was started.', 'CONTROL_UNAVAILABLE')
+      }
+      const targets = async () => (await this.clients(input.hostId, { signal: context.signal })).filter(entry => entry.hostId === input.hostId)
+      const original = await targets()
+      const client = original.length === 1 ? original[0]!.client : undefined
+      if (!client || this.endpointUnverified(client)) {
+        throw new AgentMuxError('The original recovery Host is unavailable or ambiguous.', 'CONTROL_UNAVAILABLE')
+      }
+      const query = { ...input, hostId: 'local' }
+      const observed = this.ports.callOriginalCore
+        ? await this.ports.callOriginalCore(input.hostId, 'agent.recovery.activity', query, context)
+        : client.forwardRpc ? await client.forwardRpc('agent.recovery.activity', query, context) : client.readRecoveryActivity?.(input.since)
+      if (!observed) throw new AgentMuxError('The original Host does not expose recovery activity.', 'CONTROL_UNAVAILABLE')
+      const current = await targets()
+      context.signal?.throwIfAborted()
+      if (current.length !== 1 || current[0]?.client !== client) {
+        throw new AgentMuxError('The recovery observation Host changed. Refresh the exact Host.', 'HOST_CONFIGURATION_CHANGED')
+      }
+      return { ...parseRecoveryActivitySnapshot(observed, 'local'), hostId: input.hostId } as AgentMuxRpcResult<M>
     }
     if (method === 'agent.provider.ls') {
       const query = parseProviderCatalogQuery(params)

@@ -366,6 +366,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'agent.role.register': { role: string; providerId?: string }
   'agent.role.resolve': { role: string; workspacePath?: string }
   'agent.input.changes': import('./agent-input-changes.js').AgentInputChangesRead & { hostId: string }
+  'agent.recovery.activity': import('./agent-session-recovery/activity.js').RecoveryActivityQuery
   'agent.input.epoch': { hostId: string }
   'agent.input.ls': import('./agent-input-mailbox.js').AgentInputMailboxRead & { hostId: string }
   'agent.input.submit': import('./agent-input-submit.js').AgentInputSubmit
@@ -510,6 +511,7 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'agent.role.register': { binding: AgentRoleBinding }
   'agent.role.resolve': { binding: AgentRoleBinding }
   'agent.input.changes': import('./agent-input-changes.js').AgentInputChangesPage & { hostId: string }
+  'agent.recovery.activity': import('./agent-session-recovery/activity.js').RecoveryActivitySnapshot
   'agent.input.epoch': { hostId: string; inputEpoch: string | null }
   'agent.input.ls': import('./agent-input-mailbox.js').AgentInputMailboxPage & { hostId: string }
   'agent.input.submit': import('./agent-input-submit.js').AgentInputSubmitResult
@@ -637,7 +639,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   'agent.conversation.snapshot.ls': 'long', 'agent.conversation.snapshot.release': 'short', whoami: 'short', 'skill.ls': 'long', 'agent.ls': 'short', 'agent.inspect': 'short', 'agent.creation.inspect': 'short', 'agent.creation.resolve': 'long', 'agent.takeover.cancel': 'long', 'agent.takeover.cancel.inspect': 'short', 'agent.creation.continue': 'short', 'agent.execution.inspect': 'short', 'agent.execution.admit': 'long', 'agent.execution.create': 'long', 'agent.execution.continue': 'long', 'agent.execution.binding': 'short', 'agent.execution.watch': 'short', 'agent.execution.rejoin': 'long', 'agent.restart': 'long', 'agent.restart.inspect': 'short', 'agent.stop.inspect': 'short', 'agent.refresh': 'short', 'agent.continuity.control': 'short', 'agent.native.confirm': 'long', 'agent.native.ls': 'long', 'agent.native.history': 'long', 'agent.native.history.resource': 'long', 'agent.context': 'long', 'agent.history': 'long', 'agent.conversation.record': 'long', 'agent.conversation.release': 'short', 'agent.conversation.inspect': 'long', 'agent.conversation.checkpoint': 'long', 'agent.conversation.changes': 'long', 'agent.conversation.watch': 'long', 'agent.history.usage': 'long', 'agent.history.record.inspect': 'long', 'agent.history.record.delete': 'long', 'agent.history.resource': 'long', 'agent.interaction.respond': 'long', 'agent.interaction.inspect': 'short', 'agent.question.reply': 'long', 'agent.reopen': 'long', 'agent.reopen.check': 'long',
   'agent.role.ls': 'short', 'agent.role.register': 'long', 'agent.role.resolve': 'short', 'agent.spawn.ls': 'short',
   'agent.automation.pause': 'short', 'agent.automation.inspect': 'short',
-  'agent.input.observation': 'short',
+  'agent.input.observation': 'short', 'agent.recovery.activity': 'short',
   'agent.input.epoch': 'short', 'agent.input.changes': 'short', 'agent.input.ls': 'short', 'agent.input.submit': 'long', 'agent.input.inspect': 'short', 'agent.input.resource': 'long', 'agent.input.stop': 'short', 'agent.input.rejoin': 'long', 'agent.send': 'long', 'agent.broadcast': 'long', 'agent.broadcast.inspect': 'short', 'agent.discuss': 'long', 'agent.handoff': 'short',
   'browser.input.inspect': 'long',
   'app.mobile.assets.inspect': 'short',
