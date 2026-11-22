@@ -36,6 +36,113 @@ function pendingHistory() {
   return { promise, resolve, reject }
 }
 
+const original = session()
+const otherHost = session('other-host', original.control.agentSessionId, 'other-run')
+const conflictingPresentations = [
+  { order: 'original first', sessions: [original, otherHost] },
+  { order: 'original last', sessions: [otherHost, original] }
+]
+const conflictingReplies = conflictingPresentations.flatMap(conflict =>
+  (['success', 'failure'] as const).map(outcome => ({ ...conflict, outcome })))
+const originalQueue = [
+  { operationId: 'captured', runId: original.control.run.runId, text: 'Captured intent', status: 'queued' as const },
+  { operationId: 'queued', runId: original.control.run.runId, text: 'Queued intent', status: 'queued' as const }
+]
+
+function reconnectToOriginalHost() {
+  state().applyEvent({ type: 'core', hostId: original.hostId, event: {
+    type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: 2 }
+  } })
+}
+
+it.each(conflictingPresentations)('keeps the original queue and skips a gap read for conflicting Hosts with $order', async ({ sessions }) => {
+  const { agentSessionId, hostId, run } = original.control
+  const cached = snapshot(agentSessionId, 1, 'prompt:captured')
+  const timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(snapshot(agentSessionId, 3, 'other-page'))
+  const flushAgentSteerQueue = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({ sessions, timelines: { [presentationId]: cached },
+    agentSteerQueues: { [presentationId]: originalQueue }, flushAgentSteerQueue })
+
+  await state().resyncTimeline(presentationId)
+  expect(timeline).not.toHaveBeenCalled()
+  state().applyEvent({ type: 'core', hostId, event: { type: 'agent-timeline', agentSessionId, sourceHostId: hostId,
+    revision: 3, mutation: { type: 'append', agentSessionId, item: { ...cached.items[0]!, id: 'missing-page' } },
+    evidence: { source: 'user', observedAt: 3, run } } })
+  await Promise.resolve()
+
+  expect(timeline).not.toHaveBeenCalled()
+  expect(history()).toBe(cached)
+  expect(state().agentSteerQueues[presentationId]).toBe(originalQueue)
+  expect(flushAgentSteerQueue).not.toHaveBeenCalled()
+})
+
+it.each(conflictingReplies)('ignores a normal history $outcome after a conflict with $order', async ({ sessions, outcome }) => {
+  const pending = pendingHistory(), { agentSessionId } = original.control
+  const returned = snapshot(agentSessionId, 3, 'prompt:captured')
+  const timeline = vi.spyOn(api.sessions, 'timeline').mockReturnValue(pending.promise)
+  const reportError = vi.spyOn(state(), 'reportError')
+  const flushAgentSteerQueue = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({ sessions: [original], agentSteerQueues: { [presentationId]: originalQueue }, flushAgentSteerQueue })
+  const reader = state().resyncTimeline(presentationId)
+  useAppStore.setState({ sessions })
+  if (outcome === 'success') pending.resolve(returned)
+  else pending.reject(new Error('Original history is unavailable'))
+  await reader
+
+  expect(timeline).toHaveBeenCalledExactlyOnceWith(original.control)
+  expect(reportError).not.toHaveBeenCalled()
+  expect(history()).toBeUndefined()
+  expect(state().agentSteerQueues[presentationId]).toBe(originalQueue)
+  expect(flushAgentSteerQueue).not.toHaveBeenCalled()
+})
+
+it.each(conflictingPresentations)('keeps both Host facts and reads no history during a membership cut with $order', async ({ sessions }) => {
+  const canonical = sessions.map(session => ({ ...session, label: 'New membership fact' }))
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: canonical, recoveryCandidates: [] })
+  const synced = vi.spyOn(api.sessions, 'syncRuntimeBindings').mockResolvedValue([])
+  const batch = vi.spyOn(api.sessions, 'timelineObservations').mockResolvedValue([])
+  const single = vi.spyOn(api.sessions, 'timeline')
+  const flushAgentSteerQueue = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({ sessions, agentSteerQueues: { [presentationId]: originalQueue }, flushAgentSteerQueue })
+
+  reconnectToOriginalHost()
+  await vi.waitFor(() => expect(synced).toHaveBeenCalledOnce())
+
+  expect(batch).not.toHaveBeenCalled()
+  expect(single).not.toHaveBeenCalled()
+  expect(state().sessions).toEqual(sessions)
+  expect(state().agentSteerQueues[presentationId]).toBe(originalQueue)
+  expect(flushAgentSteerQueue).not.toHaveBeenCalled()
+})
+
+it.each(conflictingReplies)('keeps the queue and Run notices after membership read $outcome with $order', async ({ sessions, outcome }) => {
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.timelineObservations>>>()
+  const source = { hostId: original.control.hostId, agentSessionId: original.control.agentSessionId }
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [original], recoveryCandidates: [] })
+  const batch = vi.spyOn(api.sessions, 'timelineObservations').mockReturnValue(pending.promise)
+  const reportError = vi.spyOn(state(), 'reportError')
+  const flushAgentSteerQueue = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({ sessions: [original], flushAgentSteerQueue })
+  reconnectToOriginalHost()
+
+  try {
+    await vi.waitFor(() => expect(batch).toHaveBeenCalledExactlyOnceWith([source]))
+    useAppStore.setState({ sessions, agentSteerQueues: { [presentationId]: originalQueue } })
+    if (outcome === 'success') pending.resolve([{ source, issue: { code: 'ORIGINAL_HISTORY_UNAVAILABLE', message: 'Original history is unavailable' } }])
+    else pending.reject(new Error('Original history transport is unavailable'))
+    await pending.promise.catch(() => undefined)
+
+    expect(state().sessions).toEqual(sessions)
+    expect(reportError).not.toHaveBeenCalled()
+    expect(history()).toBeUndefined()
+    expect(state().agentSteerQueues[presentationId]).toBe(originalQueue)
+    expect(flushAgentSteerQueue).not.toHaveBeenCalled()
+  } finally {
+    pending.resolve([])
+    await pending.promise.catch(() => undefined)
+  }
+})
+
 it.each([
   { changed: 'Host', outcome: 'success', next: session('new-host') },
   { changed: 'Host', outcome: 'failure', next: session('new-host') },
