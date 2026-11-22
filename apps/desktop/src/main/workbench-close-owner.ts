@@ -300,7 +300,7 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
     }
     await context.assertCurrent?.(); context.signal?.throwIfAborted()
     if (!same(record.plan.authority, this.ports.authority())) throw new AgentMuxError(
-      'The original workface document changed. This plan was not applied. Review the current position to close it.', 'WORKBENCH_CLOSE_DOCUMENT_CHANGED')
+      'The workface document changed. The current document cannot apply this plan. Review its current position.', 'WORKBENCH_CLOSE_DOCUMENT_CHANGED')
     // wx is the exact durable at-most-once apply claim, never an expiring lease.
     if (!await this.marker(this.path(input.operationId) + '.apply', { planDigest: record.planDigest, approvedBy: context.actor, decisions: input.decisions })) {
       const original = await this.read(input.operationId)

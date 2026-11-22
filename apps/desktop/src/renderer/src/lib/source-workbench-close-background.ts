@@ -34,6 +34,8 @@ function closeSourceWorkbenchInBackground(operation: SourceCloseOperation, mode:
   const current = () => useAppStore.getState().agentOperations[key]
   const started = current()
   const resultKnown = () => writes.get(key)?.applied ?? (current()?.phase === 'succeeded' ? true : undefined)
+  const mayPublishIncompleteRead = () => !writes.has(key) && started === current() &&
+    started?.phase !== 'failed' && started?.phase !== 'partial'
   const { destination, prepared, apply, member, onlyMember } = operation.close
   const request = Promise.resolve().then(async () => {
     if (!reading) {
@@ -60,8 +62,7 @@ function closeSourceWorkbenchInBackground(operation: SourceCloseOperation, mode:
       const terminal = saved && receipt.phase === 'settled' && ['applied', 'partial', 'not-applied'].includes(receipt.outcome)
       const known = resultKnown()
       if (known !== undefined) return known
-      if (!terminal && reading && (writes.has(key) || started !== current() ||
-          started?.phase === 'failed' || started?.phase === 'partial')) return false
+      if (!terminal && reading && !mayPublishIncompleteRead()) return false
       const write = writes.get(key)
       if (terminal && write) {
         write.applied = applied
@@ -77,10 +78,10 @@ function closeSourceWorkbenchInBackground(operation: SourceCloseOperation, mode:
     } catch (error) {
       const known = resultKnown()
       if (known !== undefined) return known
-      if (!reading || (!writes.has(key) && started === current())) {
+      if (!reading || mayPublishIncompleteRead()) {
         const replaced = error && typeof error === 'object' && 'code' in error && error.code === 'WORKBENCH_CLOSE_DOCUMENT_CHANGED'
         updateAgentOperation(operation, { phase: replaced ? 'failed' : 'unconfirmed', canContinue: false,
-          message: replaced ? '原工作面已换代，这次关闭未执行。请从当前工作面重新确认。' : presentError(error) })
+          message: replaced ? '原工作面已换代，旧计划无法继续。请从当前工作面重新确认。' : presentError(error) })
       }
       return false
     }
