@@ -127,7 +127,7 @@ describe('original Markdown corpus public consumer',()=>{
     if (header.status !== 'valid') throw new Error(header.message)
     await writeFile(join(f.root, externalCopy.path), stored)
     let copy: NotebookCopyOwner
-    const store: AgentMuxNotebookStore = new AgentMuxNotebookStore(join(f.root, 'copy-index.json'), undefined, { copyNote: (...args) => copy.apply(...args) })
+    const store: AgentMuxNotebookStore = new AgentMuxNotebookStore(join(f.root, 'copy-index.json'), undefined, { observeCopy: (...args) => copy.observe(...args), copyNote: (...args) => copy.apply(...args) })
     copy = new NotebookCopyOwner({ workspace: id => id === f.workspace.id ? f.workspace : undefined,
       observation: f.owner, files: f.files, metadata: store })
     let baseline = await store.apply({ expectedRevision: 0, operationId: 'register-source', change: { kind: 'register', noteId: 'target', title: 'Shared title', resource: original } }, actor)
@@ -147,7 +147,7 @@ describe('original Markdown corpus public consumer',()=>{
     expect(observation.content).toMatchObject({ status: 'read', resource: original, blockIds: ['finding', 'evidence'] })
     const graph = await cli('notebook', 'graph', '--all', '--review-file-identities')
     expect(parseNotebookGraphSnapshot({ catalog: baseline, graph }, { reviewFileIdentities: true }).graph.fileIdentities).toEqual({
-      coverage: 'complete', conflicts: [{ noteId: 'target', registered: original, possibleCopy: true,
+      libraryId, coverage: 'complete', conflicts: [{ noteId: 'target', registered: original, possibleCopy: true,
         files: expect.arrayContaining([{ resource: externalCopy, revision }, { resource: original, revision }]) }]
     })
     const change = (mode: 'duplicate' | 'adopt', noteId: string) => ({
@@ -157,6 +157,58 @@ describe('original Markdown corpus public consumer',()=>{
     })
     const args = (catalogRevision: number, operationId: string, action: ReturnType<typeof change>) =>
       ['notebook', 'apply', '--revision', String(catalogRevision), '--operation-id', operationId, '--change-json', JSON.stringify(action)]
+    const candidate = args(baseline.revision, 'copy-preflight', change('duplicate', 'preflight'))
+    let release!: () => void, observed!: () => void
+    const preflightStarted = new Promise<void>(resolve => { observed = resolve })
+    const check = f.owner.verifyCopySource.bind(f.owner)
+    const pause = vi.spyOn(f.owner, 'verifyCopySource').mockImplementationOnce(async (...input) => {
+      observed()
+      await new Promise<void>(resolve => { release = resolve })
+      return check(...input)
+    })
+    const inFlight = run(...candidate)
+    await preflightStarted
+    try {
+      baseline = await store.apply({ expectedRevision: baseline.revision, operationId: 'add-during-scan',
+        change: { kind: 'create', notebookId: 'other', name: 'Other' } }, actor)
+    } finally {
+      release()
+    }
+    expect((await inFlight).code).not.toBe(0)
+    expect((await store.read()).pages.preflight).toBeUndefined()
+    pause.mockRestore()
+
+    const rejectedResource = resource('occupied')
+    await writeFile(join(f.root, rejectedResource.path), 'Already present')
+    const rejected = args(baseline.revision, 'rejected-copy', { ...change('duplicate', 'unused-id'), resource: rejectedResource })
+    expect((await run(...rejected)).code).not.toBe(0)
+    expect((await cli('notebook', 'inspect', '--operation-id', 'rejected-copy')).copyOperation).toMatchObject({
+      status: 'not-applied', fileWrite: 'not-applied', noteId: 'unused-id'
+    })
+    expect(JSON.parse((await run(...rejected)).stderr).error.code).toBe('NOTEBOOK_COPY_NOT_APPLIED')
+    expect(await readFile(join(f.root, rejectedResource.path), 'utf8')).toBe('Already present')
+
+    const recoveredResource = resource('recovered')
+    const recovery = args(baseline.revision, 'recover-copy', { ...change('duplicate', 'recovered-copy'), resource: recoveredResource })
+    const history = store.recordHistory.bind(store)
+    const loseReceipt = vi.spyOn(store, 'recordHistory').mockImplementationOnce(history).mockRejectedValueOnce(new Error('Lost saved receipt'))
+    const writes = vi.spyOn(f.files, 'write')
+    expect((await run(...recovery)).code).not.toBe(0)
+    expect(loseReceipt).toHaveBeenCalledTimes(2)
+    expect((await cli('notebook', 'inspect', '--operation-id', 'recover-copy')).copyOperation).toMatchObject({
+      status: 'unconfirmed', fileWrite: 'unconfirmed', change: { ...change('duplicate', 'recovered-copy'), resource: recoveredResource }
+    })
+    const recovered = await cli(...recovery)
+    expect(recovered.state.pages['recovered-copy'].resource).toEqual(recoveredResource)
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect((await cli('notebook', 'inspect', '--operation-id', 'recover-copy')).copyOperation).toMatchObject({
+      status: 'registered', fileWrite: 'unconfirmed'
+    })
+    expect((await store.readHistory({ noteId: 'recovered-copy', resource: recoveredResource })).entries[0]?.status).toBe('unconfirmed')
+    baseline = recovered.state
+    loseReceipt.mockRestore()
+    writes.mockRestore()
+
     const duplicateArgs = args(baseline.revision, 'duplicate-note', change('duplicate', 'new-duplicate'))
     const created = await cli(...duplicateArgs)
     expect(created.state.pages['new-duplicate']).toMatchObject({ resource: duplicate, noteId: 'new-duplicate', title: 'Separate Note', sources: [] })
