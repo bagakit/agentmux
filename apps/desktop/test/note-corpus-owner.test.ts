@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, AgentMuxRpcService, fileUploadRevision, parseNoteCorpusParams, parseNoteCorpusResult, type ExecutionHost } from '@agentmux/core'
 import { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
+import { noteContentInCatalogScope, parseNoteContentObservation } from '@agentmux/core/notebook-observation'
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteInlineLinkContent } from '@agentmux/client-ui/note/note-wikilinks'
 import { NotebookObservationOwner } from '@agentmux/host/notebook-observation-owner'
@@ -32,6 +33,50 @@ async function fixture(){
 }
 
 describe('original Markdown corpus public consumer',()=>{
+  it('recovers one externally moved Note through the real CLI while retaining the original catalog', async () => {
+    const f = await fixture()
+    const old = { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/target.recall.md' }
+    const moved = { ...old, path: 'copied/renamed.recall.md' }
+    const before = await f.store.apply({ expectedRevision: 0, operationId: 'register-relocation-original', change: { kind: 'register', noteId: 'target', title: 'Shared title', resource: old } }, { kind: 'user', id: 'fixture' })
+    const server = new AgentMuxControlServer({ socketPath: join(f.root, 'relocation.sock'), coreClients: () => [], notebookStore: f.store, notebookObservation: f.owner })
+    servers.push(server)
+    await server.start()
+    const directoryRead = vi.spyOn(f.files, 'readDirectory')
+    const args = ['notebook', 'inspect', '--note', 'target', '--content']
+    async function inspect(...options: string[]) {
+      const receipt = await runCompiledObjectCli([...args, ...options], objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }))
+      expect(receipt.code, receipt.stdout + receipt.stderr).toBe(0)
+      return JSON.parse(receipt.stdout).result.content
+    }
+    const initial = await inspect()
+    expect(initial).toMatchObject({ status: 'read', resource: old, blockIds: ['finding', 'evidence'] })
+    expect(directoryRead).not.toHaveBeenCalled()
+    await rename(join(f.root, old.path), join(f.root, moved.path))
+    await symlink('renamed.recall.md', join(f.root, 'copied', 'alias.recall.md'))
+    const recovered = await inspect()
+    expect(recovered).toMatchObject({ status: 'read', resource: moved, relocatedFrom: old, revision: initial.revision, content: initial.content })
+    expect(directoryRead).toHaveBeenCalledWith(expect.objectContaining({ id: old.workspaceId, path: old.workspacePath }), '.')
+    expect(await f.store.read()).toEqual(before)
+    expect(await readFile(join(f.root, moved.path), 'utf8')).toBe(f.originals['target.recall.md'])
+    expect(await inspect('--max-bytes', '12')).toMatchObject({ status: 'unknown', resource: old })
+
+    const outside = { ...moved, workspaceId: 'another-workspace' }
+    expect(() => parseNoteContentObservation({ ...recovered, resource: outside })).toThrow('same original Note and Workspace')
+    const forgedFrom = parseNoteContentObservation({ ...recovered, relocatedFrom: { ...old, path: 'copied/other.recall.md' } })
+    expect(noteContentInCatalogScope(before, forgedFrom)).toBe(false)
+
+    await writeFile(join(f.root, 'copied', 'duplicate.recall.md'), initial.content)
+    expect(await inspect()).toMatchObject({ status: 'unknown', resource: old, message: expect.stringContaining('several files') })
+    await rm(join(f.root, 'copied', 'duplicate.recall.md'))
+    await writeFile(join(f.root, 'copied', 'uncertain.recall.md'), 'A Note with an unconfirmed identity.')
+    expect(await inspect()).toMatchObject({ status: 'unknown', resource: old, message: expect.stringContaining('identity') })
+    await rm(join(f.root, 'copied', 'uncertain.recall.md'))
+    await writeFile(join(f.root, old.path), body('other-original', 'Shared title', 'Another file now occupies this path.'))
+    directoryRead.mockClear()
+    expect(await inspect()).toMatchObject({ status: 'identity-mismatch', resource: old, actualNoteId: 'other-original' })
+    expect(directoryRead).not.toHaveBeenCalled()
+    expect(await f.store.read()).toEqual(before)
+  }, 20_000)
   it('rebuilds nonempty copied files through actual CLI without original index and keeps all bytes/catalog untouched',async()=>{
     const f=await fixture(),before=await f.store.read()
     const recoveryDirectory = join(f.root, 'copied', '.agentmux-note-backups')

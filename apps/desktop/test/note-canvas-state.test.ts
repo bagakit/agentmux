@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AppConfig } from '../src/shared/contracts'
 import type { NotebookPage } from '@agentmux/core/notebook-catalog'
+import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
+import type { NoteContentObservation } from '@agentmux/core/notebook-observation'
 import { newNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { directoryIdentity, homeZoneId } from '../src/shared/space-addresses'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { openNotebookPage } from '../src/renderer/src/lib/recall-notebooks'
+import { locateRecallLink, openLocatedRecallLink } from '../src/renderer/src/lib/recall-object-links'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts } from '../src/renderer/src/lib/note-canvas-state'
 import { restorePersistedUiState, saveNoteCanvasPresentation, useAppStore } from '../src/renderer/src/store'
 
@@ -111,4 +114,67 @@ it('reopens the original Recall file with invalid content and still rejects a di
   vi.mocked(api.files.read).mockResolvedValue({ status: 'read', document: { ...document, content: metadataError.replace(page.noteId, 'different-note') } })
   await expect(openNotebookPage(page)).resolves.toBe(false)
   expect(useAppStore.getState().documents[docKey]).toBeUndefined()
+})
+
+it('opens an externally moved Note from its stable desktop block link and keeps the original draft', async () => {
+  const { page, docKey, document } = seedOriginalNote()
+  const libraryId = 'original-library', catalog = emptyNotebookState()
+  catalog.pages[page.noteId] = page
+  const resource = { ...page.resource, path: 'moved.recall.md' }
+  const moved = { path: resource.path, content: serializeNoteDocument(newNoteDocument('Moved on disk', page.noteId, 'original-block')), revision: 'moved-source' }
+  const observed: NoteContentObservation = { status: 'read', libraryId, noteId: page.noteId, actualNoteId: page.noteId, resource, relocatedFrom: page.resource,
+    blockIds: ['original-block'], revision: moved.revision, content: moved.content }
+  const read = vi.spyOn(api.notebooks, 'content').mockResolvedValue(observed)
+  vi.spyOn(api.notebooks, 'readLibrary').mockResolvedValue({ libraryId, state: catalog })
+  vi.mocked(api.files.read).mockResolvedValue({ status: 'read', document: moved })
+  const target = { kind: 'recall' as const, noteId: page.noteId, blockId: 'original-block', libraryId }
+  const located = await locateRecallLink(target)
+  expect(read).toHaveBeenCalledWith(page.noteId, { libraryId })
+  expect(located.resource).toEqual(resource)
+  await openLocatedRecallLink(target, located)
+  const current = useAppStore.getState(), newKey = documentKey(resource.workspaceId, resource.path)
+  expect(current.documents[newKey]?.content).toBe(moved.content)
+  expect(current.documentRevealTargets[newKey]).toMatchObject({ noteBlock: { noteId: page.noteId, blockId: 'original-block' } })
+  expect(current.documents[docKey]).toEqual(document)
+  expect(current.dirtyDocuments[docKey]).toBe(true)
+  expect(catalog.pages[page.noteId]!.resource).toEqual(page.resource)
+
+  read.mockResolvedValue({ ...observed, relocatedFrom: { ...page.resource, path: 'other.recall.md' } })
+  await expect(locateRecallLink(target)).rejects.toThrow('original Note location could not be confirmed')
+})
+
+it('reopens a moved Note from its directory after an exact missing-file receipt', async () => {
+  const { page, docKey, document } = seedOriginalNote()
+  useAppStore.setState({ documents: {}, dirtyDocuments: {} })
+  const resource = { ...page.resource, path: 'moved.recall.md' }
+  const moved = { ...document, path: resource.path }
+  const libraryId = 'original-library', catalog = emptyNotebookState()
+  catalog.pages[page.noteId] = page
+  vi.spyOn(api.notebooks, 'readLibrary').mockResolvedValue({ libraryId, state: catalog })
+  const originalRead = vi.mocked(api.files.read).mockImplementation(async (_, path) =>
+    path === page.resource.path ? { status: 'deleted' } : { status: 'read', document: moved })
+  const receipt: NoteContentObservation = { status: 'read', libraryId, noteId: page.noteId, actualNoteId: page.noteId, resource, relocatedFrom: page.resource,
+    blockIds: ['original-block'], revision: moved.revision, content: moved.content }
+  const content = vi.spyOn(api.notebooks, 'content').mockImplementationOnce(async () => {
+    useAppStore.getState().setRecallNotebook('another-notebook')
+    return receipt
+  }).mockResolvedValue(receipt)
+
+  await expect(openNotebookPage(page)).resolves.toBe(false)
+  expect(originalRead.mock.calls.map(([, path]) => path)).toEqual([page.resource.path])
+  expect(useAppStore.getState().recallNotebookId).toBe('another-notebook')
+
+  useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId)
+  const target = { noteId: page.noteId, blockId: 'original-block' }
+  const reportError = vi.fn(useAppStore.getState().reportError)
+  useAppStore.setState({ reportError })
+  const opened = await openNotebookPage(page, undefined, undefined, target)
+  expect(content.mock.calls).toEqual([[page.noteId, { libraryId }], [page.noteId, { libraryId }]])
+  expect(originalRead.mock.calls.map(([, path]) => path)).toEqual([page.resource.path, page.resource.path, moved.path])
+  expect(reportError.mock.calls.map(([error]) => String(error))).toEqual([])
+  expect(opened).toBe(true)
+  const movedKey = documentKey(resource.workspaceId, resource.path)
+  expect(useAppStore.getState().documents[movedKey]?.content).toBe(moved.content)
+  expect(useAppStore.getState().documents[docKey]).toBeUndefined()
+  expect(useAppStore.getState().documentRevealTargets[movedKey]?.noteBlock).toEqual(target)
 })
