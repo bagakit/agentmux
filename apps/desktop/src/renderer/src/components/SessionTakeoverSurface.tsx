@@ -33,6 +33,9 @@ const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeDerivedActionIcon = semanticIconComponent('action.derived-action')
 const ThemePromotionIcon = semanticIconComponent('object.promotion')
 
+const DestinationIcon = semanticIconComponent('object.folder')
+const GroupIcon = semanticIconComponent('object.tabs')
+
 const takeoverBoundary = (trigger: HTMLButtonElement) => trigger.closest<HTMLElement>('.session-takeover')
 
 /** A local workface transition. The underlying Session and editor stay mounted. */
@@ -63,7 +66,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const topicsById = useMemo(() => new Map(topics?.map(topic => [topic.id, topic])), [topics])
   const catalog = useMemo(() => spatialCatalog(useAppStore.getState(), topics ?? []), [config, facts, topics])
   const placements = useMemo(() => Object.entries(facts.layouts).flatMap(([displayWorkspaceId, layout]) => layout.groups.map((group, index) => ({
-    value: JSON.stringify([displayWorkspaceId, group.id]), displayWorkspaceId, groupId: group.id,
+    value: JSON.stringify([displayWorkspaceId, group.id]), displayWorkspaceId, groupId: group.id, icon: <GroupIcon size={16} />,
     label: `${config?.workspaces.find(workspace => workspace.id === displayWorkspaceId)?.name ?? 'Workspace'} · Group ${index + 1}`
   }))), [facts.layouts, config?.workspaces])
   const initialPlacement = { displayWorkspaceId: source.destination?.displayWorkspaceId ?? source.origin.workspaceId, groupId: source.destination?.groupId ?? source.origin.tabGroupId }
@@ -103,7 +106,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           return { ...item, label: space.name, moteChoice: { value: item.value, label: space.name, topic, location, device, icon } }
         }
         const zone = zones.get(item.destination.zoneId)
-        return { ...item, label: space?.name ?? zone?.directoryPath ?? item.destination.zoneId, icon }
+        return { ...item, label: space?.name ?? zone?.directoryPath ?? item.destination.zoneId, icon: icon ?? <DestinationIcon size={16} /> }
       })
   }, [catalog, facts.layouts, config?.hosts, promotion, icons, placement, topicsById])
   const initialDestination = source.destination ?? (source.destinationKind !== 'club' && placement ? (() => {
@@ -478,15 +481,18 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     choices={destinations.flatMap(item => 'moteChoice' in item ? [item.moteChoice] : [])}
     value={selectedMoteArchived ? null : destinationKey || null} menuBoundary={takeoverBoundary}
     onValueChange={chooseDestination} disabled={destinationDisabled} /> : <SelectionField id={destinationFieldId} label="Takeover destination"
-    value={destinationKey}
+    appearance="identity" searchable menuBoundary={takeoverBoundary} searchPlaceholder="Find a destination…"
+    value={destinationKey || null} placeholder="Choose a destination"
     missingOptionLabel="Selected destination unavailable"
     missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers."
     onValueChange={chooseDestination} disabled={destinationDisabled}
-    options={[{ value: '', label: 'Choose a destination' }, ...destinations]} />
+    options={destinationKey ? [...destinations, { value: '', label: 'Clear destination' }] : destinations} />
   const placementField = <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
-    <SelectionField label="Takeover display location" value={placementKey} missingOptionLabel="Selected display location unavailable" onValueChange={value => { setPlacementKey(value); setSelected(null) }}
+    <SelectionField label="Takeover display location" appearance="identity" menuBoundary={takeoverBoundary} searchPlaceholder="Find a display location…"
+      value={placementKey || null} placeholder="Choose a display location" missingOptionLabel="Selected display location unavailable"
+      onValueChange={value => { setPlacementKey(value); setSelected(null) }}
       disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
-      options={chooseDisplayFirst ? [{ value: '', label: 'Choose a display location' }, ...placements] : placements} />
+      options={placements} />
   </details>
   const executorPicker = source.derived || destination && !remotePromotion || workingSource.coreRequest
     ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || !source.derived && !destination || newPromotionDisabled && !workingSource.coreRequest}
