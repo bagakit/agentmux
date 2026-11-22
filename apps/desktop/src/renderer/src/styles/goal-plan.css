@@ -26,9 +26,10 @@
   container: goal-plan / inline-size;
   display: grid;
   min-width: 0;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
   margin-bottom: var(--sp-6);
-  padding: var(--sp-5);
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-lg);
   background: var(--surface-1);
   box-shadow: var(--hl);
@@ -64,10 +65,10 @@
 .goal-plan__depth { display: none; }
 .goal-plan__columns[data-single-column] { grid-template-columns: max-content minmax(132px, 330px) max-content; justify-content: center; gap: clamp(28px, 7cqw, 110px); min-height: clamp(136px, 18vh, 190px); }
 @container goal-plan (min-width: 641px) {
-  .goal-plan__canvas[data-single-task] { padding-block: clamp(12px, 1.3cqw, 20px); }
+  .goal-plan__canvas[data-single-task] { padding: var(--sp-3) var(--sp-5); border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-0); }
   .goal-plan__canvas[data-single-task] .goal-plan__columns {
-    grid-template-columns: minmax(max-content, 1fr) minmax(190px, clamp(220px, 35cqw, 470px)) minmax(max-content, 1fr);
-    min-height: clamp(80px, 8cqw, 112px); gap: clamp(20px, 3cqw, 48px);
+    grid-template-columns: minmax(max-content, 1fr) minmax(190px, clamp(220px, 35cqw, 440px)) minmax(max-content, 1fr);
+    min-height: 60px; gap: clamp(20px, 3cqw, 44px);
   }
 }
 .goal-plan__boundary { display: flex; justify-self: center; align-items: center; gap: var(--sp-4);
@@ -151,6 +152,10 @@
 /* Narrow: columns become stacked groups; dependencies are written, no crossing lines. */
 @container goal-plan (max-width: 640px) {
   .goal-plan__canvas { max-height: min(70vh, 540px); padding: var(--sp-4); }
+  .goal-plan__canvas[data-single-task] { padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-0); }
+  .goal-plan__canvas[data-single-task] .goal-plan__boundary { padding: var(--sp-1) var(--sp-2); gap: var(--sp-2); }
+  .goal-plan__canvas[data-single-task] .goal-plan__boundary-mark { width: 22px; height: 22px; }
+  .goal-plan__canvas[data-single-task] .goal-plan-node[data-goal-plan-origin] > .goal-plan-node__head { padding: var(--sp-3) var(--sp-4); }
   .goal-plan-node__depends { display: block; }
   .goal-plan__columns, .goal-plan__columns[data-single-column] { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
   .goal-plan__edges { display: none; }

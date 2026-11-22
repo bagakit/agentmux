@@ -4,7 +4,7 @@ import { GoalClosure } from './GoalClosure'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { deriveObjectId } from '@agentmux/identity'
-import { goalConclusion } from '@agentmux/demand/goals'
+import { goalConclusion, goalWorkEnded } from '@agentmux/demand/goals'
 import { demandPatrolByRequest } from '@agentmux/demand/goal-patrol'
 import { demandExecutionReferences } from '@agentmux/demand/responsibility'
 import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutline'
@@ -44,6 +44,7 @@ const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
 const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
+const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosure')
 const DiscussionIcon = semanticIconComponent('object.agent-messaging')
 const ThemeDoneIcon = semanticIconComponent('status.completed')
 const QUEUE_NAMES: Record<GoalStage, string> = { you: 'needs you', attention: 'needs attention', define: 'needs defining', agents: 'is with agents', unknown: 'is unknown', finished: 'is finished' }
@@ -92,7 +93,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     return () => { current = false }
   }, [activityRetry, demand.id, partialActivity, refreshDemand])
   const hasActivity = Boolean(demand.activities?.length || demand.decisions?.length)
-  const hasExecution = !goalConclusion(demand).closed || retainedStart !== undefined || goalHasOriginalWork(demand)
+  const hasExecution = (!goalConclusion(demand).closed && !goalWorkEnded(demand.status)) || retainedStart !== undefined || goalHasOriginalWork(demand)
     || Boolean(demand.delegationObservationIssue || demand.delegationReadCut && demand.delegationReadCut.goalUpdatedAt < demand.updatedAt)
   const visibleSection = (readingSection === 'activity' && !hasActivity || readingSection === 'execution' && !hasExecution) ? 'plan' : readingSection
   const toolbarRef = useRef<HTMLElement>(null)
@@ -384,7 +385,10 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             <div className="goals-detail__identity">
               <div className="goals-detail__title">
                 <ComposerTextarea className="goals-title" aria-label="Goal title" value={title} onValueChange={value => editGoalDraft(demand.id, 'title', value)} rows={1} onBlur={() => { if (titleDirty && title.trim()) void saveGoalDrafts(demand.id, ['title']) }} />
-                <p className="goals-detail__stage"><span className="goals-detail__status"><GoalStageMark stage={acknowledgementFeedback.failure ? stage : fact.mark ?? stage} cancelled={demand.status === 'cancelled'} /><strong data-goal-detail-stage>{next}</strong></span>{currentWork ? <button type="button" className="goals-detail__current-work" onClick={() => revealOriginalWork(currentWork)}>{currentWork.kind === 'patrol' ? originalPatrol?.executions.length ? 'View original inspection' : 'View original request' : closeoutAction ? 'View original execution' : 'View current work'}<ThemeNavigationForwardIcon size={12} aria-hidden="true" /></button> : null}</p>
+                <div className="goals-detail__meta">
+                  <p className="goals-detail__stage" data-goal-detail-stage-kind={stage}><span className="goals-detail__status"><GoalStageMark stage={acknowledgementFeedback.failure ? stage : fact.mark ?? stage} cancelled={demand.status === 'cancelled'} /><strong data-goal-detail-stage>{next}</strong></span>{currentWork ? <button type="button" className="goals-detail__current-work" onClick={() => revealOriginalWork(currentWork)}>{currentWork.kind === 'patrol' ? originalPatrol?.executions.length ? 'View original inspection' : 'View original request' : closeoutAction ? 'View original execution' : 'View current work'}<ThemeNavigationForwardIcon size={12} aria-hidden="true" /></button> : null}</p>
+                  {freshness ? <GoalFreshnessBanner freshness={freshness} muted={goalNeedsCloseout(demand) || Boolean(fact.action)} /> : null}
+                </div>
               </div>
             </div>
             <div className="goals-detail__actions">
@@ -396,7 +400,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
                 {parallelReady ? `View ${parallelReady} ready ${parallelReady === 1 ? 'Ticket' : 'Tickets'}` : fact.action === 'view-ready' ? 'View ready Tickets' : 'View plan'}<ThemeNavigationForwardIcon size={13} aria-hidden="true" />
               </Button> : null}
               {(readReport || readDefinition && !reviewFromPlan) && !acknowledgementFeedback.failure
-                ? <Button type="button" variant={reviewResults && !currentDelivery ? 'primary' : 'secondary'} onClick={() => revealGoalReview(readDefinition)}>{reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
+                ? <Button type="button" variant="secondary" onClick={() => revealGoalReview(readDefinition)}>{reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
               {queue && queue.total > 1 ? <span className="goals-detail__queue" data-goal-queue><span>{GOAL_GROUP_LABELS[queue.stage]} · {queue.index} of {queue.total}</span>{queue.nextId ? <Button type="button" data-goal-queue-next aria-label={`Next goal that ${QUEUE_NAMES[queue.stage]}`} onClick={() => onOpenGoal?.(queue.nextId!)}>Next<ThemeNavigationForwardIcon size={13} /></Button> : null}</span> : null}
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
@@ -404,7 +408,6 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
           {chooseSupervisor ? <div className="goal-handoff-options">{closeoutAction}
             <button type="button" className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-request')}>{supervisorAction === 'inspect' ? 'Choose Supervisor to inspect' : 'Choose Supervisor to advance'}</button>
           </div> : closeoutAction}
-          {freshness ? <GoalFreshnessBanner freshness={freshness} muted={goalNeedsCloseout(demand) || Boolean(fact.action)} /> : null}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}
@@ -415,6 +418,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
             <div className="goals-section-heading goals-detail__overview-heading">
               <h2 className="goals-visually-hidden">Goal overview</h2>
+              <span className="goals-detail__eyebrow" aria-hidden="true">Goal brief</span>
               <Button type="button" className="goals-detail__discussion" disabled={Boolean(motePending)} onClick={onOpenMote}
                 aria-label={`Open discussion for ${demand.title}`} title={recipient.openLabel}>
                 <DiscussionIcon size={14} aria-hidden="true" />
@@ -450,7 +454,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
           <details className="goals-detail__relationships"><summary>Team and relationships</summary>
             <GoalExecution demand={demand} onUpdate={update} onChooseSupervisor={() => setInspectorRole('supervisor')} />
           </details>
-          <details className="goals-detail__properties" aria-label="Goal properties"><summary><ThemeNavigationForwardIcon className="goals-detail__properties-chevron" size={12} aria-hidden="true" />Properties<span>Status, priority, project</span></summary><GoalCommonProperties demand={demand} onUpdate={patch => void update(patch)} /><GoalProperties demand={demand} onUpdate={patch => void update(patch)} /></details>
+          <details className="goals-detail__properties" aria-label="Goal properties"><summary><ThemeNavigationDisclosureIcon className="goals-detail__properties-chevron" size={12} aria-hidden="true" />Properties<span>Status, priority, project</span></summary><GoalCommonProperties demand={demand} onUpdate={patch => void update(patch)} /><GoalProperties demand={demand} onUpdate={patch => void update(patch)} /></details>
         </aside>
     </article>
     {inspectorRole ? <GoalAgentPicker demand={demand} role={inspectorRole === 'assign-and-request' ? 'supervisor' : inspectorRole}

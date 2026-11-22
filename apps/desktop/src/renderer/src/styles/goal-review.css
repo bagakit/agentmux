@@ -12,11 +12,11 @@
 .goal-review__extra-checks { margin-top: var(--sp-6); }
 .goal-review__extra-checks h3 { margin-bottom: var(--sp-4); color: var(--text-2); font-size: var(--fs-body); font-weight: 500; }
 
-.goals-grounding.goal-review--report { scroll-margin-top: var(--goal-detail-reading-offset, 90px); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); background: var(--surface-1); }
-.goal-review--report .goals-section-heading { align-items: baseline; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-2); }
+.goals-grounding.goal-review--report { scroll-margin-top: var(--goal-detail-reading-offset, 90px); padding: var(--sp-4) var(--sp-5); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--hl); }
+.goal-review--report .goals-section-heading { align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-2); }
 .goal-review--report .goals-section-heading h2 { display: inline-flex; align-items: center; gap: var(--sp-2); margin: 0; }
-.goal-review__status { margin-inline-start: auto; color: var(--text-2); font-size: var(--fs-meta); }
-.goal-review--report[data-goal-result-state="reported"] .goal-review__status { color: var(--amber-text); }
+.goal-review__status { margin-inline-start: auto; padding: var(--sp-1) var(--sp-3); border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); font-weight: 560; line-height: 1.3; }
+.goal-review--report[data-goal-result-state="reported"] .goal-review__status { color: var(--amber-text); background: color-mix(in srgb, var(--amber) 14%, transparent); }
 .goals-proposal.goal-review__summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-block: 0 var(--sp-2); white-space: normal; }
 .goal-review--report:has(> .goal-review__disclosure[open]) .goal-review__summary { display: block; overflow: visible; white-space: pre-wrap; }
 .goal-review__counts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }

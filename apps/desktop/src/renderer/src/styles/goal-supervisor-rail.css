@@ -1,5 +1,5 @@
 .goal-supervisor-rail { display: grid; gap: var(--sp-3); min-width: 0; color: var(--text); }
-.goal-supervisor-rail > .goal-supervisor-rail__heading h2 { margin: 0 0 var(--sp-2); font-size: var(--fs-title); font-weight: 650; }
+.goal-supervisor-rail > .goal-supervisor-rail__heading h2 { margin: 0; color: var(--text-3); font: 600 var(--fs-micro)/1.4 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; }
 .goal-supervisor-rail__identity { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2); min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-body); }
 .goal-supervisor-rail__person { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .goal-supervisor-rail__assign { align-self: start; font-size: var(--fs-meta); white-space: normal; }
@@ -14,7 +14,7 @@
 .goal-supervisor-rail__review:hover { background: var(--surface-2); }
 .goal-supervisor-rail__review:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
 .goal-supervisor-rail__coordination { display: grid; gap: var(--sp-3); min-width: 0; padding-top: var(--sp-4); border-top: 1px solid var(--line-soft); }
-.goal-supervisor-rail__coordination h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
+.goal-supervisor-rail__coordination h3 { margin: 0; color: var(--text-3); font: 600 var(--fs-micro)/1.4 var(--font-sans); letter-spacing: .06em; text-transform: uppercase; }
 .goal-supervisor-rail__timeline { display: grid; margin: 0; padding: 0 0 0 var(--sp-2); list-style: none; }
 .goal-supervisor-rail__timeline > li { position: relative; display: grid; gap: var(--sp-1); min-width: 0; padding: 0 0 var(--sp-4) var(--sp-4); border-inline-start: 1px solid var(--line); }
 .goal-supervisor-rail__timeline > li::before { content: ''; position: absolute; inset-block-start: .45em; inset-inline-start: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); box-shadow: 0 0 0 3px var(--surface-0); }
@@ -37,11 +37,19 @@
 .goals-document .goal-supervisor-rail__record > summary::before { width: 10px; height: 10px; color: var(--text-3); }
 .goals-document .goal-supervisor-rail__coordination { padding-top: var(--sp-5); }
 
-.goal-supervisor-rail .goal-patrol { display: grid; gap: var(--sp-2); min-width: 0; padding: var(--sp-3); margin-inline: calc(-1 * var(--sp-3)); }
+.goal-supervisor-rail .goal-patrol { display: grid; gap: var(--sp-2); min-width: 0; padding: 0; margin-inline: 0; }
 .goal-supervisor-rail .goal-patrol__actions { display: flex; flex-wrap: wrap; align-items: start; gap: var(--sp-2); }
 .goal-supervisor-rail .goal-patrol__actions > button { max-width: 100%; white-space: normal; text-align: start; }
 .goal-supervisor-rail .goal-patrol__feedback { margin: 0; font-size: var(--fs-meta); line-height: 1.55; }
 .goal-supervisor-rail .goal-patrol__feedback > strong { font-size: var(--fs-body); }
 .goals-detail__side .goal-supervisor-rail :is([data-goal-work-operation], .goal-supervisor-rail__planning):focus { outline: 2px solid var(--focus-line); outline-offset: -2px; border-radius: var(--radius-sm); }
-.goal-supervisor-rail__planning { min-width: 0; padding: var(--sp-2) var(--sp-3); margin-inline: calc(-1 * var(--sp-3)); }
+.goal-supervisor-rail__planning { min-width: 0; padding: 0; margin-inline: 0; }
 .goal-supervisor-rail__planning button { max-width: 100%; white-space: normal; text-align: start; }
+.goals-continuation__status-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.goals-continuation__status { display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.3; }
+.goals-continuation__status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.goals-continuation__status strong { font-weight: 600; }
+.goals-continuation__status[data-goal-loop-pill='active'] { color: var(--green-text); background: color-mix(in srgb, var(--green) 14%, transparent); }
+.goals-continuation__status[data-goal-loop-pill='waiting'] { color: var(--amber-text); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.goals-detail__side .goals-continuation { padding: var(--sp-4) 0 0; gap: var(--sp-3); }
+.goals-detail__side .goals-continuation__heading .small-button { min-height: 24px; padding: 0 var(--sp-3); font-size: var(--fs-meta); }

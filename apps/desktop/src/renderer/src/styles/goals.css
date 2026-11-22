@@ -458,9 +458,10 @@
   }
   .goal-next-action > .small-button:active:not(:disabled)::before { scale: .97; }
 }
-.goals-detail .goal-closeout-handoff { margin-bottom: var(--sp-3); }
-.goal-handoff-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); margin-block-end: var(--sp-3); }
+.goals-detail .goal-closeout-handoff { margin-bottom: var(--sp-2); }
+.goal-handoff-options { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-block: var(--sp-1) var(--sp-2); }
 .goal-handoff-options > .goal-closeout-handoff { margin: 0; }
+.goal-handoff-options > .goals-detail__current-work { min-height: 28px; }
 .goals-board-column .goals-row + .goals-row::before { content: none; }
 .goals-board-column .goals-row__copy { display: contents; }
 .goals-board-column .goals-row > .goal-stage-mark { grid-column: 1; grid-row: 1; width: 20px; height: 20px; }

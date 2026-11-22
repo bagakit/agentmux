@@ -130,18 +130,23 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
     </div>
     {error ? <p className="goals-service" role="status">{error}</p> : null}
     {observedGoal !== demand.id && !error ? <p className="goals-service">Checking the original continuation…</p> : null}
-    {currentLoops.map(loop => <div className="goals-continuation__saved" key={loop.loopId}>
-      <div><strong>{loop.status === 'active' ? 'Active' : loop.status === 'stopped' ? 'Stopped' : loop.pause?.reason === 'manual' ? 'Paused' : 'Waiting'}</strong></div>
+    {currentLoops.map(loop => {
+      const stateKind = loop.status === 'active' ? 'active' : loop.status === 'stopped' ? 'stopped' : loop.pause?.reason === 'manual' ? 'paused' : 'waiting'
+      const stateLabel = stateKind === 'active' ? 'Active' : stateKind === 'stopped' ? 'Stopped' : stateKind === 'paused' ? 'Paused' : 'Waiting'
+      return <div className="goals-continuation__saved" key={loop.loopId}>
+      <div className="goals-continuation__status-row">
+        <span className="goals-continuation__status" data-goal-loop-pill={stateKind}><strong>{stateLabel}</strong></span>
+        {loop.status === 'active' ? <small>Next check {new Date(loop.nextCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small> : null}
+      </div>
       <div className="goals-continuation__original-agent"><GoalContinuationAgent agentSessionId={loop.agentSessionId} hostId={loop.hostId} active={active} size={18} /></div>
       {loop.status !== 'stopped' && loop.agentSessionId !== supervisorId ? <p className="goals-service">This loop keeps its original Agent. Stop it explicitly before starting with the new Supervisor.</p> : null}
       {loop.lastDecision || loop.initialDelivery?.state !== 'confirmed' ? <p>{loop.lastDecision ?? 'Original start receipt unconfirmed.'}</p> : null}
-      {loop.status === 'active' ? <small>Next check {new Date(loop.nextCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small> : null}
       {loop.status !== 'stopped' && loop.initialDelivery && loop.initialDelivery.state !== 'confirmed' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => checkSavedStart(loop)}>Check original start</Button> : null}
       <div className="goals-continuation__actions">
         {loop.status === 'active' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'check')}>Check now</Button> : null}
         {loop.status !== 'stopped' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'stop')}>End Loop</Button> : null}
       </div>
-    </div>)}
+    </div>})}
     {!loop && observedGoal === demand.id && !eligible && !ended ? <div className="goals-supervisor-identity">
       {typeof supervisorId !== 'string' ? <Button type="button" onClick={openSupervisor}>{supervisorId ? 'Read Supervisor' : 'Choose Supervisor'}</Button>
         : <p>Confirm the current Goal scope to enable Loop.</p>}
