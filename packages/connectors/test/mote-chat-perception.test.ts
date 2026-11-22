@@ -94,7 +94,8 @@ it('routes authorized group requests into one durable Mote Thread and publishes 
 it('applies four original group reply modes and carries original history guidance on every mention', async () => {
   const f = await journey(0, 60_000, 'headless', false, 'claude', undefined, undefined, 'signed-room')
   const room = (externalConversationId: string) => ({ target: f.target, application: f.creator.application, externalConversationId })
-  const post = (id: string, channel: string, addressing: 'mention' | 'broadcast' | 'response' = 'broadcast') => f.wire.post({ ...f.message(id, f.creator), roomKey: channel, nativeKind: 'group', addressing })
+  const post = (id: string, channel: string, addressing: 'mention' | 'broadcast' | 'response' = 'broadcast', replyToMessageId?: string) =>
+    f.wire.post({ ...f.message(id, f.creator), roomKey: channel, nativeKind: 'group', addressing, ...(replyToMessageId ? { replyToMessageId } : {}) })
   const ignored = async (id: string, code = 'INGRESS_INPUT_OUTSIDE_SCOPE') => {
     await vi.waitFor(async () => {
       const record = (await f.records()).find(row => row.externalMessageId === `message/${id}`)
@@ -134,12 +135,12 @@ it('applies four original group reply modes and carries original history guidanc
 
   await setup('every-room', 'all')
   expect(await post('seed-every-room', 'every-room')).toBe(202); await ignored('seed-every-room')
-  expect(await post('all-ambient', 'every-room')).toBe(202)
+  expect(await post('all-ambient', 'every-room', 'broadcast', 'unread-parent')).toBe(202)
   expect((await f.claimed('all-ambient')).group?.mote?.guidance).toEqual({ reply: 'required', readGroupContext: false })
   await mention('all-mentioned', 'every-room')
 
   await setup('relevant-room', 'relevant')
-  expect(await post('relevant-ambient', 'relevant-room')).toBe(202)
+  expect(await post('relevant-ambient', 'relevant-room', 'broadcast', 'unread-parent')).toBe(202)
   const conditional = await f.claimed('relevant-ambient')
   expect(conditional.group?.mote?.guidance).toEqual({ reply: 'if-relevant', readGroupContext: false })
   const recipient = await mention('relevant-mentioned', 'relevant-room')

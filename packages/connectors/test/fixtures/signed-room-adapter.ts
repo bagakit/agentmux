@@ -3,7 +3,7 @@ import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { ConnectionAdapter, ConnectionIngressTransport, PublicationAdapter, VerifiedIngressEvent } from '../../src/index.js'
 
-export type SignedRoomMessage = { deliveryKey: string; recordKey: string; roomKey: string; person: string; text: string; addressing: 'broadcast' | 'response' | 'mention' }
+export type SignedRoomMessage = { deliveryKey: string; recordKey: string; roomKey: string; person: string; text: string; addressing: 'broadcast' | 'response' | 'mention'; replyToMessageId?: string }
 const observation = (authenticated: boolean) => ({ authentication: authenticated ? { state: 'ready' as const } : { state: 'unknown' as const, reason: 'not-tested' as const },
   transport: { state: 'ready' as const }, intake: { state: 'ready' as const }, delivery: { state: 'unknown' as const, reason: 'not-started' as const } })
 
@@ -42,7 +42,8 @@ export function signedRoomAdapter(adapterId = 'signed-room') {
       authenticated = true
       return { eventId: message.deliveryKey, messageId: message.recordKey, externalConversationId: message.roomKey,
         actor: { application: config.application, idType: 'email', userId: message.person }, body: message.text,
-        selection: message.addressing === 'response' ? 'reply' : message.addressing === 'mention' ? 'mention' : 'message' }
+        selection: message.addressing === 'response' ? 'reply' : message.addressing === 'mention' ? 'mention' : 'message',
+        ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}) }
     } },
     transport: { start: async ({ credential, signal, receive }) => {
       if (credential !== 'fixture-signing-key') throw new Error('Wrong original credential')
