@@ -19,6 +19,8 @@ import { workbenchNavigationTabs } from '../lib/workbench-navigation-catalog'
 import { useAppStore } from '../store'
 
 type Request = Extract<MoteHandsonOpen, { kind: 'create' }>
+// A reopened form must await the first submitter’s checkpoint before it can send the same request.
+const firstCheckpoints = new Map<string, Promise<void>>()
 const emptyDraft: MoteHandsonDraft = { title: '', prompt: '' }
 export const handsonDraftKey = (target: MotePreferencesTarget) => JSON.stringify(['mote-handson', target.spaceId, target.zoneId, target.expectedResource.hostId, target.expectedResource.workspaceId, target.expectedResource.workspacePath])
 
@@ -59,15 +61,27 @@ export function MoteHandsonCreation({ scope, target, onClose, onRecord, returnFo
     if (!request || !sameMotePreferencesTarget(request.target, target)) return
     inFlight.current = true
     if (live.current) { setBusy(action); setIssue('') }
-    const retained = frozen ? draft : { ...value, executorId: request.executorId, request }
+    const editable = { ...value, executorId: request.executorId }
+    const retained = frozen ? draft : { ...editable, request }
     try {
       if (!frozen) {
         if (!useLauncherState.getState().setMoteHandsonDraft(draftKey, retained, draft)) {
-          if (live.current) setIssue('原草稿的保存尚未确认，首次任务仍保留。请重新核对后提交。')
+          useLauncherState.getState().setMoteHandsonDraft(draftKey, editable, retained)
+          if (live.current) setIssue('草稿保存尚未确认，本次请求尚未发出。请核对原草稿后提交。')
           return
         }
       }
-      if (action === 'submit') await checkpointLauncherState()
+      if (action === 'submit') {
+        const firstCheckpoint = firstCheckpoints.get(request.operationId)
+        const checkpoint = firstCheckpoint ?? checkpointLauncherState()
+        if (!frozen) firstCheckpoints.set(request.operationId, checkpoint)
+        try { await checkpoint }
+        catch (error) {
+          if (!frozen) useLauncherState.getState().setMoteHandsonDraft(draftKey, editable, retained)
+          if (live.current) setIssue((!frozen || firstCheckpoint ? '草稿保存失败，本次请求尚未发出。' : '原请求的保存尚未确认。') + presentError(error))
+          return
+        } finally { if (!frozen) firstCheckpoints.delete(request.operationId) }
+      }
       const thread = action === 'submit' ? await api.moteDialogue.handson.open(request)
         : (await api.moteDialogue.handson.list({ target, operationId: request.operationId, limit: 1 })).threads[0]
       if (!thread || thread.operationId !== request.operationId || !sameMotePreferencesTarget(thread.target, target) ||
