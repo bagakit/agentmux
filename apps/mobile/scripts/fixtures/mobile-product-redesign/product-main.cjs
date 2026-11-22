@@ -20,6 +20,7 @@ app.whenReady().then(async () => {
   result.environment.versions = process.versions
   win.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'mote-settings-placement', 'topic-reload'].includes(mode) || phase === 'tool-action-pressed') await win.loadURL(html)
+  else if (mode === 'directory-corners') await win.loadFile(html, { query: { 'topic-organization': '1' } })
   else if (mode === 'mote-discussion-restore') await win.loadFile(html, { query: { 'mote-dialogue': '1', 'mote-thread-layout': '1' } })
   else if (['topic-organization', 'pending-delivery', 'mailbox-current-observation', 'agent-operation-details'].includes(mode) || topicDirectoryModes.includes(mode)) await win.loadFile(html, { query: { [mode]: '1' } })
   else await win.loadFile(html, ['agent-locations', 'question-receipts', 'focus-availability', 'mote-composer', 'mote-notice-join', 'mote-dialogue', 'mote-direct', 'mote-groups', 'mote-main-setup', 'mote-main-retention', 'mote-start'].includes(mode) ? { query: { [['mote-main-setup','mote-main-retention','mote-start'].includes(mode) ? 'mote-dialogue' : mode]: '1' } } : undefined)
@@ -149,6 +150,11 @@ app.whenReady().then(async () => {
   }
   if (mode === 'topic-reload') {
     await require('./topic-reload.cjs')({ win, read, until, resize, tap, button, capture, result, phase })
+    result.passed = true
+    return
+  }
+  if (mode === 'directory-corners') {
+    await require('./directory-corners.cjs')({ win, read, until, resize, tap, button, result })
     result.passed = true
     return
   }
