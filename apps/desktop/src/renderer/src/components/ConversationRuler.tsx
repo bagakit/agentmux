@@ -100,10 +100,15 @@ export function Ruler({
     const track = trackRef.current
     if (!visible || !track) return
     let active = true
-    const measure = (): void => { if (active) setTrackWidth(track.getBoundingClientRect().width) }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(track)
+    const observer = new ResizeObserver(entries => {
+      const entry = entries[0]
+      if (!active || entry?.target !== track) return
+      // The browser's completed layout owns visual grouping, including the
+      // first visible width. Do not force its layout inside a React commit.
+      const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width
+      if (width > 0) setTrackWidth(width)
+    })
+    observer.observe(track, { box: 'border-box' })
     return () => { active = false; observer.disconnect() }
   }, [visible])
   const density = useMemo(() => conversationRulerDensity(items, trackWidth), [items, trackWidth])
@@ -181,14 +186,15 @@ export function Ruler({
     return wasOpen
   }
 
-  const fractionFromClientX = (clientX: number): number => {
+  const fractionFromClientX = (clientX: number): number | null => {
     const rect = trackRef.current?.getBoundingClientRect()
-    if (!rect || rect.width === 0) return 0
+    if (!rect || rect.width === 0) return null
     return (clientX - rect.left) / rect.width
   }
 
   const handleClick = (event: React.MouseEvent<HTMLDivElement>): void => {
-    const readoutAt = scale.readoutAtFraction(fractionFromClientX(event.clientX))
+    const fraction = fractionFromClientX(event.clientX)
+    const readoutAt = fraction === null ? null : scale.readoutAtFraction(fraction)
     if (readoutAt) onSelect(readoutAt.index)
   }
 
@@ -199,7 +205,8 @@ export function Ruler({
       showRange()
       return
     }
-    const at = scale.readoutAtFraction(fractionFromClientX(event.clientX))
+    const fraction = fractionFromClientX(event.clientX)
+    const at = fraction === null ? null : scale.readoutAtFraction(fraction)
     if (at) showReadout(at.index, event.clientX)
   }
 
@@ -251,7 +258,7 @@ export function Ruler({
       <div className="activity-ruler__stack">
         {reading?.hasMore ? <span className="conversation-ruler__unread-edge" aria-hidden="true" /> : null}
         {/* Keep the existing coordinate structure stable as the time window changes. */}
-        {participants ? <div className="activity-ruler__participants">{participants}</div> : null}
+        {participants ? <div className="activity-ruler__participants">{trackWidth > 0 ? participants : null}</div> : null}
         <div
           ref={trackRef}
           className="activity-ruler__track"
