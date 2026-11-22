@@ -328,7 +328,7 @@ export function ActivityView({
     page.agentSessionId === nativeHistoryPage.agentSessionId && page.sourceHostId === nativeHistoryPage.sourceHostId &&
     page.source.providerId === nativeHistoryPage.source.providerId && page.source.nativeSessionId === nativeHistoryPage.source.nativeSessionId)
   const suppliedAnswerContext = recentNativePage && sameQuestionSource(recentNativePage) ? recentNativePage : null
-  const needsCurrentAnswers = readingActive && readingWindow.historical && !suppliedAnswerContext &&
+  const needsCurrentAnswers = readingActive && (readingWindow.historical || readingWindow.held) && !suppliedAnswerContext &&
     nativeHistoryPage?.items.some(item => item.questionRequest !== undefined) === true
   const answers = useConversationView(conversationReading?.port ?? api.conversation, conversationReading?.reference, needsCurrentAnswers,
     { identity: JSON.stringify([conversationReading?.identity, 'question-answer-context']) })
