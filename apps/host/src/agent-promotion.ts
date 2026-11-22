@@ -58,9 +58,15 @@ export class HostAgentPromotions implements AgentPromotionPort {
     if (!space) next.spaces.push({ spaceId: record.moteSpaceId, kind: 'mote', topicId: record.topicId, name: record.title, hostId: record.workspace.hostId, directoryPath: record.directoryPath, projectId: null })
     if (!zone) next.zones.push({ zoneId: record.zoneId, workspaceId: record.workspace.id, hostId: record.workspace.hostId, directoryPath: record.directoryPath, kind: 'home', branch: null })
     if (!next.bindings.some(value => value.spaceId === record.moteSpaceId && value.zoneId === record.zoneId)) next.bindings.push({ spaceId: record.moteSpaceId, zoneId: record.zoneId })
-    const origin = next.resources['zone:' + record.zoneId]
-    if (origin !== undefined && !isDeepStrictEqual(origin, { spaceId: record.moteSpaceId, workspaceId: record.workspace.id, topicId: record.topicId, contentKind: 'mote' })) fail('The original Mote home metadata changed. Keep this operation.', 'AGENT_PROMOTION_IDENTITY_CONFLICT')
-    next.resources['zone:' + record.zoneId] = { spaceId: record.moteSpaceId, workspaceId: record.workspace.id, topicId: record.topicId, contentKind: 'mote' }
+    const key = 'zone:' + record.zoneId
+    const home = { spaceId: record.moteSpaceId, workspaceId: record.workspace.id, topicId: record.topicId, contentKind: 'mote' }
+    const origin = next.resources[key]
+    // A client round-trip can persist the same Zone directory in its descriptor.
+    if (origin === undefined) next.resources[key] = home
+    else if (!origin || typeof origin !== 'object' || Array.isArray(origin) ||
+      origin.spaceId !== home.spaceId || origin.workspaceId !== home.workspaceId || origin.topicId !== home.topicId || origin.contentKind !== home.contentKind ||
+      (origin.directoryPath !== undefined && origin.directoryPath !== record.directoryPath))
+      fail('The original Mote home metadata changed. Keep this operation.', 'AGENT_PROMOTION_IDENTITY_CONFLICT')
     return associatePromotedAgent(next, { source: record.source, conversation: record.conversation, spaceId: record.moteSpaceId, zoneId: record.zoneId, workspaceId: record.workspace.id, hostId: record.workspace.hostId, directoryPath: record.directoryPath, title: record.title, topicId: record.topicId, session: record.session })
   }
   private async completed(record: Record): Promise<boolean> {
