@@ -11,7 +11,8 @@ for (const [label, selected] of [
   ['baseline'], ['main-load-before-recovery', 'actual Main buildWindow'], ['main-load-before-identity', 'actual Main buildWindow'],
   ['accept-wrong-runtime-binding', 'the App picker'], ['keep-stale-healthy-identity', 'Desktop boot restores missing identity'],
   ['require-readable-auxiliary-signer', 'the App picker'], ['select-only-newest-identity-backup', 'verified earlier backup'],
-  ['reuse-completed-identity-receipt', 'verified earlier backup'], ['skip-missing-originals', 'actual startHost'],
+  ['reuse-completed-identity-receipt', 'verified earlier backup'], ['reuse-completed-workbench-receipt', 'restores a newly missing original'],
+  ['skip-missing-originals', 'actual startHost'],
   ['unknown-default-write', 'explicitly unused namespace'], ['disconnect-host-source', 'actual startHost'],
   ['use-previous-host-build', 'checks the installed Host'], ['restored']
 ]) {

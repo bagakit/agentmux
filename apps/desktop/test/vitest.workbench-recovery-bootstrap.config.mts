@@ -13,6 +13,7 @@ const edits: Record<string, [string, string, string]> = {
   'require-readable-auxiliary-signer': ['packages/core/src/immutable-identity-file.ts', "await read(path + '.original').catch(() => null)", "await read(path + '.original')"],
   'select-only-newest-identity-backup': ['packages/core/src/storage-recovery-maintenance.ts', 'of await owner.recovery.list()', 'of (await owner.recovery.list()).slice(0, 1)'],
   'reuse-completed-identity-receipt': ['packages/core/src/storage-recovery-maintenance.ts', "prior?.state === 'complete'; attempt++", 'false; attempt++'],
+  'reuse-completed-workbench-receipt': ['apps/desktop/src/main/workbench-recovery-bootstrap.ts', "prepared.state === 'complete'; attempt++", 'false; attempt++'],
   'skip-missing-originals': ['apps/desktop/src/main/workbench-recovery-bootstrap.ts', "if (!absent.length && !discoveryIssue) return { state: 'unchanged' }", "if (true) return { state: 'unchanged' }"],
   'use-previous-host-build': ['apps/desktop/src/main/workbench-recovery-bootstrap.ts', 'await options.confirmInstalledForRecovery?.(options.storePath, options.socketPath)', 'void options.confirmInstalledForRecovery'],
   'unknown-default-write': ['apps/desktop/src/main/workbench-recovery-bootstrap.ts', 'options.user.retainRecoveryGaps(', 'options.user.observe('],

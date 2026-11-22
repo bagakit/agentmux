@@ -68,6 +68,21 @@ it('actual startHost injects the Main source into Headless and a live original H
   expect(await recoverWorkbenchBeforeLoad(current)).toEqual({ state: 'unchanged' })
 })
 
+it('restores a newly missing original from the same generation after a completed recovery', async () => {
+  const f = await backedUpHost()
+  const first = await recoverWorkbenchBeforeLoad(f.owners())
+  expect(first.state).toBe('restored')
+  await unlink(f.source.windows.path)
+  const next = f.owners()
+  const second = await recoverWorkbenchBeforeLoad(next)
+  expect(second).toMatchObject({ state: 'restored', generationId: first.generationId })
+  expect(second.operationId).not.toBe(first.operationId)
+  expect((await next.windows.load()).state.mainWindowId).toBe('original-native-window')
+  for (const operationId of [first.operationId!, second.operationId!]) {
+    expect((await f.rpc.call('storage.restore.inspect', { operationId })).operation.state).toBe('complete')
+  }
+})
+
 it('checks the installed Host before opening its new source protocol for missing workbench data', async () => {
   const f = await backedUpHost(), current = f.owners()
   const before = (await f.rpc.call('runtime.owner.identity', {})).owner
