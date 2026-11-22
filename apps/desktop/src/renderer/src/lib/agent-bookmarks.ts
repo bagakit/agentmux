@@ -28,7 +28,7 @@ type UnreadBookmarkEdit = {
   remove?: boolean
   pin?: AgentBookmark
   bounds?: AgentBookmarkBounds
-  snapshot?: AgentBookmarkSnapshot
+  snapshot?: { sourceRuntimeId: AgentBookmark['sourceRuntimeId']; value: AgentBookmarkSnapshot }
   front?: boolean
 }
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -152,7 +152,8 @@ export function createAgentBookmarks(options: { storage: BookmarkStorage; load?(
           if (edit.front || !base) byKey.delete(key)
           if (!base) continue
           const positioned = edit.bounds ? { ...base, bounds: edit.bounds } : base
-          byKey.set(key, edit.snapshot ? withSnapshot(positioned, edit.snapshot) : positioned)
+          const snapshot = edit.snapshot && edit.snapshot.sourceRuntimeId === base.sourceRuntimeId ? edit.snapshot.value : undefined
+          byKey.set(key, snapshot ? withSnapshot(positioned, snapshot) : positioned)
         }
         const bookmarks = [...byKey.values()]
         if (!restored.complete) { publish({ bookmarks, persistenceIssue: readIssue() }); return }
@@ -192,7 +193,8 @@ export function createAgentBookmarks(options: { storage: BookmarkStorage; load?(
       const previous = get().bookmarks.find(item => item.key === key)
       if (!previous || typeof input.label !== 'string' || typeof input.workspaceName !== 'string' || input.excerpt !== undefined && typeof input.excerpt !== 'string') return
       const snapshot = boundedSnapshot(input)
-      rememberEdit(key, { snapshot }); replace(key, withSnapshot(previous, snapshot))
+      rememberEdit(key, { snapshot: { sourceRuntimeId: previous.sourceRuntimeId, value: snapshot } })
+      replace(key, withSnapshot(previous, snapshot))
     },
     retry,
     flush,
