@@ -8,6 +8,8 @@ import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessio
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { journalMessage, journalMetadata, mailboxJournal } from './helpers/mailbox-journal-fixture'
+import { agentInputSubmissionStatus } from '../../../packages/core/src/agent-input-wait'
+import { promptCarrierTerminal } from './helpers/prompt-carrier-receipt'
 
 const dom = composerDOM()
 const originalStorage = useAppStore.persist.getOptions().storage
@@ -27,6 +29,58 @@ async function show(sessionId = 'agent-1', hostId = 'local') {
   await act(async () => useAppStore.setState({ sessions: [{ ...session, hostId, control: { ...session.control, hostId } }] }))
   await dom.render(<AgentSessionComposer sessionId={sessionId} />)
 }
+
+it('names the terminal route for a live Terminal draft and opens its original byte receipt', async () => {
+  const base = composerSession('terminal-live-send', 'antigravity')
+  const session = { ...base, capabilities: { ...base.capabilities, promptExecution: { immediate: 'terminal-submit' as const } } }
+  const onOpenTerminal = vi.fn()
+  const operationId = 'original-send', text = 'Original terminal input'
+  const receipt = promptCarrierTerminal(session.id, session.control.run.runId, operationId, text)
+  expect(agentInputSubmissionStatus(receipt.control, receipt.admission)).toBe('terminal-confirmed')
+  const original = { operationId, text, status: 'deferred' as const,
+    promptCondition: null, directInputBinding: { expectedRun: receipt.key.expectedRun, admissionIntent: { kind: 'manual-actor' as const } },
+    directInputControl: session.control, inputReceipt: receipt }
+  const switchSession = async (next: typeof session) => act(async () => useAppStore.setState({ sessions: [next] }))
+  await switchSession(session)
+  await act(async () => useAppStore.setState({ agentSteerQueues: { [session.id]: [original] } }))
+  await dom.render(<AgentSessionComposer sessionId={session.id} onOpenTerminal={onOpenTerminal} />)
+  expect(dom.container.querySelector('.composer-send')?.getAttribute('aria-label')).toBe('Send to terminal')
+  expect(dom.container.querySelector('.composer__editor')?.getAttribute('data-placeholder')).toContain('through its terminal')
+  await switchSession({ ...session, structuredPromptInput: true })
+  expect(dom.container.querySelector('.composer-send')?.getAttribute('aria-label')).toBe('Send')
+  await switchSession({ ...session, status: { ...session.status, state: 'working' } })
+  expect(dom.container.querySelector('.composer-send')?.getAttribute('aria-label')).toContain('Interrupt')
+  expect(dom.container.querySelector('.composer')?.getAttribute('title')).toContain('Cmd/Ctrl+Enter sends to the terminal')
+  expect(dom.container.querySelector('[role="textbox"]')?.getAttribute('aria-description')).toContain('Cmd/Ctrl+Enter sends to the terminal')
+  await switchSession(session)
+  await toggle('open')
+  await dom.click('[id$="-user-tab"]')
+  await dom.click('button[data-record-key="queue:original-send"]')
+  const expand = () => act(async () => {
+    const disclosure = dom.container.querySelector<HTMLDetailsElement>('.composer-mailbox__detail .message-delivery-disclosure')!
+    disclosure.open = true
+    disclosure.dispatchEvent(new Event('toggle'))
+  })
+  await expand()
+  const action = () => [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Open original terminal')
+  expect(action()).toBeDefined()
+  await act(async () => useAppStore.setState({ agentSteerQueues: { [session.id]: [
+    { ...original, inputReceipt: { ...receipt, persistence: 'observed' } }
+  ] } }))
+  expect(action()).toBeDefined()
+  const hidePopover = vi.fn()
+  Object.defineProperty(dom.container.querySelector('.composer-mailbox')!, 'hidePopover', { value: hidePopover })
+  await act(async () => action()!.click())
+  expect(onOpenTerminal).toHaveBeenCalledTimes(1)
+  expect(hidePopover).toHaveBeenCalledOnce()
+  await switchSession({ ...session, control: { ...session.control, run: { runId: 'new-run' } } })
+  await toggle('open')
+  await dom.click('[id$="-user-tab"]')
+  await dom.click('button[data-record-key="queue:original-send"]')
+  await expand()
+  expect(action()).toBeUndefined()
+  expect(onOpenTerminal).toHaveBeenCalledTimes(1)
+})
 
 it('persists only immutable MID/sequence receipts for 200 large original messages through real persist hydration', async () => {
   let durable = ''

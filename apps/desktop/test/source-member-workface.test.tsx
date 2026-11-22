@@ -16,7 +16,7 @@ import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { spaceMountKey, type SpaceMountMemberEvent } from '../src/shared/space-mount'
 import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
-import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
+import { promptCarrierTerminal, promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 // Only glyph/DOM measurement and Native leaves are controlled. Production TerminalView,
@@ -173,6 +173,40 @@ it('the original member stream updates only its canonical input queue and frozen
     event: { type: 'agent-input', receipt: stopped } } }))
   expect(useAppStore.getState().agentSteerQueues[owner]![0]!.inputReceipt).toEqual(waiting)
   expect(f.writes).not.toHaveBeenCalled(); expect(f.prompt).not.toHaveBeenCalled()
+})
+
+it('opens the exact original terminal lazily from a saved Activity receipt', async () => {
+  const f = await fixture('terminal-receipt')
+  const owner = originalSourceInputOwnerKey(f.target.target.runtimeId, f.sid)
+  useAppStore.getState().setViewMode(owner, 'activity', { focus: false })
+  await act(async () => root.render(f.view()))
+  await vi.waitFor(() => expect(vi.mocked(api.spaceMounts.member).mock.results.length).toBeGreaterThan(0))
+  const surface = await vi.mocked(api.spaceMounts.member).mock.results[0]!.value
+  const session = await surface.call('read', {})
+  if (session.kind !== 'agent') throw Error('The original member must be an Agent')
+  expect(session.processState).toBe('running')
+  const operationId = 'original-terminal-receipt', text = 'Original input from this member'
+  const receipt = promptCarrierTerminal(f.sid, f.original.run.runId, operationId, text)
+  await act(async () => useAppStore.setState({ agentSteerQueues: { [owner]: [{
+    operationId, text, status: 'deferred', promptCondition: null, inputReceipt: receipt,
+    directInputControl: session.control, directInputBinding: { expectedRun: f.original.run, admissionIntent: { kind: 'manual-actor' } }
+  }] } }))
+  expect(f.attach).not.toHaveBeenCalled()
+  const panel = container.querySelector<HTMLElement>('.composer-mailbox')!
+  const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: 'open' })
+  await act(async () => panel.dispatchEvent(event))
+  const clickSelector = (selector: string) => act(async () => container.querySelector<HTMLButtonElement>(selector)!.click())
+  await clickSelector('[id$="-user-tab"]')
+  await clickSelector('button[data-record-key="queue:original-terminal-receipt"]')
+  const details = container.querySelector<HTMLDetailsElement>('.composer-mailbox__detail .message-delivery-disclosure')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  Object.defineProperty(panel, 'hidePopover', { value: vi.fn() })
+  await vi.waitFor(() => expect(panel.textContent).toContain('Open original terminal'))
+  await click('Open original terminal')
+  await vi.waitFor(() => expect(f.attach).toHaveBeenCalledOnce())
+  expect(container.querySelector('[data-agent-surface-mode="terminal"]')).not.toBeNull()
+  expect(f.writes).not.toHaveBeenCalled()
+  expect(f.prompt).not.toHaveBeenCalled()
 })
 
 it('settles the actual original member viewport, suspends only during drag and resumes same-Run resize after show', async () => {
