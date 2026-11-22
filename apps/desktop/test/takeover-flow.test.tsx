@@ -342,6 +342,8 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   expect(page.querySelector('h2')?.textContent).toBe('Take over this work')
   expect(page.querySelector('.session-takeover__origin')?.textContent).toContain(source.label)
   expect(page.querySelector('img.session-takeover__banner')?.getAttribute('src')).toBe(resolveBrandHero('derived', undefined).art)
+  expect(page.querySelector('[aria-label="Takeover destination"]')?.getAttribute('data-appearance')).toBe('identity')
+  expect(page.querySelector('[aria-label="Takeover display location"]')?.getAttribute('data-appearance')).toBe('identity')
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await chooseDestination(f.b.spaceId)
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
@@ -933,7 +935,9 @@ it('Resume fills its local default when the original spatial facts arrive after 
   const held = useAppStore.getState()
   useAppStore.setState({ config: { ...held.config!, workspaces: [] }, tabs: {}, layouts: {} })
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
-  expect(document.querySelector('[aria-label="Takeover destination"]')?.getAttribute('data-value')).toBe('')
+  const waiting = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
+  expect(waiting.hasAttribute('data-value')).toBe(false)
+  expect(waiting.textContent).toContain('Choose a destination')
   await act(async () => useAppStore.setState({ config: held.config, tabs: held.tabs, layouts: held.layouts }))
   expect(JSON.parse(document.querySelector<HTMLElement>('[aria-label="Takeover destination"]')!.dataset.value!)).toMatchObject({
     zoneId: f.a.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group' })
