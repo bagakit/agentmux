@@ -249,10 +249,16 @@ describe('semantic session persistence boundary', () => {
       await store.compareAndSwap(null, current)
       for (const run of [current.run, ...current.retiredRuns]) expect(await store.hasAgentRun(run)).toBe(true)
       expect(await store.hasAgentRun({ runId: 'unowned-native-run' })).toBe(false)
+      expect(await store.readAgentRunOwner(current.run)).toEqual({ kind: 'current', agentSessionId: current.agentSessionId })
+      expect(await store.readAgentRunOwner(current.retiredRuns[0]!)).toEqual({ kind: 'retired' })
+      expect(await store.readAgentRunOwner({ runId: 'unowned-native-run' })).toBeNull()
       const next = { ...sessionNamed(current.agentSessionId, 'new-original-run'), retiredRuns: [...current.retiredRuns, current.run] }
       await store.compareAndSwapMetadata(current, next)
       for (const run of [next.run, ...next.retiredRuns]) expect(await store.hasAgentRun(run)).toBe(true)
+      expect(await store.readAgentRunOwner(next.run)).toEqual({ kind: 'current', agentSessionId: current.agentSessionId })
+      expect(await store.readAgentRunOwner(current.run)).toEqual({ kind: 'retired' })
       await store.compareAndSwapMetadata(next, null)
+      expect(await store.readAgentRunOwner(next.run)).toBeNull()
       for (const run of [next.run, ...next.retiredRuns]) expect(await store.hasAgentRun(run)).toBe(false)
       await store.compareAndSwapMetadata(null, next)
       const reservation = stopReservation(next, 'exact-point-owner')
@@ -263,7 +269,10 @@ describe('semantic session persistence boundary', () => {
       await store.retireRuns([{ runId: 'original-unbound-retired' }])
       await releaseRetiredRuns(store, ['original-released-retired'])
       const known = [next.run, ...next.retiredRuns, { runId: 'original-unbound-retired' }, { runId: 'original-released-retired' }]
-      for (const run of known) expect(await store.hasAgentRun(run)).toBe(true)
+      for (const run of known) {
+        expect(await store.hasAgentRun(run)).toBe(true)
+        expect(await store.readAgentRunOwner(run)).toEqual({ kind: 'retired' })
+      }
       expect(await store.hasAgentRun({ runId: 'unowned-native-run' })).toBe(false)
       if (kind === 'file') {
         const reopened = new AgentMuxFileAgentSessionStore(path)
@@ -272,6 +281,7 @@ describe('semantic session persistence boundary', () => {
         const original = Buffer.from('Original unavailable Store bytes remain untouched')
         await writeFile(path, original)
         await expect(reopened.hasAgentRun(next.run)).rejects.toMatchObject({ code: expect.any(String) })
+        await expect(reopened.readAgentRunOwner(next.run)).rejects.toMatchObject({ code: expect.any(String) })
         expect(await readFile(path)).toEqual(original)
       }
     } finally { await rm(root, { recursive: true, force: true }) }

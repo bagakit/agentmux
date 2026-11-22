@@ -10,6 +10,11 @@ import { AgentMuxError } from '../src/errors.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
+import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { connectHostedAgentMux } from '../src/hosted-client.js'
+import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import type { AgentMuxClientEvent, AgentMuxStoredAgentSession } from '../src/types.js'
 
@@ -114,6 +119,98 @@ async function healthyTerminal(client: AgentMuxClient, directory: string) {
   return await client.createTerminal({ workspacePath: directory, command: process.execPath,
     args: ['-e', "process.stdout.write('READY\\n');process.stdin.on('data',data=>process.stdout.write('ACK:'+data))"] })
 }
+it.runIf(process.platform === 'darwin' && process.arch === 'arm64')('keeps cold Hosted terminal actions on raw Runs and reattaches the exact current Agent by Run', async () => {
+  await terminalRuntime(async (creator, native, directory) => {
+    const [active, prior, raw] = await Promise.all([healthyTerminal(creator, directory), healthyTerminal(creator, directory), healthyTerminal(creator, directory)])
+    const path = join(directory, 'owned-sessions'), sid = 'private-current-agent'
+    const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: sid, providerId: 'codex', executorId: 'codex',
+      hostId: 'local', workspacePath: directory, run: { runId: active.runId }, retiredRuns: [{ runId: prior.runId }],
+      hookBindingId: 'original-binding', hookToken: 'original-token', createdAt: 1, updatedAt: 1 }
+    const pristine = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(path) })
+    try {
+      await pristine.connectRuntime()
+      expect(await pristine.writeTerminalBytes({ runId: raw.runId }, 'first-raw-key')).toMatchObject({ runId: raw.runId })
+    } finally { await pristine.dispose() }
+    await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+      const { AgentMuxFileAgentSessionStore } = await import(process.argv[1])
+      await new AgentMuxFileAgentSessionStore(process.argv[2]).compareAndSwap(null, JSON.parse(process.argv[3]))
+    `, new URL('../dist/agent-session-store.js', import.meta.url).href, path, JSON.stringify(session)])
+    const store = new AgentMuxFileAgentSessionStore(path), cold = new AgentMuxClient({ store })
+    const service = new AgentMuxHostedRuntimeService(cold, path, () => hostedTestOwner(cold))
+    const server = new AgentMuxControlServer({ socketPath: join(directory, 'hosted.sock'), hostedRuntime: () => service })
+    let peer: Awaited<ReturnType<typeof connectHostedAgentMux>> | undefined, rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+    try {
+      await cold.connectRuntime()
+      expect(() => cold.agentSession(sid)).toThrow()
+      await server.start()
+      rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+      peer = await connectHostedAgentMux({ rpc, waitForReady: false })
+      const owner = cold.runtimeIdentity().instanceId
+      const wholeStore = vi.spyOn(store, 'load')
+      const initial = await Promise.all([active, prior].map(run => native.status(run.runId as RunId)))
+      for (const [index, run] of [active, prior].entries()) {
+        const ref = { runId: run.runId }
+        const expectedByte = initial[index]!.native_service!.input.completed_input_bytes
+        await expect(peer.attachTerminal(run.runId), 'raw attach must retain the original Agent owner').rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+        const rawKey = await peer.writeTerminalBytes(ref, 'raw-key').then(() => 'accepted', error => error.code)
+        expect(rawKey, 'a raw input channel cannot write an Agent Run').toBe('RUN_KIND_MISMATCH')
+        await expect(peer.writeTerminal(ref, { ownerInstanceId: owner, expectedByte, operationId: 'private-durable-input', data: 'raw-operation' })).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+        await expect(peer.resizeTerminal(ref, 120, 32)).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+        await expect(peer.signalTerminal(ref, 'SIGINT')).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+        await expect(peer.stopTerminal(ref)).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+        expect(await native.status(run.runId as RunId)).toMatchObject({ state: { type: 'running' },
+          native_service: { input: { completed_input_bytes: expectedByte, current_size: initial[index]!.native_service!.input.current_size } } })
+      }
+      const oldReplay = await peer.readRunReplay({ runId: prior.runId }).then(result => result.run.kind, error => error.code)
+      expect(oldReplay, 'retired Run replay cannot be projected as an unowned terminal').toBe('STALE_AGENT_SESSION_BINDING')
+      await expect(peer.refreshRunAttachment({ runId: prior.runId })).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
+      expect((await peer.readRunReplay({ runId: active.runId })).run).toMatchObject({ runId: active.runId, kind: 'agent', agentSessionId: sid })
+      expect((await peer.refreshRunAttachment({ runId: active.runId })).run).toMatchObject({ runId: active.runId, kind: 'agent', agentSessionId: sid })
+      expect((await peer.reattachAgent(sid)).session.run.runId).toBe(active.runId)
+      expect(await peer.resizeAgent(sid, { runId: active.runId }, 91, 27)).toMatchObject({ runId: active.runId, cols: 91, rows: 27 })
+      expect(await peer.writeAgent({ agentSessionId: sid, expectedRun: { runId: active.runId }, data: 'agent-key', source: 'user' })).toMatchObject({ runId: active.runId })
+      expect((await peer.attachTerminal(raw.runId)).run.kind).toBe('terminal')
+      expect((await peer.readRunReplay({ runId: raw.runId })).run.kind).toBe('terminal')
+      const indexed = vi.spyOn(store, 'hasAgentRun')
+      await peer.writeTerminalBytes({ runId: raw.runId }, 'a')
+      await peer.writeTerminalBytes({ runId: raw.runId }, 'b')
+      expect(indexed.mock.calls).toEqual([[{ runId: raw.runId }], [{ runId: raw.runId }]])
+      expect(await peer.writeTerminalBytes({ runId: raw.runId }, 'raw-key')).toMatchObject({ runId: raw.runId })
+      expect((await peer.resizeTerminal({ runId: raw.runId }, 88, 25)).cols).toBe(88)
+      let live = ''
+      const off = peer.onRunEvent(active.runId, event => {
+        if (event.type === 'terminal-output') live += event.data
+      }, { observeMessages: false })
+      const lookup = vi.spyOn(store, 'readAgentRunOwner')
+      lookup.mockRejectedValueOnce(new AgentMuxError('Temporary indexed read failure', 'AGENT_SESSION_STORE_READ_UNCONFIRMED'))
+      expect((await peer.readRunReplay({ runId: active.runId })).run.agentSessionId).toBe(sid)
+      lookup.mockRejectedValueOnce(new AgentMuxError('Temporary indexed read failure', 'AGENT_SESSION_STORE_READ_UNCONFIRMED'))
+      vi.spyOn(store, 'readMetadata').mockRejectedValueOnce(new AgentMuxError('Temporary exact Session read failure', 'AGENT_SESSION_STORE_READ_UNCONFIRMED'))
+      await expect(peer.readRunReplay({ runId: active.runId })).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' })
+      expect(await peer.writeAgent({ agentSessionId: sid, expectedRun: { runId: active.runId }, data: '\nhealthy-after-query\n', source: 'user' })).toMatchObject({ runId: active.runId })
+      await vi.waitFor(() => expect(live).toContain('ACK:healthy-after-query'))
+      off()
+      expect((await peer.readRunReplay({ runId: active.runId })).run.agentSessionId).toBe(sid)
+      const extension = Object.getOwnPropertyDescriptor(store, 'readAgentRunOwner')
+      Object.defineProperty(store, 'readAgentRunOwner', { value: undefined, configurable: true, writable: true })
+      const custom = new AgentMuxClient({ store })
+      try {
+        await custom.connectRuntime()
+        await expect(custom.readRunReplay({ runId: active.runId })).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' })
+        expect((await custom.reattachAgent(sid)).session.run.runId).toBe(active.runId)
+        expect((await custom.readRunReplay({ runId: active.runId })).run.agentSessionId).toBe(sid)
+      } finally {
+        await custom.dispose()
+        if (extension) Object.defineProperty(store, 'readAgentRunOwner', extension)
+        else Reflect.deleteProperty(store, 'readAgentRunOwner')
+      }
+      await peer.stopTerminal({ runId: raw.runId })
+      expect((await native.status(raw.runId as RunId)).state.type).not.toBe('running')
+      expect(wholeStore).not.toHaveBeenCalled()
+    } finally { await peer?.dispose(); await rpc?.dispose(); await server.stop(); await service.dispose(); await cold.dispose() }
+  })
+})
+
 async function assertHealthy(client: AgentMuxClient, sdk: CtxmuxClient, run: Awaited<ReturnType<typeof healthyTerminal>>) {
   const before = await sdk.status(run.runId as RunId)
   await client.writeTerminal({ runId: run.runId }, { ownerInstanceId: (await sdk.runtimeInfo()).daemonInstanceId,
