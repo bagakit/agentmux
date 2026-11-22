@@ -197,6 +197,7 @@ export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCaptu
 
 /** The SQLite Store can confirm the opening cut even when a later row cannot decode. */
 export const readCapturedHistoryOpening = Symbol('readCapturedHistoryOpening');
+export const readConversationDuringCapturedWrite = Symbol('readConversationDuringCapturedWrite');
 export type CapturedHistoryOpening = { page: AgentCapturedTimelinePage } | { stream: AgentCapturedTimelineStream; error: unknown };
 export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number): CapturedHistoryOpening {
   const { cut, rows, limit } = selectCapturedPage(db, id, { limit: requestedLimit });

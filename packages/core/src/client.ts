@@ -22,7 +22,7 @@ import { parsePostureSet, parsePostureInspect, postureControlDigest, type Postur
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
-import { readCapturedHistoryOpening } from './captured-history.js'
+import { readCapturedHistoryOpening, readConversationDuringCapturedWrite } from './captured-history.js'
 import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -280,6 +280,10 @@ function permissionNativeTurnEnd(session: AgentMuxStoredAgentSession, request: E
 }
 
 type ReadableHistoryDescriptor = AgentSessionHistoryDescriptor & { state: 'active' | 'retired' }
+type ConversationNativeRead = {
+  descriptor: ReadableHistoryDescriptor
+  held?: Awaited<ReturnType<AgentMuxFileAgentSessionStore[typeof readConversationDuringCapturedWrite]>>
+}
 
 type NativeHistoryBinding = {
   sourceHostId: string
@@ -288,6 +292,7 @@ type NativeHistoryBinding = {
   executorOptions: Pick<AgentSessionHistoryPageOptions, 'commandOverride' | 'args' | 'env'>
   handle: Extract<AgentNativeSessionHandle, { kind: 'provider' }>
   readonly transient: boolean
+  readMetadata?(): Promise<AgentMuxStoredAgentSession | null>
   matches(current: AgentSessionHistoryMetadata, hostId: string, run?: AgentMuxRunRef): boolean
   assertCurrent(): Promise<void>
 }
@@ -3759,7 +3764,12 @@ export class AgentMuxClient {
   private async conversationReader(input: ConversationTimelineReadInput | ConversationChangesInput, options: ConversationReadOptions): Promise<{ reference: ConversationRef; port: ConversationReaderPort }> {
     parseConversationRef({ hostId: input.hostId, agentSessionId: input.agentSessionId })
     options.signal?.throwIfAborted()
-    const storedDescriptor = await this.historyDescriptor(input.agentSessionId, options.signal)
+    const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
+      !('record' in input && input.record) && !input.nativeSource ? this.store : undefined
+    const held = openingStore && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
+      ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal)
+      : undefined
+    const storedDescriptor = held?.descriptor ?? await this.historyDescriptor(input.agentSessionId, options.signal)
     let descriptor = storedDescriptor
     if (input.hostId !== 'local' && input.hostId !== descriptor.hostId) throw new AgentMuxError('The exact original conversation Host is unavailable.', 'UNKNOWN_AGENT_SESSION')
     // Source references stay in this original Core namespace. A client route is
@@ -3787,8 +3797,6 @@ export class AgentMuxClient {
       const { inputJournal, failure } = cut
       return { ...stream, ...(inputJournal ? { inputJournal } : {}), gaps: [...stream.gaps, ...(failure ? [failure] : [])] }
     }
-    const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
-      !('record' in input && input.record) && !input.nativeSource ? this.store : undefined
     return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
       captured: async query => {
         // The opening cut and its bounded page use the same original input
@@ -3799,12 +3807,12 @@ export class AgentMuxClient {
       },
       ...(openingStore ? { capturedOpening: async (limit: number) => {
         const cut = committedInput ? undefined : await readInputCut()
-        const opening = await openingStore[readCapturedHistoryOpening](input.agentSessionId, limit)
+        const opening = await (held?.captured ? held.captured() : openingStore[readCapturedHistoryOpening](input.agentSessionId, limit))
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
       nativePage: (cursor, limit) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(options.signal ? { signal: options.signal } : {}) }, source, true,
-        active || previous ? undefined : storedDescriptor),
+        active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,
       nativeChanges: (checkpoint, limit, through, recover, supplementalRecords) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source),
@@ -4301,7 +4309,7 @@ export class AgentMuxClient {
     signal: AbortSignal,
     purpose: 'read' | 'observe',
     source?: AgentSessionHistorySource,
-    conversationDescriptor?: ReadableHistoryDescriptor
+    conversationRead?: ConversationNativeRead
   ): Promise<NativeHistoryBinding> {
     if ((purpose === 'read' || source) && !options.refreshNativeSource && !options.nativeSource) {
       const active = this.activeNativeHistoryBinding(agentSessionId, source)
@@ -4311,16 +4319,17 @@ export class AgentMuxClient {
         return { ...active, executorOptions }
       }
     }
-    const originalHandle = conversationDescriptor?.history?.nativeHandle
+    const originalHandle = conversationRead?.descriptor.history?.nativeHandle
     // Reuse the current request's durable locator. The fresh checks before and after Provider I/O still own admission.
-    const descriptor = purpose === 'read' && !options.nativeSource && !options.refreshNativeSource && source &&
-      conversationDescriptor?.agentSessionId === agentSessionId && originalHandle?.kind === 'provider' &&
-      originalHandle.providerId === source.providerId && originalHandle.sessionId === source.nativeSessionId
-      ? conversationDescriptor : await this.historyDescriptor(agentSessionId, signal)
+    const scopedRead = purpose === 'read' && !options.nativeSource && !options.refreshNativeSource && source &&
+      conversationRead?.descriptor.agentSessionId === agentSessionId && originalHandle?.kind === 'provider' &&
+      originalHandle.providerId === source.providerId && originalHandle.sessionId === source.nativeSessionId ? conversationRead : undefined
+    const descriptor = scopedRead?.descriptor ?? await this.historyDescriptor(agentSessionId, signal)
     if (options.cursor === undefined && this.registry.has(agentSessionId)) this.hookNativeWitnesses.delete(this.registry.get(agentSessionId).run.runId)
     const session = descriptor.history
     if (!session) throw new AgentMuxError('No native history locator was retained for this Session.', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
-    const executorOptions = await this.sessionExecutorOptions(session, options, agentSessionId)
+    const executorInvocation = scopedRead?.held?.currentMetadata()?.executorInvocation
+    const executorOptions = await this.sessionExecutorOptions(executorInvocation === undefined ? session : { ...session, executorInvocation }, options, agentSessionId)
     const provider = this.providers.get(session.providerId)
     if (purpose === 'read' ? !provider.readSessionHistoryPage : !provider.observeSessionHistory) {
       throw new AgentMuxError('This Provider does not support this native history operation. Explicit reading remains available when supported.',
@@ -4597,7 +4606,7 @@ export class AgentMuxClient {
     const assertCurrent = async (): Promise<void> => {
       signal.throwIfAborted()
       if (strictWitness) await strictWitness()
-      const current = await this.historyDescriptor(agentSessionId, signal)
+      const current = scopedRead?.held?.currentDescriptor() ?? await this.historyDescriptor(agentSessionId, signal)
       const sameMetadata = current.history && current.hostId === descriptor.hostId &&
         current.history.providerId === session.providerId && current.history.workspacePath === session.workspacePath
       if (sharedOwner) {
@@ -4621,7 +4630,12 @@ export class AgentMuxClient {
       if (strictWitness) await strictWitness()
     }
     await assertCurrent()
-    return { sourceHostId: descriptor.hostId, session, provider, executorOptions, handle: acceptedHandle, get transient() { return transient }, matches, assertCurrent }
+    return { sourceHostId: descriptor.hostId, session, provider, executorOptions, handle: acceptedHandle, get transient() { return transient }, matches, assertCurrent,
+      ...(scopedRead?.held ? { readMetadata: async () => {
+        const available = scopedRead.held?.currentMetadata()
+        return available === undefined ? await this.store.readMetadata(agentSessionId) : available
+      } } : {})
+    }
   }
 
   /** Read existing Provider conversation history without controlling the Session's Run. */
@@ -4645,14 +4659,14 @@ export class AgentMuxClient {
         activity?.run.runId === metadata.run.runId && 'boundary' in activity && activity.boundary === 'exited')
     if (!ended && !terminalExited) return {}
     return { confirmNativeWriterEnded: async () => {
-      const current = await this.store.readMetadata(metadata.agentSessionId).catch(() => null)
+      const current = await (binding.readMetadata ? binding.readMetadata() : this.store.readMetadata(metadata.agentSessionId)).catch(() => null)
       return !!current && sameRun(current.run, metadata.run) && sameNativeHandle(binding.handle, current.nativeHandle)
     } }
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
     originalSource?: AgentSessionHistorySource, trackSupplementalRecords?: true,
-    conversationDescriptor?: ReadableHistoryDescriptor): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords'>> {
+    conversationRead?: ConversationNativeRead): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     }
@@ -4677,14 +4691,15 @@ export class AgentMuxClient {
     const cancelled = () => controller.abort(options.signal?.reason)
     options.signal?.addEventListener('abort', cancelled, { once: true })
     try {
-      const binding = await read(this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'read', originalSource, conversationDescriptor))
+      const binding = await read(this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'read', originalSource, conversationRead))
       const { session, provider, handle } = binding
       options = { ...options, ...binding.executorOptions }
       if (!provider.readSessionHistoryPage) {
         throw new AgentMuxError('This Provider does not expose native conversation history.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
       }
       const source = { providerId: session.providerId, nativeSessionId: handle.sessionId }
-      const metadata = await read(this.store.readMetadata(agentSessionId)), contentSigningSecret = metadata?.hookToken
+      const metadata = await read(binding.readMetadata ? binding.readMetadata() : this.store.readMetadata(agentSessionId))
+      const contentSigningSecret = metadata?.hookToken
       const page = await read(provider.readSessionHistoryPage({
         agentSessionId, ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), source, limit, signal: controller.signal,
         ...(trackSupplementalRecords ? { trackSupplementalRecords } : {}),

@@ -60,7 +60,7 @@ import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } fr
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedHistoryOpening, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
+  readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import {
   normalizeAgentTimelineMutation
@@ -3157,6 +3157,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await observeRead(Promise.all([this.sessionWriteTails.get(agentSessionId), this.crossSessionWriteTail]), signal)
   }
   private readonly timelineTails = new Map<string, Promise<void>>()
+  private activeCapturedWrite: {
+    agentSessionId: string
+    database: DatabaseSync
+    session: Promise<void>
+    timeline: Promise<void>
+    precedingCrossSession: Promise<void>
+  } | undefined
   private readonly capturedPreparations = new Map<string, Promise<void>>()
   private pendingLockRelease: (() => Promise<void>) | null = null
   /** 已报过的抢救事件（键是隔离文件的内容寻址路径），防同一份坏字节在一次加载里刷多条告警。 */
@@ -3458,19 +3465,21 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   async readHistorySource(agentSessionId: string, signal?: AbortSignal): Promise<AgentSessionHistoryDescriptor | null> {
     await this.sessionWrites(agentSessionId, signal)
-    return await this.withReadDatabase(db => {
-      const activeRow = db.prepare(activeHistorySourceSql).get(agentSessionId)
-      if (activeRow) return activeSessionHistorySource(JSON.parse(String(activeRow.json)), agentSessionId)
-      const row = db.prepare('SELECT json FROM retired_sessions WHERE id=?').get(agentSessionId)
-      if (!row) return null
-      const retired = retiredAgentSession(JSON.parse(String(row.json)))
-      const pending = db.prepare('SELECT json FROM reservations WHERE id=?').get(agentSessionId)
-      return sessionHistorySources([], [retired], pending ? reopenCorrelations([lifecycleReservation(JSON.parse(String(pending.json)))]) : [])[0]!
-    }, document => sessionHistorySources(
+    return await this.withReadDatabase(db => this.historySource(db, agentSessionId), document => sessionHistorySources(
       document.sessions.filter(session => session.agentSessionId === agentSessionId),
       document.retiredAgentSessions.filter(session => session.agentSessionId === agentSessionId),
       reopenCorrelations(document.reservations.filter(reservation => reservation.agentSessionId === agentSessionId))
     )[0] ?? null, signal, true)
+  }
+
+  private historySource(db: DatabaseSync, agentSessionId: string): AgentSessionHistoryDescriptor | null {
+    const activeRow = db.prepare(activeHistorySourceSql).get(agentSessionId)
+    if (activeRow) return activeSessionHistorySource(JSON.parse(String(activeRow.json)), agentSessionId)
+    const row = db.prepare('SELECT json FROM retired_sessions WHERE id=?').get(agentSessionId)
+    if (!row) return null
+    const retired = retiredAgentSession(JSON.parse(String(row.json)))
+    const pending = db.prepare('SELECT json FROM reservations WHERE id=?').get(agentSessionId)
+    return sessionHistorySources([], [retired], pending ? reopenCorrelations([lifecycleReservation(JSON.parse(String(pending.json)))]) : [])[0]!
   }
 
   async readCapturedUsage(id: string, input: { cursor?: string; limit?: number }, signal?: AbortSignal): Promise<AgentSessionUsagePage['captured']> {
@@ -4402,12 +4411,64 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   async [readCapturedHistoryOpening](agentSessionId: string, limit: number): Promise<CapturedHistoryOpening> {
     const { value: opening, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedOpening(db, agentSessionId, limit));
+    return this.qualifyCapturedOpening(opening, gaps);
+  }
+
+  private qualifyCapturedOpening(opening: CapturedHistoryOpening, gaps: AgentCapturedTimelinePage['stream']['gaps']): CapturedHistoryOpening {
     if ('page' in opening) {
       opening.page.stream.gaps.push(...gaps);
       return opening;
     }
     opening.stream.gaps.push(...gaps);
     return { stream: opening.stream, error: sessionStorageFailure(opening.error, 'read') };
+  }
+
+  /** A separate read connection can still see the preceding acknowledged cut before this exact writer commits. */
+  async [readConversationDuringCapturedWrite](agentSessionId: string, limit: number | undefined, signal?: AbortSignal) {
+    const writer = this.activeCapturedWrite
+    if (writer?.agentSessionId !== agentSessionId) return
+    const holds = () => this.database === writer.database && writer.database.isTransaction &&
+      this.sessionWriteTails.get(agentSessionId) === writer.session && this.timelineTails.get(agentSessionId) === writer.timeline &&
+      this.crossSessionWriteTail === writer.precedingCrossSession
+    if (!holds()) return
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)) return
+    const snapshot = await this.withReadDatabase(db => {
+      // Recheck inside the physical read. Opening the connection can yield after SQL COMMIT.
+      if (!holds()) return
+      this.assertRecordReadable(db, agentSessionId)
+      const stream = this.readCapturedStream(db, agentSessionId)
+      if (stream?.state !== 'ready') return
+      const descriptor = this.historySource(db, agentSessionId)
+      if (!descriptor || descriptor.state === 'deleted') return
+      // A failure in one original lane still belongs to that lane's reader.
+      const retainRead = <T>(read: () => T) => {
+        try {
+          const value = read()
+          return () => value
+        }
+        catch (error) {
+          if (sqliteBusy(error)) throw error
+          const failure = sessionStorageFailure(error, 'read')
+          return () => { throw failure }
+        }
+      }
+      const opening = limit === undefined ? undefined : retainRead(() => readCapturedOpening(db, agentSessionId, limit))
+      const metadata = opening && descriptor.history?.nativeHandle?.kind === 'provider' ? retainRead(() => this.sessionMetadata(db, agentSessionId)) : undefined
+      return { descriptor: { ...descriptor, state: descriptor.state }, metadata, opening, witness: stream.source_witness }
+    }, () => undefined, signal, 'observation').catch(error => {
+      signal?.throwIfAborted()
+      const failure = error as { cleanup?: unknown[]; cause?: unknown } | null
+      if (!failure?.cleanup?.length && sqliteBusy(failure?.cause ?? error) ||
+          error instanceof AgentMuxError && error.code === 'AGENT_RESOURCE_UNAVAILABLE') return undefined
+      throw error
+    })
+    if (!snapshot) return
+    const { descriptor, metadata, opening, witness } = snapshot
+    return { descriptor,
+      ...(opening ? { captured: async () => this.qualifyCapturedOpening(opening(), await this.observeCapturedOriginal(agentSessionId, witness)) } : {}),
+      currentDescriptor: () => holds() ? descriptor : undefined,
+      currentMetadata: () => holds() ? metadata?.() : undefined
+    }
   }
 
   async hasCapturedActivity(agentSessionId: string, activityId: string): Promise<boolean> {
@@ -4444,7 +4505,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   private async writeTimelineMutation(mutation: AgentTimelineMutation, signal?: AbortSignal, expectedRunId?: string): Promise<AgentTimelineCommit> {
     const canonicalMutation = normalizeAgentTimelineMutation(mutation), id = canonicalMutation.agentSessionId;
-    const current = (this.timelineTails.get(id) ?? Promise.resolve()).then(async () => {
+    const current: Promise<AgentTimelineCommit> = (this.timelineTails.get(id) ?? Promise.resolve()).then(async () => {
       await this.prepareCapturedHistory(id, signal);
       let result!: AgentTimelineCommit;
       await this.enqueue(async () => {
@@ -4454,7 +4515,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         // Replaying the same original record also confirms a previous lost sync ACK.
         // This does not add a version, move its position or publish a new event.
         this.dirty = true;
-      }, signal, id);
+      }, signal, id, undefined, true, settled);
       return structuredClone(result);
     });
     const settled = current.then(() => { }, () => { });
@@ -4880,8 +4941,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   private async enqueue(operation: () => Promise<void>, signal?: AbortSignal, sessionId?: string | typeof CROSS_SESSION_WRITE,
-    settlement?: MetadataTimelineSettlement, initializeCreationSchema = true): Promise<void> {
-    const current = this.tail.then(async () => {
+    settlement?: MetadataTimelineSettlement, initializeCreationSchema = true, capturedTimelineWrite?: Promise<void>): Promise<void> {
+    const precedingCrossSession = this.crossSessionWriteTail
+    const current: Promise<void> = this.tail.then(async () => {
       signal?.throwIfAborted()
       if (this.pendingLockRelease) {
         // Retry cleanup of the same owned handle in-band. A prior close error is not a permanent
@@ -4897,6 +4959,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         this.database = await openSessionDatabase(this.path, (db, raw) => this.writeDocument(db, this.strictOriginalDocument(raw)))
         this.dirty = false
         stage = 'begin'; this.db.exec('BEGIN IMMEDIATE'); began = true
+        if (capturedTimelineWrite && typeof sessionId === 'string') this.activeCapturedWrite = {
+          agentSessionId: sessionId, database: this.db, session: settled, timeline: capturedTimelineWrite, precedingCrossSession
+        }
         // Existing validated databases acquire the same owner's internal table
         // in this transaction; an existing input-only settlement does not initialize it.
         // Absence never means an old input was unapplied.
@@ -4935,6 +5000,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         throw failure
       } finally {
         const cleanup: unknown[] = [], database = this.database
+        this.activeCapturedWrite = undefined
         let rolledBack = began && stage === 'mutation' && !commitAttempted && !!database && !database.isTransaction
         try {
           if (database?.isTransaction) {
