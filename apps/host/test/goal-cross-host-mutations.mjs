@@ -1,4 +1,16 @@
 export const crossHostMutations = {
+  'serialize-goal-report-as-body': {
+    path: 'packages/core/src/goal-delegation-source.ts',
+    anchor: "return renderAmuxProtocol('goal-task', 'delegation-report', { summary: report.grounding.summary, work: ticketLink ?? `Goal ${goalId}`,\n    delegation: operationId, reply: report.replyMessageId })",
+    replacement: 'return JSON.stringify(goalReportApplication(goalId, operationId, report))',
+    test: 'delivers a readable local Goal report'
+  },
+  'reformat-retained-goal-report': {
+    path: 'apps/host/src/goal-source-report.ts',
+    anchor: 'text: retained?.envelope.body ?? formatGoalDelegationReportMessage',
+    replacement: 'text: formatGoalDelegationReportMessage',
+    test: 'returns the exact retained wire'
+  },
   'require-signature-for-local-reply': {
     path: 'packages/core/src/client.ts',
     anchor: 'if (source.provenance || original.senderRuntimeId !== undefined || original.recipientRuntimeId !== undefined)',

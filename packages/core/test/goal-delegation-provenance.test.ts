@@ -40,7 +40,8 @@ it('rejects contradictory worker reply objects without changing original report 
       capturedCriteria: [{ id: 'AC-01', text: 'Deliver original evidence' }] }
     const report: DemandDelegationReportInput = { operationId: 'report-operation', replyMessageId: 'report-reply', authorAgentSessionId: 'recipient',
       grounding: { alignmentRevision: 1, summary: 'Recorded evidence', checks: [{ criterionId: 'AC-01', outcome: 'met', evidence: ['evidence/result.md'], note: '' }] } }
-    const queue = new core.DurableAgentMuxMessageQueue(h.client.agentMessageQueuePath()), body = goal.goalDelegationReportBody('goal', saved.operationId, report)
+    const queue = new core.DurableAgentMuxMessageQueue(h.client.agentMessageQueuePath())
+    const body = JSON.stringify({ schema: 'agentmux.goal-report.v1', goalId: 'goal', delegationOperationId: saved.operationId, report })
     await queue.append({ operationId: report.operationId, messageId: report.replyMessageId, createdAt: reshapeFixtureEpoch(0, 0, 1),
       sender: { kind: 'agent-session', agentSessionId: 'recipient' }, recipient: { kind: 'agent-session', agentSessionId: 'caller' },
       senderSessionId: 'recipient', senderRunId: saved.workerRunId, recipientSessionId: 'caller', recipientRunId: saved.ownerRunId,

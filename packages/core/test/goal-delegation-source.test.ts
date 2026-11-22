@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { goalDelegationApplication, readGoalDelegationSource, assertGoalSourceReport, goalReportApplication, readGoalReportApplication } from '../src/goal-delegation-source.js'
-import { assertGoalDelegationSource, assertGoalDelegationReply, goalDelegationReportBody } from '../src/goal-delegation.js'
+import { assertGoalDelegationSource, readGoalDelegationWireReport } from '../src/goal-delegation.js'
 import type { DurableAgentMuxMessage } from '../src/agent-global-message-queue.js'
 import type { DemandDelegation } from '@agentmux/demand/delegations'
 
@@ -41,12 +41,12 @@ it('binds an original source to canonical Runtime identities even when SID and R
 })
 
 it('accepts the original signed reverse reply and refuses a same-SID report from another Runtime', () => {
-  const original = source(), body = goalDelegationReportBody('goal', saved.operationId, report)
+  const original = source(), body = 'The original result is ready. Read the Ticket evidence.'
   const reply = { ...original, envelope: { ...original.envelope, operationId: 'report', messageId: 'reply',
     senderRuntimeId: 'worker-runtime', recipientRuntimeId: 'owner-runtime', replyTo: 'source', body,
     application: goalReportApplication('goal', saved.operationId, report) }, provenance: { source: { runtimeId: 'worker-runtime' }, target: { runtimeId: 'owner-runtime' } } } as DurableAgentMuxMessage
   expect(readGoalReportApplication(reply, 'goal', 'delegate')).toEqual(report)
-  expect(() => assertGoalDelegationReply(saved, report, reply, body, original)).not.toThrow()
+  expect(readGoalDelegationWireReport('goal', saved, reply, original)).toEqual(report)
   reply.envelope.senderRuntimeId = 'impostor-runtime'
-  expect(() => assertGoalDelegationReply(saved, report, reply, body, original)).toThrow('actual worker reply differs')
+  expect(() => readGoalDelegationWireReport('goal', saved, reply, original)).toThrow('actual worker reply differs')
 })
