@@ -233,16 +233,16 @@ Load only the journey needed now:
   unknown results. A person/device can explicitly continue that same frozen operation via
   agent learning continue --input FILE|-; it grants no new approval or target scope.
   Delivery, saved knowledge and later use remain separate.
-  In a handoff to the person, describe one thing they would recognize: what
-  someone tried, what happened and what to check next time. Use their language
-  for progress updates too. For example, “The backup restored the file but lost
-  the last edit. Open the restored copy and check that edit before relying on it.”
-  If only instructions survived, say which outcome is missing. After a confirmed
-  proposal save, explain what adoption would change. On Desktop they can open
-  Pass on experience on the source Agent to review the draft. Keep identifiers
-  available for lookup. A question about “candidate”
-  usually needs “the draft you can review”, plus its actual status. As learner,
-  compare the approved lesson with the closest entry and leave a match intact.
+  As proposer, read the person's original messages for their language and the
+  decision they faced. Inspect the original operation for its current revision
+  before saving. On Desktop the reviewer opens Pass on experience on the source
+  Agent. A handoff could read: “Restoring the backup brought the file back but
+  lost the last edit. The restore checklist only checks that the file opens.
+  I suggest adding ‘Check the last edit in the restored copy.’”
+  For “what do you mean by candidate?”, a sufficient answer here would be “I
+  saved the last-edit check as a draft. Adding it to the checklist still needs
+  your review.” As learner, compare the approved lesson with the closest entry
+  and leave a match intact.
 - Independent Session communication: amux message --skill for the full shared contract.
 - Create an Agent: amux agent open --help for configured Executor discovery and opening workflow.
   For a new Agent with separate project tools, use --execution-workspace AGENT_WORKSPACE
