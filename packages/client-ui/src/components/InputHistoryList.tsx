@@ -1,5 +1,6 @@
 import type { InputMailboxDisplayRow } from './InputMailboxRecords.js'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { conversationRecordId } from '@agentmux/core/conversation'
 import type { AgentSessionUserMessage } from '@agentmux/core'
 import { describeConversationInputSource } from '../lib/conversation-input-source.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
@@ -9,6 +10,11 @@ import type { useAgentInputHistory } from '../lib/use-agent-input-history.js'
 const SearchIcon = semanticIconComponent('action.search')
 const RefreshIcon = semanticIconComponent('action.refresh')
 const FillIcon = semanticIconComponent('action.paste')
+
+export function sameOriginalReading(a: AgentSessionUserMessage, b: AgentSessionUserMessage): boolean {
+  return a === b || Boolean(a.sourceRecord && b.sourceRecord && a.sourceRecord.revision === b.sourceRecord.revision &&
+    conversationRecordId(a.sourceRecord.record) === conversationRecordId(b.sourceRecord.record))
+}
 
 export type InputHistoryView = Omit<ReturnType<typeof useAgentInputHistory>, 'messages'> & { messages: readonly AgentSessionUserMessage[] }
 export type InputHistoryLocalEntry = { id: string; text: string; inputOrigin?: { hostId: string; key: import('@agentmux/core/prompt-condition').AgentPromptInputKey } }

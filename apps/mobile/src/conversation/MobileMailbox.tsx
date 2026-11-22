@@ -3,7 +3,7 @@ import { InputMailboxRecords, inputMailboxPresentation } from '@agentmux/client-
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import type { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import type { MobileConversationClient } from './mobile-conversation-client'
-import { conversationRecordId, projectSessionInputs, type ConversationInputEntity } from '@agentmux/core/conversation'
+import { projectSessionInputs, type ConversationInputEntity } from '@agentmux/core/conversation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -11,7 +11,7 @@ import type { AgentMuxAgentSession, AgentSessionUserMessage } from '@agentmux/co
 import { ConversationMessage, type ConversationReadingProps } from '@agentmux/client-ui/components/ConversationMessage'
 import { speakerOfUserMessage, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
-import { InputHistoryList, InputHistoryOriginalRecords, type InputHistoryLocalEntry } from '@agentmux/client-ui/components/InputHistoryList'
+import { InputHistoryList, InputHistoryOriginalRecords, sameOriginalReading, type InputHistoryLocalEntry } from '@agentmux/client-ui/components/InputHistoryList'
 import { useAgentInputHistory, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
 import type { PromptAttempt } from './local-drafts'
 import { MobileSheetHeader } from '../navigation/MobileSheetHeader'
@@ -19,11 +19,6 @@ import { MobileSheetHeader } from '../navigation/MobileSheetHeader'
 const ThemeObjectMailboxIcon = semanticIconComponent('object.mailbox')
 const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
-
-function sameOriginalReading(a: AgentSessionUserMessage, b: AgentSessionUserMessage) {
-  return a === b || Boolean(a.sourceRecord && b.sourceRecord && a.sourceRecord.revision === b.sourceRecord.revision &&
-    conversationRecordId(a.sourceRecord.record) === conversationRecordId(b.sourceRecord.record))
-}
 
 /** A client presentation of original Core messages and state, never a second mailbox owner. */
 export function MobileMailbox({ client, session, connected, messages, inputs, sourceHostId, platform, describeSpeaker, refresh, terminal,

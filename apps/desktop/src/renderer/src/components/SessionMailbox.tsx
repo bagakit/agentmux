@@ -14,9 +14,9 @@ import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import type { AgentInputSubmissionReceipt, AgentSessionUserMessage, AgentTimelineSnapshot, AgentMuxMessageMetadata, DurableAgentMuxMessage } from '@agentmux/core'
 import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
-import { conversationRecordId, projectSessionInputs } from '@agentmux/core/conversation'
+import { projectSessionInputs } from '@agentmux/core/conversation'
 import { projectMailboxInputs, type MailboxInputRow } from '../lib/mailbox-input-projection'
-import { InputHistoryList, InputHistoryOriginalRecords } from '@agentmux/client-ui/components/InputHistoryList'
+import { InputHistoryList, InputHistoryOriginalRecords, sameOriginalReading } from '@agentmux/client-ui/components/InputHistoryList'
 import { MessageDeliveryDisclosure, MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
 import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
 import { useClientUiPlatform } from '@agentmux/client-ui/platform'
@@ -85,11 +85,6 @@ function mailboxLayoutTop(element: HTMLElement): number {
   return top
 }
 
-
-function sameOriginalReading(a: AgentSessionUserMessage, b: AgentSessionUserMessage): boolean {
-  return a === b || Boolean(a.sourceRecord && b.sourceRecord && a.sourceRecord.revision === b.sourceRecord.revision &&
-    conversationRecordId(a.sourceRecord.record) === conversationRecordId(b.sourceRecord.record))
-}
 
 function latestFirst(a: number | undefined, b: number | undefined) {
   if (a === undefined) return b === undefined ? 0 : 1
