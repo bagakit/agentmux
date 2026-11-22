@@ -1,14 +1,42 @@
 import { useState } from 'react'
+import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { focusAgentMenuLocation, requireFocusAgentMenuLocation } from './focus-agent-menu-location'
 import { agentMenuRunMatches, agentMenuSession } from './agent-menu-target'
 import type { TakeoverSource } from './session-takeover'
 import { SessionTakeoverSurface } from '../components/SessionTakeoverSurface'
-import { useAppStore } from '../store'
+import { currentCoreSpatialGraph, useAppStore } from '../store'
+import { desktopAgentExecutionFromSpatial } from './desktop-agent-presentation'
+
+type AgentSession = Extract<SessionSnapshot, { kind: 'agent' }>
+type SpatialRegion = AgentMuxSpatialGraph['regions'][number]
+const moteRegionsByGraph = new WeakMap<AgentMuxSpatialGraph, Map<string, SpatialRegion[]>>()
+
+/** Use original Session facts. Display placement and Handson links do not confer membership. */
+function belongsToMote(session: AgentSession): boolean {
+  if (session.creation?.takeover?.destination.organization?.kind === 'mote') return true
+  const graph = currentCoreSpatialGraph()
+  if (!graph) return false
+  let bySession = moteRegionsByGraph.get(graph)
+  if (!bySession) {
+    bySession = new Map()
+    const motes = new Set(graph.spaces.filter(space => space.kind === 'mote' && space.topicId && !space.issue).map(space => space.spaceId))
+    const zones = new Set(graph.bindings.filter(binding => motes.has(binding.spaceId)).map(binding => binding.zoneId))
+    const tabs = new Map(graph.tabs.filter(tab => tab.zoneId && zones.has(tab.zoneId)).map(tab => [tab.tabId, new Set(tab.regionIds)]))
+    for (const region of graph.regions) {
+      if (region.kind !== 'agent' || !region.agentSessionId || !tabs.get(region.tabId)?.has(region.regionId)) continue
+      const regions = bySession.get(region.agentSessionId) ?? []
+      regions.push(region)
+      bySession.set(region.agentSessionId, regions)
+    }
+    moteRegionsByGraph.set(graph, bySession)
+  }
+  return bySession.get(session.control.agentSessionId)?.some(region => desktopAgentExecutionFromSpatial(region, session) !== null) ?? false
+}
 
 /** Promotion selects a Mote in the original Takeover surface; it has no separate creation path. */
-export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'agent' }> | null | undefined,
+export function useAgentPromotion(session: AgentSession | null | undefined,
   title: string, reference?: WorkbenchProjectionSelection, regionId?: string, onOpenHere?: (trigger?: HTMLElement) => void) {
   const [selection, setSelection] = useState<{ source: TakeoverSource; trigger: HTMLElement | null } | null>(null)
   function open(trigger?: HTMLElement) {
@@ -16,6 +44,7 @@ export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'age
     try {
       const state = useAppStore.getState(), current = agentMenuSession(state.sessions, session)
       if (!current || !agentMenuRunMatches(current, session.control)) throw new Error('The original Agent or Run changed. Reopen its menu to choose the current work.')
+      if (belongsToMote(current)) throw new Error('This Agent already belongs to a Mote. Use Take over to hand off its work.')
       const location = focusAgentMenuLocation(state, session, reference)
       const candidates = location.references.filter(value => !regionId || value.regionId === regionId)
       const exact = reference ?? (candidates.length === 1 ? candidates[0] : undefined)
@@ -33,6 +62,6 @@ export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'age
         origin: { sessionId: current.id }, destinationKind: 'club' } })
     } catch (cause) { useAppStore.getState().reportError(cause) }
   }
-  return { open: session ? open : undefined, feedback: null,
+  return { open: session ? open : undefined, available: () => Boolean(session && !belongsToMote(session)), feedback: null,
     dialog: selection ? <SessionTakeoverSurface source={selection.source} returnTrigger={selection.trigger} active onClose={() => setSelection(null)} /> : null }
 }

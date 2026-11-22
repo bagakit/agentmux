@@ -37,7 +37,7 @@ export type AgentMenuExtensions = {
 
 /** One Agent menu body for cards, Region context menus and Header More. */
 export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind = 'agent', executionHost, readOnly = false,
-  links, onHistory, onTakeOver, onLearn, onDerived, onCustomize, onPromote, onRestart, onStop, onCloseWorkface, onRefreshObservation, refreshing = false,
+  links, onHistory, onTakeOver, onLearn, onDerived, onCustomize, onPromote, promotionAvailable, onRestart, onStop, onCloseWorkface, onRefreshObservation, refreshing = false,
   nativeSourceDetails, nativeSourceCheck, refreshPlacement = 'maintenance', extensions = {} }: {
   name: string; executorLabel: string; sessionId: string | undefined; sessionKind?: 'agent' | 'terminal'
   executionHost: RegionExecutionHost; readOnly?: boolean
@@ -46,6 +46,7 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
   /** Starts one user-defined derived action from this exact Agent; absent where none can start here. */
   onDerived?: ((action: AgentDerivedAction) => void) | undefined
   onPromote?: (() => void) | undefined
+  promotionAvailable?: (() => boolean) | undefined
   onCustomize?: (() => void) | undefined
   onRestart?: (() => void) | undefined; onStop?: (() => void) | undefined
   onCloseWorkface?: (() => void) | undefined
@@ -86,7 +87,7 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
     {refreshPlacement === 'primary' ? refresh : null}
     <Menu.Group aria-label="Conversation">
       {extensions.identityActions}
-      {canControl && onPromote ? <Menu.Item className="tab-context-menu__item" data-agent-promotion onSelect={onPromote}><Promotion size={14} /><span>Promotion…</span></Menu.Item> : null}
+      {canControl && onPromote && promotionAvailable?.() ? <Menu.Item className="tab-context-menu__item" data-agent-promotion onSelect={onPromote}><Promotion size={14} /><span>Promotion…</span></Menu.Item> : null}
       {onHistory ? <Menu.Item className="tab-context-menu__item" onSelect={onHistory}><History size={14} /><span>Conversation history</span></Menu.Item> : null}
       <WorkbenchMenuSubmenu label={sessionKind === 'agent' ? 'Session details' : 'Terminal details'} icon={<Information size={14} />}
         Sub={Menu.Sub} SubTrigger={Menu.SubTrigger} SubContent={Menu.SubContent} Portal={Menu.Portal}

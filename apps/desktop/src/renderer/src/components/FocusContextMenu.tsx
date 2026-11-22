@@ -173,6 +173,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
             links={<AgentMenuIdentityActions links={[...actions.map(action => ({ ...action, icon: <AgentIcon size={16} /> })), ...regionLinks]}
               session={session ?? null} providerId={session?.providerId ?? context.providerId ?? undefined} executorId={context.executorId}
               executorLabel={executor?.label ?? context.providerId ?? 'Executor unknown'} Item={ContextMenu.Item} Group={ContextMenu.Group} Label={ContextMenu.Label} />}
+            promotionAvailable={promotion.available}
             onPromote={promotion.open ? () => { actionOwnsFocus.current = true; promotion.open?.(origin.current ?? undefined) } : undefined}
             onHistory={context.control ? () => openReading('history') : undefined}
             onLearn={context.control ? () => openReading('learn') : undefined}

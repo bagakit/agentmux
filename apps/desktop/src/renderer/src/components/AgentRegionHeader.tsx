@@ -130,6 +130,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
       executorLabel={executorLabel} Item={Menu.Item} Group={Menu.Group} Label={Menu.Label} />
       : entries.some(entry => entry.kind === 'action') ? <RegionCopyLinkRow entries={entries}
         Item={Menu.Item} Group={Menu.Group} Label={Menu.Label} labelPresentation="tooltip" /> : null}
+    promotionAvailable={promotion.available}
     onPromote={promotion.open ? () => { handoffFocus.current = true; promotion.open?.(moreTrigger.current ?? undefined) } : undefined}
     onRestart={entries.find(entry => entry.kind === 'restart')?.onSelect}
     onStop={sessionKind === 'agent' && !readOnly ? () => {
