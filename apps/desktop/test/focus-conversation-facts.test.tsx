@@ -198,6 +198,34 @@ it('invalidates independently captured revision and source facts even if the inp
   expect(project).toHaveBeenCalledTimes(1); expect(changed.recap).toBeNull()
 })
 
+it.each(['metadata', 'full'] as const)('skips unrelated Store publications during %s Focus', mode => {
+  const sessions = Array.from({ length: 64 }, (_, index) => composerSession(`focus-session-${index}`))
+  const snapshots = Object.fromEntries(sessions.map(({ id }) => [id, timeline(id)]))
+  let reads = 0
+  const timelines = new Proxy(snapshots, {
+    get(target, key, receiver) {
+      if (Object.hasOwn(target, key)) reads++
+      return Reflect.get(target, key, receiver)
+    }
+  })
+  const store = { ...input(), sessions, timelines }
+  const select = createFocusProjectionSelector()
+  const first = select(store, true, mode)
+  expect(reads).toBeGreaterThanOrEqual(sessions.length)
+  reads = 0
+  for (let event = 0; event < 20; event++) {
+    const unrelated = { ...store, connectionObservation: event }
+    expect(select(unrelated, true, mode)).toBe(first)
+  }
+  expect(reads, 'unrelated Store publications must not read Session timelines').toBe(0)
+  const changed = snapshots[sessions[0]!.id]!
+  changed.items = [{ ...changed.items[0]!, content: 'New published response' }]
+  changed.revision++
+  const updated = select({ ...store, timelines: { ...snapshots } }, true, mode)
+  expect(updated.contexts[0]?.recap?.reading?.text).toBe('New published response')
+  expect(updated.contexts[1]).toBe(first.contexts[1])
+})
+
 it('removes an optional native identity while reusing the unchanged conversation', () => {
   const original = input(), select = createFocusProjectionSelector()
   const before = select({ ...original, sessions: [{ ...session, nativeSessionId: 'original-native' }] }).contexts[0]!

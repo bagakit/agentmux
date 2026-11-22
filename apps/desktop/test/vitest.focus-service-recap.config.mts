@@ -16,11 +16,13 @@ export default defineConfig({
     let code = original
     const mutant = process.env.AGENTMUX_SERVICE_RECAP_MUTANT
     if (mutant && path === owner) {
-      assert(['eager', 'blind-version'].includes(mutant), 'Known service recap inverse')
+      assert(['eager', 'blind-version', 'scan-unchanged-focus'].includes(mutant), 'Known service recap inverse')
       const [from, to] = mutant === 'eager'
         ? ['conversation = deferred ? undefined : focusConversationFacts(timeline, old)', 'conversation = focusConversationFacts(timeline, old)']
-        : ['revision: timeline?.revision, sourceHostId: timeline?.sourceHostId,\n    agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch',
-          'revision: undefined, sourceHostId: undefined,\n    agentSessionId: undefined, streamEpoch: undefined']
+        : mutant === 'scan-unchanged-focus'
+          ? ['if (sameNames && sameTimelines) return result', 'if (mode === undefined && sameNames && sameTimelines) return result']
+          : ['revision: timeline?.revision, sourceHostId: timeline?.sourceHostId,\n    agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch',
+            'revision: undefined, sourceHostId: undefined,\n    agentSessionId: undefined, streamEpoch: undefined']
       assert.equal(code.split(from!).length - 1, 1, 'Unique actual service recap inverse')
       code = code.replace(from!, to!); process.stderr.write(`MUTATION_APPLIED=${mutant}\n`)
     }
