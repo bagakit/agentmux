@@ -119,7 +119,7 @@ it('keeps a refused enable draft and opens the original Executor preference with
   expect((await f.client.call('space.mote.chat.inspect', { target: f.target() })).configuration).toBeNull()
   await button('Mote preferences')
   expect(document.querySelector('.mote-quick-mode-dialog')).not.toBeNull()
-  expect(document.querySelector('.mote-quick-mode-dialog')!.textContent).toContain('Executor for new chat')
+  expect(document.querySelector('.mote-quick-mode-dialog')!.textContent).toContain('Executor priority')
   await f.click('Close quick mode'); missingExecutor = false
   await button('Save chat settings')
   await ready(() => expect(chat().textContent).toContain('Original chat settings save confirmed.'))
@@ -151,7 +151,7 @@ it('shows the native creator policy and each guest used, total and remaining all
   await ready(() => expect(chat().querySelector('[data-mote-chat-person="original-guest"]')).not.toBeNull())
   const row = () => chat().querySelector<HTMLElement>('[data-mote-chat-person="original-guest"]')!
   expect(row().querySelectorAll('dd')[0]!.textContent).toBe('1'); expect(row().querySelectorAll('dd')[1]!.textContent).toBe('2'); expect(row().querySelectorAll('dd')[2]!.textContent).toBe('1')
-  expect(chat().textContent).toContain('The confirmed native creator uses Main and has unlimited access.')
+  expect(chat().textContent).toContain('The linked account uses Main and has unlimited private chat access.')
   expect(row().querySelector('[data-entity-kind="person"]')).not.toBeNull()
   await ready(() => expect(row().querySelector('.connector-entity__profile-note[role="status"]')?.textContent).toBe('Profile update unconfirmed'))
   const accountDetails = row().querySelector<HTMLDetailsElement>('.agent-connector-disclosure')!
@@ -300,7 +300,7 @@ it('restores unknown identity requests on their original owner without treating 
   await fill('Guest conversation inactivity in minutes', '55')
   await button('Check original request')
   await ready(() => expect(useAppStore.getState().moteChatIntents).toEqual({}))
-  expect(chat().textContent).toContain('Original Main identity confirmation recorded for private-chat-app.')
+  expect(chat().textContent).toContain('Main account confirmed.')
   expect(chat().querySelector<HTMLInputElement>('[aria-label="Guest conversation inactivity in minutes"]')!.value).toBe('55')
   expect((await f.client.call('space.mote.chat.inspect', { target: f.target() })).configuration).toMatchObject({ revision: 4, values: { conversationIdleMs: 52 * 60000, strangerMessageLimit: 8 } })
   expect(f.chatRequests.mock.calls.filter(([method, input]) => method === 'space.mote.chat.configure' && 'refreshCreator' in input && input.refreshCreator)).toHaveLength(1)

@@ -34,6 +34,7 @@ async function click(text: string) { const node = [...panel().querySelectorAll<H
 /** Real configured-route qualification, native owner fences and public Mote owner.
  * The remote transport is a private Unix endpoint, not an external SSH deployment. */
 async function remoteOwner() {
+  Object.assign(f.adapter.profile!, { provesCreator: true })
   vi.spyOn(f.adapter.profile!, 'get').mockImplementation(async (config, revision) => ({ connectionId: config.connectionId, connectionRevision: revision, application: config.application,
     state: 'observed', language: null, profile: null, metadata: null, creator: { idType: 'open_id', userId: 'native-creator' }, botId: null, onlineVersionId: null, reviewingVersionId: null, version: null }))
   const core = await rpcOwnerFixture([]); cleanup.push(core.close)
