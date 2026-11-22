@@ -93,6 +93,7 @@ Core 经 [`SessionHistoryObservationPool`](../../packages/core/src/session-histo
 
 captured 历史由 Session Store 持有，当前或近期窗口只是查询，不是保留上限。Session 的 SQLite 数据库保存 captured 流身份、版本头与最新记录／顺序指针，原生历史不复制进来（[captured-history.ts](../../packages/core/src/captured-history.ts)）：
 
+- 近期 Timeline 先沿原 Session、epoch 和记录种类的索引选择有界记录头，组成输入、活动状态和其他活动三组窗口。只对入选头读取最新版本正文，返回记录按首次提交顺序排列。
 - 每个流有一个私有、耐久、排他的退休切点（`captured_retirement_cuts`），由该规则下第一次改动内容的普通写入，从写入前的序号原子建立。切点及之前的正文保持原样，直到用户确认的显式回收；新写入首次替代规则之前的头版本时，该头版本同样受保护。打开、读取、内容不变的写入与旧格式接管都不建立或移动切点；接管来的原件在之后第一次普通写入前已受保护。
 - 合格的新 writer 只在同一事务里、随新版本一起退休切点之后紧邻被替代的头版本正文。所有版本头、内容 revision、序号与 epoch 都保留。
 - 旧 writer 仍可创建流、写入并读取当前或切点前的正文，也可能保留额外的版本；不支持可空正文的旧 decoder，读到退休正文时可能以 `INVALID_AGENT_TIMELINE` 拒绝。在共享的用户数据上启用新 writer，需要先确认正在服务的 Core 与受影响的读者已更新；来源资格不代表这次启用，也不授权关闭仍健康的旧 Core。
