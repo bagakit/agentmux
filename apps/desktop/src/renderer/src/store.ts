@@ -202,6 +202,7 @@ import type { DesktopWorkbenchObservation } from '../../shared/client-observatio
 import type { MoteContextOperations } from '../../shared/mote-context-observation'
 import { observeMoteContextOperation } from './lib/mote-context-observation'
 import { sessionPresentationById, uniqueSessionPresentation, agentSessionPresentationIndex } from './lib/session-presentation'
+import { SessionTimelineGaps } from './lib/session-timeline-gaps'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
 import { clampFocusTimelineHeight, FOCUS_TIMELINE_HEIGHT_DEFAULT } from './lib/focus-timeline-height'
 import { clampFocusTimelineNameWidth, FOCUS_TIMELINE_NAME_WIDTH_DEFAULT } from './lib/focus-timeline-name-width'
@@ -3903,7 +3904,7 @@ type SessionMembershipEventBuffer = {
   // Replacement facts are bounded by the Hosts/Sessions actually observed, not output
   // volume or historical Run generations. Timeline mutations need their canonical reader.
   retainedFacts: Map<string, BufferedSessionEvent>
-  timelineGaps: Set<string>
+  timelineGaps: SessionTimelineGaps
   endpointWarnings: Map<string, { hostId: string; warning: RuntimeEndpointWarning | null; restored: boolean; observationStep?: string }>
   overflowed: boolean
   sequence: number
@@ -3931,7 +3932,7 @@ let startupProviderReceiptRevision = 0
 const PROVIDER_CATALOG_STEP = 'Reading Provider catalog'
 
 function sessionMembershipEventBuffer(): SessionMembershipEventBuffer {
-  return { events: [], retainedFacts: new Map(), timelineGaps: new Set(), endpointWarnings: new Map(), overflowed: false, sequence: 0 }
+  return { events: [], retainedFacts: new Map(), timelineGaps: new SessionTimelineGaps(), endpointWarnings: new Map(), overflowed: false, sequence: 0 }
 }
 
 function sessionEventAgentId(event: RuntimeEvent): string | null {
@@ -3968,7 +3969,7 @@ function enqueueSessionMembershipEvent(
   const core = dropped.event.event
   entry.overflowed = true
   if (core.type === 'agent-timeline') {
-    entry.timelineGaps.add(core.agentSessionId)
+    entry.timelineGaps.add(dropped.event.hostId, core.agentSessionId)
   } else if (core.type !== 'terminal-output' && core.type !== 'terminal-snapshot' && core.type !== 'terminal-resized') {
     const identity = sessionEventAgentId(dropped.event) ?? ('run' in core ? core.run.runId : null)
     entry.retainedFacts.set(JSON.stringify([dropped.event.hostId, identity, core.type]), dropped)
@@ -3976,8 +3977,11 @@ function enqueueSessionMembershipEvent(
 }
 
 function resetSessionMembershipRead(entry: SessionMembershipEventBuffer): void {
-  // The next canonical cut covers facts received before the read. A dropped timeline
-  // mutation still needs explicit history compensation, even if its Agent went quiet.
+  // The next membership cut contains no history. Preserve the source of any
+  // mutation received between cuts, including a quiet Agent's last update.
+  for (const { event } of entry.events) {
+    if (event.event.type === 'agent-timeline') entry.timelineGaps.add(event.hostId, event.event.agentSessionId)
+  }
   entry.events.length = 0
   entry.retainedFacts.clear()
   entry.endpointWarnings.clear()
@@ -4455,8 +4459,7 @@ function startSessionMembershipResync(
         const events = drainSessionMembershipEvents(entry)
         const restoredDuringRead = new Set(events.flatMap(({ event }) => event.event.type === 'connection-state' && event.event.state === 'restored' ? [event.hostId] : []))
         let membershipGap = readOverflowed
-        const timelineGaps = new Set(entry.timelineGaps)
-        entry.timelineGaps.clear()
+        const timelineGaps = new Set<string>()
         publishRuntimeObservation((state) => {
           let projected = reduceAgentMembershipSnapshot(runtimeEventProjection(state), snapshot)
           projected = reduceTerminalMembershipSnapshot(projected, snapshot)
@@ -4585,7 +4588,9 @@ function startSessionMembershipResync(
           }
           void current.flushAgentSteerQueue(sessionId)
         }
-        for (const sessionId of timelineGaps) void useAppStore.getState().resyncTimeline(sessionId)
+        for (const sessionId of entry.timelineGaps.drain(useAppStore.getState().sessions, timelineGaps)) {
+          void useAppStore.getState().resyncTimeline(sessionId)
+        }
         // Recovery can publish events while its public API call is pending.
         const retryStartupSnapshot = entry.startupNotice?.startupSessionSnapshot
           && useAppStore.getState().errorNoticeContext === entry.startupNotice
@@ -8085,7 +8090,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         })
         .catch(error => { if (observing) get().reportError(new Error('Notes directory view could not reconnect. Your original workface and drafts are kept; refresh the Notes directory in Settings. ' + presentError(error))) })
       for (const pending of drainSessionMembershipEvents(pendingSessionEvents)) get().applyEvent(pending.event)
-      for (const sessionId of pendingSessionEvents.timelineGaps) void get().resyncTimeline(sessionId)
+      for (const sessionId of pendingSessionEvents.timelineGaps.drain(get().sessions)) void get().resyncTimeline(sessionId)
       for (const { hostId, warning, observationStep } of pendingSessionEvents.endpointWarnings.values()) {
         publishRuntimeObservation(state => {
           const warnings = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, hostId, warning, observationStep)
