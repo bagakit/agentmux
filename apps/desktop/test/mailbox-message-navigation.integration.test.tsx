@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxMessageQueuePath, DurableAgentMuxMessageQueue, type AgentMuxRpcClient } from '@agentmux/core'
 import type { AgentSessionHistoryPage, AgentSessionUserMessage } from '@agentmux/core'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
-import { projectConversationWindow } from '@agentmux/core/conversation'
+import { consumeConversationWindowPage, projectConversationWindow } from '@agentmux/core/conversation'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
@@ -244,8 +244,8 @@ beforeEach(async () => {
     } catch (error) { receipt.error = error; throw error }
   })
   vi.spyOn(api.sessions, 'readHistory').mockImplementation((reference, input, context) => originalRpc!.call('agent.history',
-    { ...input, ...reference }, context?.signal ? { signal: context.signal } : {}))
-  vi.spyOn(api.sessions, 'inputMailbox').mockImplementation((reference, input = {}) => originalRpc!.call('agent.input.ls', { ...input, ...reference }))
+    { ...input, hostId: reference.hostId, agentSessionId: reference.agentSessionId }, context?.signal ? { signal: context.signal } : {}))
+  vi.spyOn(api.sessions, 'inputMailbox').mockImplementation((reference, input = {}) => originalRpc!.call('agent.input.ls', { ...input, hostId: reference.hostId, agentSessionId: reference.agentSessionId }))
   vi.spyOn(api.sessions, 'listMessages').mockImplementation((reference, input) => originalRpc!.call('message.ls',
     { ...input, hostId: reference.hostId, participantSessionId: reference.agentSessionId }))
   vi.spyOn(api.sessions, 'readMessage').mockImplementation((reference, messageId) => originalRpc!.call('message.read', { hostId: reference.hostId, messageId }))
@@ -499,6 +499,9 @@ it('an accepted complete native target remains locatable when only captured chan
   const consumers = inspectConversationConsumers({ hostId: 'local', agentSessionId: 'agent-1' }).consumers
   expect(consumers).toHaveLength(1)
   const acceptedId = consumers[0]!.accepted!.id
+  const opening = originalReads.find(receipt => receipt.page?.window.id === acceptedId && receipt.page.window.complete)!.page!
+  const opened = consumeConversationWindowPage(opening)
+  if (opened.kind !== 'complete') throw Error('The original accepted Activity frame is incomplete')
   const changes: Awaited<ReturnType<typeof api.conversation.readConversationChanges>>[] = []
   const readChanges = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
   vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (...args) => {
@@ -530,7 +533,9 @@ it('an accepted complete native target remains locatable when only captured chan
       expect(accepted).toBeDefined()
       expect(accepted!.coverage.filter(coverage => coverage.source.kind === 'native' && coverage.source.providerId === source.providerId &&
         coverage.source.nativeSessionId === source.nativeSessionId)).toMatchObject([{ current: 'complete-through-cut' }])
-      expect(accepted!.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.reference) : []))
+      const result = consumeConversationWindowPage(accepted!, undefined, opened.snapshot)
+      if (result.kind !== 'complete') throw Error('The accepted changes frame is incomplete')
+      expect(result.snapshot.units.flatMap(unit => unit.records.map(record => record.reference)))
         .toContainEqual({ hostId: 'local', agentSessionId: 'agent-1', source })
       expect(dom.container.querySelector(`.activity-feed [data-message-source-key='${key}']`)).toBe(target)
       expect(dom.container.querySelector('.activity-feed')!.textContent).toContain(failure)

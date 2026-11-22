@@ -107,10 +107,10 @@ beforeEach(async () => {
   rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(source.root, 'conversation.sock') } })
   const transport = rpc; closes.push(() => transport.dispose())
   vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (current, input, context) => {
-    const page = await transport.call('agent.history', { ...input, ...current }, context?.signal ? { signal: context.signal } : {})
+    const page = await transport.call('agent.history', { ...input, hostId: current.hostId, agentSessionId: current.agentSessionId }, context?.signal ? { signal: context.signal } : {})
     history.push(page); return page
   })
-  vi.spyOn(api.sessions, 'inputMailbox').mockImplementation((current, input = {}) => transport.call('agent.input.ls', { ...input, ...current }))
+  vi.spyOn(api.sessions, 'inputMailbox').mockImplementation((current, input = {}) => transport.call('agent.input.ls', { ...input, hostId: current.hostId, agentSessionId: current.agentSessionId }))
   vi.spyOn(api.sessions, 'listMessages').mockImplementation((current, input) => transport.call('message.ls', {
     ...input, hostId: current.hostId, participantSessionId: current.agentSessionId }))
   const session = composerSession(reference.agentSessionId, source.session.providerId)
