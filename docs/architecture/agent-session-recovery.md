@@ -49,6 +49,8 @@ Core 通过[持久 Hook 运行时](../../packages/core/src/managed-hook-runtime.
 
 Core Session Store 在原 Session 路径使用 SQLite 保存身份与生命周期事实，物理事务和一次格式切换归 [Session database](../../packages/core/src/agent-session-database.ts)。原稳定 inode 的跨进程锁持续保护写入；旧完整文档先校验全部事实、按内容摘要保全原字节，再以已同步事务原子切换，完成身份标记防止后来替换文件被误当作旧事实重新导入。切换中断从原文件或已发布事务重开，不另建空 Session。损坏旧文档的局部救援保持只读，不把部分救回的事实发布为完整转换结果。
 
+退役 Run 的持久归属保存在 Session Store。当前 Hosted 的裸终端 attach、refresh 和 remove 可仅连接 Runtime，部分分支只读取内存 Registry。冷进程还未载入归属时，旧 Run 可进入裸终端路径。[Hosted 接入分类](../../packages/core/src/hosted-client-contract.ts) · [Core 终端入口](../../packages/core/src/client.ts)
+
 Session 元数据与每条未来消息正文分行持久化。Registry 只保留元数据，目录读取不带累计未来正文；准确 Session 读取、元数据 CAS 与单条未来消息读写只访问目标事实。未来消息正文、原 Session／Run 与 occurrence 领取在同一事务内核对，元数据更新不会因未携带正文而删除它。显式 `Store.load()`／完整 CAS 保持完整业务事实合同；普通控制使用名称明确的 metadata／单条／有界分页接口。SQLite 提交及文件、目录同步分别确认；提交结果未知或同步未确认不冒充未发生，也不停止健康 Run，原绑定可重新读取并在同一 owner 确认保存。
 
 Session 元数据与历史贡献可以在一次提交中合并：
@@ -62,11 +64,13 @@ Session 元数据与历史贡献可以在一次提交中合并：
 
 部分 Provider 在第一轮对话前不保存可续接的原生会话：原生 resume 会找不到记录。这是 Provider 的持久化合同；AgentMux 不改写、补造或伪装它的保存。Core 的 [`agentSessionHasNoNativeConversation`](../../packages/core/src/agent-session-recovery/continuity-policy.ts)／[`agentSessionHoldsNativeEvidence`](../../packages/core/src/agent-session-recovery/continuity-policy.ts) 只根据已确认的 Session 保存事实、托管身份通道与 ctxmux 输入计数判定，不推断 Provider 磁盘上保存过什么。[`performAgentContinuity`](../../packages/core/src/agent-session-recovery/continuity-attempt.ts) 在该情形下给出 `native-conversation-absent`，替代自动准入，不代替 supervised／resident 授权检查。用户可见表述见 [Session 恢复](../design/behavior/session-recovery.md)。
 
-终端权限选项由各 Provider 在 detection 配置中声明 `permissionOptions`；[`createNumberedTerminalInteractionProtocol`](../../packages/core/src/agent-interaction.ts) 闭包解析所选 option 的按键，投影到 Renderer 时去掉 `input` 键位。当前声明 `respond` 权限并提供编号权限选项的内置 Provider，只暴露 `allow-once`／`reject-once` 一类选项（见各 Provider 的 `permissionOptions`），不把未声明的 always／其他档位投影到公共权限卡。
+恢复授权与原 Run 绑定。原生交互选项的声明、展示和执行资格见 [Provider、身份与输入能力](../design/behavior/agent-capabilities-and-messaging.md)。
 
 ## 初始输入与公共消费
 
-原始初始输入在 Runtime Start 之前写入原创建准备记录，绑定实际 Run 后沿原 submission owner 提交；作者、上下文与正文保持原意图。公开 Session 只给出 `creation.initialInputKey`，既有输入 inspection 核对该 key。原始正文和 actor 凭据不进入公开投影，公开 RPC 拒绝私有字段。Native admitted、终端 confirmed、Runtime launch carried 和 unknown 分开保留；Core owner 重启不把 unknown 还原成待发送。
+原始初始输入在 Runtime Start 之前写入原创建准备记录，绑定实际 Run 后沿原 submission owner 提交；作者、上下文与正文保持原意图。公共调用方用 `creation.initialInputKey` 核对原输入回执，原文与 actor 凭据应留在私有恢复记录。当前 `cloneSession` 排除了顶层 `initialInput` 和 `nativeActor`，但复制 `promptCompletionAdmission` 时仍可能带出冻结意图中的 `prompt`。这影响返回 Session 的公共读取入口。[输入冻结](../../packages/core/src/prompt-submission.ts) · [Session 投影](../../packages/core/src/agent-session-identity.ts) · [公共读取](../../packages/core/src/public-rpc-service.ts)
+
+Native admitted、终端 confirmed、Runtime launch carried 和 unknown 分开保留；Core owner 重启不把 unknown 还原成待发送。
 
 Desktop 收到原 Core 结果才改变恢复呈现。Main 到 preload 传递可序列化的回复封套，Renderer 在本 realm 恢复本地传输来源；业务错误码不能伪造传输丢回复。丢回复后只以相同 Session／Run／operation／输入核对一次，最终决策仍归 Core。
 
@@ -74,4 +78,4 @@ Desktop 收到原 Core 结果才改变恢复呈现。Main 到 preload 传递可�
 
 Desktop 启动和历史事件处理共用输入对账入口。只有待核对捕获证据的原输入才访问 Session 和已读的历史记录，并按准确 Session 与操作键匹配。受控输入继续由各自的原回执结算。
 
-Desktop 先发布 Runtime 成员快照，再读取展示历史。历史按原 Host 和 Session 交付独立结果。旧 Run 的历史失败仅归对应 Run，历史读请求的完成和失败均不改变成员及运行控制。
+Desktop 按原 Host 和 Session 交付展示历史。当前 Main 在返回成员快照前还会等候展示标签和配置读取，慢读可能推迟已确认成员的呈现。旧 Run 的历史读请求不改变成员及运行控制。[快照组合](../../apps/desktop/src/main/runtime-controller.ts)

@@ -11,7 +11,7 @@ Agent 还能用 `amux` 命令行直接操作这个工作台。**
 <br>
 
 ![Providers](https://img.shields.io/badge/built--in_providers-16-8de3ae?style=flat-square&labelColor=30363d)
-![amux](https://img.shields.io/badge/amux-25_modules_·_400%2B_commands-8de3ae?style=flat-square&labelColor=30363d)
+![amux](https://img.shields.io/badge/amux-CLI-8de3ae?style=flat-square&labelColor=30363d)
 ![JSON-RPC](https://img.shields.io/badge/typed_JSON--RPC-400%2B_methods-8de3ae?style=flat-square&labelColor=30363d)
 ![Tests](https://img.shields.io/badge/test_files-3.5k%2B-8de3ae?style=flat-square&labelColor=30363d)
 ![Platform](https://img.shields.io/badge/desktop-macOS_Apple_Silicon-6e7781?style=flat-square&labelColor=30363d)
@@ -98,7 +98,7 @@ amux space arrange --tab '<tab-id>' --preset grid-4     # columns-3 · grid-4 ·
 
 ### Agent 通过 `amux` 操作 App
 
-`amux` 是产品的公共控制面：25 个模块、400 多条命令，背后是同样规模的 typed JSON-RPC 服务。AgentMux 启动的每个 Agent 都自带 `amux`（`$AGENTMUX_CLI`）。Agent 可以用它查自己在哪个 Zone、Tab 和 Region，在旁边开新的 Agent 并给它们发消息，读取主窗口当前显示和选中的内容（`app inspect`）或跨对象的全局观察（`app snapshot`），在内嵌浏览器里运行页面程序，或者安排一条定时 Prompt，全程不需要截图或模拟点击。在 AgentMux 里开一个 Agent 去改进 AgentMux 本身，也是明确支持的用法。
+`amux` 通过命令行访问公共 JSON-RPC 服务。运行 `amux --skill` 可查看当前构建的模块目录。AgentMux 启动的每个 Agent 都自带 `amux`（`$AGENTMUX_CLI`）。Agent 可以用它查自己在哪个 Zone、Tab 和 Region，在旁边开新的 Agent 并给它们发消息，读取主窗口当前显示和选中的内容（`app inspect`）或跨对象的全局观察（`app snapshot`），在内嵌浏览器里运行页面程序，或者安排一条定时 Prompt，全程不需要截图或模拟点击。在 AgentMux 里开一个 Agent 去改进 AgentMux 本身，也是明确支持的用法。
 
 ```sh
 amux whoami                                   # 我是谁、在哪个 Zone / Tab / Region、有哪些能力

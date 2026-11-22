@@ -11,7 +11,7 @@ and they can operate the workbench themselves through the `amux` CLI.**
 <br>
 
 ![Providers](https://img.shields.io/badge/built--in_providers-16-8de3ae?style=flat-square&labelColor=30363d)
-![amux](https://img.shields.io/badge/amux-25_modules_·_400%2B_commands-8de3ae?style=flat-square&labelColor=30363d)
+![amux](https://img.shields.io/badge/amux-CLI-8de3ae?style=flat-square&labelColor=30363d)
 ![JSON-RPC](https://img.shields.io/badge/typed_JSON--RPC-400%2B_methods-8de3ae?style=flat-square&labelColor=30363d)
 ![Tests](https://img.shields.io/badge/test_files-3.5k%2B-8de3ae?style=flat-square&labelColor=30363d)
 ![Platform](https://img.shields.io/badge/desktop-macOS_Apple_Silicon-6e7781?style=flat-square&labelColor=30363d)
@@ -98,7 +98,7 @@ amux space arrange --tab '<tab-id>' --preset grid-4     # columns-3 · grid-4 ·
 
 ### Agents operate the app through `amux`
 
-`amux` is the product's public control surface: 25 modules and 400+ commands over a typed JSON-RPC service of the same scale. Every agent AgentMux starts already has it (`$AGENTMUX_CLI`). An agent can use it to find out which Zone, Tab and Region it sits in, open other agents beside itself and message them, read what the main window shows and has selected (`app inspect`) or a global observation across objects (`app snapshot`), run programs in the embedded browser or schedule a follow-up prompt, all without screenshots or simulated clicks. Opening an agent inside AgentMux to work on AgentMux itself is a supported workflow.
+`amux` exposes the public JSON-RPC service on the command line. Run `amux --skill` for the module directory in your build. Every agent AgentMux starts already has it (`$AGENTMUX_CLI`). An agent can use it to find out which Zone, Tab and Region it sits in, open other agents beside itself and message them, read what the main window shows and has selected (`app inspect`) or a global observation across objects (`app snapshot`), run programs in the embedded browser or schedule a follow-up prompt, all without screenshots or simulated clicks. Opening an agent inside AgentMux to work on AgentMux itself is a supported workflow.
 
 ```sh
 amux whoami                                   # who am I, which Zone / Tab / Region, which capabilities

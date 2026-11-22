@@ -6,7 +6,7 @@
 
 | 可执行文件 | 用途 |
 | --- | --- |
-| `amux` | 公共 CLI，25 个对象模块；`amux --skill` 输出模块目录，`amux MODULE --skill` 读取单个模块的指南 |
+| `amux` | 公共 CLI。`amux --skill` 输出当前模块目录，`amux MODULE --skill` 读取指定模块的指南 |
 | `agentmux-runtime` | 无界面的语义 owner，供远端 Host 运行，见[远程 Runtime](#远程-runtime) |
 | `ctxmux`、`ctxmuxd` | 随包固定的 ctxmux CLI 与 daemon，持有 PTY、进程和 Run |
 
@@ -14,7 +14,9 @@
 
 ## 内置 Provider 与能力入口
 
-13 个内置 Provider 的 id 是 `codex`、`claude`、`traex`、`hermes`、`pi`、`grok`、`gemini`、`antigravity`、`cursor`、`kimi`、`droid`、`copilot`、`opencode`；默认 Executor 的 `executorId` 与 Provider id 相同。id 清单唯一见 [`BUILT_IN_AGENT_PROVIDER_IDS`](src/agent-provider-id.ts)（也从 `@agentmux/core/provider-id` 导出），组合见 [`providers/index.ts`](src/providers/index.ts)；各 Provider 能否回答权限请求、是否支持原生恢复、fork 与历史，见[根 README 的 Provider 表](../../README.zh-CN.md#一套-api-接入-agent-cli)。Provider 已注册不代表对应 CLI 已在本机安装和登录。自定义 Provider 通过 [`defineAgentProvider`](src/agent-provider.ts) 与 [plugins](src/agent-plugin.ts) 扩展。
+默认 Executor 的 `executorId` 与 Provider id 相同。`@agentmux/core/provider-id` 导出的 [`BUILT_IN_AGENT_PROVIDER_IDS`](dist/agent-provider-id.js) 列出当前内置身份，注册组合见 [`providers/index.js`](dist/providers/index.js)。各 Provider 能否回答权限请求、是否支持原生恢复、fork 与历史，见「根 README 的 Provider 表」（仓库 `README.zh-CN.md`）。Provider 已注册不代表对应 CLI 已在本机安装和登录。自定义 Provider 通过 [`defineAgentProvider`](dist/agent-provider.js) 与 [plugins](dist/agent-plugin.js) 扩展。
+
+安装包内的[系统指南](guides/index.md)和 `dist` 实现与当前构建一起分发。下文标为“仓库”的路径供核对对应源码版本。
 
 下表列出主要能力的 SDK 入口和 `amux` 模块。子路径的完整清单以 [package.json](package.json) 的 `exports` 为准，命令参数以所运行版本的 `amux MODULE --help` 为准。
 
@@ -42,7 +44,7 @@
 
 ## 分层与术语
 
-术语以[《统一概念与空间寻址》](../../docs/design/behavior/spaces-and-layout.md#统一概念与空间寻址)为准。Space / Zone / Tab / Region 的稳定身份、关系与持久布局归 Core；Project / Workspace 是资源与工作目录；AgentSession 的语义事实归 Core，Run 归 ctxmux。公开 Control 表达空间目标与操作回执，client 持有可见表面与焦点。Core 的 RuntimeProjection 是执行事实的投影，Desktop View 是展示，两者都不等于 AgentSession、Run 或 Desktop Tab 身份。把 Agent 移到别的空间位置不改变 Session 的 cwd。空间 CLI 的寻址与落点确认见 [`space` 指南](guides/modules/space.md) 和[《Confirm the actual destination》](guides/shared/spatial.md#confirm-the-actual-destination)；命令与参数以所运行版本的 `amux --help` / `amux MODULE --skill` 为准（[Core 指南](guides/README.md)）。Desktop 组合自己的配置与 Git owner，消费 Core 的持久空间和公开 Agent API。
+术语以《统一概念与空间寻址》（仓库 `docs/design/behavior/spaces-and-layout.md`）为准。Space / Zone / Tab / Region 的稳定身份、关系与持久布局归 Core；Project / Workspace 是资源与工作目录；AgentSession 的语义事实归 Core，Run 归 ctxmux。公开 Control 表达空间目标与操作回执，client 持有可见表面与焦点。Core 的 RuntimeProjection 是执行事实的投影，Desktop View 是展示，两者都不等于 AgentSession、Run 或 Desktop Tab 身份。把 Agent 移到别的空间位置不改变 Session 的 cwd。空间 CLI 的寻址与落点确认见 [`space` 指南](guides/modules/space.md) 和[《Confirm the actual destination》](guides/shared/spatial.md#confirm-the-actual-destination)；命令与参数以所运行版本的 `amux --help` / `amux MODULE --skill` 为准（[Core 指南](guides/README.md)）。Desktop 组合自己的配置与 Git owner，消费 Core 的持久空间和公开 Agent API。
 
 ## 安装与随包 Runtime
 
@@ -50,13 +52,13 @@ Core 需要 Node 24+，包本身不限制操作系统，portable API 可以单�
 
 `ctxmux` / `ctxmuxd` 的 npm bin 按宿主平台选择对应产物。正常 npm 安装时，`postinstall` 先按 manifest 校验字节数和 SHA-256，再恢复可执行位；校验所需的合同随包携带，源码依赖安装和独立包安装都不需要先构建 Core。安装脚本只处理包内产物，不访问网络、宿主配置或已有 Run。用 `--ignore-scripts` 安装会跳过这一步，Runtime 无法执行，需要启用 lifecycle scripts 重新安装。
 
-`connectLocalAgentMux` 不接受逐次调用的 socket 或状态目录参数，进程级路径策略由 [runtime-paths.ts](src/runtime-paths.ts) 持有。默认 Endpoint 与持久状态使用稳定的宿主 namespace，持久状态放在用户目录；`AGENTMUX_RUNTIME_DIRECTORY` 与 `AGENTMUX_STATE_DIRECTORY` 可以指定绝对路径。随包产物升级不会另起一个 Runtime：
+`connectLocalAgentMux` 不接受逐次调用的 socket 或状态目录参数，进程级路径策略由 [runtime-paths.js](dist/runtime-paths.js) 持有。默认 Endpoint 与持久状态使用稳定的宿主 namespace，持久状态放在用户目录；`AGENTMUX_RUNTIME_DIRECTORY` 与 `AGENTMUX_STATE_DIRECTORY` 可以指定绝对路径。随包产物升级不会另起一个 Runtime：
 
 - Core 只启动 hash、文件 mode 和 `--version` 合同都核验通过的随包 `ctxmuxd`。
 - 已在运行的服务按 Runtime identity、协议和所需 capability 核验。归属记录未知时只限制清理权限，兼容服务上的健康 Run 照常可用。
 - 启动时读取 `runtimeInfo()`；之后每次业务调用都在承载该请求的同一连接上核对期望的 Runtime identity。身份变化时在发送前拒绝，不猜测请求是否已送达，也不自动重放。
 
-`defaultLocalHostLabel(platform?)`（[execution-host.ts](src/execution-host.ts)）为新的本机 Host 提供显示名默认值，`LocalExecutionHost` 与宿主的新配置共用；已传入或已保存的 `label` 优先。它只生成名称，不探测能力，也不启动 Runtime；命名规则见[机器目录分区合同](../../docs/design/behavior/spaces-and-layout.md#跨设备关联项目组)。
+`defaultLocalHostLabel(platform?)`（[execution-host.js](dist/execution-host.js)）为新的本机 Host 提供显示名默认值，`LocalExecutionHost` 与宿主的新配置共用；已传入或已保存的 `label` 优先。它只生成名称，不探测能力，也不启动 Runtime；命名规则见「机器目录分区合同」（仓库 `docs/design/behavior/spaces-and-layout.md`）。
 
 `probeAgent`、`probeExecutorAvailability` 以及本机 Host 的 Executor 配置与发现都不需要 ctxmux 连接，它们读取该 Host 上的 Provider 和文件系统。对远端 Host 的调用在那个远端 owner 上执行，本地探测结果不能代表远端。Executor 注册表保留原 schema、Host 身份、逐项校验和持久 CAS 写入，不按条目数或文件大小拒绝合法增长；Control 回执消费完整清单，公开快照按调用方的分页 `limit` 返回。
 
@@ -87,11 +89,11 @@ Run 的身份就是 `{ runId }`，关闭 Client 不会停止 Run。
 - 写入时，调用方在结果确定前保存 `ownerInstanceId + operationId + expectedByte + data`。新的 Client 可以重试同一个操作，ctxmux 返回实际应用的字节范围，不会重复写入 PTY。
 - `signalTerminal(..., 'SIGINT')` 映射为 ctxmux 的可移植 Interrupt，其他信号直接失败。中断 Agent 用 `signalAgent(agentSessionId, expectedRun, 'SIGINT')`：Run 在等待连接或 Resume 后已经更换时，只拒绝这次针对旧 Run 的操作；历史或语义观察失败不影响对准确 Run 的中断。
 - `refreshRunAttachment(run, afterByte, view, operationId?)` 沿同一个保留 owner 重开这个 Client 对 Run 的观察连接：先打开并核对 snapshot，再替换 live pump；打开失败时保留原 owner，不停止 Run，也不发送输入。刷新直接产生的状态投影带 `observationOrigin`（准确的 Run 与 operation），它是事实更新，不代表新的输入；独立的 Hook、重连和 live output 不带这个字段。新 attachment 建立只说明观察连接已建立，不是 Run 存活或输入送达的回执。
-- Replay 和 `terminal-output` 的 `dataBytes: Uint8Array` 是终端消费者应写入的原始字节；`data` 是给语义观察者的流式文本，不能用来裁剪字节。CLI 的 `agent output` 与 `agent output --follow` 用 `dataBase64` 表达同一字节流，调用方解码后按范围去重。行为合同见[「ordered bytes 的公开传输边界」](../../docs/design/behavior/terminal-reading.md#ordered-bytes-的公开传输边界)。
+- Replay 和 `terminal-output` 的 `dataBytes: Uint8Array` 是终端消费者应写入的原始字节；`data` 是给语义观察者的流式文本，不能用来裁剪字节。CLI 的 `agent output` 与 `agent output --follow` 用 `dataBase64` 表达同一字节流，调用方解码后按范围去重。行为合同见「ordered bytes 的公开传输边界」（仓库 `docs/design/behavior/terminal-reading.md`）。
 
 如果要在另一个进程里继续一次结果未知的创建，先调用 `await client.prepareTerminal(input)` 并把返回值私下持久保存，再把同一个值传给 `createPreparedTerminal(prepared)`。准备步骤会等执行 Host 的完整启动环境就绪，读取默认 shell 并冻结请求，但不创建 Run；`inspectPreparedTerminal` 只核对已有的请求和回执，不等待新的环境准备。重复创建复用同一个操作 key 和完整的原生请求，不会按当前环境重新组合。返回值包含敏感环境变量，只能由可信 client 私下保管，不能写入配置、公开结果或日志。普通的 `createTerminal` 就是这两步的组合，启动规则相同。
 
-远程 Client 使用相同的 API，连接方式见[远程 Runtime](#远程-runtime)。打包后 Shell 消费者的验证要求见[测试策略《Shell 与 Desktop 的验证义务》](../../docs/testing/strategy.md#shell-与-desktop-的验证义务)。
+远程 Client 使用相同的 API，连接方式见[远程 Runtime](#远程-runtime)。打包后 Shell 消费者的验证要求见「测试策略《Shell 与 Desktop 的验证义务》」（仓库 `docs/testing/strategy.md`）。
 
 ## Agent 调用与输入
 
@@ -132,9 +134,9 @@ console.log(session.agentSessionId, creation.initialPrompt)
 
 `createAgent` 返回同一次创建的 Session；`createAgentWithDelivery` 另外返回 `promptConfirmed` 和 `creation`。`creation.createOperationId` 是关联标识，不能凭它盲目重试创建。`initialPrompt` 取值 `not-requested`、`confirmed`、`unconfirmed` 或 `unknown`，不说明任务是否被接受或执行。Agent 已启动但保存投递结果失败时，这次调用仍返回实际回执、发出明确提醒并保留健康 Run；之后的持久查询如实保留 `unknown`，不会据此自动重发。
 
-声明了初始化控制的受管启动，先确认原生对象再连接终端；初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知；后台进程仍在运行不等于这些步骤成功。`creation.initialInputKey` 是初始输入的安全引用，可以交给 `inspectAgentPromptSubmission(key)` 核对回执；正文只保存在私有 Store，不随 Session 投影输出，投递未知时不会自动重发。
+声明了初始化控制的受管启动，先确认原生对象再连接终端；初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知；后台进程仍在运行不等于这些步骤成功。用 `creation.initialInputKey` 调用 `inspectAgentPromptSubmission(key)` 核对回执。投递未知时保留原操作。Session 投影目前可能带出冻结输入的正文，具体范围见「初始输入与公共消费」（仓库 `docs/architecture/agent-session-recovery.md`）。
 
-启动与恢复的类型、策略和解析器从 `@agentmux/core/agent-session-recovery` 导入，Core 的创建、恢复与 continuity 方法沿用同一 Session 与 operation；模块边界见 [Agent Session Recovery](../../docs/architecture/agent-session-recovery.md)。
+启动与恢复的类型、策略和解析器从 `@agentmux/core/agent-session-recovery` 导入，Core 的创建、恢复与 continuity 方法沿用同一 Session 与 operation；模块边界见 「Agent Session Recovery」（仓库 `docs/architecture/agent-session-recovery.md`）。
 
 ### Session 身份与生命周期
 
@@ -142,9 +144,11 @@ console.log(session.agentSessionId, creation.initialPrompt)
 
 Hook 的稳定 binding identity 和随机 bearer 只保存在权限为 `0600` 的 Session 记录里；`createAgent`、`agentSessions`、Resolver、Status、事件和 View 投影都会去掉这两个字段。
 
-Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；旧 Run 的退役记录和恢复身份继续保留，不按数量裁剪，旧 Run 也不能再被操作或投影成 Raw Terminal。
+Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；Core 保留旧 Run 的退役记录和恢复身份。按恢复合同，退役 Run 仍归原 Agent。当前冷 Host 的裸终端入口依赖内存中的归属索引，详见「恢复机制」（仓库 `docs/architecture/agent-session-recovery.md`）。
 
 空间命令从 `@agentmux/core/control` 使用类型化请求和报告。`agent open` 创建 Agent，或为已有 Session 增加一个投影；`space mv` 只移动指定的 Region。执行 cwd、AgentSession 与 Run 身份各自保持不变。
+
+`amux agent ls` 当前可按 Provider、状态和活动时间筛选。Workspace 筛选仍是目录的目标能力，当前 CLI 与 JSON-RPC 均未提供该参数。可用参数见 `amux agent ls --help`。
 
 ### 事件订阅
 
@@ -192,25 +196,25 @@ Mote 输入的工作面 locator 从 `@agentmux/core/mote-input-source` 解析。
 
 ## 原生对话读取
 
-对话读取的公共合同在[对话协议](../../docs/specs/conversation-protocol.md)；本节列出 Core 的入口。各内置 Provider 实际打开的原生文件、身份与变化观察见[《Provider 原生来源》](../../docs/architecture/conversation.md#provider-原生来源)，以该页为准。
+对话读取的公共合同在「对话协议」（仓库 `docs/specs/conversation-protocol.md`）；本节列出 Core 的入口。各内置 Provider 实际打开的原生文件、身份与变化观察见《Provider 原生来源》（仓库 `docs/architecture/conversation.md`），以该页为准。
 
-`@agentmux/core/conversation` 不依赖 UI。`projectConversationStream` 直接消费已接受的 `ConversationSourceRecord`、来源范围与覆盖，保留记录身份、版本和顺序证据，统一生成事件与关系；`projectConversationTimeline` 把原生分页或 captured timeline 适配后交给同一条语义流。只需要内容、角色和来源摘要时，对同一输入调用 `projectConversationSummary`，它复用完整读取的语义图，但不生成事件版本、记录集合与输入实体；需要这些或要消费后续变更时，使用 `projectConversationReading` / `projectConversationRecords`。客户端通过 `readAgentConversation` / `readConversationChanges` 读取已接受的窗口，通知只用来唤醒读取。Desktop、Mobile 与外部连接器复用同一来源与内容，不另建历史缓存；模块边界见[语义流的模块边界](../../docs/architecture/conversation.md#语义流的模块边界)。
+`@agentmux/core/conversation` 不依赖 UI。`projectConversationStream` 直接消费已接受的 `ConversationSourceRecord`、来源范围与覆盖，保留记录身份、版本和顺序证据，统一生成事件与关系；`projectConversationTimeline` 把原生分页或 captured timeline 适配后交给同一条语义流。只需要内容、角色和来源摘要时，对同一输入调用 `projectConversationSummary`，它复用完整读取的语义图，但不生成事件版本、记录集合与输入实体；需要这些或要消费后续变更时，使用 `projectConversationReading` / `projectConversationRecords`。客户端通过 `readAgentConversation` / `readConversationChanges` 读取已接受的窗口，通知只用来唤醒读取。Desktop、Mobile 与外部连接器复用同一来源与内容，不另建历史缓存；模块边界见「语义流的模块边界」（仓库 `docs/architecture/conversation.md`）。
 
 `sessionHistoryPage(agentSessionId, { limit, cursor?, signal? })` 读取 Session 的 Provider 原生记录；`observeSessionHistory(agentSessionId, onChange)` 在原生来源变化时通知消费者重读最新页。两者独立于 Hook timeline，读取不向 Agent 输入内容，也不改变 Run。历史 cursor 是 Provider 生成的不透明值，不能用数组下标、正文或时间重新构造。CLI 与 RPC 的历史分页沿用 `agent history` / `agent.history`。以下内容的合同都在对话协议中：原生 `metrics` 与 `turnUsage.cumulative`、`system-message` 记录、Codex 历史中的 `questionAnswers`、`AGENT_SESSION_HISTORY_SNAPSHOT_CHANGED` / `AGENT_SESSION_HISTORY_SOURCE_CHANGED`、资源读取（`agent.history.resource`、`representation`、Markdown 图片、文本片段续读），以及 `readSessionHistoryTextResource` 与 `readSessionHistoryImageBytes`。
 
-各内置 Provider 是否提供原生读取与变化观察，以 [内置 Provider](src/providers/index.ts) 组合的各模块是否实现 `readSessionHistoryPage` / `observeSessionHistory` 为准（当前 11 个提供读取）；这说明源码能力，不代表任意厂商版本或安装都已验收。终端输入要等原生 CLI 保存为记录后才能从原生读取接口取得，尚未保存的终端编辑缓冲不是已提交的消息。原生 Resume 通过 Core 的 Session 生命周期完成。Hook、Permission、Usage 与问题回答是否随 history reader 一并接入，见上引《Provider 原生来源》。
+各内置 Provider 是否提供原生读取与变化观察，以 [内置 Provider](dist/providers/index.js) 组合的各模块是否实现 `readSessionHistoryPage` / `observeSessionHistory` 为准（当前 11 个提供读取）；这说明源码能力，不代表任意厂商版本或安装都已验收。终端输入要等原生 CLI 保存为记录后才能从原生读取接口取得，尚未保存的终端编辑缓冲不是已提交的消息。原生 Resume 通过 Core 的 Session 生命周期完成。Hook、Permission、Usage 与问题回答是否随 history reader 一并接入，见上引《Provider 原生来源》。
 
 ## Agent 与工具分端执行
 
 一个 Agent 可以把进程和模型访问放在一台 Host，把项目文件和工具执行放在另一台 Host。从项目启动、选择两端到继续原工作的步骤见[远程执行使用指南](guides/actions/remote-execution.md)，Settings 和 CLI 帮助使用同一份正文；本节说明实现与当前适配范围。
 
-`agent.execution.create`、`agent.execution.binding`、`agent.execution.rejoin` 与 `agent.execution.inspect`（RPC 与同名 CLI）复用 [Core 执行协调器](src/agent-execution-coordinator.ts)。Provider 通过 `prepareToolExecutionLaunch`（改写 Agent 端的启动）和 `prepareExecutionHelper`（准备资源端 helper）贡献原生接法，客户端始终使用同一个绑定、Session 与操作回执；`rejoin` 重新接上原 reader，不重发结果未知的工具操作。内置 Provider 中只有 Claude Code 和 Codex 实现了这两个接口，其他 Provider 请求分端执行时返回 `EXECUTION_PROVIDER_UNSUPPORTED`。各 Provider 的原生协议与配置边界如下；分端操作失败不会退回 Agent 本机执行。
+`agent.execution.create`、`agent.execution.binding`、`agent.execution.rejoin` 与 `agent.execution.inspect`（RPC 与同名 CLI）复用 [Core 执行协调器](dist/agent-execution-coordinator.js)。Provider 通过 `prepareToolExecutionLaunch`（改写 Agent 端的启动）和 `prepareExecutionHelper`（准备资源端 helper）贡献原生接法，客户端始终使用同一个绑定、Session 与操作回执；`rejoin` 重新接上原 reader，不重发结果未知的工具操作。内置 Provider 中只有 Claude Code 和 Codex 实现了这两个接口，其他 Provider 请求分端执行时返回 `EXECUTION_PROVIDER_UNSUPPORTED`。各 Provider 的原生协议与配置边界如下；分端操作失败不会退回 Agent 本机执行。
 
 两家共同的边界：原生配置、Hooks 与 Skills 从 Agent 端加载，不自动同步资源端的同名项目配置；连接成功不等于所有扩展都与本机运行等价。每个绑定通过 notice 公开当前限制，用户不需要删除自己的 Hook 才能使用分端执行。工具侧的 `amux` 控制在每次启动时登记，原 Agent 路由尚未确认时，资源端 notice `AGENT_TOOL_CONTEXT_UNAVAILABLE` 说明这一点，资源工具照常可用。
 
 ### Claude Code
 
-[Claude Provider](src/providers/claude.ts) 通过 [`resolveClaudeExecutionExecutable`](src/providers/claude-tool-execution-launch.ts) 按原启动目录与环境解析可执行文件，不额外运行 `--version` 作为创建门槛。启动时，Core 在用户已有的 `--mcp-config` 列表末尾追加本次绑定专用的 `amux_exec` MCP 服务（loopback WebSocket），用 `--plugin-dir` 挂载执行策略，并通过 `--append-system-prompt` 加入一段说明资源 Host 与目录的文字（用户已有的追加提示保留在其后）；用户已有的 MCP、插件、提示与原生会话配置继续由 Claude 加载。选择其他工具环境的参数（`--remote`、`--teleport`、`--worktree`），或停用路由插件的原生配置（如安全模式、`disableAllHooks`），会拒绝本次分端启动并解释冲突。设置的读取与优先级复用原 Hook 配置 owner；无法确认这次路由配置时保留原请求并说明未知，不以错误机器上的本地工具代替，也不自动改写用户设置或停止已有 Agent。
+[Claude Provider](dist/providers/claude.js) 通过 [`resolveClaudeExecutionExecutable`](dist/providers/claude-tool-execution-launch.js) 按原启动目录与环境解析可执行文件，不额外运行 `--version` 作为创建门槛。启动时，Core 在用户已有的 `--mcp-config` 列表末尾追加本次绑定专用的 `amux_exec` MCP 服务（loopback WebSocket），用 `--plugin-dir` 挂载执行策略，并通过 `--append-system-prompt` 加入一段说明资源 Host 与目录的文字（用户已有的追加提示保留在其后）；用户已有的 MCP、插件、提示与原生会话配置继续由 Claude 加载。选择其他工具环境的参数（`--remote`、`--teleport`、`--worktree`），或停用路由插件的原生配置（如安全模式、`disableAllHooks`），会拒绝本次分端启动并解释冲突。设置的读取与优先级复用原 Hook 配置 owner；无法确认这次路由配置时保留原请求并说明未知，不以错误机器上的本地工具代替，也不自动改写用户设置或停止已有 Agent。
 
 `Bash`、`Read`、`Write`、`Edit`、`NotebookEdit` 和资源任务的 `TaskStop` 经该 MCP 服务在资源端执行：文件校验与读取状态由资源端持有，`Bash` 与 `TaskStop` 使用 helper 自己的进程句柄。资源授权是绑定中明确给出的 `host-user`，不是操作系统沙箱。原工具池、主 Agent 的原生权限查询与资源 MCP 许可分别成立，不会整类自动批准工具，也不在 Agent 本机重放整条工具调用来探测权限。
 
@@ -218,7 +222,7 @@ Mote 输入的工作面 locator 从 `@agentmux/core/mote-input-source` 解析。
 
 ### Codex
 
-[Codex Provider](src/providers/codex.ts) 只接受 [`qualifyCodexExecutionExecutable`](src/providers/codex-execution-helper.ts) 核验的 `codex-cli 0.165.0`。[`prepareCodexToolExecutionLaunch`](src/providers/codex-tool-execution-launch.ts) 用 `--no-daemon -C <资源端项目目录>` 启动普通 Codex TUI，并通过 `CODEX_EXEC_SERVER_URL` 把原生工具执行接到本次绑定的 loopback exec-server；`-C` 只决定工具目录，Agent 进程自己的工作目录仍在 Agent 端。它只读取、不改写用户配置，以下情况拒绝本次启动：生效的 `CODEX_HOME` 下存在 `environments.toml`（原生 CLI 会用它覆盖上述环境变量）、启动参数指向 app-server（`--remote`）、或设置了 `CODEX_EXEC_SERVER_NOISE_*` 覆盖变量。资源端 helper 由 `prepareCodexExecutionHelper` 准备，绑定 notice 公开当前边界：Hooks 尚未核验（`CODEX_EXECUTION_HOOKS_UNQUALIFIED`），跨端 Skills 未验证（`CODEX_EXECUTION_SKILLS_UNVERIFIED`），资源端不支持 MCP 调用（`CODEX_EXECUTION_MCP_UNSUPPORTED`）。
+[Codex Provider](dist/providers/codex.js) 只接受 [`qualifyCodexExecutionExecutable`](dist/providers/codex-execution-helper.js) 核验的 `codex-cli 0.165.0`。[`prepareCodexToolExecutionLaunch`](dist/providers/codex-tool-execution-launch.js) 用 `--no-daemon -C <资源端项目目录>` 启动普通 Codex TUI，并通过 `CODEX_EXEC_SERVER_URL` 把原生工具执行接到本次绑定的 loopback exec-server；`-C` 只决定工具目录，Agent 进程自己的工作目录仍在 Agent 端。它只读取、不改写用户配置，以下情况拒绝本次启动：生效的 `CODEX_HOME` 下存在 `environments.toml`（原生 CLI 会用它覆盖上述环境变量）、启动参数指向 app-server（`--remote`）、或设置了 `CODEX_EXEC_SERVER_NOISE_*` 覆盖变量。资源端 helper 由 `prepareCodexExecutionHelper` 准备，绑定 notice 公开当前边界：Hooks 尚未核验（`CODEX_EXECUTION_HOOKS_UNQUALIFIED`），跨端 Skills 未验证（`CODEX_EXECUTION_SKILLS_UNVERIFIED`），资源端不支持 MCP 调用（`CODEX_EXECUTION_MCP_UNSUPPORTED`）。
 
 ## Runtime 边界
 
@@ -228,7 +232,7 @@ Core 只消费 ctxmux 能够权威证明的 Run 事实：identity、capability�
 
 Provider 原生 Resume 由 Core 根据自己的 Session 与 provenance 生成新的通用 `RunSpec`，再请求 ctxmux 创建并记录 lineage。调用方请求 Level B（语义恢复同一 Session）而 provenance 不足时必须失败；Core 和 ctxmux 都不能暗中降为 Level A（只重启进程）。
 
-Codex 的官方错误资料、原生暴露边界与适配核对见 [Codex Provider 错误说明](../../docs/guides/codex-provider-errors.md)；模型请求失败的通用行为由[交互合同](../../docs/design/behavior/agent-capabilities-and-messaging.md#模型请求失败与工作结果)持有。
+Codex 的官方错误资料、原生暴露边界与适配核对见 「Codex Provider 错误说明」（仓库 `docs/guides/codex-provider-errors.md`）；模型请求失败的通用行为由「交互合同」（仓库 `docs/design/behavior/agent-capabilities-and-messaging.md`）持有。
 
 ## 公共 JSON-RPC 服务
 
@@ -261,13 +265,13 @@ HTTP 的每次请求都校验 token；托管 Agent 的 Session capability 在所
 
 JSON-RPC 的 `id` 只用于匹配通信，`operationId` 才记录业务操作；没有完整回执时先查询原操作。订阅断开只释放对应的 reader，Agent、Run 和桌面的观察连接保持不变。命令、参数与远程选项以所运行版本的 `amux --help` / `amux MODULE --skill` 为准（[Core 指南](guides/README.md)）。
 
-外部聊天连接器（`connection.*`）的方法、调用者授权与操作回执见 [Connection 公共协议](../../docs/specs/connection-protocol.md)。宿主通过 `AgentMuxRpcServiceOptions.connections` 注入 `ConnectionPort`，纯类型与严格解析从 `@agentmux/core/connections` 导入，Host 侧实现见 [`@agentmux/connectors`](../connectors/README.md)。
+外部聊天连接器（`connection.*`）的方法、调用者授权与操作回执见 「Connection 公共协议」（仓库 `docs/specs/connection-protocol.md`）。宿主通过 `AgentMuxRpcServiceOptions.connections` 注入 `ConnectionPort`，纯类型与严格解析从 `@agentmux/core/connections` 导入，Host 侧实现见 `@agentmux/connectors`（仓库 `packages/connectors/README.md`）。
 
 ## Diagnostic Evidence
 
 通用的强类型机制在 `@agentmux/diagnostic-evidence`，Core 的领域类型从 `@agentmux/core/diagnostic-evidence` 导入。公共 RPC `system.diagnostics.inspect` 与 CLI `amux system diagnostics inspect --list` 列出本服务组装的 reader，再按准确的 Host / logId、Toolkit executionId 等目标查询。默认返回安全摘要，`--include-raw` 显式读取保留的原件；查询不启动采样，也不触发恢复。
 
-当前可读的域取决于宿主注入了哪些端口：Agent 启动、阅读生命周期、Client 与 Core 投递、Toolkit 性能失败、性能场景、Mote 上下文、客户端事故与客户端通知；Native recorder 失败的来源目前未暴露，列表中显示为 `not-exposed`。能力清单由 [`inspectDiagnosticEvidence`](src/diagnostic-evidence-service.ts) 组装。接口语义见[协议](../../docs/specs/diagnostic-evidence-protocol.md)，接入步骤见[指南](../../docs/guides/diagnostic-evidence-integration.md)。
+当前可读的域取决于宿主注入了哪些端口：Agent 启动、阅读生命周期、Client 与 Core 投递、Toolkit 性能失败、性能场景、Mote 上下文、客户端事故与客户端通知；Native recorder 失败的来源目前未暴露，列表中显示为 `not-exposed`。能力清单由 [`inspectDiagnosticEvidence`](dist/diagnostic-evidence-service.js) 组装。接口语义见「协议」（仓库 `docs/specs/diagnostic-evidence-protocol.md`），接入步骤见「指南」（仓库 `docs/guides/diagnostic-evidence-integration.md`）。
 
 ## 持久空间图
 
@@ -285,7 +289,7 @@ amux space resolve --tab TAB_ID --region REGION_ID --direction left
 amux space unbind --zone ZONE_ID --space SPACE_ID
 ```
 
-`space commit` 接收完整的图和最后读到的修订，修订 `0` 用于创建尚不存在的存储。冲突时需要重新读取并合并，服务不会自动重试。client 的资源元数据按 JSON 原样保留，由原宿主解释。保存或查询位置不会创建 Run，也不表示原生页面已挂载。Desktop 通过可信 preload 端口消费同一个 owner，界面偏好和草稿留在 client。当前消费者合同见[持久空间状态](../../docs/architecture/spatial-state.md)。
+`space commit` 接收完整的图和最后读到的修订，修订 `0` 用于创建尚不存在的存储。冲突时需要重新读取并合并，服务不会自动重试。client 的资源元数据按 JSON 原样保留，由原宿主解释。保存或查询位置不会创建 Run，也不表示原生页面已挂载。Desktop 通过可信 preload 端口消费同一个 owner，界面偏好和草稿留在 client。当前消费者合同见「持久空间状态」（仓库 `docs/architecture/spatial-state.md`）。
 
 ## 远程 Runtime
 
@@ -293,7 +297,7 @@ amux space unbind --zone ZONE_ID --space SPACE_ID
 
 ### 免装 Node 的 Linux x64 发布包
 
-`node scripts/linux-release/build.mjs --out DIR` 在已构建的 Core 上产出 `agentmux-core-<version>-linux-x64.tar.gz` 及其 `.sha256`。CLI 的单份 JSON 结果在 `artifacts` 字段提供共享仓库分发归档与收尾回执；直接交付其中准确路径，留存规则见[产物的自动收尾](../../docs/guides/macos-packaging.md#产物的自动收尾)。导出的 `buildLinuxRelease()` 仍只写调用者指定输出，不触发公共归档留存。包里是校验过的官方 Node 24、与 Desktop 远端升级相同的可移植 Core 产物，以及 `install.sh`。目标机只需要 Linux x64 与 glibc 2.34 以上，不需要 Node、npm、编译器或外网。可移植产物只带各依赖声明的发布文件，不含 TypeScript 源码、测试、源映射、类型声明和其他平台的原生产物；发出的 JavaScript 仍然可读，不能当作代码保密手段。
+`node scripts/linux-release/build.mjs --out DIR` 在已构建的 Core 上产出 `agentmux-core-<version>-linux-x64.tar.gz` 及其 `.sha256`。CLI 的单份 JSON 结果在 `artifacts` 字段提供共享仓库分发归档与收尾回执；直接交付其中准确路径，留存规则见「产物的自动收尾」（仓库 `docs/guides/macos-packaging.md`）。导出的 `buildLinuxRelease()` 仍只写调用者指定输出，不触发公共归档留存。包里是校验过的官方 Node 24、与 Desktop 远端升级相同的可移植 Core 产物，以及 `install.sh`。目标机只需要 Linux x64 与 glibc 2.34 以上，不需要 Node、npm、编译器或外网。可移植产物只带各依赖声明的发布文件，不含 TypeScript 源码、测试、源映射、类型声明和其他平台的原生产物；发出的 JavaScript 仍然可读，不能当作代码保密手段。
 
 ```sh
 tar -xzf agentmux-core-<version>-linux-x64.tar.gz
@@ -302,7 +306,7 @@ tar -xzf agentmux-core-<version>-linux-x64.tar.gz
 
 安装器把 Core 放进与远端升级相同的 `state/core-releases/<digest>/` 发行目录（含 `deployment.json` 与 `launcher/amux`），只用升级可以重建的环境启动 `serve`，最后打印要填入 Host「Connection options」的 Service command 与 Service socket path。已有 Core 在服务时不再启动第二个 owner；重复安装不删除状态、Session 或 Run。机器重启后执行打印出的 `start.sh`，之后的版本更新使用 Desktop 的 Core 升级。Agent CLI 必须在启动 Core 的用户 `PATH` 上。
 
-用 systemd 管理时，分别监督 `ctxmuxd` 和 `agentmux-runtime serve`。两者使用同一系统用户。Native 服务用原 socket、状态目录和随包二进制，Core 服务等原 socket 可连接后启动。启动检查直接观察 Unix socket，避免在 Native 启动期间由 CLI 再启动一个 daemon。更新 Core 后单独重启它，并核对原 ctxmux 实例、Run 和进程仍在；Native 更新按[原 Runtime 升级合同](../../docs/design/behavior/session-recovery.md#分层更新与回切)独立处理。
+用 systemd 管理时，分别监督 `ctxmuxd` 和 `agentmux-runtime serve`。两者使用同一系统用户。Native 服务用原 socket、状态目录和随包二进制，Core 服务等原 socket 可连接后启动。启动检查直接观察 Unix socket，避免在 Native 启动期间由 CLI 再启动一个 daemon。更新 Core 后单独重启它，并核对原 ctxmux 实例、Run 和进程仍在；Native 更新按「原 Runtime 升级合同」（仓库 `docs/design/behavior/session-recovery.md`）独立处理。
 
 ### 连接远端
 
@@ -347,9 +351,9 @@ await client.dispose()
 
 ## Notebook 目录 API 与 CLI
 
-知识目录不需要 App。`@agentmux/core/notebook-store` 的 `AgentMuxNotebookStore` 负责 `notebooks.root.json` 及相邻的 `notebooks.root.json.files/`，位置跟随 NotesStorage owner 的实际 Notes 目录，默认是 `~/.agentmux/notes/notebooks.root.json`；`AGENTMUX_STATE_DIRECTORY` 决定 locator 与旧目录导入入口，Desktop 消费同一个目录 owner。旧的 SQLite / JSON 目录只作一次导入输入，并保留备份。`@agentmux/core/notebook-catalog` 导出 `NotebookState`、`NotebookWrite`、`NotebookChange` 和严格读取类型。正文由资源 Host / Workspace 的文件能力持有，目录保存准确引用、页面层级、网页来源和真实的变化轨迹。归属和关闭语义由 [Notebook 行为合同](../../docs/design/behavior/knowledge-workflows.md#recallnotebook-与块知识)定义；这里列出公开调用方式。
+知识目录不需要 App。`@agentmux/core/notebook-store` 的 `AgentMuxNotebookStore` 负责 `notebooks.root.json` 及相邻的 `notebooks.root.json.files/`，位置跟随 NotesStorage owner 的实际 Notes 目录，默认是 `~/.agentmux/notes/notebooks.root.json`；`AGENTMUX_STATE_DIRECTORY` 决定 locator 与旧目录导入入口，Desktop 消费同一个目录 owner。旧的 SQLite / JSON 目录只作一次导入输入，并保留备份。`@agentmux/core/notebook-catalog` 导出 `NotebookState`、`NotebookWrite`、`NotebookChange` 和严格读取类型。正文由资源 Host / Workspace 的文件能力持有，目录保存准确引用、页面层级、网页来源和真实的变化轨迹。归属和关闭语义由 「Notebook 行为合同」（仓库 `docs/design/behavior/knowledge-workflows.md`）定义；这里列出公开调用方式。
 
-Note 正文由文件 owner 持有。新建文件使用 `.recall.md`，格式与稳定块、引用标记见 [Note Markdown 与元数据](../../docs/specs/note-markdown.md)。`notebook inspect --note ID --content` 返回已保存的 Markdown、revision、块及同一 revision 的 `noteProvenance`；`file read/write` 按资源与 CAS 读改正文。作者由可信调用者确认，正文中的身份声明不构成归因。`notebook graph` / `notebook resolve` 读取同一正文派生的关系，不需要打开页面。
+Note 正文由文件 owner 持有。新建文件使用 `.recall.md`，格式与稳定块、引用标记见 「Note Markdown 与元数据」（仓库 `docs/specs/note-markdown.md`）。`notebook inspect --note ID --content` 返回已保存的 Markdown、revision、块及同一 revision 的 `noteProvenance`；`file read/write` 按资源与 CAS 读改正文。作者由可信调用者确认，正文中的身份声明不构成归因。`notebook graph` / `notebook resolve` 读取同一正文派生的关系，不需要打开页面。
 
 ```sh
 amux notebook ls
