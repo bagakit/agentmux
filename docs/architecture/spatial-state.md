@@ -94,7 +94,7 @@ Host 校验原 Mote 归属时，直接消费持久图的 Space、Home Zone 和�
 
 ### Mote 目录视图与晋升受理
 
-[ScratchTopics](../../apps/host/src/mote-resources.ts)读取原内容和归档事实。[Mote 目录视图](../../apps/host/src/mote-directory.ts)投影完整名册及可选新目标。Desktop 使用同一候选规则并可保留最近确认的事实，[公共 Topic owner](../../apps/host/src/topic-knowledge.ts)提供当前读到的归档观察与读取缺口。两侧按各自原空间事实确认准确目的地。 公共 Mote 视图指定准确 ID 时，直接读取该对象的原目录及相关读取缺口。完整名册仍沿原目录做全库发现。
+[ScratchTopics](../../apps/host/src/mote-resources.ts)读取原内容和归档事实。[Mote 目录视图](../../apps/host/src/mote-directory.ts)投影完整名册及可选新目标。Desktop 使用同一候选规则并可保留最近确认的事实，[公共 Topic owner](../../apps/host/src/topic-knowledge.ts)提供当前读到的归档观察与读取缺口。两侧按各自原空间事实确认准确目的地。公共 Mote 名册指定内容 ID 时只读取该对象的目录，完整视图沿原库发现。一次查询共用[同一空间图观察](../../apps/host/src/topic-spatial-owner.ts)核对身份和分类。SOUL.md 暂缺时，Core 已确认的 Mote 仍按原目录的归档事实列举，并返回该对象的资料读取缺口。
 
 Core 在 [prepareTakeover](../../packages/core/src/public-rpc-service.ts)核实原来源并组装接手上下文。[Host 准入](../../apps/host/src/promotion-policy.ts)按 Core 图的原 Zone 资源定位 Mote，并在持久提交时复核目标。[归档写入与文件 CAS](files-and-git.md#文件读写与修订)和新晋升的空间受理共用该 Mote 的目录锁。锁覆盖归档读取及 Core 空间受理。本地接手在同一锁内准备可能改动目标 Mote 的文件上下文。分端接手的 launch note 在取得锁前准备，仍经同一锁提交 Source 受理。实际 Agent 创建、首条输入与初始 Main 跟进沿其各自回执在锁外执行。每个 Mote 独立定序。
 
