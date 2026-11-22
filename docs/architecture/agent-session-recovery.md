@@ -80,4 +80,4 @@ Desktop 收到原 Core 结果才改变恢复呈现。Main 到 preload 传递可�
 
 Desktop 启动和历史事件处理共用输入对账入口。只有待核对捕获证据的原输入才访问 Session 和已读的历史记录，并按准确 Session 与操作键匹配。受控输入继续由各自的原回执结算。
 
-Desktop 按原 Host 和 Session 交付展示历史。成员快照沿独立 IPC 返回；展示标签按原执行 Host 单独读取，保存 Runtime 绑定由配置队列确认。慢读或保存失败时，Renderer 保留已确认的成员和标签，并显示相应观察的诊断。旧 Run 的历史读请求不改变成员及运行控制。[快照组合](../../apps/desktop/src/main/runtime-controller.ts)
+Desktop 按原 Host 和 Session 读取展示历史。Renderer 收到成员快照即可呈现工作面。标签按原执行 Host 单独读取，失败时保留上次读到的名称。配置队列在写入时重新核对当前连接的 Runtime，保存失败会在对应 Host 的服务窗显示，连接和输入继续可用。旧 Run 的历史请求不改变成员或运行控制。[成员与标签读取](../../apps/desktop/src/main/runtime-controller.ts) · [绑定保存入口](../../apps/desktop/src/main/ipc.ts)
