@@ -1,4 +1,5 @@
-import { BROWSER_PAGE_MUTATING_CAPABILITY_NAMES, type AgentMuxControlBrowserRunOutcome } from '@agentmux/core'
+import type { AgentMuxControlBrowserRunOutcome } from '@agentmux/core'
+import { BROWSER_PAGE_MUTATING_CAPABILITY_NAMES } from '@agentmux/core/browser-page-capability'
 import type { BrowserOperationPhase } from './model/browser-operation.js'
 import type { BrowserScriptFailure } from './browser-script-runner.js'
 

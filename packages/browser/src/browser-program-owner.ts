@@ -1,5 +1,5 @@
 import { installBrowserPageInterrupts, isBrowserPageDialogAnswer, BROWSER_PAGE_MAIN_READS, type BrowserPageInterrupts } from './browser-page-interrupts.js'
-import { browserPageCapabilityNames } from '@agentmux/core'
+import { browserPageCapabilityNames } from '@agentmux/core/browser-page-capability'
 import { capturePageImage, PNG_MAX_BASE64_CHARS } from '@agentmux/native-desktop/image'
 import { readScreenshotObservation, readScreenshotViewport, screenshotSource } from './browser-screenshot-source.js'
 import { prepareBrowserScreenshot } from './browser-screenshot-options.js'

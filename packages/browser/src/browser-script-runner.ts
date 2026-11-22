@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BROWSER_PAGE_CAPABILITY_NAMES } from '@agentmux/core'
+import { BROWSER_PAGE_CAPABILITY_NAMES } from '@agentmux/core/browser-page-capability'
 import { BrowserLocalRecoveryFailure } from './browser-recovery-failure.js'
 import { BROWSER_RESULT_INLINE_BYTES, BROWSER_RESULT_MAX_BYTES, type BrowserResultArtifactReference } from './model/browser-result-artifact.js'
 

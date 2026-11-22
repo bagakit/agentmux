@@ -1,4 +1,4 @@
-import { BROWSER_PAGE_CAPABILITY_NAMES } from '@agentmux/core'
+import { BROWSER_PAGE_CAPABILITY_NAMES } from '@agentmux/core/browser-page-capability'
 import type { BrowserReplayPlan, BrowserReplayStep } from '@agentmux/browser/model'
 
 const REPLAYABLE_METHODS: ReadonlySet<string> = new Set(BROWSER_PAGE_CAPABILITY_NAMES)
