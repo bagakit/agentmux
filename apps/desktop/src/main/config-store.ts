@@ -341,7 +341,10 @@ const configSchema = z
     appearance: appearanceSchema,
     browser: browserSchema,
     focus: z.object({ recentActivityHours: z.number().refine(value => (FOCUS_RECENT_ACTIVITY_HOURS as readonly number[]).includes(value)), topicPresentation: z.enum(FOCUS_TOPIC_PRESENTATIONS).optional(), linkDestination: z.enum(['region', 'tab']).optional(), replyLines: z.number().refine(value => (FOCUS_REPLY_LINES as readonly number[]).includes(value)).optional(), previewTrigger: z.enum(FOCUS_PREVIEW_TRIGGERS).optional(), recentInputs: z.number().refine(value => (FOCUS_RECENT_INPUTS as readonly number[]).includes(value)).optional(), mapMotion: z.enum(FOCUS_MAP_MOTION).optional(), selectionFillPercent: z.number().int().min(FOCUS_SELECTION_FILL_PERCENT.min).max(FOCUS_SELECTION_FILL_PERCENT.max).optional(), selectionBorderPercent: z.number().int().min(FOCUS_SELECTION_BORDER_PERCENT.min).max(FOCUS_SELECTION_BORDER_PERCENT.max).optional(), selectionAccent: z.enum(FOCUS_SELECTION_ACCENTS).optional(), map: focusMapSchema.optional(), zonePresentations: z.custom<import('../shared/focus-zone-presentation').FocusZonePresentation[]>(value => { try { parseFocusZonePresentations(value); return true } catch { return false } }, 'Invalid Focus Zone presentations').optional(), projects: z.custom<import('../shared/focus-project-preferences').FocusProjectPreference[]>(value => { try { parseFocusProjects(value); return true } catch { return false } }, 'Invalid Focus project preferences').optional() }).strict().optional(),
-    notes: z.object({ fontSize: z.number().refine(validNoteFontSize).optional(), contentWidth: z.enum(NOTE_CONTENT_WIDTHS).optional() }).strict().optional(),
+    notes: z.object({ fontSize: z.number().refine(validNoteFontSize).optional(), contentWidth: z.enum(NOTE_CONTENT_WIDTHS).optional(),
+      autoConfirmMoves: z.boolean().optional(),
+      recoveryRoots: z.array(z.object({ libraryId: z.string().min(1), hostId: z.string().min(1), workspaceId: z.string().min(1), workspacePath: z.string().min(1) }).strict()).optional()
+    }).strict().optional(),
     markdown: z.object({ readingWidth: z.enum(MARKDOWN_READING_WIDTHS).optional(), readingTypeface: z.enum(MARKDOWN_READING_TYPEFACES).optional(),
       readingFontSize: z.number().refine(validMarkdownReadingFontSize).optional() }).strict().optional(),
     goals: z.object({

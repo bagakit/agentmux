@@ -1,5 +1,5 @@
 import { NOTE_CONTENT_WIDTHS, NOTE_FONT_SIZE_DEFAULT, NOTE_FONT_SIZE_MIN, NOTE_FONT_SIZE_MAX, resolveNotesPreferences } from '../../../shared/notes-preferences.js'
-import { enumSetting, integerSetting, type ScalarSetting } from '../scalar-setting.js'
+import { booleanSetting, enumSetting, integerSetting, type ScalarSetting } from '../scalar-setting.js'
 import { defaultNotesDirectory } from '@agentmux/core/notebook-store'
 import type { NotesStorageOwner } from '../../notes-storage-owner.js'
 import type { OwnedSetting } from '../owned-setting.js'
@@ -25,5 +25,7 @@ export const notesSettings = [
     (config, fontSize) => ({ ...config, notes: { ...config.notes, fontSize } })),
   enumSetting('notes.contentWidth', NOTE_CONTENT_WIDTHS, resolveNotesPreferences(undefined).contentWidth,
     config => resolveNotesPreferences(config.notes).contentWidth,
-    (config, contentWidth) => ({ ...config, notes: { ...config.notes, contentWidth } }))
+    (config, contentWidth) => ({ ...config, notes: { ...config.notes, contentWidth } })),
+  booleanSetting('notes.autoConfirmMoves', false, config => resolveNotesPreferences(config.notes).autoConfirmMoves,
+    (config, autoConfirmMoves) => ({ ...config, notes: { ...config.notes, autoConfirmMoves } }))
 ] satisfies readonly ScalarSetting[]

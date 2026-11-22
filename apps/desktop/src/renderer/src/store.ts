@@ -6496,19 +6496,23 @@ export async function registerCreatedNote(receipt: NoteCreationReceipt): Promise
 
 /** Consume the storage owner's exact resource receipt; never rename Tab/Region entities. */
 export async function applyNotesStorageSnapshot(snapshot: NotesStorageInspection): Promise<void> {
-  const before = useAppStore.getState()
-  const relocated = reconcileNotesStorageResources(before, snapshot.resourceChanges, snapshot.directoryChanges)
-  const recallCardIntents = relocateRecallCardIntents(before.recallCardIntents, snapshot.resourceChanges)
-  const next = recallCardIntents === before.recallCardIntents ? relocated : { ...relocated, recallCardIntents }
   reconcileNotesLauncherDrafts(snapshot.resourceChanges, snapshot.directory)
+  await applyNoteResourceChanges(snapshot.resourceChanges, snapshot.directoryChanges)
+}
+
+export async function applyNoteResourceChanges(resourceChanges: NotesStorageInspection['resourceChanges'], directoryChanges?: NotesStorageInspection['directoryChanges']): Promise<void> {
+  const before = useAppStore.getState()
+  const relocated = reconcileNotesStorageResources(before, resourceChanges, directoryChanges)
+  const recallCardIntents = relocateRecallCardIntents(before.recallCardIntents, resourceChanges)
+  const next = recallCardIntents === before.recallCardIntents ? relocated : { ...relocated, recallCardIntents }
   if (next !== before) {
-    for (const change of snapshot.resourceChanges) {
+    for (const change of resourceChanges) {
       const fromKey = documentKey(change.from.workspaceId, change.from.path)
       const toKey = documentKey(change.to.workspaceId, change.to.path)
       if (fromKey !== toKey || change.from.workspacePath !== change.to.workspacePath) { advanceDocumentLifetime(fromKey); if (toKey !== fromKey) advanceDocumentLifetime(toKey) }
     }
     useAppStore.setState(next)
-    await reobserveNotesStorageResources(next, snapshot.resourceChanges, useAppStore.getState)
+    await reobserveNotesStorageResources(next, resourceChanges, useAppStore.getState)
   }
 }
 
@@ -12624,6 +12628,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
   },
   async saveDocument(tabId, regionId) {
+    const state = get(), view = fileSurface(state.tabs[tabId], regionId)
+    if (view && state.recallNoteId && knowledgeSurfacePresented(state.mainSurface, 'recall')) {
+      const key = fileDocumentKey(view), document = state.documents[key], page = useNotebookLibrary.getState().state?.pages[state.recallNoteId]
+      const workspace = state.config?.workspaces.find(item => item.id === view.workspaceId)
+      if (document && !document.readSource && workspace && page && readNoteMarkdownHeader(document.content).noteId === page.noteId) {
+        const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: view.path }
+        if (!sameNoteResource(page.resource, resource)) {
+          try {
+            const { observeRecallLocation } = await import('./lib/recall-location-review')
+            if (await observeRecallLocation(page.noteId, resource)) {
+              get().reportError(new Error('Update this Note’s file location before saving. Your draft is kept.'))
+              return
+            }
+          } catch (error) { get().reportError(error); return }
+          if (get().documents[key] !== document || fileSurface(get().tabs[tabId], regionId) !== view) return
+        }
+      }
+    }
     await enqueueFileSave(tabId, false, regionId)
   },
   async overwriteDocument(tabId, regionId) {

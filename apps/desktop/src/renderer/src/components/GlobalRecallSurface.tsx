@@ -7,6 +7,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { parseHttpLinkUrl } from '@agentmux/client-ui/link-url'
 import { openDesktopNoteLink, resolveDesktopNoteFileLink } from '../lib/note-file-link'
 import { openNoteAgentLauncher } from '../lib/note-agent-context'
+import { RecallLocationReview } from './RecallLocationReview'
 import type { AgentMuxSpaceCatalog, TopicKnowledgeSource } from '@agentmux/core/control'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -310,6 +311,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
       {creationNotice ? <p className="survey-relation-notice" role="status">{creationNotice}</p> : null}
       {recoveries.length ? <p className="survey-history-recovery" role="status"><span>History update pending. Your notes are saved.</span><button disabled={recovering} onClick={() => { setRecovering(true); void retryNotebookRecoveries().catch(cause => setError(presentError(cause))).finally(() => setRecovering(false)) }}>Retry history</button></p> : null}
       {libraryIssue ? <p className="survey-relation-notice" role="status">Notebook directory is unconfirmed. Original pages are kept. <button onClick={() => void refreshNotebookLibrary().catch(() => {})}>Refresh</button><details><summary>Details</summary>{libraryIssue}</details></p> : null}
+      {visible && directoryOpen && library && <RecallLocationReview />}
       {talkOpening !== null && talkOpening === noteId ? <p className="survey-relation-notice" role="status">Opening this Note’s discussion Launcher…</p> : null}
       {dailyConflict && (dailyOpen || notebookId === DEFAULT_NOTEBOOK_ID && !noteId) ? <p className="survey-relation-notice" role="status">{DAILY_JOURNAL_CONFLICT}</p> : null}
       {dailyOpen ? (dailyPages[0]?.date === today.day && dailyAttempt ? createDailyAction : null)

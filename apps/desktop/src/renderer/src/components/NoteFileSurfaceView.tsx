@@ -25,6 +25,7 @@ import { useAppStore } from '../store'
 import { NoteFileView } from './NoteFileView'
 import { noteReadingStyle } from '../lib/note-reading-style'
 import { openNotebookFile, openNotebookPage, type NotePageOpenOrigin } from '../lib/recall-notebooks'
+import { RecallOpenLocation } from './RecallLocationReview'
 import type { NoteFileTarget } from '../lib/file-document-consumers'
 import { noteReadingReferenceIsSelected, rememberNoteReadingReturn } from '../lib/note-reading-return'
 import { NoteReadingReturn } from './NoteReadingReturn'
@@ -202,6 +203,10 @@ export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId:
   }, [sharedNote, knowledge])
   if (!document) return null
   return <div className="note-surface" style={noteReadingStyle(config?.notes)}>
+    {originalResource && sharedNote?.status === 'valid' && <RecallOpenLocation noteId={sharedNote.note.noteId} active={presentation.active}
+      resource={{ hostId: originalResource.hostId, workspaceId: originalResource.id, workspacePath: originalResource.path, path: surface.path }}
+      automatic={config?.notes?.autoConfirmMoves === true}
+      {...(dirty ? { onContinue: () => void useAppStore.getState().saveDocument(tabId, surface.regionId) } : {})} />}
 
     {document.noteEditing?.shareCleanupIssue && <p className="note-knowledge-notice" role="status">{document.noteEditing.shareCleanupIssue.message}</p>}
     {document.noteEditing?.shareUndo ? <div className="note-knowledge-notice" role="status">{saving ? 'Saving this shared-reference removal…' : sharedUndoIssue && 'message' in sharedUndoIssue ? sharedUndoIssue.message : noteShareUndoRecoveryMessage(document.noteEditing)}

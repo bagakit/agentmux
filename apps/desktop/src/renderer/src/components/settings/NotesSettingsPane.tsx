@@ -10,6 +10,9 @@ import '../../styles/settings-workflows.css'
 import { useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
+import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
+
+const sameSetting = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
   preferences: NotesPreferences | undefined
@@ -18,6 +21,15 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
 }) {
   const [storage, setStorage] = useState<NotesStorageInspection | null>(null), [directory, setDirectory] = useState(''), [directoryIssue, setDirectoryIssue] = useState<string | null>(null), [moving, setMoving] = useState(false)
   const [intent, setIntent] = useState<import('@agentmux/core/notebook-store').NotesStorageChange | null>(null)
+  const workspaces = useAppStore(state => state.config?.workspaces)
+  const [library, setLibrary] = useState<{ id?: string; issue?: string }>({})
+  useEffect(() => {
+    let current = true
+    void api.notebooks.readLibrary().then(({ libraryId }) => {
+      if (current) setLibrary(libraryId ? { id: libraryId } : { issue: 'The original library is not yet confirmed.' })
+    }).catch(error => { if (current) setLibrary({ issue: String(error) }) })
+    return () => { current = false }
+  }, [])
   useEffect(() => { let active = true; void api.notesStorage.inspect().then(value => { if (active) { setStorage(value); setDirectory(value.operation?.phase === 'prepared' ? value.operation.directory : value.directory); if (value.operation) setIntent(value.operation) } }).catch(error => { if (active) setDirectoryIssue(String(error)) }); return () => { active = false } }, [])
   async function moveDirectory() {
     if (!storage || moving) return
@@ -28,7 +40,7 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
     try { const confirmed = await api.notesStorage.change(original); setStorage(confirmed); setDirectory(confirmed.directory); setIntent(null); await useAppStore.getState().refreshNotesStorage() } catch (error) { setDirectoryIssue(error instanceof Error ? error.message : String(error)); try { const actual = await api.notesStorage.inspect(original.operationId); setStorage(actual); if (!actual.operation) setIntent(null) } catch { /* Keep the same move intent until its original result can be inspected. */ } } finally { setMoving(false) }
   }
   const saved = resolveNotesPreferences(preferences)
-  const draft = useSettingDraftRecord({ fontSize: String(saved.fontSize), contentWidth: saved.contentWidth })
+  const draft = useSettingDraftRecord({ ...saved, fontSize: String(saved.fontSize) }, sameSetting)
   const saveState = useSettingsSave(), widthGroup = useId(), fontId = useId()
   const fontSize = Number(draft.value.fontSize)
   const valid = /^\d+$/.test(draft.value.fontSize) && validNoteFontSize(fontSize)
@@ -37,8 +49,7 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
     const submitted = draft.beginSave()
     submitted.finish(await saveState.run(async () => {
       if (!valid) throw new Error(fontSizeHint)
-      await onSave({ fontSize, contentWidth: submitted.value.contentWidth },
-        { fontSize: Number(submitted.expected.fontSize), contentWidth: submitted.expected.contentWidth })
+      await onSave({ ...submitted.value, fontSize }, { ...submitted.expected, fontSize: Number(submitted.expected.fontSize) })
     }))
   }
   return <div className="settings-pane-stack settings-recall">
@@ -69,6 +80,27 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
     <div className="settings-workflows__inline-action"><p className="settings-workflows__note">Organize notebooks, pages and sources in Recall.</p>
       <Button type="button" onClick={onOpenNotes}>Open Recall</Button>
     </div>
+    <section className="settings-group">
+      <header><span>External file moves</span></header>
+      <label><input type="checkbox" checked={draft.value.autoConfirmMoves} onChange={event => draft.setField('autoConfirmMoves', event.target.checked)} /> Automatically confirm moved Notes on this device</label>
+      <fieldset><legend>Additional directories for this library</legend>
+        {library.issue && <p role="status">{library.issue}</p>}
+        {library.id && draft.value.recoveryRoots.filter(root => root.libraryId === library.id && !workspaces?.some(workspace =>
+          workspace.id === root.workspaceId && workspace.hostId === root.hostId && workspace.path === root.workspacePath)).map(root =>
+          <div key={JSON.stringify(root)}><span>{root.hostId} · {root.workspacePath} · Unavailable</span>{' '}
+            <Button type="button" onClick={() => draft.setField('recoveryRoots', draft.value.recoveryRoots.filter(item => item !== root))}>Remove directory</Button></div>
+        )}
+        {library.id && workspaces?.filter(workspace => workspace.id !== NOTES_WORKSPACE_ID).map(workspace => {
+          const selected = { libraryId: library.id!, workspaceId: workspace.id, workspacePath: workspace.path, hostId: workspace.hostId }
+          const pin = (root: typeof selected) => root.libraryId === selected.libraryId && root.workspaceId === selected.workspaceId
+          const exact = draft.value.recoveryRoots.find(pin)
+          return <label key={workspace.id}><input type="checkbox" checked={exact?.workspacePath === workspace.path && exact.hostId === workspace.hostId} onChange={event => {
+            const other = draft.value.recoveryRoots.filter(root => !pin(root))
+            draft.setField('recoveryRoots', event.target.checked ? [...other, selected] : other)
+          }} /> {workspace.name} · {workspace.hostId} · {workspace.path}</label>
+        })}
+      </fieldset>
+    </section>
     <section className="settings-group" data-settings-field="notes-storage"><header><span>Notebook storage</span><small>{storage?.directory ?? (directoryIssue ? 'Directory unavailable' : 'Reading the saved directory…')}</small></header>
       <label className="settings-reading-size settings-notes-directory"><span><strong>Notes directory</strong><small>Move your notebook directory and stored notes together.</small></span>
         <TextInput aria-label="Notes directory" value={directory} disabled={moving || !!intent} onChange={event => setDirectory(event.target.value)} /></label>
