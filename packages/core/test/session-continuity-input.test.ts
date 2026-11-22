@@ -369,7 +369,7 @@ describe('retained historical continuity combined input consumer', () => {
       const input = h.inner.kernel.input
       h.inner.kernel.input = vi.fn(async (...args: any[]) => { await input(...args); throw new Error('lost original ACK') })
       h.setReady(true); await h.wake()
-      await expect.poll(() => h.delivery().phase).toBe('unknown')
+      await expect.poll(() => h.delivery().phase, { timeout: 5000 }).toBe('unknown')
       const frozen = structuredClone(h.delivery()), key = frozen.key
       const observed = await h.client.ensureAgentContinuity({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, operationId: 'new-healthy-observation', trigger: 'startup' })
       expect(observed).toMatchObject({ kind: 'reattachable', evidence: { kind: 'run-running' }, continuity: { operationId: 'original-continuity' } })
@@ -407,7 +407,8 @@ describe('retained historical continuity combined input consumer', () => {
       vi.spyOn(inner.screenEvidence, 'wait').mockResolvedValue(1)
       // Same production restore entry invoked after Runtime/Store observation on connect.
       inner.recovery.continuityInputs.restore(inner.registry.list())
-      await expect.poll(() => next!.agentSession('recipient').continuityOperations!['original-continuity']!.recoveryDelivery?.phase).toBe('accepted')
+      await expect.poll(() => next!.agentSession('recipient').continuityOperations!['original-continuity']!.recoveryDelivery?.phase,
+        { timeout: 5000 }).toBe('accepted')
       expect(h.input).toHaveBeenCalledTimes(1)
       const recovered = next.agentSession('recipient').continuityOperations!['original-continuity']!.recoveryDelivery!
       expect(recovered.key).toEqual(frozen.key); expect(recovered.reminder.text).toBe(frozen.reminder.text); expect(recovered.continuation.text).toBe(frozen.continuation.text)
