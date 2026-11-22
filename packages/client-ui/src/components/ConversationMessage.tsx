@@ -2,7 +2,7 @@ import { ConversationProgressiveBody } from './ConversationProgressiveBody.js'
 import type { AgentProviderId, AgentSessionHistoryContentPart, AgentSessionHistoryCollaboration, AgentSessionHistoryMessagePhase, AgentSessionHistoryQuestionAnswer, AgentSessionUserMessage, AgentSessionUserMessageSource, AgentTimelineItemStatus } from '@agentmux/core'
 import { AMUX_PROTOCOL_DEFINITIONS } from '@agentmux/core/amux-protocol'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
-import type { ConversationItemRef, ConversationSourceRecord } from '@agentmux/core/conversation'
+import { savedConversationNotificationOrigin, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 import { sessionHistoryTextForReading } from '@agentmux/core/session-user-messages'
 import { readSessionHistoryTextResource } from '@agentmux/core/session-history-content'
 import { SemanticIcon } from '../theme/icons.js'
@@ -94,7 +94,7 @@ export type ConversationMessageProps = {
   messageId?: string
   speaker?: ConversationSpeaker
   /** Read-only identity/role from the one Core timeline; never grants control. */
-  conversationEvent?: Pick<import('@agentmux/core/conversation').ConversationEvent, 'id' | 'revision' | 'role' | 'author'>
+  conversationEvent?: import('@agentmux/core/conversation').ConversationEvent
   /** Recorded source labels from the accepted Core inventory and relations. */
   sources?: ConversationSources | undefined
   /** Current conversation identity, supplied by its host; never inferred from a name. */
@@ -266,6 +266,11 @@ export function ConversationMessage({
     ? parseMoteInputNotice(firstText) : null, [isSystemContext, a2aNotificationId, contentBoundary, firstText])
   const a2aReferenceScope = a2aNotificationId ? itemRef : undefined
   const primaryNotice = isSystemContext && a2aNotificationId && prefix?.kind === 'references' ? prefix : null
+  const savedNotificationOrigin = primaryNotice ? savedConversationNotificationOrigin(conversationEvent, itemRef, a2aNotificationId) : undefined
+  const originalNoticeMessages = (visible: boolean) => primaryNotice ? <ConversationA2AReferences references={primaryNotice.references} scope={a2aReferenceScope} active={visible} notificationId={a2aNotificationId}
+          {...(describeSpeaker ? { describeSpeaker } : {})} workspaceRoot={workspaceRoot} homeDir={homeDir}
+          {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})}
+          {...(openHttpLink ? { openHttpLink } : {})} timeFormatter={renderClock} /> : null
   const inlineA2AProtocol = firstText !== undefined && prefix?.kind === 'content' && prefix.declaredMessageId !== undefined
     ? <ConversationA2AProtocolDetails prefix={prefix} raw={firstText} inMessageDetails /> : null
   const protocolPanelHost = useRef<HTMLDivElement>(null)
@@ -461,12 +466,9 @@ export function ConversationMessage({
       {moteNotice ? <>
         <ConversationMoteNotice identity={readingIdentity} notice={moteNotice} scope={a2aReferenceScope} routeHostId={executionHostId} active={active} time={card.time} />
         {parts.length > 1 ? renderBody() : null}
-      </> : primaryNotice ? <>
+      </> : primaryNotice && savedNotificationOrigin ? null : primaryNotice ? <>
         <div ref={bodyRef} className="conversation-a2a-notice__messages" onMouseUp={canAnnotate ? captureSelection : undefined} onKeyUp={canAnnotate ? captureSelection : undefined}>
-        <ConversationA2AReferences references={primaryNotice.references} scope={a2aReferenceScope} active={active} notificationId={a2aNotificationId}
-          {...(describeSpeaker ? { describeSpeaker } : {})} workspaceRoot={workspaceRoot} homeDir={homeDir}
-          {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})}
-          {...(openHttpLink ? { openHttpLink } : {})} timeFormatter={renderClock} />
+        {originalNoticeMessages(active)}
         {parts.length > 1 ? renderBody() : null}
         </div>
         {status === 'streaming' || status === 'failed' || status === 'unverified' ? <div className="conversation-a2a-originals__pending" role="status">通知 · {card.badges}</div> : null}
@@ -479,7 +481,8 @@ export function ConversationMessage({
         } />}
       {messageTiming}
       {inlineA2AProtocol ? <div ref={protocolPanelHost} className="conversation-a2a-panel-slot" /> : null}
-      {a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([recordSourceKey, a2aNotificationId])} notificationId={a2aNotificationId} protocol={firstText}
+      {a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([recordSourceKey, a2aNotificationId])} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}
+        {...(savedNotificationOrigin && primaryNotice ? { renderOriginals: (open: boolean) => originalNoticeMessages(active && open) } : {})}
         records={notificationRecords} locatedSourceKey={locatedSourceKey}>
         {primaryNotice || moteNotice ? <>{createdAt === undefined ? null : <p>通知记录时间 · {renderClock(createdAt)}</p>}{metadata}{messageDetails}{card.actions}{card.feedback}</> : null}
       </ConversationNotificationDetails> : null}

@@ -195,6 +195,8 @@ export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCaptu
   return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined);
 }
 
+/** An internal exact record read at a previously accepted, committed cut. */
+export const readCommittedCapturedRecord = Symbol('readCommittedCapturedRecord');
 /** The SQLite Store can confirm the opening cut even when a later row cannot decode. */
 export const readCapturedHistoryOpening = Symbol('readCapturedHistoryOpening');
 export const readConversationDuringCapturedWrite = Symbol('readConversationDuringCapturedWrite');

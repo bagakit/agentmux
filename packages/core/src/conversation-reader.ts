@@ -1,3 +1,4 @@
+import { readConversationNoticeOrigins } from './conversation-notice-origin.js'
 import { ConversationInputWitnessIndex } from './conversation-input-witness-index.js'
 import { deferConversationProcessRecord } from './conversation-process-detail.js'
 import { mintObjectId } from './object-id.js'
@@ -24,6 +25,8 @@ export type ConversationReaderPort = {
   /** Already selected SDK route; changes only the result envelope, never source refs. */
   readHostId?: string
   committedInput?: boolean
+  /** Optional point proof over the acknowledged captured cut, independent of a writer. */
+  capturedRecord?(query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>): Promise<AgentCapturedTimelinePage | undefined>
   captured(input: AgentCapturedTimelineRead): Promise<AgentCapturedTimelinePage>
   capturedOpening?(limit: number): Promise<CapturedHistoryOpening>
   nativePage(cursor: string | undefined, limit: number): Promise<NativeReadingPage>
@@ -244,10 +247,10 @@ export async function conversationCheckpoint(ref: ConversationRef, port: Convers
   return { ...target, sourceHostId: ref.hostId, scope: found.scope, checkpoint: { ...target, sourceHostId: ref.hostId, frontier: checkpoint }, coverage: found.coverage }
 }
 function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'], rows: ConversationSourceRecord[], coverage: ConversationSourceCoverage[], inputAdoption: ConversationInputAdoptionEvidence,
-  preserveCurrent: boolean, retainedUnits: ReadonlyMap<string, CompleteUnit>) {
+  preserveCurrent: boolean, retainedUnits: ReadonlyMap<string, CompleteUnit>, noticeOrigins: ReadonlyMap<string, ConversationItemRef>) {
   const source = accepted.sources.find((value): value is Extract<ConversationSourceRef, { kind: 'native' }> => value.kind === 'native')
   const timeline = projectConversationStream({ agentSessionId: ref.agentSessionId, reference: ref, records: rows,
-    scope: accepted, coverage, inputAdoption, ...(retainedUnits.size ? { previousEventOrder: [...retainedUnits.keys()].reverse() } : {}),
+    scope: accepted, coverage, inputAdoption, noticeOrigins, ...(retainedUnits.size ? { previousEventOrder: [...retainedUnits.keys()].reverse() } : {}),
     ...(source ? { nativeSource: source } : {}) })
   const records = new Map(timeline.records.map(record => [record.id, record]))
   const units = timeline.events.map(event => {
@@ -1060,7 +1063,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       let inputAdoption = inputWitnesses.context(rows)
       const removedBeforeProjection = removed.size
       const retainedUnits = new Map(previous?.units.map(unit => [unit.event.id, unit]))
-      let projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption, preserveCurrent, retainedUnits)
+      const noticeOrigins = await readConversationNoticeOrigins(rows, frontier, port, previous?.checkpoint, retainedUnits)
+      let projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption, preserveCurrent, retainedUnits, noticeOrigins)
       let unitBytes = projected.units.reduce((sum, unit) => sum + measuredBodyBytes(unit), 0)
       if (preserveCurrent && unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This older expansion cannot retain the accepted canonical contributions within its assembly budget. The original live view and continuation remain available.', 'AGENT_CONVERSATION_WINDOW_FULL')
       for (const unit of mode === 'changes' || state.direction === 'newer' ? projected.units : [...projected.units].reverse()) {
@@ -1069,7 +1073,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         unitBytes -= measuredBodyBytes(unit); evict(unit)
       }
       if (unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This exact event exceeds its wire assembly bound. Its original source and continuation are retained.', 'AGENT_SESSION_HISTORY_BUDGET')
-      if (removed.size > removedBeforeProjection) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = inputWitnesses.context(rows); projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption, false, retainedUnits) }
+      if (removed.size > removedBeforeProjection) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = inputWitnesses.context(rows); projected = projection(ref, state.scope, rows, loaded.batch.coverage, inputAdoption, false, retainedUnits, noticeOrigins) }
       const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }, navigation = historyNavigation(rows, history)
       if (navigation.older === null) outside.older = null
       if (navigation.newer === null) outside.newer = null

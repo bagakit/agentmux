@@ -4,7 +4,7 @@ import { isCompleteConversationRecord, type ConversationProcessHeader, type Conv
 import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentSessionHistorySource, AgentSessionUserMessage, AgentTimelineItem, AgentTimelineSnapshot } from './types.js'
 import { projectSessionUserMessages } from './session-user-messages.js'
 import { projectConversationTimeline, projectConversationEventFacts, type ConversationProjectionInput } from './conversation-timeline.js'
-import { conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
+import { conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
 export { projectSessionInputs, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
 export { capturedToolEdit, type ConversationToolEdit } from './conversation-tool-edit.js'
 
@@ -32,6 +32,9 @@ export type AgentConversationRecord = {
 /** Read-only content and attribution over the same accepted events, without versioned event/record DTOs. */
 export type AgentConversationSummary = Omit<AgentConversationRecord, 'event' | 'records' | 'input'>
 
+/** Physical identity used by the Core captured system-context producer. */
+export const capturedSystemContextId = (operationId: string): string => `system-context:${operationId}`
+
 /** Original producer facts qualify a notification; its wire text never does. */
 export function conversationA2ANotificationId({ original }: Pick<AgentConversationRecord, 'original'>): string | undefined {
   if (original.kind === 'captured') {
@@ -41,6 +44,16 @@ export function conversationA2ANotificationId({ original }: Pick<AgentConversati
   if (original.kind === 'deferred') return undefined
   const adopted = original.item.conversation?.adoptedInput
   return adopted?.purpose === 'a2a-notification' && adopted.key.kind === 'prompt' ? adopted.key.submissionId : undefined
+}
+
+/** Only an out-of-window saved counterpart of this exact native notification
+ * moves the primary originals to the captured position. */
+export function savedConversationNotificationOrigin(event: ConversationEvent | undefined, source: ConversationItemRef | undefined, notice: string | undefined): ConversationItemRef | undefined {
+  if (!notice || source?.source.kind !== 'native' || event?.role !== 'notice' || event.recordIds.length !== 1 ||
+    event.reference?.source.kind !== 'native' || conversationRecordId(source) !== event.id || event.recordIds[0] !== event.id) return
+  for (const relation of event.relations) if (relation.kind === 'same-event' && relation.from.source.kind === 'captured' &&
+    relation.from.source.recordId === capturedSystemContextId(notice) && relation.from.hostId === event.reference.hostId &&
+    relation.from.agentSessionId === event.reference.agentSessionId && conversationRecordId(relation.to) === event.id) return relation.from
 }
 
 /** One accepted input event, with its original submission/adoption records.

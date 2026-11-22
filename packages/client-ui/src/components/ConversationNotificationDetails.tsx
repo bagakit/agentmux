@@ -1,21 +1,25 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { ConversationSourceRecord } from '@agentmux/core/conversation'
+import type { ConversationSourceRecord, ConversationItemRef } from '@agentmux/core/conversation'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
 import { ConversationToolPayload } from './ConversationToolPayload.js'
 
-/** Evidence stays at the original notification; opening it never renders or reads another message. */
-export function ConversationNotificationDetails({ notificationId, protocol, records = [], locatedSourceKey, children }: {
-  notificationId: string; protocol?: string | undefined; records?: readonly ConversationSourceRecord[] | undefined
-  locatedSourceKey?: string | null | undefined; children?: ReactNode
+/** Opening source details reads only the notice. Its original messages require their own explicit disclosure. */
+export function ConversationNotificationDetails({ notificationId, savedOrigin, renderOriginals, protocol, records = [], locatedSourceKey, children }: {
+  notificationId: string; savedOrigin?: ConversationItemRef | undefined; protocol?: string | undefined; records?: readonly ConversationSourceRecord[] | undefined
+  renderOriginals?: (open: boolean) => ReactNode; locatedSourceKey?: string | null | undefined; children?: ReactNode
 }) {
   const located = records.some(record => record.reference && conversationMessageSourceKey(record.reference.agentSessionId, record.reference.source) === locatedSourceKey)
   const [open, setOpen] = useState(located)
+  const [originalsOpen, setOriginalsOpen] = useState(false)
   const [presented, setPresented] = useState(located)
   const identity = useMemo(() => ({}), [notificationId, protocol])
   useEffect(() => { if (located) { setOpen(true); setPresented(true) } }, [located, locatedSourceKey])
   return <details className="conversation-a2a-notice__details" open={open} onToggle={event => { const next = event.currentTarget.open; setOpen(next); if (next) setPresented(true) }}>
-    <summary>通知与来源</summary>
-    <dl className="conversation-input-details__facts"><dt>通知来源</dt><dd>AgentMux</dd><dt>通知 ID</dt><dd><code>{notificationId}</code></dd></dl>
+    <summary>{savedOrigin ? '通知已采用 · 查看来源' : '通知与来源'}</summary>
+    {renderOriginals && <details className="conversation-original-record" open={originalsOpen} onToggle={event => setOriginalsOpen(event.currentTarget.open)}>
+      <summary>查看原信</summary>{originalsOpen && renderOriginals(open)}
+    </details>}
+    <dl className="conversation-input-details__facts"><dt>通知来源</dt><dd>AgentMux</dd>{savedOrigin && <><dt>原通知</dt><dd><code>{savedOrigin.source.recordId}</code></dd></>}<dt>通知 ID</dt><dd><code>{notificationId}</code></dd></dl>
     {open || presented ? <>{children}{protocol === undefined ? null : <ConversationToolPayload text={protocol} identity={identity} sourceIdentity={identity} copyLabel="Copy notification protocol" />}</> : null}
     {records.map(record => <Original key={record.id} record={record} locatedSourceKey={locatedSourceKey} active={open} />)}
   </details>

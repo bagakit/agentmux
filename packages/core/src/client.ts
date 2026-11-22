@@ -1,3 +1,5 @@
+import type { AgentCapturedTimelineRead } from './types.js'
+import { capturedSystemContextId } from './conversation.js'
 import { parseAgentCreationCancellation, type AgentCreationCancellationInput, type AgentCreationCancellationResult } from './agent-creation-cancellation.js'
 import { goalApprovalObservation, parseGoalApprovalAttribution } from './goal-approval.js'
 import { parseCreationResolveInput, type AgentMuxCreationResolveInput } from './agent-creation-resolution.js'
@@ -22,7 +24,7 @@ import { parsePostureSet, parsePostureInspect, postureControlDigest, type Postur
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
-import { readCapturedHistoryOpening, readConversationDuringCapturedWrite } from './captured-history.js'
+import { readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite } from './captured-history.js'
 import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -3801,7 +3803,10 @@ export class AgentMuxClient {
       const { inputJournal, failure } = cut
       return { ...stream, ...(inputJournal ? { inputJournal } : {}), gaps: [...stream.gaps, ...(failure ? [failure] : [])] }
     }
+    const fileStore = this.store instanceof AgentMuxFileAgentSessionStore ? this.store : undefined
     return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
+      ...(fileStore ? { capturedRecord: (query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>) =>
+        fileStore[readCommittedCapturedRecord](input.agentSessionId, query, options.signal) } : {}),
       captured: async query => {
         // The opening cut and its bounded page use the same original input
         // journal observation, including any uncertainty at that cut.
@@ -11886,7 +11891,7 @@ export class AgentMuxClient {
     declaredTrigger?: AmuxTriggerKind
   ): Promise<void> {
     const now = Date.now()
-    if (message.systemContext) await this.recordMessageAfterSideEffect(session, `system-context:${operationId}`,
+    if (message.systemContext) await this.recordMessageAfterSideEffect(session, capturedSystemContextId(operationId),
       'AgentMux context', message.systemContext, now, 'agentmux', { status, ...(message.a2aNotificationId ? { a2aNotificationId: message.a2aNotificationId, ...(inputRef ? { inputRef } : {}) } : {}) })
     if (message.userContent && message.authorExternal && inputRef?.kind === 'message') {
       const evidence = { source: 'user' as const, observedAt: now, run: session.run }

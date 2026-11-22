@@ -60,7 +60,7 @@ import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } fr
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
+  readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import {
   normalizeAgentTimelineMutation
@@ -4407,6 +4407,14 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedPage(db, agentSessionId, input));
     page.stream.gaps.push(...gaps);
     return page;
+  }
+
+  /** Optional proof for a saved counterpart. An original writer never holds this read. */
+  async [readCommittedCapturedRecord](agentSessionId: string, query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>, signal?: AbortSignal) {
+    return await this.withReadDatabase(db => {
+      this.assertRecordReadable(db, agentSessionId)
+      return readCapturedPage(db, agentSessionId, { ...query, limit: 1 })
+    }, () => undefined, signal, 'observation')
   }
 
   async [readCapturedHistoryOpening](agentSessionId: string, limit: number): Promise<CapturedHistoryOpening> {

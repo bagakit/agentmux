@@ -413,6 +413,8 @@ export type ConversationStreamInput<Record extends ConversationSourceRecord = Co
   nativeSource?: AgentSessionHistorySource
   sourceHostConflict?: true
   inputAdoption?: ConversationInputAdoptionEvidence
+  /** Exact saved counterparts read at the captured cut, outside the materialized frame. */
+  noticeOrigins?: ReadonlyMap<string, ConversationItemRef>
   /** Oldest-first event IDs from the same reading window. Source order and accepted associations take precedence. */
   previousEventOrder?: readonly string[]
 }
@@ -578,6 +580,12 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
 
     const primary = conversationEventPrimary(group, id)
     const related = [...new Set(group.flatMap(record => [...(relationsByRecord.get(record.id) ?? [])]))]
+    const noticeOrigin = group.length === 1 ? input.noticeOrigins?.get(primary.id) : undefined
+    const noticeKey = noticeOrigin && conversationInputKey(primary)
+    if (noticeOrigin && noticeKey && primary.reference && !conflictingHosts && !adopted.ambiguous.has(noticeKey) &&
+      !adopted.unconfirmed && !adopted.unconfirmedKeys.has(noticeKey)) {
+      related.push({ kind: 'same-event', from: noticeOrigin, to: primary.reference })
+    }
     const coalesces = conversationEventCoalesces(group, id, input.nativeSource, adopted.targets)
     const localRecords = new Map(group.map(record => [record.id, record])), inputKeys = new Set(group.flatMap(record => [...(adopted.recordKeys.get(record.id) ?? [])]))
     const witnesses = [...inputKeys].flatMap(key => adopted.byKey.get(key) ?? []).filter(fact => {
