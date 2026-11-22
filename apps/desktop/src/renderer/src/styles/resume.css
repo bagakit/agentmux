@@ -32,7 +32,7 @@
 .launcher-resume__row[aria-selected='true'] { background: var(--surface-3); box-shadow: var(--hl); }
 .launcher-resume__row-head { display: flex; align-items: center; min-width: 0; gap: var(--sp-3); }
 .launcher-resume__row-head strong { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-body); font-weight: 550; }
-.launcher-resume__row-head time { flex: none; color: var(--text-3); font-size: var(--fs-micro); font-weight: 400; }
+.launcher-resume__row-time { flex: none; color: var(--text-3); font-size: var(--fs-micro); font-weight: 400; }
 .launcher-resume__row-head > svg { color: var(--text-2); flex: none; }
 .launcher-resume__row-recap { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.35; }
 .launcher-resume__row-recap > span { color: var(--text-3); }

@@ -1,6 +1,7 @@
 import { launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import type { AgentNativeSessionCandidate, AgentTimelineSnapshot } from '@agentmux/core'
 import { projectConversationRecords } from '@agentmux/core/conversation'
+import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import type { AgentSessionRecoveryCandidate, AppConfig, SessionHistoryDescriptor, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
 import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
@@ -36,6 +37,7 @@ export type LauncherResumeRow = {
   inProject: boolean
   stateLabel: string
   stateDetail: string
+  time: { label: 'Last active' | 'Closed' | 'Record updated'; at: number | null }
 }
 
 /** Running Sessions remain resumable even when they already have a Runtime projection. */
@@ -48,6 +50,7 @@ export function launcherManagedCandidates(candidates: readonly AgentSessionRecov
     saved.set(key(session.hostId, session.id), { agentSessionId: session.id, hostId: session.hostId, workspacePath: session.workspacePath,
       providerId: session.providerId, executorId: session.executorId,
       label: session.label, createdAt: session.createdAt, updatedAt: session.updatedAt, run: session.control.run,
+      ...(session.semanticStatus ? { semanticStatus: session.semanticStatus } : {}),
       ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}),
       ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}),
       ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
@@ -114,6 +117,8 @@ export function launcherNativeResumeRows(input: {
       executorName: input.config?.executors[candidate.executorId]?.label ?? candidate.executorId,
       recap: null, inProject: Boolean(projectId && workspace && workspaceProjectId(workspace) === projectId),
       stateLabel: native.managed?.state === 'retired' ? 'Saved · Closed' : 'Saved conversation',
+      time: native.managed?.state === 'retired' ? { label: 'Closed', at: native.managed.retiredAt ?? null }
+        : { label: 'Record updated', at: native.updatedAt },
       stateDetail: 'Continue this Provider conversation from its original history and directory.' })
   }
   return [...rows.values()]
@@ -132,6 +137,7 @@ export function launcherResumeRows(input: {
 }): LauncherResumeRow[] {
   const projectId = input.workspace ? workspaceProjectId(input.workspace) : null
   const sessions = new Map(input.sessions.map(session => [session.id, session]))
+  const now = Date.now()
   return input.candidates.map(candidate => {
     const workspace = input.config?.workspaces.find(item => workspaceOwnsSessionPath(item, candidate, input.topics))
     const timeline = input.timelines[candidate.agentSessionId]
@@ -146,6 +152,8 @@ export function launcherResumeRows(input: {
       : 'Saved · Connection unconfirmed'
     return {
       candidate,
+      time: retired ? { label: 'Closed', at: candidate.retained?.retiredAt ?? null }
+        : { label: 'Last active', at: projectAgentTimelineTimes(candidate, timeline, candidate.semanticStatus, now).lastActivityAt },
       name: resolveAgentName({
         userName: input.agentNames[candidate.agentSessionId],
         firstPrompt: firstPromptFromTimeline(timeline),
@@ -166,7 +174,7 @@ export function launcherResumeRows(input: {
         : session?.processState === 'exited' ? 'This Agent process has ended. Continue to resume the saved Session.'
         : 'This Session is saved. Continue to check its connection and resume where you left off.'
     }
-  }).sort((left, right) => right.candidate.updatedAt - left.candidate.updatedAt || left.candidate.agentSessionId.localeCompare(right.candidate.agentSessionId))
+  })
 }
 
 export function filterLauncherResumeRows(rows: readonly LauncherResumeRow[], scope: 'project' | 'global', query: string): LauncherResumeRow[] {

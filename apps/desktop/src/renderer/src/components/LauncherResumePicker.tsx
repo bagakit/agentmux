@@ -44,6 +44,9 @@ const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeObjectScheduleIcon = semanticIconComponent('object.schedule')
 
+const resumeTimePrefix = { 'Last active': '', Closed: 'Closed · ', 'Record updated': 'Updated · ' }
+const resumeTimeOrder = { 'Last active': 0, Closed: 1, 'Record updated': 2 }
+const resumeTimeRank = ({ time }: LauncherResumeRow) => time.at === null ? 3 : resumeTimeOrder[time.label]
 
 type RecapRead = { state: 'loading' | 'ready' | 'error'; recap: LauncherRecap | null; error?: string }
 type NativeRead = RecapRead & { page?: import('@agentmux/core').AgentProviderSessionHistoryPage; loadingMore?: boolean; sourceKey: string }
@@ -122,7 +125,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
       return read?.sourceKey === JSON.stringify([row.candidate.hostId, row.candidate.executorId, launcherNativeSourceKey(row.candidate.native.source)])
         ? { ...row, recap: read.recap } : row
     })
-  ].sort((left, right) => right.candidate.updatedAt - left.candidate.updatedAt || launcherCandidateKey(left.candidate).localeCompare(launcherCandidateKey(right.candidate))) : EMPTY_ROWS,
+  ].sort((left, right) => resumeTimeRank(left) - resumeTimeRank(right) || (right.time.at ?? 0) - (left.time.at ?? 0) ||
+    launcherCandidateKey(left.candidate).localeCompare(launcherCandidateKey(right.candidate))) : EMPTY_ROWS,
   [open, candidates, catalogs, config, workspace, facts, reads, nativeReads, topics, executorFilter, retained.sources])
   const previews = useLauncherResumePreviews(open, list, sourceRows, selectedId, recapRetry, JSON.stringify([scope, query, executorFilter]))
   const rows = useMemo(() => sourceRows.map(row => row.recap ? row : { ...row, recap: previews[launcherPreviewKey(row)]?.recap ?? null }), [sourceRows, previews])
@@ -160,13 +164,17 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   }, [open, selectedSessionId])
   const selectedSession = useAppStore(selectedSessionSelector)
   const savedSession = useMemo(() => facts.sessions.find(session => session.id === selectedSessionId), [facts.sessions, selectedSessionId])
-  const selected = useMemo(() => savedSelection && selectedSessionId && !('native' in savedSelection.candidate) ? launcherResumeRows({ topics,
-    candidates: [savedSelection.candidate], config, workspace,
-    timelines: selectedTimeline ? { [selectedSessionId]: selectedTimeline } : facts.timelines,
-    agentNames: selectedName === undefined ? facts.names : { [selectedSessionId]: selectedName },
-    sessions: selectedSession ? [selectedSession] : savedSession ? [savedSession] : [],
-    nativeRecaps: { [selectedSessionId]: reads[selectedSessionId]?.recap ?? previews[launcherPreviewKey(savedSelection)]?.recap }
-  })[0] : savedSelection, [savedSelection, selectedSessionId, config, workspace, selectedTimeline, selectedName, selectedSession, savedSession, facts.timelines, facts.names, reads, previews, topics])
+  const selected = useMemo(() => {
+    if (!savedSelection || !selectedSessionId || 'native' in savedSelection.candidate) return savedSelection
+    const [detail] = launcherResumeRows({ topics,
+      candidates: [savedSelection.candidate], config, workspace,
+      timelines: selectedTimeline ? { [selectedSessionId]: selectedTimeline } : facts.timelines,
+      agentNames: selectedName === undefined ? facts.names : { [selectedSessionId]: selectedName },
+      sessions: selectedSession ? [selectedSession] : savedSession ? [savedSession] : [],
+      nativeRecaps: { [selectedSessionId]: reads[selectedSessionId]?.recap ?? previews[launcherPreviewKey(savedSelection)]?.recap }
+    })
+    return { ...detail!, time: savedSelection.time }
+  }, [savedSelection, selectedSessionId, config, workspace, selectedTimeline, selectedName, selectedSession, savedSession, facts.timelines, facts.names, reads, previews, topics])
   const selectedRetirement = selected && 'retained' in selected.candidate && selected.candidate.retained?.state === 'retired'
     ? selected.candidate.retained : undefined
   function savedReopen(row: LauncherResumeRow) {
@@ -518,7 +526,9 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
                 }}>
                 <span className="launcher-resume__row-head"><AgentAvatar label={row.name} providerId={candidate.providerId} size={18} />
                   <strong>{row.name}</strong><AgentWorkModeBadge source={'native' in candidate ? { hostId: candidate.hostId, workspacePath: candidate.workspacePath, resourceUnobserved: true } : candidate} hosts={config?.hosts} embedded />{active ? <ThemeStatusSelectedIcon size={12} aria-hidden="true" /> : null}
-                  <time dateTime={new Date(candidate.updatedAt).toISOString()} title={new Date(candidate.updatedAt).toLocaleString()}>{formatRelativeAge(Date.now() - candidate.updatedAt, ' ago')}</time></span>
+                  {row.time.at === null
+                    ? <span className="launcher-resume__row-time">{row.time.label === 'Last active' ? 'Activity unknown' : 'Time unknown'}</span>
+                    : <time className="launcher-resume__row-time" dateTime={new Date(row.time.at).toISOString()} title={`${row.time.label} · ${new Date(row.time.at).toLocaleString()}`}>{resumeTimePrefix[row.time.label]}{formatRelativeAge(Date.now() - row.time.at, ' ago')}</time>}</span>
                 <span className="launcher-resume__row-recap" title={row.recap ? `${row.recap.source}: ${row.recap.displayText ?? row.recap.text}` : preview?.error}>
                   {row.recap ? <><span>{row.recap.source === 'Last assistant message' ? 'Reply' : row.recap.source === 'Last prompt' ? 'Input' : row.recap.source === 'Last reply observation' ? COLLECTED_REPLY_TITLE : 'Saved conversation excerpt'} · </span>{row.recap.displayText ?? row.recap.text}</>
                     : preview?.state === 'error' ? 'Preview could not be read'
@@ -576,7 +586,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
               <div><dt>Host</dt><dd>{selected.hostName}{selected.hostName !== selected.candidate.hostId ? <small>{selected.candidate.hostId}</small> : null}</dd></div>
               <div><dt>{'native' in selected.candidate ? 'Provider Session ID' : 'Session ID'}</dt><dd><code>{launcherCandidateIdentity(selected.candidate)}</code></dd></div>
               {!('native' in selected.candidate) && selected.candidate.nativeSessionId ? <div><dt>Provider Session ID</dt><dd><code>{selected.candidate.nativeSessionId}</code></dd></div> : null}
-              <div><dt>{selectedRetirement ? 'Closed' : 'Last active'}</dt><dd><ThemeObjectScheduleIcon size={11} aria-hidden="true" /><time dateTime={new Date(selected.candidate.updatedAt).toISOString()}>{new Date(selected.candidate.updatedAt).toLocaleString()}</time></dd></div>
+              <div><dt>{selected.time.label}</dt><dd><ThemeObjectScheduleIcon size={11} aria-hidden="true" />{selected.time.at === null ? 'Unknown'
+                : <time dateTime={new Date(selected.time.at).toISOString()}>{new Date(selected.time.at).toLocaleString()}</time>}</dd></div>
             </dl>
             <div className="launcher-resume__state" role="status"><strong>{selected.stateLabel}</strong><p>{selected.stateDetail}</p></div>
             {!selectedHostConfigured ? <div className="launcher-resume__state" role="status"><strong>Host is not configured</strong><p>Configure this Session’s original Host to open its project.</p>
