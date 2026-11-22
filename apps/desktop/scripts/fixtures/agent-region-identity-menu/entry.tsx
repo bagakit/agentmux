@@ -320,6 +320,7 @@ const probe = {
       notification: { state: 'submitted', notificationId: `layout-notice-${tag}`, mode: 'idle',
         preparedAt: sentAt + 60_000, resultRecordedAt: sentAt + 120_000 } }
     const received = Array.from({ length: 27 }, (_, index) => message(index + 1, true))
+    received[26] = { ...received[26]!, notification: { state: 'automatic-settled' } }
     const reply = received[3]!
     const replyBody = '已核对发布回执。桌面端测试通过，原草稿和工作面均已保留。\n\n' +
       '回执逐项核对了发件、收件和同一原工作面的恢复，未重新派发待处理的消息。'.repeat(7) +
