@@ -1,5 +1,5 @@
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
-import type { AgentMuxAgentSession } from '@agentmux/core'
+import type { AgentMuxAgentSession, AgentTimelineSnapshot } from '@agentmux/core'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
 import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
@@ -939,25 +939,27 @@ export class RuntimeController {
       await this.connectedClient(hostId, 'runtime')
       if (this.hosts.get(hostId)?.client !== client) throw new Error('Runtime endpoint changed during its observation.')
       let projection = await client.runtimeProjection()
+      // History belongs to the original Session. Keep one observation per Session
+      // during this Host cut, even if a membership recheck sees another Run.
+      const histories = new Map<string, PromiseSettledResult<AgentTimelineSnapshot>>()
       while (true) {
-        const agentSubjects = projection.subjects.filter((subject): subject is Extract<AgentMuxRuntimeSubject, { kind: 'agent' }> => (
-          subject.kind === 'agent'
-        ))
-        const timelineResults = await Promise.allSettled(agentSubjects.map(async (subject) => {
-          const timeline = await client.sessionTimeline(subject.agentSession.agentSessionId)
-          if (timeline.agentSessionId !== subject.agentSession.agentSessionId) {
+        const agentIds = projection.subjects.flatMap(subject => subject.kind === 'agent' ? [subject.agentSession.agentSessionId] : [])
+        const unreadIds = agentIds.filter(id => !histories.has(id))
+        const timelineResults = await Promise.allSettled(unreadIds.map(async id => {
+          const timeline = await client.sessionTimeline(id)
+          if (timeline.agentSessionId !== id) {
             throw new AgentMuxError(`Runtime snapshot returned a Timeline for another Session: ${timeline.agentSessionId}`, 'TIMELINE_IDENTITY_MISMATCH')
           }
           return timeline
         }))
-        const timelineEntries = timelineResults.flatMap((result, index) => {
-          if (result.status === 'rejected') return []
-          const agentSessionId = agentSubjects[index]!.agentSession.agentSessionId
-          return [[agentSessionId, result.value] as const]
-        })
-        const failures = timelineResults.flatMap((result, index) => result.status === 'rejected'
-          ? [{ agentSessionId: agentSubjects[index]!.agentSession.agentSessionId, reason: result.reason }]
-          : [])
+        for (const [index, id] of unreadIds.entries()) histories.set(id, timelineResults[index]!)
+        const timelineEntries: Array<readonly [string, AgentTimelineSnapshot]> = []
+        const failures: Array<{ agentSessionId: string; reason: unknown }> = []
+        for (const agentSessionId of agentIds) {
+          const result = histories.get(agentSessionId)!
+          if (result.status === 'fulfilled') timelineEntries.push([agentSessionId, result.value])
+          else failures.push({ agentSessionId, reason: result.reason })
+        }
         if (failures.length === 0) return { hostId, client, projection, timelineEntries, timelineFailures: [] }
 
         // Membership was already observed independently of these optional display reads.
@@ -974,6 +976,7 @@ export class RuntimeController {
         if (failures.every((failure) => refreshedAgentIds.has(failure.agentSessionId))) {
           return { hostId, client, projection, timelineEntries, timelineFailures: failures }
         }
+        for (const id of histories.keys()) if (!refreshedAgentIds.has(id)) histories.delete(id)
         projection = refreshed
       }
     }))
