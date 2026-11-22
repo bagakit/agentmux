@@ -8,6 +8,10 @@ import { installFileTreeGeometry } from './helpers/file-tree-geometry'
 const { readDirectory, refreshGit } = vi.hoisted(() => ({ readDirectory: vi.fn(), refreshGit: vi.fn(async () => true) }))
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { files: { readDirectory } } }))
 vi.mock('../src/renderer/src/hooks/useGitStatus', () => ({ useGitStatus: () => ({ status: null, refresh: refreshGit }) }))
+// Run the browser's original panel effects and keyboard registration in the DOM fixture.
+vi.mock('react-resizable-panels', async () => vi.importActual<typeof import('react-resizable-panels')>(
+  '../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.esm.js'
+))
 
 import { FileExplorer } from '../src/renderer/src/components/FileExplorer'
 import { WorkspaceFilesFrame } from '../src/renderer/src/components/WorkspaceFilesFrame'
@@ -65,6 +69,68 @@ async function showExplorer(active: boolean) {
 }
 
 describe('actual FileExplorer visible window', () => {
+  it('registers the original Files split handle only while its panel is visible', async () => {
+    const computedStyle = window.getComputedStyle.bind(window)
+    const panelDirectionReads: Element[] = []
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudoElement) => {
+      const style = computedStyle(element, pseudoElement)
+      if (!element.matches('.workspace-tools-split')) return style
+      return new Proxy(style, { get(target, property) {
+        if (property !== 'getPropertyValue') return Reflect.get(target, property, target)
+        return (name: string) => {
+          if (name === 'direction') panelDirectionReads.push(element)
+          return target.getPropertyValue(name)
+        }
+      } })
+    })
+    const directionReads = (group: HTMLElement) => panelDirectionReads.filter(element => element === group).length
+    const handle = () => host.querySelector<HTMLElement>('.workspace-tools-resize-handle')
+    const down = async (separator: HTMLElement) => {
+      const event = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+      await act(async () => separator.dispatchEvent(event))
+      return event.defaultPrevented
+    }
+
+    await showExplorer(false)
+    const separator = handle()!
+    const group = separator.closest<HTMLElement>('.workspace-tools-split')!
+    const panels = () => [...group.querySelectorAll<HTMLElement>('[data-panel]')]
+    const [files, content] = panels()
+    const sizes = () => panels().map(panel => panel.dataset.panelSize)
+    expect(panels()).toHaveLength(2)
+    expect(directionReads(group)).toBe(0)
+    expect(separator.dataset.panelResizeHandleEnabled).toBe('false')
+    expect(await down(separator)).toBe(false)
+
+    await showExplorer(true)
+    expect(handle()).toBe(separator)
+    expect(directionReads(group)).toBeGreaterThan(0)
+    expect(separator.dataset.panelResizeHandleEnabled).toBe('true')
+    const before = sizes()
+    expect(await down(separator)).toBe(true)
+    const resized = sizes()
+    expect(resized).not.toEqual(before)
+
+    const reads = directionReads(group)
+    await showExplorer(false)
+    expect(handle()).toBe(separator)
+    expect(await down(separator)).toBe(false)
+    expect(directionReads(group)).toBe(reads)
+    expect(sizes()).toEqual(resized)
+    await showExplorer(true)
+    expect(handle()).toBe(separator)
+    expect(panels()[0]).toBe(files)
+    expect(panels()[1]).toBe(content)
+    expect(sizes()).toEqual(resized)
+    expect(await down(separator)).toBe(true)
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Hide file tree"]')!.click())
+    expect(handle()).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Show file tree"]')!.click())
+    expect(handle()).not.toBeNull()
+    expect(await down(handle()!)).toBe(true)
+  })
+
   it('waits for a visible file tree before reading or observing its geometry', async () => {
     const viewportWidth = vi.mocked(Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!.get!)
     const readPrefix = vi.spyOn(HTMLElement.prototype, 'getClientRects')

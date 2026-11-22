@@ -375,24 +375,6 @@ describe('shared surface tool dock resize', () => {
     expect(surfaceToolDockSource).toMatch(/collapsed \? <ChevronRight size=\{13\} \/> : <ChevronDown size=\{13\} \/>/)
   })
 
-  it('renders no PanelGroup when collapsed so no dead resize handle survives', () => {
-    // §2.3.1：折叠态整块交给 workspace-tools-collapsed，不进 PanelGroup——「可拖但无意义的死把手」
-    // 因此不可能存在（把手根本没被渲染）。展开态仍走 PanelGroup + 把手。
-    const start = surfaceToolDockSource.indexOf('{collapsed ? (')
-    const end = surfaceToolDockSource.indexOf('<PanelGroup')
-    // 两个锚点都得真的找到。`indexOf` 落空返回 -1 时 `slice(start, -1)` **不是切出空串，而是扩张到
-    // 倒数第一个字符**——于是这段扫描会从「只看折叠支」悄悄变成「扫整个文件」，而下面那条
-    // `not.toContain('PanelResizeHandle')` 会因为扫到了展开支里的把手而变红……或者更糟，
-    // start 落空时整段偏移，断言在错误的范围上恒真。两条前置断言让下一次改名**响**而不是哑。
-    expect(start, '找不到折叠分支的起点——判据落空，下面的断言扫的不是这一支').toBeGreaterThan(-1)
-    expect(end, '找不到 PanelGroup 止锚——slice 会扩张到文件末尾').toBeGreaterThan(start)
-    const collapsedBranch = surfaceToolDockSource.slice(start, end)
-    expect(collapsedBranch).toContain('workspace-tools-collapsed')
-    expect(collapsedBranch).not.toContain('PanelResizeHandle')
-    // 展开支才有把手：折叠支不渲染它，是这条特性的全部意义。
-    expect(surfaceToolDockSource).toContain('<PanelResizeHandle className="workspace-tools-resize-handle" />')
-  })
-
   it('把 Topic 目录定位到自家文件面板，而不是打开系统文件管理器', () => {
     expect(topicsPanelSource).toContain('onReveal: () => withLogicalPath(onRevealDirectory)')
     expect(topicContextMenuSource).toContain('<Crosshair size={14} />')
