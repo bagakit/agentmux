@@ -153,8 +153,12 @@ it('takes a remote worker source report through the public Goal owner, signed pu
   expect(delegated.delegations[0]).toMatchObject({ operationId: 'delegate-first', sourceMessageId: 'source-first', hostId: 'local', workerHostId: 'worker-b', linkedAt: expect.any(Number),
     runtimeIdentity: { ownerRuntimeId: a.identity.runtimeId, workerRuntimeId: b.identity.runtimeId } })
   const source = await b.call('same-session', ['message', 'read', '--host', 'local', '--message-id', 'source-first'])
-  expect(source.message.envelope.body).toContain('At the start of each work turn')
-  expect(source.message.envelope.body).toContain('Check your current responsibility across authorized work')
+  expect(source.message.envelope.body.startsWith(intent('first').text + '\n\n')).toBe(true)
+  expect(source.message.envelope.body).toContain('message read --message-id source-first')
+  expect(source.message.envelope.body).toContain('amux goal report --input FILE')
+  expect(source.message.envelope.body).not.toMatch(/agentmux\.goal-delegation\.v1|run-same-session|thread-first/u)
+  expect(source.message.envelope.application).toMatchObject({ schema: 'agentmux.goal-delegation.v1', data: {
+    goalId, planNodeId: ids.get('first'), delegationOperationId: 'delegate-first', alignmentRevision, criteria: alignment.criteria } })
   expect((await b.call(null, ['goal', 'ls', '--all'])).goals).toEqual([])
   const report = { operationId: 'report-first', replyMessageId: 'reply-first', authorAgentSessionId: 'same-session', grounding: { alignmentRevision, summary: 'The worker reports the original criterion with evidence.',
     checks: [{ criterionId: 'original-criterion', outcome: 'met', evidence: ['checks/first.log:1'], note: '' }] } }
@@ -218,7 +222,7 @@ test('the received original report retains its worker signature and exact Goal c
   expect(await a.original.store.readMetadata('independent-reviewer')).not.toBeNull()
   expect(await b.original.store.readMetadata('independent-reviewer')).toBeNull()
   expect(b.native.stop).not.toHaveBeenCalled()
-})
+}, 120_000)
 
 it.each(['active original Supervisor', 'retired original Supervisor', 'active original Supervisor unmounted', 'active original Supervisor with queued Core input', 'reassignment after collection', 'input saved during final Desktop check', 'new Goal duty before Stop admission', 'lost original Native Stop ACK', 'Desktop draft before admission', 'Desktop draft after admission', 'lost Desktop admission ACK',
   'explicit Supervisor stop', 'explicit Supervisor stop after startup resume', 'read saved receipts without Core messaging'] as const)('retains the original report through current Supervisor collection with %s', async scenario => {

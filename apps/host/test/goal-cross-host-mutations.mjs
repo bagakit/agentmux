@@ -1,4 +1,10 @@
 export const crossHostMutations = {
+  'lose-delegation-reading-source': {
+    path: 'apps/host/src/goal-delegation-owner.ts',
+    anchor: 'goalId: input.goalId, sourceMessageId: intent.sourceMessageId\n            })',
+    replacement: "goalId: input.goalId, sourceMessageId: 'unrelated-source'\n            })",
+    test: 'takes a remote worker'
+  },
   'serialize-goal-report-as-body': {
     path: 'packages/core/src/goal-delegation-source.ts',
     anchor: "return renderAmuxProtocol('goal-task', 'delegation-report', { summary: report.grounding.summary, work: ticketLink ?? `Goal ${goalId}`,\n    delegation: operationId, reply: report.replyMessageId })",

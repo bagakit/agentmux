@@ -151,8 +151,7 @@ describe('actual Goal delegation CLI, Main and original Core collaboration', () 
     const f = await fixture(), a = task(), b = task('worker-b', ['AC-02'])
     const prepared = (await f.goal('owner', 'prepare', { goalId: 'goal', intent: a })).result.delegations[0]
     expect(prepared.requestText).toBe(a.text)
-    expect(JSON.parse(prepared.text.split('\n[AgentMux delegation]\n')[1]!.split('\n')[0]!)).toMatchObject({ schema: 'agentmux.goal-delegation.v1', goalId: 'goal',
-      operationId: a.operationId, sourceMessageId: a.sourceMessageId, workerAgentSessionId: a.workerAgentSessionId, criterionIds: a.criterionIds })
+    expect(prepared.text).toContain(`message read --message-id ${a.sourceMessageId}`)
     expect(f.inputs).toEqual([])
     await f.goal('owner', 'delegate', { goalId: 'goal', intent: a }); await f.goal('owner', 'delegate', { goalId: 'goal', intent: b })
     expect(f.inputs[0]!.body).toBe(prepared.text)
@@ -454,8 +453,7 @@ describe('actual Goal delegation CLI, Main and original Core collaboration', () 
     const f = await fixture(), a = task(), b = task('worker-b', ['AC-02'])
     const prepared = (await f.goal('owner', 'prepare', { goalId: 'goal', intent: a })).result.delegations[0]
     expect(prepared.requestText).toBe(a.text)
-    expect(JSON.parse(prepared.text.split('\n[AgentMux delegation]\n')[1]!.split('\n')[0]!)).toMatchObject({ schema: 'agentmux.goal-delegation.v1', goalId: 'goal',
-      operationId: a.operationId, sourceMessageId: a.sourceMessageId, workerAgentSessionId: a.workerAgentSessionId, criterionIds: a.criterionIds })
+    expect(prepared.text).toContain(`message read --message-id ${a.sourceMessageId}`)
     expect(f.inputs).toEqual([])
     await f.goal('owner', 'delegate', { goalId: 'goal', intent: a }); await f.goal('owner', 'delegate', { goalId: 'goal', intent: b })
     expect(f.inputs[0]!.body).toBe(prepared.text)
@@ -514,7 +512,8 @@ describe('actual Goal delegation CLI, Main and original Core collaboration', () 
     const apiTask = { ...task('worker-a', ['AC-01']), planNodeId: 'api' }
     const delegated = (await f.goal('owner', 'delegate', { goalId: 'goal', intent: apiTask })).result
     expect(delegated.delegations[0].planNodeId).toBe('api')
-    expect(JSON.parse(f.inputs[0]!.body.split('\n[AgentMux delegation]\n')[1]!.split('\n')[0]!)).toMatchObject({ planNodeId: 'api', goalId: 'goal' })
+    expect((await f.client.readMessage({ messageId: apiTask.sourceMessageId }))?.envelope.application).toMatchObject({
+      schema: 'agentmux.goal-delegation.v1', data: { planNodeId: 'api', goalId: 'goal' } })
     await f.goal('worker-a', 'report', { goalId: 'goal', operationId: apiTask.operationId, report: result(apiTask) })
     const verdict = { operationId: 'review-api', nodeId: 'api', delegationOperationId: apiTask.operationId, verdict: 'pass',
       check: { command: 'pnpm test api', result: '12 passed', evidence: ['ci/api.log:1'] }, note: '' }

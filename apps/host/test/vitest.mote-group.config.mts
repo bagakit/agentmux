@@ -5,6 +5,9 @@ import { resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..')
 const variants = {
+  'lose-discussion-read-guidance': ['apps/host/src/mote-group-discussion.ts',
+    'application: { schema: MOTE_GROUP_DISCUSSION_SCHEMA, data: { groupId, messageId: sourceMessageId, senderMoteId, recipientMoteId } }',
+    "application: { schema: 'agentmux.mote-group.wrong-schema.v1', data: { groupId, messageId: sourceMessageId, senderMoteId, recipientMoteId } }"],
   'mislabel-parked-group-input': ['apps/host/src/mote-group.ts',
     "return { ...identity, status: 'pending', ...(receipt.continuation ? { continuation: receipt.continuation } : {}),",
     "return { ...identity, status: receipt.continuation ? 'failed' : 'pending',"],

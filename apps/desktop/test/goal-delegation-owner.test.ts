@@ -11,7 +11,6 @@ import { AgentMuxClient, AgentMuxControlServer, AgentMuxMemoryAgentSessionStore,
   hashAgentCapability, issueAgentCapability, type AgentMuxRpcResult } from '@agentmux/core'
 import { openDemandStore } from '@agentmux/demand'
 import { GoalDelegationOwner, type GoalDelegationCorePort } from '@agentmux/host/goal-delegation-owner'
-import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 
 const execute = promisify(execFile), cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.unstubAllEnvs() })
@@ -67,18 +66,12 @@ it('runs the actual CLI/RPC/Main prepare owner, retains frozen intent and reject
   const frozen = first.result.delegations[0]
   expect(frozen).toMatchObject({ ...intent, text: expect.stringContaining(intent.text), requestText: intent.text })
   expect(frozen.text.startsWith(intent.text + '\n\n[AgentMux delegation]\n')).toBe(true)
-  const coordination = frozen.text.split('\n[AgentMux delegation]\n')[1]!, metadata = JSON.parse(coordination.split('\n')[0]!)
-  expect(metadata).toMatchObject({ schema: 'agentmux.goal-delegation.v1',
-    goalId: 'goal', operationId: intent.operationId, sourceMessageId: intent.sourceMessageId, threadId: intent.threadId,
-    ownerAgentSessionId: 'owner', workerAgentSessionId: 'worker', hostId: 'local', alignmentRevision: 1, criterionIds: ['AC'] })
-  expect(metadata).not.toHaveProperty('roleGuidance')
-  expect(metadata.next).toContain('Read the verified envelope.application for frozen criteria')
-  expect(metadata.next).toContain('sourceMessageId')
-  expect(metadata.next).toContain('report-submission distinct from owner collection')
-  expect(metadata.next).toContain('human acceptance')
-  expect(coordination).toBe(JSON.stringify(metadata) + '\n\n' + goalRoleGuidance({ role: 'executor', goalId: 'goal',
-    agentSessionId: 'worker', runId: 'worker-run', source: { kind: 'goal-delegation', operationId: intent.operationId,
-      sourceMessageId: intent.sourceMessageId, threadId: intent.threadId } }))
+  const coordination = frozen.text.slice(intent.text.length)
+  expect(coordination).toContain('You are the executor for Goal goal.')
+  expect(coordination).toContain('message read --message-id original-message')
+  expect(coordination).toContain('amux goal report --input FILE')
+  expect(coordination).toContain('human acceptance remains a separate decision')
+  expect(coordination).not.toMatch(/agentmux\.goal-delegation\.v1|worker-run|original-thread/u)
   const original = await demands.snapshot()
   const repeated = await cli('owner', ['goal', 'delegation', 'prepare', '--input', inputPath])
   expect(repeated.result).toEqual(first.result)

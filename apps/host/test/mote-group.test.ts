@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as core from '@agentmux/core'
+import { parseAgentMuxMessagePrefix } from '../../../packages/core/src/agent-message-render.js'
 import { hashAgentCapability } from '../../../packages/core/src/agent-capability.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
@@ -136,7 +137,10 @@ async function fixture(retainedRoot?: string, initialSessions: string[] = []) {
   const cli = (action: string, body: unknown, agentSessionId?: string, kind = 'group') =>
     runSourceObjectCli(['--endpoint', 'unix:' + socketPath, 'space', 'mote', kind, ...action.split(' '), '--input', '-'],
       objectCliEnvironment(f.root, agentSessionId ? { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: f.capability } : {}), JSON.stringify(body), 45_000)
-  return { ...f, start, target, created, send, cli, preparedTargets,
+  const readMessage = (agentSessionId: string, messageId: string, fields: string[] = []) =>
+    runSourceObjectCli(['--endpoint', 'unix:' + socketPath, 'message', 'read', '--message-id', messageId, ...fields],
+      objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: f.capability }), '', 45_000)
+  return { ...f, start, target, created, send, cli, readMessage, preparedTargets,
     holdPreparation: (barrier: Promise<void>) => { preparationBarrier = barrier },
     holdNative: (barrier: Promise<void>) => { nativeBarrier = barrier }, unblockSecond: () => { blockSecond = false } }
 }
@@ -199,7 +203,28 @@ it('lets group peers exchange private A2A over the original question and project
   expect(sent.code, sent.stderr + sent.stdout).toBe(0)
   const first = JSON.parse(sent.stdout).result.discussion
   const peer = (await readGroup()).group.members.find(member => member.moteId === 'mote-b')!.thread!
-  const next = await f.cli('discuss', { ...request, recipientMoteId: 'mote-a', operationId: 'peer-return', body: 'Private conclusion.' }, peer.agentSessionId)
+  const { notification } = await rpc.call('message.notify', { hostId: 'local', operationId: 'notify-group-reference', messageIds: [first.messageId] })
+  const reference = parseAgentMuxMessagePrefix(notification.wire)
+  const referenceId = reference?.references?.[0]?.declaredMessageId
+  expect(referenceId).toBe(first.messageId)
+  expect(reference?.reminder?.text).toContain('amux message read')
+  expect(notification.wire).not.toContain('amux space mote group discuss')
+  expect(notification.wire).not.toContain(request.body)
+  const partialRead = await f.readMessage(peer.agentSessionId, referenceId!, ['--field', 'body', '--max-bytes', '4096'])
+  expect(partialRead.code, partialRead.stderr).toBe(0)
+  const partial = JSON.parse(partialRead.stdout)
+  expect(partial.guidance).toContain('amux space mote group discuss')
+  expect(partial.result.field.envelope.messageId).toBe(first.messageId)
+  const read = await f.readMessage(peer.agentSessionId, referenceId!)
+  expect(read.code, read.stderr).toBe(0)
+  const original = JSON.parse(read.stdout)
+  expect(original.guidance).toBe(partial.guidance)
+  for (const part of ['envelope.application.data', 'groupId', 'messageId', 'senderMoteId', 'recipientMoteId', 'operationId'])
+    expect(original.guidance).toContain(part)
+  expect(original.result.message.envelope.body).toBe(request.body)
+  const data = original.result.message.envelope.application.data
+  const next = await f.cli('discuss', { groupId: data.groupId, messageId: data.messageId, recipientMoteId: data.senderMoteId,
+    operationId: 'peer-return', body: 'Private conclusion.' }, peer.agentSessionId)
   expect(next.code, next.stderr + next.stdout).toBe(0)
   const second = JSON.parse(next.stdout).result.discussion
   const a2a = await f.client.readMessage({ messageId: first.messageId }), response = await f.client.readMessage({ messageId: second.messageId })
