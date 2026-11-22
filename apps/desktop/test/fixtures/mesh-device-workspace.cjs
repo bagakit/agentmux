@@ -71,6 +71,24 @@ async function exercise() {
   process.send({ publicKey })
   const qualifications = (await approval)[0]
   assert.equal(qualifications.approved, true)
+  const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+  assert.ok(qualifications.agentSessionId, 'The approval fixture names the exact original Session')
+  const originalSessionId = JSON.stringify(qualifications.agentSessionId)
+  const originalConversation = `document.querySelector('.mobile-conversation')?.dataset.agentSessionId === ${originalSessionId}`
+  const originalTerminal = `document.querySelector('.mobile-terminal')?.dataset.agentSessionId === ${originalSessionId}`
+  const originalRows = "document.querySelectorAll('.mobile-agent-row__open')"
+  const waitForOriginalSession = description => waitFor(`${originalConversation} || ${originalTerminal} || ${originalRows}.length === 1`, description)
+  async function openOriginalConversation(description) {
+    await waitForOriginalSession(description)
+    if (!await ev(`(${originalConversation}) && Boolean(${editor})`)) {
+      if (await ev(originalTerminal)) await ev("document.querySelector('[aria-label=\"查看对话\"]').click()")
+      else {
+        assert.equal(await ev(`${originalRows}.length`), 1, 'The isolated fixture exposes one Session row')
+        await ev(`${originalRows}[0].click()`)
+      }
+    }
+    await waitFor(`(${originalConversation}) && Boolean(${editor})`, description)
+  }
   await clickText('重新连接')
   await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
   if (readPaired) {
@@ -135,17 +153,9 @@ async function exercise() {
       assert.equal(new URLSearchParams(new URL(window.webContents.getURL()).hash.slice(1)).get('signed'), '1')
       assert.notEqual(window.webContents.session, deviceWindow.webContents.session)
       assert.equal(await ev("document.body.innerText.includes('复制访问公钥')"), false)
-      await waitFor(`(() => {
-        if (document.body.innerText.includes('Original device agent')) return true
-        const retry = Array.from(document.querySelectorAll('button')).find(button => button.innerText === '重新读取 Focus')
-        if (retry && !window.fixtureRetriedFocus) { window.fixtureRetriedFocus = true; retry.click() }
-        return false
-      })()`, 'signed original Session')
-      await clickText('Original device agent')
-      const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+      await openOriginalConversation('signed original Session')
       const draft = 'Retained original signed route draft'
       const hasDraft = `Object.values(localStorage).some(value => value.includes(${JSON.stringify(draft)}))`
-      await waitFor(`Boolean(${editor})`, 'original signed composer')
       await ev(`(${editor}.focus(), document.execCommand('insertText', false, ${JSON.stringify(draft)}))`)
       await waitFor(hasDraft, 'saved signed draft before grant changes')
       await waitFor("Boolean(document.querySelector('[aria-label=\"查看终端\"]'))", 'terminal selection for the signed reader')
@@ -464,12 +474,9 @@ async function exercise() {
       console.log('Remote View opening reported the failed primary stage and adopted Gateway')
       window = existingMeshDeviceWindow(url)
       const originalId = window.id
-      await waitFor("document.body.innerText.includes('Original device agent')", 'original Agent in the default Remote View')
-      await clickText('Original device agent')
-      const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+      await openOriginalConversation('original Agent in the default Remote View')
       const draft = 'Unsent draft through the live carrier cut'
       const hasDraft = `Object.keys(localStorage).some(key => localStorage.getItem(key).includes(${JSON.stringify(draft)}))`
-      await waitFor(`Boolean(${editor})`, 'original composer')
       await ev(`(${editor}.focus(), document.execCommand('insertText', false, ${JSON.stringify(draft)}))`)
       await waitFor(hasDraft, 'saved original draft before the carrier cut')
       await ev("document.querySelector('[aria-label=\"查看终端\"]').click()")
@@ -517,12 +524,12 @@ async function exercise() {
       window = existingMeshDeviceWindow(url)
       assert.deepEqual(ids(), [window.id])
       await waitFor(liveWorkface(new URL(url).host), 'the cold alternate reader')
-      await waitFor("document.body.innerText.includes('Original device agent')", 'original Session after cold handover')
+      await openOriginalConversation('original Session after cold handover')
       await writeFile(command, 'warm', { mode: 0o600 })
       await waitFor(liveWorkface(directOffer.relay.endpoint), 'the recovered original reader')
         .catch(async error => { throw Error(error.message + '\nLive workface: ' + JSON.stringify(await ev("window.readOriginalDeviceWorkface(crypto.randomUUID())"))) })
       assert.deepEqual(ids(), [window.id])
-      await waitFor("document.body.innerText.includes('Original device agent')", 'original Session after warm handover')
+      await openOriginalConversation('original Session after warm handover')
       console.log(`Remote View first-state handover took ${elapsed} ms at cold opening and retained window ${window.id} on warm recovery`)
       return
     }
@@ -592,20 +599,9 @@ async function exercise() {
       }
       return
     }
-    const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
-    const originalConversation = `document.querySelector('.mobile-conversation')?.dataset.agentSessionId === ${JSON.stringify(qualifications.agentSessionId)}`
-    const originalRows = "document.querySelectorAll('.mobile-agent-row__open')"
-    async function openOriginalConversation() {
-      if (!await ev(originalConversation)) {
-        assert.equal(await ev(`${originalRows}.length`), 1, 'The isolated fixture exposes only the original Agent')
-        await ev(`${originalRows}[0].click()`)
-      }
-      await waitFor(`(${originalConversation}) && Boolean(${editor})`, 'original explicit composer')
-    }
     const draft = 'Retained explicit Gateway draft'
     const hasDraft = `Object.keys(localStorage).some(key => localStorage.getItem(key).includes(${JSON.stringify(draft)}))`
-    await waitFor(`(${originalConversation}) || ${originalRows}.length === 1`, 'original Gateway Session')
-    await openOriginalConversation()
+    await openOriginalConversation('original Gateway Session')
     await ev(`(${editor}.focus(), document.execCommand('insertText', false, ${JSON.stringify(draft)}))`)
     await waitFor(hasDraft, 'original explicit draft')
 
@@ -635,7 +631,7 @@ async function exercise() {
     await writeFile(command, 'release-explicit', { mode: 0o600 })
     await waitFor(liveWorkface(new URL(url).host), 'explicit Gateway admission after its original first state arrives')
     await waitFor(`(${originalConversation}) || ${originalRows}.length === 1`, 'original Session after releasing the first state')
-    await openOriginalConversation()
+    await openOriginalConversation('original explicit composer')
     await waitFor(`${editor}?.innerText === ${JSON.stringify(draft)}`, 'original explicit draft after admission')
 
     let attemptedLan = false
@@ -649,24 +645,6 @@ async function exercise() {
       console.log('Remote View focused the existing authorized Gateway window')
     } finally { partition.webRequest.onBeforeRequest(null) }
     return
-  }
-  const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
-  assert.ok(qualifications.agentSessionId, 'The approval fixture names the exact original Session')
-  const originalId = JSON.stringify(qualifications.agentSessionId)
-  const originalConversation = `document.querySelector('.mobile-conversation')?.dataset.agentSessionId === ${originalId}`
-  const originalTerminal = `document.querySelector('.mobile-terminal')?.dataset.agentSessionId === ${originalId}`
-  const originalRows = "document.querySelectorAll('.mobile-agent-row__open')"
-  const waitForOriginalSession = description => waitFor(`${originalConversation} || ${originalTerminal} || ${originalRows}.length === 1`, description)
-  async function openOriginalConversation(description) {
-    await waitForOriginalSession(description)
-    if (!await ev(`(${originalConversation}) && Boolean(${editor})`)) {
-      if (await ev(originalTerminal)) await ev("document.querySelector('[aria-label=\"查看对话\"]').click()")
-      else {
-        assert.equal(await ev(`${originalRows}.length`), 1, 'The isolated fixture exposes one Session row')
-        await ev(`${originalRows}[0].click()`)
-      }
-    }
-    await waitFor(`(${originalConversation}) && Boolean(${editor})`, description)
   }
   await openOriginalConversation('authorized original Session')
   await waitFor("document.body.innerText.includes('Original mobile conversation context')", 'native conversation')

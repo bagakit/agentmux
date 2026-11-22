@@ -202,17 +202,17 @@ try {
       'Original device approval active')
     console.log('Original endpoint approved the device key')
     const { owner } = await source.call('runtime.owner.identity', {})
+    const approvedWorkface = { approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId }
     if (signedRoute) {
       const before = await device.client.readRunReplay(device.session.run, 0, 'raw')
       const marker = before.replay.map(event => event.data).join('').match(/codex-[\w:-]+/u)?.[0]
       assert.ok(marker, 'the original Native PTY has a marker before the signed route opens')
-      probe.send({ approved: true, runtimeId: owner.runtimeId, signedRoute,
-        agentSessionId: device.session.agentSessionId, run: device.session.run, marker })
+      probe.send({ ...approvedWorkface, signedRoute, run: device.session.run, marker })
       return
     }
     if (scope === 'live-continuity') {
       const ready = once(probe, 'message')
-      probe.send({ approved: true, runtimeId: owner.runtimeId })
+      probe.send(approvedWorkface)
       assert.deepEqual((await ready)[0], { terminalReady: true })
       const directory = device.native.env.AGENTMUX_STATE_DIRECTORY
       const feed = join(directory, 'remote-view-output-phase')
@@ -261,7 +261,7 @@ try {
     }
     if (!needsNativeRoundTrip) {
       const command = scope === 'saved-device-carriers' || scope === 'explicit-device-retry' ? once(probe, 'message') : undefined
-      probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId })
+      probe.send(approvedWorkface)
       if (command) {
         assert.deepEqual((await command)[0], { pauseSavedCarrier: true })
         const paused = await pauseGateway()
@@ -276,7 +276,7 @@ try {
       return
     }
     const submission = once(probe, 'message')
-    probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId })
+    probe.send(approvedWorkface)
     assert.equal((await submission)[0].submitted, true)
     const replay = await until(async () => (await device.client.readRunReplay(device.session.run, 0, 'raw')).replay.map(event => event.data).join(''),
       bytes => bytes.includes('codex-submit:Mesh private round trip:accepted'), 'Original PTY accepted the request')
