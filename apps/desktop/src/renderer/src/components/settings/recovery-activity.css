@@ -76,7 +76,7 @@
 .recovery-receipt dt, .recovery-waterfall time, .recovery-waterfall small { color:var(--text-2); }
 .recovery-receipt dd { margin:0; font-variant-numeric:tabular-nums; }
 .recovery-receipt h4 { margin-bottom:var(--sp-2); font-size:var(--fs-meta); }
-.recovery-waterfall li { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(74px,26%); gap:var(--sp-2); align-items:center; padding:block:var(--sp-2); font-size:var(--fs-meta); border-top:1px solid var(--line-soft); }
+.recovery-waterfall li { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(74px,26%); gap:var(--sp-2); align-items:center; padding-block:var(--sp-2); font-size:var(--fs-meta); border-top:1px solid var(--line-soft); }
 .recovery-waterfall time { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .recovery-waterfall small { display:block; overflow-wrap:anywhere; }
 .recovery-waterfall i { position:relative; height:5px; border-radius:3px; background:var(--surface-2); }
