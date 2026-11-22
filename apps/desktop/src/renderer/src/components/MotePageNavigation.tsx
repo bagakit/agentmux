@@ -39,9 +39,9 @@ export function MotePageNavigation(props: Props) {
   const space = props.surface === 'space'
   const options = [
     { value: 'discussion', label: space ? 'Discussion' : '主对话' },
-    { value: 'calendar', label: 'Calendar' },
+    { value: 'calendar', label: space ? 'Calendar' : '日程' },
     ...(space ? [{ value: 'ideas', label: 'Ideas' }, { value: 'profile', label: 'Profile' }] as const : []),
-    { value: 'threads', label: 'Threads' }
+    { value: 'threads', label: space ? 'Threads' : '讨论串' }
   ] as const
 
   function select(page: SpacePage) {
