@@ -166,7 +166,7 @@ app.whenReady().then(async()=>{try{
  await text('Check again');await wait('document.querySelector(".session-takeover")?.getAttribute("aria-busy")==="false"')
  await frame('09-original-request-check.png','Read-only original request check does not send another creation')
  await text('Continue original Takeover');await wait('document.querySelector(".session-takeover")?.getAttribute("aria-busy")==="true"')
- await read('takeoverFlowProbe.retired()');await wait('document.querySelector(".session-takeover__issue")?.textContent.includes("Choose another Agent")')
+ await read('takeoverFlowProbe.retired()');await wait('document.querySelector(".session-takeover__issue")?.textContent.includes("Choose another Executor")')
  await frame('10-original-request-retired.png','A retired receiver permits an explicit successor while keeping the original source')
  const after=await read('takeoverFlowProbe.facts()')
  for(const key of ['sessions','source','draft'])assert.deepEqual(after[key],before[key],'Original '+key+' retained')

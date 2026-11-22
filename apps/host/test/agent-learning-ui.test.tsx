@@ -5,6 +5,8 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { learningPublicFixture } from './agent-learning-public-fixture.js'
+import { assertAppDocumentSender } from '../../desktop/src/main/ipc-sender-trust.js'
+import { composerConfig } from '../../desktop/test/helpers/composer-dom-fixture.js'
 import { registerAgentLearningIpc } from '../../desktop/src/main/agent-learning-ipc.js'
 import { unwrapSessionInputOperationResult } from '../../desktop/src/shared/session-input-result.js'
 import { SessionLearningSurface } from '../../desktop/src/renderer/src/components/SessionLearningSurface.js'
@@ -35,7 +37,7 @@ async function choose(label: string, text: string) {
   await waitFor(() => expect(field.disabled).toBe(false))
   await act(async () => { field.focus(); field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   let option: HTMLElement | undefined
-  await waitFor(() => { const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]; option = rows.find(node => node.textContent?.includes(text)); expect(option, JSON.stringify({ options: rows.map(node => node.textContent), surface: container.textContent })).toBeDefined() })
+  await waitFor(() => { const rows = [...document.querySelectorAll<HTMLElement>('[role="option"]')]; option = rows.find(node => node.textContent?.includes(text)); expect(option, JSON.stringify({ options: rows.map(node => node.textContent), surface: container.textContent })).toBeDefined() })
   expect(option, `Real selection option ${text}`).toBeDefined()
   await click(option!)
 }
@@ -43,10 +45,17 @@ async function waitFor(test: () => void) { await vi.waitFor(async () => { await 
 const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === text || node.getAttribute('aria-label') === text)!
 
 async function consumer() {
-  const f = await learningPublicFixture(), frame = {}, contents = { mainFrame: frame }
+  const f = await learningPublicFixture()
+  const origin = 'http://localhost:5173'
+  const frame = { url: origin, detached: false, isDestroyed: () => false }
+  const contents = { mainFrame: frame, isDestroyed: () => false }
+  const config = { ...composerConfig, ...f.config }
   const runtime = { callOriginalCore: async (_host: string, method: any, input: any) => f.client.call(method, input) } as any
   const handlers = new Map<string, (event: { sender: unknown; senderFrame: unknown }, ...values: unknown[]) => unknown>()
-  registerAgentLearningIpc({ handle: (channel, handler) => handlers.set(channel, handler), contents, authority: f.authority, runtime })
+  registerAgentLearningIpc({ handle: (channel, handler) => handlers.set(channel, (event, ...values) => {
+    assertAppDocumentSender(event, contents, { current: { mode: 'dev', origin }, loading: null })
+    return handler(event, ...values)
+  }), contents, authority: f.authority, runtime })
   const invoke = (channel: string, values: unknown[], event = { sender: contents as unknown, senderFrame: frame as unknown }) =>
     Promise.resolve().then(() => handlers.get(channel)!(event, ...values))
   // Only the Electron bridge is substituted; production IPC handlers, live authority,
@@ -59,9 +68,9 @@ async function consumer() {
   vi.spyOn(api.agentLearning, 'confirm').mockImplementation(bridge.confirm)
   vi.spyOn(api.topics, 'call').mockImplementation((method, input) => track(f.client.call(method, input)))
   vi.spyOn(api.spatial, 'read').mockImplementation(() => track(f.spatial.read()))
-  useAppStore.setState({ config: f.config, executorDetections: {}, hostExecutorInventories: {}, executeControl: async () => ({ operation: 'space.ls', ...(await track(f.client.call('space.ls', { target: {} }))) }) })
+  useAppStore.setState({ config, executorDetections: {}, hostExecutorInventories: {}, executeControl: async () => ({ operation: 'space.ls', ...(await track(f.client.call('space.ls', { target: {} }))) }) })
   const close = vi.fn(), render = async (active = true) => { await act(async () => root.render(<SessionLearningSurface source={{ hostId: 'local', agentSessionId: 'source' }} label="Original source work" active={active} onClose={close} />)); await settle() }
-  return { ...f, frame, contents, invoke, close, render }
+  return { ...f, config, frame, contents, invoke, close, render }
 }
 
 it('lets the real review surface edit a candidate and explicitly hand its exact bytes to a selected original Topic', async () => {
@@ -77,7 +86,7 @@ it('lets the real review surface edit a candidate and explicitly hand its exact 
   await waitFor(() => expect(button('Check original').disabled).toBe(false))
   expect((await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId })).operation!.candidate!.content).toBe(text)
   await choose('Learning destination', 'Topic · local')
-  await choose('Learning Agent', 'Original saved Executor')
+  await choose('Learning Executor', 'Original saved Executor')
   expect(f.started).toHaveLength(1)
   await click(button('Confirm & send for learning'))
   await waitFor(() => expect(container.textContent).toContain('Reviewed candidate confirmed'))
@@ -113,7 +122,7 @@ it('keeps edits entered while a read is pending and rejects ordinary, stale-byte
   expect(editor.value).toBe(later)
   const confirmation = f.confirmation(proposed)
   await expect(f.authority.confirm({ ...confirmation, candidateDigest: 'a'.repeat(64) })).rejects.toMatchObject({ code: 'LEARNING_REVISION_CONFLICT' })
-  await expect(f.invoke('agentLearning:confirm', [confirmation], { sender: f.contents, senderFrame: {} })).rejects.toThrow('main frame')
+  await expect(f.invoke('agentLearning:confirm', [confirmation], { sender: f.contents, senderFrame: {} })).rejects.toThrow('Untrusted application main document sender')
   await expect(f.invoke('agentLearning:confirm', [confirmation], { sender: {}, senderFrame: f.frame })).rejects.toThrow('Untrusted')
   await expect(f.invoke('agentLearning:call', ['agent.learning.confirm', confirmation]).then(value => unwrapSessionInputOperationResult(value as any))).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   expect(f.started).toHaveLength(1)
@@ -122,8 +131,8 @@ it('keeps edits entered while a read is pending and rejects ordinary, stale-byte
 it('rejects a foreign native sender before reading or editing a private candidate through the registered Main handler', async () => {
   const f = await consumer(), proposed = await f.propose(await f.prepare())
   const foreign = { sender: {}, senderFrame: f.frame }
-  await expect(f.invoke('agentLearning:call', ['agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId }], foreign)).rejects.toThrow('Untrusted Agent experience review sender')
-  await expect(f.invoke('agentLearning:call', ['agent.learning.revise', { hostId: 'local', operationId: proposed.operationId, expectedRevision: proposed.revision, content: 'A foreign frame changed this private candidate.' }], foreign)).rejects.toThrow('Untrusted Agent experience review sender')
+  await expect(f.invoke('agentLearning:call', ['agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId }], foreign)).rejects.toThrow('Untrusted application main document sender')
+  await expect(f.invoke('agentLearning:call', ['agent.learning.revise', { hostId: 'local', operationId: proposed.operationId, expectedRevision: proposed.revision, content: 'A foreign frame changed this private candidate.' }], foreign)).rejects.toThrow('Untrusted application main document sender')
   const retained = (await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId })).operation!
   expect(retained).toEqual(proposed)
   expect(f.started).toHaveLength(1)
@@ -165,7 +174,7 @@ it('retains a later edit across an outstanding save and remount, then saves it a
 it('keeps a later edit visibly outside an already confirmed candidate when its exact confirmation reply arrives late', async () => {
   const f = await consumer(), proposed = await f.propose(await f.prepare())
   await f.render(); await waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
-  await choose('Learning destination', 'Topic · local'); await choose('Learning Agent', 'Original saved Executor')
+  await choose('Learning destination', 'Topic · local'); await choose('Learning Executor', 'Original saved Executor')
   const actualCreate = f.core.createAgentWithDelivery.bind(f.core)
   const create = vi.spyOn(f.core, 'createAgentWithDelivery').mockRejectedValueOnce(new Error('Private learner dispatch returned no Core result'))
   const original = api.agentLearning.confirm.bind(api.agentLearning)
@@ -215,7 +224,7 @@ it.each(['topic', 'spatial'] as const)('keeps a confirmed Mote usable when indep
   if (failed === 'topic') vi.spyOn(api.topics, 'call').mockRejectedValue(new Error('Original Topic owner is unavailable'))
   else vi.spyOn(api.spatial, 'read').mockRejectedValue(new Error('Original Topic owner is unavailable'))
   await f.render(); await waitFor(() => expect(container.textContent).toContain('Original Topic owner is unavailable'))
-  await choose('Learning destination', 'Mote · local'); await choose('Learning Agent', 'Original saved Executor')
+  await choose('Learning destination', 'Mote · local'); await choose('Learning Executor', 'Original saved Executor')
   await click(button('Confirm & send for learning'))
   const current = (await f.client.call('agent.learning.inspect', { hostId: 'local', operationId: proposed.operationId })).operation!
   expect(current.approved!.target).toEqual(f.targets[0]); expect(current.learner!.state).toBe('created')
@@ -225,7 +234,7 @@ it.each(['topic', 'spatial'] as const)('keeps a confirmed Mote usable when indep
 it('retains a known Topic selection and draft through an unavailable observation, while its original resource still fences confirmation', async () => {
   const f = await consumer(), proposed = await f.propose(await f.prepare())
   await f.render(); await waitFor(() => expect(container.querySelector('textarea')).not.toBeNull())
-  await choose('Learning destination', 'Topic · local'); await choose('Learning Agent', 'Original saved Executor')
+  await choose('Learning destination', 'Topic · local'); await choose('Learning Executor', 'Original saved Executor')
   const editor = container.querySelector<HTMLTextAreaElement>('textarea')!, local = proposed.candidate!.content + '\nRetain my original qualification.'
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, local); editor.dispatchEvent(new Event('input', { bubbles: true })) })
   vi.spyOn(api.topics, 'call').mockRejectedValue(new Error('Original Topic owner is unavailable'))

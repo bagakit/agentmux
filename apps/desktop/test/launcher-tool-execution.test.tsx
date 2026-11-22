@@ -331,7 +331,7 @@ it('the editor distinguishes identical device names by their exact IDs', async (
   expect(editor().querySelector('.agent-work-project-anchor')?.textContent).toContain('Studio · local')
   const trigger = editor().querySelector<HTMLButtonElement>('[aria-label="Agent runs on"]')!
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-  const labels = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].map(item => item.textContent)
+  const labels = [...document.querySelectorAll<HTMLElement>('[role="option"]')].map(item => item.textContent)
   expect(labels.some(text => text?.includes('Studio · B'))).toBe(true)
 })
 it('failed device preparation stays in the editor and the same Apply retries without changing the original target or draft', async () => {
@@ -378,16 +378,17 @@ it('keeps a failed first Host inventory unknown and retries the same runtime wit
   await mode('Remote Agent')
   await act(async () => { await useAppStore.getState().detectExecutors(remote.id, { source: 'host' }) })
   expect(useAppStore.getState().hostExecutorInventories[remote.id]?.state).toBe('error')
-  expect(dom.container.textContent?.match(/Agent configurations are unconfirmed/gu)).toHaveLength(1)
-  expect(dom.container.textContent).not.toMatch(/No Agent (?:Executor )?is configured/u)
+  expect(dom.container.querySelectorAll('button[aria-label="View service notice: Agent configurations are unconfirmed"]')).toHaveLength(1)
+  expect(dom.container.textContent).not.toContain('No Executor is configured')
   expect(dom.container.querySelector('[data-executor-id]')).toBeNull()
   expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')!.disabled).toBe(true)
   expect(dom.container.querySelector('[aria-label="Agent prompt"]')?.getAttribute('contenteditable')).toBe('true')
   await dom.click('[aria-label="Collapse Agents"]')
-  expect(dom.container.textContent?.match(/Agent configurations are unconfirmed/gu)).toHaveLength(1)
+  expect(dom.container.querySelectorAll('button[aria-label="View service notice: Agent configurations are unconfirmed"]')).toHaveLength(1)
   vi.mocked(api.executors.discover).mockResolvedValue({ routeHostId: remote.id, runtimeId: 'runtime-' + remote.id,
     executors: [{ executorId: 'codex', label: 'Recovered original Host', providerId: 'codex', command: '/core-codex',
       source: 'registered', configRevision: 'recovered-revision', availability: 'available' }] })
+  await dom.click('button[aria-label="View service notice: Agent configurations are unconfirmed"]')
   const retry = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent === 'Check again')
   expect(retry).toHaveLength(1)
   await act(async () => retry[0]!.click())
@@ -405,10 +406,10 @@ it('shows an unread Host inventory as unconfirmed until an authoritative empty r
   vi.mocked(api.executors.discover).mockImplementation(() => new Promise(resolve => { complete = resolve }))
   await mode('Remote Agent')
   expect(dom.container.textContent).toContain('Agent configurations are unconfirmed')
-  expect(dom.container.textContent).not.toMatch(/No Agent (?:Executor )?is configured/u)
+  expect(dom.container.textContent).not.toContain('No Executor is configured')
   await act(async () => complete({ routeHostId: remote.id, runtimeId: 'runtime-' + remote.id, executors: [] }))
   expect(dom.container.textContent).not.toContain('Agent configurations are unconfirmed')
-  expect(dom.container.textContent?.match(/No Agent is configured/gu)).toHaveLength(1)
+  expect(dom.container.textContent?.match(/No Executor is configured/gu)).toHaveLength(1)
   expect(dom.container.textContent).not.toContain('No Agent Executor is configured')
 })
 
@@ -420,9 +421,9 @@ it.each([false, true])('configures an authoritatively empty ordinary SSH runtime
   vi.mocked(api.executors.discover).mockResolvedValue({ routeHostId: remote.id, runtimeId: 'runtime-' + remote.id, executors: [] })
   await act(async () => { await useAppStore.getState().detectExecutors(remote.id) })
   expect(dom.container.textContent).not.toContain('Agent configurations are unconfirmed')
-  expect(dom.container.textContent?.match(/No Agent is configured/gu)).toHaveLength(1)
+  expect(dom.container.textContent?.match(/No Executor is configured/gu)).toHaveLength(1)
   expect(dom.container.textContent).not.toContain('No Agent Executor is configured')
-  const configure = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Configure an Agent')!
+  const configure = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Configure an Executor')!
   await act(async () => configure.click())
   expect(specialized ? openHostExecutors : openHost).toHaveBeenCalledExactlyOnceWith(remote.id)
   expect(open).not.toHaveBeenCalled()

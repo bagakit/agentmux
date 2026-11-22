@@ -172,7 +172,7 @@ async function routedLauncher(catalogue?: Promise<void>, explicit = true, observ
   useLauncherState.setState({ drafts: { 'region:original-slot': { browser: '', note: '', sourceExecution: source } }, sections: {}, executors: {} })
   await dom.render(<NewTabSurface tabId={tab.id} regionId="original-slot" tabGroupId="group" />)
   await options.afterMount?.()
-  if (withoutConfiguration) await vi.waitFor(() => expect(dom.container.textContent).toContain('Other Agent types'))
+  if (withoutConfiguration) await vi.waitFor(() => expect(dom.container.textContent).toContain('Other Executors'))
   if (options.waitForSelection !== false) await vi.waitFor(async () => { await act(async () => {}); expect(button('Launch').disabled).toBe(withoutConfiguration) })
   return { route, source, opens, methods, localLaunch, detect, checkpoint, unsupported: () => { supported = false }, inspect: (value: typeof inspected) => { inspected = value } }
 }
@@ -182,7 +182,7 @@ it('an unread original catalogue never claims that the Agent device has no confi
   const catalogue = new Promise<void>(resolve => { release = resolve })
   try {
     await routedLauncher(catalogue, false, undefined, false, { afterMount: async () => {
-      expect(dom.container.textContent).not.toContain('No Agent is configured')
+      expect(dom.container.textContent).not.toContain('No Executor is configured')
       expect(dom.container.textContent).toContain('Agent configurations are unconfirmed')
       expect(dom.container.textContent).toContain('Reading the original Agent device configurations')
       expect(button('Launch').disabled).toBe(true)
@@ -200,7 +200,7 @@ it('a failed original catalogue keeps its cause and offers an original-source re
   const f = await routedLauncher(catalogue, false, undefined, false, { waitForSelection: false })
   await act(async () => fail(new Error('ORIGINAL_INVENTORY_UNAVAILABLE')))
   await vi.waitFor(() => expect(dom.container.textContent).toContain('ORIGINAL_INVENTORY_UNAVAILABLE'))
-  expect(dom.container.textContent).not.toContain('No Agent is configured')
+  expect(dom.container.textContent).not.toContain('No Executor is configured')
   const retry = dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh agents on this device"]')!
   expect(retry.disabled).toBe(false)
   const reads = f.methods.filter(item => item.method === 'route.executors').length
@@ -263,8 +263,8 @@ it('the actual target configuration leads unchecked Provider defaults, which rem
   expect(selected.getAttribute('aria-pressed')).toBe('true')
   expect(selected.querySelector('.agent-pick__unconfirmed')?.getAttribute('aria-label')).toBe('Not checked')
   expect(dom.container.querySelector('[data-executor-id="codex"]')).toBeNull()
-  expect(dom.container.textContent).not.toContain('No Agent is configured')
-  const otherTypes = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.startsWith('Other Agent types'))!
+  expect(dom.container.textContent).not.toContain('No Executor is configured')
+  const otherTypes = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.startsWith('Other Executors'))!
   expect(otherTypes).toBeDefined()
   await act(async () => otherTypes.click())
   const codex = dom.container.querySelector<HTMLButtonElement>('[data-executor-id="codex"]')!
@@ -300,8 +300,8 @@ it.each([
 it('a target with only unchecked default types asks for an explicit choice without hiding those launch capabilities', async () => {
   const f = await routedLauncher(undefined, false, undefined, true)
   expect(dom.container.querySelector('[data-executor-id="codex"]')).toBeNull()
-  expect(dom.container.textContent).toContain('No configured Agent selected')
-  const otherTypes = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.startsWith('Other Agent types'))!
+  expect(dom.container.textContent).toContain('Choose an Executor above')
+  const otherTypes = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.startsWith('Other Executors'))!
   expect(otherTypes).toBeDefined(); await act(async () => otherTypes.click())
   await dom.click('[data-executor-id="codex"]')
   await vi.waitFor(() => expect(button('Launch').disabled).toBe(false))

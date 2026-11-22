@@ -64,7 +64,7 @@ async function snapshot(probe) {
   return await probe.cdp.evaluate(`(()=>{const state=JSON.parse(localStorage.getItem('agentmux-workbench-v1')??'null')?.state;return {
     review:document.querySelector('.session-learning:not([hidden])')?.textContent??null,
     draft:document.querySelector('.session-learning:not([hidden]) textarea')?.value??null,
-    executor:document.querySelector('[aria-label="Learning Agent"]')?.textContent??null,
+    executor:document.querySelector('[aria-label="Learning Executor"]')?.textContent??null,
     destination:document.querySelector('[aria-label="Learning destination"]')?.textContent??null,
     retained:state?.agentLearningReviewDrafts??{},composer:state?.agentComposerDrafts??{},workbench:state?.restoredWorkbench??null}})()`)
 }
@@ -84,8 +84,8 @@ async function size(probe, width, height) {
 async function choose(probe, label, text) {
   await waitFor('enabled ' + label, () => probe.cdp.evaluate(`Array.from(document.querySelectorAll('button')).some(e=>e.getAttribute('aria-label')===${JSON.stringify(label)}&&e.getClientRects().length&&!e.disabled)`))
   await activate(probe.cdp, `Array.from(document.querySelectorAll('button')).filter(e=>e.getAttribute('aria-label')===${JSON.stringify(label)})`)
-  await waitFor('actual selection menu', () => probe.cdp.evaluate('Boolean(document.querySelector("[role=menuitemradio]"))'))
-  await activate(probe.cdp, `Array.from(document.querySelectorAll('[role="menuitemradio"]')).filter(e=>e.textContent.includes(${JSON.stringify(text)}))`)
+  await waitFor('actual selection menu', () => probe.cdp.evaluate('Boolean(document.querySelector("[role=option]"))'))
+  await activate(probe.cdp, `Array.from(document.querySelectorAll('[role="option"]')).filter(e=>e.textContent.includes(${JSON.stringify(text)}))`)
 }
 async function edit(probe, text) {
   assert.equal(await probe.cdp.evaluate(`(()=>{const e=document.querySelector('.session-learning:not([hidden]) textarea');e.focus();e.select();return document.activeElement===e})()`), true)
@@ -179,13 +179,13 @@ try {
   const createdTopic = await first.cdp.evaluate(`window.agentmux.topics.call('topic.create', {topicId:'view:learning-topic',title:'Field notes'})`)
   const topic = await topics.read(workspace, createdTopic.topic.topicId)
   assert.equal(topic.kind, 'topic'); receipt.productionTopic = createdTopic
-  await openReview(first); await choose(first, 'Extraction Agent', 'Private learning Agent'); await action(first, 'Extract experience')
+  await openReview(first); await choose(first, 'Extraction Executor', 'Private learning Agent'); await action(first, 'Extract experience')
   const operation = await waitFor('original durable extraction', async () => (await rpc.call('agent.learning.ls', { hostId: 'local', agentSessionId: session.agentSessionId })).operations[0])
   const credentials = await waitFor('actual proposer capability', async () => { try { const value = JSON.parse(await readFile(capabilityPath, 'utf8')); return value.agentSessionId === operation.proposer.agentSessionId ? value : null } catch { return null } })
   const candidate = 'Source: original private work.\n\nCondition: inspect an uncertain result before retrying.\nMethod: retain its original operation identity and read its owner.\nCounterexample: a changed destination needs a new review.\nUnknown: one observed case does not establish a general preference.'
   const proposed = (await rpc.call('agent.learning.propose', { hostId: 'local', operationId: operation.operationId, expectedRevision: operation.revision, content: candidate }, { credentials })).operation
   await action(first, 'Check original'); await waitFor('actual candidate textarea', async () => (await snapshot(first)).draft === candidate)
-  await choose(first, 'Learning destination', 'Topic · local'); await choose(first, 'Learning Agent', 'Private learning Agent')
+  await choose(first, 'Learning destination', 'Topic · local'); await choose(first, 'Learning Executor', 'Private learning Agent')
   const unsaved = candidate + '\nHuman draft: retain this unsaved qualification across App and Host restart.'
   await edit(first, unsaved)
   await action(first, 'View extraction Agent'); await waitFor('extraction navigation leaves review', async () => !(await snapshot(first)).review)

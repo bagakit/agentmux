@@ -89,7 +89,7 @@ describe('Launcher exact presentation and action targets', () => {
     const open = vi.fn()
     await dom.render(<SettingsNavigation.Provider value={{ open }}>{launcher()}</SettingsNavigation.Provider>)
     expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')?.disabled).toBe(true)
-    const button = [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Configure an Agent')!
+    const button = [...dom.container.querySelectorAll('button')].find(item => item.textContent === 'Configure an Executor')!
     await act(async () => button.click())
     expect(open).toHaveBeenCalledExactlyOnceWith('agents')
     expect(useAppStore.getState().agentComposerDrafts[regionId]).toBe('Keep my complete request')
