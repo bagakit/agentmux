@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +9,7 @@ import type { AgentMuxSearchHistoryHit, AgentMuxSearchPage, AgentSessionUserMess
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
 import { FocusScanActions } from '../src/renderer/src/components/FocusScanActions'
@@ -19,7 +21,7 @@ import * as localInputReading from '../src/renderer/src/lib/local-retained-input
 import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import type { SpaceMountMemberTarget } from '../src/shared/space-mount'
-import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
 const agent = composerSession()
@@ -277,6 +279,87 @@ it('Focus retains previously read messages until a refreshed search is complete'
   expect(search.mock.calls[4]?.[0].cursor).toBe('refreshed-tail')
   expect(historyCards()).toHaveLength(1)
   expect(document.querySelector('.focus-input-history')?.textContent).not.toContain('Includes previously read records')
+})
+
+it('Focus blocks the same submitted phrase across pages and persists an explicit restore', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-history-rules-'))
+  const owner = new WorkbenchUserStateStore(join(root, 'preferences'))
+  const phrase = '继续'
+  const targetMote = { spaceId: 'original-mote', zoneId: 'original-zone', tabId: 'original-tab', regionId: 'original-region' }
+  const instant = fixtureEpoch(2, 36_745)
+  const entry = (id: string, content: string, extra: Partial<AgentSessionUserMessage> = {}, route = agent.hostId) => {
+    const hit = historyHit({
+      id, rawId: id, agentSessionId: agent.id, source: { kind: 'captured', submissionId: id },
+      author: { kind: 'human' }, content, contentParts: [{ kind: 'text', text: content }], recordedAt: instant,
+      ...extra,
+    }, route)
+    return { ...hit, reference: { ...hit.reference, providerId: 'codex' } }
+  }
+  const first = entry('original-phrase', phrase, { moteSource: targetMote })
+  const resource = entry('resource', phrase, { contentParts: [
+    { kind: 'text', text: phrase }, { kind: 'resource', resourceType: 'file', reference: 'original-resource' },
+  ] })
+  const waiting = entry('waiting', phrase, { inputSubmission: { status: 'waiting', observation: 'owned' } })
+  const matching = entry('separate-submission', '  ' + phrase + '\n', {}, 'elsewhere')
+  const close = entry('same-prefix', '继续核对原对象', {}, 'elsewhere')
+  const search = vi.spyOn(api.search, 'query')
+    .mockResolvedValueOnce(historyPage([first, resource, waiting, close], 'more-inputs'))
+    .mockResolvedValueOnce(historyPage([matching], null))
+    .mockResolvedValue(historyPage([first, resource, waiting, close, matching], null))
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const reopen = vi.spyOn(api.sessions, 'reopen')
+  const read = vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => owner.read())
+  const write = vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => owner.write(value))
+  vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [agent], timelines: {}, recoveryCandidates: [] })
+  let dispose: (() => void) | undefined
+  const currentRule = async () => JSON.parse((await owner.read())!).state.inputHistoryBlockedPhrases
+  try {
+    await owner.write(JSON.stringify({ version: 1, state: {} }))
+    dispose = await useAppStore.getState().initialize()
+    write.mockImplementation(() => Promise.reject(new Error('Preference temporarily unavailable')))
+    await act(async () => useAppStore.setState({
+      agentNames: { [agent.id]: 'Execution owner' }, agentComposerDrafts: { 'unbound-draft': phrase },
+    }))
+    await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+    await focusScanAction(dom.container, 'Input history')
+    const findOriginal = () => historyCards().find(card => card.querySelector('[title="original-mote"]'))
+    const original = findOriginal()!
+    expect(original.querySelector('.focus-input-history__agent')?.textContent).toBe('Execution ownerCodex')
+    expect(original.querySelector('.focus-input-history__mote')?.textContent).toBe('Mote original-mote')
+    expect(original.querySelector('time')?.dateTime).toBe(new Date(instant).toISOString())
+    expect(historyCards().find(card => card.textContent?.includes('继续核对原对象'))?.textContent).not.toContain('Execution owner')
+    expect(historyCards().find(card => card.textContent?.includes('Draft'))?.textContent).toContain('Time unknown')
+    await click(historyButton('Block matching messages', original))
+    await vi.waitFor(() => expect(document.querySelector('.focus-input-history__issues')?.textContent).toContain('Saving is unconfirmed'))
+    expect(findOriginal()).toBeUndefined()
+    expect(document.activeElement).toBe(document.querySelector('.focus-input-history__manage'))
+    expect(historyCards()).toHaveLength(4)
+    expect(historyCards().find(card => card.textContent?.includes('Waiting for Agent'))).toBeDefined()
+    await click(historyButton('Load more history'))
+    expect(historyCards()).toHaveLength(4)
+    expect(document.querySelector('.focus-input-history__scope')?.textContent).toContain('2 hidden')
+    write.mockImplementation(value => owner.write(value))
+    await click(historyButton('Retry saving blocked phrases'))
+    await act(async () => vi.waitFor(async () => expect(await currentRule()).toEqual({ [phrase]: true })))
+    await dom.render(null)
+    await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+    await focusScanAction(dom.container, 'Input history')
+    expect(document.querySelector('.focus-input-history__scope')?.textContent).toContain('2 hidden')
+    await click(document.querySelector('.focus-input-history__manage'))
+    await click(historyButton(`Unblock ${phrase}`))
+    await act(async () => vi.waitFor(async () => expect(await currentRule()).toEqual({})))
+    expect(historyCards()).toHaveLength(6)
+    expect(findOriginal()).toBeDefined()
+    expect(read).toHaveBeenCalled()
+    expect(search).toHaveBeenCalledTimes(3)
+    expect(submit).not.toHaveBeenCalled()
+    expect(reopen).not.toHaveBeenCalled()
+  } finally {
+    dispose?.()
+    await rm(root, { recursive: true })
+  }
 })
 
 it('Focus searches loaded bodies without parsing them again on each keystroke', async () => {
