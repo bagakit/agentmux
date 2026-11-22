@@ -220,7 +220,7 @@ Core 可在引用列表后、关闭容器前附一个完整 `<reminder>…</remi
 
 `<amux:ref>` 声明原资料及其 CLI 查阅入口。协议名表达信息用途，目录的 `form` 描述阅读形式。引用的数据由原业务对象持有，CLI 参数、分页及用法由当前版本的 help 持有。
 
-Focus 引用的起始行是 `<amux:ref kind="focus-selection" read-via="focus read --help">`。正文给出点击时固定的 Project Space 或 Collection 类别、原 Host 以及所选 Focus 成员标识。标识中的换行和分隔符在呈现时转义，引用不内联卡片事实、历史或 CLI 的 JSON 入参。收尾使用独立的 `</amux:ref>` 行。实际引用语法与示例从 Core 阅读目录获取。
+Focus 引用的起始行是 `<amux:ref kind="focus-selection" read-via="focus read --ref -">`。正文给出点击时固定的 Project Space 或 Collection 类别、原 Host 以及所选 Focus 成员标识。标识中的换行和分隔符在呈现时转义，引用不内联卡片事实、历史或 CLI 的 JSON 入参。收尾使用独立的 `</amux:ref>` 行。CLI 从文件或 stdin 接收独立的完整引用。先按协议边界分隔 Host、成员与类别，再解码标识。旧版 `read-via="focus read --help"` 声明维持原字节，能唯一还原范围时可直接读取。旧版单个类别值「未确认」与未确认类别桶同形，须沿原结构化范围读取。[协议模板及示例](../../packages/core/protocols/focus-reference.amux.prompt.md)
 
 Agent 来源使用 `kind="agent-context"` 和 `read-via="agent context --help"`，正文携可读取原 Session 的准确 Host 与 SID。只持有已保存的 Provider 对话时使用 `kind="native-context"` 和 `read-via="agent native history --help"`，正文携读取该对话的原 locator。跨 Core 缺少可读路由时，交接可携原 owner 的有界历史页和读取缺口。本次任务与原资料分别交付。
 
