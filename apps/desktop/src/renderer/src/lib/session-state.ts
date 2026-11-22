@@ -629,7 +629,10 @@ export function reduceTimelineSnapshots(
     const id = timeline.agentSessionId
     if (session?.kind !== 'agent' || session.control.agentSessionId !== id ||
       (control && (session.control.hostId !== control.hostId || id !== control.agentSessionId))) continue
-    const current = timelines[sessionId]
+    const retained = timelines[sessionId]
+    // Revisions only order observations from the same original history source.
+    const current = retained?.agentSessionId === id && (retained.sourceHostId === undefined ||
+      timeline.sourceHostId === undefined || retained.sourceHostId === timeline.sourceHostId) ? retained : undefined
     if (!current || timeline.revision >= current.revision) {
       const items = current && configValuesEqual(current.items, timeline.items) ? current.items : timeline.items
       const stream = current && configValuesEqual(current.stream, timeline.stream) ? current.stream : timeline.stream

@@ -2470,7 +2470,17 @@ let startupAvailabilityEpoch = 0
 const hostExecutorRequests = new Map<string, symbol>()
 const pendingHostExecutorDiscoveries = new Map<string, { input: HostConfig; promise: Promise<void> }>()
 const hostCheckRequestIds = new Map<string, number>()
-const timelineResyncs = new Map<string, { requested: boolean; reconcileRequested: boolean; hostId: string | undefined; promise: Promise<void> }>()
+type TimelineResync = {
+  source: Pick<AgentSessionControl, 'hostId' | 'agentSessionId'>
+  reconcileRequested: boolean
+  promise: Promise<void>
+}
+const timelineResyncs = new Map<string, TimelineResync>()
+
+function pendingTimelineResync(sessionId: string, { hostId, agentSessionId }: TimelineResync['source']): TimelineResync | undefined {
+  const entry = timelineResyncs.get(sessionId)
+  return entry?.source.hostId === hostId && entry.source.agentSessionId === agentSessionId ? entry : undefined
+}
 
 /**
  * Shared loading/error presentation for worktree and fixed-commit diffs through the existing Git
@@ -3997,6 +4007,7 @@ function drainSessionMembershipEvents(entry: SessionMembershipEventBuffer): Buff
 
 function cancelSessionMembershipResync(): void {
   sessionObservationGeneration++
+  timelineResyncs.clear()
   startupRecoveryReaders.clear()
   const entry = sessionMembershipResync
   sessionMembershipResync = null
@@ -15687,49 +15698,48 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return result
   },
   async resyncTimeline(sessionId, { observationOnly = false } = {}) {
-    const existing = timelineResyncs.get(sessionId)
+    const session = sessionPresentationById(get().sessions).get(sessionId)
+    if (session?.kind !== 'agent') return
+    const existing = pendingTimelineResync(sessionId, session.control)
     if (existing) {
-      const hostId = get().sessions.find(candidate => candidate.kind === 'agent' && candidate.id === sessionId)?.control.hostId
-      if (!observationOnly || existing.hostId !== hostId) existing.requested = true
       existing.reconcileRequested ||= !observationOnly
       await existing.promise
       return
     }
-    const entry = { requested: false, reconcileRequested: !observationOnly, hostId: undefined as string | undefined, promise: Promise.resolve() }
+    const entry: TimelineResync = { source: session.control, reconcileRequested: !observationOnly, promise: Promise.resolve() }
     timelineResyncs.set(sessionId, entry)
+    const currentSession = () => {
+      const current = sessionPresentationById(get().sessions).get(sessionId)
+      return current?.kind === 'agent' && pendingTimelineResync(sessionId, current.control) === entry ? current : undefined
+    }
     entry.promise = (async () => {
       try {
         do {
-          entry.requested = false
-          const session = get().sessions.find((candidate) => (
-            candidate.kind === 'agent' && candidate.id === sessionId
-          ))
-          if (!session || session.kind !== 'agent') return
-          entry.hostId = session.control.hostId
+          const target = currentSession()
+          if (!target) return
           const reconcile = entry.reconcileRequested
           entry.reconcileRequested = false
           try {
-            const snapshot = await api.sessions.timeline(session.control)
-            if (snapshot.agentSessionId !== session.control.agentSessionId) throw new Error('Work history returned a different Session. The original work surface is retained.')
-            // History belongs to the durable Session, so a new Run is allowed;
-            // a different Host must never receive the old request's late page.
-            const current = get().sessions.find(candidate => candidate.kind === 'agent' && candidate.id === sessionId)
-            if (!current || current.control.hostId !== session.control.hostId) continue
+            const snapshot = await api.sessions.timeline(target.control)
+            // Durable history survives Run replacement within the same original Session.
+            if (!currentSession()) return
+            if (snapshot.agentSessionId !== target.control.agentSessionId) throw new Error('Work history returned a different Session. The original work surface is retained.')
             const pendingBefore = get().agentSteerQueues[sessionId]
             publishRuntimeObservation(state => {
-              const projected = reduceTimelineSnapshot(runtimeEventProjection(state), snapshot, sessionId, session.control)
+              const projected = reduceTimelineSnapshot(runtimeEventProjection(state), snapshot, sessionId, target.control)
               return reconcile ? reconcileDeliveredSteers({ ...projected, agentSteerQueues: state.agentSteerQueues }, sessionId) : projected
             })
-            if (reconcile && get().agentSteerQueues[sessionId] !== pendingBefore && !agentSteerDrains.has(sessionId)) {
+            if (reconcile && currentSession() && get().agentSteerQueues[sessionId] !== pendingBefore && !agentSteerDrains.has(sessionId)) {
               void get().flushAgentSteerQueue(sessionId)
             }
           } catch (error) {
-            get().reportError(error, observationOnly ? { kind: 'indeterminate', subject: session.control,
+            if (currentSession()?.control.run.runId !== target.control.run.runId) continue
+            get().reportError(error, !reconcile ? { kind: 'indeterminate', subject: target.control,
               summary: 'Work history could not be read. The original Session and work surface are kept; open Conversation records and Refresh source to retry.' } : undefined)
           }
-        } while (entry.requested)
+        } while (entry.reconcileRequested)
       } finally {
-        timelineResyncs.delete(sessionId)
+        if (timelineResyncs.get(sessionId) === entry) timelineResyncs.delete(sessionId)
       }
     })()
     await entry.promise
