@@ -126,6 +126,26 @@ it('public refresh keeps complete target and ambiguity boundaries rather than ch
   h.unchanged()
 })
 
+it('an unqualified refresh detects the same durable Session on a cold remote route', async () => {
+  const local = await fixture()
+  const remote = await fixture()
+  const id = 'refresh-original'
+  const forwardRpc = vi.fn()
+  const remoteClient = Object.assign(Object.create(remote.client), {
+    forwardRpc,
+    readAgentSession: remote.client.readAgentSession.bind(remote.client),
+    agentSession: () => { throw new Error('Remote cache is cold') }
+  })
+  const refresh = vi.spyOn(local.client, 'refreshAgentSession')
+  const service = new core.AgentMuxRpcService({
+    coreClients: () => [...local.coreClients(), { hostId: 'second', client: remoteClient }]
+  })
+  cleanups.push(() => service.dispose())
+  await expect(service.call('agent.refresh', { agentSessionId: id })).rejects.toMatchObject({ code: 'AMBIGUOUS_AGENT_SESSION' })
+  expect(refresh).not.toHaveBeenCalled()
+  expect(forwardRpc).not.toHaveBeenCalled()
+})
+
 it('compiled CLI rejects a refresh owner returning a foreign Host', async () => {
   const h = await fixture(); await endpoint(h)
   vi.spyOn(h.client, 'refreshAgentSession').mockResolvedValue({ ...h.client.agentSession('refresh-original'), hostId: 'foreign-host' })
