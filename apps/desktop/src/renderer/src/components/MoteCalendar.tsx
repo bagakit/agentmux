@@ -1,3 +1,4 @@
+import type { ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
 import { isMoteHeartbeatSchedule, motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
@@ -133,19 +134,29 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const visible = useRef(active); visible.current = active
   useEffect(() => () => { if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current) }, [])
   const labels = useAppStore(useMemo(() => {
-    const numbered = source.records.flatMap((record, index) => record.moteWork?.kind === 'internal' ? [] : [{ record, index }])
+    const targets = new Map<string, { record: ContinuousProgressLoop; positions: number[] }>()
+    source.records.forEach((record, position) => {
+      if (record.moteWork?.kind === 'internal') return
+      const key = JSON.stringify([record.hostId, record.agentSessionId, record.providerId, record.workspacePath])
+      const target = targets.get(key)
+      if (target) target.positions.push(position)
+      else targets.set(key, { record, positions: [position] })
+    })
     let sessions: readonly SessionSnapshot[] | undefined
     let labels: (string | undefined)[] = []
     return (state: ReturnType<typeof useAppStore.getState>) => {
-      if (!active || !numbered.length || sessions === state.sessions) return labels
+      if (!active || !targets.size || sessions === state.sessions) return labels
       sessions = state.sessions
       const index = agentSessionPresentationIndex(state.sessions)
-      const next: (string | undefined)[] = []
-      for (const { record, index: position } of numbered) {
+      let next = labels
+      for (const { record, positions } of targets.values()) {
         const candidates = index.get(record.agentSessionId)?.filter(session => matchesScheduleDiscussion(session, record)) ?? []
-        next[position] = candidates.length === 1 ? candidates[0]!.label : undefined
+        const label = candidates.length === 1 ? candidates[0]!.label : undefined
+        if (label === labels[positions[0]!]) continue
+        if (next === labels) next = labels.slice()
+        for (const position of positions) next[position] = label
       }
-      if (next.length !== labels.length || next.some((label, i) => label !== labels[i])) labels = next
+      labels = next
       return labels
     }
   }, [active, source.records]))
@@ -161,9 +172,9 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     if (kind === 'subscription' && hiddenSubscriptions.has(record.loopId))
       setHiddenSubscriptions(previous => toggleSource(previous, record.loopId, true))
   }
-  function openDiscussion(record: ContinuousProgressLoop, occurrenceSessionId?: string) {
+  function openDiscussion(record: ContinuousProgressLoop, occurrence?: Pick<ScheduleHistoryEntry, 'agentSessionId'>) {
     const state = useAppStore.getState()
-    const original = locateScheduleDiscussion(state, record, reference, occurrenceSessionId)
+    const original = locateScheduleDiscussion(state, record, reference, occurrence)
     if (!original.location || !(onSelectDiscussion ? onSelectDiscussion(original.location) : state.selectMainRegion(original.location, state.workbenchSpaceSelection))) {
       setNavigationIssue(original.issue ?? 'The original discussion could not be focused. Its arrangement is kept.'); return
     }

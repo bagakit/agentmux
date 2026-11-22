@@ -92,7 +92,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   active: boolean
   focusOccurrence?: { scheduleId: string; at: number } | undefined
   onOpenRule(scheduleId: string): void
-  onOpenDiscussion(record: ContinuousProgressLoop, occurrenceSessionId?: string): void
+  onOpenDiscussion(record: ContinuousProgressLoop, occurrence: Pick<ScheduleHistoryEntry, 'agentSessionId'>): void
 }) {
   const { from, to } = window
   // Read only the selected period. A new operation in that period refreshes
@@ -228,7 +228,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
         <strong>Original input</strong><small>{deliveryLabel(receipt.delivery)}{nativeStatus ? ' · ' + nativeStatus : ''}</small>
       </div>
       <p className="mote-calendar__original-input">{receipt.recap ? receipt.recap.text + (receipt.recap.truncated ? '…' : '') : 'Original input text is unavailable.'}</p>
-      <button type="button" className="mote-calendar__reader-action" onClick={() => onOpenDiscussion(record, receipt.agentSessionId)}>
+      <button type="button" className="mote-calendar__reader-action" onClick={() => onOpenDiscussion(record, receipt)}>
         {receipt.threadId ? 'Open original Thread' : 'Open original discussion'}<Forward size={12} aria-hidden />
       </button>
     </div>
