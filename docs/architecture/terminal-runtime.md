@@ -264,6 +264,8 @@ Attach continuation 是状态恢复，不是历史动画。`TerminalView.applyCo
 
 ctxmux 的 Replay 有界。Gap 表示请求 cursor 与 `firstAvailableByte` 之间的字节已被淘汰，保留下来的后缀不能宣称为完整的终端屏幕。Core 与 Renderer 经 `terminalContinuationSteps` 消费公开 continuation：`basic-vt` 的 checkpoint、restore bytes 及之后的有序 output／Resize，或者没有 checkpoint 时的原始字节恢复。restore bytes 是恢复材料，不计为新的 PTY output；checkpoint 能恢复当前画面，不代表缺失的 scrollback 已经补全。
 
+[回放写入](../../packages/client-ui/src/terminal/replay.ts)以有界批次向 xterm 写入 checkpoint 和历史字节。单片段沿用原缓冲区的只读视图，多个片段只分配本批实际长度，并在解析回调完成后让出宿主线程。实时输出复用同一个[字节合并函数](../../packages/client-ui/src/terminal/live-output.ts)。调整批次大小或缓冲归属时，保留 Resize 边界和原始字节游标。
+
 转冷的设计边界按已有三层归属执行。实时终端查询的协议状态、答复和应用字节区间，最终由确认持有该 PTY 的 ctxmux Run 负责。AgentMux Core 消费原 Run 的协议输入来源与回执，继续处理 Provider 握手、消息和恢复。Desktop 管理真实读位、选区和按需呈现。终端查询移交以实际 Run 和已声明的查询范围为单位，实时只答一次，历史与合成恢复不触发写入。多个 Desktop 视图与交互 CLI 同时打开也应成立。显示端对已接管查询的处理不得改写原始输出或按长相吞掉真实用户输入。
 
 原 Run 接管主设备属性查询（DA）前，按其创建时承诺的协议能力验收回复，包含实际提供的[内联图形](../design/behavior/terminal-reading.md#terminal-内联图形)。同一原 Run 应在零个、一个和多个呈现端时报告同一组已声明能力。验收使用真实终端启动和能力消费，以原查询范围逐项确认接管资格。
@@ -304,7 +306,7 @@ Core 当前经 [`CtxmuxRunAdapter.readRuntimeEndpoint`](../../packages/core/src/
 | 拖动后 Codex 因陈旧的 PTY 尺寸队列持续闪烁 | `apps/desktop/test/terminal-viewport-sync.test.ts` | proposal 稳定后才 fit；in-flight 期间 `110×30` 被更新的 `120×30` 取代，未发送的中间尺寸被最新网格替换 |
 | 静止态 WebGL／DOM cell-metric 抖动使网格反复 reflow，画花 Codex | `apps/desktop/test/terminal-viewport-sync.test.ts`（"skips a one-column grid wobble…"、"fits and resizes when container pixels actually change"） | 容器 CSS 像素未变时跳过 fit 与 resize；像素确有变化才 fit |
 | 首帧 render 监听未注销导致 TUI 自发 resize | `TerminalView.tsx` 的一次性 `terminal.onRender` | 首个 render 先 dispose，后续输出不再触发 viewport 同步 |
-| Attach 逐条写入数千个 replay event，历史 TUI 帧看起来像持续 resize | `apps/desktop/test/terminal-replay.test.ts` | replay 合并为一次 parser write；恢复完成前隐藏画布 |
+| Attach 的碎片回放阻塞交互或提前揭示历史帧 | [回放批次测试](../../apps/desktop/test/terminal-replay.test.ts)、[挂载终端测试](../../apps/desktop/test/terminal-webgl-visibility.test.tsx) | 合并小片段，长输出分批让出线程，验收原字节与真实解析回调。揭示遵循第 5.2 节。 |
 | 已取得 Attachment，回执投影却等待无关 Session 恢复 | [真实冷 Host／Main 附着测试](../../apps/desktop/test/runtime-membership-cold-host.integration.test.ts) | 恢复 pending 与确认失败两个阶段下，Agent 与 raw Terminal 都返回目标 Run／PID、已知初始内容与连续的 live byte range；没有输入重放或新 Run，reader 清理与错误 owner／换 Run 的拒绝仍成立 |
 | 终端可附着，新 Agent 创建仍等待无关恢复 | [同一真实 Main 的独立创建测试](../../apps/desktop/test/runtime-membership-cold-host.integration.test.ts)、[Hosted 创建与来源授权](../../packages/core/test/remote-initial-creation.test.ts)、[创建检查](../../packages/core/test/remote-creation-exact-read.test.ts)、[冷 fork 来源](../../packages/core/test/current-fork-lifecycle.test.ts) | 创建、读取与来源授权各自消费自己的准入；分别验证目标 Run／输出、重复操作、未知的首次投递、prepared 对账、来源变化时的拒绝与权限边界，不以 attach 通过代表创建通过 |
 
