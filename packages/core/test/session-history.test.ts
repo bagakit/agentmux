@@ -28,7 +28,9 @@ async function harness(reader?: AgentProvider['readSessionHistoryPage'], hasHand
   await store.compareAndSwap(null, session)
   const { readSessionHistoryPage: _builtin, readSessionHistoryRecord: _record,
     readConversationChanges: _changes, observeSessionHistory: _observe, ...base } = new AgentProviderRegistry().get('codex')
-  const provider: AgentProvider = { ...base, ...(reader ? { readSessionHistoryPage: reader } : {}) }
+  const { followUpPrompts: _followUpPrompts, ...capabilities } = base.catalog.capabilities
+  const provider: AgentProvider = { ...base, catalog: { ...base.catalog, capabilities },
+    ...(reader ? { readSessionHistoryPage: reader } : {}) }
   const client = new AgentMuxClient({ store, providers: [provider] })
   clients.push(client)
   const owner = client as unknown as { registry: AgentMuxAgentSessionRegistry; kernel: CtxmuxRunAdapter }
