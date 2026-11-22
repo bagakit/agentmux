@@ -125,7 +125,7 @@ export function MobileGoalOperationRecovery({ copyText }: { copyText: ClientUiPl
             pending.exitRequested = true; pending.abort?.abort()
             void (async () => {
               await pending.saving
-              const actual = owner.readGoalRequest(pending.item, pending.recordId)
+              const actual = await owner.readGoalRequest(pending.item, pending.recordId)
               const currentContent = JSON.stringify({ ...pending.item, result: pending.confirmed ? 'Mac 已确认' : 'Mac 还没确认' }, null, 2)
               if (currentContent !== copiedContent) {
                 pending.exitRequested = false; setCopyIssue('操作状态已变化，请重新复制后再核对。')

@@ -646,16 +646,15 @@ export class DeviceWorkfaceStore {
       return existing ? record : { ...record, goalOperationRecords: [...current, captured] }
     }, expectedRecordId, undefined, signal).finally(() => this.notifyGoalIntents())
   }
-  readGoalRequest(item: MobileGoalOperationRecord, expectedRecordId: string | null): 'saved' | 'confirmed' | 'absent' | 'changed' | 'unknown' {
-    try {
-      const raw = this.storage().getItem(DEVICE_WORKFACE_KEY)
-      const value = this.readRecord(raw)
+  async readGoalRequest(item: MobileGoalOperationRecord, expectedRecordId: string | null): Promise<'saved' | 'confirmed' | 'absent' | 'changed' | 'unknown'> {
+    try { return await this.readCommitted(() => {
+      const value = this.readRecord(this.lockedRaw ?? this.storage().getItem(DEVICE_WORKFACE_KEY))
       if ((value.recordId ?? null) !== expectedRecordId) return 'changed'
       const existing = value.goalOperationRecords?.find(record => record.request.operationId === item.request.operationId)
       if (!existing) return 'absent'
       const { confirmation: _confirmation, ...original } = existing
       return !sameValue(original, item) ? 'changed' : _confirmation === 'confirmed' ? 'confirmed' : 'saved'
-    } catch { return 'unknown' }
+    }) } catch { return 'unknown' }
   }
   confirmGoalRequest(item: MobileGoalOperationRecord, expectedRecordId: string | null): Promise<void> {
     const captured = parseMobileGoalOperationRecord(item)
@@ -1034,15 +1033,17 @@ export class DeviceWorkfaceStore {
     }
     return conversation === record.conversation ? record : { ...record, conversation }
   }
+  private async readCommitted<T>(read: () => T): Promise<T> {
+    if (typeof Storage === 'undefined' || !(this.storage() instanceof Storage)) return read()
+    return withDeviceStorageLock(committed => {
+      this.lockedRaw = committed
+      try { return read() } finally { this.lockedRaw = undefined }
+    })
+  }
   /** A user-initiated backup reads the confirmed head even when another renderer's storage event is late. */
   async exportCommittedBackup(read = () => this.exportBackup()): Promise<string> {
-    try {
-      if (typeof Storage !== 'undefined' && this.storage() instanceof Storage) return await withDeviceStorageLock(committed => {
-        this.lockedRaw = committed
-        try { return read() } finally { this.lockedRaw = undefined }
-      })
-    } catch { /* Unavailable device storage still permits exporting the original local working copy. */ }
-    return read()
+    try { return await this.readCommitted(read) }
+    catch { return read() } // Unavailable storage still permits exporting the original local working copy.
   }
   exportConversationBackup(original: DeviceWorkface, edits: ConversationEdit[]): string {
     this.refresh()
