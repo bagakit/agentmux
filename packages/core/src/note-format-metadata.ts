@@ -2,6 +2,8 @@
 export const NOTE_MARKDOWN_SCHEMA = 'agentmux.note.md.v1'
 export const NOTE_FILE_EXTENSION = '.recall.md'
 export const LEGACY_NOTE_FILE_EXTENSION = '.note.md'
+export const NOTE_STORAGE_BACKUP_DIRECTORY = '.agentmux-note-backups'
+const noteDeletionClaim = /^\.agentmux-reclaim-[a-f0-9]{64}\.note\.md$/u
 
 function noteMarkdownExtension(path: string) {
   const lower = path.toLowerCase()
@@ -10,7 +12,16 @@ function noteMarkdownExtension(path: string) {
 }
 
 export function isNoteMarkdownPath(path: string | undefined): boolean {
-  return path !== undefined && noteMarkdownExtension(path) !== undefined
+  return path != null && noteMarkdownExtension(path) !== undefined
+}
+
+/** Recovery copies keep their exact Files addresses outside the active corpus. */
+export function isNoteRecoveryPath(path: string): boolean {
+  return path.includes('.agentmux-') && path.split('/').some(part => part === NOTE_STORAGE_BACKUP_DIRECTORY || noteDeletionClaim.test(part))
+}
+
+export function isDiscoverableNotePath(path: string): boolean {
+  return isNoteMarkdownPath(path) && !isNoteRecoveryPath(path)
 }
 
 export function noteMarkdownStem(fileName: string): string {

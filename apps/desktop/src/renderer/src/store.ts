@@ -169,6 +169,7 @@ import { noteBlockSelectionKey, restoreNoteBlockSelections, type NoteBlockPresen
 import { noteKnowledge, parseNoteFile } from './lib/note-knowledge'
 import { warmLauncherId, warmTerminalForLauncher, type WarmTerminalCreation } from './lib/warm-terminal-preview'
 import { isNoteMarkdownPath, newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { isDiscoverableNotePath } from '@agentmux/core/note-format-metadata'
 import { noteCreationTitle, noteCreationTarget, noteCreationDisplayWorkspace, noteCreationResourceMatches, noteFilePlacement, type NoteCreationReceipt } from './lib/note-creation'
 import type { NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
 import type { FileOpenPlacement, FileOpenResult, ConfirmedExistingFileSpace } from './lib/file-workbench-state'
@@ -12193,7 +12194,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const entries = await api.files.readDirectory(resource.id, directory)
       if (!resourceCurrent()) throw new Error('The Note directory resource changed while reading. Its original paths and content are retained.')
       if (get().noteDirectorySources[key] !== read) return get().noteDirectorySources[key]
-      read = { ...read, paths: [...new Set(entries.filter(entry => !entry.isDirectory && isNoteMarkdownPath(entry.path)).map(entry => entry.path))] }; publish()
+      read = { ...read, paths: [...new Set(entries.filter(entry => !entry.isDirectory && isDiscoverableNotePath(entry.path)).map(entry => entry.path))] }; publish()
       // Existing File Regions alone grant a content read. Closed sources remain explicit unread facts.
       for (const path of read.paths) {
         if (!resourceCurrent()) throw new Error('The original Note directory resource changed; no further source was read.')

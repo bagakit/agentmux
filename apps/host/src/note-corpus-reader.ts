@@ -1,6 +1,6 @@
 import { observeRead, parseNoteCorpusParams, parseNoteCorpusResult, type NoteCorpusParams, type NoteCorpusResult } from '@agentmux/core'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
-import { isNoteMarkdownPath } from '@agentmux/core/note-format-metadata'
+import { isNoteMarkdownPath, isNoteRecoveryPath } from '@agentmux/core/note-format-metadata'
 import { deriveNoteCorpus } from '@agentmux/client-ui/note/note-corpus'
 import type { NoteFileDocument } from '@agentmux/client-ui/note/note-knowledge'
 import type { WorkspaceRecord } from './content-types.js'
@@ -32,7 +32,7 @@ export async function readNoteCorpusSources(ports: CorpusPorts, params: NoteCorp
     issue(input.path, 'mapping', 'The exact original Workspace directory reader is unavailable. Its catalog, files and Agents are unchanged.')
     return { result: parseNoteCorpusResult(result, input), documents: [] }
   }
-  const original = { ...workspace }, pending = [input.path], documents: NoteCorpusSource[] = []
+  const original = { ...workspace }, pending = isNoteRecoveryPath(input.path) ? [] : [input.path], documents: NoteCorpusSource[] = []
   const current = () => { const w = ports.workspace(input.workspaceId); return w?.hostId === original.hostId && w.path === original.path }
   outer: while (pending.length) {
     signal?.throwIfAborted()
@@ -54,7 +54,7 @@ export async function readNoteCorpusSources(ports: CorpusPorts, params: NoteCorp
       if (entry.path !== path || !entry.name || entry.name === '.' || entry.name === '..' || /[\\/\0]/u.test(entry.name)) {
         issue(directory, 'unreadable', 'The file owner returned another directory entry.'); continue
       }
-      if (entry.name === '.git') continue
+      if (entry.name === '.git' || isNoteRecoveryPath(entry.name)) continue
       if (entry.isSymlink) { issue(path, 'symlink', 'Symbolic links are outside this exact physical file scan; their originals were not followed.'); continue }
       if (entry.isDirectory) {
         if (pending.length + result.coverage.directories < maxDirectories) pending.push(path)

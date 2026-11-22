@@ -1,6 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
-import { LEGACY_NOTE_FILE_EXTENSION, NOTE_FILE_EXTENSION } from '@agentmux/core/note-format-metadata'
+import { isNoteRecoveryPath, LEGACY_NOTE_FILE_EXTENSION, NOTE_FILE_EXTENSION, NOTE_STORAGE_BACKUP_DIRECTORY } from '@agentmux/core/note-format-metadata'
 import { createHash } from 'node:crypto'
 import { mkdir, open, lstat, readFile, readdir, realpath, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -119,7 +119,7 @@ export async function prepareLegacyNotesConversion(snapshot: ConversionSnapshot,
     })
     for (const entry of entries) {
       const path = join(directory, entry.name)
-      if (entry.name === '.agentmux-note-backups' || /^\.agentmux-reclaim-[a-f0-9]{64}\.note\.md$/u.test(entry.name)) continue
+      if (isNoteRecoveryPath(entry.name)) continue
       if (entry.isDirectory()) { await collect(path); continue }
       if ((!entry.name.endsWith(LEGACY_JSON_EXTENSION) && !entry.name.toLowerCase().endsWith(LEGACY_NOTE_FILE_EXTENSION)) ||
           sources.has(path) || ambiguousPaths.has(path)) continue
@@ -162,7 +162,7 @@ export async function prepareLegacyNotesConversion(snapshot: ConversionSnapshot,
       const destination = resolve(converted.destination.workspacePath, converted.destination.path)
       const preparedSource = await stageMarkdown(converted, options.stagingDirectory)
       prepared.files.push({ source: path, destination, hash: converted.sourceHash, targetHash: converted.targetHash, preparedSource,
-        backup: join(converted.source.workspacePath, '.agentmux-note-backups', converted.source.path + '.' + converted.sourceHash + '.bak') })
+        backup: join(converted.source.workspacePath, NOTE_STORAGE_BACKUP_DIRECTORY, converted.source.path + '.' + converted.sourceHash + '.bak') })
       prepared.resourceChanges.push({ noteId: converted.noteId, from: converted.source, to: converted.destination,
         ...(converted.provenance ? { conversion: { sourceRevision: 'sha256:' + converted.sourceHash, targetRevision: 'sha256:' + converted.targetHash } } : {}) })
       if (converted.provenance) prepared.provenance.push(converted.provenance)
@@ -191,7 +191,7 @@ export async function prepareLegacyPendingConversion(operation: NotesStorageOper
       if (staged && staged.targetHash !== converted.targetHash) return fail('The old pending copies no longer describe the same Note.')
       if (!staged) { staged = converted; preparedSource = await stageMarkdown(converted, stagingDirectory); prepared.provenance.push(converted.provenance) }
       prepared.files.push({ source: path, destination: resolve(converted.destination.workspacePath, converted.destination.path), hash: converted.sourceHash, targetHash: converted.targetHash, preparedSource: preparedSource!,
-        backup: join(resource.workspacePath, '.agentmux-note-backups', resource.path + '.' + converted.sourceHash + '.bak') })
+        backup: join(resource.workspacePath, NOTE_STORAGE_BACKUP_DIRECTORY, resource.path + '.' + converted.sourceHash + '.bak') })
       prepared.resourceChanges.push({ noteId: move.noteId, from: resource, to: converted.destination,
         conversion: { sourceRevision: 'sha256:' + converted.sourceHash, targetRevision: 'sha256:' + converted.targetHash } })
     }

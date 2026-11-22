@@ -11,6 +11,7 @@ import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { AgentMuxError } from './errors.js'
 import { applyNotebookChange, parseNotebookState, notebookFingerprint, type NoteResource, type NotebookState } from './notebook-catalog.js'
 import { isNoteMarkdownPath, NOTE_FILE_EXTENSION, readNoteMarkdownHeader } from './note-format.js'
+import { isNoteRecoveryPath } from './note-format-metadata.js'
 import { initializeNotebookFiles, notebookFilesRetired, retireNotebookFiles, NOTEBOOK_ROOT_NAME, notebookFileRoot, notebookFileAuthorityPaths, notebookFilesFingerprint, publishNotebookFiles, readNotebookFiles, replaceNotebookFiles, type NotebookFileSnapshot } from './notebook-files.js'
 import { noteProvenanceResourceKey, parseNoteProvenanceWrite, type NoteProvenanceWrite } from './note-provenance.js'
 import { parseNoteHistoryRecord, type NoteHistoryRecord } from './note-history.js'
@@ -193,6 +194,7 @@ export class AgentMuxNotesStorage {
           const registeredFiles = new Set(files.map(file => file.source)), noteIds = new Set(Object.keys(catalog.pages))
           const collect = async (directory: string) => {
             for (const entry of await readdir(directory, { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT' && directory === sourceRoot) return []; throw error })) {
+              if (isNoteRecoveryPath(entry.name)) continue
               const source = join(directory, entry.name)
               if (entry.isDirectory()) { await collect(source); continue }
               if (entry.name.endsWith('.note.json')) throw failure('An original legacy Note still needs explicit Markdown conversion before this directory can move.', 'NOTES_STORAGE_CONVERSION_REQUIRED')

@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core'
-import { isNoteMarkdownPath, readNoteDocument, type NoteBlockTarget, type NoteDocument, type NoteDocumentRead } from './note-document.js'
+import { isDiscoverableNotePath } from '@agentmux/core/note-format-metadata'
+import { readNoteDocument, type NoteBlockTarget, type NoteDocument, type NoteDocumentRead } from './note-document.js'
 import { noteContentSchema } from './note-content-schema.js'
 import { indexNoteReferences, noteSemanticText } from './note-wikilinks.js'
 import { resolveObservedNoteBlock, type NoteBlockForwarding, type NoteGraphOccurrence, type NoteGraphTarget } from '@agentmux/core/notebook-observation'
@@ -45,7 +46,7 @@ export function noteKnowledge(documents: readonly { location: NoteLocation; docu
   const sources: NoteSource[] = [], invalid: NoteKnowledge['invalid'][number][] = [], references: NoteBacklink[] = []
   const seen = new Set<string>(); let unanchored = false
   for (const { location, document } of documents) {
-    if (!isNoteMarkdownPath(location.path)) continue
+    if (!isDiscoverableNotePath(location.path)) continue
     const key = JSON.stringify([location.workspaceId, location.path])
     if (seen.has(key)) continue
     seen.add(key)
