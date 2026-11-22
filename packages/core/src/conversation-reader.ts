@@ -1378,7 +1378,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (navigation.newer === null) outside.newer = null
       snapshot = { rows, batch, ...(late && pending ? { completesOpening: pending } : {}), ...(relocated?.size ? { relocations: relocated } : {}), units: projected.units.reverse(), coverage: projected.coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), order: projected.order, navigation,
         ...(state.anchor ? { anchor: state.anchor } : {}), revision: baseRevision + 1, checkpoint: frontier, requestKey, outside, history, inputAdoption, inputRecords: accepted }
-      if (ranges && previous && same(frontier.scope, state.scope)) {
+      if (ranges && previous && (same(frontier.scope, state.scope) || mode === 'changes' && late)) {
         const wire = (frame: Snapshot) => wireUnits(frame, state.processDetails, port.nativeRecordAvailable === true)
         const relative = relativeFrame(view.id, previous, wire(previous), wire(snapshot))
         if (relative) snapshot.relative = relative

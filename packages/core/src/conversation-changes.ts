@@ -135,7 +135,9 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
   if (relative && (!base || !acceptedSnapshots.has(base) || page.window.id !== base.window.id || relative.base.id !== base.window.id ||
       relative.base.revision !== base.window.revision || page.window.revision <= base.window.revision ||
       page.hostId !== base.hostId || page.sourceHostId !== base.sourceHostId || page.agentSessionId !== base.agentSessionId ||
-      page.processDetails !== base.processDetails || page.window.anchor || base.window.anchor || !same(page.scope, base.scope)))
+      page.processDetails !== base.processDetails || page.window.anchor || base.window.anchor || !same(page.scope, base.scope) &&
+        !(same(page.scope, page.window.checkpoint.frontier.scope) &&
+          conversationOpeningRefinesScope(base.window.checkpoint.frontier, page.window.checkpoint.frontier, page.window.complete))))
     return bad('Relative conversation data requires its exact accepted window. Read the complete original window to recover.', 'AGENT_CONVERSATION_BASE_MISMATCH')
   const scopeKey = JSON.stringify([page.hostId, page.sourceHostId, page.agentSessionId, page.scope, page.window.anchor, page.processDetails, relative])
   if (pending && (pending.scopeKey !== scopeKey || pending.windowId !== page.window.id || pending.revision !== page.window.revision || pending.itemCount !== page.window.itemCount)) return bad('A window fragment belongs to another original scope or revision.')
@@ -605,10 +607,11 @@ function basePage(value: unknown, input: ConversationTimelineReadInput, changes 
   return { hostId: input.hostId, agentSessionId: input.agentSessionId, ...(input.processDetails ? { processDetails: input.processDetails } : {}), sourceHostId: source.hostId, scope: accepted, coverage: coverage(p.coverage, source, accepted), order: order as AgentConversationReadPage['order'], items, nextCursor: p.nextCursor === null ? null : text(p.nextCursor, 131_072), budgetBytes: Number(p.budgetBytes), window, ...(relative ? { update: relative } : {}) }
 }
 export function parseConversationReadPage(value: unknown, input: ConversationTimelineReadInput): AgentConversationReadPage { return basePage(value, input) }
-/** An ordinary absolute frame may establish the first epoch for its untouched captured source. */
-export function conversationOpeningRefinesScope(from: ConversationFrontier, to: ConversationFrontier): boolean {
+/** One view may establish the first epoch for its untouched captured source. Only fragment headers may defer its cut. */
+export function conversationOpeningRefinesScope(from: ConversationFrontier, to: ConversationFrontier, complete = true): boolean {
   if (from.hostId !== to.hostId || from.agentSessionId !== to.agentSessionId || from.inputProjection !== to.inputProjection ||
-      from.scope.sources.length !== to.scope.sources.length || from.cuts.some(cut => cut.kind === 'captured')) return false
+      from.scope.sources.length !== to.scope.sources.length || from.cuts.some(cut => cut.kind === 'captured') ||
+      complete && !to.cuts.some(cut => cut.kind === 'captured')) return false
   const captured = from.scope.sources.find(source => source.kind === 'captured')
   return captured?.kind === 'captured' && captured.epoch === undefined && from.scope.sources.every((source, index) => {
     const next = to.scope.sources[index]
@@ -617,10 +620,11 @@ export function conversationOpeningRefinesScope(from: ConversationFrontier, to: 
 }
 function changesPage(value: unknown, input: ConversationChangesInput, original?: AgentConversationReadPage): ConversationChangesPage {
   const result = basePage(value, input, true, original), p = rpcRecord(value), checkpoint = parseConversationCheckpoint(p.checkpoint, input)
-  if (input.checkpoint.sourceHostId !== result.sourceHostId || checkpoint.sourceHostId !== result.sourceHostId || !same(result.scope, input.checkpoint.frontier.scope) &&
-      !(input.view && !input.source && !input.recover && !input.through && p.update === undefined &&
-        conversationOpeningRefinesScope(input.checkpoint.frontier, checkpoint.frontier) &&
-        (!result.window.complete || checkpoint.frontier.cuts.some(cut => cut.kind === 'captured'))) || !same(result.scope, checkpoint.frontier.scope) || !same(result.window.checkpoint, checkpoint) || typeof p.more !== 'boolean') return bad()
+  const matchesScope = same(result.scope, input.checkpoint.frontier.scope) ||
+    (input.view && !input.source && !input.recover && !input.through && p.update !== 'unchanged' &&
+      conversationOpeningRefinesScope(input.checkpoint.frontier, checkpoint.frontier, result.window.complete))
+  if (input.checkpoint.sourceHostId !== result.sourceHostId || checkpoint.sourceHostId !== result.sourceHostId || !matchesScope ||
+      !same(result.scope, checkpoint.frontier.scope) || !same(result.window.checkpoint, checkpoint) || typeof p.more !== 'boolean') return bad()
   const source = input.source
   if (source) {
     const otherCuts = (frontier: ConversationFrontier) => frontier.cuts.filter(cut => !cutMatchesSource(cut, source))
