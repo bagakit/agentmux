@@ -68,7 +68,8 @@ it('keeps the original launch input unknown instead of reissuing PTY after a los
   expect(submit).not.toHaveBeenCalled()
 })
 
-it('settles the original lost reply through actual Core event projection without creating a new input', async () => {
+it.each(['launch-carried', 'native-admitted', 'historical native-admitted', 'cached historical native-admitted', 'different delivery Run'] as const)(
+  'projects %s from the original Core event without creating a new input', async delivery => {
   vi.spyOn(api.sessions, 'recover').mockRejectedValue(new Error('Lost original recovery reply'))
   vi.spyOn(api.sessions, 'refresh').mockRejectedValue(new Error('Lookup unavailable'))
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
@@ -76,12 +77,40 @@ it('settles the original lost reply through actual Core event projection without
   await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.resumeInputIntent).toBeDefined())
   await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.awaitingExplicitSend).toBe(true))
   const entry = useAppStore.getState().agentSteerQueues[old.id]![0]!, restored = launched(entry.operationId, entry.resumeInputIntent!.input)
+  const operation = restored.continuity!, receipt = operation.launchInput!
+  if (delivery !== 'launch-carried') {
+    receipt.state = 'native-admitted'
+    receipt.delivery = 'post-launch'
+    delete receipt.receipt
+  }
+  const historical = delivery.includes('historical')
+  const currentRun = historical ? { runId: 'after-later-restart' } : fresh.control.run
+  if (historical) {
+    operation.kind = 'conflict'
+    operation.reason = 'session-run-changed'
+  }
+  if (delivery === 'different delivery Run') receipt.key!.expectedRun = { runId: 'different-delivery-run' }
   const core: AgentMuxAgentSession = { kind: 'agent', agentSessionId: old.id, providerId: old.providerId, executorId: old.executorId,
-    hostId: 'local', workspacePath: old.workspacePath, run: fresh.control.run, retiredRuns: [old.control.run], createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 2),
+    hostId: 'local', workspacePath: old.workspacePath, run: currentRun, retiredRuns: [old.control.run], createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 2),
     continuity: restored.continuity, continuityOperations: restored.continuityOperations }
-  useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: core } })
-  expect(useAppStore.getState().agentSteerQueues[old.id]![0]!.resumeInputReceipt?.key).toEqual(restored.continuity!.launchInput!.key)
-  expect(useAppStore.getState().agentSteerQueues[old.id]![0]!.archived).toBe(true)
+  if (delivery === 'cached historical native-admitted') {
+    useAppStore.setState({ sessions: [{ ...restored, control: { ...restored.control, run: currentRun } }] })
+    await expect(useAppStore.getState().sendQueuedAgentSteer(old.id, entry.operationId)).resolves.toBe('submitted')
+    expect(api.sessions.recover).toHaveBeenCalledOnce()
+  } else useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: core } })
+  const projected = useAppStore.getState().agentSteerQueues[old.id]![0]!
+  if (delivery === 'different delivery Run') {
+    expect(projected.resumeInputReceipt).toBeUndefined()
+    expect(projected.archived).not.toBe(true)
+  } else {
+    expect(projected.resumeInputReceipt?.key).toEqual(receipt.key)
+    expect(projected.runId).toBe(fresh.control.run.runId)
+    expect(projected.archived).toBe(true)
+    expect(pendingSteerInput(projected)).toBe(false)
+    await expect(useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'read-original-recovery-input',
+      operation: 'message.pending.ls', agentSessionId: old.id })).resolves.toMatchObject({ messages: [{
+      pendingId: entry.operationId, runId: fresh.control.run.runId, delivery: 'confirmed', archived: true }] })
+  }
   expect(submit).not.toHaveBeenCalled()
 })
 
@@ -100,10 +129,11 @@ it('rechecks the exact original recovery and frozen input after a lost reply wit
   expect(submit).not.toHaveBeenCalled()
 })
 
-it('does not settle a different launch body even when its metadata repeats the original input key', async () => {
+it('does not settle a different authored body even when its metadata repeats the original input key', async () => {
   vi.spyOn(api.sessions, 'recover').mockImplementation(async (_control, _cwd, operationId, request) => {
     const session = launched(operationId!, request?.input)
-    session.continuity!.launchInput!.prompt = 'Different actually carried body'
+    const other = session.continuity!.launchInput!
+    other.input.prompt = other.message.userContent = other.prompt = 'Different authored body'
     return { kind: 'resumed', session }
   })
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
