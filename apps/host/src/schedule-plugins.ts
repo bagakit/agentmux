@@ -11,6 +11,8 @@ function httpsUrl(value: unknown, base?: URL): URL {
   return url
 }
 
+const catalogReadConcurrency = 4
+
 async function fetchCatalog(url: URL): Promise<string> {
   // Bound one remote observation and its in-memory JSON, independently of other sources.
   const signal = AbortSignal.timeout(3000)
@@ -118,13 +120,13 @@ export async function readSchedulePlugins(directory: string): Promise<SchedulePl
 
   const sources = new Map(retained?.origins), uncertain = new Set<string>()
   let opaqueFailure = false
-  const remotes = new Map<string, { label: string; reading: Promise<string | undefined> }>()
+  const remotes = new Map<string, string>()
   for (const [index, entry] of entries.entries()) {
     const label = `Schedule entry ${index + 1}`
     try {
       if (entry && typeof entry === 'object' && Object.hasOwn(entry, 'url') && Object.keys(entry).length === 1) {
         const url = httpsUrl((entry as { url: unknown }).url)
-        if (!remotes.has(url.href)) remotes.set(url.href, { label, reading: fetchCatalog(url).catch(() => undefined) })
+        if (!remotes.has(url.href)) remotes.set(url.href, label)
       } else {
         const plugin = parseSchedulePluginContribution(entry)
         registry.register(plugin)
@@ -138,11 +140,22 @@ export async function readSchedulePlugins(directory: string): Promise<SchedulePl
     }
   }
 
-  for (const [url, { label, reading }] of remotes) {
+  // Keep both in-flight requests and completed, unconsumed bodies inside one
+  // window. Apply contributions in configuration order so collisions stay deterministic.
+  const resources = [...remotes]
+  const pending = new Map<number, Promise<string | undefined>>()
+  function prefetch(index: number) {
+    const entry = resources[index]
+    if (entry) pending.set(index, fetchCatalog(new URL(entry[0])).catch(() => undefined))
+  }
+  for (let index = 0; index < catalogReadConcurrency; index++) prefetch(index)
+  for (const [index, [url, label]] of resources.entries()) {
     const key = createHash('sha256').update(url).digest('hex')
     const path = join(cache, key + '.json'), source = 'https:' + key
     const previous = await readConfiguration(path)
-    const content = await reading
+    const content = await pending.get(index)!
+    pending.delete(index)
+    prefetch(index + catalogReadConcurrency)
     try {
       if (content === undefined) throw new Error('Schedule resource is unavailable')
       for (const id of registerCatalog(registry, content)) sources.set(id, source)
