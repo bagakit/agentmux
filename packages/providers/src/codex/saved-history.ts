@@ -83,6 +83,10 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         (payload.type === 'token_count' || payload.type === 'thread_goal_updated' || payload.type === 'thread_settings_applied'))
   }
 
+  function structuredFinal(record: Record<string, unknown>, payload: Record<string, unknown>): boolean {
+    return record.type === 'response_item' && payload.type === 'message' && payload.role === 'assistant' && payload.phase === 'final_answer'
+  }
+
   /** A typed completion precedes its model-context copy. Legacy encodes its Text parts as consecutive final events. */
   async function finalSpeech(reader: Reader, nativeSessionId: string, paginated: boolean, record: Record<string, unknown>, start: number, end: number):
     Promise<FinalSpeech<Text> | 'waiting' | undefined> {
@@ -91,7 +95,18 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     if (first === undefined && !canonical) return undefined
     let turnId = object(record.payload).turn_id
     const sameTurn = (payload: Record<string, unknown>) => turnId === undefined || payload.turn_id === undefined || payload.turn_id === turnId
+    const sameResponse = (payload: Record<string, unknown>) => {
+      const responseTurn = object(payload.internal_chat_message_metadata_passthrough).turn_id
+      return sameSource(payload, nativeSessionId) && sameTurn(payload) && (turnId === undefined || responseTurn === undefined || responseTurn === turnId) &&
+        (!canonical || payload.id === undefined || payload.id === canonical.id)
+    }
+    let next = await reader.readAt(end)
     if (first !== undefined) {
+      // The ordinary pair resolves locally. Only possible continuations need the preceding frame.
+      if (next) {
+        const following = object(next.value.payload)
+        if (structuredFinal(next.value, following) && sameResponse(following)) return undefined
+      }
       let previous = await reader.readBefore(start)
       while (previous && finalBookkeeping(previous.value, nativeSessionId, turnId)) previous = await reader.readBefore(previous.start)
       if (previous && sameTurn(object(previous.value.payload)) && legacyFinal(previous.value, nativeSessionId) !== undefined) return undefined
@@ -100,7 +115,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     let last = end
     const finish = (): FinalSpeech<Text> => ({ end: last, ...(canonical ? { nativeItemId: canonical.id } : {}),
       parts: [{ kind: 'text', text: nativeTextConcat(...body) }] })
-    for (let next = await reader.readAt(end); next; next = await reader.readAt(next.end)) {
+    for (; next; next = await reader.readAt(next.end)) {
       const payload = object(next.value.payload)
       if (finalBookkeeping(next.value, nativeSessionId, turnId)) continue
       if (!sameSource(payload, nativeSessionId)) return undefined
@@ -114,12 +129,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       const boundary = next.value.type === 'turn_context' || next.value.type === 'event_msg' &&
         (payload.type === 'task_started' || payload.type === 'task_complete' || payload.type === 'turn_aborted')
       if (boundary || canonical && completedFinal(next.value, nativeSessionId)) return finish()
-      const responseTurn = object(payload.internal_chat_message_metadata_passthrough).turn_id
-      if (next.value.type === 'response_item' && payload.type === 'message' && payload.role === 'assistant' && payload.phase === 'final_answer') {
-        const sameResponse = sameTurn(payload) && (turnId === undefined || responseTurn === undefined || responseTurn === turnId) &&
-          (!canonical || payload.id === undefined || payload.id === canonical.id)
-        return sameResponse ? undefined : finish()
-      }
+      if (structuredFinal(next.value, payload)) return sameResponse(payload) ? undefined : finish()
       return undefined
     }
     return await reader.atClosedWriterEnd() ? finish() : 'waiting'
