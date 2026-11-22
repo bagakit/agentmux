@@ -297,10 +297,16 @@ function continuityControlStoredResult(session: AgentMuxStoredAgentSession | nul
   return receipt ? structuredClone(session ? { receipt, session } : { receipt, retirement: retirement! }) : null
 }
 
-/** History is optional to a receipt; either result confirms the exact metadata write. */
+/** A combined write confirms metadata even when timeline persistence fails. */
 export type AgentMuxMetadataTimelineResult =
   | { timeline: AgentTimelineCommit }
   | { timelineFailure: unknown }
+
+function timelineOnlyRun(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession, mutation: AgentTimelineMutation): string {
+  if (expected.agentSessionId !== mutation.agentSessionId || !isDeepStrictEqual(expected, next))
+    throw new AgentMuxError('An Activity-only write must retain its original Session metadata.', 'INVALID_AGENT_SESSION_STORE')
+  return expected.run.runId
+}
 
 function executorDepends(session: Pick<AgentMuxStoredAgentSession, 'hostId' | 'executorId' | 'creation'>, hostId: string, executorId: string): boolean {
   return session.hostId === hostId && session.executorId === executorId &&
@@ -389,9 +395,11 @@ export type AgentMuxAgentSessionStore = {
     signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>): Promise<void>
   /** One live Session CAS and its optional history contribution, under the original owner.
    * A thrown failure belongs to required persistence; history failure is returned only
-   * after metadata ACK. Unknown metadata writes must never be attempted again here. */
+   * after metadata ACK. Unknown metadata writes must never be attempted again here.
+   * Timeline-only writes supply unchanged metadata and fence the live Run at commit.
+   * Stores using the full CAS still enforce the original fence on those writes. */
   compareAndSwapMetadataWithTimeline(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession,
-    mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<AgentMuxMetadataTimelineResult>
+    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only'): Promise<AgentMuxMetadataTimelineResult>
   loadRetiredRuns(): Promise<readonly AgentMuxRunRef[]>
   loadRetiredAgentSessions(signal?: AbortSignal): Promise<readonly AgentMuxRetiredAgentSession[]>
   /** Exact original retirement authority; history descriptors cannot authorize recovery. */
@@ -2295,7 +2303,9 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   }
 
   async compareAndSwapMetadataWithTimeline(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession,
-    mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<AgentMuxMetadataTimelineResult> {
+    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only'): Promise<AgentMuxMetadataTimelineResult> {
+    if (scope === 'timeline-only')
+      return { timeline: await this.writeTimelineMutation(mutation, signal, timelineOnlyRun(expected, next, mutation)) }
     if (expected.agentSessionId !== next.agentSessionId || expected.run.runId !== next.run.runId || !isDeepStrictEqual(expected.nativeHandle, next.nativeHandle))
       throw new AgentMuxError('A Tool history write must retain its original Session, Run and native target.', 'INVALID_AGENT_SESSION_STORE')
     const writeMetadata = this.stageMetadataSwap(expected, next, signal)
@@ -2827,10 +2837,17 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   }
 
   async applyTimelineMutation(mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<AgentTimelineCommit> {
+    return await this.writeTimelineMutation(mutation, signal)
+  }
+
+  private async writeTimelineMutation(mutation: AgentTimelineMutation, signal?: AbortSignal, expectedRunId?: string): Promise<AgentTimelineCommit> {
     signal?.throwIfAborted()
     const canonical = normalizeAgentTimelineMutation(mutation)
     this.assertMemoryRecordReadable(canonical.agentSessionId)
-    if (!this.sessions.has(canonical.agentSessionId) && !acceptedRetiredActivity(this.retiredAgentSessions, canonical))
+    const current = this.sessions.get(canonical.agentSessionId)
+    if (expectedRunId !== undefined && current?.run.runId !== expectedRunId)
+      throw new AgentMuxError('The original Run is no longer current for this Activity.', 'STALE_AGENT_SESSION')
+    if (!current && !acceptedRetiredActivity(this.retiredAgentSessions, canonical))
       throw new AgentMuxError(`Unknown Agent Session: ${canonical.agentSessionId}`, 'UNKNOWN_AGENT_SESSION')
     const staged = this.stageTimelineMutation(canonical)
     signal?.throwIfAborted()
@@ -3153,8 +3170,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     if (fact != null) { parseAgentSessionRecordDeletion(JSON.parse(String(fact))); deletedAgentSessionRecord(id) }
   }
 
-  private async timelineMutationAllowed(mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<boolean> {
+  private async timelineMutationAllowed(mutation: AgentTimelineMutation, signal?: AbortSignal, expectedRunId?: string): Promise<boolean> {
     signal?.throwIfAborted()
+    if (expectedRunId !== undefined) {
+      if (!this.db.prepare("SELECT 1 FROM sessions WHERE id=? AND json_extract(json,'$.run.runId')=?").get(mutation.agentSessionId, expectedRunId))
+        throw new AgentMuxError('The original Run is no longer current for this Activity.', 'STALE_AGENT_SESSION')
+      return true
+    }
     if (this.db.prepare('SELECT 1 FROM sessions WHERE id=?').get(mutation.agentSessionId)) return true
     const row = this.db.prepare('SELECT json FROM retired_sessions WHERE id=?').get(mutation.agentSessionId)
     return !!row && acceptedRetiredActivity([JSON.parse(String(row.json)) as AgentMuxRetiredAgentSession], mutation)
@@ -3507,7 +3529,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   async compareAndSwapMetadataWithTimeline(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession,
-    mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<AgentMuxMetadataTimelineResult> {
+    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only'): Promise<AgentMuxMetadataTimelineResult> {
+    if (scope === 'timeline-only')
+      return { timeline: await this.writeTimelineMutation(mutation, signal, timelineOnlyRun(expected, next, mutation)) }
     expected = captureSessionRuns(expected)!; next = captureSessionRuns(next)!
     if (expected.agentSessionId !== next.agentSessionId || expected.run.runId !== next.run.runId || !isDeepStrictEqual(expected.nativeHandle, next.nativeHandle))
       throw new AgentMuxError('A Tool history write must retain its original Session, Run and native target.', 'INVALID_AGENT_SESSION_STORE')
@@ -4408,12 +4432,16 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   async applyTimelineMutation(mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<AgentTimelineCommit> {
+    return await this.writeTimelineMutation(mutation, signal)
+  }
+
+  private async writeTimelineMutation(mutation: AgentTimelineMutation, signal?: AbortSignal, expectedRunId?: string): Promise<AgentTimelineCommit> {
     const canonicalMutation = normalizeAgentTimelineMutation(mutation), id = canonicalMutation.agentSessionId;
     const current = (this.timelineTails.get(id) ?? Promise.resolve()).then(async () => {
       await this.prepareCapturedHistory(id, signal);
       let result!: AgentTimelineCommit;
       await this.enqueue(async () => {
-        if (!await this.timelineMutationAllowed(canonicalMutation, signal))
+        if (!await this.timelineMutationAllowed(canonicalMutation, signal, expectedRunId))
           throw new AgentMuxError(`Unknown Agent Session: ${id}`, 'UNKNOWN_AGENT_SESSION');
         result = commitCapturedMutation(this.db, canonicalMutation);
         // Replaying the same original record also confirms a previous lost sync ACK.

@@ -412,10 +412,11 @@ export function createAcpActor(services: AcpWireServices & {
         const result: TurnResult = response?.error ? { state: 'refused', rpcCode: response.error.code }
           : stopReasons.has(reason) ? { state: 'stopped', stopReason: reason as StopReason } : { state: 'unconfirmed' }
         next.result = result
-        if (promptEnds && typeof clientCorrelation === 'string' && clientCorrelation.length <= 8192 &&
-            result.state === 'stopped' && (result.stopReason === 'refusal' || result.stopReason === 'cancelled')) {
-          const record: EventEnvelope = { event: { type: 'prompt-ended', requestId, clientCorrelation,
-            endReason: result.stopReason === 'cancelled' ? 'interrupted' : 'failed' }, observedAt: Date.now() }
+        const stopReason = result.state === 'stopped' ? result.stopReason : undefined
+        const endReason = result.state === 'refused' || stopReason === 'refusal' ? 'failed'
+          : stopReason === 'cancelled' ? 'interrupted' : undefined
+        if (promptEnds && endReason && typeof clientCorrelation === 'string' && clientCorrelation.length <= 8192) {
+          const record: EventEnvelope = { event: { type: 'prompt-ended', requestId, clientCorrelation, endReason }, observedAt: Date.now() }
           promptEnds.set(requestId, record)
           if (promptEnds.size > observationItems) {
             promptEnds.delete(promptEnds.keys().next().value!)
@@ -424,7 +425,7 @@ export function createAcpActor(services: AcpWireServices & {
           for (const watch of watches) watch(record)
         }
         if (result.state !== 'unconfirmed') {
-          const finished = result.state === 'refused' || result.stopReason === 'refusal' ? 'failed' : 'complete'
+          const finished = endReason === 'failed' ? 'failed' : 'complete'
           for (const key of next.assistantItems) {
             const event = observations.get(key)?.event
             if (event?.type === 'activity' && event.operation === 'append' && !next.incompleteItems.has(key)) {

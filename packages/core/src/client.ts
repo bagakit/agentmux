@@ -1665,12 +1665,9 @@ export class AgentMuxClient {
           const mutation = agentTimelineMutationFromAcpEvent(agentSessionId, event, observed,
             session.nativeActor?.actorId === sourceActorId)
           if (mutation) {
-            const result = await this.registry.updateWithTimeline(agentSessionId, evidence.run, current => ({ session: current, mutation }), signal)
-            const history = result.timeline
-            if (history) {
-              if ('timelineFailure' in history) throw history.timelineFailure
-              if (history.timeline.changed) this.publisher.publishTimeline(history.timeline, observed, session.hostId)
-            }
+            const history = await this.store.compareAndSwapMetadataWithTimeline(session, session, mutation, signal, 'timeline-only')
+            if ('timelineFailure' in history) throw history.timelineFailure
+            if (history.timeline.changed) this.publisher.publishTimeline(history.timeline, observed, session.hostId)
           }
           if (event.type === 'status' && event.state !== 'unknown') {
             await this.persistSemanticStatus(agentSessionId, evidence.run, {
