@@ -11,6 +11,7 @@ export type ComposerConnection = {
   claim(ownerKey: string, sourceKey: string, publisher: object): Lease | null
   publish(lease: Lease, props: ComposerActions, submitFrozen?: SubmitFrozenComposerInput): void
   release(lease: Lease): void
+  onRelease(listener: () => void): () => void
 }
 const DispatchContext = createContext<ComposerConnection | null>(null)
 /** A retained React owner may receive its exact presentation Host through its existing portal bridge. */
@@ -31,6 +32,7 @@ export function ComposerHost({ ownerKey, sourceKey, value, onChange, active, unb
   if (target.current.ownerKey !== ownerKey || target.current.sourceKey !== sourceKey)
     target.current = { ownerKey, sourceKey, generation: target.current.generation + 1 }
   const current = useRef<{ lease: Lease; publication?: Source } | null>(null)
+  const waiting = useRef(new Set<() => void>())
   const [source, setSource] = useState<Source | null>(null)
   // Sources never subscribe to draft values or to another Source's publications.
   const dispatcher = useMemo<ComposerConnection>(() => ({
@@ -54,6 +56,11 @@ export function ComposerHost({ ownerKey, sourceKey, value, onChange, active, unb
       if (current.current?.lease !== lease) return
       current.current = null
       setSource(previous => previous?.lease === lease ? null : previous)
+      for (const retry of waiting.current) retry()
+    },
+    onRelease(listener) {
+      waiting.current.add(listener)
+      return () => { waiting.current.delete(listener) }
     }
   }), [])
   useEffect(() => {
@@ -73,10 +80,24 @@ export function ComposerSource({ ownerKey, sourceKey, enabled = true, connection
   submitFrozen?: SubmitFrozenComposerInput | undefined
 }) {
   const inherited = useContext(DispatchContext), dispatcher = connection ?? inherited, publisher = useRef({}), lease = useRef<Lease | null>(null)
+  const latest = useRef({ props, submitFrozen })
+  latest.current = { props, submitFrozen }
   useLayoutEffect(() => {
     if (!dispatcher || !enabled || props.active === false) return
-    const original = dispatcher.claim(ownerKey, sourceKey, publisher.current); lease.current = original
-    return () => { if (original) dispatcher.release(original); if (lease.current === original) lease.current = null }
+    lease.current = dispatcher.claim(ownerKey, sourceKey, publisher.current)
+    const stopWaiting = lease.current ? undefined : dispatcher.onRelease(() => {
+      const claimed = dispatcher.claim(ownerKey, sourceKey, publisher.current)
+      if (!claimed) return
+      lease.current = claimed
+      stopWaiting?.()
+      dispatcher.publish(claimed, latest.current.props, latest.current.submitFrozen)
+    })
+    return () => {
+      stopWaiting?.()
+      const claimed = lease.current
+      lease.current = null
+      if (claimed) dispatcher.release(claimed)
+    }
   }, [dispatcher, ownerKey, sourceKey, enabled, props.active])
   useLayoutEffect(() => { if (dispatcher && lease.current) dispatcher.publish(lease.current, props, submitFrozen) })
   return null
