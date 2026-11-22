@@ -615,10 +615,21 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
  * Project one Session scope with at most one selected native history and one captured stream.
  * Pass accepted records in original oldest-first order within each source. Provide scope and
  * coverage for sources without accepted records, and project a different source scope separately.
+ * Retained units must come from an accepted projection of this scope and have immutable originals.
  */
-export function projectConversationStream<Record extends ConversationSourceRecord>(input: ConversationStreamInput<Record>): ConversationTimeline<Record> {
-  return projectConversationGraph(input, (event, group) => ({ ...event,
-    revision: conversationRevision({ policy: 1, versions: group.map(record => [record.id, record.revision]), event }) }))
+export function projectConversationStream<Record extends ConversationSourceRecord>(input: ConversationStreamInput<Record>,
+  previous?: ReadonlyMap<string, { event: ConversationEvent; records: readonly Record[] }>): ConversationTimeline<Record> {
+  return projectConversationGraph(input, (event, group) => {
+    const retained = previous?.get(event.id)
+    const sameOriginals = retained && group.length === retained.records.length && group.every((record, index) => record === retained.records[index])
+    if (sameOriginals) {
+      const { revision: _revision, ...facts } = retained.event
+      // Equal graph facts in their emitted JSON order have the same canonical value.
+      if (JSON.stringify(event) === JSON.stringify(facts)) return retained.event
+    }
+    const revision = conversationRevision({ policy: 1, versions: group.map(record => [record.id, record.revision]), event })
+    return sameOriginals && revision === retained.event.revision ? retained.event : { ...event, revision }
+  })
 }
 
 /** Internal graph input for the version-free SDK summary adapter. Source record versions remain exact. */

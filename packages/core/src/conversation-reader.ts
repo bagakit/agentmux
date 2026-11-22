@@ -106,7 +106,8 @@ export class ConversationReaderState {
 const key = randomBytes(32)
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const FRAGMENT_DIGEST_PLACEHOLDER = '0'.repeat(64)
-const readBodySizes = new WeakMap<ConversationSourceRecord | CompleteUnit, number>()
+const WHOLE_ENTRY_OVERHEAD = Buffer.byteLength(JSON.stringify({ kind: 'item', item: null })) - Buffer.byteLength('null')
+const readBodySizes = new WeakMap<ConversationSourceRecord | ConversationUnit, number>()
 const historyPositionSizes = new WeakMap<HistoryPosition, number>()
 const nativeLiveMemberIndexes = new WeakMap<NativeLiveReceipt['members'], Map<string, number>>()
 const deferredUnits = new WeakMap<CompleteUnit, ConversationUnit>()
@@ -137,7 +138,7 @@ function relativeFrame(viewId: string, previous: Snapshot, before: readonly Conv
   }
   return reused ? { update: { kind: 'relative', base: { id: viewId, revision: previous.revision } }, items } : undefined
 }
-function measuredBodyBytes(body: ConversationSourceRecord | CompleteUnit): number {
+function measuredBodyBytes(body: ConversationSourceRecord | ConversationUnit): number {
   const retained = readBodySizes.get(body)
   if (retained !== undefined) return retained
   const size = Buffer.byteLength(JSON.stringify(body))
@@ -251,15 +252,11 @@ function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'
   const source = accepted.sources.find((value): value is Extract<ConversationSourceRef, { kind: 'native' }> => value.kind === 'native')
   const timeline = projectConversationStream({ agentSessionId: ref.agentSessionId, reference: ref, records: rows,
     scope: accepted, coverage, inputAdoption, noticeOrigins, ...(retainedUnits.size ? { previousEventOrder: [...retainedUnits.keys()].reverse() } : {}),
-    ...(source ? { nativeSource: source } : {}) })
+    ...(source ? { nativeSource: source } : {}) }, retainedUnits)
   const records = new Map(timeline.records.map(record => [record.id, record]))
   const units = timeline.events.map(event => {
-    const originals = event.recordIds.map(id => records.get(id)!)
     const retained = retainedUnits.get(event.id)
-    // Exact originals carry their source positions. The event version covers
-    // changes in cross-source roles, relationships and representative.
-    return retained?.event.revision === event.revision && originals.length === retained.records.length &&
-      originals.every((record, index) => record === retained.records[index]) ? retained : { event, records: originals }
+    return retained?.event === event ? retained : { event, records: event.recordIds.map(id => records.get(id)!) }
   })
   if (units.some(unit => measuredBodyBytes(unit) > CONVERSATION_MAX_UNIT_BYTES)) return fail('The original conversation unit exceeds its assembly bound. Its source and cut are retained.', preserveCurrent ? 'AGENT_CONVERSATION_WINDOW_FULL' : 'AGENT_SESSION_HISTORY_BUDGET')
   return { units, coverage: timeline.coverage as ConversationSourceCoverage[], order: timeline.order }
@@ -1120,7 +1117,10 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     // The envelope changes with the cursor; accepted entries do not. Count the
     // original JSON bytes and commas without re-encoding the accepted prefix.
     let itemsBytes = 0
-    const entryBytes = (entry: ConversationUnitEntry) => Buffer.byteLength(JSON.stringify(entry)) + (items.length ? 1 : 0)
+    const entryBytes = (entry: ConversationUnitEntry) => {
+      const size = entry.kind === 'item' ? WHOLE_ENTRY_OVERHEAD + measuredBodyBytes(entry.item) : Buffer.byteLength(JSON.stringify(entry))
+      return size + (items.length ? 1 : 0)
+    }
     const fits = (entrySize: number, index: number, offset: number) => Buffer.byteLength(JSON.stringify(result(index, offset, []))) + itemsBytes + entrySize <= budgetBytes
     const append = (entry: ConversationUnitEntry, entrySize: number) => { itemsBytes += entrySize; items.push(entry) }
     let index = state.batch!.index, offset = state.batch!.offset
