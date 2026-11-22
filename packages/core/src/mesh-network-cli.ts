@@ -7,7 +7,7 @@ import type { AgentMuxCliCommand } from './agentmux-cli-commands.js'
 const meshCommands: readonly AgentMuxCliCommand[] = ([
   ['settings.mesh.inspect', '[--operation-id ID] [--input FILE|-]', 'Read this original Core’s private Mesh configuration and original save receipt.'],
   ['settings.mesh.configure', '--input FILE|-', 'Compare and durably save this Core’s Mesh configuration; inspect live adoption separately.'],
-  ['mesh.inspect', '[--peer PEER_ID] [--input FILE|-]', 'Read this Core’s network, authenticated peers and optionally the selected peer’s last outbound connection failure.'],
+  ['mesh.inspect', '[--peer PEER_ID] [--input FILE|-]', 'Read this Core’s network, published Node profiles and optionally the selected peer’s last outbound connection failure.'],
   ['mesh.link', '--input FILE|-', 'Choose this Mesh ingress for an original complete offer without changing its publisher or device key.'],
 ] as const).map(([method, usage, summary]) => ({
   method, usage: '[--host ID --expected-runtime ID] ' + usage, summary,

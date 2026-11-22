@@ -5,6 +5,8 @@ import { rpcCount, rpcRecord, rpcString } from './rpc-data.js';
 /** This Core's publication; routes and existing full-owner capabilities stay independent. */
 export type NodePublishingPolicy = {
     alias: string;
+    displayName?: string;
+    shareMeshProfile?: boolean;
     shareResources: boolean;
     mapLocation?: NodeLocationPolicy;
     allowedPaths: string[];
@@ -15,6 +17,7 @@ export type NodeIdentity = {
     runtimeId: string;
     ownerInstanceId: string;
     alias: string;
+    displayName?: string;
 };
 export type NodeRootReference = {
     runtimeId: string;
@@ -213,6 +216,7 @@ export type NodePublishingResults = {
 };
 export type NodePublishingPort = {
     call<M extends NodePublishingMethod>(method: M, input: NodePublishingParams[M], signal?: AbortSignal): Promise<NodePublishingResults[M]>;
+    meshProfile?(): Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null>;
 };
 export function isNodePublishingMethod(value: unknown): value is NodePublishingMethod { return typeof value === 'string' && Object.hasOwn(NODE_PUBLISHING_METHODS, value); }
 const failure = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code); };
@@ -221,10 +225,17 @@ export function nodeAlias(value: unknown): string {
         failure('Use an empty alias or a lowercase DNS label of at most 63 characters.');
     return value as string;
 }
+function nodeDisplayName(value: unknown, invalid: () => never): string {
+    if (typeof value !== 'string' || value.length > 96 || /[\u0000-\u001f\u007f]/u.test(value) || value !== '' && !value.trim())
+        return invalid();
+    return value;
+}
 export function parseNodePublishingPolicy(value: unknown): NodePublishingPolicy {
-    const p = rpcRecord(value, ['alias', 'shareResources', 'allowedPaths', 'deniedPaths', 'defaultPath', 'mapLocation']);
+    const p = rpcRecord(value, ['alias', 'displayName', 'shareMeshProfile', 'shareResources', 'allowedPaths', 'deniedPaths', 'defaultPath', 'mapLocation']);
     if (typeof p.shareResources !== 'boolean')
         failure('Resource publication must be boolean.');
+    if (p.shareMeshProfile !== undefined && typeof p.shareMeshProfile !== 'boolean')
+        failure('Mesh profile publication must be boolean.');
     const paths = (value: unknown): string[] => {
         if (!Array.isArray(value))
             failure('Node paths must be an array.');
@@ -236,7 +247,10 @@ export function parseNodePublishingPolicy(value: unknown): NodePublishingPolicy 
     };
     if (p.defaultPath !== null && (typeof p.defaultPath !== 'string' || !p.defaultPath.startsWith('/') || p.defaultPath.includes('\0')))
         failure('The default path must be null or a literal absolute path.');
-    return { alias: nodeAlias(p.alias), shareResources: p.shareResources as boolean, allowedPaths: paths(p.allowedPaths), deniedPaths: paths(p.deniedPaths), defaultPath: p.defaultPath as string | null, ...(p.mapLocation === undefined ? {} : { mapLocation: parseNodeLocationPolicy(p.mapLocation) }) };
+    return { alias: nodeAlias(p.alias), shareResources: p.shareResources as boolean, allowedPaths: paths(p.allowedPaths), deniedPaths: paths(p.deniedPaths), defaultPath: p.defaultPath as string | null,
+        ...(p.displayName === undefined ? {} : { displayName: nodeDisplayName(p.displayName, () => failure('Use a single-line Node display name of at most 96 characters.')) }),
+        ...(typeof p.shareMeshProfile === 'boolean' ? { shareMeshProfile: p.shareMeshProfile } : {}),
+        ...(p.mapLocation === undefined ? {} : { mapLocation: parseNodeLocationPolicy(p.mapLocation) }) };
 }
 export function parseNodeRootReference(value: unknown): NodeRootReference {
     const p = rpcRecord(value, ['runtimeId', 'rootId', 'policyRevision']);
@@ -294,8 +308,12 @@ export function parseNodePublishingResult<M extends NodePublishingMethod>(method
     const rec = (v: unknown, keys: string[]) => rpcRecord(v, keys, code);
     const text = (v: unknown): string => typeof v === 'string' && v.length > 0 && !v.includes('\0') ? v : fail();
     const count = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fail();
-    const identity = (v: unknown): NodeIdentity => { const n = rec(v, ['runtimeId', 'ownerInstanceId', 'alias']); if (typeof n.alias !== 'string' || n.alias !== '' && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(n.alias) || String(n.alias).length > 63)
-        fail(); return { runtimeId: text(n.runtimeId), ownerInstanceId: text(n.ownerInstanceId), alias: n.alias as string }; };
+    const identity = (v: unknown): NodeIdentity => {
+        const n = rec(v, ['runtimeId', 'ownerInstanceId', 'alias', 'displayName']);
+        if (typeof n.alias !== 'string' || n.alias !== '' && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(n.alias) || String(n.alias).length > 63) fail();
+        return { runtimeId: text(n.runtimeId), ownerInstanceId: text(n.ownerInstanceId), alias: n.alias as string,
+            ...(n.displayName === undefined ? {} : { displayName: nodeDisplayName(n.displayName, fail) }) };
+    };
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const route = input as NodeRoute;
     const root = (v: unknown): NodeRootReference => { const r = rec(v, ['runtimeId', 'rootId', 'policyRevision']); return { runtimeId: text(r.runtimeId), rootId: text(r.rootId), policyRevision: text(r.policyRevision) }; };
@@ -316,7 +334,7 @@ export function parseNodePublishingResult<M extends NodePublishingMethod>(method
         catch {
             return fail();
         }
-        if (node.alias !== policy.alias)
+        if (node.alias !== policy.alias || node.displayName !== policy.displayName)
             fail();
         let operation: NodePolicyOperation | null = null;
         if (p.operation !== null) {

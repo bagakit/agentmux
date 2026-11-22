@@ -66,6 +66,12 @@ export interface RelayMeshRoute {
   rttMs: number;
   advertisedIngress: RelayMeshEndpoint[];
 }
+export type RelayMeshNodeProfile = {
+  runtimeId: string;
+  displayName: string;
+  location: { latitude: number; longitude: number; label: string; source: 'node' | 'site' | 'public-egress'; accuracyKm?: number } | null;
+};
+export type RelayMeshPublishedNode = RelayMeshNodeProfile & { peerId: string; viaPeerId: string };
 export interface RelayMeshObservation {
   protocol: 1;
   state: 'disabled' | 'active';
@@ -82,6 +88,7 @@ export interface RelayMeshObservation {
     rttMs: number | null;
   }[];
   records: RelayMeshRecord[];
+  publishedNodes?: RelayMeshPublishedNode[];
   routes: RelayMeshRoute[];
   circuits: {
     circuitId: string;
@@ -90,6 +97,20 @@ export interface RelayMeshObservation {
   }[];
 }
 const fail = (): never => { throw new Error('Invalid Relay Mesh protocol or configuration.'); };
+export function parseRelayMeshNodeProfile(value: unknown): RelayMeshNodeProfile {
+  const p = meshObject(value, ['runtimeId', 'displayName', 'location']);
+  if (typeof p.displayName !== 'string' || p.displayName.length > 96 || /[\u0000-\u001f\u007f]/u.test(p.displayName)) fail();
+  const location = p.location === null ? null : ((): NonNullable<RelayMeshNodeProfile['location']> => {
+    const l = meshObject(p.location, ['latitude', 'longitude', 'label', 'source', 'accuracyKm']);
+    if (typeof l.latitude !== 'number' || !Number.isFinite(l.latitude) || Math.abs(l.latitude) > 90 ||
+      typeof l.longitude !== 'number' || !Number.isFinite(l.longitude) || Math.abs(l.longitude) > 180 ||
+      typeof l.label !== 'string' || l.label.length > 128 ||
+      (l.source !== 'node' && l.source !== 'site' && l.source !== 'public-egress')) return fail();
+    return { latitude: l.latitude, longitude: l.longitude, label: l.label, source: l.source,
+      ...(l.accuracyKm === undefined ? {} : { accuracyKm: meshInteger(l.accuracyKm, 0) }) };
+  })();
+  return { runtimeId: meshString(p.runtimeId), displayName: p.displayName as string, location };
+}
 export function meshObject(value: unknown, fields: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key)))
     fail();
@@ -215,7 +236,7 @@ export function parseRelayMeshRecord(value: unknown): RelayMeshRecord {
     advertisedIngress: meshList(p.advertisedIngress).map(parseRelayMeshEndpoint), signature: meshString(p.signature) };
 }
 export function parseRelayMeshObservation(value: unknown): RelayMeshObservation {
-  const p = meshObject(value, ['protocol', 'state', 'networkId', 'identity', 'peers', 'records', 'routes', 'circuits'])
+  const p = meshObject(value, ['protocol', 'state', 'networkId', 'identity', 'peers', 'records', 'routes', 'circuits', 'publishedNodes'])
   if (p.protocol !== 1 || !['disabled', 'active'].includes(p.state as string)) fail()
   const identity = p.identity === null ? null : (() => {
     const i = meshObject(p.identity, ['peerId', 'publicKey', 'epoch'])
@@ -239,14 +260,18 @@ export function parseRelayMeshObservation(value: unknown): RelayMeshObservation 
     if (path.length < 2 || new Set(path).size !== path.length) fail()
     return { circuitId: meshString(i.circuitId), serverId: meshString(i.serverId), path }
   })
+  const publishedNodes = p.publishedNodes === undefined ? undefined : meshList(p.publishedNodes).map(value => {
+    const { peerId, viaPeerId, ...profile } = meshObject(value, ['peerId', 'viaPeerId', 'runtimeId', 'displayName', 'location']);
+    return { peerId: meshString(peerId), viaPeerId: meshString(viaPeerId), ...parseRelayMeshNodeProfile(profile) };
+  })
   const networkId = p.networkId === null ? null : meshString(p.networkId)
   if (p.state === 'disabled') {
-    if (identity !== null || networkId !== null || peers.length || records.length || routes.length || circuits.length) fail()
+    if (identity !== null || networkId !== null || peers.length || records.length || routes.length || circuits.length || publishedNodes?.length) fail()
   } else if (!identity || !networkId || records.some(r => r.networkId !== networkId) ||
     routes.some(r => r.path[0] !== identity.peerId) || circuits.some(c => !c.path.includes(identity.peerId))) fail()
-  for (const ids of [peers.map(x => x.peerId), records.map(x => x.originPeerId), routes.map(x => x.serverId), circuits.map(x => x.circuitId)])
+  for (const ids of [peers.map(x => x.peerId), records.map(x => x.originPeerId), routes.map(x => x.serverId), circuits.map(x => x.circuitId), publishedNodes?.map(x => x.peerId) ?? []])
     if (new Set(ids).size !== ids.length) fail()
-  return { protocol: 1, state: p.state as RelayMeshObservation['state'], networkId, identity, peers, records, routes, circuits }
+  return { protocol: 1, state: p.state as RelayMeshObservation['state'], networkId, identity, peers, records, routes, circuits, ...(publishedNodes ? { publishedNodes } : {}) }
 }
 export function parseRelayMeshRoute(value: unknown): RelayMeshRoute {
   const i = meshObject(value, ['serverId', 'originPeerId', 'publisherGeneration', 'path', 'hops', 'rttMs', 'advertisedIngress']);

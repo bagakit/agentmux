@@ -125,10 +125,12 @@ export class AgentMuxControlServer {
   readonly path: string
   localMeshPeer() { return this.relayGateway.localPeer() }
   constructor(private readonly options: AgentMuxControlServerOptions = {}, path?: string) {
-    this.relayGateway = new CoreRelayGateway(options.relayGateway, options.meshState, options.meshEndpoint ? { source: options.meshEndpoint, server: this } : undefined)
+    this.relayGateway = new CoreRelayGateway(options.relayGateway, options.meshState, options.meshEndpoint ? { source: options.meshEndpoint, server: this } : undefined,
+      options.nodePublishing?.meshProfile?.bind(options.nodePublishing))
     this.path = path ?? options.socketPath ?? defaultAgentMuxControlSocketPath()
     this.publication = new ControlEndpointPublication(this.path, socket => this.accept(socket), options.onControlEndpointState)
-    this.service = new AgentMuxRpcService({ ...options, endpoint: { transport: 'unix', path: this.path }, endpointPublication: () => this.publication.state(), relayInspection: () => this.relayGateway.inspect(), meshNetwork: this.relayGateway })
+    this.service = new AgentMuxRpcService({ ...options, endpoint: { transport: 'unix', path: this.path }, endpointPublication: () => this.publication.state(), relayInspection: () => this.relayGateway.inspect(), meshNetwork: this.relayGateway,
+      nodePublicationChanged: () => this.relayGateway.refreshNodeProfile() })
     this.dispatcher = new AgentMuxRpcDispatcher(this.service)
     if (options.http && (!options.http.host || !Number.isInteger(options.http.port) || options.http.port < 0 || options.http.port > 65535 ||
       (!options.http.authorize && (typeof options.http.token !== 'string' || !options.http.token || /[\r\n]/u.test(options.http.token))) ||

@@ -381,6 +381,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   /** Borrow existing SDK clients. Their lifecycle remains with their host. */
   meshNetwork?: MeshNetworkPort
   nodePublishing?: NodePublishingPort
+  nodePublicationChanged?(): void
   /** Complete configured locator scope, including routes without a prepared client. Never starts a client. */
   nodeLocatorHosts?(): readonly string[] | Promise<readonly string[]>
   /** Omitted selector reads the existing cache; a qualified owner may join exact Host initialization. The selector grants no authority. */
@@ -2405,7 +2406,11 @@ export class AgentMuxRpcService {
         const { target, ...original } = policyInput
         if (!target || target.hostId === 'local') {
           if (target && this.ports.nodePublishing) await this.ports.nodePublishing.call('node.inspect', { hostId: 'local', expectedRuntimeId: target.expectedRuntimeId }, context.signal)
-          if (this.ports.nodePublishing) return parseNodePublishingResult(policyMethod, await this.ports.nodePublishing.call(policyMethod, original, context.signal), policyInput) as AgentMuxRpcResult<M>
+          if (this.ports.nodePublishing) {
+            const result = parseNodePublishingResult(policyMethod, await this.ports.nodePublishing.call(policyMethod, original, context.signal), policyInput)
+            if (result.operation?.status === 'confirmed') this.ports.nodePublicationChanged?.()
+            return result as AgentMuxRpcResult<M>
+          }
         } else {
           return await this.callSelectedOperator(target, policyMethod, original, context,
             async () => { if (caller) await this.authenticated(context) }, (result, owner) => {

@@ -1,13 +1,13 @@
 import { createServer, type Server } from 'node:http'
 import { createRelayRouter } from './routing-server.js'
 import { RelayMeshNetwork } from './mesh-network.js'
-import { parseRelayMeshConfiguration, type RelayMeshConfiguration } from './mesh-protocol.js'
+import { parseRelayMeshConfiguration, type RelayMeshConfiguration, type RelayMeshNodeProfile } from './mesh-protocol.js'
 import { createPublisherAdmission, type RelayPublisherGrant } from './publisher-admission.js'
 
 export { hashPublisherToken, type RelayPublisherGrant } from './publisher-admission.js'
 export type { RelayConnectionInfo } from './routing-server.js'
 export { createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshDialFailure } from './mesh-protocol.js'
-export type { RelayMeshConfiguration, RelayMeshObservation, RelayMeshRoute, RelayMeshIdentity, RelayMeshEndpoint, RelayMeshMember, RelayMeshDialFailure } from './mesh-protocol.js'
+export type { RelayMeshConfiguration, RelayMeshObservation, RelayMeshRoute, RelayMeshIdentity, RelayMeshEndpoint, RelayMeshMember, RelayMeshDialFailure, RelayMeshNodeProfile, RelayMeshPublishedNode } from './mesh-protocol.js'
 export { acquireRelayMeshIdentity, inspectRelayMeshState, reconcileRelayMeshState } from './mesh-state.js'
 export type { RelayMeshStateInspection } from './mesh-state.js'
 
@@ -37,7 +37,7 @@ export function parseRelayGatewayConfiguration(value: unknown): RelayGatewayConf
 }
 
 /** One volatile routing/network owner, usable before or without HTTP listening. */
-export function createRelayGateway(input: RelayGatewayOptions) {
+export function createRelayGateway(input: RelayGatewayOptions, nodeProfile?: () => Promise<RelayMeshNodeProfile | null>) {
   let options = structuredClone(input)
   let admission = createPublisherAdmission(input.publishers)
   let mesh: RelayMeshNetwork | undefined
@@ -46,7 +46,7 @@ export function createRelayGateway(input: RelayGatewayOptions) {
     canRouteClient: id => Boolean(mesh?.resolvePublisher(id)),
     openRemoteClient: (id,signal) => mesh!.openClient(id,signal), publisherChanged: () => mesh?.publisherChanged() })
   mesh = new RelayMeshNetwork({ publishers: router.localPublishers, bridge: router.bridge,
-    acceptClient: (id,socket) => router.acceptClient(id,socket,{},true) },input.mesh)
+    acceptClient: (id,socket) => router.acceptClient(id,socket,{},true), ...(nodeProfile ? { nodeProfile } : {}) },input.mesh)
   let stopped = false
   return {
     attach(server: Server) {
@@ -63,6 +63,7 @@ export function createRelayGateway(input: RelayGatewayOptions) {
       for(const publisher of changed) router.revokePublisher(publisher.serverId)
     },
     inspectMesh: () => mesh!.inspect(), inspectMeshDialFailure: (peerId: string) => mesh!.inspectDialFailure(peerId),
+    refreshNodeProfile: () => mesh!.refreshNodeProfile(),
     resolvePublisher: (serverId:string) => mesh!.resolvePublisher(serverId),
     connectionInfo: router.connectionInfo,
     async stop(): Promise<void> { if(stopped)return;stopped=true;await mesh!.stop();await router.stop() },

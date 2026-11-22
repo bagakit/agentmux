@@ -52,7 +52,23 @@ export class NodePublishingOwner implements NodePublishingPort {
         try { await (this.options.write ?? durableWriteFile)(path, JSON.stringify(value) + '\n', { requireDirectorySync: true }); }
         finally { if (path === this.file) this.reading = undefined; }
     }
-    private node(state: State) { return { runtimeId: this.options.runtimeId, ownerInstanceId: this.options.ownerInstanceId, alias: state.policy.alias }; }
+    private node(state: State) {
+        const { alias, displayName } = state.policy;
+        return { runtimeId: this.options.runtimeId, ownerInstanceId: this.options.ownerInstanceId, alias,
+            ...(displayName === undefined ? {} : { displayName }) };
+    }
+    async meshProfile(): Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null> {
+        const original = await this.state();
+        const runtimeId = this.options.runtimeId;
+        if (!original.policy.shareMeshProfile) return { runtimeId, displayName: '', location: null };
+        const published = await this.locations.read(runtimeId, original.policy.mapLocation);
+        if ((await this.state()).revision !== original.revision) return null;
+        const location = published && {
+            ...published, latitude: Math.round(published.latitude), longitude: Math.round(published.longitude),
+            accuracyKm: Math.max(80, published.accuracyKm ?? 0),
+        };
+        return { runtimeId, displayName: original.policy.displayName ?? '', location };
+    }
     private root(state: State, original: Root): NodeRootReference { return { runtimeId: this.options.runtimeId, rootId: original.id, policyRevision: state.revision }; }
     private parse(value: unknown): State {
         const v = value as State;
@@ -129,6 +145,8 @@ export class NodePublishingOwner implements NodePublishingPort {
             const policy = parseNodePublishingPolicy(input.policy);
             // An older operator may submit only the fields it understands.
             if (current.policy.mapLocation && !policy.mapLocation) policy.mapLocation = current.policy.mapLocation;
+            if (current.policy.displayName !== undefined && policy.displayName === undefined) policy.displayName = current.policy.displayName;
+            if (current.policy.shareMeshProfile !== undefined && policy.shareMeshProfile === undefined) policy.shareMeshProfile = current.policy.shareMeshProfile;
             policy.allowedPaths = policy.allowedPaths.map(p => resolve(p));
             policy.deniedPaths = policy.deniedPaths.map(p => resolve(p));
             policy.defaultPath = policy.defaultPath === null ? null : resolve(policy.defaultPath);

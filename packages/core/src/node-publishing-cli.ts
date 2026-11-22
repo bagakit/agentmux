@@ -15,7 +15,7 @@ const summaries: Record<NodePublishingMethod, string> = {
     'node.resolve': 'Match a published Node locator or pin its original Runtime across rename.'
 };
 const inputs: Record<NodePublishingMethod, string> = {
-    'settings.node.inspect': '{operationId?,target?:{hostId,expectedRuntimeId}}', 'settings.node.configure': '{target?:{hostId,expectedRuntimeId},expectedRevision,operationId,policy:{alias,shareResources,allowedPaths,deniedPaths,defaultPath,mapLocation?:{coordinates,label,estimatePublicEgress}}}',
+    'settings.node.inspect': '{operationId?,target?:{hostId,expectedRuntimeId}}', 'settings.node.configure': '{target?:{hostId,expectedRuntimeId},expectedRevision,operationId,policy:{alias,displayName?,shareMeshProfile?,shareResources,allowedPaths,deniedPaths,defaultPath,mapLocation?:{coordinates,label,estimatePublicEgress}}}',
     'settings.node.resources': '{}', 'node.inspect': '{hostId,expectedRuntimeId?}', 'node.location': '{hostId,expectedRuntimeId?}', 'node.resources': '{hostId,expectedRuntimeId?} or {relayEdgeId,expectedRuntimeId}',
     'node.files.list': '{hostId,expectedRuntimeId?,root:{runtimeId,rootId,policyRevision},path,offset?,limit?,expectedRevision?}',
     'node.files.read': '{hostId,expectedRuntimeId?,root:{runtimeId,rootId,policyRevision},path,offset?,maxBytes?,expectedRevision?}',

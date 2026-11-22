@@ -98,7 +98,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
   private allowedDeviceKeys = new Set<string>()
   private readonly endpointReaders = new Set<{ publicKey: string; controller: AbortController }>()
   private application: Promise<void> = Promise.resolve()
-  constructor(private readonly source: AgentMuxRelayGatewaySource | undefined, private readonly meshState?: { directory: string; owner: MeshOwner; write?: typeof import('./durable-write.js').durableWriteFile }, private readonly localEndpoint?: { source: AgentMuxMeshEndpointSource; server: Pick<AgentMuxControlServer, 'openAuthenticatedFrames'> }) {
+  constructor(private readonly source: AgentMuxRelayGatewaySource | undefined, private readonly meshState?: { directory: string; owner: MeshOwner; write?: typeof import('./durable-write.js').durableWriteFile }, private readonly localEndpoint?: { source: AgentMuxMeshEndpointSource; server: Pick<AgentMuxControlServer, 'openAuthenticatedFrames'> }, private readonly nodeProfile?: () => Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null>) {
     this.state = { state: source === undefined ? 'disabled' : 'starting' }
     this.endpointObservation = { state: localEndpoint ? 'unavailable' : 'not-provided', ...(localEndpoint ? { issue: { code: 'MESH_ENDPOINT_DISABLED', message: 'Enable this original Host endpoint through explicit Mesh settings and allowed device keys.' } } : {}) }
     if (meshState) this.settings = new MeshNetworkState({ ...meshState, signal: this.shutdown.signal, validate: async config => {
@@ -192,7 +192,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     const config = configuration(source)
     const next = await this.listener(config.listen, config.listen ?? 'borrowed')
     if (this.shutdown.signal.aborted || this.desiredRevision !== null) { if (next.owned) next.server.close(() => {}); return }
-    this.runtime = createRelayGateway({ publishers: config.publishers })
+    this.runtime = createRelayGateway({ publishers: config.publishers }, this.nodeProfile)
     this.installListener(next); this.sourceKind = 'static'
   }
   private adopt(state: { revision: string; configuration: MeshNetworkConfiguration }) {
@@ -265,7 +265,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     try {
       this.shutdown.signal.throwIfAborted()
       if (this.runtime) await this.runtime.configure({ publishers, ...(mesh ? { mesh } : {}) })
-      else this.runtime = createRelayGateway({ publishers, ...(mesh ? { mesh } : {}) })
+      else this.runtime = createRelayGateway({ publishers, ...(mesh ? { mesh } : {}) }, this.nodeProfile)
       this.shutdown.signal.throwIfAborted()
       this.installListener(next)
       this.allowedDeviceKeys = new Set(config.endpointAccess.allowedClientKeys)
@@ -276,6 +276,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
       this.activeMesh = mesh
       this.activeRevision = state.revision; this.activeConfiguration = structuredClone(config); this.sourceKind = 'managed'
       this.applyState = { state: config.role === 'disabled' ? 'disabled' : 'active' }
+      if (config.role !== 'disabled') this.refreshNodeProfile()
       if (config.role !== 'disabled' && this.localEndpoint) this.scheduleEndpoint(state.revision)
     } catch (error) { if (next?.owned && next.server !== this.activeListener?.server) { next.server.close(() => {}); this.listeners.delete(next.server) }; throw error }
   }
@@ -300,6 +301,8 @@ export class CoreRelayGateway implements MeshNetworkPort {
       })
     }).catch(() => {})
   }
+  refreshNodeProfile(): void { this.runtime?.refreshNodeProfile() }
+
   private inspection(peerId?: string): MeshNetworkInspection {
     if (!this.meshState) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
     const network = this.runtime?.inspectMesh() ?? null, configuredOrigins = this.activeConfiguration?.role !== 'disabled' ? this.activeConfiguration?.members.length ?? 0 : 0

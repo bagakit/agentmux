@@ -3,6 +3,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { SERVER_SOCKET_MAX_PAYLOAD } from './routing-server.js';
 import { meshCanonical, meshInteger, meshList, meshObject, meshString, parseRelayMeshConfiguration, parseRelayMeshRecord, parseRelayMeshRoute, relayMeshDialSystemCode, signMesh, verifyMesh, type RelayMeshConfiguration, type RelayMeshDialFailure, type RelayMeshDialIssue, type RelayMeshEndpoint, type RelayMeshObservation, type RelayMeshRecord, type RelayMeshRoute } from './mesh-protocol.js';
+import { parseRelayMeshNodeProfile, relayMeshPeerId, type RelayMeshNodeProfile, type RelayMeshPublishedNode } from './mesh-protocol.js';
+const directoryHeader = 'x-agentmux-mesh-directory';
+type NodeProfileBody = { networkId: string; peerId: string; publicKey: string; epoch: number; revision: number; profile: RelayMeshNodeProfile };
+type SignedNodeProfile = NodeProfileBody & { signature: string };
 type Hello = {
   type: 'hello';
   networkId: string;
@@ -20,6 +24,7 @@ type Link = {
   local: Hello;
   remote?: Hello;
   active: boolean;
+  directory?: true;
   connectionId: string;
   rttMs: number;
   started: number;
@@ -68,6 +73,7 @@ export interface RelayMeshPorts {
   }[];
   acceptClient(serverId: string, socket: WebSocket): void;
   bridge(source: WebSocket, opening: (signal: AbortSignal) => Promise<WebSocket>): () => void;
+  nodeProfile?(): Promise<RelayMeshNodeProfile | null>;
 }
 const nonce = () => randomBytes(24).toString('base64url');
 const failure = () => new Error('The original Relay Mesh circuit is unavailable; encrypted payload is not replayed.');
@@ -81,6 +87,11 @@ export class RelayMeshNetwork {
   private readonly links = new Map<string, Link>();
   private readonly candidates = new Set<Link>();
   private readonly records = new Map<string, RelayMeshRecord>();
+  private readonly nodeProfiles = new Map<string, { from: Link; value: SignedNodeProfile }>();
+  private ownNodeProfile?: SignedNodeProfile;
+  private profileReading = false;
+  private profileDirty = false;
+  private profileRevision = 0;
   private readonly circuits = new Map<string, Circuit>();
   private readonly openings = new Map<string, Opening>();
   private readonly dataDials = new Set<{ socket: WebSocket; current(): void }>();
@@ -94,8 +105,12 @@ export class RelayMeshNetwork {
   private readonly chosen = new Map<string, RelayMeshRoute>();
   private revision = 0;
   private stopped = false;
-  constructor(private readonly ports: RelayMeshPorts, config?: RelayMeshConfiguration) { if (config)
-    this.configure(config); }
+  constructor(private readonly ports: RelayMeshPorts, config?: RelayMeshConfiguration) {
+    this.controls.on('headers', (headers, request) => {
+      if (request.headers[directoryHeader] === '1') headers.push(directoryHeader + ': 1');
+    });
+    if (config) this.configure(config);
+  }
   configure(value?: RelayMeshConfiguration): void {
     const next = value === undefined ? undefined : parseRelayMeshConfiguration(value);
     if (this.stopped)
@@ -132,6 +147,8 @@ export class RelayMeshNetwork {
         circuit.socket.terminate();
     if (!next) {
       this.records.clear();
+      this.nodeProfiles.clear();
+      delete this.ownNodeProfile;
       this.chosen.clear();
       return;
     }
@@ -166,8 +183,9 @@ export class RelayMeshNetwork {
     const attempt = this.retryCounts.get(peerId) ?? 0, endpoint = peer.endpoints[attempt % peer.endpoints.length];
     if (!endpoint)
       return;
-    const ws = new WebSocket(endpointUrl(endpoint, '/mesh'), { headers: { 'x-agentmux-mesh-peer': config.identity.peerId }, maxPayload: 1024 * 1024, perMessageDeflate: false });
+    const ws = new WebSocket(endpointUrl(endpoint, '/mesh'), { headers: { 'x-agentmux-mesh-peer': config.identity.peerId, [directoryHeader]: '1' }, maxPayload: 1024 * 1024, perMessageDeflate: false });
     const link = this.makeLink(ws, peerId, endpoint);
+    ws.once('upgrade', response => { if (response.headers[directoryHeader] === '1') link.directory = true; });
     ws.once('unexpected-response', (_request, response) => {
       const status = response.statusCode;
       if (status !== undefined && status >= 100 && status <= 599 && status !== 101)
@@ -222,6 +240,7 @@ export class RelayMeshNetwork {
       clearTimeout(link.timeout);
       clearInterval(link.timer);
       this.candidates.delete(link);
+      for (const [origin, profile] of this.nodeProfiles) if (profile.from === link) this.nodeProfiles.delete(origin);
       if (link.endpoint && !link.dialCancelled && !link.active && !this.stopped && !this.links.has(peerId) && this.hasDialEndpoint(peerId, link.endpoint)) {
         const issue = link.dialIssue ?? { stage: link.upgraded ? 'mesh-authentication' : 'transport', reason: 'closed' };
         this.dialFailures.set(peerId, { ...issue, endpoint: link.endpoint, observedAt: Date.now() });
@@ -291,12 +310,25 @@ export class RelayMeshNetwork {
       this.publish();
       for (const record of this.records.values())
         this.send(link, { type: 'record', record });
+      if (link.directory) {
+        if (this.ownNodeProfile) this.sendNodeProfile(link, this.ownNodeProfile);
+        for (const { from, value } of this.nodeProfiles.values()) {
+          if (from.peerId === value.peerId && this.profileSourceCurrent(from, value))
+            this.sendNodeProfile(link, value);
+        }
+        this.refreshNodeProfile();
+      }
       return;
     }
     if (this.links.get(link.peerId) !== link)
       throw failure();
     if (frame.type === 'record') {
       this.adoptRecord(frame.record, link);
+      return;
+    }
+    if (frame.type === 'node-profile' && link.directory) {
+      // An optional display record has no control authority or effect on a healthy circuit.
+      try { this.adoptNodeProfile(frame.record, link); } catch { /* unconfirmed metadata is omitted */ }
       return;
     }
     const requestId = meshString(frame.requestId);
@@ -389,6 +421,61 @@ export class RelayMeshNetwork {
     for (const link of this.links.values())
       this.send(link, { type: 'record', record });
   }
+  refreshNodeProfile(): void {
+    const config = this.config, read = this.ports.nodeProfile;
+    if (this.stopped || !config || !read) return;
+    if (this.profileReading) { this.profileDirty = true; return; }
+    this.profileReading = true;
+    void Promise.resolve().then(read).then(value => {
+      if (!value || this.stopped || this.config !== config) return;
+      const profile = parseRelayMeshNodeProfile(value);
+      if (!profile.displayName && !profile.location && !this.ownNodeProfile) return;
+      if (this.ownNodeProfile && meshCanonical(this.ownNodeProfile.profile) === meshCanonical(profile)) return;
+      const body = { networkId: config.networkId, peerId: config.identity.peerId, publicKey: config.identity.publicKey,
+        epoch: config.identity.epoch, revision: ++this.profileRevision, profile };
+      const signed = { ...body, signature: signMesh(body, config.identity) };
+      this.ownNodeProfile = signed;
+      for (const link of this.links.values()) this.sendNodeProfile(link, signed);
+    }).catch(() => {}).finally(() => {
+      this.profileReading = false;
+      if (this.profileDirty) { this.profileDirty = false; this.refreshNodeProfile(); }
+    });
+  }
+  private sendNodeProfile(link: Link, record: SignedNodeProfile): void {
+    if (link.directory && link.ws.bufferedAmount < 1024 * 1024) this.send(link, { type: 'node-profile', record });
+  }
+  private profileSourceCurrent(from: Link, value: NodeProfileBody): boolean {
+    if (this.links.get(from.peerId) !== from) return false;
+    if (from.peerId === value.peerId) return from.remote?.epoch === value.epoch;
+    const advertisement = this.records.get(from.peerId);
+    return advertisement?.epoch === from.remote?.epoch &&
+      advertisement?.neighbors.some(peer => peer.peerId === value.peerId && peer.peerEpoch === value.epoch) === true;
+  }
+  private adoptNodeProfile(input: unknown, from: Link): void {
+    const config = this.config!;
+    const p = meshObject(input, ['networkId', 'peerId', 'publicKey', 'epoch', 'revision', 'profile', 'signature']);
+    const body: NodeProfileBody = { networkId: meshString(p.networkId), peerId: meshString(p.peerId), publicKey: meshString(p.publicKey),
+      epoch: meshInteger(p.epoch), revision: meshInteger(p.revision), profile: parseRelayMeshNodeProfile(p.profile) };
+    if (body.networkId !== config.networkId || body.peerId === config.identity.peerId || !this.profileSourceCurrent(from, body)) return;
+    const prior = this.nodeProfiles.get(body.peerId);
+    if (prior && this.profileSourceCurrent(prior.from, prior.value) && (prior.from.peerId === body.peerId && from.peerId !== body.peerId ||
+      prior.value.epoch > body.epoch || prior.value.epoch === body.epoch && prior.value.revision >= body.revision)) return;
+    if (relayMeshPeerId(body.publicKey) !== body.peerId || !verifyMesh(body, p.signature, body.publicKey)) return;
+    const value = { ...body, signature: meshString(p.signature) };
+    this.nodeProfiles.set(body.peerId, { from, value });
+    if (from.peerId === body.peerId) {
+      for (const link of this.links.values()) if (link !== from) this.sendNodeProfile(link, value);
+    }
+  }
+  private publishedNodes(): RelayMeshPublishedNode[] {
+    const own = this.ownNodeProfile;
+    const nodes = own && (own.profile.displayName || own.profile.location) ? [{ ...own.profile, peerId: own.peerId, viaPeerId: own.peerId }] : [];
+    for (const [peerId, { from, value }] of this.nodeProfiles) {
+      if (!this.profileSourceCurrent(from, value)) { this.nodeProfiles.delete(peerId); continue; }
+      if (value.profile.displayName || value.profile.location) nodes.push({ ...value.profile, peerId, viaPeerId: from.peerId });
+    }
+    return nodes.sort((a, b) => a.peerId.localeCompare(b.peerId));
+  }
   private adoptRecord(value: unknown, sender: Link): void {
     const config = this.config!, record = parseRelayMeshRecord(value), pin = config.members.find(m => m.peerId === record.originPeerId);
     if (record.networkId !== config.networkId)
@@ -407,6 +494,7 @@ export class RelayMeshNetwork {
     if (prior && (record.epoch < prior.epoch || record.epoch === prior.epoch && record.revision <= prior.revision))
       return;
     this.records.set(record.originPeerId, record);
+    for (const [id, profile] of this.nodeProfiles) if (profile.from === sender && !this.profileSourceCurrent(sender, profile.value)) this.nodeProfiles.delete(id);
     for (const link of this.links.values())
       if (link !== sender)
         this.send(link, { type: 'record', record });
@@ -635,7 +723,11 @@ export class RelayMeshNetwork {
         deny();
         return;
       }
-      this.controls.handleUpgrade(request, socket, head, ws => { const link = this.makeLink(ws, peerId); this.begin(link); });
+      this.controls.handleUpgrade(request, socket, head, ws => {
+        const link = this.makeLink(ws, peerId);
+        if (request.headers[directoryHeader] === '1') link.directory = true;
+        this.begin(link);
+      });
     }
     else {
       const authorization = request.headers.authorization, token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '', r = this.reservations.get(token);
@@ -657,9 +749,11 @@ export class RelayMeshNetwork {
     throw new Error('Mesh listener already attached.'); this.attachments.add(server); server.on('upgrade', this.upgrade); return { detach: () => { this.attachments.delete(server); server.removeListener('upgrade', this.upgrade); } }; }
   inspect(): RelayMeshObservation {
     const c = this.config;
+    const publishedNodes = c ? this.publishedNodes() : [];
     return structuredClone({ protocol: 1, state: c ? 'active' : 'disabled', networkId: c?.networkId ?? null, identity: c ? { peerId: c.identity.peerId, publicKey: c.identity.publicKey, epoch: c.identity.epoch } : null,
       peers: c?.peers.map(p => { const l = this.links.get(p.peerId); return { peerId: p.peerId, state: l ? 'connected' : this.retries.has(p.peerId) ? 'disconnected' : 'connecting', connectionId: l?.connectionId ?? null, rttMs: l?.rttMs ?? null }; }) ?? [],
-      records: [...this.records.values()], routes: this.routes(), circuits: [...this.circuits.values()].map(({ socket: _socket, ...publicCircuit }) => publicCircuit) }) as RelayMeshObservation;
+      records: [...this.records.values()], routes: this.routes(), circuits: [...this.circuits.values()].map(({ socket: _socket, ...publicCircuit }) => publicCircuit),
+      ...(publishedNodes.length ? { publishedNodes } : {}) }) as RelayMeshObservation;
   }
   async stop(): Promise<void> {
     if (this.stopped)
