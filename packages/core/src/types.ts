@@ -1932,7 +1932,7 @@ export type AgentMuxClientEvent = (
   | { type: 'session-observation-state'; observation: AgentMuxHostedSessionObservation; evidence: AgentMuxEvidence }
   /** Original journal change; live=false is initial/recovered catch-up, never a fresh user alert. */
   | { type: 'agent-message-changed'; messageId: string; sequence: number; messageSequence: number; live: boolean;
-      recordKind: 'message' | 'delivery' | 'delivery-issue' | 'message-peer-inbox' | 'dispatch-open' | 'dispatch-event' | 'a2a-notification' | 'a2a-notification-result';
+      recordKind: 'message' | 'delivery' | 'delivery-issue' | 'message-peer-inbox' | 'dispatch-open' | 'dispatch-event' | 'a2a-notification' | 'a2a-notification-result' | 'a2a-reference-settled';
       senderSessionId: string; recipientSessionId: string }
   /** Derived journal observation for human reading; never Input or Agent consumption authority. */
   | { type: 'agent-message-observation'; state: 'available' | 'unavailable'; code?: string; message?: string }

@@ -68,7 +68,8 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
     const metadata = message.notification?.notificationId === intent.operationId ? message.notification : undefined
     const confirmed = metadata?.state === 'submitted'
     // A missing association cannot establish this retained manual operation's outcome.
-    const metadataState = !metadata || metadata.state === 'inbox-only' ? undefined : metadata.state === 'unassociated' ? 'unconfirmed' : metadata.state
+    const metadataState = !metadata || metadata.state === 'inbox-only' || metadata.state === 'automatic-settled' ? undefined
+      : metadata.state === 'unassociated' ? 'unconfirmed' : metadata.state
     const state = confirmed ? 'submitted' : observation?.state ?? metadataState ?? 'unchecked'
     const observedTime = observation?.state === state ? observation.resultRecordedAt : undefined
     const recordedTime = metadata?.state === state ? metadata.resultRecordedAt ?? undefined : undefined

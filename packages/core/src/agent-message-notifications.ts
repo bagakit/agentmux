@@ -74,6 +74,12 @@ export class AgentMuxMessageNotifications {
     this.changed(agentSessionId)
   }
 
+  /** Retiring a frozen, unclaimed batch releases its other references at this same idle opportunity. */
+  referencesChanged(agentSessionId: string): void {
+    this.attempted.delete(agentSessionId)
+    this.changed(agentSessionId)
+  }
+
   changed(agentSessionId: string): void {
     if (this.disposed || !this.recipients.has(agentSessionId) || !this.deps.connected()) return
     const existing = this.drains.get(agentSessionId)
@@ -185,8 +191,22 @@ export class AgentMuxMessageNotifications {
     } catch (error) { this.deps.unavailable(agentSessionId, error, session.run) }
     finally { if (!notice) this.deps.abstainTurnEnd?.(callback) }
     if (!notice) return
-    let written: 'written' | 'unknown' | 'closed'
-    try { written = await this.deps.answerTurnEnd!(callback, callback.decision.output(notice.wire, notice.notificationId)) } catch { written = 'unknown' }
+    let response: Promise<'written' | 'unknown' | 'closed'> | undefined
+    try {
+      const selected = notice
+      const output = callback.decision.output(selected.wire, selected.notificationId)
+      const started = await this.deps.queue.startTurnEndNotification(selected.notificationId, () => {
+        response = this.deps.answerTurnEnd!(callback, output).catch(() => 'unknown')
+      })
+      if (!started) { this.deps.abstainTurnEnd?.(callback); return }
+    } catch (error) {
+      if (!response) {
+        this.deps.abstainTurnEnd?.(callback)
+        this.deps.unavailable(agentSessionId, error, session.run)
+        return
+      }
+    }
+    const written = await response
     try {
       // Written is the original connection's complete response, the same strength as an accepted
       // input byte; it never claims that the model read the notice. A native queue reports its own

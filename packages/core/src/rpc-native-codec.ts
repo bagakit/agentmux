@@ -246,6 +246,7 @@ function notificationStatus(value: unknown, envelope: ReturnType<typeof validate
     record(status, ['state']); string(envelope.senderRuntimeId); string(envelope.recipientRuntimeId)
     return
   }
+  if (status.state === 'automatic-settled') { record(status, ['state']); return }
   member(status.state, ['pending', 'submitted', 'unconfirmed', 'not-applied'])
   // The automatic path describes only a reference still waiting for one, never a prepared notice.
   if (status.automatic !== undefined && (member(status.automatic, ['idle-queue', 'turn-end', 'none']), status.state !== 'pending' || status.key !== undefined)) fail()

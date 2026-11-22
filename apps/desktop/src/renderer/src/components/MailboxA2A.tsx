@@ -36,6 +36,7 @@ export function a2aMessageDeliveryLabel(message: MessageDelivery): string {
   return state === 'submitted' ? 'Saved to inbox · Notification submitted'
     : state === 'unconfirmed' ? 'Saved to inbox · Notification unconfirmed'
     : state === 'inbox-only' ? 'Saved to inbox · Inbox only'
+    : state === 'automatic-settled' ? 'Saved to inbox · Automatic reminder settled'
     : state === 'not-applied' ? 'Saved to inbox · Notification not applied'
     : state === 'pending' ? message.notification?.notificationId ? 'Saved to inbox · Notification pending' : `Saved to inbox · ${awaiting(message).label}` : 'Saved to inbox'
 }
@@ -46,6 +47,7 @@ function a2aMessageStatus(message: MessageDelivery): string | undefined {
     const state = message.notification?.state
     return state === 'unconfirmed' ? 'Notification unconfirmed'
       : state === 'inbox-only' ? 'Inbox only'
+      : state === 'automatic-settled' ? 'Reminder settled'
       : state === 'not-applied' ? 'Notification not applied'
       : state === 'pending' ? message.notification?.notificationId ? 'Notification pending' : awaiting(message).status : undefined
   }

@@ -30,6 +30,7 @@ export interface GoalDelegationCorePort {
   readDispatch?(hostId: string, sourceMessageId: string): Promise<AgentMuxRpcResult<'message.dispatch.read'>>
   syncDispatch?(ownerHostId: string, sourceMessageId: string, workerHostId: string): Promise<AgentMuxRpcResult<'message.dispatch.sync'>>
   retainRetiredLocalReply?: import('@agentmux/core').AgentMuxClient['retainRetiredLocalReply']
+  settleAutomaticMessageReference?: import('@agentmux/core').AgentMuxClient['settleAutomaticMessageReference']
   observeRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
 }
 /** Original Demand owner and original Host clients; no private journal or second queue. */
@@ -270,6 +271,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
             ? { ownerRuntimeId: observed.source.envelope.senderRuntimeId, workerRuntimeId: observed.source.envelope.recipientRuntimeId } : undefined)
       }
     }
+    let notificationSettlement: GoalDelegationResult['notificationSettlement']
     if (method === 'goal.report' || method === 'goal.collect') {
       const request = input as GoalDelegationParamsMap['goal.report'] | GoalDelegationParamsMap['goal.collect']
       const saved = await this.demands.inspectDelegation(input.goalId, request.operationId)
@@ -355,6 +357,18 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           }) : undefined
           await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor, reviewer)
         }
+        if (authority.actor.kind === 'agent' && originalOwner) {
+          const { operationId, replyMessageId: messageId } = collection
+          try {
+            if (saved.hostId !== 'local' || !this.core?.settleAutomaticMessageReference) throw new AgentMuxError(
+              'The original Inbox notification owner is unavailable at this Goal owner.', 'CONTROL_UNAVAILABLE')
+            await this.core.settleAutomaticMessageReference({ messageId, operationId, recipientSessionId: saved.ownerAgentSessionId,
+              sourceMessageId: saved.sourceMessageId })
+            notificationSettlement = { messageId, operationId, state: 'confirmed' }
+          } catch (error) {
+            notificationSettlement = { messageId, operationId, state: 'unconfirmed', issue: error instanceof Error ? error.message : String(error) }
+          }
+        }
       }
     }
     const goal = await this.demands.get(input.goalId)
@@ -369,6 +383,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     const address = owner && goal.plan ? hostGoalAddress(goal, owner) : undefined
     const ticketLinks = address && goal.plan ? goal.plan.nodes.map(node => formatGoalTicketLink(goal.id, address, node.id)) : undefined
     const result: GoalDelegationResult = { ...(address && ticketLinks ? { address, ticketLinks } : {}), goalId: goal.id, goalUpdatedAt: goal.updatedAt, delegations: goal.delegations ?? [], ...plan,
+      ...(notificationSettlement ? { notificationSettlement } : {}),
       ...(passRecorded ? { passRecorded: true } : {}),
       goalState: { status, supervisorSessionId: goal.supervisorSessionId, ...(goal.alignment ? { alignment: goal.alignment } : {}) },
       ...(startObservations ? { dispatches: goal.dispatches ?? [], startObservations } : {}),

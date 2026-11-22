@@ -9563,6 +9563,12 @@ export class AgentMuxClient {
       ...(submitted ? {} : { reason: 'The original input owner confirmed this whole notification input was not applied.' }) }, inputOrigin, input: record }
   }
 
+  /** Original Host workflow only. The caller has already saved its exact business action. */
+  async settleAutomaticMessageReference(input: Parameters<DurableAgentMuxMessageQueue['settleAutomaticReference']>[0]): Promise<void> {
+    if (await this.messageQueue.settleAutomaticReference(input, async key => Boolean(await this.inspectAgentPromptSubmission(key))))
+      this.messageNotifications.referencesChanged(input.recipientSessionId)
+  }
+
   private async submitMessageNotification(notice: AgentMuxMessageNotification, context?: AgentInputCallContext,
     authority?: import('./prompt-submission.js').AgentPromptInputAuthority): Promise<void> {
     if (notice.state === 'submitted' || notice.state === 'not-applied') return
@@ -9593,6 +9599,7 @@ export class AgentMuxClient {
       if (submitted(receipt)) await this.messageQueue.recordNotificationResult(notice.notificationId, 'submitted')
       else await this.messageQueue.recordNotificationResult(notice.notificationId, 'unconfirmed', 'The original input owner has not confirmed notification admission.')
     } catch (error) {
+      if ((await this.messageQueue.readNotification(notice.notificationId))?.state === 'not-applied') return
       const reason = error instanceof Error ? error.message : String(error)
       const receipt = await inspect()
       if (submitted(receipt)) { await this.messageQueue.recordNotificationResult(notice.notificationId, 'submitted'); return }

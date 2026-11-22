@@ -163,6 +163,9 @@ export const messageNotificationJournalSchema = `
   );
   CREATE INDEX IF NOT EXISTS a2a_notification_unfinished ON a2a_notifications(recipient_id, run_id) WHERE active=1;
   CREATE INDEX IF NOT EXISTS a2a_notification_messages ON a2a_message_notifications(notification_id);
+  CREATE TABLE IF NOT EXISTS a2a_settled_references (
+    message_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE
+  ) WITHOUT ROWID;
 `
 
 /** Derived unresolved reference links over original notices/results, including pre-existing journals. */
@@ -204,6 +207,9 @@ export const messageObservationJournalSchema = `
   CREATE TRIGGER IF NOT EXISTS message_peer_inbox_observation_record_insert AFTER INSERT ON records
     WHEN json_extract(NEW.json, '$.kind') = 'message-peer-inbox'
     BEGIN INSERT OR IGNORE INTO message_observation_records VALUES (NEW.sequence); END;
+  CREATE TRIGGER IF NOT EXISTS message_reference_settlement_observation_record_insert AFTER INSERT ON records
+    WHEN json_extract(NEW.json, '$.kind') = 'a2a-reference-settled'
+    BEGIN INSERT INTO message_observation_records VALUES (NEW.sequence); END;
   CREATE TRIGGER IF NOT EXISTS message_notification_observation_record_insert AFTER INSERT ON records
     WHEN json_extract(NEW.json, '$.kind') IN ('a2a-notification', 'a2a-notification-result')
     BEGIN INSERT INTO message_observation_records VALUES (NEW.sequence); END;
