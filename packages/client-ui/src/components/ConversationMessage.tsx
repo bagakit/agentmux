@@ -361,6 +361,7 @@ export function ConversationMessage({
   const directToolPart = processContent && parts.length === 1 && (parts[0]!.kind === 'tool-call' || parts[0]!.kind === 'tool-result')
 
   const showOrigin = Boolean(inputOrigin && !isSystemContext && !(sources?.submissions?.length && inputSource?.kind === 'native') && (speaker?.role === 'external' || showInputSource || inputSource?.kind === 'captured' && inputSource.device))
+  const location = located ? <span className="log-turn__location" role="status">已定位此消息</span> : null
   const hasMetadata = Boolean(described?.project || isDeclaredSender || showOrigin || located ||
     prefix && prefix.sourceLabel.length > 0 && !isDeclaredSender || prefix?.packet && (!isDeclaredSender || !agentReference))
 
@@ -387,7 +388,7 @@ export function ConversationMessage({
         {isDeclaredSender ? <span className="log-turn__sender-kind" title="Source written in the message header; recorded authorship is unchanged">Declared source</span> : null}
         {showOrigin && inputOrigin ? <span className="log-turn__input-source" title={inputOrigin.title}>
           <SemanticIcon name="action.reply" size={11} aria-hidden="true" /><span>{inputOrigin.caption}</span></span> : null}
-        {located ? <span className="log-turn__location" role="status">已定位此消息</span> : null}
+        {!metadataInDetails || primaryNotice || moteNotice ? location : null}
         {prefix && prefix.sourceLabel.length > 0 && !isDeclaredSender ? <span className="log-turn__declared-source">Message header: {prefix.sourceLabel}</span> : null}
         {prefix?.packet && (!isDeclaredSender || !agentReference) ? <span className="log-turn__packet-declaration" title={`Declared profile: ${prefix.packet.profile} · Declared time: ${prefix.packet.time}; recorded authorship and time are unchanged`}>From {prefix.packet.name}</span> : null}
       </div> : null
@@ -428,7 +429,7 @@ export function ConversationMessage({
           : <>{metadataInDetails ? metadata : null}{detailSourceLabels}</>}
         {messageDetails}{collaborationOriginal}
       </ConversationInputDetails> : null,
-    metadata: <>{metadataInDetails && (messageStatus || submissionMetadata) ? <div className="log-turn__meta">{messageStatus}{submissionMetadata}</div> : null}{!metadataInDetails ? metadata : null}
+    metadata: <>{metadataInDetails && (location || messageStatus || submissionMetadata) ? <div className="log-turn__meta">{messageStatus}{submissionMetadata}{location}</div> : null}{!metadataInDetails ? metadata : null}
       {sources && detailsOnlyMetadata && !nativeCollaboration && (!sourceLabelsInDetails || sources.main?.unread) ? <div className="log-turn__meta"><ConversationSourceLabels sources={sources.main} observation={sources.collectedReply} /></div> : null}
     </>,
     renderBody
