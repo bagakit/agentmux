@@ -120,7 +120,7 @@ it('shares the sparse edits between interval selection and compact calendar prev
   const shifted = anchorAt - 30_000
   const omitted = anchorAt + 2 * minute
   const loop: ContinuousProgressLoop = { ...base, nextCheckAt: shifted, everyMs: minute, occurrenceOverrides: {
-    anchorAt, lastEdit: { operationId: 'edit', digest: 'a'.repeat(64), expectedRevision: 2 },
+    anchorAt,
     entries: [{ originalAt: anchorAt + minute, at: shifted }, { originalAt: omitted, at: null }]
   } }
   const to = anchorAt + 4 * minute
@@ -135,4 +135,17 @@ it('shares the sparse edits between interval selection and compact calendar prev
   expect(editedScheduleOccurrence(loop, omitted, -1)).toBe(anchorAt)
   expect(editedScheduleOccurrence(loop, omitted, 1)).toBe(anchorAt + 3 * minute)
   expect(projection.reduce((sum, row) => sum + scheduleForecastCount(row, loop, shifted), 0)).toBe(3)
+})
+
+
+it('keeps compact regular slots around a move that a later interval change aligns with', () => {
+  const { calendar: _calendar, ...base } = saved()
+  const first = base.nextCheckAt, minute = 60_000, moved = first + 2 * minute
+  const loop: ContinuousProgressLoop = { ...base, everyMs: minute, occurrenceOverrides: {
+    anchorAt: first, entries: [{ originalAt: first + 5 * minute, at: moved }]
+  } }
+  expect(projectScheduleOccurrences([loop], { from: first, to: first + 5 * minute }, first - 1).map(item => [item.at, item.repeat?.count ?? 1])).toEqual([
+    [first, 1], [first + minute, 1], [moved, 1], [first + 3 * minute, 2]
+  ])
+  expect(editedScheduleOccurrence(loop, moved + 1, 1)).toBe(first + 3 * minute)
 })

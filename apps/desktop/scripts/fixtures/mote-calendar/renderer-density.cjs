@@ -118,7 +118,7 @@ app.whenReady().then(async () => {
       await click(focused)
       const editor = locator('.mote-calendar__occurrence-editor')
       const field = locator('.mote-calendar__occurrence-editor input')
-      await waitFor(`${editor}?.innerText.includes('Original time') && ${field}===document.activeElement`, 'original occurrence and keyboard focus')
+      await waitFor(`${editor}?.innerText.includes('America/New_York') && ${field}===document.activeElement`, 'original rule time and keyboard focus')
       await settleMotion()
       await capture('occurrence-editor-dark')
       win.setContentSize(420, 680)
@@ -132,7 +132,23 @@ app.whenReady().then(async () => {
       key('Escape')
       await waitFor(`!${editor} && ${focused}===document.activeElement`, 'focus returned to the selected event')
       assert.deepEqual(result.errors, [])
-      result.observations = { originalTime: true, narrow: true, light: true, focusRestored: true }
+      await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: 'calendar-occurrences', variant: 'changed' } })
+      win.webContents.focus()
+      const tab = control('[role="tab"]', 'Calendar')
+      if (!await read(`(${tab})?.getAttribute('aria-selected')==='true'`)) await click(tab)
+      await click(selection)
+      await waitFor(`${focused}?.innerText.includes('Rescheduled')`, 'rescheduled occurrence')
+      await click(focused)
+      await waitFor(`${editor}?.innerText.includes('Restore original time')`, 'restore action')
+      await settleMotion()
+      await capture('occurrence-rescheduled')
+      await read('window.moteCalendarScene.loseOccurrenceReceipt()')
+      await click(locator('.mote-calendar__occurrence-editor [aria-label="Close occurrence editor"]'))
+      await waitFor(`!${editor}`, 'occurrence editor closed')
+      await view('Upcoming')
+      await waitFor(`${locator('.schedule-arrangement')}?.innerText.includes('Retry original operation')`, 'pending operation at its original series')
+      await capture('occurrence-recovery')
+      result.observations = { originalTime: true, narrow: true, light: true, focusRestored: true, rescheduled: true, pending: true }
       result.passed = true
       return
     }

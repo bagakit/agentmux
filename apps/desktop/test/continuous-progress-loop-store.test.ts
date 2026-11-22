@@ -1,6 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -51,6 +51,62 @@ describe('ContinuousProgressLoopStore', () => {
       await expect(reopened.load()).rejects.toThrow('missing or was replaced')
       await expect(reopened.save([loop('unrelated')])).rejects.toThrow()
       expect(await readFile(path, 'utf8')).toBe(original)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  it('does not treat an observed legacy source as a new store when the file vanishes before first write', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    try {
+      const path = join(dir, 'loops.json'), displaced = join(dir, 'original-private-source'), store = new ContinuousProgressLoopStore(path)
+      const original = JSON.stringify([loop('first'), loop('ended', 'stopped')])
+      await writeFile(path, original)
+      expect(await store.load()).toHaveLength(2)
+      await rename(path, displaced)
+      await expect(store.save([loop('first')])).rejects.toMatchObject({ code: 'SCHEDULE_STORAGE_SOURCE_CHANGED' })
+      expect(await readFile(displaced, 'utf8')).toBe(original)
+      await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
+  it('binds the writer to its observed database and excludes a second live owner at the original path', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    const path = join(dir, 'loops.json'), foreign = join(dir, 'foreign.json')
+    const first = new ContinuousProgressLoopStore(path), second = new ContinuousProgressLoopStore(path)
+    try {
+      await first.claimWriter()
+      await expect(second.claimWriter()).rejects.toMatchObject({ code: 'SCHEDULE_STORAGE_WRITER_BUSY' })
+      await first.save([loop('first')])
+      await first.releaseWriter()
+      await second.claimWriter()
+      expect(await second.load()).toEqual([loop('first')])
+      const another = new ContinuousProgressLoopStore(foreign)
+      await another.save([loop('foreign')])
+      await rename(foreign, path)
+      await rename(foreign + '.identity', path + '.identity')
+      await expect(second.save([loop('first')])).rejects.toMatchObject({ code: 'SCHEDULE_STORAGE_SOURCE_CHANGED' })
+      expect(await new ContinuousProgressLoopStore(path).load()).toEqual([loop('foreign')])
+    } finally {
+      await first.releaseWriter()
+      await second.releaseWriter()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rolls a failing batch back and reports exactly the unconfirmed arrangements', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    try {
+      const path = join(dir, 'loops.json'), store = new ContinuousProgressLoopStore(path)
+      await store.save([loop('first'), loop('blocked')])
+      const db = new DatabaseSync(path)
+      try {
+        db.exec("CREATE TRIGGER stop_for_fixture BEFORE UPDATE ON arrangements WHEN old.id='blocked' BEGIN SELECT RAISE(ABORT, 'isolated write failure'); END")
+        const next = { ...loop('first'), nextCheckAt: 200 }
+        await expect(store.save([next, { ...loop('blocked'), nextCheckAt: 300 }])).rejects.toThrow('isolated write failure')
+        expect(await store.load()).toEqual([loop('first'), loop('blocked')])
+        expect(await store.flush()).toEqual(['first', 'blocked'])
+        await store.save([next])
+        expect(await store.flush()).toEqual(['blocked'])
+      } finally { db.close() }
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
 

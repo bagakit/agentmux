@@ -134,6 +134,18 @@ it('saves a single moved or skipped occurrence through the original RPC and reco
     const restored = await f.rpc.call('schedule.occurrence.edit', { ...skip, expectedRevision: 3, operationId: 'restore-second', change: { kind: 'restore' } })
     expect(restored.schedule.occurrenceOverrides?.entries).toEqual([{ originalAt: first, at: shifted }])
     expect(restored.schedule.nextCheckAt).toBe(shifted)
+    await f.manager.stop()
+    const reopened = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.directory, 'loops.json')),
+      async () => { throw Error('Reading original edits did not authorize a new delivery.') }, () => 0,
+      async () => { throw Error('Reading original edits did not authorize an observation.') })
+    try {
+      await reopened.start()
+      const original = await reopened.call('schedule.inspect', { operationId: change.operationId })
+      expect(original).toMatchObject({ occurrenceEdit: change, schedule: restored.schedule })
+      expect(await reopened.call('schedule.occurrence.edit', change)).toMatchObject({
+        occurrenceEdit: change, schedule: restored.schedule, diskDurability: 'confirmed'
+      })
+    } finally { await reopened.stop() }
   } finally { await f.dispose() }
 })
 
@@ -157,6 +169,31 @@ it('dispatches the rescheduled time once, leaves the next regular time intact an
   expect(restarted.inspectLoop(schedule.loopId)).toMatchObject({ lastOccurrenceAt: shifted, nextCheckAt: second + 120_000 })
   h.set({ now: second }); await restarted.check(second)
   expect(sent).toEqual([shifted])
+})
+
+it('keeps the next deadline after an interval edit and never restores a previously accepted slot', async () => {
+  const ticks: number[] = []
+  const h = await owner(async loop => {
+    ticks.push(loop.pendingCompletion?.futureIntent?.occurrenceAt ?? -1)
+    return 'sent'
+  })
+  const { schedule } = await h.manager.call('schedule.create', { target, everyMs: 60_000, operationId: 'advance-first', prompt: 'Original repeating work' })
+  const accepted = schedule.nextCheckAt, due = accepted + 60_000
+  await h.manager.call('schedule.occurrence.edit', { scheduleId: schedule.loopId, expectedRevision: 1,
+    originalAt: due + 4 * 60_000, operationId: 'skip-later', change: { kind: 'skip' } })
+  h.set({ now: accepted }); await h.manager.check(accepted)
+  const changed = await h.manager.call('schedule.occurrence.edit', { scheduleId: schedule.loopId, expectedRevision: 2,
+    originalAt: due + 3 * 60_000, operationId: 'skip-future', change: { kind: 'skip' } })
+  expect(changed.schedule.nextCheckAt).toBe(due)
+  expect(changed.schedule.lastOccurrenceAt).toBe(accepted)
+  const updated = await h.manager.call('schedule.update', { scheduleId: schedule.loopId, expectedRevision: 3,
+    operationId: 'update-interval', everyMs: 120_000 })
+  expect(updated.schedule.nextCheckAt).toBe(due)
+  await h.manager.check(accepted)
+  expect(ticks).toEqual([accepted])
+  h.set({ now: due }); await h.manager.check(due)
+  expect(ticks).toEqual([accepted, due])
+  expect(h.manager.inspectLoop(schedule.loopId)?.nextCheckAt).toBe(due + 120_000)
 })
 
 describe('civil calendar', () => {
@@ -783,6 +820,7 @@ describe('original schedule owner', () => {
   it('reads original schedules from a cold Host without requiring a write', async () => {
     const h = await owner()
     const { schedule } = await h.manager.call('schedule.create', { target, everyMs: 60_000, prompt: 'next', operationId: 'readable-original' })
+    await h.manager.stop()
     const restored = new ContinuousProgressLoopManager(h.store, vi.fn(), () => 0, vi.fn())
     const save = vi.spyOn(h.store, 'save').mockRejectedValue(Object.assign(new Error('Injected write failure'), { code: 'ENOSPC' }))
     try {

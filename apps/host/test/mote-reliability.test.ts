@@ -6,7 +6,7 @@ it('one blocked original maintenance qualifier must not hold a different due arr
   const blocked = new Promise<void>(resolve => { release = resolve })
   const loop = (id: string) => ({loopId:id,hostId:'local',agentSessionId:id,providerId:'generic',workspacePath:'/private/'+id,prompt:'Internal check '+id,intervalMs:1000,everyMs:60000,nextCheckAt:1000,status:'active',creationOperationId:'create-'+id,futureIntentId:'future-'+id,managedSource:{sourceId:'source-'+id,revision:'role-1'},revision:1})
   const observed: string[] = []
-  const manager = new ContinuousProgressLoopManager({load:async()=>[loop('slow'),loop('healthy')],save:async()=>{}} as any, async()=>{throw Error('No input authorized')},()=>1000,async target=>{observed.push(target.loopId);throw Error('Read-only audit ends before input')})
+  const manager = new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load:async()=>[loop('slow'),loop('healthy')],save:async()=>{}} as any, async()=>{throw Error('No input authorized')},()=>1000,async target=>{observed.push(target.loopId);throw Error('Read-only audit ends before input')})
   const qualify = vi.fn(async (target:any) => {if(target.loopId==='slow')await blocked;return {action:'continue' as const}})
   const dispose = manager.setMaintenanceOwner({maintain:async()=>{},qualify})
   await manager.start()
@@ -24,7 +24,7 @@ it('a final observation failure before any Core input dispatch must leave the or
   const observation=(tickId:string)=>({session:{agentSessionId:'main',hostId:'local',providerId:'generic',workspacePath:'/private/original',run:{runId:'original-run'},semanticStatus:{state:'done',source:'native-hook',observedAt:100},futurePromptIntents:{'original-future':{active:true,operationId:'create-original',message:{userContent:loop.prompt,systemContext:'Original system context'}}}},observation:{process:'running',semantic:'idle',readiness:'ready',stale:false},inputByte:0,tickId,now:1000})
   const submitPrompt=vi.fn(async()=>{throw Error('No input is expected')})
   const runtime={observeContinuousProgress:vi.fn(async()=>{throw Error('Original Host disconnected during final read; no input dispatched')}),submitPrompt}
-  const manager=new ContinuousProgressLoopManager({load:async()=>[loop],save:async()=>{}} as any,(...args)=>deliverContinuousProgress(runtime as any,...args),()=>1000,async(_loop,tickId)=>observation(tickId) as any)
+  const manager=new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load:async()=>[loop],save:async()=>{}} as any,(...args)=>deliverContinuousProgress(runtime as any,...args),()=>1000,async(_loop,tickId)=>observation(tickId) as any)
   const dispose=manager.setMaintenanceOwner({maintain:async()=>{},qualify:async()=>({action:'continue'})})
   await manager.start()
   try {
@@ -55,7 +55,7 @@ async function fixture(records = [standing('original')]) {
   const submitPrompt=vi.fn(async(..._args:any[])=>undefined)
   const runtime={ observeContinuousProgress:vi.fn(async(loop:ContinuousProgressLoop,tickId:string)=>idle(loop,tickId)),submitPrompt }
   const observe=vi.fn(async(loop:ContinuousProgressLoop,tickId:string)=>idle(loop,tickId))
-  const store={ load:async()=>structuredClone(saved),flush:async()=>{},save:vi.fn(async(next:readonly ContinuousProgressLoop[])=>{
+  const store={ load:async()=>structuredClone(saved),claimWriter:async()=>{},releaseWriter:async()=>{},flush:async()=>[],save:vi.fn(async(next:readonly ContinuousProgressLoop[])=>{
     saved=[...new Map([...saved,...structuredClone(next)].map(record=>[record.loopId,record])).values()]
   }) }
   const manager=new ContinuousProgressLoopManager(store as never,(...args)=>deliverContinuousProgress(runtime as never,...args),()=>clock,observe)
@@ -211,7 +211,7 @@ it('the same exact target serializes two due inputs and keeps a possibly written
   const runtime=createGoalRuntime({clients:f.coreClients,checkIn:async()=>({known:false,reason:'unused'})})
   let saved:ContinuousProgressLoop[]=[]
   const observed:string[]=[]
-  const manager=new ContinuousProgressLoopManager({load:async()=>saved,save:async loops=>{saved=structuredClone([...loops])}} as any,(...args)=>deliverContinuousProgress(runtime,...args),()=>1000,async(loop,...args)=>{observed.push(loop.loopId);return runtime.observeContinuousProgress(loop,...args)},runtime)
+  const manager=new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load:async()=>saved,save:async loops=>{saved=[...new Map([...saved,...structuredClone(loops)].map(record=>[record.loopId,record])).values()]}} as any,(...args)=>deliverContinuousProgress(runtime,...args),()=>1000,async(loop,...args)=>{observed.push(loop.loopId);return runtime.observeContinuousProgress(loop,...args)},runtime)
   manager.setMaintenanceOwner({maintain:async()=>{},qualify:async()=>({action:'continue'})});closes.push(()=>manager.stop())
   const target={hostId:'local',agentSessionId:'original',providerId:'codex',workspacePath:f.root}
   const a=(await manager.call('schedule.create',{target,afterMs:50,prompt:'Original first input',operationId:'create-first'})).schedule

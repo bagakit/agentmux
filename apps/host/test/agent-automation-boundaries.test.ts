@@ -35,7 +35,7 @@ it('retains a later Run and its loop when the original pause waits for the sched
 
 it.each(['active', 'paused'] as const)('ordinary input yields the pending check on a %s loop resume', async status => {
   const entered = deferred(), release = deferred(), submitted: string[] = []
-  const manager = new ContinuousProgressLoopManager({ load: async () => [], save: async () => {} } as never,
+  const manager = new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load: async () => [], save: async () => {} } as never,
     async loop => { submitted.push(loop.loopId); return 'sent' }, () => 0,
     async () => { entered.resolve(); await release.promise; return { inputOccupied: false } as ContinuousProgressObservation })
   cleanup.push(() => manager.stop())
@@ -54,7 +54,7 @@ it.each(['active', 'paused'] as const)('ordinary input yields the pending check 
 
 it('input while saving a new progress loop leaves its explicit configuration intact', async () => {
   const entered = deferred(), release = deferred()
-  const manager = new ContinuousProgressLoopManager({ load: async () => [], save: async () => {} } as never,
+  const manager = new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load: async () => [], save: async () => {} } as never,
     async () => 'skipped', () => 0, async () => { entered.resolve(); await release.promise; return { inputOccupied: true } as ContinuousProgressObservation })
   cleanup.push(() => manager.stop())
   const create = manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Original intent', operationId: 'original-create' }, context)
@@ -69,7 +69,7 @@ it('input while saving a new progress loop leaves its explicit configuration int
 
 it('checks the exact Run at the actual scheduler pause after scheduler startup', async () => {
   const entered = deferred(), release = deferred(); let current = true
-  const manager = new ContinuousProgressLoopManager({ load: async () => [], save: async () => {} } as never,
+  const manager = new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load: async () => [], save: async () => {} } as never,
     async () => 'skipped', () => 0, async () => ({ inputOccupied: false }) as ContinuousProgressObservation)
   cleanup.push(() => manager.stop())
   const loop = await manager.create({ ...target, intervalMs: 60_000, prompt: 'Original intent', operationId: 'original-create' })
@@ -82,7 +82,7 @@ it('checks the exact Run at the actual scheduler pause after scheduler startup',
 
 it('local cancel-only retains a preparing foreign Host intent with the same Session ID', async () => {
   const entered = deferred(), release = deferred()
-  const manager = new ContinuousProgressLoopManager({ load: async () => [], save: async () => {} } as never,
+  const manager = new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load: async () => [], save: async () => {} } as never,
     async () => 'skipped', () => 0, async () => { entered.resolve(); await release.promise; return { inputOccupied: false } as ContinuousProgressObservation })
   cleanup.push(() => manager.stop())
   const foreign = { ...target, hostId: 'original-remote' }

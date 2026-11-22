@@ -169,7 +169,7 @@ it.each(['admitted', 'terminal-confirmed'] as const)('uses local input occupatio
   const run = async (semantic: 'done' | 'working', inputByte: number | null) => {
     let rows: ContinuousProgressLoop[] = [{ loopId: 'original-due-loop', ...target, intervalMs: 10000,
       prompt: 'next original step', nextCheckAt: 0, status: 'active' }]
-    const store = { load: async () => structuredClone(rows), save: async (next: ContinuousProgressLoop[]) => { rows = structuredClone(next) } } satisfies Pick<ContinuousProgressLoopStore, 'load' | 'save'>
+    const store = { claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load: async () => structuredClone(rows), save: async (next: ContinuousProgressLoop[]) => { rows = structuredClone(next) } } satisfies Pick<ContinuousProgressLoopStore, 'load' | 'save' | 'claimWriter' | 'releaseWriter' | 'flush'>
     const send = vi.fn(async () => 'sent' as const)
     const status = { state: semantic, source: 'native-hook' as const, observedAt: 1 }
     const manager = new ContinuousProgressLoopManager(store as ContinuousProgressLoopStore, send, () => 1, async (_loop, tickId, now) => ({

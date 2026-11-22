@@ -351,7 +351,7 @@ it('a changed role generation cannot receive a due occurrence even when its Host
 it('maintenance observation failure is a service window while the original healthy manual input remains usable',async()=>{
   const f=await rpcOwnerFixture(['main'],core);cleanup.push(f.close)
   const spatial=new core.AgentMuxSpatialStateStore(join(f.root,'spatial.json'))
-  const manager=new ContinuousProgressLoopManager({load:async()=>{throw new Error('original private schedule storage unavailable')},save:async()=>{}} as any,async()=>{throw new Error('No automatic delivery was authorized')},Date.now,async()=>{throw new Error('No observation was admitted')})
+  const manager=new ContinuousProgressLoopManager({ claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load:async()=>{throw new Error('original private schedule storage unavailable')},save:async()=>{}} as any,async()=>{throw new Error('No automatic delivery was authorized')},Date.now,async()=>{throw new Error('No observation was admitted')})
   const presence=createHostMotePresence({configurationPath:join(f.root,'config.json'),spatial,files:{read:async()=>{throw new Error('No File read was admitted')}} as any,main:{readCurrentMoteMain:async()=>{throw new Error('No role was admitted')},assertCurrent:async()=>{}},schedules:manager,clients:f.coreClients})
   cleanup.push(async()=>{presence.dispose();await manager.stop()})
   await expect(presence.start()).resolves.toBeUndefined()

@@ -19,7 +19,7 @@ function observation(loop: ContinuousProgressLoop, tickId: string, mode: 'done' 
 }
 async function fixture(records: ContinuousProgressLoop[], options: { goals?: GoalProgressOwner } = {}) {
   let saved = structuredClone(records)
-  const store = { load: async () => structuredClone(saved), save: vi.fn(async (next: readonly ContinuousProgressLoop[]) => { saved = structuredClone([...next]) }) }
+  const store = { claimWriter: async () => {}, releaseWriter: async () => {}, flush: async () => [], load: async () => structuredClone(saved), save: vi.fn(async (next: readonly ContinuousProgressLoop[]) => { saved = [...new Map([...saved, ...structuredClone(next)].map(record => [record.loopId, record])).values()] }) }
   const observed: Array<{ loopId: string; tickId: string }> = []
   const submitted: Array<{ loop: ContinuousProgressLoop; operationId: string }> = []
   const modes = new Map<string, 'done' | 'working'>()

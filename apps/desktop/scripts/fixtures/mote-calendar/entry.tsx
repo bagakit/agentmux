@@ -3,6 +3,7 @@ import { motePresenceSourceId, sameMotePreferencesTarget } from '@agentmux/core/
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../../../test/fixture-values.mjs"
 import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
+import { DateTime } from 'luxon'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, ContinuousProgressTarget, FileReadResult,
   MoteDirectParamsMap, MoteGroupMessage, MoteGroupParamsMap, MoteGroupSummary, ScheduleParamsMap } from '@agentmux/core'
@@ -25,6 +26,8 @@ import { MoteProfilePopover } from '../../../src/renderer/src/components/MotePro
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
+import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
+import { scheduleOccurrenceDraftKey } from '../../../src/renderer/src/lib/schedule-draft'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { scratchTopicsScope } from '../../../src/renderer/src/lib/scratch-topic-snapshots'
 import { useMoteWorkfaceScope } from '../../../src/renderer/src/lib/mote-workface'
@@ -109,8 +112,14 @@ const groupFixture: MoteGroupSummary | null = assignmentPeer ? {
 } : null
 function sceneRecords(): ContinuousProgressLoop[] {
   if (occurrenceProof) {
-    return [make('editable-occurrence', 0, 'Review the next project milestone', Math.floor(now / minute) * minute + 2 * minute,
-      { calendar: undefined, everyMs: day })]
+    const next = Math.floor(now / minute) * minute + 3 * minute
+    const zone = 'America/New_York'
+    const original = make('editable-occurrence', 0, 'Review the next project milestone', next,
+      { calendar: { ...calendar, timezone: zone, time: DateTime.fromMillis(next, { zone }).toFormat('HH:mm') } })
+    if (new URLSearchParams(location.search).get('variant') !== 'changed') return [original]
+    const at = next + 17 * minute
+    return [{ ...original, nextCheckAt: at, revision: 2,
+      occurrenceOverrides: { anchorAt: next, entries: [{ originalAt: next, at }] } }]
   }
   if (directFixture && assignmentPeer) {
     const occurrenceAt = now - 2 * minute
@@ -429,6 +438,14 @@ function Scene() {
   Object.assign(window, { moteCalendarScene: {
     theme: (appearance: 'light' | 'dark') => updateThemeSelection({ appAppearance: appearance }),
     scenario: (next: 'populated' | 'empty' | 'unavailable') => { mode = next; records = next === 'empty' ? [] : sceneRecords(); listUnknown = next === 'unavailable'; setEpoch(value => value + 1) },
+    loseOccurrenceReceipt: () => {
+      const saved = records[0]!
+      const originalAt = saved.occurrenceOverrides?.entries[0]?.originalAt ?? saved.nextCheckAt
+      useLauncherState.getState().setScheduleDraft(scheduleOccurrenceDraftKey(saved), { pending: {
+        action: 'editOccurrence', params: { scheduleId: saved.loopId, expectedRevision: saved.revision!, operationId: 'fixture-original-change',
+          originalAt, change: { kind: 'move', at: saved.nextCheckAt + 13 * minute } }
+      } })
+    },
     loseCreateReceipt: () => { lostCreate = true },
     allowIdeasDirectory: () => { ideasDirectoryUnknown = false },
     noteReadFailure: (failed: boolean) => { noteUnknown = failed; useAppStore.setState(state => ({ workspaceFileRevisions: { ...state.workspaceFileRevisions, [workspace.id]: (state.workspaceFileRevisions[workspace.id] ?? 0) + 1 } })) },
