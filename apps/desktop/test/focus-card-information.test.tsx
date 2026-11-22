@@ -97,7 +97,9 @@ it('does not attribute the old result to a canonical replacement in the same Foc
   expect(row().dataset.bucket).not.toBe('results')
 
   await act(async () => useAppStore.setState({ timelines: { a: timeline(agentSessionId, [
-    { ...message('assistant_message', 'The replacement result'), agentSessionId }
+    { ...message('assistant_message', 'The replacement result'), agentSessionId },
+    { id: 'replacement-lifecycle', agentSessionId, kind: 'lifecycle', status: 'complete', source: 'native-hook',
+      title: 'Work finished', createdAt: 4, updatedAt: 4 }
   ]) } }))
   expect(detail()).toBe('The replacement result')
   expect(row().dataset.bucket).toBe('results')
@@ -118,7 +120,11 @@ it('derives only the related Session for detail-only updates at both qualified i
   for (const [sessionCount, projectCount] of [[14, 54], [112, 432]] as const) {
     const reads: Record<string, number> = {}
     const config = useAppStore.getState().config!
-    const sessions = Array.from({ length: sessionCount }, (_, index) => ({ ...base, id: `a${index}`, status: { ...base.status, state: 'error' as const, detail: 'Original failure' } }))
+    const sessions = Array.from({ length: sessionCount }, (_, index) => {
+      const id = `a${index}`
+      return { ...base, id, control: { ...base.control, agentSessionId: id, run: { runId: `run-${id}` } },
+        status: { ...base.status, state: 'error' as const, detail: 'Original failure' } }
+    })
     const timelines = Object.fromEntries(sessions.map(session => [session.id, new Proxy(timeline(session.id, []), { get(target, key, receiver) { if (key === 'items') reads[session.id] = (reads[session.id] ?? 0) + 1; return Reflect.get(target, key, receiver) } })]))
     const select = createFocusProjectionSelector(), input = { sessions, timelines, agentNames: {}, scratchTopicSnapshots: {}, config: { ...config, workspaces: Array.from({ length: projectCount }, (_, i) => ({ id: `w${i}`, name: `W${i}`, path: i === 0 ? _hygiene_fixturePath("repo") : (_hygiene_fixturePath("other") + (i) + ""), hostId: 'local', kind: 'folder' as const })) } }
     const before = select(input); expect(before.contexts).toHaveLength(sessionCount); Object.keys(reads).forEach(id => delete reads[id])
