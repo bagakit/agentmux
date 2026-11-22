@@ -58,7 +58,7 @@ From the package directory, run the private archive gate after installing the re
 node scripts/verify-standalone-tarball.mjs
 ```
 
-The gate builds the portable entries and declarations from the supported entry definitions. It installs the resulting archive with ordinary npm dependencies in a separate React app. The app exercises the documented styles, the theme model in Node, the location pattern, and focus and scroll locks across two documents. The site supplies its own React and React DOM, theme mounting and location adapter. Install the private archive in place of a workspace dependency and keep imports on the named portable entries.
+The gate builds the portable entries and declarations from the supported entry definitions. It installs the resulting archive with ordinary npm dependencies in a separate React app. The app exercises the documented styles, the theme model in Node, the location pattern, and focus and scroll locks across two documents. It also runs the packaged searchable chooser, value selection and toolbar examples with browser input. Browsing keeps the original value or action state until explicit activation. The app supplies its own React and React DOM, theme mounting and location adapter. Install the private archive in place of a workspace dependency and keep imports on the named portable entries.
 
 The searchable chooser also has a focused installation check with `node scripts/verify-standalone-tarball.mjs --chooser`. This builds and installs the real archive, checks the original export graph, and operates the chooser in an independent React host. The full command adds other browser scenarios and archive mutations.
 
