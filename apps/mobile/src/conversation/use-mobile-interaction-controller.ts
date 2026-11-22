@@ -14,6 +14,16 @@ type MobileInteractionControllerOptions = {
   available: boolean
 }
 
+export function mobileInteractionRequestKey(session: string, host: string, runtime: string | null | undefined, run: string, request: string): string {
+  return JSON.stringify([session, host, runtime, run, request])
+}
+
+/** A Focus link pins what the user saw. Only the observed live request can answer. */
+export type MobileFocusRequest = { key: string; request: AgentMuxInteractionRequest; hostId: string; runtimeId: string } | { key: null; request?: undefined }
+export function isMobileFocusRequest(origin: MobileFocusRequest, key: string | null, request?: AgentMuxInteractionRequest): boolean {
+  return origin.key !== null && origin.key === key && Boolean(request && agentInteractionRequestsMatch(origin.request, request))
+}
+
 /** Synchronous request operations keep their original Core identity independently of prompt and async-question input. */
 export function useMobileInteractionController({ local, client, agentSessionId, session, available }: MobileInteractionControllerOptions) {
   const responses = useMemo(() => ({ current: local.responses }), [local])
@@ -22,11 +32,12 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const pending = session?.pendingInteraction
   const request: AgentMuxInteractionRequest | undefined = agentInteractionActiveRequest(pending)
-  const responseUnavailableReason = pending && agentInteractionResponseUnavailableReason(pending)
   const requestRun = request?.evidence?.run ?? session?.run
   const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
+  const responseUnavailableReason = pending && (agentInteractionResponseUnavailableReason(pending) ??
+    (!runtimeId ? '尚未确认原执行端，请重新读取。' : !client?.respondAgentInteraction ? '原执行端尚未提供这项答复操作，可在原终端查看。' : undefined))
   const requestKey = session && request && requestRun
-    ? JSON.stringify([session.agentSessionId, session.hostId, runtimeId, requestRun.runId, request.id]) : null
+    ? mobileInteractionRequestKey(session.agentSessionId, session.hostId, runtimeId, requestRun.runId, request.id) : null
   const responseOwnerMatches = (attempt: ResponseAttempt) => Boolean(attempt.original && session && runtimeId &&
     attempt.original.input.agentSessionId === session.agentSessionId && attempt.original.hostId === session.hostId &&
     attempt.original.runtimeId === runtimeId)
@@ -108,6 +119,6 @@ export function useMobileInteractionController({ local, client, agentSessionId, 
   const retainedResponses = [...responses.current.forSession(agentSessionId ?? '')].filter(([key, attempt]) =>
     responseOwnerMatches(attempt) && key !== responseEntry?.[0])
   const unidentifiedResponses = [...responses.current.forSession(agentSessionId ?? '')].filter(([, attempt]) => !attempt.original)
-  return { request, requestKey, responseUnavailableReason, responseEntry, responseAttempt, responseDisabled,
+  return { request, requestKey, runtimeId, responseUnavailableReason, responseEntry, responseAttempt, responseDisabled,
     respond, inspectResponse, retainedResponses, unidentifiedResponses }
 }

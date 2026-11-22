@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxAgentSession, AgentMuxInteractionRequest, AgentMuxInteractionResponse } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -7,7 +7,7 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { MobileObjectIdentity } from './MobileIdentity'
 import { mobileMoteInputSource } from '../conversation/mote-input-source'
 import { useMobileLocalDrafts } from '../conversation/local-drafts-owner'
-import { useMobileInteractionController } from '../conversation/use-mobile-interaction-controller'
+import { useMobileInteractionController, type MobileFocusRequest } from '../conversation/use-mobile-interaction-controller'
 import { useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
 
 /** Choices that fit one tap on a ticket; anything larger opens the conversation. */
@@ -39,9 +39,9 @@ function readSession(client: AgentMuxHostedClient | null, id: string): AgentMuxA
  * operation: the same device record, response plan, Core receipt and never-replay rule. This only
  * picks a smaller presentation for requests that fit one tap.
  */
-export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identity, onOpen, onAnswered }: {
+export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identity, heading, onOpen, onAnswered }: {
   client: AgentMuxHostedClient | null; connected: boolean; agentSessionId: string; identity?: MobileObjectIdentity
-  onOpen(): void; onAnswered(): void
+  heading(open: () => void): ReactNode; onOpen(origin?: MobileFocusRequest): void; onAnswered(): void
 }) {
   const local = useMobileLocalDrafts()
   // One point read per relevant event; a projection that returns the same object still counts as new.
@@ -55,7 +55,7 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
           event.type === 'connection-state' && event.state === 'restored') observe(value => value + 1)
     })
   }, [client, agentSessionId])
-  const { request, requestKey, responseAttempt, responseDisabled, respond } = useMobileInteractionController({ local, client, agentSessionId, session, available: connected && Boolean(session) })
+  const { request, requestKey, runtimeId, responseAttempt, responseDisabled, respond } = useMobileInteractionController({ local, client, agentSessionId, session, available: connected && Boolean(session) })
   const operation = useRef<{ requestKey: string | null; operationId: string } | null>(null)
   const plan = mobileTicketChoices(request)
   // The controller owns the answer's phase, including a receipt that is unknown or a call that threw.
@@ -70,12 +70,6 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
     if (settled && requestKey && answeredRequest.current !== requestKey) { answeredRequest.current = requestKey; onAnswered() }
     else if (answeredRequest.current && requestKey !== answeredRequest.current) { answeredRequest.current = null; onAnswered() }
   }, [settled, request, requestKey, onAnswered])
-  if (phase === 'unknown') return <div className="mobile-ticket-answer" data-phase="unknown">
-    <p role="status">还没确认送达</p>
-    <button type="button" className="mobile-ticket-answer__open" onClick={onOpen}>打开对话查看</button>
-  </div>
-  if (phase === 'confirmed') return <div className="mobile-ticket-answer" data-phase="confirmed"><p role="status"><SemanticIcon name="action.confirm" size={13} />已答复</p></div>
-  if (!plan || !request) return null
   const sending = responseAttempt?.phase === 'sending'
   async function choose(choice: MobileTicketChoice) {
     if (responseDisabled || sending || !request) return
@@ -86,12 +80,23 @@ export function MobileNeedsYouAnswer({ client, connected, agentSessionId, identi
     await respond(choice.response, { operationId: operation.current.operationId, expectedRequest: structuredClone(request),
       ...(moteSource ? { moteSource } : {}) }).catch(() => {})
   }
-  return <div className="mobile-ticket-answer" data-phase={sending ? 'sending' : 'idle'} data-request-id={request.id}>
-    <p className="mobile-ticket-answer__title">{plan.title}</p>
-    <div className="mobile-ticket-answer__choices" role="group" aria-label={plan.title}>
-      {plan.choices.map(choice => <button key={choice.id} type="button" className={choice.primary ? 'is-primary' : undefined}
-        aria-pressed={phase !== 'rejected' && chosen?.requestKey === requestKey && chosen?.choiceId === choice.id} disabled={responseDisabled || sending} onClick={() => { void choose(choice) }}>{choice.label}</button>)}
+  const open = () => onOpen(request && requestKey && runtimeId && session
+    ? { key: requestKey, request: structuredClone(request), hostId: session.hostId, runtimeId } : undefined)
+  return <>{heading(open)}{answer()}</>
+  function answer() {
+    if (phase === 'unknown') return <div className="mobile-ticket-answer" data-phase="unknown">
+      <p role="status">还没确认送达</p>
+      <button type="button" className="mobile-ticket-answer__open" onClick={open}>打开对话查看</button>
     </div>
-    {phase === 'rejected' && <p className="mobile-ticket-answer__issue" role="status">没能答复，可以再试一次</p>}
-  </div>
+    if (phase === 'confirmed') return <div className="mobile-ticket-answer" data-phase="confirmed"><p role="status"><SemanticIcon name="action.confirm" size={13} />已答复</p></div>
+    if (!plan || !request) return null
+    return <div className="mobile-ticket-answer" data-phase={sending ? 'sending' : 'idle'} data-request-id={request.id}>
+      <p className="mobile-ticket-answer__title">{plan.title}</p>
+      <div className="mobile-ticket-answer__choices" role="group" aria-label={plan.title}>
+        {plan.choices.map(choice => <button key={choice.id} type="button" className={choice.primary ? 'is-primary' : undefined}
+          aria-pressed={phase !== 'rejected' && chosen?.requestKey === requestKey && chosen?.choiceId === choice.id} disabled={responseDisabled || sending} onClick={() => { void choose(choice) }}>{choice.label}</button>)}
+      </div>
+      {phase === 'rejected' && <p className="mobile-ticket-answer__issue" role="status">没能答复，可以再试一次</p>}
+    </div>
+  }
 }

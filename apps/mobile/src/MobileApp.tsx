@@ -1,3 +1,4 @@
+import type { MobileFocusRequest } from './conversation/use-mobile-interaction-controller'
 import { mobileMemberDraftScope, mobileMemberSelection } from './navigation/mobile-member-target'
 import { hasMobileTerminal } from './conversation/mobile-conversation-client'
 import { useMobileMember } from './conversation/mobile-member'
@@ -219,6 +220,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       setGoalsContext(value => ({ ...value, discussion: null }))
   }
   const [objectIdentity, setObjectIdentity] = useState<MobileObjectIdentity | null>(initial.current.presentation?.identity ?? null)
+  const [focusRequest, setFocusRequest] = useState<MobileFocusRequest | null>(null)
   const [identityRecipient, setIdentityRecipient] = useState<string | null>(initial.current.workface.selectedSessionId)
   const memberSelection = identityRecipient === workface.selectedSessionId ? objectIdentity?.member : undefined
   const member = useMobileMember(client, memberSelection, workface.selectedSessionId)
@@ -233,7 +235,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const [moteView, setMoteView] = useState<Pick<NonNullable<MobilePresentationRoute['moteView']>, 'spaceId' | 'section' | 'detail'> | null>(initial.current.presentation?.moteView ?? null)
   const [moteStart, setMoteStart] = useState<{ spaceId: string; mode: 'new'; automatic?: MobileMoteRolloverQuery } | null>(null)
   const [moteHistory, setMoteHistory] = useState<Extract<MoteDialogueLink, { kind: 'main' }> | null>(null)
-  const openSession = useCallback((id: string, identity: MobileObjectIdentity) => {
+  const openSession = useCallback((id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest) => {
+    setFocusRequest(origin ?? null)
     navigationRevision.current += 1
     setMoteStart(null); setMoteHistory(null)
     if (identity.mote) { setRecentMoteSpaceId(identity.mote.spaceId); setMoteView({ spaceId: identity.mote.spaceId, section: 'threads', detail: true }) }
@@ -585,8 +588,8 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const focusVisible = exposed && focusShown
   const spatialPresented = current.directory === 'mote' || current.directory === 'space' || current.directory === 'focus'
   const directoryVisible = exposed && (spatialPresented || moteDirectoryShown)
-  const openFocusSession = useCallback((id: string, identity: MobileObjectIdentity) => {
-    setHome('focus'); setSecondary(null); openSession(id, identity)
+  const openFocusSession = useCallback((id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest) => {
+    setHome('focus'); setSecondary(null); openSession(id, identity, origin)
   }, [openSession])
   const focusSelected = useMemo(() => selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : null, [selected?.hostId, selected?.agentSessionId])
   const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, directoryVisible || focusVisible || !exposed)
@@ -801,7 +804,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
             mote={moteTarget} active={exposed && conversationVisible} read={readMoteConversation} readGroup={readMoteConversation} /></ClientUiProvider>}
         <div hidden={welcomeVisible || historyVisible} className={`mobile-conversation-slot${workface.selectedSessionId ? ' is-active' : ''}`}>
 
-          {workface.selectedSessionId && <MobileConversationSurface client={conversationClient} draftScope={memberSelection ? mobileMemberDraftScope(memberSelection, workface.selectedSessionId, objectIdentity?.context) : undefined} memberIssue={memberSelection ? member.issue : undefined} onRetryMember={member.issue ? member.retry : undefined} attachmentOwner={attachmentOwner} agentSessionId={workface.selectedSessionId} onStatusChange={reportConversationStatus} moteMemberName={moteMemberName} moteTarget={moteTarget} moteDialogue={moteDialogue} moteDirectAgent={moteConversation ? moteDirectAgent : undefined} moteName={moteTitle} moteAppearance={team?.appearance ?? objectIdentity?.mote?.appearance}
+          {workface.selectedSessionId && <MobileConversationSurface client={conversationClient} focusRequest={home === 'focus' ? focusRequest : null} onShowCurrentRequest={() => setFocusRequest(null)} onReturnFocus={() => openPrimaryWorkface('focus')} draftScope={memberSelection ? mobileMemberDraftScope(memberSelection, workface.selectedSessionId, objectIdentity?.context) : undefined} memberIssue={memberSelection ? member.issue : undefined} onRetryMember={member.issue ? member.retry : undefined} attachmentOwner={attachmentOwner} agentSessionId={workface.selectedSessionId} onStatusChange={reportConversationStatus} moteMemberName={moteMemberName} moteTarget={moteTarget} moteDialogue={moteDialogue} moteDirectAgent={moteConversation ? moteDirectAgent : home === 'focus' && moteDirectAgent ? true : undefined} moteName={moteTitle} moteAppearance={team?.appearance ?? objectIdentity?.mote?.appearance}
             moteWorkMemberName={source => workMember(source)?.name ?? source.origin.recipientSessionId} onOpenMoteWork={openMoteWork} onReturnMoteMain={returnToMoteMain}
             onMoteRolloverRequired={query => { if (teamSpaceId && moteTarget && !moteDirectAgent) { navigationRevision.current++; setMoteHistory(null); setMoteStart({ spaceId: teamSpaceId, mode: 'new', automatic: query }) } }}
             onShowMoteThreads={() => { if (teamSpaceId) { navigationRevision.current++; setMoteView({ spaceId: teamSpaceId, section: 'threads', detail: false }) } }}

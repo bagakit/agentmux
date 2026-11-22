@@ -43,7 +43,7 @@ import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-inser
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { appendNamedFileReference } from '@agentmux/client-ui/composer-file-reference'
 import { originalPromptNeedsCheck, useMobilePromptController } from './use-mobile-prompt-controller'
-import { useMobileInteractionController } from './use-mobile-interaction-controller'
+import { useMobileInteractionController, isMobileFocusRequest, mobileInteractionRequestKey, type MobileFocusRequest } from './use-mobile-interaction-controller'
 import { MobileMoteSourceNotice } from './MobileMoteSourceNotice'
 import { MobileMoteConversation, type MobileMoteWork, type MobileMoteDialogue } from './MobileMoteConversation'
 import type { MoteDefaultConversation, MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -92,6 +92,9 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   client: MobileConversationClient | null
   agentSessionId: string | null
   draftScope?: string | undefined
+  focusRequest?: MobileFocusRequest | null
+  onShowCurrentRequest?(): void
+  onReturnFocus?(): void
   memberIssue?: string | undefined
   onRetryMember?: (() => void) | undefined
   moteSource?: AgentInputMoteSource | undefined
@@ -124,7 +127,7 @@ export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   attachmentOwner?: AttachmentPageOwner | undefined
 }
 /** A first-party SDK reader and input client. Core owns ordering, authorship and admission. */
-export function MobileConversationSurface({ client, agentSessionId, draftScope, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, displayName, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
+export function MobileConversationSurface({ client, agentSessionId, draftScope, focusRequest, onShowCurrentRequest, onReturnFocus, memberIssue, onRetryMember, moteSource, connection, platform, onStatusChange, onAttach, onShowTerminal, onShowGoals, toolbarTarget, statusTarget, noticeTarget, visible = true, displayName, moteMemberName, moteTarget, moteDialogue, moteDirectAgent, moteName, moteAppearance, moteWorkMemberName, onOpenMoteWork, onShowMoteThreads, moteConfigurationIssue, onRefreshMoteConfiguration, onMoteRolloverRequired, onReturnMoteMain, attachmentOwner: providedAttachmentOwner,
   openWorkspaceFile, readPastedImage, openHttpLink }: MobileConversationSurfaceProps) {
   const conversationIoPlatform = useMemo(() => ({ ...platform,
     readA2AMessage: async (reference: { hostId: string; agentSessionId: string }, messageId: string, notificationId?: string) => {
@@ -391,9 +394,19 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     if (!copied && cause) throw cause
     return copied
   }
-  const { request, requestKey, responseUnavailableReason, responseEntry, responseAttempt, responseDisabled,
+  const { request, requestKey, runtimeId: requestRuntimeId, responseUnavailableReason, responseEntry, responseAttempt, responseDisabled,
     respond, inspectResponse, retainedResponses, unidentifiedResponses } = useMobileInteractionController({ local, client,
       agentSessionId, session, available })
+  const focusRequestChanged = Boolean(focusRequest && (focusRequest.request ? !isMobileFocusRequest(focusRequest, requestKey, request) : !request))
+  const sameFocusOwner = !focusRequest?.request || session?.agentSessionId === focusRequest.request.agentSessionId &&
+    session.hostId === focusRequest.hostId && requestRuntimeId === focusRequest.runtimeId
+  const originalReceipt = focusRequestChanged && focusRequest?.request && retainedResponses.some(([, attempt]) => {
+    const original = attempt.original
+    if (!original) return false
+    const input = original.input
+    return isMobileFocusRequest(focusRequest, mobileInteractionRequestKey(input.agentSessionId, original.hostId, original.runtimeId,
+      input.expectedRun.runId, input.expectedRequest.id), input.expectedRequest)
+  })
   function responseStatus(key: string, attempt: ResponseAttempt, active = false) {
     const input = attempt.original!.input, request = input.expectedRequest
     const title = request.kind === 'permission' ? request.title : request.questions[0]?.title || request.questions[0]?.prompt || mobileInteractionLabels.question
@@ -639,7 +652,18 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       }} />}
         {toolbarTarget ? createPortal(conversationTools, toolbarTarget) : null}
       </div>
-      {request && requestKey ? <div className="mobile-conversation__interaction">
+      {focusRequest && focusRequestChanged && (!originalReceipt || request) ? <aside className="mobile-send-status" data-focus-request-status="">
+        <MobileNotice identity={[focusRequest.key, memberIssue, requestKey]} dismissible={false} role="status">
+          <div className="mobile-send-status__subject">
+            {focusRequest.request && <strong>{focusRequest.request.kind === 'permission' ? focusRequest.request.title : focusRequest.request.questions[0]?.prompt}</strong>}
+            <span>{memberIssue || (!sameFocusOwner ? '尚未确认这项待办的原执行端。' : request ? '原待办已变化。' : '当前未读到这项请求。')}</span>
+          </div>
+          {request && sameFocusOwner ? <button type="button" className="mobile-text-button" onClick={onShowCurrentRequest}>查看当前请求</button>
+            : client && <button type="button" className="mobile-text-button" onClick={() => void refreshConversation()}>重新读取</button>}
+          <button type="button" className="mobile-text-button" onClick={onReturnFocus}>返回 Focus</button>
+        </MobileNotice>
+      </aside> : null}
+      {request && requestKey && !focusRequestChanged ? <div className="mobile-conversation__interaction">
         <AgentInteractionCard key={requestKey} request={request} labels={mobileInteractionLabels} disabled={responseDisabled}
           getMoteSource={() => moteSource}
           responseUnavailableReason={responseUnavailableReason}

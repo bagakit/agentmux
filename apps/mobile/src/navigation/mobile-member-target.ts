@@ -21,15 +21,31 @@ export function parseMobileMemberSelection(value: unknown): MobileMemberSelectio
 }
 
 export function mobileMemberSelection(client: AgentMuxHostedClient | null, catalog: AgentMuxSpaceCatalog,
-  id: string, place?: AgentMuxSpaceAddress, expectedHostId?: string): MobileMemberSelection | undefined {
+  id: string, place?: AgentMuxSpaceAddress, expectedHostId?: string, knownSource?: ReturnType<AgentMuxHostedClient['agentSession']>): MobileMemberSelection | undefined {
   const sourceRuntimeId = client?.runtimeOwnerIdentity?.()?.runtimeId ?? null
   const unavailable = (issue: string): MobileMemberSelection => ({ sourceRuntimeId, issue })
   const regions = catalog.regions.filter(region => region.agentSessionId === id && (!expectedHostId || region.execution?.hostId === expectedHostId) && (!place ||
     region.regionId === place.regionId && region.tabId === place.tabId))
-  // Only a positively matched original Runtime may use the connected local SDK.
-  if (sourceRuntimeId && regions.length && regions.every(region => !region.association && region.execution?.hostId === 'local' &&
-      (!region.execution.runtimeId || region.execution.runtimeId === sourceRuntimeId))) return undefined
-  if (!regions.length) return !place && expectedHostId === 'local' ? undefined
+  // Local spelling is relative to this Source. A concrete host also needs its
+  // original Session on the connected Runtime, not a matching host label alone.
+  let sourceSession = knownSource
+  let sourceHost: string | undefined
+  if (sourceRuntimeId && client) {
+    try {
+      sourceHost = client.runtimeIdentity?.().hostId
+      if (sourceHost && !sourceSession && (regions.some(region => !region.association &&
+        (!region.execution?.runtimeId || region.execution.runtimeId === sourceRuntimeId) &&
+        (region.execution?.hostId === sourceHost || region.execution?.hostId === 'local' && region.runId)) ||
+        !regions.length && !place && (!expectedHostId || expectedHostId === sourceHost))) sourceSession = client.agentSession(id)
+    } catch { /* The exact member route can still resolve when native observation is unavailable. */ }
+  }
+  const observedHost = sourceSession?.agentSessionId === id && sourceSession.hostId === sourceHost ? sourceHost : undefined
+  if (sourceRuntimeId && regions.length && regions.every(region => !region.association && region.execution &&
+      (!region.execution.runtimeId || region.execution.runtimeId === sourceRuntimeId) &&
+      (!region.runId || !sourceSession || region.runId === sourceSession.run.runId) &&
+      (region.execution.hostId === 'local' || region.execution.hostId === observedHost))) return undefined
+  if (!regions.length) return !place && sourceRuntimeId && (expectedHostId === 'local' ||
+    observedHost && (!expectedHostId || observedHost === expectedHostId)) ? undefined
     : unavailable('原执行端的成员位置尚未确认，未改用本机同名对话。')
   const region = regions.length === 1 ? regions[0] : undefined
   if (!region) return unavailable('原成员的执行位置不唯一，请选择准确位置；没有改用本机同名对话。')

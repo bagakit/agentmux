@@ -25,6 +25,7 @@ import { MobileAgentRow, MobileAgentRowContent } from './MobileAgentRow'
 import { MobileHeaderMenu } from './MobileHeaderMenu'
 import type { MobileAgentPresentation } from './mobile-agent-status'
 import { mobileNeedsYouReason, type MobileNeedsYouItem } from './needs-you'
+import type { MobileFocusRequest } from '../conversation/use-mobile-interaction-controller'
 import { MobileNeedsYouAnswer } from './MobileNeedsYouAnswer'
 import './focus-home.css'
 import { useMobileWebCatalogObservation } from '../mobile-web/use-mobile-web-observation'
@@ -41,7 +42,7 @@ export type MobileSpatialNavigationProps = { home: MobileHome; client: AgentMuxH
   /** A view of this same directory, without retargeting its Space/Mote context. */
   focusTarget?: HTMLElement | null; moteDirectoryTarget?: HTMLElement | null; focusVisible?: boolean;
   focusSelected?: { hostId: string; agentSessionId: string } | null;
-  openFocusSession?(id: string, identity: MobileObjectIdentity): void;
+  openFocusSession?(id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest): void;
   recentMoteSpaceId?: string | null; onSelectMote?(spaceId: string): void; onOpenGroups?(trigger: HTMLButtonElement): void;
   openMainAgent?(id: string, identity: MobileObjectIdentity, hostId: string): void;
   visible?: boolean; sessions?: AgentMuxAgentSession[]; openSession(id: string, identity: MobileObjectIdentity): void; openProfile?(identity: MobileObjectIdentity): void;
@@ -296,7 +297,7 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     const context = choice?.place ?? (occurrence === null ? undefined : occurrence ?? (candidates.length === 1 ? candidates[0] : undefined))
     const owner = context?.spaceId ? directory.owners.get(context.spaceId) : undefined
     const member = choice ? choice.member : catalog ? mobileMemberSelection(client, catalog, session.agentSessionId, context,
-      row?.hostId ?? session.hostId ?? undefined) : undefined
+      row?.hostId ?? session.hostId ?? undefined, sessionById.get(session.agentSessionId)) : undefined
     return { name: row?.name ?? '名称未确认', project: row?.project ?? owner?.name ?? '项目未确认',
       ...(context ? { context } : {}), ...(member ? { member } : {}), ...(owner?.kind === 'mote' ? { mote: moteIdentity(owner) } : {}) }
   }
@@ -431,14 +432,19 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
       {needsYou.length > 0 && !focusQuery.trim() && <section className="mobile-needs-you" aria-label={`需要你 · ${needsYou.length}`}>
         <header><span>需要你</span><span className="mobile-tab-badge" aria-hidden="true">{needsYou.length}</span></header>
         <ul>{needsYou.map(item => {
-          const session = reference(item.agentSessionId, true, item.hostId), object = identity(session), row = directory.rows.get(item.agentSessionId, item.hostId)
-          return <li key={agentLocationKey(item.hostId ?? null, item.agentSessionId)} className="mobile-needs-you-card" data-reason={item.reason}><button type="button" className="mobile-needs-you-ticket" data-reason={item.reason}
-            aria-label={`${object.name} · ${item.reason === 'error' ? '出错' : '需要你'} · 打开对话`} onClick={() => (openFocusSession ?? openSession)(item.agentSessionId, object)}>
+          const session = reference(item.agentSessionId, true, item.hostId), row = directory.rows.get(item.agentSessionId, item.hostId)
+          const ambiguous = !item.hostId && (directory.locationIndex.bySession.get(item.agentSessionId)?.length ?? 0) > 1
+          const object = ambiguous ? identity({ agentSessionId: item.agentSessionId }, null) : identity(session)
+          if (!catalog) object.member = { sourceRuntimeId: client?.runtimeOwnerIdentity?.()?.runtimeId ?? null, issue: '原待办的位置尚未确认，请返回 Focus 重新读取。' }
+          const open = (origin?: MobileFocusRequest) => openFocusSession ? openFocusSession(item.agentSessionId, object, origin ?? (item.reason === 'waiting' ? { key: null } : undefined)) : openSession(item.agentSessionId, object)
+          const heading = (onClick: () => void) => <button type="button" className="mobile-needs-you-ticket" data-reason={item.reason}
+            aria-label={`${object.name} · ${item.reason === 'error' ? '出错' : '需要你'} · 打开对话`} onClick={onClick}>
             <span className="mobile-row-avatar"><AgentAvatarFace providerId={row?.providerId || session.providerId} appearance={row?.avatar} size={20} /><span className="mobile-row-status"><FocusStateMark kind={item.reason === 'error' ? 'error' : 'attention'} /></span></span>
             <span><strong>{object.name}</strong><small>{item.reason === 'error' ? '出错 · 需要处理' : row?.projectGroup?.name ?? object.project}</small></span>
           </button>
-          {item.reason === 'waiting' && <MobileNeedsYouAnswer client={client} connected={connected} agentSessionId={item.agentSessionId} identity={object}
-            onOpen={() => (openFocusSession ?? openSession)(item.agentSessionId, object)} onAnswered={answered} />}</li>
+          return <li key={agentLocationKey(item.hostId ?? null, item.agentSessionId)} className="mobile-needs-you-card" data-reason={item.reason}>
+            {item.reason === 'waiting' && !object.member ? <MobileNeedsYouAnswer client={client} connected={connected} agentSessionId={item.agentSessionId} identity={object}
+            heading={heading} onOpen={open} onAnswered={answered} /> : heading(() => open())}</li>
         })}</ul>
       </section>}
       <div className="mobile-focus-projects">{[...projectRows].map(([key, { project, values }]) => {
