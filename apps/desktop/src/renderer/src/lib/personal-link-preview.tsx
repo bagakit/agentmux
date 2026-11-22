@@ -8,6 +8,7 @@ import { api } from './api'
 let status: LinkPreviewStatus = { state: 'off' }
 let route: Promise<ConnectionHostingTarget> | undefined
 let observation = 0
+let pendingChange: number | undefined
 const watchers = new Set<() => void>()
 const subscribe = (watch: () => void) => { watchers.add(watch); return () => { watchers.delete(watch) } }
 const snapshot = () => status
@@ -41,9 +42,20 @@ export async function listLinkPreviewApplications(adapterId: string) {
 }
 
 export async function managePersonalLinkPreview(input: Exclude<LinkPreviewInput, { action: 'read' }>) {
+  const changesAuthorization = input.action !== 'status'
+  // A passive observation must not supersede an explicit authorization change.
+  if (!changesAuthorization && pendingChange !== undefined) return
   const order = ++observation
-  const result = await api.connections.call('connection.link-preview', input, await localHost())
-  if (order === observation && result.state !== 'title' && result.state !== 'unavailable') publish(result)
+  if (changesAuthorization) pendingChange = order
+  try {
+    const result = await api.connections.call('connection.link-preview', input, await localHost())
+    if (order === observation && result.state !== 'title' && result.state !== 'unavailable') publish(result)
+  } catch (error) {
+    if (order === observation) route = undefined
+    if (changesAuthorization || order === observation) throw error
+  } finally {
+    if (pendingChange === order) pendingChange = undefined
+  }
 }
 
 export function DesktopLinkTitleProvider({ children }: { children: ReactNode }) {
