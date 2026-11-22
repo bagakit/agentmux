@@ -18,6 +18,8 @@ import exampleCSS from './examples/host.css?inline'
 import fixtureCSS from './host.css?inline'
 import { Locations } from './locations'
 import SearchChoiceExample from './examples/chooser'
+import SelectionExample from './examples/selection'
+import ActionsExample from './examples/actions'
 
 function installStyles(owner: Document) {
   const style = owner.createElement('style')
@@ -84,6 +86,8 @@ const root = createRoot(document.getElementById('app')!)
 const render = (second?: Document) => root.render(<>
   <Board owner={document} name="Primary board" />
   <SearchChoiceExample />
+  <SelectionExample />
+  <ActionsExample />
   {second ? createPortal(<Board owner={second} name="Second board" />, second.body) : null}
 </>)
 installStyles(document)

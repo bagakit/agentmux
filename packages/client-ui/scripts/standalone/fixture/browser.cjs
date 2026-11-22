@@ -31,7 +31,10 @@ async function input(window) {
       throw Error(message + ': ' + JSON.stringify(value))
     },
     async key(key) {
-      const [code, windowsVirtualKeyCode] = { Tab: ['Tab', 9], ArrowDown: ['ArrowDown', 40], Escape: ['Escape', 27], ' ': ['Space', 32] }[key]
+      const [code, windowsVirtualKeyCode] = {
+        Tab: ['Tab', 9], ArrowDown: ['ArrowDown', 40], ArrowRight: ['ArrowRight', 39],
+        Enter: ['Enter', 13], Escape: ['Escape', 27], ' ': ['Space', 32]
+      }[key]
       for (const type of ['keyDown', 'keyUp']) await port.sendCommand('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode })
     },
     async click(selector) {
@@ -149,6 +152,37 @@ async function searchChoice(primary) {
   result.cases.push('independent-search-choice-entry-and-styles')
 }
 
+async function selectionAndToolbar({ click, expect, key }) {
+  const selection = 'button[aria-label="Review destination"]'
+  const list = '[role="listbox"][aria-label="Review destination"]'
+  const trigger = `document.querySelector(${JSON.stringify(selection)})`
+  const focusedOption = value => `document.activeElement?.matches(${JSON.stringify(`${list} [role="option"][data-value="${value}"]`)})`
+  await click(selection)
+  await expect(focusedOption('notes'))
+  await key('ArrowDown')
+  await expect(`${focusedOption('archive')} && ${trigger}.dataset.value === 'notes'`)
+  await key('Escape')
+  await expect(`document.activeElement === ${trigger} && ${trigger}.dataset.value === 'notes'`)
+  await key('Enter')
+  await expect(focusedOption('notes'))
+  await key('ArrowDown')
+  await key('Enter')
+  await expect(`document.activeElement === ${trigger} && ${trigger}.dataset.value === 'archive'`)
+  result.cases.push('installed-selection-value-changes-only-on-confirmation')
+
+  const toolbar = '[role="toolbar"][aria-label="Pin controls"]'
+  const pin = `${toolbar} button[aria-pressed]`
+  const remove = `${toolbar} button[aria-label="Remove pin"]`
+  const pinControl = `document.querySelector(${JSON.stringify(pin)})`
+  await click(pin)
+  await expect(`document.activeElement === ${pinControl} && ${pinControl}.ariaPressed === 'true'`)
+  await key('ArrowRight')
+  await expect(`document.activeElement?.matches(${JSON.stringify(remove)}) && ${pinControl}.ariaPressed === 'true'`)
+  await key(' ')
+  await expect(`${pinControl}.ariaPressed === 'false' && document.querySelector(${JSON.stringify(remove)}).disabled`)
+  result.cases.push('installed-toolbar-arrow-navigation-and-deliberate-activation')
+}
+
 app.whenReady().then(async () => {
   try {
     main = new BrowserWindow({ width: 660, height: 650, show: false, webPreferences: { backgroundThrottling: false } })
@@ -180,7 +214,10 @@ app.whenReady().then(async () => {
       result.cases.push('keyboard-action-shared-overlay-and-form')
     }
     if (variant !== 'scroll') await locations(primary, variant === 'normal')
-    if (variant === 'normal') await searchChoice(primary)
+    if (variant === 'normal') {
+      await searchChoice(primary)
+      await selectionAndToolbar(primary)
+    }
     if (variant !== 'locations') {
       assert.equal(await primary.read('window.openSecondDocument()'), true)
       popup = await secondWindow
