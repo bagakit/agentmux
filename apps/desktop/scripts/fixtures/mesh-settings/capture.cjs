@@ -17,6 +17,55 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--mesh-observation-refresh') {
+   await window.loadURL(url + '?scenario=mesh-device-directory')
+   const wait = async expression => {
+     for (let i=0; i<120; i++) { if (await evaluate(expression)) return; await delay(50) }
+     throw Error(expression)
+   }
+   const mesh = "document.querySelector('[data-cluster-page=mesh] [data-settings-observation-refresh]')"
+   await wait(`${mesh}?.getAttribute('aria-busy') === 'false'`)
+   await evaluate(`meshFixture.holdGatewayObservation(); ${mesh}.click()`)
+   await wait(`${mesh}?.getAttribute('aria-busy') === 'true'`)
+   await frame('mesh-refreshing')
+   receipt.meshMotion = await evaluate(`${mesh}.querySelector('[data-icon-animation]')?.getAttribute('data-icon-animation')`)
+   assert.equal(receipt.meshMotion, 'spin')
+   await evaluate('meshFixture.releaseGatewayObservation()')
+   await wait(`${mesh}?.getAttribute('aria-busy') === 'false'`)
+   await frame('mesh-idle')
+   window.webContents.debugger.attach('1.3')
+   await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+   await evaluate(`meshFixture.holdGatewayObservation(); ${mesh}.click()`)
+   await wait(`${mesh}?.getAttribute('aria-busy') === 'true'`)
+   receipt.reduced = await evaluate(`({ icon: ${mesh}.querySelector('svg').getAttribute('data-semantic-icon'), animation: getComputedStyle(${mesh}.querySelector('[data-icon-animation]')).animationName })`)
+   assert.equal(receipt.reduced.icon, 'status.loading')
+   assert.equal(receipt.reduced.animation, 'none')
+   await frame('mesh-refreshing-reduced-motion')
+   await evaluate('meshFixture.releaseGatewayObservation()')
+   await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+   window.webContents.debugger.detach()
+   await evaluate("document.querySelector('.mesh-devices-action').click()")
+   const devices = "document.querySelector('[data-cluster-page=devices] [data-settings-observation-refresh]')"
+   await wait(`${devices}?.getAttribute('aria-busy') === 'false'`)
+   await evaluate(`meshFixture.holdGatewayObservation(); ${devices}.click()`)
+   await wait(`${devices}?.getAttribute('aria-busy') === 'true'`)
+   await frame('devices-refreshing')
+   await evaluate('meshFixture.releaseGatewayObservation()')
+   window.setContentSize(530, 900)
+   await evaluate("meshFixture.theme('light'); document.querySelector('[aria-label=\"Discovered Mesh nodes\"]').scrollIntoView({ block: 'center' })")
+   await frame('devices-discovered-narrow')
+   window.setContentSize(1280, 980)
+   await evaluate("meshFixture.theme('dark'); meshFixture.selectSeparateNode()")
+   const manage = "document.querySelector('button[aria-label=\"Manage SampleNode\"]')"
+   await wait(`${manage}?.checkVisibility()`)
+   await evaluate(`${manage}.scrollIntoView({ block: 'center' })`)
+   await frame('devices-separate-identity')
+   await evaluate(`${manage}.click()`)
+   await wait("document.querySelector('[data-cluster-page=node] input[name=displayName]')?.value === 'SampleNode'")
+   await frame('node-separate-publication')
+   receipt.passed = true
+   return
+ }
  if (scenario === '--mesh-device-pairing') {
    await window.loadURL(url + '?scenario=mesh-device-pairing')
    for (let i = 0; i < 120 && !await evaluate("document.querySelector('.mesh-devices-action')?.checkVisibility()"); i++) await delay(50)

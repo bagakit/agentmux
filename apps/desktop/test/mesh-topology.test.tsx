@@ -193,7 +193,14 @@ it('an actual original Core mesh observation shares the local anchor with saved 
     const wait = async (read: () => Promise<any>, check: (v:any) => boolean) => { let value;for(let i=0;i<200;i++){value=await read();if(check(value))return value;await new Promise(done=>setTimeout(done,20))}throw Error('Original network observation did not settle: '+JSON.stringify(value)) }
     const listener = await wait(() => a.client.call('mesh.inspect', {}), value => value.gateway.state === 'listening')
     await b.client.call('settings.mesh.configure', { operationId: 'topology-original-participant', expectedRevision: savedB.revision, configuration: { ...savedB.configuration, networkId: configuration.networkId, role: 'participant', members, peers: [{ peerId: savedA.identity.peerId, endpoints: [{ endpoint: '127.0.0.1:'+listener.gateway.listener.port, useTls: false }] }] } })
-    const actual = await wait(() => a.client.call('mesh.inspect', {}), value => value.network?.peers.some((peer:any)=>peer.state==='connected') && meshTopologyModel(value).edges.length === 1)
+    const node = await b.client.call('settings.node.inspect', {})
+    const publication = await b.client.call('settings.node.configure', { operationId: 'topology-original-name',
+      expectedRevision: node.policyRevision, policy: { ...node.policy, displayName: 'SampleNode', shareMeshProfile: true } })
+    expect(publication.operation?.status).toBe('confirmed')
+    const actual = await wait(() => a.client.call('mesh.inspect', {}), value => {
+      const topology = meshTopologyModel(value)
+      return topology.edges.length === 1 && topology.peers.some(peer => peer.id === savedB.identity.peerId && peer.publication?.displayName === 'SampleNode')
+    })
     await act(async () => root.render(<MeshNetworkMap snapshot={actual} localClient
       hosts={[{ id: 'configured-route', kind: 'ssh', hostname: 'configured.internal', label: 'Configured device' }]} />))
     expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('original-topology-consumer')
@@ -204,6 +211,7 @@ it('an actual original Core mesh observation shares the local anchor with saved 
     expect(layout?.nodes.map(node => node.id).sort()).toEqual([`relay:${savedB.identity.peerId}`, 'saved:client', 'saved:host:configured-route'].sort())
     const localDestinations = layout?.edges.map(edge => edge.source === 'saved:client' ? edge.target : edge.target === 'saved:client' ? edge.source : null)
     expect(localDestinations?.sort()).toEqual([`relay:${savedB.identity.peerId}`, 'saved:host:configured-route'].sort())
+    expect(container.querySelector(`[data-id="relay:${savedB.identity.peerId}"]`)?.textContent).toContain('SampleNode')
     await click(`[data-id="relay:${savedB.identity.peerId}"] button`)
     await click('.mesh-explorer__identity summary')
     expect(container.querySelector<HTMLDetailsElement>('.mesh-explorer__identity')?.open).toBe(true)

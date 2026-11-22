@@ -10,8 +10,12 @@ import { useAppStore } from '../src/renderer/src/store'
 import type { AppConfig } from '../src/shared/contracts'
 import { meshDeviceMapId } from '../src/shared/mesh-device-link'
 import type { SettingsNavigationRequest } from '../src/renderer/src/components/SettingsNavigation'
+import { separateNodePublicationPrefix } from '../src/renderer/src/components/SettingsNavigation'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import type { MacMapLocationResult } from '../src/shared/mesh-map-locations'
+import { SettingsObservationFrame, settingsObservationIntervalMs } from '../src/renderer/src/components/settings/SettingsObservation'
+import { MeshPathsPane } from '../src/renderer/src/components/settings/MeshPathsPane'
+import { DevicesSettingsPane } from '../src/renderer/src/components/settings/DevicesSettingsPane'
 const dom = composerDOM()
 const configuration: MeshNetworkSettings['configuration'] = { role: 'disabled', networkId: 'my-devices', members: [], peers: [{ peerId: 'saved-gateway-peer', endpoints: [{ endpoint: 'saved-gateway.internal:8444', useTls: true }] }], publishers: [], advertisedIngress: [], endpointAccess: { allowedClientKeys: [] } }
 const saved: MeshNetworkSettings = { owner: { runtimeId: 'original-home-runtime', ownerInstanceId: 'original-home-instance' }, identity: null, revision: 'r1', configuration, operation: null }
@@ -36,6 +40,79 @@ function editor() { return dom.container.querySelector<HTMLInputElement>('[data-
 async function meshReady() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-page="mesh"]')).not.toBeNull()) }
 async function ready() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')).not.toBeNull()) }
 async function nodeReady() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-page="node"]')).not.toBeNull()) }
+
+it('settings observation shares one visible cadence and busy control across Mesh and Devices', async () => {
+  const networkSignals: AbortSignal[] = []
+  let holdNetwork = true
+  let complete!: (reply: MeshNetworkInspection) => void
+  vi.mocked(api.mesh.call).mockImplementation((method, _params, options) => {
+    if (method === 'settings.mesh.inspect') return Promise.resolve(structuredClone(saved)) as never
+    if (!holdNetwork) return Promise.resolve(structuredClone(observed)) as never
+    networkSignals.push(options!.signal!)
+    return new Promise<MeshNetworkInspection>(resolve => { complete = resolve }) as never
+  })
+  const routes = vi.spyOn(api.hostRoutes, 'call').mockResolvedValue({ edges: [] } as never)
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(settingsObservationIntervalMs) })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const setVisibility = async (state: DocumentVisibilityState) => {
+    visibility.mockReturnValue(state)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+  }
+  try {
+    await dom.render(<SettingsObservationFrame><MeshPathsPane active hosts={config.hosts}
+      onGateway={() => {}} onDevice={() => {}} onSavedDevice={() => {}} /></SettingsObservationFrame>)
+    expect(networkSignals).toHaveLength(1)
+    const mesh = dom.container.querySelector('.mesh-paths-pane button[aria-busy="true"]')!
+    expect(mesh.textContent).toBe('Refresh network')
+    expect(mesh.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => (mesh as HTMLButtonElement).click())
+    await tick()
+    expect(networkSignals).toHaveLength(1)
+    await act(async () => complete(structuredClone(observed)))
+    await tick()
+    expect(networkSignals).toHaveLength(2)
+    await setVisibility('hidden')
+    expect(networkSignals[1]!.aborted).toBe(true)
+    await tick()
+    expect(networkSignals).toHaveLength(2)
+    await setVisibility('visible')
+    expect(networkSignals).toHaveLength(3)
+    holdNetwork = false
+    await dom.render(<SettingsObservationFrame><DevicesSettingsPane active config={config}
+      onClose={() => {}} onNavigate={() => {}} /></SettingsObservationFrame>)
+    expect(networkSignals[2]!.aborted).toBe(true)
+    expect(routes).toHaveBeenCalledTimes(1)
+    expect(dom.container.querySelector('[data-cluster-page="devices"] button[aria-busy]')?.textContent).toBe('Refresh resources')
+    await tick()
+    expect(routes).toHaveBeenCalledTimes(2)
+    await setVisibility('hidden')
+    await tick()
+    expect(routes).toHaveBeenCalledTimes(2)
+    await setVisibility('visible')
+    expect(routes).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('keeps a separate Node publication address bound to its original Runtime', async () => {
+  const runtimeId = 'separate-mesh-core'
+  const node = { runtimeId, ownerInstanceId: 'separate-instance', alias: '', displayName: 'SampleNode' }
+  const policy = { alias: '', displayName: node.displayName, shareMeshProfile: true, shareResources: false, allowedPaths: [], deniedPaths: [], defaultPath: null }
+  const owner = vi.spyOn(api.nodePublishing, 'owner').mockResolvedValue({ node, policy, policyRevision: 'revision-1', operation: null })
+  useAppStore.setState({ meshGatewayRuntimeId: runtimeId, nodePublicationDrafts: {} })
+  const request = { section: 'network-node', field: separateNodePublicationPrefix + runtimeId } as const
+  await dom.render(<SettingsPanel navigationRequest={request} onClose={vi.fn()} />)
+  await vi.waitFor(() => expect(dom.container.querySelector('input[name="displayName"]')).toHaveProperty('value', 'SampleNode'))
+  expect(owner).toHaveBeenCalledWith({ hostId: 'local', expectedRuntimeId: runtimeId, separateMeshIdentity: true }, 'settings.node.inspect', {}, expect.any(AbortSignal))
+  expect(dom.container.querySelector('[data-settings-field="monitoring"]')).toBeNull()
+
+  await act(async () => useAppStore.setState({ meshGatewayRuntimeId: 'another-mesh-core' }))
+  expect(dom.container.querySelector('input[name="displayName"]')).toBeNull()
+  expect(dom.container.textContent).toContain('Original Node unavailable')
+  expect(owner).toHaveBeenCalledTimes(1)
+})
 
 async function showDevice(hostId: string) {
   const selector = `[data-cluster-host="${hostId}"] .cluster-machine-disclosure`
@@ -620,6 +697,7 @@ it('shares the connected separate Mesh identity from the device directory', asyn
     return node!
   }
   await act(async () => button('.cluster-machines-hero', 'Share this device').click())
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view="mesh-share"]')).not.toBeNull())
   await act(async () => button('[data-quick-view="mesh-share"]', 'Create the access link').click())
   const panel = '[data-cluster-node-panel="mesh-configuration"]'
   await vi.waitFor(() => expect(dom.container.querySelector(panel + ' .mesh-access-links')?.hasAttribute('open')).toBe(true))

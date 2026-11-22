@@ -54,6 +54,11 @@ api.mesh.call = (async (method: string, params: any) => {
  if (method === 'mesh.inspect') {
   await gatewayObservation?.pending
   const result = observation()
+  if (state === 'mesh-device-directory' && result.network) result.network.publishedNodes = [
+    { peerId: peer, viaPeerId: peer, runtimeId: result.owner.runtimeId, displayName: 'SampleNode', location: null },
+    { peerId: ids[1]!, viaPeerId: ids[1]!, runtimeId: 'confirmed-gateway', displayName: 'LAB-W01', location: null },
+    { peerId: ids[2]!, viaPeerId: ids[1]!, runtimeId: 'confirmed-node', displayName: 'LAB-E01', location: null },
+  ]
   if (params.target) result.owner = { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' }
   if (params.peerId) {
    const endpoint = settings.configuration.peers.find(peer => peer.peerId === params.peerId)?.endpoints[0]
@@ -147,8 +152,12 @@ async function mountInputReview() {
     const samples = new Map<string, number>()
     const observedAt = Date.now() - 60_000
     api.nodePublishing.owner = async (target, method) => {
-      if (method !== 'settings.node.resources') return structuredClone(policy) as never
-      const hostId = target.hostId, node = nodeFor(hostId)
+      const hostId = target.hostId
+      const node = target.separateMeshIdentity
+        ? { ...nodeFor(hostId), runtimeId: target.expectedRuntimeId, displayName: 'SampleNode' }
+        : nodeFor(hostId)
+      if (method !== 'settings.node.resources') return structuredClone(target.separateMeshIdentity
+        ? { ...policy, node, policy: { ...policy.policy, displayName: 'SampleNode', shareMeshProfile: true } } : policy) as never
       if (hostId === 'datacenter') return { node, policyRevision: policy.policyRevision, status: 'withheld' } as never
       const step = (samples.get(hostId) ?? 0) + 1, local = hostId === 'local'
       samples.set(hostId, step)
@@ -202,3 +211,6 @@ else if (state === 'gateway-join') void useAppStore.getState().initialize().then
 })
 else render()
 Object.assign(window, { meshFixture: { originalOffer, workflowCode, workflowDeviceCode, confirmSeparate: () => confirmSeparate?.(), seedGatewayCode: () => useAppStore.setState({ meshGatewayCode: workflowCode ?? '' }), confirmGateway: () => { state = 'gateway-connected' }, holdGatewayObservation, releaseGatewayObservation, endpoint: () => { state = 'endpoint' }, localOnly: () => showHosts(true), allHosts: () => showHosts(false), theme: (mode: 'dark' | 'light') => updateThemeSelection({ appAppearance: mode }), failDeviceCarriers: (value: boolean) => { allDeviceCarriersUnavailable = value }, failure: () => { state = 'failure'; settings = { ...settings, revision: 'saved-9' } } } })
+Object.assign((window as unknown as { meshFixture: object }).meshFixture, {
+  selectSeparateNode: () => useAppStore.setState({ meshGatewayRuntimeId: settings.owner.runtimeId }),
+})
