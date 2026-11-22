@@ -76,7 +76,7 @@ it.each(['native', 'captured'] as const)('recovers the original %s contribution 
   // Both sources go through their actual original owners. Memory persistence
   // keeps this adjacency case independent of thousands of individual disk writes.
   const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
-  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new AgentMuxClient({ store })); closes.push(() => client.dispose())
   const capturedCount = missing === 'captured' ? 2400 : 1
   for (let index = 0; index < capturedCount; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
     item: { id: 'captured-' + index, agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
@@ -147,7 +147,7 @@ it.each(['native', 'captured'] as const)('recovers the healthy contribution of a
   }))))
   closes.push(f.close)
   const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
-  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new AgentMuxClient({ store })); closes.push(() => client.dispose())
   for (let index = 0; index < count; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
     item: { id: 'captured-' + index, agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
       title: 'Original input', content: 'Captured original ' + index, createdAt: base + index * 1000, updatedAt: base + index * 1000 } })
@@ -224,7 +224,7 @@ it.each(['native', 'captured'] as const)('retries the exact evicted live span wh
   const native = rows(count + liveCount).map((item, index) => ({ ...item, timestamp: new Date(base + index * 1000 + 100).toISOString() }))
   const f = await nativeHistoryFixture('claude', jsonl(native.slice(0, count))); closes.push(f.close)
   const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
-  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new AgentMuxClient({ store })); closes.push(() => client.dispose())
   const controls = ['start', 'input', 'resize', 'stop', 'attach', 'status'].map(name => vi.spyOn(Reflect.get(client, 'kernel'), name))
   const addCaptured = async (from: number, to: number) => {
     for (let index = from; index < to; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
@@ -388,7 +388,7 @@ it('accounts for both immutable head and live versions when a Provider cannot re
   const body = 'x'.repeat(700 * 1024), data = { type: 'assistant', uuid: 'unrepeatable-head', sessionId: 'native-main', message: { role: 'assistant', content: body } }
   const f = await nativeHistoryFixture('claude', jsonl([data])); closes.push(f.close)
   const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
-  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new AgentMuxClient({ store })); closes.push(() => client.dispose())
   const capturedBody = 'original captured body '.padEnd(120 * 1024, 'c')
   for (let index = 0; index < 262; index++) await store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
     item: { id: 'retained-' + index, agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete', title: 'Original input', content: capturedBody, createdAt: index, updatedAt: index } })
@@ -417,7 +417,7 @@ it('accounts for both immutable head and live versions when a Provider cannot re
 it.runIf(process.env.AGENTMUX_UNIFIED_COMPILED === '1')('the compiled public SDK and CLI preserve previous-source selection, parked views and both history directions', async () => {
   const f = await nativeHistoryFixture('claude', jsonl(rows(1300))); closes.push(f.close)
   const compiled = await import('../dist/index.js')
-  const client = new compiled.AgentMuxClient({ store: new compiled.AgentMuxFileAgentSessionStore(f.storePath) }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new compiled.AgentMuxClient({ store: new compiled.AgentMuxFileAgentSessionStore(f.storePath) })); closes.push(() => client.dispose())
   const controls = ['start', 'input', 'resize', 'stop', 'attach', 'status'].map(name => vi.spyOn(Reflect.get(client, 'kernel'), name))
   const server = new compiled.AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client }] })
   await server.start(); closes.push(() => server.stop())
