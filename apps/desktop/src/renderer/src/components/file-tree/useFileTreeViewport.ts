@@ -27,7 +27,8 @@ export function useFileTreeViewport(
   const getItemKey = useCallback((index: number) => projection.getRowAtIndex(index)!.path, [projection])
   const virtualizer = useVirtualizer({
     count: projection.getVisibleCount(),
-    getScrollElement: () => scrollRef.current,
+    // Detach DOM observers while preserving the retained virtualizer's offset and measurements.
+    getScrollElement: () => active ? scrollRef.current : null,
     estimateSize: () => TREE_ROW_HEIGHT,
     getItemKey,
     rangeExtractor,
@@ -38,6 +39,7 @@ export function useFileTreeViewport(
   })
 
   useLayoutEffect(() => {
+    if (!active) return
     const scrollElement = scrollRef.current
     const rows = rowsRef.current
     if (!scrollElement || !rows) return
@@ -52,7 +54,7 @@ export function useFileTreeViewport(
     observer.observe(scrollElement)
     if (prefixRef.current) observer.observe(prefixRef.current)
     return () => observer.disconnect()
-  }, [scope, scrollRef])
+  }, [active, scope, scrollRef])
 
   const scrollToPath = useCallback((path: string) => {
     const index = projection.getIndexByPath(path)
