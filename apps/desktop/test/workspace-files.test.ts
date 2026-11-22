@@ -1,9 +1,10 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
+import { LocalExecutionHost } from '@agentmux/core'
 import { access, chmod, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, parse, relative } from 'node:path'
 import type { ExecutionHost } from '@agentmux/core'
 import type { WorkspaceRecord } from '../src/shared/contracts.js'
 import { WorkspaceFiles, workspaceFileObserverCount } from '../src/main/workspace-files.js'
@@ -494,6 +495,32 @@ describe('WorkspaceFiles root confinement', () => {
       'Path escapes the workspace root'
     )
     await expect(readFile(join(outside, 'secret.txt'), 'utf8')).resolves.toBe('secret')
+  })
+
+  it('reads and lists descendants of a filesystem-root workspace through the original workers', async () => {
+    const { root, workspace, host } = await localFixture('volume-root')
+    const directory = await realpath(root)
+    const volume = parse(directory).root
+    const path = relative(volume, directory)
+    const resource = { ...workspace, path: volume }
+    const files = new WorkspaceFiles(() => host)
+    await writeFile(join(directory, 'draft.txt'), 'original')
+    expect(await files.read(resource, join(path, 'draft.txt'))).toMatchObject({ status: 'read', document: { content: 'original' } })
+    expect(await files.listFiles(resource, path)).toMatchObject({ status: 'listed', files: ['draft.txt'], complete: true })
+    await expect(files.delete(resource, '.')).rejects.toThrow('workspace root cannot be changed')
+  })
+
+  it('lists the same child through the remote filesystem-root directory command', async () => {
+    const { root, workspace } = await localFixture('remote-volume-root')
+    const directory = await realpath(root)
+    const volume = parse(directory).root
+    const original = new LocalExecutionHost()
+    const remote: ExecutionHost = { kind: 'ssh', id: 'remote', label: 'Remote',
+      run: original.run.bind(original), dispose: original.dispose.bind(original) }
+    const files = new WorkspaceFiles(() => remote)
+    await writeFile(join(directory, 'draft.txt'), 'original')
+    const entries = await files.readDirectory({ ...workspace, hostId: remote.id, path: volume }, relative(volume, directory))
+    expect(entries.map(entry => entry.name)).toContain('draft.txt')
   })
 
   it('reports a local directory as a directory rather than a read error', async () => {
