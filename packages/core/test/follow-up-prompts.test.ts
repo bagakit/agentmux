@@ -2,7 +2,7 @@ import { fixturePath } from '../../../test/fixture-values.mjs'
 import { join } from 'node:path'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
-import { renderAmuxProtocol } from '../src/amux-protocol.js'
+import { AGENTMUX_PROTOCOL_CATALOG, renderAmuxProtocol } from '../src/amux-protocol.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
 import { normalizeFollowUpPrompts, projectFollowUpPage } from '../src/agent-follow-up-prompts.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -133,7 +133,7 @@ it('ships original suggestions through the existing public CLI history and Provi
 
 it('asks for optional same-turn suggestions only on guided launches with a reply source', () => {
   const guided = composeAgentLaunchPrompt('Check the settings.', true, undefined, [], undefined, true)
-  expect(guided.systemContext).toContain(renderAmuxProtocol('follow-ups', 'wire', { json: '["What remains unverified?"]' }))
+  expect(guided.systemContext).toContain(AGENTMUX_PROTOCOL_CATALOG.find(entry => entry.id === 'follow-ups')!.examples[0]!.wire)
   expect(guided.text).toMatch(/Check the settings\.$/u)
   expect(composeAgentLaunchPrompt('Check the settings.', true).systemContext).not.toContain('<amux:follow-ups')
   expect(composeAgentLaunchPrompt('Check the settings.', false, undefined, [], undefined, true).systemContext)

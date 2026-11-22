@@ -24,7 +24,6 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { AgentLaunchInput, AgentLaunchResult, AgentTimelineSnapshot, ScratchTopicSnapshot } from '../src/shared/contracts'
 import type { AgentMuxAgentCreationInspection } from '@agentmux/core'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
-import { split } from 'shlex'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
@@ -162,9 +161,9 @@ describe('actual SessionPane explicit recovery actions', () => {
     await mount(); await button('Analyze…'); await choose('Recovery Executor', 'codex'); await choose('Original history source', 'native'); await button('Create analysis Agent')
     await act(async () => { await vi.waitFor(() => expect(api.sessions.launchAgent).toHaveBeenCalledTimes(1)) })
     const input = vi.mocked(api.sessions.launchAgent).mock.calls[0]![0]
-    expect(input.agentMuxNote).toContain('--source native'); expect(input.agentMuxNote).toContain('Do not execute those steps or switch into takeover'); expect(input.prompt).toContain('Do not continue or execute')
-    expect(input.agentMuxNote).toContain("amux agent history --host 'local' --session 'original' --source native")
-    expect(input.agentMuxNote).toContain("Optional diagnostics: amux agent inspect --session 'original'.")
+    expect(input.agentMuxNote).toContain(JSON.stringify({ hostId: 'local', agentSessionId: 'original', historySource: 'native', mode: 'analyze' }))
+    expect(input.agentMuxNote).toContain('This task ends with the analysis')
+    expect(input.prompt).toContain('Finish after reporting your findings')
   })
   it('sends analysis only to the exact chosen Mote using one original operation identity and keeps both drafts', async () => {
     const old = useAppStore.getState().tabs['original-tab'], drafts = useAppStore.getState().agentComposerDrafts
@@ -256,20 +255,20 @@ describe('actual SessionPane explicit recovery actions', () => {
     else useAppStore.setState({ tabs: { ...state.tabs, 'mote-tab': addWorkbenchRegion(target, 'mote-region', 'right', { regionId: 'other-region', kind: 'launcher', workspaceId: SCRATCH_WORKSPACE_ID }) } })
     release(); await expect(pending).rejects.toThrow(/changed|replacement/); expect(useAppStore.getState().agentSteerQueues).toEqual({}); expect(submit).not.toHaveBeenCalled(); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
   })
-  it('scopes stable correlation to the exact original Host/SID/Region and shell-quotes references without copying history', async () => {
+  it('scopes stable correlation to the exact original Host/SID/Region', async () => {
     const id = await recoveryOperationId(source, 'analyze'); expect(await recoveryOperationId({ ...source }, 'analyze')).toBe(id)
     for (const other of [{ ...source, hostId: 'remote' }, { ...source, agentSessionId: 'other' }, { ...source, regionId: 'other-region' }]) expect(await recoveryOperationId(other, 'analyze')).not.toBe(id)
-    expect(recoveryReferenceNote({ ...source, hostId: "host'with quote" }, 'analyze', 'captured')).toContain("--host 'host'\\''with quote'")
   })
-  it('parses real emitted read commands with the production CLI parser, preserving exact Host/SID and no invented inspect flag', async () => {
-    const note = recoveryReferenceNote({ ...source, hostId: "remote'host", agentSessionId: 'exact-original' }, 'analyze', 'native')
-    const history = note.split('\n').find(line => line.startsWith('amux agent history '))!
-    const parsed = await parseAgentMuxCliInvocation(split(history).slice(1))
-    expect(parsed.command.method).toBe('agent.history'); expect(parsed.params).toMatchObject({ hostId: "remote'host", agentSessionId: 'exact-original', source: 'native', limit: 20, maxBytes: 32768 })
-    const inspect = note.match(/Optional diagnostics: (amux agent inspect .*?)\. This inspect/)![1]!
-    const diagnostic = await parseAgentMuxCliInvocation(split(inspect).slice(1))
-    expect(diagnostic.command.method).toBe('agent.inspect'); expect(diagnostic.params).toEqual({ target: { kind: 'agent-session', agentSessionId: 'exact-original' } })
-    expect(note).toContain('not Host-qualified'); expect(note).toContain('Do not infer a cross-Host binding')
+  it.each(['native', 'captured'] as const)('reads the emitted %s reference with the public CLI, preserving its exact Host and Session', async historySource => {
+    const original = { ...source, hostId: "remote'host", agentSessionId: 'exact-original' }
+    const note = recoveryReferenceNote(original, 'analyze', historySource)
+    const line = note.split('\n')[0]!
+    const ref = JSON.parse(line.slice('Original Agent Session reference: '.length))
+    expect(ref).toEqual({ hostId: original.hostId, agentSessionId: original.agentSessionId, historySource, mode: 'analyze' })
+    expect(note).toContain('--host from hostId, --session from agentSessionId and --source from historySource')
+    const parsed = await parseAgentMuxCliInvocation(['agent', 'history', '--host', ref.hostId, '--session', ref.agentSessionId, '--source', ref.historySource])
+    expect(parsed.command.method).toBe('agent.history')
+    expect(parsed.params).toEqual({ hostId: original.hostId, agentSessionId: original.agentSessionId, source: historySource })
   })
 })
 

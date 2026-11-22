@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseAgentMuxMessagePrefix, renderAgentMuxMessageEnvelope } from '../src/agent-message-render.js'
+import { projectFollowUpPrompts } from '../src/agent-follow-up-prompts.js'
 import { composeAgentPrompt, composeOutboundMessage, formatAmuxTriggerNote } from '../src/agent-outbound-message.js'
 import { DEFAULT_AGENT_CONTINUITY_CONTINUATION } from '../src/agent-session-recovery/continuity-contract.js'
 import { promptReactionMessage, PROMPT_REACTION_STARTERS } from '../src/prompt-reaction.js'
@@ -18,7 +19,15 @@ describe('source-owned amux reading catalog', () => {
       for (const example of entry.examples) {
         if (entry.form === 'link') expect(parseAmuxObjectLink(example.wire)).toEqual({ kind: 'agent', agentSessionId: 'SID' })
         else if (entry.form === 'frame') expect(example.wire).toMatch(/^--- amux : (?:File|Browser) ---\n[\s\S]+\n-----$/u)
-        else if (entry.form !== 'prompt') expect(parseAgentMuxMessagePrefix(example.wire), entry.id).not.toBeNull()
+        else if (entry.id === 'follow-ups') {
+          const reply = projectFollowUpPrompts({ id: 'answer', kind: 'assistant-message', contentParts: [
+            { kind: 'text', contentEligibility: 'public', text: 'Done.\n\n' + example.wire }] })
+          expect(reply.followUpPrompts).toEqual(JSON.parse(getAmuxProtocolTemplate('follow-ups', 'example-questions')))
+        } else if (entry.id === 'mote-group') {
+          const message = composeAgentPrompt('Original group message', example.wire)
+          expect(message.text).toContain('&lt;amux:mote-group&gt;')
+          expect(parseAgentMuxMessagePrefix(message.text)?.body).toBe('\n\nOriginal group message')
+        } else if (entry.form !== 'prompt') expect(parseAgentMuxMessagePrefix(example.wire), entry.id).not.toBeNull()
       }
     }
     const marker = AGENTMUX_PROTOCOL_CATALOG.find(entry => entry.id === 'continue')!.examples[0]!.wire
@@ -69,6 +78,11 @@ describe('source-owned amux reading catalog', () => {
       [...readFileSync(dir + name, 'utf8').matchAll(/<amux:([a-z][a-z0-9-]*)/gu)].map(match => ({ name, tag: `amux:${match[1]}` })))
     expect(found.length).toBeGreaterThan(0)
     const declared = new Set<string>(Object.values(AMUX_PROTOCOL_DEFINITIONS).map(entry => entry.tag))
+    // Some named frames are emitted inside another protocol, such as a group's quiet reply.
+    for (const entry of AGENTMUX_PROTOCOL_CATALOG) for (const template of entry.templates) {
+      const frame = /^<(amux:[a-z][a-z0-9-]*)[\s>/]/u.exec(template.text)
+      if (frame) declared.add(frame[1]!)
+    }
     expect(found.filter(item => !declared.has(item.tag))).toEqual([])
   })
 

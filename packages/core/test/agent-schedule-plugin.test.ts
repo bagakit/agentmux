@@ -9,6 +9,8 @@ it('binds official schedules to the declaration loaded from the bundled resource
   const registry = new AgentMuxPluginRegistry([bundled])
   const official = registry.scheduleCatalog().find(entry => entry.management === 'mote-heartbeat')
   expect(official).toMatchObject({ source: 'official', reference: { pluginId: bundled.id } })
+  expect(bundled.schedules!.find(schedule => schedule.id === 'dreaming-rsi')?.prompt).toContain('what someone could do differently next time')
+  expect(bundled.schedules!.find(schedule => schedule.id === 'weekly-work-review')?.prompt).toContain('an outcome someone can use')
   registry.unregister(bundled.id)
 
   const external = { id: bundled.id, version: bundled.version, schedules: bundled.schedules! }

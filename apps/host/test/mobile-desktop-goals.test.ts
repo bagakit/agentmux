@@ -117,6 +117,8 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   expect(patrol).toMatchObject({ outcome: 'opened', agent: { agentSessionId: expect.any(String), createOperationId: 'original-global-patrol' }, save: { diskDurability: 'confirmed' } })
   const patrolSessionId = patrol.agent!.agentSessionId
   cleanup.push(async () => { const client = await f.native.client(); await client.stopAgent(patrolSessionId, (await client.readAgentSession(patrolSessionId))!.run) })
+  const patrolTimeline = await original.sessionTimeline(patrolSessionId)
+  expect(patrolTimeline.items.filter(item => item.kind === 'user_message' && item.content.includes('ask the specific question and give the evidence needed to answer it'))).toHaveLength(1)
   expect((await spatial.read())!.graph.regions.find(region => region.regionId === 'original-mote-launcher')!.kind).toBe('launcher')
   const nextGoal = await phone.call('goal.create', { title: 'Another real Goal discussion', operationId: 'another-original-discussion-create', risk: 'low', confirmation: 'user' })
   const nextInput = { goalId: nextGoal.goal.id, mode: 'grill' as const, operationId: 'another-original-discussion-request' }

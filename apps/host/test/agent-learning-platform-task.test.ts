@@ -28,6 +28,8 @@ it.each(['extract', 'learn'] as const)('starts the actual %s producer task in th
     expect(task).toContain('With only requests or plans')
     expect(task).toContain('the observation that would distinguish it')
     expect(task).toContain('propose exact wording and its intended home')
+    expect(task).toContain('what someone did and what they saw')
+    expect(task).toContain('where to find the draft')
     expect(task).toContain('amux agent --skill')
   } else {
     expect(task).toContain('If it already covers the lesson')

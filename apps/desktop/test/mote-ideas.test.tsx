@@ -51,7 +51,7 @@ describe('original Ideas request and feedback owners', () => {
     expect(read.mock.calls.slice(-2).map(call => call[0].path)).toEqual(['SOUL.md', 'saved-direction.md']); expect(history).not.toHaveBeenCalled(); expect(goals).not.toHaveBeenCalled()
     expect(requestDraft()).toBe('Find a useful next experiment.')
     const request = requestNote(); expect(request).toContain('Find a useful next experiment.'); expect(request).toContain('# Latest saved SOUL'); expect(request).toContain(path); expect(request).toContain(revision)
-    expect(request).toContain('relates to the original work'); expect(request).toContain('discussion starter')
+    expect(request).toContain('cite the observation'); expect(request).toContain('only if the answer changes which step to take')
     const authority = request.split('\n\n')[1]!
     expect(authority).toContain('distinguish it from suggestions')
     expect(authority).toContain('If existing authorization covers a useful knowledge update')
