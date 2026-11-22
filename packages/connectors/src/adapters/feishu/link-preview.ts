@@ -1,10 +1,8 @@
 import type { LinkPreviewAdapter } from '../../link-preview-adapter.js'
-import { feishuDocumentLink } from './document-link.js'
+import { feishuDocumentPreview, feishuPreviewAccounts } from './document-link.js'
 
 const DRIVE = 'drive:drive.metadata:readonly'
 const WIKI = 'wiki:node:read'
-const accounts = (domain: string) => domain === 'open.feishu.cn' ? 'https://accounts.feishu.cn'
-  : domain === 'open.larksuite.com' ? 'https://accounts.larksuite.com' : null
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -44,10 +42,10 @@ const titleUnavailable = { issue: 'title-unavailable' } as const
 /** Only the connector interprets the official device flow and document metadata. */
 export function createFeishuLinkPreview(fetcher: typeof fetch = fetch): LinkPreviewAdapter {
   return {
-    target: feishuDocumentLink,
+    target: feishuDocumentPreview.target,
     async authorize(config, credential, signal) {
-      const origin = accounts(config.application.domain)
-      if (!origin || config.application.issuer !== undefined) return { issue: 'application-unavailable' }
+      const origin = feishuPreviewAccounts(config.application)
+      if (!origin) return { issue: 'application-unavailable' }
       const app = config.application.appId
       const { data, ok } = await request(fetcher, origin + '/oauth/v1/device_authorization',
         form({ client_id: app, scope: `${WIKI} ${DRIVE}` }, { Authorization: 'Basic ' + Buffer.from(app + ':' + credential).toString('base64') }), signal)
@@ -61,7 +59,7 @@ export function createFeishuLinkPreview(fetcher: typeof fetch = fetch): LinkPrev
       return { deviceCode, userCode, verificationUrl, expiresAt: Date.now() + expires, interval: duration(data.interval) || 5000 }
     },
     async confirm(config, credential, deviceCode, signal) {
-      const origin = accounts(config.application.domain)
+      const origin = feishuPreviewAccounts(config.application)
       if (!origin) return { issue: 'application-unavailable' }
       const { data, ok } = await request(fetcher, origin + '/oauth/v3/token', form({
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: deviceCode,

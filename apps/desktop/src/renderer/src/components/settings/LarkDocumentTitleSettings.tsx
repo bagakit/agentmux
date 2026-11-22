@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NativeSelect } from '@agentmux/client-ui/input'
 import type { ConnectionRecord } from '@agentmux/core/connections'
+import { CHANNEL_PRESENTATIONS } from '../../../../shared/channel-presentation'
 import { api } from '../../lib/api'
 import { linkPreviewIssue, listLinkPreviewApplications, managePersonalLinkPreview, usePersonalLinkPreviewStatus } from '../../lib/personal-link-preview'
 
@@ -32,7 +33,10 @@ export function LarkDocumentTitleSettings({ active }: { active: boolean }) {
       <div className="connector-service-control__setting"><span role="status">{status.state === 'enabled' ? 'On' : status.state === 'off' ? 'Off' : 'Authorizing'}</span></div>
     </div>
     {status.state === 'off' && !apps ? <div className="connector-editor-actions">
-      <Button type="button" disabled={busy} onClick={() => void run(async () => { setApps(await listLinkPreviewApplications()); setAppId('') })}>Turn on previews</Button>
+      <Button type="button" disabled={busy} onClick={() => void run(async () => {
+        setApps(await listLinkPreviewApplications(CHANNEL_PRESENTATIONS.lark.adapterId))
+        setAppId('')
+      })}>Turn on previews</Button>
     </div> : null}
     {status.state === 'off' && apps ? <div className="connector-editor-actions">
       {apps.length ? <>

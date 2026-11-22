@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { PersonalLinkTitleContext, type PersonalLinkTitleReader } from '@agentmux/client-ui/platform'
 import type { LinkPreviewInput, LinkPreviewIssue, LinkPreviewStatus } from '@agentmux/core/connections'
-import { feishuDocumentLink } from '@agentmux/connectors/adapters/feishu/document-link'
+import { matchesDocumentLinkPreview, supportsDocumentLinkPreview } from '@agentmux/connectors/document-link-preview'
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { api } from './api'
 
@@ -17,7 +17,7 @@ export const usePersonalLinkPreviewStatus = () => useSyncExternalStore(subscribe
 export const linkPreviewIssue = (issue: LinkPreviewIssue): string => ({
   'application-unavailable': 'Choose an available, enabled app on this device.',
   'authorization-unavailable': 'Authorization could not be confirmed. Check the app’s published user permissions and try again.',
-  'authorization-changed': 'The original authorization changed. Review it in Lark settings.',
+  'authorization-changed': 'The original authorization changed. Review it in the connector settings.',
   'authorization-expired': 'Authorization expired. Connect your account again.',
   'scope-missing': 'The required read-only metadata permission was not granted.',
   disabled: 'Document title previews are off.',
@@ -35,9 +35,9 @@ async function localHost() {
   return await (route ??= api.connections.hostingTarget('local').catch(error => { route = undefined; throw error }))
 }
 
-export async function listLinkPreviewApplications() {
+export async function listLinkPreviewApplications(adapterId: string) {
   return (await api.connections.call('connection.ls', {}, await localHost())).connections
-    .filter(item => item.config.adapterId === 'feishu' && item.config.enabled && item.config.application.issuer === undefined)
+    .filter(({ config }) => config.adapterId === adapterId && supportsDocumentLinkPreview(config))
 }
 
 export async function managePersonalLinkPreview(input: Exclude<LinkPreviewInput, { action: 'read' }>) {
@@ -66,7 +66,7 @@ export function DesktopLinkTitleProvider({ children }: { children: ReactNode }) 
   const reader = useMemo<PersonalLinkTitleReader | undefined>(() => {
     if (authorization.state !== 'enabled') return undefined
     return {
-      matches: url => feishuDocumentLink(url, authorization.domain) !== null,
+      matches: url => matchesDocumentLinkPreview(url, authorization.domain),
       async read(url) {
         const id = authorization.authorizationId
         const unavailable = { issue: linkPreviewIssue('authorization-changed') }
