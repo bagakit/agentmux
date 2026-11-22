@@ -82,7 +82,7 @@ it('keeps an exact device draft reachable when the original Recall body has inva
   try {
     await act(async () => root.render(<MobileNoteFile rpc={rpc as any} params={{ zoneId: resource.zoneId, path: resource.path, expectedResource: resource }}
       read={{ resource, result: { status: 'read', document: { path: resource.path, content: malformed, revision: targetRevision } } }} />))
-    expect(host.querySelector('summary')?.textContent).toBe('查看保留的设备草稿')
+    expect(host.querySelector('summary')?.textContent).toBe('查看保留的设备草稿 · 保存待核对')
     expect([...host.querySelectorAll('pre')].map(node => node.textContent)).toEqual([markdown, malformed])
     expect(host.textContent).toContain('原保存结果有待核对')
     expect(rpc.mock.calls).toEqual([['notebook.inspect', { noteId: note.noteId }]])
