@@ -1168,7 +1168,17 @@ describe('RuntimeController configuration transaction', () => {
     } finally { await dispose() }
   })
 
-  it('revokes the original Agent attachment at Stop dispatch without waiting for resize or a previous Stop', async () => {
+  it('keeps the original Agent attachment when Core fails before stopping the Run', async () => {
+    const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
+    const { control, rendererId, attachmentId, dispose } = await attachRunningAgentForStop(controller, client, localConfig)
+    try {
+      client.stopAgent.mockRejectedValueOnce(new Error('Run observation unavailable'))
+      await expect(controller.stopSession(control)).rejects.toThrow('Run observation unavailable')
+      await expect(controller.resizeSessionAttachment(rendererId, attachmentId, 121, 41)).resolves.toEqual({ cols: 80, rows: 24 })
+    } finally { await dispose() }
+  })
+
+  it('revokes the original Agent attachment after Stop confirmation without waiting for resize or a previous Stop', async () => {
     const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
     const { control, rendererId, attachmentId, dispose } = await attachRunningAgentForStop(controller, client, localConfig)
     const resizeEntered = deferred<void>(), resizeReply = deferred<void>(), firstReply = deferred<void>()
@@ -1192,8 +1202,7 @@ describe('RuntimeController configuration transaction', () => {
       firstStop = controller.stopSession(control, operationId)
       void firstStop.catch(() => {})
       await vi.waitFor(() => expect(client.stopAgent).toHaveBeenCalledOnce())
-      expect(controller.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 0, sessionAttachmentLeases: 0 })
-      await expect(controller.resizeSessionAttachment(rendererId, attachmentId, 121, 41)).resolves.toBeNull()
+      expect(controller.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 1, sessionAttachmentLeases: 1 })
       secondStop = controller.stopSession(control, operationId)
       void secondStop.catch(() => {})
       await vi.waitFor(() => expect(client.stopAgent).toHaveBeenCalledTimes(2))
@@ -1203,6 +1212,7 @@ describe('RuntimeController configuration transaction', () => {
       expect(inspectAgentStop).toHaveBeenCalledExactlyOnceWith({ agentSessionId: control.agentSessionId, expectedRun: control.run, operationId })
       resizeReply.resolve(); firstReply.resolve()
       await Promise.all([firstStop, secondStop, resize])
+      await expect(controller.resizeSessionAttachment(rendererId, attachmentId, 121, 41)).resolves.toBeNull()
       expect(client.resizeAgent).toHaveBeenCalledOnce()
     } finally {
       resizeReply.resolve(); firstReply.resolve()
@@ -3333,22 +3343,46 @@ describe('RuntimeController configuration transaction', () => {
     const pending = deferred<typeof snapshot>()
     client.refreshRunAttachment.mockReturnValueOnce(pending.promise)
     const first = controller.refreshSessionAttachment(17, control, a.attachmentId, 12, localConfig)
-    const second = controller.refreshSessionAttachment(19, control, b.attachmentId, 12, localConfig)
+    const second = controller.refreshSessionAttachment(19, control, b.attachmentId, 3, localConfig)
+    const joining = controller.refreshSessionAttachment(23, control, null, 12, localConfig)
     await vi.waitFor(() => expect(client.refreshRunAttachment).toHaveBeenCalledExactlyOnceWith(control.run, 12, 'terminal'))
     expect(client.readRunReplay).toHaveBeenCalledOnce()
     expect(client.releaseRunAttachment).not.toHaveBeenCalled()
     expect(controller.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 1, sessionAttachmentLeases: 2 })
     pending.resolve(snapshot)
-    const results = await Promise.all([first, second])
-    expect(results.map(r => r.attachmentId)).toEqual([a.attachmentId, b.attachmentId])
-    expect(results.map(r => r.session.control)).toEqual([control, control])
-    expect(controller.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 1, sessionAttachmentLeases: 2 })
+    const [left, right, joined] = await Promise.all([first, second, joining])
+    expect(client.readRunReplay).toHaveBeenLastCalledWith(control.run, 3, 'terminal')
+    expect([left.attachmentId, right.attachmentId]).toEqual([a.attachmentId, b.attachmentId])
+    expect(new Set([a.attachmentId, b.attachmentId, joined.attachmentId]).size).toBe(3)
+    expect([left, right, joined].map(result => result.session.control)).toEqual([control, control, control])
+    expect(controller.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 1, sessionAttachmentLeases: 3 })
     await expect(controller.refreshSessionAttachment(99, control, a.attachmentId, 12, localConfig)).rejects.toThrow('exact Session')
     await controller.detachSession(17, a.attachmentId)
+    await controller.detachSession(23, joined.attachmentId)
     expect(client.releaseRunAttachment).not.toHaveBeenCalled()
     await controller.detachSession(19, b.attachmentId)
     expect(client.releaseRunAttachment).toHaveBeenCalledExactlyOnceWith(control.run)
     await controller.dispose()
+  })
+
+  it('reads retained history independently for two Attachments on the same Run', async () => {
+    const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
+    const control: SessionControl = { kind: 'terminal', hostId: 'local', runId: 'run-1', run: { runId: 'run-1' } }
+    const snapshot = await client.attachTerminal.getMockImplementation()!(control.runId)
+    client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{ subjectId: 'terminal:local:run-1', kind: 'terminal',
+      hostId: 'local', workspacePath: snapshot.run.workspacePath, run: snapshot.run }] })
+    const a = await controller.attachSession(17, control, 0, localConfig)
+    const b = await controller.attachSession(19, control, 0, localConfig)
+    const pending = deferred<typeof snapshot>()
+    client.readRunReplay.mockReturnValueOnce(pending.promise)
+    const first = controller.readSessionReplay(17, a.attachmentId, 3)
+    try {
+      await vi.waitFor(() => expect(client.readRunReplay).toHaveBeenCalledWith(control.run, 3))
+      const second = await controller.readSessionReplay(19, b.attachmentId, 7).catch(error => ({ error: String(error) }))
+      expect(second).toHaveProperty('replay')
+      expect(client.readRunReplay).toHaveBeenCalledWith(control.run, 7)
+      await expect(controller.readSessionReplay(17, a.attachmentId, 9)).rejects.toThrow('still pending')
+    } finally { pending.resolve(snapshot); await first; await controller.dispose() }
   })
 
   it('failed observation refresh retains the existing lease and rejects a different-Run reply without restarting', async () => {
