@@ -2943,6 +2943,7 @@ export class AgentMuxClient {
   /** @internal Read-only opening port on this Client's existing metadata owner. Not a wire method. */
   readonly metadata = {
     pendingIds: (): readonly string[] => this.registry.pendingMetadataIds(),
+    assertRawTerminal: (ref: AgentMuxRunRef): Promise<void> => this.assertRawTerminal(ref),
     resolveRaw: async (agentSessionId: string): Promise<AgentMuxAgentSession> => this.projectSession(await this.resolveRawAgentSession(agentSessionId)),
     read: async (agentSessionId: string, consume: (session: AgentMuxAgentSession | null) => void, signal?: AbortSignal): Promise<void> => {
       await this.registry.readMetadata(agentSessionId, session => {
@@ -5896,6 +5897,33 @@ export class AgentMuxClient {
       throw new AgentMuxError('This Run belongs to an Agent Session. Use its original semantic owner.', 'RUN_KIND_MISMATCH')
   }
 
+  private async runObservationSession(ref: AgentMuxRunRef): Promise<AgentMuxStoredAgentSession | undefined> {
+    if (!this.store.readAgentRunOwner) {
+      if (this.registry.isRetiredRun(ref)) throw new AgentMuxError('The original Agent Run retired.', 'STALE_AGENT_SESSION_BINDING')
+      const local = this.registry.findByRun(ref)
+      if (local) {
+        const confirmed = await this.store.readMetadata(local.agentSessionId)
+        if (confirmed && sameRun(confirmed.run, ref)) return confirmed
+      } else if (!await this.store.hasAgentRun(ref)) return this.registry.findByRun(ref)
+      throw new AgentMuxError('Current Agent binding is unconfirmed. Observe the original Session by ID.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
+    }
+    let owner: import('./agent-session-store.js').AgentRunOwner | null
+    try { owner = await this.store.readAgentRunOwner(ref) }
+    catch (error) {
+      const known = this.registry.findByRun(ref)
+      if (!known) throw error
+      const current = await this.store.readMetadata(known.agentSessionId)
+      if (current && sameRun(current.run, ref) && current.hostId === known.hostId) return current
+      throw error
+    }
+    if (owner?.kind === 'retired' || this.registry.isRetiredRun(ref)) throw new AgentMuxError(
+      'The Run has no confirmed current Agent binding. Use the original Session to observe its current Run.', 'STALE_AGENT_SESSION_BINDING')
+    if (!owner) return this.registry.findByRun(ref)
+    const session = await this.resolveRawAgentSession(owner.agentSessionId)
+    if (!sameRun(ref, session.run)) throw new AgentMuxError('The Session now references another Run.', 'STALE_AGENT_SESSION_BINDING')
+    return session
+  }
+
   async listTerminals(input: { cursor?: import('./terminal-observation.js').TerminalListCursor; limit: number }): Promise<{
     runtime: import('./terminal-creation-retirement.js').AgentMuxCreationRuntime;
     items: import('./terminal-observation.js').TerminalInspection[]; nextCursor: string | null
@@ -5947,18 +5975,16 @@ export class AgentMuxClient {
   private async attachTerminalRun(runId: string, afterByte: number, view: AgentMuxRunAttachmentView,
     observationOrigin?: AgentMuxObservationOrigin): Promise<AgentMuxRunAttachment> {
     this.requireConnected()
+    await this.assertRawTerminal(runRef(runId))
     return await this.withRunSnapshot(runId, () => this.kernel.attach(runId, afterByte, observationOrigin ? snapshot => {
       if (snapshot.run.runId !== runId || this.registry.findByRun(runRef(runId))) {
         throw new AgentMuxError('Terminal refresh returned another Run or Session.', 'STALE_AGENT_SESSION_BINDING')
       }
     } : undefined, view, Boolean(observationOrigin)), async (attached, wasRemoved) => {
+      await this.assertRawTerminal(runRef(runId))
       if (wasRemoved(runId)) {
         await this.kernel.detach(runId)
         throw new AgentMuxError('Terminal Run was removed while its Attachment was being read.', 'CTXMUX_run_not_found')
-      }
-      if (this.registry.findByRun(runRef(runId))) {
-        await this.kernel.detach(runId)
-        throw new AgentMuxError('Requested Run belongs to an Agent Session.', 'RUN_KIND_MISMATCH')
       }
       this.runPids.set(runId, attached.run.pid)
       const run = this.projectRun(attached.run)
@@ -5972,11 +5998,12 @@ export class AgentMuxClient {
     view: AgentMuxRunAttachmentView = 'raw', operationId: string = mintObjectId()): Promise<AgentMuxRunAttachment> {
     this.requireConnected()
     safeId(operationId, 'Attachment refresh operation id')
-    if (this.registry.isRetiredRun(ref)) throw new AgentMuxError('Retired Agent Run cannot be refreshed.', 'STALE_AGENT_SESSION_BINDING')
     const observationOrigin: AgentMuxObservationOrigin = { kind: 'attachment-refresh', operationId, run: { ...ref } }
-    const agent = this.registry.findByRun(ref)
+    const agent = await this.runObservationSession(ref)
     if (!agent) return await this.attachTerminalRun(ref.runId, afterByte, view, observationOrigin)
-    const { session, attached } = await this.attachAgentRun(agent.agentSessionId, afterByte, undefined, view, observationOrigin)
+    const { session, attached } = await this.attachAgentRun(agent.agentSessionId, afterByte, undefined, view, observationOrigin, ref)
+    if ((await this.runObservationSession(ref))?.agentSessionId !== session.agentSessionId) throw new AgentMuxError(
+      'The refreshed attachment no longer belongs to the original Session.', 'STALE_AGENT_SESSION_BINDING')
     const run = this.projectRun(attached.run, session)
     this.publisher.publishRunState(run, session.agentSessionId, observationOrigin)
     return { ...attached, run }
@@ -5984,20 +6011,17 @@ export class AgentMuxClient {
 
   async readRunReplay(ref: AgentMuxRunRef, afterByte = 0, view: AgentMuxRunAttachmentView = 'raw'): Promise<AgentMuxRunAttachment> {
     this.requireConnected()
-    if (this.registry.isRetiredRun(ref)) {
-      throw new AgentMuxError('Retired Agent Run replay is unavailable.', 'STALE_AGENT_SESSION_BINDING')
-    }
-    return await this.withRunSnapshot(ref.runId, () => this.kernel.replay(ref.runId, afterByte, view), (replay, wasRemoved) => {
-      if (wasRemoved(ref.runId)) {
-        throw new AgentMuxError('Run was removed while its replay was being read.', 'CTXMUX_run_not_found')
-      }
-      if (this.registry.isRetiredRun(ref)) {
-        throw new AgentMuxError('Agent Run retired while its replay was being read.', 'STALE_AGENT_SESSION_BINDING')
-      }
+    const original = await this.runObservationSession(ref)
+    return await this.withRunSnapshot(ref.runId, () => this.kernel.replay(ref.runId, afterByte, view), async (replay, wasRemoved) => {
+      if (wasRemoved(ref.runId)) throw new AgentMuxError('Run was removed while its replay was being read.', 'CTXMUX_run_not_found')
+      const current = await this.runObservationSession(ref)
+      if (wasRemoved(ref.runId)) throw new AgentMuxError('Run was removed while its replay was being read.', 'CTXMUX_run_not_found')
+      if (replay.run.runId !== ref.runId || current?.agentSessionId !== original?.agentSessionId) throw new AgentMuxError(
+        'The replay no longer belongs to its original Run and Session.', 'STALE_AGENT_SESSION_BINDING')
       this.runPids.set(ref.runId, replay.run.pid)
       return {
         ...replay,
-        run: this.projectRun(replay.run, this.registry.findByRun(ref)),
+        run: this.projectRun(replay.run, current),
       }
     })
   }
@@ -6039,7 +6063,7 @@ export class AgentMuxClient {
         diagnostic.settle(true)
         return { runId: ref.runId, appliedByteRange: null, acceptedThroughByte: null }
       }
-      const accepted = await this.dispatchRawInput(ref.runId, data, call, diagnostic, () => {}, () => {})
+      const accepted = await this.dispatchRawInput(ref.runId, data, call, diagnostic, null, () => {})
       diagnostic.settle(true)
       return { runId: ref.runId, appliedByteRange: accepted.appliedByteRange, acceptedThroughByte: accepted.appliedByteRange.endByte }
     } catch (error) { diagnostic.settle(false); throw error }
@@ -6058,6 +6082,7 @@ export class AgentMuxClient {
       parent: readInputObservation(observation), stage: 'operation' })
     try { const identity = this.runtimeIdentity(); diagnostic.executionOwner(operation.ownerInstanceId, identity.hostId) } catch { /* Read-only identity cannot gate input. */ }
     try {
+      await this.assertRawTerminal(ref)
       await this.assertRawInputCurrent(call)
       // This is the dispatch boundary. Cancellation afterward only ends the
       // caller's observation; the original native operation must settle once.
@@ -6141,12 +6166,22 @@ export class AgentMuxClient {
 
   async resizeTerminal(ref: AgentMuxRunRef, cols: number, rows: number): Promise<AgentMuxRunAppliedSize> {
     this.requireConnected()
+    await this.assertRawTerminal(ref)
+    return await this.resizeRun(ref, cols, rows)
+  }
+
+  private async resizeRun(ref: AgentMuxRunRef, cols: number, rows: number): Promise<AgentMuxRunAppliedSize> {
     const applied = await this.kernel.resize(ref.runId, cols, rows)
     return { runId: ref.runId, cols: applied.cols, rows: applied.rows }
   }
 
   async signalTerminal(ref: AgentMuxRunRef, signal: string): Promise<void> {
     this.requireConnected()
+    await this.assertRawTerminal(ref)
+    await this.interruptRun(ref, signal)
+  }
+
+  private async interruptRun(ref: AgentMuxRunRef, signal: string): Promise<void> {
     if (signal !== 'SIGINT') {
       throw new AgentMuxError('CtxMux exposes only portable Interrupt.', 'SIGNAL_UNSUPPORTED')
     }
@@ -6159,6 +6194,7 @@ export class AgentMuxClient {
 
   async prepareTerminalStop(ref: AgentMuxRunRef, operationId?: string): Promise<AgentMuxPreparedTerminalStop> {
     this.requireConnected()
+    await this.assertRawTerminal(ref)
     const operation = await this.kernel.prepareStop(ref.runId, operationId)
     return parsePreparedTerminalStop({ run: { ...ref }, ownerInstanceId: operation.daemonInstance, operationId: operation.operationKey })
   }
@@ -6166,6 +6202,7 @@ export class AgentMuxClient {
   async stopPreparedTerminal(value: AgentMuxPreparedTerminalStop): Promise<TerminalStopResult> {
     this.requireConnected()
     const prepared = parsePreparedTerminalStop(value), ref = prepared.run
+    await this.assertRawTerminal(ref)
     // Reserve the operation before recording intent. A failed preparation must
     // not leave a stale "user stopped" marker that misclassifies a later exit.
     const operation = { runId: ref.runId, daemonInstance: prepared.ownerInstanceId, operationKey: prepared.operationId }
@@ -7667,10 +7704,11 @@ export class AgentMuxClient {
     afterByte = 0,
     beforeLive?: (snapshot: CtxmuxAdapterAttachment, session: AgentMuxStoredAgentSession) => void,
     view: AgentMuxRunAttachmentView = 'raw',
-    observationOrigin?: AgentMuxObservationOrigin
+    observationOrigin?: AgentMuxObservationOrigin, expectedRun?: AgentMuxRunRef
   ): Promise<{ session: AgentMuxStoredAgentSession; attached: CtxmuxAdapterAttachment }> {
     this.requireConnected()
     const session = await this.resolveRawAgentSession(agentSessionId)
+    if (expectedRun && !sameRun(session.run, expectedRun)) throw new AgentMuxError('The Session now references another Run.', 'STALE_AGENT_SESSION_BINDING')
     const validate = (snapshot: CtxmuxAdapterAttachment): void => {
       const current = this.requireAgentSession(agentSessionId)
       if (current.run.runId !== session.run.runId) {
@@ -10615,7 +10653,7 @@ export class AgentMuxClient {
         'STALE_AGENT_SESSION'
       )
     }
-    const applied = await this.resizeTerminal(expectedRun, cols, rows)
+    const applied = await this.resizeRun(expectedRun, cols, rows)
     // A late receipt still belongs to the resized Run. A replacement owns its own readiness and screen evidence.
     if (!this.registry.has(agentSessionId)) return applied
     const current = this.registry.get(agentSessionId)
@@ -10668,7 +10706,7 @@ export class AgentMuxClient {
     }
     if (options) throw new AgentMuxError('The original Run cannot confirm protocol prompt cancellation.', 'AGENT_NATIVE_INPUT_UNAVAILABLE',
       undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-    await this.signalTerminal(expectedRun, signal)
+    await this.interruptRun(expectedRun, signal)
   }
 
   /**
@@ -12973,7 +13011,7 @@ export class AgentMuxClient {
 
   /** One physical Run channel has one capacity admission owner across raw APIs. */
   private async dispatchRawInput(runId: string, data: AgentMuxRunInputData, call: RawInputCall,
-    diagnostic: InputPerformanceHandle, beforeDispatch: () => void, dispatched: () => void,
+    diagnostic: InputPerformanceHandle, assertAgentBinding: (() => void) | null, dispatched: () => void,
     channel?: CtxmuxAdapterInputChannel): Promise<{ appliedByteRange: { startByte: number; endByte: number } }> {
     const previous = this.rawInputAdmissions.get(runId) ?? Promise.resolve()
     let release!: () => void
@@ -12989,8 +13027,9 @@ export class AgentMuxClient {
       await diagnostic.measure('input-order', () => observePromptInput(call.signal, () => previous))
       const owner = channel ?? await diagnostic.measure('current-run', () => observePromptInput(call.signal, () => this.kernel.openInput(runId)))
       await diagnostic.measure('input-capacity', () => owner.waitWritable(Buffer.byteLength(data), call.signal))
+      if (!assertAgentBinding) await this.assertRawTerminal(runRef(runId))
       await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call))
-      beforeDispatch()
+      assertAgentBinding?.()
       diagnostic.executionOwner(this.kernel.identity().daemonInstanceId)
       call.check()
       const completion = owner.input(data)
