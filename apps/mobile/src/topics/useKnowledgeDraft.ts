@@ -32,8 +32,8 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
   const initial = useRef<{ owner: DeviceWorkfaceStore; recordId: string | null; saved: MobileKnowledgeDraft | null;
     draft: EditableDraft; choices: MobileKnowledgeDraft[] } | null>(null)
   if (!initial.current) {
-    const owner = getDeviceWorkface(), record = owner.snapshot().record, source = readTopicsSource(client, owner)
-    const choices = (record.knowledgeDrafts ?? []).filter(value => value.topicId === target.topicId && value.entryId === target.entryId)
+    const owner = getDeviceWorkface(), source = readTopicsSource(client, owner)
+    const { drafts: choices, recordId } = owner.snapshotKnowledgeDrafts(target.topicId, target.entryId)
     let exactKey: string | null = null
     if (target.draftKey) {
       try {
@@ -45,7 +45,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
     const saved = choices.find(value => knowledgeDraftIdentity(value) === exactKey) ?? null
     const entry = target.entry
     const scope = saved?.scope ?? (target.scope === undefined ? source?.scope ?? null : target.scope)
-    initial.current = { owner, recordId: owner.recordIdentity(), saved, choices,
+    initial.current = { owner, recordId, saved, choices,
       draft: saved ? restore(saved) : { topicId: target.topicId, entryId: target.entryId, scope,
         ...(target.expectedResource && !target.draftKey ? { expectedResource: { ...target.expectedResource } } : {}),
         ...(!entry && !target.isNew ? { baselinePending: true as const } : {}),
@@ -352,9 +352,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
     } finally { flight.current = false; if (mounted.current) setSaving(false) }
   }
   const choices = initial.current.choices.filter(value => !draft.scope || !sameMobileKnowledgeDraftScope(value.scope, draft.scope) || !sameResource(value.expectedResource, draft.expectedResource))
-  const copies = owner.recordIdentity() === recordId ? (owner.snapshot().record.knowledgeDraftConflicts ?? []).filter(value =>
-    value.topicId === draft.topicId && value.entryId === draft.entryId && draft.scope
-    && sameMobileKnowledgeDraftScope(value.scope, draft.scope) && sameResource(value.expectedResource, draft.expectedResource)) : []
+  const copies = draft.scope ? owner.snapshotKnowledgeDraftConflicts({ ...draft, scope: draft.scope }, recordId) : []
   return { draft, draftKey, storageIssue, sourceIssue, notice, saving, adopting, checked, edit, save, inspect, adoptChecked, retainedDraft, canReplace, confirmCopy, canChooseSource, chooseSource,
     storageConflict: conflict.current !== null, keepDeviceConflict, choices, chooseStored, copies, localCopies }
 }

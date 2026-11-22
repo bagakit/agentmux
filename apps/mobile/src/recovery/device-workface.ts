@@ -17,7 +17,7 @@ import { parseMobileFileUpload, type MobileFileUpload } from '../conversation/at
 import { parsePresentationRoute, type MobilePresentationRoute } from './presentation-route'
 import { mobileGoalDraftKey, parseMobileGoalDraft, parseMobileGoalDrafts, parseMobileGoalDraftConflicts,
   MobileGoalDraftInvalidError, type MobileGoalDraft, type MobileGoalDraftCommit } from './goal-drafts'
-import { knowledgeDraftIdentity, parseMobileKnowledgeDraft, parseMobileKnowledgeDrafts, parseMobileKnowledgeDraftConflicts,
+import { knowledgeDraftIdentity, mobileKnowledgeDraftKey, parseMobileKnowledgeDraft, parseMobileKnowledgeDrafts, parseMobileKnowledgeDraftConflicts,
   MobileKnowledgeDraftInvalidError, type MobileKnowledgeDraft, type MobileKnowledgeDraftCommit } from './knowledge-drafts'
 import { moteFileDraftKey, parseMoteFileDraft, parseMoteFileDrafts, parseMoteFileDraftConflicts,
   MoteFileDraftInvalidError, MoteFileDraftCapacityError, type MoteFileDraft, type MoteFileDraftCommit } from './mote-file-drafts'
@@ -416,6 +416,18 @@ export class DeviceWorkfaceStore {
   snapshotUploads(): { uploads: MobileFileUpload[]; recordId: string | null; issue: string | null } {
     this.refresh()
     return { uploads: structuredClone(this.value.fileUploads ?? []), recordId: this.value.recordId ?? null, issue: this.issue }
+  }
+  snapshotKnowledgeDrafts(topicId: string, entryId: string): { drafts: MobileKnowledgeDraft[]; recordId: string | null } {
+    this.refresh()
+    const drafts = (this.value.knowledgeDrafts ?? []).filter(item => item.topicId === topicId && item.entryId === entryId)
+    return { drafts: structuredClone(drafts), recordId: this.value.recordId ?? null }
+  }
+  snapshotKnowledgeDraftConflicts(target: Pick<MobileKnowledgeDraft, 'topicId' | 'entryId' | 'scope' | 'expectedResource'>, recordId: string | null): MobileKnowledgeDraft[] {
+    this.refresh()
+    if ((this.value.recordId ?? null) !== recordId) return []
+    const key = mobileKnowledgeDraftKey(target.topicId, target.entryId, target.scope, target.expectedResource)
+    return structuredClone((this.value.knowledgeDraftConflicts ?? []).filter(item =>
+      item.topicId === target.topicId && item.entryId === target.entryId && knowledgeDraftIdentity(item) === key))
   }
   private tail: Promise<unknown> = Promise.resolve()
   private pending: Array<(value: DeviceWorkface) => DeviceWorkface> = []
