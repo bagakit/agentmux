@@ -30,15 +30,22 @@ const provenanceContainers = Extension.create({
   }
 })
 
+/** GFM cells use one inline flow, so Enter keeps the caret inside the same cell. */
+const noteTableEnter = Extension.create({
+  name: 'noteTableEnter', priority: 1100,
+  addKeyboardShortcuts() { return { Enter: () => (this.editor.isActive('tableCell') || this.editor.isActive('tableHeader')) && this.editor.commands.setHardBreak() } }
+})
+
 /** Client-only node views share the canonical schema used by files and public writes. */
 export function noteRichContentExtensions() {
-  return [...noteContentExtensions().map(extension => extension.name === 'starterKit' ? extension.configure({ codeBlock: false, link: {
+  return [...noteContentExtensions({ codeBlock: false, link: {
     openOnClick: false,
     protocols: ['amux'],
     isAllowedUri: (href: string, { defaultValidate }: { defaultValidate: (href: string) => boolean }) => {
       if (!/^amux:/iu.test(href)) return defaultValidate(href)
       try { return parseAmuxObjectLink(href).kind === 'recall' } catch { return false }
     }
-  } })
-    : extension.name === 'noteRawBlock' ? NoteRawBlock : extension.name === 'image' ? NoteImage : extension.name === 'noteMathInline' ? NoteMathInline : extension.name === 'noteMathBlock' ? NoteMathBlock : extension), NoteCodeBlock, provenanceContainers]
+  } }).map(extension => extension.name === 'noteRawBlock' ? NoteRawBlock
+    : extension.name === 'image' ? NoteImage : extension.name === 'noteMathInline' ? NoteMathInline
+    : extension.name === 'noteMathBlock' ? NoteMathBlock : extension), NoteCodeBlock, noteTableEnter, provenanceContainers]
 }

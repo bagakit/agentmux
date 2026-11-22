@@ -1,4 +1,3 @@
-import { Extension } from '@tiptap/core'
 import Image from '@tiptap/extension-image'
 import { BulletList, OrderedList, TaskItem, TaskList } from '@tiptap/extension-list'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
@@ -14,9 +13,3 @@ export const NoteTableNode = Table.configure({ resizable: false })
 export const NoteTableRowNode = TableRow
 export const NoteTableCellNode = TableCell.extend({ content: 'paragraph' })
 export const NoteTableHeaderNode = TableHeader.extend({ content: 'paragraph' })
-/** GFM cells have one inline flow; Enter retains a line break in that same cell. */
-export const NoteTableEnter = Extension.create({
-  name: 'noteTableEnter',
-  priority: 1100,
-  addKeyboardShortcuts() { return { Enter: () => (this.editor.isActive('tableCell') || this.editor.isActive('tableHeader')) && this.editor.commands.setHardBreak() } }
-})
