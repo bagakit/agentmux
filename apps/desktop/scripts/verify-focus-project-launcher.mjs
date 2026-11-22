@@ -53,12 +53,12 @@ try {
     } }],
     build: { ssr: join(fixture, 'main.ts'), target: 'node22', outDir: join(temporary, 'main'), emptyOutDir: true,
       rollupOptions: { external: ['electron'], output: { format: 'es', entryFileNames: 'main.mjs' } } } })
-  const variants = scenario === 'both' ? ['baseline', 'mutation', 'duplicate-location']
-    : scenario === 'mutation' ? ['mutation', 'duplicate-location'] : ['baseline']
+  const mutations = ['mutation', 'duplicate-location', 'wrong-pane-preview']
+  const variants = scenario === 'both' ? ['baseline', ...mutations] : scenario === 'mutation' ? mutations : ['baseline']
   for (const variant of variants) {
     stage = 'build-' + variant
     const variantRoot = join(temporary, variant)
-    for (const workspace of ['alpha', 'beta']) {
+    for (const workspace of ['alpha', 'beta', 'beta-feature']) {
       await mkdir(join(variantRoot, workspace), { recursive: true })
       await writeFile(join(variantRoot, workspace, 'README.md'), 'Original workface fixture\n')
     }
@@ -85,6 +85,13 @@ try {
             return { code, map: null }
           }
           if (id !== product) return
+          if (variant === 'wrong-pane-preview') {
+            const anchor = 'groupLeafId(node) === pane || undefined'
+            assert.equal(source.split(anchor).length, 2)
+            const code = source.replace(anchor, 'false')
+            receipt.loadedPaneMutation = { original: hash(source), changed: hash(code) }
+            return { code, map: null }
+          }
           const anchor = '    update({ ...owner, target, issue: undefined, retained: undefined })'
           assert.equal(source.split(anchor).length, 2)
           const code = source.replace(anchor,
@@ -108,6 +115,7 @@ try {
     const page = `http://127.0.0.1:${server.address().port}/index.html`
     if (variant === 'mutation') assert.ok(receipt.loadedMutation, 'The actual production component must load the mutation')
     if (variant === 'duplicate-location') assert.ok(receipt.loadedLocationMutation, 'The actual destination resolver must load the mutation')
+    if (variant === 'wrong-pane-preview') assert.ok(receipt.loadedPaneMutation, 'The actual pane preview must load the mutation')
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       name !== 'ELECTRON_RUN_AS_NODE' && !name.startsWith('AGENTMUX_'))),
       AGENTMUX_RUNTIME_DIRECTORY: join(variantRoot, 'runtime'),
@@ -139,6 +147,10 @@ try {
         assert.equal(exit.exitCode, 1)
         assert.match(actual.failure?.message ?? '', /Same-directory Zones must not repeat/)
         receipt.locationMutationRejected = true
+      } else if (phase === 'wrong-pane-preview') {
+        assert.equal(exit.exitCode, 1)
+        assert.match(actual.failure?.message ?? '', /Each picture highlights the actual destination pane/)
+        receipt.paneMutationRejected = true
       } else if (phase === 'restore') {
         assert.equal(actual.passed, true, actual.failure?.message)
         assert.equal(exit.exitSignal, 'SIGKILL', 'The original Desktop must exit before the pending receipt')

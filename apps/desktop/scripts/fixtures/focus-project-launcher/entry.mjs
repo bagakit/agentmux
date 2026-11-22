@@ -14,7 +14,7 @@ import '../../../src/renderer/src/styles/index.css'
 
 const request = window.projectHistoryBoundary.request
 const setup = await request('setup')
-const [alpha, beta] = setup.config.workspaces
+const [alpha, beta, betaWorktree] = setup.config.workspaces
 api.config.get = async () => setup.config
 api.demands.list = async () => []
 api.scratch.listTopics = async () => []
@@ -45,21 +45,25 @@ api.ui.writeWorkbenchState = async value => {
 api.ui.importWorkbenchState = value => request('user-import', value)
 api.ui.requestStorageFlush = () => request('flush')
 
-if (setup.phase === 'seed' || setup.phase === 'mutation' || setup.phase === 'duplicate-location') {
+if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview'].includes(setup.phase)) {
   const makeTab = (workspace, session) => createWorkbenchTab(workspace.id + '-tab', {
     regionId: workspace.id + '-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id
   })
   const [first, second] = setup.originals
   const left = makeTab(alpha, first), right = makeTab(beta, second)
+  right.name = 'Review changes'
   left.layout = splitWorkbenchRegion(left.layout, 'alpha-region', 'right', 'alpha-file')
   left.regions['alpha-file'] = { regionId: 'alpha-file', kind: 'file', workspaceId: alpha.id, path: 'README.md' }
   left.layout.activeRegionId = 'alpha-region'
   const tabs = { [left.id]: left, [right.id]: right }
   const betaLayout = createWorkspaceLayout('beta-group', [right.id])
-  const betaSecond = createWorkspaceLayout('beta-second-group')
-  betaLayout.root = { type: 'split', direction: 'vertical', first: betaLayout.root, second: betaSecond.root, ratio: 0.6 }
-  betaLayout.groups.push(betaSecond.groups[0])
-  const layouts = { alpha: createWorkspaceLayout('alpha-group', [left.id]), beta: betaLayout }
+  for (const id of ['beta-upper-middle', 'beta-middle', 'beta-lower-middle', 'beta-second-group']) {
+    const pane = createWorkspaceLayout(id)
+    betaLayout.root = { type: 'split', direction: 'vertical', first: betaLayout.root, second: pane.root, ratio: 0.7 }
+    betaLayout.groups.push(pane.groups[0])
+  }
+  const layouts = { alpha: createWorkspaceLayout('alpha-group', [left.id]), beta: betaLayout,
+    [betaWorktree.id]: createWorkspaceLayout('beta-feature-group') }
   const snapshot = await api.sessions.snapshot()
   const originalSpatial = await api.spatial.read()
   const graph = desktopSpatialGraph({ ...useAppStore.getState(), config: setup.config, sessions: snapshot.sessions, tabs, layouts }, [])

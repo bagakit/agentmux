@@ -17,7 +17,12 @@ const executor = { label: 'Private Codex', providerId: 'codex', command: node, a
   env: { AGENTMUX_FAKE_READY_MODE: 'before', CODEX_HOME: join(root!, 'codex') }, injectAgentMuxGuide: false }
 const config = { version: 9, hosts: [{ id: 'local', label: 'Private Focus device', kind: 'local' }],
   executors: { codex: executor, 'codex-review': { ...executor, label: 'Private Codex review' } },
-  workspaces: ['alpha', 'beta'].map(id => ({ id, hostId: 'local', name: id === 'alpha' ? 'Launcher Alpha' : 'Launcher Beta', kind: 'folder', path: join(root!, id) })),
+  workspaces: [
+    { id: 'alpha', hostId: 'local', name: 'Launcher Alpha', kind: 'folder', path: join(root!, 'alpha') },
+    { id: 'beta', hostId: 'local', name: 'Launcher Beta', kind: 'folder', path: join(root!, 'beta') },
+    { id: 'beta-feature', hostId: 'local', name: 'Launcher Beta feature', kind: 'worktree',
+      path: join(root!, 'beta-feature'), repoPath: join(root!, 'beta'), branch: 'feature/review' }
+  ],
   appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {} } } as AppConfig
 const runtime = new RuntimeController(new AgentMuxFileAgentSessionStore(join(root!, 'agent-sessions.json')), localRuntimeConnector)
 const spatial = new AgentMuxSpatialStateStore()
@@ -120,22 +125,32 @@ async function chooseGroup(name: string, saveChooser = false, group = 2) {
   if (name !== 'Beta') return
   await until('!!' + query(locationField))
   if (saveChooser) {
-    assert.match(await evalJs(query(locationField) + '.textContent'), /Launcher Beta · Top/)
+    assert.match(await evalJs(query(locationField) + '.textContent'), /Review changes/)
     await until('!!' + query(editor))
   }
   await click(locationField)
   await until('!!' + query(options))
-  const targetLabels = await evalJs('[...document.querySelectorAll(' + JSON.stringify(options) + ')].map(item => item.textContent)')
-  assert.equal(targetLabels.length, 2, 'Same-directory Zones must not repeat the project’s display groups')
-  assert.match(targetLabels[0], /Launcher Beta · Top/)
-  assert.match(targetLabels[1], /Launcher Beta · Bottom/)
+  const locations = await evalJs(`[...document.querySelectorAll(${JSON.stringify(options)})].map(item => ({
+    name: item.textContent, id: item.dataset.value,
+    highlighted: [...item.querySelectorAll('.focus-launch-pane__cell')].findIndex(cell => cell.hasAttribute('data-destination'))
+  }))`)
+  assert.equal(locations.length, 6, 'Same-directory Zones must not repeat the project’s display groups')
+  if (saveChooser) assert.equal(locations[0].name, 'Review changesPane 1 of 5')
+  assert.deepEqual(locations.map((location: { highlighted: number }) => location.highlighted), [0, 1, 2, 3, 4, 0],
+    'Each picture highlights the actual destination pane in layout order')
+  assert.ok(locations.every((item: { name: string }) => !/Top ·|\/private\//.test(item.name)), 'The menu must omit raw split paths and repeated directories')
+  const headings = await evalJs('[...document.querySelectorAll(".focus-launch-location-menu .selection-field__group")].map(item => item.textContent)')
+  assert.deepEqual(headings, ['Launcher Beta', 'feature/review'], 'The project and worktree are named once in separate sections')
   if (saveChooser) {
     assert.equal(await evalJs('!!' + query(editor)), true, 'The single select shares the Launcher with its prompt')
     await capture('focus-project-launcher-locations-wide-dark.png', 1440, 'dark')
     await capture('focus-project-launcher-locations-narrow-light.png', 980, 'light')
   }
-  await click(options + ':nth-of-type(' + group + ')')
-  await until(query(locationField) + '.textContent.includes(' + JSON.stringify(group === 1 ? 'Top' : 'Bottom') + ')')
+  const groupId = group === 1 ? 'beta-group' : 'beta-second-group'
+  const choice = locations.find((location: { id: string }) => JSON.parse(location.id.slice('focus-project:'.length)).at(-1) === groupId)
+  assert.ok(choice)
+  await click(options + '[data-value=' + JSON.stringify(choice.id) + ']')
+  await until(`JSON.parse(${query(locationField)}.dataset.value.slice('focus-project:'.length)).at(-1) === ${JSON.stringify(groupId)}`)
 }
 async function open(name: string, saveChooser = false, group = 2) {
   await chooseGroup(name, saveChooser, group)
@@ -180,8 +195,8 @@ async function interruptLaunch(selector: string, expectedCount: number) {
 app.whenReady().then(async () => {
   try {
     runtime.commit(await runtime.prepare(config))
-    if (phase === 'seed' || phase === 'mutation' || phase === 'duplicate-location') {
-      for (const workspace of config.workspaces) originals.push(await runtime.launchAgent({
+    if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview'].includes(phase ?? '')) {
+      for (const workspace of config.workspaces.slice(0, 2)) originals.push(await runtime.launchAgent({
         executorId: 'codex', hostId: workspace.hostId, workspacePath: workspace.path
       }, config))
     }
@@ -201,7 +216,7 @@ app.whenReady().then(async () => {
     assert.ok(before.tabs['alpha-tab'] && before.tabs['beta-tab'])
     assert.ok(((await spatial.read())?.graph.zones.filter(zone => zone.workspaceId === 'beta').length ?? 0) >= 3,
       'The private Core retains the registered project Zone and its two same-directory contexts')
-    if (phase === 'duplicate-location') {
+    if (phase === 'duplicate-location' || phase === 'wrong-pane-preview') {
       await open('Beta')
     } else if (phase === 'seed' || phase === 'mutation') {
       await open('Alpha')
