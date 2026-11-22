@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { afterEach, expect, it, vi } from 'vitest'
-import { consumeConversationWindowPage, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly } from '../src/conversation-changes.js'
+import { consumeConversationWindowPage, CONVERSATION_MAX_READ_BYTES, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation-changes.js'
 import type { ConversationObservation } from '../src/conversation-changes.js'
 import { AgentMuxError } from '../src/errors.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
@@ -17,7 +17,7 @@ function complete(page: Parameters<typeof consumeConversationWindowPage>[0]) {
   if (result.kind !== 'complete') throw new Error('This small original source must fit one complete frame')
   return result.snapshot
 }
-const originals = (snapshot: ReturnType<typeof complete>) => snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))
+const originals = (snapshot: ReturnType<typeof complete>) => snapshot.units.flatMap(unit => unit.records.map(record => record.reference?.source.recordId))
 
 it('Pi original public window consumes linked native appends through its own same-page changes cut', async () => {
   const message = (id: string, parentId: string | null) => ({ type: 'message', id, parentId,
@@ -37,7 +37,7 @@ it('Pi original public window consumes linked native appends through its own sam
     expect(originals(complete(changed)), JSON.stringify({ coverage: changed.coverage }))
       .toEqual(['untimed-new', 'same-body-new', 'original'])
     expect(complete(changed).units.flatMap(unit => unit.records).every(record =>
-      record.original.kind === 'native' && record.reference.source.kind === 'native' &&
+      record.original.kind === 'native' && record.reference?.source.kind === 'native' &&
       record.reference.source.providerId === 'pi' && record.reference.source.nativeSessionId === 'native-main')).toBe(true)
     expect(await f.store.loadMetadata()).toEqual(metadata)
     expect((await f.bytes()).native).toEqual(Buffer.concat([f.before.native, Buffer.from(appended)]))
@@ -179,7 +179,7 @@ it('an active current witness cannot redirect an accepted view, signed replay, e
   let observer: Awaited<ReturnType<typeof f.client.observeConversation>> | undefined
   try {
     const saved = await f.client.readAgentConversation(ref)
-    const accepted = complete(saved), oldRecord = accepted.units[0]!.records[0]!.reference
+    const accepted = complete(saved), oldRecord = accepted.units[0]!.records[0]!.reference!
     expect(originals(accepted)).toEqual(['old'])
     expect(f.discover).not.toHaveBeenCalled()
     expect(f.kernel.status).not.toHaveBeenCalled()
@@ -264,7 +264,7 @@ it('uncertain current native qualification preserves the independent captured pa
     expect(complete(unavailable).units.flatMap(unit => unit.records).find(record => record.original.kind === 'captured')?.original.item).toEqual(captured)
     expect(unavailable.coverage.find(coverage => coverage.source.kind === 'native')).toMatchObject({
       current: 'unavailable', gaps: [{ code: 'AGENT_SESSION_STORE_BUSY' }] })
-    if (!record) throw new Error('The independent original captured record must remain in the complete public frame')
+    if (!record?.reference) throw new Error('The independent original captured record must remain in the complete public frame')
     const exact = await f.client.readAgentConversation({ ...ref, record: record.reference })
     expect(originals(complete(exact))).toEqual([captured.id])
     expect(observer.closed.aborted).toBe(false)
@@ -276,6 +276,18 @@ it('uncertain current native qualification preserves the independent captured pa
   } finally { observer?.dispose(); await f.close() }
 })
 
+
+async function assembled(read: (input: ConversationTimelineReadInput) => Promise<Parameters<typeof consumeConversationWindowPage>[0]>,
+  input: ConversationTimelineReadInput): Promise<ConversationWindowSnapshot> {
+  let cursor = input.cursor, pending: ConversationWindowAssembly | undefined
+  for (;;) {
+    const page = await read({ ...input, ...(cursor ? { cursor } : {}) })
+    const result = consumeConversationWindowPage(page, pending)
+    if (result.kind === 'complete') return result.snapshot
+    pending = result.pending
+    cursor = page.nextCursor!
+  }
+}
 
 it.each(['claude', 'pi'] as const)('keeps a full byte-limited %s native page adjacent to the original older records over Unix', async provider => {
   const body = 'z'.repeat(50_000)
@@ -293,17 +305,11 @@ it.each(['claude', 'pi'] as const)('keeps a full byte-limited %s native page adj
     const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
     let token: string | undefined
     try {
-      const read = async (cursor?: string) => {
-        let pending: ConversationWindowAssembly | undefined
-        for (;;) {
-          const page = await rpc.call('agent.conversation.inspect', { ...ref, limit: 100, maxBytes: CONVERSATION_MAX_READ_BYTES, ...(cursor ? { cursor } : {}) })
-          token = page.window.view ?? page.window.replay
-          const admitted = consumeConversationWindowPage(page, pending)
-          if (admitted.kind === 'complete') return admitted.snapshot
-          pending = admitted.pending
-          cursor = page.nextCursor!
-        }
-      }
+      const read = (cursor?: string) => assembled(async input => {
+        const page = await rpc.call('agent.conversation.inspect', input)
+        token = page.window.view ?? page.window.replay
+        return page
+      }, { ...ref, limit: 100, maxBytes: CONVERSATION_MAX_READ_BYTES, ...(cursor ? { cursor } : {}) })
       const first = await read()
       expect(originals(first)[0]).toBe(ids.at(-1))
       expect(first.window.navigation.older).toBeTruthy()
@@ -323,3 +329,65 @@ it.each(['claude', 'pi'] as const)('keeps a full byte-limited %s native page adj
     }
   } finally { await server.stop(); await f.close() }
 })
+
+const revised = (uuid: string, content: string) => ({ type: 'user', uuid, sessionId: 'native-main', message: { role: 'user', content } })
+const nativeBodies = (frame: ConversationWindowSnapshot) => frame.units.flatMap(unit => unit.records.flatMap(({ original }) =>
+  original.kind === 'native' ? original.item.contentParts.flatMap(part => part.kind === 'text' ? [[original.item.id, part.text]] : []) : []))
+
+it.each([2, 3])('visits a frozen Claude revision at its earliest position after cold opening and reopening with limit %i', async limit => {
+  const f = await nativeHistoryFixture('claude', jsonl([revised('r', 'one'), revised('m', 'middle'), revised('r', 'two')]))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId, limit }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    try {
+      for (const version of ['two', 'three']) {
+        const read = (cursor?: string) => assembled(input => rpc.call('agent.conversation.inspect', input), { ...ref, ...(cursor ? { cursor } : {}) })
+        let frame = await read()
+        const initial = frame
+        expect(nativeBodies(frame).find(([id]) => id === 'r')).toEqual(['r', version])
+        if (limit === 3 && version === 'two') expect(nativeBodies(frame)).toEqual([['m', 'middle'], ['r', 'two']])
+        if (version === 'two') await appendFile(f.path, jsonl([revised('r', 'three')]))
+        let pages = 0
+        while (frame.window.navigation.older && pages++ < 4) frame = await read(frame.window.navigation.older)
+        expect(frame.window.navigation.older).toBeNull()
+        expect(frame.window.navigation.newer).toBeNull()
+        expect(nativeBodies(frame)).toEqual([['m', 'middle'], ['r', version]])
+        expect(frame.window.checkpoint).toEqual(initial.window.checkpoint)
+        if (version === 'two') {
+          const live = await assembled(input => rpc.call('agent.conversation.changes', {
+            ...input, view: frame.window.view!, checkpoint: frame.window.checkpoint
+          }), ref)
+          expect(nativeBodies(live)).toEqual([['m', 'middle'], ['r', 'three']])
+        }
+        await rpc.call('agent.conversation.release', { hostId: ref.hostId, agentSessionId: ref.agentSessionId, view: frame.window.view! })
+      }
+    } finally { await rpc.dispose() }
+  } finally { await server.stop(); await f.close() }
+})
+
+it('reopens a cold-revision body from its frozen page after the body has left the window', async () => {
+  const neighbors = Array.from({ length: 1350 }, (_, index) => revised('m' + index, String(index)))
+  const f = await nativeHistoryFixture('claude', jsonl([revised('r', 'one'), ...neighbors, revised('r', 'two')]))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  try {
+    const read = (cursor?: string) => assembled(input => f.client.readAgentConversation(input), { ...ref, limit: 100,
+      maxBytes: CONVERSATION_MAX_READ_BYTES, ...(cursor ? { cursor } : {}) })
+    let frame = await read()
+    const initial = frame
+    expect(nativeBodies(frame)[0]).toEqual(['r', 'two'])
+    await appendFile(f.path, jsonl([revised('r', 'later')]))
+    let visited = 0
+    while (frame.window.navigation.older && visited++ < 16) frame = await read(frame.window.navigation.older)
+    expect(frame.window.navigation.older).toBeNull()
+    expect(nativeBodies(frame).at(-1)).toEqual(['r', 'two'])
+    expect(frame.window.checkpoint).toEqual(initial.window.checkpoint)
+    expect(frame.window.navigation.newer).toBeTruthy()
+    while (frame.window.navigation.newer && visited++ < 32) frame = await read(frame.window.navigation.newer)
+    expect(frame.window.navigation.newer).toBeNull()
+    expect(nativeBodies(frame)[0]).toEqual(['m1349', '1349'])
+    expect(nativeBodies(frame).some(([id]) => id === 'r')).toBe(false)
+    await f.client.releaseConversationView({ ...ref, view: frame.window.view! })
+  } finally { await f.close() }
+}, 60000)
