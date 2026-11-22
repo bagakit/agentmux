@@ -66,9 +66,12 @@ const button = (scope: ParentNode, label: string) => [...scope.querySelectorAll<
 it('the actual Workbench presents one inline initial reading failure and retries every failed original read owner without touching input or Run', async () => {
   const h = await fixture(), raw = 'RPC connection failed; its business outcome is unconfirmed.'
   let failed = true, attempts = 0
+  const retryRead = Promise.withResolvers<void>()
+  closes.push(retryRead.resolve)
   vi.mocked(api.conversation.readAgentConversation).mockImplementation(async (...args) => {
     attempts++
     if (failed) throw new Error(raw + ' Original read ' + attempts)
+    await retryRead.promise
     return h.port.readAgentConversation(...args)
   })
   await h.render()
@@ -79,13 +82,25 @@ it('the actual Workbench presents one inline initial reading failure and retries
   expect(h.feed().querySelectorAll('button')).not.toHaveLength(0)
   expect([...h.feed().querySelectorAll('button')].filter(node => node.textContent?.trim() === 'Retry')).toHaveLength(0)
   expect(h.feed().textContent).toContain(raw)
+  const header = h.feed().querySelector('.activity-feed__reading-header')!
+  const retry = button(header, 'Retry reading')
+  expect(retry).toBeDefined()
+  expect(header.querySelector('.reading-find__floating-trigger')).not.toBeNull()
+  expect(header.querySelector('.service-disclosure__close[aria-label^="Collapse service notice"]')).toBeNull()
+  expect(h.host.querySelector('[data-conversation-current-entry]')).toBeNull()
   const failedSources = new Set(vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([input]) => input.source ?? 'native'))
   expect(failedSources.size).toBeGreaterThan(0)
   expect(h.feed().textContent).not.toContain('Retry the source above')
   const before = attempts
   const initialCalls = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
   failed = false
-  await act(async () => button(h.feed(), 'Retry reading').click())
+  await act(async () => retry.click())
+  await until(() => expect(retry).toMatchObject({ disabled: true, textContent: 'Retrying…' }))
+  expect(retry.getAttribute('aria-busy')).toBe('true')
+  expect(button(header, 'Retrying…')).toBe(retry)
+  expect(header.querySelector('.full-page-loading')).toBeNull()
+  expect(h.host.querySelector('[data-conversation-current-entry]')).toBeNull()
+  await act(async () => retryRead.resolve())
   await until(() => { expect(h.feed().textContent).toContain('Original answer with'); expect(h.feed().querySelector('[aria-label="View service notice: Conversation reading interrupted"]')).toBeNull(); expect(h.sample()?.loading).toBe(false) })
   expect(attempts).toBeGreaterThan(before)
   const retries = vi.mocked(api.conversation.readAgentConversation).mock.calls.slice(initialCalls)

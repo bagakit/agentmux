@@ -4,6 +4,7 @@ const { app, BrowserWindow } = require('electron')
 const [url, temporary, evidence] = process.argv.slice(2)
 const roundtrip = new URL(url).searchParams.has('roundtrip')
 const loading = new URL(url).searchParams.has('loading')
+const retry = new URL(url).searchParams.has('retry')
 if (loading) app.commandLine.appendSwitch('force-device-scale-factor', '2')
 app.setPath('userData', path.join(temporary, 'user-data')); app.setPath('sessionData', path.join(temporary, 'session-data'))
 const result = { passed: false, frames: [], operations: [], errors: [] }
@@ -66,6 +67,12 @@ app.whenReady().then(async () => {
     }
     if (loading) {
       result.operations.push(await require('./loading-flow.cjs')({ window, read, until, frame, temporary }))
+      assert.deepEqual(result.errors, [])
+      result.passed = true
+      return
+    }
+    if (retry) {
+      result.operations.push(await require('./retry-flow.cjs')({ window, read, until, frame, keyboardActivate }))
       assert.deepEqual(result.errors, [])
       result.passed = true
       return

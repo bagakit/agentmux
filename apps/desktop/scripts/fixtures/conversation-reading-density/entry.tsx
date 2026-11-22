@@ -30,6 +30,9 @@ const roundtrip = new URLSearchParams(location.search).has('roundtrip')
 let releaseEarlier = () => {}
 const earlierGate = roundtrip ? new Promise<void>(resolve => { releaseEarlier = resolve }) : undefined
 const holdRead = loadingFixture ? new Promise<void>(resolve => { finishRead = resolve }) : undefined
+const retryFixture = new URLSearchParams(location.search).has('retry')
+let retryAllowed = false, finishRetry = () => {}
+const holdRetry = retryFixture ? new Promise<void>(resolve => { finishRetry = resolve }) : undefined
 const reader = {
   readAgentConversation: async (input: { cursor?: string }) => {
     if (roundtrip && input.cursor) {
@@ -41,6 +44,8 @@ const reader = {
     }
     reads.push('readAgentConversation')
     if (holdRead) await holdRead
+    if (retryFixture && !retryAllowed) throw Error('The original conversation source could not be read.')
+    if (holdRetry) await holdRetry
     return updated ? data.changes : data.frame
   },
   readConversationChanges: async (input: { view?: string }) => {
@@ -68,7 +73,7 @@ function Scene() {
   Object.assign(window, { readingDensityPreview: { copies, controls, reads, data, mode: async (next: string) => {
       if (next === 'mobile') await import('../../../../mobile/src/mobile.css')
       setMode(next)
-    }, visible: setVisible, finishRead, releaseEarlier, profileName, setProfileName,
+    }, visible: setVisible, finishRead, releaseEarlier, armRetry: () => { retryAllowed = true }, finishRetry, profileName, setProfileName,
     appearance: (appAppearance: 'dark' | 'light') => updateThemeSelection({ appAppearance }),
     unrelated: () => setRevision(value => value + 1),
     append: () => { updated = true; for (const listener of watchers) listener({ ...data.frame.scope, hostId: 'local', agentSessionId: data.expected.sessionId,
