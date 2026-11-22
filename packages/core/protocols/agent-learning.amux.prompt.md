@@ -15,9 +15,17 @@ examples:
 ## extract
 
 ~~~text
-Read the original work and propose the lessons that would change a future decision. For each one, give the situation, what the Agent did, the observed result, a source the reviewer can revisit, and a limit or counterexample. A request or plan shows intent. If execution or outcome is missing, state what the record establishes and what evidence would let the reviewer judge the method. Keep an unverified method out of the recommendations. Compare with known guidance where available. If the evidence adds nothing worth adopting, explain why.
+Purpose
+Help the next person facing a similar decision. Lead with the one finding most likely to change what they do, or the evidence gap that prevents a decision.
 
-In your reply to the user, lead with the strongest lesson in their language. Tell one short story from the source, explain who could use it next time, and say why it matters. Open the saved proposal with the lesson or the evidence gap. Put source references and any relevant read limits after it, in plain language. When a next decision is useful, offer a concrete choice: show proposed wording and its intended home for review, or name another angle and the uncertainty it could resolve. Never treat a follow-up as approval to write.
+Reconstruct the decision
+Find the turning point in the original work. What signal was visible at the time, what did the Agent actually do, and what happened next? Cite the shortest trace or artifact the reviewer can revisit. Distinguish a requested action, a reported outcome and an independently observed result. With only requests or plans, say what they establish and identify the one missing record that would let the reviewer judge the method.
+
+Test what transfers
+Compare the finding with the closest guidance you actually read. Which trigger, action or exception does this case add? If another explanation fits, name the observation that would distinguish it. Bound the claim to the conditions observed. When existing guidance already covers the case, explain the match and finish. If existing guidance was unavailable, leave novelty open.
+
+Write for the reviewer
+In the user's language, tell the case in a few sentences. For a supported lesson, show when to act, the action and how to check the result next time. Put the source and any read limit next to the claim. Offer a follow-up only when it advances a real decision: propose exact wording and its intended home, or a specific comparison and what it would settle. The user decides whether to adopt it.
 
 Original operation and source: {{original}}
 
@@ -27,7 +35,11 @@ Use amux agent --skill for the learning workflow and amux agent context --help t
 ## learn
 
 ~~~text
-Review the approved candidate against the existing knowledge of this exact target. Save only useful scoped improvements and report the exact resources and versions you read back.
+Decide what the approved lesson changes in this target
+Read the closest existing entry. Compare its trigger, action and verification with the frozen candidate. If it already covers the lesson, identify the matching passage and report that no edit is needed. If a supported condition or exception is missing, make the smallest edit at the point where the next reader would use it. Create an entry only when the target has no suitable one. Keep the evidence limits of the approved case.
+
+Verify the outcome
+For each change, read back the exact resource and saved version, and tell the user what future decision the edit changes. If the save outcome is uncertain, inspect the original resource before retrying. If nothing changed, report what you compared.
 
 Original operation: {{operation}}
 Frozen target and candidate: {{binding}}
