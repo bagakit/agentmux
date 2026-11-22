@@ -36,17 +36,24 @@ export function MoteCalendarOccurrenceEditor({ record, originalAt, timezone, now
   const [value, setValue] = useState(() => DateTime.fromMillis(pendingMove, { zone: timezone }).toFormat(inputFormat))
   const [offset, setOffset] = useState<number | undefined>(() => DateTime.fromMillis(pendingMove, { zone: timezone }).offset)
   const [notice, setNotice] = useState<string>()
-  const operation = useScheduleOperation(draftKey, accept, (_saved, request) => {
+  const operation = useScheduleOperation(draftKey, accept, (saved, request) => {
     if (request.action !== 'editOccurrence') return
-    const change = request.params.change
-    if (request.params.originalAt === originalAt) {
-      const stamped = DateTime.fromMillis(change.kind === 'move' ? change.at : originalAt, { zone: timezone })
-      setValue(stamped.toFormat(inputFormat))
-      setOffset(stamped.offset)
+    if (request.params.originalAt !== originalAt) {
+      setNotice('Original edit confirmed. The current arrangement is shown.')
+      return
     }
-    setNotice(change.kind === 'skip' ? 'This occurrence will be skipped.'
-      : change.kind === 'restore' ? 'Original time restored.'
-      : 'Moved to ' + DateTime.fromMillis(change.at, { zone: timezone }).toFormat('ccc, LLL d · HH:mm'))
+    const { change } = request.params
+    const currentEdit = saved.occurrenceOverrides?.entries.find(value => value.originalAt === originalAt)
+    const at = currentEdit ? currentEdit.at : originalAt
+    const stamped = DateTime.fromMillis(at ?? originalAt, { zone: timezone })
+    setValue(stamped.toFormat(inputFormat))
+    setOffset(stamped.offset)
+    const requestedAt = change.kind === 'move' ? change.at : change.kind === 'skip' ? null : originalAt
+    const when = stamped.toFormat('ccc, LLL d · HH:mm')
+    setNotice(at !== requestedAt ? (at === null ? 'Original edit confirmed. This occurrence is currently skipped.'
+      : 'Original edit confirmed. Current time is ' + when)
+      : change.kind === 'skip' ? 'This occurrence will be skipped.'
+        : change.kind === 'restore' ? 'Original time restored.' : 'Moved to ' + when)
   })
 
   useLayoutEffect(() => { dateInput.current?.focus() }, [])
@@ -101,7 +108,7 @@ export function MoteCalendarOccurrenceEditor({ record, originalAt, timezone, now
       <div className="mote-calendar__occurrence-actions">
         <Button type="submit" variant="primary" disabled={blocked || !canMove}>Save new time</Button>
         {edit?.at !== null ? <Button type="button" disabled={blocked} onClick={() => save({ kind: 'skip' })}>Skip once</Button> : null}
-        {edit && originalAt > now ? <Button type="button" disabled={blocked} onClick={() => save({ kind: 'restore' })}>Restore original time</Button> : null}
+        {edit && edit.at !== originalAt && originalAt > now ? <Button type="button" disabled={blocked} onClick={() => save({ kind: 'restore' })}>Restore original time</Button> : null}
       </div>
     </form>
     {notice ? <p role="status" className="mote-calendar__occurrence-notice">{notice}</p> : null}

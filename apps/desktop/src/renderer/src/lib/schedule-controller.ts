@@ -125,12 +125,12 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
 function sameRequest(a: ScheduleRequest | undefined, b: ScheduleRequest) {
   return a?.action === b.action && a.params.operationId === b.params.operationId
 }
-function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop, edit?: ScheduleOccurrenceEdit): boolean {
+function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop): boolean {
   if (request.action === 'create') return scheduleMatchesCreation(record, request.params) &&
     (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
   if (request.action === 'subscribe') return scheduleMatchesSubscription(record, request.params) &&
     (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
-  if (request.action === 'editOccurrence') return scheduleMatchesOccurrenceEdit(edit, request.params)
+  if (request.action === 'editOccurrence') return false
   return record.loopId === request.params.scheduleId && record.lastMutation?.operationId === request.params.operationId &&
     record.lastMutation.action === request.action && record.lastMutation.expectedRevision === request.params.expectedRevision &&
     (!('phase' in record.lastMutation) || record.lastMutation.phase !== 'prepared') &&
@@ -140,15 +140,17 @@ function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop
 
 /** One original UI operation per arrangement/form. Unknown work never blocks other rows. */
 export function useScheduleOperation(draftKey: string, accept: (record: ContinuousProgressLoop) => void,
-  onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest) => void, entryKey?: string) {
+  onConfirmed?: (record: ContinuousProgressLoop, request: ScheduleRequest) => void, entryKey?: string, showPersistenceIssue = true) {
   const pending = useLauncherState(state => scheduleDraftFor(state.drafts[draftKey]?.schedule, entryKey)?.pending)
-  const persistenceIssue = useLauncherState(state => entryKey ? undefined : state.persistenceIssue)
-  const [busyKey, setBusyKey] = useState<string>(), [issue, setIssue] = useState<{ key: string; message: string }>()
+  const persistenceIssue = useLauncherState(state => !showPersistenceIssue || entryKey ? undefined : state.persistenceIssue)
+  const [busyKey, setBusyKey] = useState<string>(), [issue, setIssue] = useState<{ key: string; message: string; rejectedEdit?: ScheduleOccurrenceEdit | undefined }>()
   const alive = useRef(true), flight = useRef<{ key: string } | null>(null), current = useRef(draftKey); current.current = draftKey
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const remember = (request: ScheduleRequest) => useLauncherState.getState().setScheduleDraft(draftKey, { pending: request }, entryKey)
   const isCurrent = () => alive.current && current.current === draftKey
-  const setError = (message: string | undefined) => { if (isCurrent()) setIssue(message ? { key: draftKey, message } : undefined) }
+  const setError = (message: string | undefined, rejectedEdit?: ScheduleOccurrenceEdit) => {
+    if (isCurrent()) setIssue(message ? { key: draftKey, message, rejectedEdit } : undefined)
+  }
   const finish = (request: ScheduleRequest) => {
     if (sameRequest(scheduleDraftFor(useLauncherState.getState().drafts[draftKey]?.schedule, entryKey)?.pending, request))
       useLauncherState.getState().setScheduleDraft(draftKey, { pending: undefined }, entryKey)
@@ -178,22 +180,27 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
             : await api.schedule[request.action](request.params)
       validateScheduleRpcResult(request.action === 'editOccurrence' ? 'schedule.occurrence.edit' : `schedule.${request.action}`, receipt, request.params)
       if (isCurrent()) accept(receipt.schedule)
-      onConfirmed?.(receipt.schedule, request)
+      if (isCurrent()) {
+        if (onConfirmed) onConfirmed(receipt.schedule, request)
+        else if (original?.action === 'editOccurrence') setError('Original edit confirmed. The current arrangement is shown.')
+      }
       finish(request)
       return receipt.schedule
     } catch (failure) {
       const code = failure instanceof Error && 'code' in failure ? failure.code : undefined
       if (request.action === 'editOccurrence') {
         if (code === 'SCHEDULE_OCCURRENCE_CONFLICT' || code === 'SCHEDULE_OCCURRENCE_UNAVAILABLE' ||
-            code === 'SCHEDULE_NO_FUTURE_OCCURRENCE' || code === 'SCHEDULE_REVISION_CONFLICT') finish(request)
+            code === 'SCHEDULE_OCCURRENCE_OPERATION_CONFLICT' || code === 'SCHEDULE_NO_FUTURE_OCCURRENCE' || code === 'SCHEDULE_REVISION_CONFLICT') {
+          finish(request)
+          setError(presentError(failure), request.params)
+        } else setError(presentError(failure))
         if (code === 'SCHEDULE_REVISION_CONFLICT') {
           try {
             const result = await api.schedule.inspect({ scheduleId: request.params.scheduleId })
             if (isCurrent() && result.schedule?.loopId === request.params.scheduleId) accept(result.schedule)
           } catch { /* The original conflict remains visible and polling can recover the arrangement. */ }
         }
-      }
-      setError(presentError(failure))
+      } else setError(presentError(failure))
       return null
     }
     finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
@@ -208,12 +215,14 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
         ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleList(receipt.schedule, request.params.mote ? { mote: request.params.mote.target } : { target: request.params.target })
         : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
-      // Inspection reports current facts, not the durable confirmation of a past write.
-      setError(sameIdentity && requestMatches(request, receipt.schedule!, receipt.occurrenceEdit)
+      if (sameIdentity && request.action === 'editOccurrence' && scheduleMatchesOccurrenceEdit(receipt.occurrenceEdit, request.params)) {
+        setError('The original edit was recorded. The current arrangement is shown. Retry to confirm the original save.')
+      } else setError(sameIdentity && requestMatches(request, receipt.schedule!)
         ? 'The Host now shows the requested state. The original save receipt is still unconfirmed; retry retains the same operation.'
         : 'The original operation is still unconfirmed. Its request and saved arrangement are kept.')
     } catch (failure) { setError(presentError(failure)) }
     finally { if (flight.current === token) { flight.current = null; if (isCurrent()) setBusyKey(undefined) } }
   }
-  return { pending, busy: busyKey === draftKey, error: (issue?.key === draftKey ? issue.message : undefined) ?? persistenceIssue ?? undefined, perform, inspect }
+  const feedback = issue?.key === draftKey ? issue : undefined
+  return { pending, busy: busyKey === draftKey, error: feedback?.message ?? persistenceIssue ?? undefined, rejectedEdit: feedback?.rejectedEdit, perform, inspect }
 }

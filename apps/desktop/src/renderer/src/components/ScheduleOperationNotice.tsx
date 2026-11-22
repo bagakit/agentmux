@@ -1,12 +1,11 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { DateTime } from 'luxon'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
-import { useLauncherState } from '../lib/launcher-state'
 import { scheduleOccurrenceDraftKey } from '../lib/schedule-draft'
 import { useScheduleOperation } from '../lib/schedule-controller'
 
 export function ScheduleOperationNotice({ operation, timezone }: { operation: ReturnType<typeof useScheduleOperation>; timezone?: string }) {
-  const edit = operation.pending?.action === 'editOccurrence' ? operation.pending.params : undefined
+  const edit = operation.pending?.action === 'editOccurrence' ? operation.pending.params : operation.rejectedEdit
   const time = (at: number) => DateTime.fromMillis(at, { zone: timezone }).toFormat('ccc, LLL d · HH:mm ZZZZ')
   return operation.error || operation.pending ? <div className="calendar-schedules__notice" role="status">
     <p>{operation.error ?? 'The original operation is awaiting confirmation. Its request is kept.'}</p>
@@ -21,16 +20,9 @@ export function ScheduleOperationNotice({ operation, timezone }: { operation: Re
 }
 
 
-function RecoverOccurrenceOperation({ keyForOperation, timezone, accept }: {
-  keyForOperation: string; timezone: string; accept(record: ContinuousProgressLoop): void
-}) {
-  return <ScheduleOperationNotice operation={useScheduleOperation(keyForOperation, accept)} timezone={timezone} />
-}
-
 export function ScheduleOccurrenceRecovery({ record, timezone, accept }: {
   record: ContinuousProgressLoop; timezone: string; accept(record: ContinuousProgressLoop): void
 }) {
-  const key = scheduleOccurrenceDraftKey(record)
-  const pending = useLauncherState(state => state.drafts[key]?.schedule?.pending)
-  return pending?.action === 'editOccurrence' ? <RecoverOccurrenceOperation keyForOperation={key} timezone={timezone} accept={accept} /> : null
+  const operation = useScheduleOperation(scheduleOccurrenceDraftKey(record), accept, undefined, undefined, false)
+  return <ScheduleOperationNotice operation={operation} timezone={timezone} />
 }
