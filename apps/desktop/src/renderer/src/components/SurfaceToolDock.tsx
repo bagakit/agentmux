@@ -238,7 +238,7 @@ const WorkspaceAgentListView = memo(function WorkspaceAgentListView({ workspace,
               <button type="button" aria-label="Copy titles + Agent links" title="Copy titles + Agent links" disabled={!chosen.length} onClick={() => { void copySelected() }}><SemanticIcon name="action.copy" size={15} /></button>
               <button type="button" className="workspace-agents-tool__close" aria-label="Close Agents" title="Close selected open Agents · Review current Runs before stopping" disabled={!chosen.some(context => !closedSources.has(workspaceAgentOrderKey(context)))} onClick={() => close.requestClose(chosen.filter(context => !closedSources.has(workspaceAgentOrderKey(context))))}><SemanticIcon name="action.stop" size={15} /></button>
             </> : null}
-            <button type="button" aria-label={selecting ? 'Done selecting' : 'Select Agents'} title={selecting ? 'Done selecting' : 'Select Agents'} aria-pressed={selecting} onClick={() => { setSelecting(value => !value); setSelected(new Set()) }}><SemanticIcon name={selecting ? 'action.close' : 'object.criteria'} size={15} /></button>
+            <button type="button" aria-label={selecting ? 'Exit selection mode' : 'Select Agents'} title={selecting ? 'Exit selection mode' : 'Select Agents'} aria-pressed={selecting} onClick={() => { setSelecting(value => !value); setSelected(new Set()) }}><SemanticIcon name={selecting ? 'action.close' : 'object.criteria'} size={15} /></button>
           </div>
         </header>
         <div className="workspace-agents-tool__filters" role="group" aria-label="Filter Agents by state">

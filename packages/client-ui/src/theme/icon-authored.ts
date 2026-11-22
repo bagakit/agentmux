@@ -23,6 +23,12 @@ export const MOTE_COMPANION_PARTS = {
   "rightEye": "M15.55 9.9C14.65 9.9 14 10.75 14 11.85C14 12.95 14.65 13.8 15.55 13.8C16.45 13.8 17.1 12.95 17.1 11.85C17.1 10.75 16.45 9.9 15.55 9.9Z"
 } as const
 
+// A 13-unit inset needs wider eye openings than a scaled-down standalone Agent.
+const INSET_AGENT_FACE = {
+  d: 'M4 0h5a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4Z M4 4.5a1.3 1.9 0 1 0 0 3.8 1.3 1.9 0 1 0 0-3.8Z M9 4.5a1.3 1.9 0 1 0 0 3.8 1.3 1.9 0 1 0 0-3.8Z',
+  fill: 'currentColor', stroke: 'none', 'fill-rule': 'evenodd'
+} as const
+
 /** AgentMux drawings on the original 24-unit grid. Keep the theme pen, complete
  * still silhouette and negative space at 12–14px. Only declared parts can move. */
 export const AUTHORED_ICON_DEFINITIONS = {
@@ -210,10 +216,14 @@ export const AUTHORED_ICON_DEFINITIONS = {
     design: { rest: "A carried toolkit with a distinct handle and clasp; separate from the Mods extension group.", motion: { kind: "still", animation: "none", description: "Complete static identity; no inferred activity.", trigger: "The original object or settings group is displayed; this drawing grants no permission and reports no operation result." } }
   },
   "space-workchamber": {
-    shapes: [["rect", { "x": "2.5", "y": "4", "width": "19", "height": "16", "rx": "2" }], ["path", { "d": "M9.5 4v16", "data-semantic-icon-part": "selection-pane" }]],
+    shapes: [
+      ["path", { d: "M2 16.5 4.5 20h15l2.5-3.5" }],
+      ["rect", { x: "3", y: "4.5", width: "9", height: "9", rx: "1.4" }],
+      ["rect", { x: "15.5", y: "7.5", width: "6", height: "6", rx: "1", "data-semantic-icon-part": "selection-pane" }]
+    ],
     design: {
-      rest: "横向工作框内的并排分栏表达同一 Space 中展开的工作面；以清楚分隔替代层叠设备和高拱立碑。",
-      motion: { kind: "once", animation: "selection", description: "选中时分栏从中间轻轻展开，工作框固定，随后停稳。", trigger: "仅原导航实例当前选中；不表示运行、权限或完成。" }
+      rest: "两个高低错落的工作面并排坐在开放的横向托架上。",
+      motion: { kind: "once", animation: "selection", description: "选中时右侧工作面轻轻归位，托架与左侧工作面固定。", trigger: "仅原导航实例当前选中；不表示运行、权限或完成。" }
     }
   },
   "focus-workframe": {
@@ -886,9 +896,12 @@ export const AUTHORED_ICON_DEFINITIONS = {
     }
   },
   "zone-group": {
-    shapes: [["path",{"d":"M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5"}],["rect",{"x":"8","y":"8","width":"8","height":"8","rx":"1"}]],
+    shapes: [
+      ["path", { d: "M7 5h9.5a2 2 0 0 1 2 2 M5 8.5h13.5a2 2 0 0 1 2 2" }],
+      ["rect", { x: "2.5", y: "12", width: "19", height: "8.5", rx: "2" }]
+    ],
     design: {
-      rest: "四角包住中心面，表示分组空间",
+      rest: "三个依次露出上沿的 Tab 构成一组，最前一张保留完整轮廓。",
       motion: { kind: "still", animation: "none", description: "当前消费表达对象/记录或入口，未提供持续活动事实；实际面板/选中/布局变化已表达动作结果，保持图标静止减少重复反馈。", trigger: "沿现有对象身份、分类、导航、记录或工具入口；hover/focus沿宿主短反馈" }
     }
   },
@@ -939,9 +952,12 @@ export const AUTHORED_ICON_DEFINITIONS = {
     }
   },
   "handoff-agent": {
-    shapes: [["path",{"d":"M2 9h8 M6 5l4 4-4 4","data-semantic-icon-part":"feedback-forward","pathLength":"1"}],["rect",{"x":"12","y":"8","width":"9","height":"12","rx":"2"}],["path",{"d":"M16.5 4v4 M15 17h3"}],["circle",{"cx":"15","cy":"13","r":".4"}],["circle",{"cx":"18","cy":"13","r":".4"}]],
+    shapes: [
+      ["path", { d: "M1.5 12h7m-3.5-4L9 12l-4 4", "data-semantic-icon-part": "feedback-forward", pathLength: "1" }],
+      ["path", { ...INSET_AGENT_FACE, transform: "translate(10.75 5.5)" }]
+    ],
     design: {
-      rest: "向机器人箭头，保机器人身份",
+      rest: "交接箭头指向通用 Agent 的实心圆角方脸，双眼留白。",
       motion: { kind: "once", animation: "feedback", description: "仅短描左侧交接箭头一次；机器脸与外壳静止", trigger: "原 Browser owner 确认对应 operation 控制已返回 Agent 后可单次反馈；点击不授予控制。" }
     }
   },
@@ -1051,9 +1067,12 @@ export const AUTHORED_ICON_DEFINITIONS = {
     }
   },
   "browser-agent": {
-    shapes: [["rect",{"x":"3","y":"4","width":"18","height":"16","rx":"2"}],["path",{"d":"M3 9h18"}],["rect",{"x":"8","y":"12","width":"10","height":"6","rx":"1.5"}],["path",{"d":"M13 10v2 M11 14v1 M15 14v1"}]],
+    shapes: [
+      ["path", { d: "M7 19H4a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1 M2 8h7" }],
+      ["path", { ...INSET_AGENT_FACE, transform: "translate(9.5 9)" }]
+    ],
     design: {
-      rest: "浏览器窗口与内部Agent面孔共同保留，区别单独Agent及正在执行的箭头",
+      rest: "浏览器左上保留窗口边框和标题栏，右下嵌入双眼方脸标出控制者。",
       motion: {"kind":"still","animation":"none","description":"控制归属是静态关系，不等于Browser当前正在执行，窗口和Agent形保持静止","trigger":"原Browser driving/control事实选择此对象；实际operation活动由独立状态owner表达。"}
     }
   },
