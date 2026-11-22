@@ -20,12 +20,14 @@ const sharedFacts = {
   agentOperation: ['agentOperations']
 } as const satisfies Record<ConsumerKind, readonly (keyof State)[]>
 const navigationFacts = ['retainedSpatialFocus', 'workbenchNavigationInputPolicy', 'mainSurface', 'activeWorkspaceId', 'workbenchSpaceSelection'] as const
+const paneSessionFacts = [
+  'agentNames', 'pendingAgentLaunches', 'viewModes', 'timelines', 'questionReplies', 'questionReplyDrafts'
+] as const satisfies readonly (keyof State)[]
 const sessionFacts = [
-  'agentComposerDrafts', 'agentComposerHistoryNavigation', 'agentSteerInFlight', 'agentSteerInFlightPhase', 'agentSteerQueues', 'agentNames',
-  'pendingAgentLaunches', 'viewModes', 'timelines', 'questionReplies', 'questionReplyDrafts'
+  ...paneSessionFacts, 'agentComposerDrafts', 'agentComposerHistoryNavigation', 'agentSteerInFlight', 'agentSteerInFlightPhase', 'agentSteerQueues'
 ] as const satisfies readonly (keyof State)[]
 const sessionFactsByKind = {
-  composer: sessionFacts, sessionPane: sessionFacts,
+  composer: sessionFacts, sessionPane: paneSessionFacts,
   reactions: ['agentSteerQueues'],
   avatar: [],
   workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
