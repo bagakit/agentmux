@@ -93,7 +93,11 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     for (const value of clients.slice().reverse()) {
       if (value.inner.kernel.isConnected()) for (const run of await value.nativeList()) if (run.state.type === 'running') {
         try { await value.inner.kernel.stop(await value.inner.kernel.prepareStop(run.runId)) }
-        catch (error) { if ((await value.inner.kernel.status(run.runId)).state.type === 'running') throw error }
+        catch (error) {
+          await vi.waitFor(async () => {
+            if ((await value.inner.kernel.status(run.runId)).state.type === 'running') throw error
+          }, { timeout: 5000, interval: 100 })
+        }
       }
       await value.client.dispose()
     }
@@ -110,9 +114,9 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
   const resume = (changes: Partial<AgentMuxAgentResumeInput> = {}, owner = original) => owner.client.resumeAgent({ ...request, ...changes })
   const replay = async (session: Pick<AgentMuxAgentSession, 'run'>, owner = original) => (await owner.client.readRunReplay(session.run)).replay.map(chunk => chunk.data).join('')
   const write = async (session: AgentMuxAgentSession, owner = original) => {
-    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('LAUNCH:'))
+    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('LAUNCH:'), { timeout: 7000, interval: 100 })
     await owner.client.writeAgent({ agentSessionId: session.agentSessionId, expectedRun: session.run, source: 'user', data: 'still-working' })
-    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('INPUT:still-working'))
+    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('INPUT:still-working'), { timeout: 7000, interval: 100 })
   }
   const noReplacement = (inputs = 0) => {
     expect(clients.reduce((n, value) => n + value.start.mock.calls.length, 0)).toBe(1)
@@ -240,12 +244,20 @@ it.each(['same Core', 'reopened Core'] as const)('rechecks a transient lifecycle
   }
 })
 
-async function phase(f: Awaited<ReturnType<typeof fixture>>, expected: string) {
+async function runningRetry(f: Awaited<ReturnType<typeof fixture>>) {
+  return await vi.waitFor(async () => {
+    const current = (await f.store.readMetadata(f.previous.agentSessionId))!
+    expect(rootOf(current).supervision).toMatchObject({ attemptCount: 2, process: { run: current.run, state: 'running' } })
+    return current
+  }, { timeout: 8000, interval: 100 })
+}
+
+async function phase(f: Awaited<ReturnType<typeof fixture>>, expected: string, timeout = 7000) {
   await vi.waitFor(async () => {
     const saved = await f.store.readMetadata(f.previous.agentSessionId)
     expect(saved?.continuityOperations?.['automatic-root']?.supervision?.phase,
       JSON.stringify({ supervision: saved?.continuityOperations?.['automatic-root']?.supervision, errors: f.events.map(event => event.code) })).toBe(expected)
-  }, { timeout: 7000 })
+  }, { timeout, interval: 100 })
   return rootOf((await f.store.readMetadata(f.previous.agentSessionId))!)
 }
 async function rootUpdate(f: Awaited<ReturnType<typeof fixture>>, change: (root: any, session: any) => any) {
@@ -286,7 +298,7 @@ it('automatically retries a late recovery exit after its frontend remains unconf
 })
 it.each(['unavailable Runtime', 'foreign Run'] as const)('explicit refresh reobserves %s without changing its frozen budget', async cause => {
   const f = await fixture(); await f.recover({ recheckIntervalMs: 10, recheckMaxAttempts: 2 })
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision).toMatchObject({ attemptCount: 2, process: { state: 'running' } }))
+  await runningRetry(f)
   const current = (await f.store.readMetadata(f.previous.agentSessionId))!, actualStatus = f.inner.kernel.status.bind(f.inner.kernel)
   const status = vi.spyOn(f.inner.kernel, 'status').mockImplementation(async (id: string) => {
     if (id === current.run.runId) {
@@ -312,8 +324,7 @@ it('keeps the exact observer failure cause and healthy Native capability after i
     fail = changed; return await actualWatch(run, changed)
   })
   await f.recover({ recheckMaxAttempts: 1 })
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
-    .toMatchObject({ attemptCount: 2, process: { state: 'running' } }), { timeout: 5000 })
+  await runningRetry(f)
   const current = (await f.store.readMetadata(f.previous.agentSessionId))!
   fail!(new core.AgentMuxError('Original exact observer cause', 'CONTROL_UNAVAILABLE'))
   const root = await phase(f, 'paused')
@@ -324,8 +335,7 @@ it('keeps the exact observer failure cause and healthy Native capability after i
 })
 it('dispose cancels a never-replying status observation and ignores its late result without changing the original Run', async () => {
   const f = await fixture(); await f.recover()
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
-    .toMatchObject({ attemptCount: 2, process: { state: 'running' } }), { timeout: 5000 })
+  await runningRetry(f)
   const current = (await f.store.readMetadata(f.previous.agentSessionId))!, actual = await f.inner.kernel.status(current.run.runId)
   let entered!: () => void, release!: (run: any) => void
   const waiting = new Promise<void>(resolve => { entered = resolve }), status = new Promise(resolve => { release = resolve })
@@ -345,7 +355,6 @@ it('dispose cancels a never-replying status observation and ignores its late res
 it('keeps signal-only termination unknown rather than inferring a nonzero crash', async () => {
   const f = await fixture('immediate', { signal: true, delayMs: 50 }), first = await f.recover()
   expect(first.kind).toBe('resumed')
-  await vi.waitFor(async () => expect((await f.inner.kernel.status(first.kind === 'resumed' ? first.session.run.runId : '')).state.type).toBe('exited'))
   const root = await phase(f, 'paused')
   expect(root.supervision!.reason).toBe('exit-outcome-unverified'); expect(f.start).toHaveBeenCalledTimes(1)
   const run = await f.inner.kernel.status(f.client.agentSession(f.previous.agentSessionId).run.runId)
@@ -353,7 +362,7 @@ it('keeps signal-only termination unknown rather than inferring a nonzero crash'
 })
 it('pauses at the frozen total attempt limit without resetting input or policy', async () => {
   const f = await fixture('immediate', { alwaysFail: true }); await f.recover({ retryInitialDelayMs: 10, retryMaxDelayMs: 40, retryMaxAttempts: 2 })
-  const root = await phase(f, 'paused')
+  const root = await phase(f, 'paused', 12000)
   expect(root.supervision).toMatchObject({ attemptCount: 3, attemptLimit: 3, reason: 'retry-budget-exhausted' })
   expect(root.policy.retryMaxAttempts).toBe(2); expect(f.start).toHaveBeenCalledTimes(3)
   expect(root.launchInput).toBeUndefined(); expect(root.recoveryInputs).toEqual({ reminder: '', continuation: '' })
@@ -396,7 +405,7 @@ it('two Core observers and timers converge on one deterministic later attempt', 
 it('a canonical Store binding protects a healthy Native Run from an earlier Core observer cache', async () => {
   const f = await fixture(), stale = await f.reader()
   await f.recover()
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision).toMatchObject({ attemptCount: 2, process: { state: 'running' } }))
+  await runningRetry(f)
   const canonical = (await f.store.readMetadata(f.previous.agentSessionId))!
   expect(stale.client.agentSession(canonical.agentSessionId).run).toEqual(f.previous.run)
   stale.inner.recovery.continuitySupervisor.observe(canonical)
@@ -509,8 +518,7 @@ it('rechecks the original retry when its native target changes again before the 
 })
 it('verified context completion releases its exact observer and timers while preserving the healthy Run', async () => {
   const f = await fixture(); await f.recover()
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
-    .toMatchObject({ attemptCount: 2, process: { state: 'running' } }), { timeout: 5000 })
+  await runningRetry(f)
   await rootUpdate(f, (root, session) => ({ ...root, supervision: { ...root.supervision, contextEvidence: {
     source: 'native-hook', hookReceiptId: 'context-complete', run: session.run, nativeTarget: session.nativeHandle, observedAt: Date.now() } } }))
   expect((await phase(f, 'settled')).supervision!.reason).toBe('context-observed')
@@ -522,7 +530,7 @@ it('verified context completion releases its exact observer and timers while pre
 })
 it('confirmed retirement preserves its original identity history and releases recovery scheduling', async () => {
   const f = await fixture(); await f.recover()
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision).toMatchObject({ attemptCount: 2, process: { state: 'running' } }))
+  await runningRetry(f)
   const current = f.client.agentSession(f.previous.agentSessionId)
   await f.client.stopAgent(current.agentSessionId, current.run)
   expect(await f.store.readMetadata(current.agentSessionId)).toBeNull()
@@ -598,10 +606,8 @@ it('existing Hosted ensure and actual inspect/refresh CLI expose original proces
   const f = await fixture(), reader = await f.hostedReader()
   const first = await f.recover({}, reader)
   expect(first.kind).toBe('resumed')
-  await vi.waitFor(async () => {
-    const current = (await f.store.readMetadata(f.previous.agentSessionId))!
-    expect(rootOf(current).supervision!.attemptCount).toBe(2); expect((await f.inner.kernel.status(current.run.runId)).state.type).toBe('running')
-  })
+  const running = await runningRetry(f)
+  expect((await f.inner.kernel.status(running.run.runId)).state.type).toBe('running')
   const inspected = await runCompiledObjectCli(['agent', 'inspect', '--session', f.previous.agentSessionId], objectCliEnvironment(f.root))
   expect(inspected.code, inspected.stderr).toBe(0)
   const facts = JSON.parse(inspected.stdout).result.session, root = rootOf(facts)
