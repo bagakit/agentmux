@@ -82,7 +82,7 @@ it('public SDK keeps an unanswered request, continues observations and accepts t
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
 
-it('an explicit public SDK read recovers the same unsent request after FileStore publication fails', async () => {
+it('a metadata read stays passive and an explicit refresh recovers the same unsent request after FileStore publication fails', async () => {
   const h = await fixture()
   const write = h.store.compareAndSwapMetadata.bind(h.store)
   let unavailable = true
@@ -107,8 +107,9 @@ it('an explicit public SDK read recovers the same unsent request after FileStore
   expect(h.binding.close).not.toHaveBeenCalled()
   expect(h.responses).toEqual([])
   unavailable = false
-  const recovered = await h.client.readAgentSession(sid)
-  expect(recovered?.pendingInteraction?.request, 'explicit exact read must republish the original unsent permission after its FileStore recovers').toEqual(request)
+  expect((await h.client.readAgentSession(sid))?.pendingInteraction, 'metadata reads must remain passive').toBeUndefined()
+  const recovered = await h.client.refreshAgentSession(sid, { runId })
+  expect(recovered.pendingInteraction?.request).toEqual(request)
   expect((await h.store.readMetadata(sid))?.pendingInteraction?.request).toEqual(request)
   expect(h.events.filter(event => event.type === 'interaction')).toEqual([expect.objectContaining({ request })])
   expect(await h.client.respondAgentInteraction(h.input(request))).toMatchObject({ delivery: 'acp-acknowledged', expectedRequest: request })

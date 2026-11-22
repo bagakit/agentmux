@@ -28,6 +28,24 @@ async function fixture(ids = ['recipient']) {
   return { ...h, inner, provider, observe, contexts, disposed, ensure, actor }
 }
 
+it('returns confirmed process status while the original frontend first packet is pending', async () => {
+  const f = await fixture(), entered = Promise.withResolvers<Observation>(), release = Promise.withResolvers<void>()
+  f.observe.mockImplementationOnce(async context => {
+    entered.resolve(context); await release.promise
+    context.onFrontend({ frontendId: 'original-generation', state: 'attached', backendState: 'running', source: 'managed-process', observedAt: 1 })
+    return { dispose() {} }
+  })
+  let observed: Awaited<ReturnType<typeof f.client.statusAgent>> | undefined
+  const status = f.client.statusAgent('recipient').then(result => { observed = result })
+  try {
+    await entered.promise
+    await vi.waitFor(() => expect(observed?.run.state, 'confirmed process status must precede the frontend first packet').toBe('running'))
+    expect(observed?.session.terminalFrontend).toMatchObject({ state: 'unknown', run: { runId: 'run-recipient' } })
+  } finally { release.resolve(); await status }
+  await vi.waitFor(() => expect(f.client.agentSession('recipient').terminalFrontend?.state).toBe('attached'))
+  expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
 it('recovers a first missing control endpoint without any client refresh or session action', async () => {
   const f = await fixture()
   f.observe.mockRejectedValueOnce(Object.assign(new Error('Private control ENOENT'), { code: 'ENOENT' }))
