@@ -100,6 +100,33 @@ afterEach(async () => {
 })
 
 describe('Launcher saved Session picker', () => {
+  it('shows and ranks confirmed activity independently of background updates', async () => {
+    const older = candidate('older', workspace.path, 'local', _reshape_fixtureEpoch(0, 0, 9000))
+    older.semanticStatus = { state: 'done', source: 'native-hook',
+      stateEnteredAt: _reshape_fixtureEpoch(0, 0, 1000), observedAt: older.updatedAt }
+    const newer = candidate('newer', workspace.path, 'local', _reshape_fixtureEpoch(0, 0, 3000))
+    const unknown = candidate('unknown', workspace.path, 'local', _reshape_fixtureEpoch(0, 0, 10000))
+    const saved = timeline('newer', 'Review the recovery', 'Reviewed')
+    saved.items = saved.items.map(item => ({ ...item, createdAt: _reshape_fixtureEpoch(0, 0, 2000) }))
+    const foreign = { ...timeline('unknown', 'Foreign input', 'Foreign reply'), sourceHostId: 'remote' }
+    vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => nativeCatalog(input))
+    await open([older, newer, unknown], { timelines: { newer: saved, unknown: foreign } })
+    expect(options()).toHaveLength(4)
+    expect(optionIds().slice(0, 2)).toEqual(['newer', 'older'])
+    expect(options()[2]!.textContent).toContain('Saved Codex native-original')
+    expect(optionIds().at(-1)).toBe('unknown')
+    const dateTime = (at: number) => new Date(at).toISOString()
+    expect(options()[0]!.querySelector('time')?.dateTime).toBe(dateTime(_reshape_fixtureEpoch(0, 0, 2000)))
+    await click(options()[1]!)
+    expect(options()[1]!.querySelector('time')?.dateTime).toBe(dateTime(older.semanticStatus.stateEnteredAt!))
+    expect(dialog().querySelector('.launcher-resume__facts time')?.getAttribute('datetime')).toBe(dateTime(older.semanticStatus.stateEnteredAt!))
+    await click(options()[3]!)
+    expect(options()[3]!.textContent).toContain('Activity unknown')
+    expect(dialog().querySelector('.launcher-resume__facts')?.textContent).toContain('Last activeUnknown')
+    expect(dialog().querySelector('.launcher-resume__facts time')).toBeNull()
+    expect(button('Resume Session').disabled).toBe(false)
+  })
+
   it('scopes by real Host and registered Project including its worktree, without guessing child paths', async () => {
     await open([candidate('main'), candidate('branch', _hygiene_fixturePath("repo/.worktrees/feature")), candidate('child', _hygiene_fixturePath("repo/child")),
       candidate('prefix', _hygiene_fixturePath("repo-other")), candidate('remote', _hygiene_fixturePath("repo"), 'remote'), candidate('other', _hygiene_fixturePath("other"))])
@@ -135,7 +162,7 @@ describe('Launcher saved Session picker', () => {
     expect(detail.textContent).toContain('Last reply observation · Captured conversation')
     expect(detail.textContent).toContain('Codex · Code Review')
     expect(detail.textContent).toContain('abcdefgh-one')
-    expect(detail.querySelector('time')?.dateTime).toBe(new Date(_reshape_fixtureEpoch(0, 0, 1000)).toISOString())
+    expect(detail.querySelector('time')?.dateTime).toBe(new Date(_reshape_fixtureEpoch(0, 0, 200)).toISOString())
     expect(options()[0]?.querySelector('code')?.textContent).toBe('#abcdefgh-o…')
     await search('abcdefgh-two')
     expect(optionIds()).toEqual(['two'])
@@ -354,6 +381,8 @@ describe('Launcher native conversation resume', () => {
     expect(discovery).toHaveBeenCalled()
     expect(options()).toHaveLength(1)
     expect(options()[0]!.textContent).toContain('Saved Codex native-original')
+    expect(options()[0]!.querySelector('time')?.title).toContain('Record updated')
+    expect(dialog().querySelector('.launcher-resume__facts')?.textContent).toContain('Record updated')
     expect(dialog().textContent).toContain('Provider Session ID')
     expect(dialog().textContent).toContain('native-original')
     await click(button('Resume Session', dialog()))

@@ -19,7 +19,8 @@ function saved(providerId: 'codex' | 'claude', managed = true): LauncherResumeRo
       transcriptPath: fixturePath('history/original.jsonl') }, workspacePath: fixturePath('original'), revision: 'original-file' }, updatedAt: 2,
       ...(managed ? { managed: { agentSessionId: 'core-original', executorId: 'original-executor', run: { runId: 'retired-run' }, state: 'retired' as const } } : {}) } },
     name: 'Saved task', projectName: 'Original', hostName: 'Original Host', executorName: 'Original executor',
-    workspace: undefined, recap: null, inProject: false, stateLabel: 'Saved', stateDetail: 'History preview unavailable' }
+    workspace: undefined, recap: null, inProject: false, stateLabel: 'Saved', stateDetail: 'History preview unavailable',
+    time: managed ? { label: 'Closed', at: null } : { label: 'Record updated', at: 2 } }
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
