@@ -192,6 +192,52 @@ it('offers the original default Group for an existing Project with an unopened l
   expect(handsonProjectChoices({ ...state, layouts }).map(choice => choice.value)).toContainEqual({ ...record.project, groupId: null })
 })
 
+async function fillHandsonCreation() {
+  await app.mount(); await floatingThreads(); await moteClick(button(app.panel(), '新建 Handson Thread'))
+  await vi.waitFor(() => expect(modal()).toBeTruthy())
+  await fill(modal().querySelector('input')!, title)
+  await forceClick(button(modal(), '项目位置'))
+  await vi.waitFor(() => expect(document.querySelector('[role="option"]')).toBeTruthy())
+  await forceClick(document.querySelector<HTMLElement>('[role="option"]')!)
+  await fill(modal().querySelector('textarea')!, prompt)
+}
+
+it('keeps the first Handson task editable when its checkpoint fails before dispatch', async () => {
+  await fillHandsonCreation()
+  const open = vi.mocked(api.moteDialogue.handson.open)
+  vi.spyOn(api.ui, 'requestStorageFlush').mockRejectedValueOnce(new Error('Launcher checkpoint failed'))
+  await forceClick(button(modal(), '启动 Agent'))
+  expect(open).not.toHaveBeenCalled()
+  expect(modal().textContent).toContain('本次请求尚未发出')
+  expect(modal().textContent).toContain('Launcher checkpoint failed')
+  expect(modal().querySelector('input')?.value).toBe(title)
+  expect(modal().querySelector('textarea')?.value).toBe(prompt)
+  expect(modal().querySelector('textarea')?.readOnly).toBe(false)
+  expect(button(modal(), '项目位置').disabled).toBe(false)
+  expect(button(modal(), 'Executor').disabled).toBe(false)
+  const changedPrompt = prompt + 'Keep the revised task.'
+  await fill(modal().querySelector('textarea')!, changedPrompt)
+  await forceClick(button(modal(), '启动 Agent'))
+  expect(open).toHaveBeenCalledOnce()
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ title, project: record.project, executorId: 'fixture', prompt: changedPrompt }))
+})
+
+it('holds a reopened Handson submission at the same first checkpoint until dispatch is safe', async () => {
+  await fillHandsonCreation()
+  const pending = Promise.withResolvers<void>()
+  const flush = vi.spyOn(api.ui, 'requestStorageFlush').mockImplementationOnce(() => pending.promise)
+  await forceClick(button(modal(), '启动 Agent'))
+  await app.remount(); await floatingThreads(); await moteClick(button(app.panel(), '查看原 Handson 请求'))
+  await forceClick(button(modal(), '继续提交'))
+  expect(flush).toHaveBeenCalledTimes(1)
+  expect(api.moteDialogue.handson.open).not.toHaveBeenCalled()
+  await act(async () => pending.reject(new Error('Original checkpoint failed')))
+  expect(api.moteDialogue.handson.open).not.toHaveBeenCalled()
+  expect(modal().textContent).toContain('本次请求尚未发出')
+  expect(modal().querySelector('textarea')?.value).toBe(prompt)
+  expect(modal().querySelector('textarea')?.readOnly).toBe(false)
+})
+
 it('keeps a submitted initial task across remount and retries the exact request after the receipt is lost', async () => {
   const open = vi.mocked(api.moteDialogue.handson.open)
   let first: Extract<MoteHandsonOpen, { kind: 'create' }>
@@ -202,13 +248,7 @@ it('keeps a submitted initial task across remount and retries the exact request 
     record = { ...record, operationId: first.operationId, target: first.target }
     return record
   })
-  await app.mount(); await floatingThreads(); await moteClick(button(app.panel(), '新建 Handson Thread'))
-  await vi.waitFor(() => expect(modal()).toBeTruthy())
-  await fill(modal().querySelector('input')!, title)
-  await forceClick(button(modal(), '项目位置'))
-  await vi.waitFor(() => expect(document.querySelector('[role="option"]')).toBeTruthy())
-  await forceClick(document.querySelector<HTMLElement>('[role="option"]')!)
-  await fill(modal().querySelector('textarea')!, prompt)
+  await fillHandsonCreation()
   await forceClick(button(modal(), '启动 Agent'))
   await vi.waitFor(() => expect(modal().textContent).toContain('Original acknowledgement unavailable'))
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'create', title, prompt, project: record.project, executorId: 'fixture' }))
@@ -216,6 +256,11 @@ it('keeps a submitted initial task across remount and retries the exact request 
   expect(modal().querySelector('textarea')?.value).toBe(prompt)
   await forceClick(button(modal(), '检查状态'))
   expect(api.moteDialogue.handson.list).toHaveBeenCalledWith(expect.objectContaining({ operationId: first!.operationId }))
+  expect(open).toHaveBeenCalledTimes(1)
+  vi.spyOn(api.ui, 'requestStorageFlush').mockRejectedValueOnce(new Error('Retry checkpoint failed'))
+  await forceClick(button(modal(), '继续提交'))
+  expect(modal().textContent).toContain('Retry checkpoint failed')
+  expect(modal().querySelector('textarea')?.readOnly).toBe(true)
   expect(open).toHaveBeenCalledTimes(1)
   await forceClick(button(modal(), '继续提交'))
   await vi.waitFor(() => expect(detail()).toBeTruthy())
