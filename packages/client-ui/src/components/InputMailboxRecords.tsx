@@ -1,5 +1,6 @@
 import { useId, useState, type MouseEvent, type ReactNode } from 'react'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
+import { agentPromptLogicalInputId } from '@agentmux/core/prompt-condition'
 import { sessionInputMailboxAuthor, type SessionInputGroup } from '@agentmux/core/conversation'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { ConversationMessage, type ConversationContentBoundary, type ConversationMessageProps, type ConversationReadingProps } from './ConversationMessage.js'
@@ -77,12 +78,16 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
     : item.failure ? '原提交读取未确认' : !item.record ? view.state : null
   const unconfirmed = Boolean(readFailure || (item.kind === 'controlled' ? !item.receipt || item.receipt.status === 'unknown' : !item.record))
   const originalFacts = <OriginalInputFacts item={item} failed={failed} />
+  const recordId = agentPromptLogicalInputId(item.kind === 'controlled' ? item.intent.key : item.key)
   const detail = expanded ? <>
     {view.text !== null ? <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata
       messageId={key} speaker={view.speaker} content={view.text} contentBoundary={view.contentBoundary} a2aNotificationId={view.a2aNotificationId} createdAt={item.recordedAt}
       inputContext={view.inputContext} inputContextSource={view.inputContextSource} {...(view.copyText === undefined ? {} : { copyText: view.copyText })} {...(onCopy ? { onCopy } : {})}
       {...(compact ? { name: label, messageDetails: <><dl className="composer-mailbox__record-facts">
-        <dt>Source</dt><dd>{view.source}{channelContext}</dd>{item.kind === 'submission' ? <><dt>Recorded state</dt><dd>{view.state}</dd></> : null}<dt>Time</dt><dd>{observed.toLocaleString()}</dd>
+        <dt>Source</dt><dd>{view.source}{channelContext}</dd>
+        <dt>Record</dt><dd><code>{recordId}</code></dd>
+        {item.kind === 'submission' ? <><dt>Recorded state</dt><dd>{view.state}</dd></> : null}
+        <dt>Time</dt><dd>{observed.toLocaleString()}</dd>
       </dl>{item.kind === 'submission' ? originalFacts : null}</> } : {})} /> : null}
     {item.kind === 'controlled' ? compact
       ? <MessageDeliveryDisclosure summary={state ?? view.state} preserveOnClose={Boolean(receiptActions)}>
