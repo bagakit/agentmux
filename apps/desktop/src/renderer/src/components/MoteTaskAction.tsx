@@ -7,7 +7,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { Textarea } from '@agentmux/client-ui/input'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchMoteTopics } from '../lib/scratch-topic-snapshots'
-import { useLauncherState } from '../lib/launcher-state'
+import { initializeLauncherState, useLauncherInputReady, useLauncherState } from '../lib/launcher-state'
 import { useAppStore } from '../store'
 import { handoffMoteTask, type MoteTaskDelivery, type MoteTaskDeliveryIssue } from '../lib/mote-task-handoff'
 import { requestAgentConversationFloatingOpen, requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
@@ -42,6 +42,8 @@ function RetainedTaskDetails({ task, label }: { task: PreparedMoteTask & { code?
 /** One chooser and handoff owner; changing presentation never changes Main input ownership. */
 export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizontal', newAgent, portalContainer, ...input }: TaskProps) {
   const topicId = useLauncherState(state => state.moteTopicId ?? PMO_TEAMS_TOPIC_ID)
+  const inputReady = useLauncherInputReady()
+  const inputIssue = useLauncherState(state => inputReady ? null : state.persistenceIssue)
   const selectMote = useLauncherState(state => state.selectMote)
   const { topics, error } = useScratchTopics(SCRATCH_WORKSPACE_ID, active)
   const motes = scratchMoteTopics(topics)
@@ -52,6 +54,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   const agentKey = newAgent ? scopeKey : null
   const recipient: MoteTaskRecipient = newAgent && agentChoice === agentKey
     ? { kind: 'new-agent', targetKey: newAgent.key } : { kind: 'mote', topicId }
+  const recipientReady = recipient.kind === 'new-agent' || inputReady
   const ownerKey = JSON.stringify([scopeKey, workspace?.id, workspace?.hostId, workspace?.path, recipient])
   // Existing inline help may finish its authorized handoff while hidden. A detached menu
   // has no current submission intent; already admitted queue receipts are still retained.
@@ -98,7 +101,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     else newAgent?.onOpen?.(task.prompt)
   }
   async function handoff(action: MoteTaskActionItem, invoker: HTMLElement, editedPrompt?: string) {
-    if (inFlight.current) return
+    if (!recipientReady || inFlight.current) return
     const capturedRecipient = recipient, key = resultKey(action), original = results[key]
     if (original && hasRetainedTask(original)) { open(capturedRecipient, original); return }
     const generation = lifetime.current.generation
@@ -162,7 +165,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     const button = <button type="button" key={action.id} className={orientation === 'vertical' ? 'tab-context-menu__item mote-task-action__button' : 'launcher-mote__create'} title={hasPreview ? undefined : action.description} aria-description={action.description} data-mote-task-action-id={action.id}
       aria-controls={hasPreview ? panelId : undefined} aria-expanded={hasPreview ? expanded : undefined}
       onFocus={hasPreview ? event => { if (event.currentTarget.matches(':focus-visible')) changePreview(action.id) } : undefined}
-      disabled={busy || Boolean(retainedAgent && !newAgent?.onOpen)} onClick={event => {
+      disabled={!recipientReady || busy || Boolean(retainedAgent && !newAgent?.onOpen)} onClick={event => {
         if (draft !== undefined) editPrompt(key)
         else void handoff(action, event.currentTarget)
       }}>
@@ -201,12 +204,13 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
               Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-mote-task-action-id]') ?? []).find(button => button.dataset.moteTaskActionId === editorAction.id)?.focus({ preventScroll: true })
             })
           }}>Back</Button>
-          <Button type="button" disabled={busy || !editValue.trim()} onClick={event => void handoff(editorAction, event.currentTarget, editValue)}>
+          <Button type="button" disabled={!recipientReady || busy || !editValue.trim()} onClick={event => void handoff(editorAction, event.currentTarget, editValue)}>
             {recipient.kind === 'new-agent' ? 'Prepare task' : 'Send task'}
           </Button>
         </div>
       </div> : <div className="launcher-mote__actions">{actions.map(actionButton)}</div>}</>
       : <div className="launcher-mote__actions">{actions.map(actionButton)}{chooser}</div>}
+    {!recipientReady ? <p role="status">{inputIssue ?? 'Reading saved Mote choice…'} {inputIssue ? <Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Retry saved input</Button> : null}</p> : null}
     {!legacy && busy ? <p role="status">Preparing task…</p> : null}
     {actions.map(action => { const original = results[resultKey(action)]; return original ? <div className="mote-task-action__result" key={action.id}>
       <div role="status"><p className={original.reason ? 'mote-task-action__delivery-status' : undefined}>{original.state === 'queued' ? 'Task queued. Open Mote to follow up.' : original.detail}</p>

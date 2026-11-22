@@ -47,7 +47,7 @@ import type { LauncherExecutionSelection } from '../store'
 import { ComposerFileReferences } from './ComposerFileReferences'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { LauncherAvailabilityNotice } from './LauncherAvailabilityNotice'
-import { DEFAULT_LAUNCHER_SECTIONS, useLauncherState, type LauncherSection, type LauncherSectionMode } from '../lib/launcher-state'
+import { DEFAULT_LAUNCHER_SECTIONS, initializeLauncherState, useLauncherInputReady, useLauncherState, type LauncherSection, type LauncherSectionMode } from '../lib/launcher-state'
 import { PMO_TEAMS_TOPIC_ID } from '@agentmux/host/mote-model'
 import { primaryMoteExecutorId, primaryMoteHasBot } from '../lib/primary-mote-executor'
 import { SettingsNavigation } from './SettingsNavigation'
@@ -102,7 +102,8 @@ export function NewTabSurface({
 }) {
   const presentationActive = useWorkbenchPresentationActive()
   const presentation = useWorkbenchBrowserPresentation()
-  const autoWarmTerminal = focusProject === undefined && presentation.surface !== 'focus'
+  const originalInputReady = useLauncherInputReady()
+  const autoWarmTerminal = originalInputReady && focusProject === undefined && presentation.surface !== 'focus'
   const projection = useContext(WorkbenchProjectionContext)
   const emptyWorkspaceId = !tabId && !regionId ? emptyGroupWorkspaceId : undefined
   const ordinaryEmptyGroup = emptyWorkspaceId !== undefined && !isOriginalSourceWorkspaceProjection(emptyWorkspaceId)
@@ -346,7 +347,7 @@ export function NewTabSurface({
     const surface = tabId && regionId ? state.tabs[tabId]?.regions[regionId] : undefined
     return surface?.kind === 'launcher' ? surface.executorId : undefined
   })
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (explicitSavedExecutor) setExecutorId(explicitSavedExecutor)
     else if (!manualChoice || manualChoice.regionId !== regionId || manualChoice.moteId !== moteId) {
       if (moteExecutor) setExecutorId(moteExecutor)
@@ -447,10 +448,12 @@ export function NewTabSurface({
   let sourceOriginal: MountedAgentOpenInput | undefined
   try { if (sourceExecution && sourceSlot) sourceOriginal = mountedAgentOpenInput(sourceInputs, mountedAgentOpenKey(sourceExecution.target, sourceSlot)) }
   catch (cause) { sourceSelectionIssue = presentError(cause) }
+  const launchInputReady = originalInputReady || Boolean(regionId && !sourceMode && !focusProject &&
+    (splitExecution ? agentTarget?.agentExecutor : explicitSavedExecutor))
   const readiness = {
     hasWorkspace: sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
       launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
-    busy: busyKind !== null || executionPreparing || !!sourceOriginal,
+    busy: !launchInputReady || busyKind !== null || executionPreparing || !!sourceOriginal,
     installedExecutorCount: sourceMode ? sourceLauncher.selected ? 1 : 0 : splitExecution || focusProject ? selectedExecutor ? 1 : 0 : primaryBotUnconfirmed && !explicitExecutorChoice ? 0 : installedExecutors.length
   }
   const launchLabel = retainedSourceRequests.inputs.length ? 'Launch new task' : 'Launch'
@@ -661,7 +664,8 @@ export function NewTabSurface({
         mode: `${confirmedEmptyExecutors ? 'No Agent Executor is configured. ' : ''}Your request has not been sent. ${topicPreparation ? 'The same Topic, Region and complete draft are kept.' : 'The same Region and complete draft are kept.'}`,
         restore: confirmedEmptyExecutors ? 'Add an Agent in Settings, then Launch agent here with the preserved request.' : 'Launch agent here to retry preparation for this same Topic, then send the preserved request.'
       } }} /> : null}
-      {persistenceIssue ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: persistenceIssue?.includes('could not be read') ? 'Saved Launcher preferences could not be read' : 'Launcher preferences could not be saved', mode: `${persistenceIssue ?? ''} Current sections and drafts remain usable in this window. They may not survive a restart.`, restore: persistenceIssue?.includes('could not be read') ? 'Copy any new drafts before reopening this window to retry reading saved preferences. The existing saved data is kept.' : 'Restore local storage access, then change a section or edit the draft to retry saving.' } }} /> : null}
+      {persistenceIssue ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: !originalInputReady ? 'Saved Launcher input is unconfirmed' : 'Launcher preferences could not be saved', mode: persistenceIssue, restore: !originalInputReady ? 'Retry reading the saved input. Current edits remain here.' : 'Restore local storage access, then change a section or edit the draft to retry saving.' } }}
+        actions={!originalInputReady ? <Button type="button" onClick={() => { void initializeLauncherState().catch(() => {}) }}>Retry saved input</Button> : undefined} /> : null}
 
       {sections.agents !== 'hidden' ? <div className="launcher-agents-head">
         {sections.agents === 'collapsed' ? <button type="button" className="launcher-agent-entry" aria-label="Expand Agents" onClick={() => setSection('agents', 'expanded')}>
@@ -702,9 +706,9 @@ export function NewTabSurface({
         <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
       </> : null}
       {sections.agents === 'expanded' ? <div className="launch-surface__footer">
-        <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={busyKind !== null || !workspace || Boolean(sourceUnavailable)} />
+        <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || Boolean(sourceUnavailable)} />
         <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
-          <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!launcherCanLaunch(readiness)} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : launchLabel}</button>
+          <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!launcherCanLaunch(readiness)} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
       </div> : null}
       {sourceMode && !sourceSupportIssue && sections.agents === 'expanded' ? <details className="agent-work-startup launcher-compatibility"><summary>Launch compatibility</summary><p>The project device and selected Agent accept complete launch fields. Native tool qualification is unconfirmed here and checked during Launch preparation.</p></details> : null}

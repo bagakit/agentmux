@@ -7681,8 +7681,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // subscriptions above intentionally start first so events arriving during this storage read
       // stay in the existing boot buffer instead of being missed.
       const persistWarning = await ensurePersistHydrated()
-      const auxiliary = await Promise.allSettled([initializeLauncherState(), initializeMoteFloatingPreferences()])
-      for (const result of auxiliary) if (result.status === 'rejected') get().reportWorkbenchSaveFailure(result.reason, 'local-storage')
+      void initializeLauncherState().catch(() => { /* The Launcher owner retains its input and publishes the read issue. */ })
+      await initializeMoteFloatingPreferences().catch(error => get().reportWorkbenchSaveFailure(error, 'local-storage'))
       // Capture the original handoff before Core layout/name observations can
       // replace these caches. A name document may already own other targets;
       // absence there must not erase an alias before retainLabels receives it.

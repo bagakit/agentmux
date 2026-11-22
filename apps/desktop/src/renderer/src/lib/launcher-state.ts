@@ -1,4 +1,5 @@
 import type { NoteCreationReceipt } from './note-creation'
+import { useSyncExternalStore } from 'react'
 import { patchScheduleDraft, type ScheduleDraft } from './schedule-draft'
 import type { MoteIdeaSchedulePreparation } from './mote-idea-request'
 import { EMPTY_LAUNCHER_NAMES, type LauncherNames, type LauncherNameField } from './launcher-name-draft'
@@ -356,19 +357,19 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
     removeItem: () => desktopUserFragments.write('launcher', null)
   })),
   merge: (persisted, current) => {
-    let restored = { ...current, ...persisted as Partial<LauncherState> }
+    let restored: LauncherState = { ...current, ...persisted as Partial<LauncherState>, persistenceIssue: null }
     for (const update of unreadUpdates) restored = { ...restored, ...update(restored) }
     return restored
   },
   onRehydrateStorage: () => { storageReadConfirmed = false; return (_state, error) => {
     if (error) reportStorageIssue('Saved Launcher preferences could not be read. Current input remains available; existing storage was not cleared.')
     else {
-      storageReadConfirmed = true
       // Replayed input must reach the same document cache before its unread
       // overlay is released; a root-only checkpoint must include these edits.
       if (unreadUpdates.length && _state) desktopUserFragments.write('launcher', JSON.stringify({ state: {
         sections: _state.sections, drafts: _state.drafts, executors: _state.executors, moteTopicId: _state.moteTopicId
       }, version: 0 }))
+      storageReadConfirmed = true
       unreadUpdates.length = 0
     }
   } },
@@ -405,3 +406,7 @@ export async function checkpointLauncherState(): Promise<void> {
 }
 
 export const launcherUnreadEditsPending = () => unreadUpdates.length > 0
+
+export function useLauncherInputReady(): boolean {
+  return useSyncExternalStore(useLauncherState.persist.onFinishHydration, useLauncherState.persist.hasHydrated)
+}
