@@ -40,7 +40,7 @@ not an empty window catalog or loss of healthy Agents.
 Use app search with the appropriate metadata/content mode, retaining each result's source
 identity and availability. Use `app search --mode history --kind user-message --query ''`
 for readable user messages in retained Sessions, including their original record references
-and observed input status where available. Follow nextCursor with the same kind and scope.
+and observed input status where available. Current and distinct previous confirmed Provider\nsources are separate reads. Keep the original page.nativeSource to address one source with\nagent history. Follow nextCursor with the same kind and scope.
 Inspect an exact returned object through its module before an
 operation. app focus selects a surface; it does not accept a task or certify input eligibility.
 Use app focus --surface focus --view map to open the same collaboration map, or --view

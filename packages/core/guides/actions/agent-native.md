@@ -3,7 +3,7 @@
 <!-- amux:content -->
 Discover original Provider conversations with agent native ls --host HOST --executor EXECUTOR.
 Query a retained Agent's inputs with agent history --host HOST --session SESSION --source captured|native
---kind user-message --query TEXT. Queries are literal and case-sensitive; --limit counts matches,
+--kind user-message --query TEXT. For an exact native user-message query, pass both\n--native-provider ID and --native-session ID from the retained source. Use the same IDs on\ncontinuations. Queries are literal and case-sensitive; --limit counts matches,
 --scan-limit counts examined original records. A zero-match page with nextCursor is not an empty history.
 Follow that cursor with the same Host, Agent, source and query. Current appends do not move this window.
 The typed userMessages retain original source/author/channel facts; Native role=user does not prove Terminal.
