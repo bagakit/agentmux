@@ -740,7 +740,7 @@ describe('original immediate transport preparation', () => {
     } finally { vi.useRealTimers(); await f.close() }
   })
 
-  it('transports actual Core preparation facts through public RPC and compiled CLI while the logical delivery remains unknown', async () => {
+  it('returns the saved manual input receipt through public RPC and compiled CLI and rejoins the same message', async () => {
     const root = await mkdtemp(join(tmpdir(), 'amx-phase-')), queuePath = join(root, 'messages.ndjson')
     vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', queuePath)
     const f = await fixture(join(root, 'sessions.json'))
@@ -750,27 +750,32 @@ describe('original immediate transport preparation', () => {
     try {
       await server.start()
       rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(root, 'control.sock') } })
-      const error = await rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'prepare' }, text: 'RPC_BODY',
-        messageId: 'rpc-phase-message', operationId: 'rpc-phase-operation', execution: 'immediate' }).then(() => null, value => value)
-      expect(error).toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
-      expect(JSON.parse(error.detail)).toEqual({ code: 'NATIVE_OBSERVATION_UNAVAILABLE', name: 'AgentMuxError', message: 'Readonly native evidence is unavailable.', detail: 'readonly-source' })
+      const sent = await rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'prepare' }, text: 'RPC_BODY',
+        messageId: 'rpc-phase-message', operationId: 'rpc-phase-operation', execution: 'immediate' })
+      const key = (messageId: string) => ({ kind: 'message', agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' }, messageId })
+      expect(sent).toMatchObject({ envelope: { body: 'RPC_BODY' }, admissionIntent: { kind: 'manual-actor', expectedRun: { runId: 'prepare-run' } },
+        inputReceipt: { key: key('rpc-phase-message'), persistence: 'confirmed', originalControlOperationId: 'rpc-phase-operation' } })
       const args = ['agent', 'send', '--to-session', 'prepare', '--text', 'CLI_BODY', '--execution', 'immediate',
         '--operation-id', 'cli-phase-operation', '--message-id', 'cli-phase-message']
       const result = await runCompiledObjectCli(args, objectCliEnvironment(root))
-      expect(result.code).not.toBe(0)
-      const output = JSON.parse(result.stderr)
-      expect(output.error).toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
-      expect(JSON.parse(output.error.detail)).toEqual({ code: 'NATIVE_OBSERVATION_UNAVAILABLE', name: 'AgentMuxError', message: 'Readonly native evidence is unavailable.', detail: 'readonly-source' })
-      const preparationCalls = f.preparation.mock.calls.length
+      expect(result.code, result.stderr).toBe(0)
+      const cli = JSON.parse(result.stdout)
+      expect(cli).toMatchObject({ ok: true, result: { envelope: { body: 'CLI_BODY' }, inputReceipt: {
+        key: key('cli-phase-message'), persistence: 'confirmed', originalControlOperationId: 'cli-phase-operation' } } })
       const retry = await runCompiledObjectCli(args, objectCliEnvironment(root))
-      expect(retry.code).not.toBe(0); expect(JSON.parse(retry.stderr).error.code).toBe('AGENT_PROMPT_UNCONFIRMED')
-      expect(f.preparation).toHaveBeenCalledTimes(preparationCalls)
+      expect(retry.code, retry.stderr).toBe(0)
+      const repeated = JSON.parse(retry.stdout).result
+      expect(repeated.receiptId).toBe(cli.result.receiptId)
+      expect(repeated.inputReceipt.ref).toEqual(cli.result.inputReceipt.ref)
+      const inspected = await rpc.call('agent.input.inspect', { key: sent.inputReceipt!.key })
+      expect(inspected.input).toMatchObject({ key: key('rpc-phase-message'), originalControlOperationId: 'rpc-phase-operation' })
       const records = await new DurableAgentMuxMessageQueue(queuePath).listAfter(0)
-      expect(records).toHaveLength(2)
-      expect(records.every(record => record.delivery.state === 'queued' && Boolean(record.delivery.reason))).toBe(true)
-      expect(f.writes).toEqual([])
+      expect(records.map(record => record.envelope.body)).toEqual(['RPC_BODY', 'CLI_BODY'])
+      expect(f.preparation).not.toHaveBeenCalled()
+      const originalWrites = ['RPC_BODY', '\r', 'CLI_BODY', '\r'].map(data => ({ run: 'prepare-run', data }))
+      await vi.waitFor(() => expect(f.writes).toEqual(originalWrites))
       await f.client.writeAgent({ agentSessionId: 'healthy', expectedRun: { runId: 'healthy-run' }, data: 'HEALTHY_RAW', source: 'user' })
-      expect(f.writes.map(write => write.data)).toEqual(['HEALTHY_RAW'])
+      expect(f.writes).toEqual([...originalWrites, { run: 'healthy-run', data: 'HEALTHY_RAW' }])
     } finally { await rpc?.dispose(); await server.stop(); await f.close(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) }
   }, 30_000)
 
