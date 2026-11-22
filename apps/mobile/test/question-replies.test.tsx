@@ -124,6 +124,10 @@ it('a failed device write keeps the mounted answer editable and visible without 
   expect(f.reply).not.toHaveBeenCalled(); expect(view.element.textContent).toContain('尚未持久保存')
   expect(view.element.querySelector<HTMLTextAreaElement>('[aria-label="Your answer: 补充说明"]')!.value).toBe('Answer retained before dispatch')
   expect(button(view.element, '发送答案').disabled).toBe(false)
+  const retained = JSON.parse(await getDeviceWorkface().exportCommittedBackup()).workface.conversation.questions
+  expect(retained).toEqual([[key, expect.objectContaining({ phase: 'rejected', input: expect.objectContaining({
+    answers: [{ questionId: 'first', answer: 'Keep original' }, { questionId: 'second', answer: 'Answer retained before dispatch' }]
+  }) })]])
   write.mockRestore(); await click(button(view.element, '发送答案'))
   expect(f.reply).toHaveBeenCalledExactlyOnceWith({ ...target, operationId: expect.any(String), expectedRun: { runId: 'run-original' },
     afterSubmissionId: null, answers: [{ questionId: 'first', answer: 'Keep original' }, { questionId: 'second', answer: 'Answer retained before dispatch' }],
