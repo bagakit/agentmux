@@ -42,10 +42,12 @@ export function ConversationSendReceipt({ record, nativeAccepted = false, native
   const linkedNativeBody = nativeAccepted && nativeReadable
   const state = conversationSendReceiptPresentation(record, { nativeAccepted, nativeReadable, original,
     showReceipts: platform.conversationShowSendReceipts, confirmedReceipt: platform.conversationConfirmedSendReceipt })
-  return <div className="conversation-send-receipt" data-receipt-mode={state.compact ? 'compact' : 'keep'} data-receipt-confirmed={state.confirmed} data-receipt-attention={state.attention} data-receipt-active={active && state.show}
+  const tail = linkedNativeBody && state.compact && !state.attention
+  return <div className="conversation-send-receipt" data-receipt-tail={tail || undefined} data-receipt-mode={state.compact ? 'compact' : 'keep'} data-receipt-confirmed={state.confirmed} data-receipt-attention={state.attention} data-receipt-active={active && state.show}
     data-linked-native-body={linkedNativeBody || undefined}
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })} tabIndex={-1}>
     <ConversationMessageDisclosure preview={linkedNativeBody ? '' : conversationSubmissionPreview(item.content ?? '', 96)} reveal={reveal}
+      {...(tail ? { summaryTitle: `${state.label} · 原提交 ${renderClock(item.createdAt)}` } : {})}
       hidden={state.hidden} expanded={!state.compact} {...(!state.compact ? { open: true } : open === undefined ? {} : { open })} {...(onOpenChange ? { onOpenChange } : {})}
       summary={<span className="conversation-send-receipt__summary"><SemanticIcon name={state.confirmed ? 'action.confirm' : 'action.send'} size={12} aria-hidden="true" />
         <span>{state.label}</span><time>{renderClock(item.createdAt)}</time>

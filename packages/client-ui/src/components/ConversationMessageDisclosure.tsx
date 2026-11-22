@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 
 /** Local reading only. The caller keys this owner to the original record and content. */
-export function ConversationMessageDisclosure({ preview, reveal, children, summary, expanded = false, open: controlledOpen, onOpenChange, hidden = false }: {
+export function ConversationMessageDisclosure({ preview, reveal, children, summary, summaryTitle, expanded = false, open: controlledOpen, onOpenChange, hidden = false }: {
   preview: string
   reveal: boolean
   children: ReactNode
   summary?: ReactNode
+  summaryTitle?: string
   expanded?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -45,7 +46,7 @@ export function ConversationMessageDisclosure({ preview, reveal, children, summa
     setChoice(next); if (next) setPresented(true)
     onOpenChange?.(next)
   }}>
-    <summary>
+    <summary {...(summaryTitle ? { title: summaryTitle, 'aria-label': `${summaryTitle} · ${open ? '收起原文' : '展开原文'}` } : {})}>
       {summary}
       {!open && preview ? <span className="message-disclosure__preview">{preview}{summary ? '' : '…'}</span> : null}
       <span className="message-disclosure__action"><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />{summary ? open ? '收起原文' : '展开原文' : open ? 'Collapse message' : 'Show full message'}</span>

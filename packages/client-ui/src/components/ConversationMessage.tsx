@@ -385,11 +385,15 @@ export function ConversationMessage({
   const submissionMetadata = sources?.submissions?.length ? <ConversationSubmissionMetadata records={sources.submissions} renderClock={renderClock} nativeReadable={inputSource?.kind === 'native' && hasContent}
           {...(expandedOriginals ? { expandedRecords: expandedOriginals } : {})} {...(onOriginalExpandedChange ? { onOpenChange: onOriginalExpandedChange } : {})}
           {...(locatedSourceKey ? { locatedSourceKey } : {})} {...(renderSubmissionOriginal ? { renderOriginal: renderSubmissionOriginal } : {})} /> : null
+  // In a speech bubble the original submission stays mounted once, next to its native body.
+  const bubbleSubmissions = inputSource?.kind === 'native' && hasContent && !compact && !embeddedContent && !isTraceOnly &&
+    (speaker?.role === 'human' || speaker?.role === 'external') ? submissionMetadata : null
+  const inlineSubmissions = bubbleSubmissions ? null : submissionMetadata
   const contextAgentBadge = isPeerAgent && contextInDetails && !detailsOnlyMetadata
-  const metadata = hasMetadata || contextAgentBadge || (!metadataInDetails && (messageStatus || submissionMetadata)) || sources && !detailsOnlyMetadata ? <div className="log-turn__meta">
+  const metadata = hasMetadata || contextAgentBadge || (!metadataInDetails && (messageStatus || inlineSubmissions)) || sources && !detailsOnlyMetadata ? <div className="log-turn__meta">
         {contextAgentBadge ? <span className="log-turn__sender-kind">Agent</span> : null}
         {!metadataInDetails ? messageStatus : null}
-        {!metadataInDetails ? submissionMetadata : null}
+        {!metadataInDetails ? inlineSubmissions : null}
         {!detailsOnlyMetadata && (!sourceLabelsInDetails || sources?.main?.unread) ? <ConversationSourceLabels sources={sources?.main} observation={sources?.collectedReply} /> : null}
         {described?.project ? <span className="log-turn__context" title={`${described.project.name}${described.project.branch ? ` · ${described.project.branch}` : ''} · Current project`}>{described.project.name}{described.project.branch ? <span> · {described.project.branch}</span> : null}</span> : null}
         {isDeclaredSender ? <span className="log-turn__sender-kind" title="Source written in the message header; recorded authorship is unchanged">Declared source</span> : null}
@@ -437,7 +441,7 @@ export function ConversationMessage({
           : <>{metadataInDetails ? metadata : null}{detailSourceLabels}</>}
         {messageDetails}{collaborationOriginal}
       </ConversationInputDetails> : null,
-    metadata: <>{metadataInDetails && (location || messageStatus || submissionMetadata) ? <div className="log-turn__meta">{messageStatus}{submissionMetadata}{location}</div> : null}{!metadataInDetails ? metadata : null}
+    metadata: <>{metadataInDetails && (location || messageStatus || inlineSubmissions) ? <div className="log-turn__meta">{messageStatus}{inlineSubmissions}{location}</div> : null}{!metadataInDetails ? metadata : null}
       {sources && detailsOnlyMetadata && !nativeCollaboration && (!sourceLabelsInDetails || sources.main?.unread) ? <div className="log-turn__meta"><ConversationSourceLabels sources={sources.main} observation={sources.collectedReply} /></div> : null}
     </>,
     renderBody
@@ -489,6 +493,7 @@ export function ConversationMessage({
         : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} senderIdentity={detailsOnlyMetadata ? null : senderIdentity} sender={
           bodyFirst && recordedUnknown ? null : <span className="log-turn__who">{recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
         } />}
+      {bubbleSubmissions}
       {messageTiming}
       {inlineA2AProtocol ? <div ref={protocolPanelHost} className="conversation-a2a-panel-slot" /> : null}
       {a2aNotificationId ? <ConversationNotificationDetails key={JSON.stringify([recordSourceKey, a2aNotificationId])} notificationId={a2aNotificationId} savedOrigin={savedNotificationOrigin} protocol={firstText}

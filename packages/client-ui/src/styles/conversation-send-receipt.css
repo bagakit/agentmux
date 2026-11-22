@@ -36,6 +36,26 @@
   overflow: hidden;
 }
 .conversation-send-receipt .message-disclosure[hidden] { display: none; }
+/* A linked original is a footnote to the readable speech. Expanded originals keep the full bubble width. */
+.log-turn > .conversation-submissions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.log-turn > .conversation-submissions > .conversation-submission { flex: 1 0 100%; }
+.log-turn > .conversation-submissions > .conversation-submission:has(> [data-receipt-tail] > details:not([open])) { flex: 0 0 auto; }
+.log-turn[data-message-bubble]:not([data-message-layout='stacked']) > .conversation-submissions:has(> :only-child > [data-receipt-tail] > details:not([open])) {
+  grid-column: 2; grid-row: 3; align-self: end; justify-self: center;
+}
+/* Stacked cards keep the receipt next to the clock in their trailing controls. */
+.log-turn[data-message-layout='stacked']:has(> .conversation-submissions > :only-child > [data-receipt-tail] > details:not([open], [hidden])) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  > :is(.log-turn__body, .log-turn__meta, .message-disclosure) { grid-column: 1 / -1; }
+  > .log-turn__head { grid-column: 3; }
+  > .conversation-submissions { grid-column: 2; grid-row: 3; align-self: center; }
+}
+.conversation-send-receipt[data-receipt-tail] > details:not([open]) > summary {
+  justify-content: center; width: var(--conversation-message-action-size, 24px); min-height: var(--conversation-message-action-size, 24px);
+  padding: 0; border-radius: var(--radius-sm); color: var(--text-2);
+}
+.conversation-send-receipt[data-receipt-tail] > details:not([open]) > summary:hover { background: var(--surface-3); color: var(--text); }
+.conversation-send-receipt[data-receipt-tail] > details:not([open]) :is(.conversation-send-receipt__summary > span, .conversation-send-receipt__summary > time, .message-disclosure__action) { display: none; }
 .conversation-send-receipt__activity { display: inline-flex; align-items: center; margin-inline-end: var(--sp-1); }
 /* Hidden original disclosures keep their DOM and stop their pending visual work. */
 [hidden] .conversation-send-receipt__activity .semantic-icon-motion,

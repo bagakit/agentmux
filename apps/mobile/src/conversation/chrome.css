@@ -155,6 +155,18 @@
 .mobile-app .mobile-conversation .log-turn[data-message-bubble='true']:is([data-speaker-role='human'], [data-speaker-role='external']) > .log-turn__body { line-height: 1.55; }
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] { grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head { display: contents; }
+/* Give the words the full bubble; the accepted check shares the clock's footer. */
+.mobile-app .mobile-conversation .log-turn[data-message-layout='stacked']:has(> .conversation-submissions > :only-child > [data-receipt-tail] > details:not([open], [hidden])) {
+  grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+  > :is(.log-turn__body, .message-disclosure) { grid-column: 1 / -1; }
+  > .log-turn__body > .log-turn__text > :first-child { grid-column: 1 / -1; }
+  > .log-turn__head > .log-turn__identity { grid-column: 4; grid-row: 3; }
+  > .conversation-submissions { grid-column: 5; grid-row: 3; }
+  > .log-turn__head > .log-turn__actions { grid-column: 2; grid-row: 3; }
+  > .log-turn__head > .conversation-input-details > .conversation-input-details__toggle { grid-column: 3; grid-row: 3; }
+  > .log-turn__head > .log-turn__copy-error { grid-row: 4; }
+  > .log-turn__head > .conversation-input-details > .conversation-input-details__body { grid-row: 5; }
+}
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > :is(.log-turn__body, .message-disclosure) { align-self: center; }
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__meta { grid-column: 1 / -1; }
 .mobile-app .mobile-conversation .log-turn[data-message-layout='stacked'] > .log-turn__head > .log-turn__identity { grid-column: 2; grid-row: 1; align-self: center; }

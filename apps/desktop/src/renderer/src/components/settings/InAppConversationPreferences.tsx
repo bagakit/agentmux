@@ -6,7 +6,7 @@ import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { InAppConversationPreview } from './InAppConversationPreview'
 
 export type InAppConversationValues = { level: unknown; showReceipts: unknown; confirmedReceipt: unknown }
-const receiptLabels = { keep: { title: 'Keep the card', description: 'Leave the lightweight receipt open.' }, compact: { title: 'Quiet line', description: 'Keep a single line. Expand to read the original.' }, hide: { title: 'Hide the receipt', description: 'Let the confirmed message take its place.' } }
+const receiptLabels = { keep: { title: 'Keep the card', description: 'Leave the lightweight receipt open.' }, compact: { title: 'Compact receipt', description: 'Show a check on the linked message. Open it to read the original.' }, hide: { title: 'Hide the receipt', description: 'Let the confirmed message take its place.' } }
 
 export function InAppConversationPreferences({ value, onChange, active }: { value: InAppConversationValues; onChange<K extends keyof InAppConversationValues>(key: K, value: InAppConversationValues[K]): void; active: boolean }) {
   const id = useId(), level = resolveConversationDetailLevel(value.level)
