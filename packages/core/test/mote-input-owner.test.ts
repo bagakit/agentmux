@@ -97,6 +97,12 @@ it('real Host MOTE source + Hosted human input + native result + public CLI pres
   expect(read.inspection.observation.result.records.length).toBeGreaterThan(0)
   await f.settle()
   expect(await f.queue.listMoteInputObservations()).toEqual([])
+  const native = await f.rpc.call('agent.history', { hostId: 'local', agentSessionId: 'member',
+    source: 'native', kind: 'user-message', query: 'Human original' })
+  expect(native.userMessages?.map(message => [message.content, message.moteSource])).toEqual([
+    ['Human original original', source], ['Human original unrelated', undefined]
+  ])
+  expect(native.userMessages?.[0]?.conversation?.adoptedInput?.key).toEqual(f.key('original'))
   expect((Reflect.get(f.observer, 'watches') as Map<string, unknown>).size).toBe(0)
   const count = f.writes.length
   await f.cli('original')

@@ -8,6 +8,8 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import type { AgentMuxRpcSnapshot } from '../src/public-rpc.js'
 import type { AgentMuxSpaceCatalog } from '../src/space-control.js'
 import type { AgentMuxSearchInput } from '../src/search-contract.js'
+import type { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
+import { moteInputObservationId, type MoteInputObservation } from '../src/mote/input.js'
 import { createHistoryQueryFixture } from './helpers/session-history-query.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
@@ -56,6 +58,7 @@ it('continues real captured text and native Provider records through the public 
   const input: AgentMuxSearchInput = { mode: 'history', query: 'needle', hostId: 'local', agentSessionId: original.agentSessionId, source: 'captured', limit: 1, scanLimit: 2 }
   const page = await f.rpc.call('app.search', input)
   expect(page.hits[0]).toMatchObject({ reference: { hostId: 'local', sourceHostId: 'original-execution-host', source: 'captured' }, page: { items: [{ item: { content: 'captured needle' } }] } })
+  expect(page.hits[0]).not.toHaveProperty('reference.providerId')
   expect(page.nextCursor).toBeTypeOf('string')
   const cli = await runCompiledObjectCli(['app', 'search', '--mode', 'history', '--query', 'needle', '--host', 'local', '--session', original.agentSessionId,
     '--source', 'captured', '--limit', '1', '--scan-limit', '2', '--cursor', page.nextCursor!], objectCliEnvironment(f.root))
@@ -117,11 +120,13 @@ it('enumerates original user messages across retained sources with the same Unix
   expect(messages(first).map(message => message.content)).toEqual(['same input', 'same input'])
   expect(messages(first).map(message => message.rawId)).toEqual(['captured-3', 'captured-2'])
   expect(messages(first)[0]).toMatchObject({ deliveryStatus: 'complete', sourceRecord: { record: { hostId: 'local', agentSessionId, source: { kind: 'captured', recordId: 'captured-3' } } } })
+  expect(first.hits[0]).toMatchObject({ reference: { providerId: f.session.providerId } })
   expect(first.nextCursor).toBeTypeOf('string')
   const cli = await runCompiledObjectCli(['app', 'search', '--mode', 'history', '--kind', 'user-message', '--query', '', '--limit', '2', '--cursor', first.nextCursor!], objectCliEnvironment(f.root))
   expect(cli.code, cli.stderr + cli.stdout).toBe(0)
   const second = parseAgentMuxSearchPage(JSON.parse(cli.stdout).result, input)
   expect(messages(second).map(message => message.rawId)).toEqual(['captured-1', 'captured-0'])
+  expect(second.hits[0]).toMatchObject({ reference: { providerId: f.session.providerId } })
   await expect(f.rpc.call('app.search', { ...input, kind: 'text', cursor: first.nextCursor! })).rejects.toMatchObject({ code: 'AGENTMUX_SEARCH_SOURCE_CHANGED' })
   const native = await f.rpc.call('app.search', { ...input, cursor: second.nextCursor! })
   expect(messages(native)).toHaveLength(2)
@@ -131,6 +136,57 @@ it('enumerates original user messages across retained sources with the same Unix
   const help = await runCompiledObjectCli(['app', 'search', '--help'], objectCliEnvironment(f.root))
   expect(help.stdout).toContain('--kind text|user-message')
   expect(f.execute).not.toHaveBeenCalled()
+  await f.noControls()
+})
+
+it('reads the exact frozen Mote for returned user messages through Unix RPC and compiled CLI', async () => {
+  const f = await fixture(), { agentSessionId, run } = f.session
+  const queue = Reflect.get(f.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const source = { spaceId: 'original-mote', zoneId: 'original-zone', tabId: 'original-tab', regionId: 'original-region' }
+  const save = async (index: number, status: 'confirmed' | 'self' | 'unavailable' | 'absent', attemptId?: string) => {
+    const key = { kind: 'prompt' as const, agentSessionId, expectedRun: run, submissionId: `input-${index}` }
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { ...f.captured(index, `source case ${index}`),
+      publicContent: 'confirmed', inputRef: { ...key, ...(attemptId ? { attemptId } : {}) } } })
+    const origin = { kind: 'prompt' as const, key }, id = moteInputObservationId(origin)
+    if (status !== 'absent') {
+      const binding: MoteInputObservation['binding'] = status === 'confirmed'
+        ? { source, primary: { hostId: 'local', agentSessionId: 'primary' }, moteRevision: 'original', spatialRevision: 1 } : null
+      await queue.saveMoteInputObservation({ id, revision: 1, origin, source, binding, sourceStatus: status,
+        issue: status === 'unavailable' ? 'Original Mote unavailable.' : null, input: 'terminal-confirmed', notices: {} }, 0)
+    }
+    return id
+  }
+  const confirmed = await save(10, 'confirmed')
+  await save(11, 'confirmed', 'another-attempt')
+  await save(12, 'unavailable')
+  await save(13, 'self')
+  await save(14, 'absent')
+  const readOriginal = vi.spyOn(queue, 'readMoteInputObservation')
+  const input = { mode: 'history', kind: 'user-message', query: 'source case 10', hostId: 'local', agentSessionId, source: 'captured' } as const
+  const matching = await f.rpc.call('app.search', input)
+  expect(matching.hits).toHaveLength(1)
+  expect(matching.hits[0]).toMatchObject({ reference: { providerId: f.session.providerId },
+    page: { userMessages: [{ content: 'source case 10', recordedAt: 11, moteSource: source }] } })
+  expect(matching.coverage.examined).toBeGreaterThan(1)
+  expect(readOriginal.mock.calls).toEqual([[confirmed]])
+
+  const history = await f.rpc.call('agent.history', { hostId: 'local', agentSessionId, source: 'captured', kind: 'user-message', query: 'source case' })
+  expect(history.userMessages?.map(message => [message.content, message.recordedAt, message.moteSource])).toEqual([
+    ['source case 14', 15, undefined], ['source case 13', 14, source], ['source case 12', 13, undefined],
+    ['source case 11', 12, undefined], ['source case 10', 11, source]
+  ])
+  const cli = await runCompiledObjectCli(['app', 'search', '--mode', 'history', '--kind', 'user-message', '--query', input.query,
+    '--host', input.hostId, '--session', agentSessionId, '--source', input.source], objectCliEnvironment(f.root))
+  expect(cli.code, cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result.hits).toMatchObject([{ reference: { providerId: f.session.providerId },
+    page: { userMessages: [{ content: 'source case 10', recordedAt: 11, moteSource: source }] } }])
+
+  readOriginal.mockRejectedValueOnce(new Error('Original Mote observation temporarily unreadable'))
+  const partial = await f.rpc.call('app.search', input)
+  expect(partial.hits[0]).toMatchObject({ page: { userMessages: [{ content: 'source case 10', recordedAt: 11 }] } })
+  const hit = partial.hits[0]!
+  if (hit.kind !== 'history') throw new Error('Expected an original history hit')
+  expect(hit.page.userMessages![0]).not.toHaveProperty('moteSource')
   await f.noControls()
 })
 
@@ -155,12 +211,19 @@ it('enumerates current and previous native user messages and reopens their exact
   const searchCli = ['app', 'search', '--mode', 'history', '--kind', 'user-message', '--query', '', '--source', 'native', '--host', 'local', '--session', agentSessionId, '--limit', '1']
   const first = await f.rpc.call('app.search', one)
   expect(first.coverage).toMatchObject({ complete: false, totalSources: 2 })
-  expect(first.hits[0]).toMatchObject({ page: { nativeSource: current, userMessages: [{ rawId: 'record-4', content: 'Current original input' }] } })
+  expect(first.hits[0]).toMatchObject({ reference: { providerId: current.providerId },
+    page: { nativeSource: current, userMessages: [{ rawId: 'record-4', content: 'Current original input' }] } })
+  const invalid = structuredClone(first)
+  const invalidHit = invalid.hits[0]!
+  if (invalidHit.kind !== 'history') throw new Error('Expected a native history hit')
+  invalidHit.reference.providerId = 'pi'
+  expect(() => parseAgentMuxSearchPage(invalid, one)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
   expect(first.nextCursor).toBeTypeOf('string')
   const continued = await runCompiledObjectCli([...searchCli, '--cursor', first.nextCursor!], objectCliEnvironment(f.root))
   expect(continued.code, continued.stderr).toBe(0)
   const next = parseAgentMuxSearchPage(JSON.parse(continued.stdout).result, one)
-  expect(next.hits[0]).toMatchObject({ page: { nativeSource: previous, userMessages: [{ rawId: 'record-4', content: 'input 4' }] } })
+  expect(next.hits[0]).toMatchObject({ reference: { providerId: previous.providerId },
+    page: { nativeSource: previous, userMessages: [{ rawId: 'record-4', content: 'input 4' }] } })
   const complete = await f.rpc.call('app.search', search)
   expect(complete.hits).toHaveLength(6)
   expect(complete.coverage).toMatchObject({ complete: true, totalSources: 2, completedSources: 2 })
