@@ -22,7 +22,7 @@ if (operation && trigger) {
 const menu = document.querySelector('.selection-field__menu')
 const dialog = document.querySelector('.confirmation-dialog')
 if (menu && dialog) {
-  const options = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not([data-missing])')].map(option => ({
+  const options = [...menu.querySelectorAll<HTMLElement>('[role="option"]:not([data-missing])')].map(option => ({
     value: option.dataset.value!, label: option.querySelector('.selection-field__choice > span:last-child')?.firstChild?.textContent ?? '',
     description: option.querySelector('.selection-field__description')?.textContent ?? ''
   }))

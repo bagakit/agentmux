@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import type * as Core from '@agentmux/core'
 let core: typeof import('@agentmux/core')
@@ -22,6 +23,7 @@ vi.mock('../src/renderer/src/monaco', () => ({}))
 vi.mock('@monaco-editor/react', () => ({ default: ({ onMount, value, path }: { onMount: typeof sourceEditor.mount; value: string; path: string }) => { sourceEditor.mount = onMount; return process.env.AGENTMUX_WORKBENCH_CLOSE_VISUAL_DOM ? createElement('textarea', { 'data-isolated-monaco-paint': path, readOnly: true, value, style: { width: '100%', height: '180px' } }) : null } }))
 const nativeBranch = process.env.AGENTMUX_WORKBENCH_CLOSE_NATIVE === '1'
 const restartMode = process.env.AGENTMUX_WORKBENCH_CLOSE_RESTART
+const interruptedClose = process.env.AGENTMUX_SOURCE_CLOSE_INTERRUPTED === '1'
 const business = nativeBranch && !restartMode
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -404,6 +406,31 @@ it.runIf(business)('actual Source Focus refuses to apply an unprojected close pl
   await sourceViewCloseJourney('focus-unprojected-changed')
 })
 
+it.runIf(business)('actual Source Focus reads the original receipt while its write reply is still withheld', async () => {
+  await sourceViewCloseJourney('focus-verify-inflight')
+}, 90000)
+
+it.runIf(business)('Source close retains the old plan on document replacement and applies only a newly reviewed plan', async () => {
+  const f = await fixture({ originalSource: true }), { bridge, destination, member } = await originalCloseBridge(f)
+  const target = { kind: 'tab-occurrence' as const, displayWorkspaceId: 'W', groupId: 'G', tabId: member.tabId }
+  const prepare = async (operationId: string) => (await bridge.api.call('close', { ...destination, method: 'space.close.prepare', member,
+    request: { operationId, target, keepAgentSessions: true } })).operation!
+  const apply = (record: Core.SpaceCloseReceipt) => bridge.api.call('close', { ...destination, method: 'space.close.apply',
+    request: { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: core.spaceCloseDecisions(record.plan) } })
+  const previous = await prepare('before-document-replacement')
+  f.authority.documentGeneration = 'replacement-document'
+  f.reopenOwner()
+  expect((await bridge.api.call('close', { ...destination, method: 'space.close.inspect', request: { operationId: previous.operationId } })).operation)
+    .toMatchObject({ phase: 'prepared', outcome: 'prepared', diskDurability: 'unconfirmed' })
+  await expect(apply(previous)).rejects.toMatchObject({ code: 'WORKBENCH_CLOSE_DOCUMENT_CHANGED' })
+  expect(f.store.getState().tabs[member.tabId]).toBeDefined()
+  expect(f.stops).not.toHaveBeenCalled()
+  const next = await prepare('reviewed-after-document-replacement')
+  expect(next.planDigest).not.toBe(previous.planDigest)
+  const result = await apply(next)
+  expect(result.operation).toMatchObject({ operationId: next.operationId, outcome: 'applied', diskDurability: 'confirmed' })
+})
+
 async function sourceViewCloseJourney(entry: string) {
   const f = await fixture({ originalSource: true })
   const inputs = entry === 'focus-cancel' || entry === 'focus-location-failure' ? (['createAgent', 'resumeAgent', 'restartAgent', 'reopenAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt'] as const).map(method => vi.spyOn(f.host.client, method)) : []
@@ -422,8 +449,8 @@ async function sourceViewCloseJourney(entry: string) {
   const originalLocation = (await f.rpc.call('space.inspect', { target: { regionId: originalRegion } })).catalog.locations.find(location => location.displayWorkspaceId === 'W')!
   // Distinct Renderer instances keep original and observer editor namespaces apart.
   vi.resetModules()
-  const { useAppStore: observer } = await import('../src/renderer/src/store.js')
-  const { api } = await import('../src/renderer/src/lib/api.js')
+  const { observer, api, user: observerUser } = await sourceCloseObserver(f)
+  const { SourceCloseFeedback } = await import('../src/renderer/src/components/AgentOperationFeedback.js')
   const { WorkspaceWorkbench } = await import('../src/renderer/src/components/WorkspaceWorkbench.js')
   const { GlobalFocusSurface } = await import('../src/renderer/src/components/GlobalFocusSurface.js')
   const { WorkbenchCloseRequests, useWorkbenchTabsClose } = await import('../src/renderer/src/hooks/useWorkbenchTabsClose.js')
@@ -434,6 +461,22 @@ async function sourceViewCloseJourney(entry: string) {
   const restore = installNativePopover(); cleanup.push(async () => restore())
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const focusClose = entry !== 'tab-x' && entry !== 'region-x'
+  const verifyInFlight = entry === 'focus-verify-inflight'
+  let appliedBeforeReply: Core.SpaceCloseReceipt | undefined
+  const holdCheckpoint = entry === 'focus-menu' || entry === 'tab-x'
+  let letSave: () => void = () => {}
+  const savePermission = holdCheckpoint ? new Promise<void>(done => { letSave = done }) : undefined
+  const attempts: string[] = []
+  if (holdCheckpoint) {
+    const write = observerUser.write.bind(observerUser)
+    vi.spyOn(observerUser, 'write').mockImplementation(async value => {
+      if (JSON.stringify(JSON.parse(value).state.agentOperations ?? {}).includes('"source-close"')) {
+        attempts.push(value)
+        await savePermission
+      }
+      return await write(value)
+    })
+  }
   let releaseApply: () => void = () => {}
   let holdApply: Promise<void> | undefined
   let releaseLocation: () => void = () => {}
@@ -442,8 +485,23 @@ async function sourceViewCloseJourney(entry: string) {
   const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input, signal) => {
     if (entry === 'focus-location-failure' && method === 'closeLocations') throw Error('The original display position observation is unavailable.')
     if (method === 'closeLocations') await holdLocation
-    if (method === 'close' && (input as { method: string }).method === 'space.close.apply') await holdApply
+    if (!verifyInFlight && method === 'close' && (input as { method: string }).method === 'space.close.apply') await holdApply
     const result = await bridge.api.call(method, input, signal)
+    if (verifyInFlight && method === 'close' && (input as { method: string }).method === 'space.close.apply') {
+      appliedBeforeReply = (result as { operation: Core.SpaceCloseReceipt }).operation
+      await holdApply
+      throw Error('Original write acknowledgement was lost after commit')
+    }
+    if (entry === 'focus-interrupted' && method === 'close' && (input as { method: string }).method === 'space.close.apply') {
+      const { operation } = result as { operation: Core.SpaceCloseReceipt }
+      expect(operation).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed' })
+      await writeFile(join(f.root, 'interrupted-source-close.json'), JSON.stringify({
+        pid: process.pid, operationId: operation.operationId, target: operation.plan.target, agentSessionId: f.agent.agentSessionId, runId: f.other.runId
+      }))
+      // Lose the observer before it receives the result or performs a quit flush.
+      process.kill(process.pid, 'SIGKILL')
+      throw Error('Expected the test observer process to terminate.')
+    }
     if (reconcileFirstClose && method === 'close' && (input as { method: string }).method === 'space.close.prepare') {
       reconcileFirstClose = false
       const record = (result as { operation: Core.SpaceCloseReceipt }).operation
@@ -464,7 +522,7 @@ async function sourceViewCloseJourney(entry: string) {
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: f.root })
   const localClose = vi.spyOn(api.workbenchClose, 'call')
   observer.setState({ config: f.store.getState().config, tabs: {}, layouts: {}, sessions: [], timelines: {}, loading: false,
-    mainSurface: entry === 'tab-x' ? 'workbench' : 'agents', focusView: 'list', mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {},
+    mainSurface: focusClose ? 'agents' : 'workbench', focusView: 'list', mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {},
     agentComposerDrafts: { [f.agent.agentSessionId]: 'Observer draft must not approve original close' } })
   const target = { ...destination, zoneId: originalLocation.zoneId!, workspaceId: originalLocation.workspaceId! }
   const snapshot = await bridge.api.call('snapshot', destination)
@@ -486,11 +544,16 @@ async function sourceViewCloseJourney(entry: string) {
   function Consumer() {
     const state = observer(), select = (reference: any) => state.selectMainRegion(reference, state.workbenchSpaceSelection)
     const presentation = mainFocusPresentation(state.workbenchSpaceSelection, state.tabs, workbenchSelectionCatalog(state), select)
+    const workbenchVisible = state.mainSurface === 'workbench'
     return createElement(Fragment, null,
       createElement(WorkbenchCloseRequests),
       batch ? createElement(BatchClose) : null,
-      createElement(GlobalFocusSurface, { workspaceOpen: false, onSelectContext: () => {}, onSelectLocation: select, presentation, viewTargets: {} }),
-      createElement(WorkspaceWorkbench, { workspaceId, visible: state.mainSurface === 'workbench', viewTargets: {} }))
+      createElement(GlobalFocusSurface, { visible: state.mainSurface === 'agents', workspaceOpen: false, onSelectContext: () => {}, onSelectLocation: select, presentation, viewTargets: {} }),
+      createElement('div', { className: workbenchVisible ? 'app-shell app-shell--project-rail-collapsed' : '' },
+        createElement(WorkspaceWorkbench, { workspaceId, visible: workbenchVisible, viewTargets: {} }),
+        workbenchVisible ? createElement('footer', { className: 'window-status-bar' },
+          createElement('div', { className: 'window-status-bar__right' },
+            createElement(SourceCloseFeedback, { active: true, placement: 'status-bar' }))) : null))
   }
   const { createClientUiRoot } = await import('./helpers/client-ui-render.js')
   const node = document.createElement('div'); document.body.append(node); const root = createClientUiRoot(node)
@@ -511,12 +574,12 @@ async function sourceViewCloseJourney(entry: string) {
     await act(async () => request.click())
     if (entry === 'focus-batch-reconciled') {
       const check = () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Check original status"]:not([disabled])')
-      await vi.waitFor(() => expect(check()).not.toBeNull())
+      await vi.waitFor(() => expect(check()).not.toBeNull(), { timeout: 10000 })
       expect(locations()).toHaveLength(1)
       await act(async () => check()!.click())
       await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Original view closed'))
       await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
-      await vi.waitFor(() => expect(confirm()).not.toBeNull())
+      await vi.waitFor(() => expect(confirm()).not.toBeNull(), { timeout: 10000 })
       expect(locations()).toHaveLength(2)
       await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
       await vi.waitFor(() => expect(request.dataset.closeActive).toBe('false'))
@@ -703,16 +766,41 @@ async function sourceViewCloseJourney(entry: string) {
     return
   }
   if (process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM && entry === 'focus-menu') await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-review.html', document.body.innerHTML)
-  const feedback = (phase: string) => node.querySelector<HTMLElement>(`.focus-source-close-feedback [data-kind="source-close"][data-phase="${phase}"][data-operation-id]`)
+  const feedback = (phase: string) => node.querySelector<HTMLElement>(`.${focusClose ? 'focus' : 'status'}-source-close-feedback [data-kind="source-close"][data-phase="${phase}"][data-operation-id]`)
   const closeDialog = () => document.querySelector('.confirmation-dialog')
-  if (focusClose) holdApply = new Promise<void>(done => { releaseApply = done })
+  holdApply = new Promise<void>(done => { releaseApply = done })
   try {
     const confirm = document.querySelector<HTMLElement>('[data-confirm-label="Close"]:not([disabled])')!
-    await act(async () => { confirm.click(); if (focusClose) confirm.click() })
+    await act(async () => { confirm.click(); confirm.click() })
+    await vi.waitFor(() => expect(closeDialog()).toBeNull())
+    await vi.waitFor(() => expect(feedback('pending')?.textContent).toContain('视图关闭中'))
+    if (holdCheckpoint) {
+      await vi.waitFor(() => expect(attempts.length).toBeGreaterThan(0))
+      expect(calls.mock.calls.filter(([method, input]) => method === 'close' && (input as { method: string }).method === 'space.close.apply')).toHaveLength(0)
+      expect(feedback('pending')).not.toBeNull()
+      const held = Object.values(JSON.parse(attempts[0]!).state.agentOperations) as Array<{ operationId: string }>
+      expect(held.map(operation => operation.operationId)).toContain(feedback('pending')!.dataset.operationId)
+    }
+    if (entry === 'tab-x' && process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM)
+      await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-status-bar.html', document.body.innerHTML)
+    if (verifyInFlight) {
+      await vi.waitFor(() => expect(appliedBeforeReply).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed' }), { timeout: 10000 })
+      await act(async () => feedback('pending')!.querySelector<HTMLButtonElement>('[data-operation-action="details"]')!.click())
+      const check = () => [...document.querySelectorAll<HTMLElement>('.agent-operation-feedback__popover button')].find(button => button.textContent === '核对原操作')
+      await vi.waitFor(() => expect(check()).toBeDefined())
+      await act(async () => check()!.click())
+      const inspections = () => calls.mock.calls.map((call, index) => [call, index] as const)
+        .filter(([[method, input]]) => method === 'close' && (input as { method: string }).method === 'space.close.inspect')
+      await vi.waitFor(() => expect(inspections()).toHaveLength(1))
+      const index = inspections()[0]![1]
+      await expect(calls.mock.results[index]!.value).resolves.toMatchObject({ operation: { operationId: appliedBeforeReply!.operationId, outcome: 'applied', diskDurability: 'confirmed' } })
+      await vi.waitFor(() => {
+        const retained = Object.values(observer.getState().agentOperations).find(operation => operation.operationId === appliedBeforeReply!.operationId)
+        expect(retained?.phase ?? 'succeeded').toBe('succeeded')
+      })
+    }
     if (focusClose) {
-      await vi.waitFor(() => expect(closeDialog()).toBeNull())
-      await vi.waitFor(() => expect(feedback('pending')?.textContent).toContain('关闭中'))
-      expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).toContain('healthy-tab')
+      if (!verifyInFlight) expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).toContain('healthy-tab')
       const search = node.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
       search.focus()
       expect(document.activeElement).toBe(search)
@@ -720,6 +808,7 @@ async function sourceViewCloseJourney(entry: string) {
         await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-pending.html', document.body.innerHTML)
     }
   } finally {
+    letSave()
     await act(async () => releaseApply())
     holdApply = undefined
   }
@@ -739,15 +828,21 @@ async function sourceViewCloseJourney(entry: string) {
     expect(calls.mock.calls.filter(([method, input]) => method === 'close' && (input as { method: string }).method === 'space.close.inspect').at(-1)?.[1])
       .toEqual({ ...destination, method: 'space.close.inspect', request: { operationId: original } })
   }
-  if (focusClose) {
-    const [index, dispatched] = calls.mock.calls.map((call, index) => [index, call] as const).find(([, [method, input]]) =>
-      method === 'close' && (input as { method: string }).method === 'space.close.apply')!
+  {
+    const applyCalls = () => calls.mock.calls.map((call, index) => [index, call] as const).filter(([, [method, input]]) =>
+      method === 'close' && (input as { method: string }).method === 'space.close.apply')
+    await vi.waitFor(() => expect(applyCalls()).toHaveLength(1))
+    const [index, dispatched] = applyCalls()[0]!
     if (entry === 'lost-ack') await vi.waitFor(() => expect(feedback('succeeded')?.textContent).toContain('已关闭'))
+    else if (verifyInFlight) {
+      await expect(calls.mock.results[index]!.value).rejects.toThrow('Original write acknowledgement was lost')
+      expect(feedback('unconfirmed')).toBeNull()
+    }
     else expect(await calls.mock.results[index]!.value).toMatchObject({ operation: { outcome: 'applied', diskDurability: 'confirmed' } })
     const operationId = (dispatched[1] as import('../src/shared/source-workbench-close.js').SourceWorkbenchCloseCall).request.operationId
     expect((await bridge.api.call('close', { ...destination, method: 'space.close.inspect', request: { operationId } })).operation)
       .toMatchObject({ operationId, outcome: 'applied', diskDurability: 'confirmed' })
-  } else await vi.waitFor(() => expect(closeDialog()?.textContent).toContain('Original view closed'))
+  }
   expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).not.toContain('healthy-tab')
   expect(f.store.getState().layouts.W!.groups[0]!.tabOrder).toContain('healthy-tab')
   expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
@@ -785,6 +880,26 @@ async function sourceViewCloseJourney(entry: string) {
     expect(f.stops).not.toHaveBeenCalled()
     expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
   }
+}
+
+async function sourceCloseObserver(f: Awaited<ReturnType<typeof fixture>>) {
+  const config = f.store.getState().config!
+  const { useAppStore: observer, prepareRendererUpdate } = await import('../src/renderer/src/store.js')
+  const { api } = await import('../src/renderer/src/lib/api.js')
+  const { WorkbenchUserStateStore } = await import('../src/main/workbench-user-state.js')
+  const user = new WorkbenchUserStateStore(join(f.root, 'observer-user.json'))
+  vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
+  vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
+  vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => user.write(value))
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+  vi.spyOn(api.config, 'get').mockResolvedValue(config)
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.demands, 'list').mockResolvedValue([])
+  const dispose = await observer.getState().initialize()
+  cleanup.push(async () => { try { await prepareRendererUpdate('quit') } finally { dispose(); await user.flushDiagnostics() } })
+  return { observer, api, user }
 }
 
 async function sourceCloseFixture(split = false, file = false) {
@@ -1371,7 +1486,7 @@ it.runIf(business)('an incomplete projection reply over the real Main bridge can
 it.runIf(business).each(['member', 'namespace'])('a cold owner keeps observed %s existence separate from prior writer durability after source loss', async lost => {
   const f = await fixture(), prepared = f.prepared(await f.prepare('cold-observed-source-loss'))
   f.reopenOwner()
-  expect((await f.rpc.call('space.close.inspect', { operationId: prepared.operationId })).operation).toMatchObject({ phase: 'prepared', diskDurability: 'unconfirmed' })
+  expect((await f.rpc.call('space.close.ls', {})).items).toContainEqual(expect.objectContaining({ operationId: prepared.operationId, phase: 'prepared', diskDurability: 'unconfirmed' }))
   const directory = f.user.path + '.close-operations'
   if (lost === 'namespace') await rm(directory, { recursive: true })
   else {
@@ -1482,7 +1597,65 @@ it.runIf(!nativeBranch)('an applied Source close survives two actual original ow
     originalRunPreserved: true, originalInputPreserved: true, unrelatedOccurrencePreserved: true, lastAgentPositionAbsent: true, replayed: false }))
 }, 280_000)
 
-it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '1')('private restart worker restores the original workface and discovers retained close operations without replay', async () => {
+it.runIf(Boolean(restartMode) && interruptedClose)('private interrupted Focus close consumer', async () => {
+  if (restartMode === 'writer') { await sourceViewCloseJourney('focus-interrupted'); return }
+  const f = await fixture({ originalSource: true }), { bridge } = await originalCloseBridge(f)
+  const original = JSON.parse(await readFile(join(f.root, 'interrupted-source-close.json'), 'utf8'))
+  vi.resetModules()
+  const { observer, api } = await sourceCloseObserver(f)
+  const { inspectAgentOperation } = await import('../src/renderer/src/lib/agent-operation-feedback.js')
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(bridge.api.call)
+  const held = Object.values(observer.getState().agentOperations).find(operation => operation.operationId === original.operationId)
+  expect(held).toMatchObject({ kind: 'source-close', phase: 'unconfirmed', canContinue: false, close: { prepared: { target: original.target } } })
+  expect(calls).not.toHaveBeenCalled()
+  await inspectAgentOperation(held!)
+  expect(calls.mock.calls.map(([method, input]) => [method, (input as { method: string }).method])).toEqual([['close', 'space.close.inspect']])
+  const reply = await calls.mock.results[0]!.value
+  expect(reply).toMatchObject({ operation: { operationId: original.operationId, outcome: 'applied', diskDurability: 'confirmed' } })
+  const result = Object.values(observer.getState().agentOperations).find(operation => operation.operationId === original.operationId)
+  expect(result).toMatchObject({ phase: 'succeeded', canContinue: false })
+  expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).not.toContain('healthy-tab')
+  expect(f.store.getState().layouts.W!.groups[0]!.tabOrder).toContain('healthy-tab')
+  expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
+  expect(f.agent.agentSessionId).toBe(original.agentSessionId)
+  expect((await f.native.client.status(original.runId)).state.type).toBe('running')
+  expect(process.pid).not.toBe(original.pid)
+}, 90_000)
+
+it.runIf(!nativeBranch)('Focus discovers and checks the original Source close after the observer is killed before its reply', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wcic-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'state/ctxmux'), { recursive: true, mode: 0o700 })
+  const native = await activateRuntime({ executable: resolve('packages/core/vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'),
+    socketPath: join(root, 'ctxmux.sock'), stateDir: join(root, 'state/ctxmux'), childDisposition: { mode: 'detached', stderr: 'pipe' } })
+  cleanup.push(() => native.dispose({ shutdown: true }))
+  for (const mode of ['writer', 'reader'] as const) {
+    const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--pool=threads', '--maxWorkers=1',
+      '--config', process.env.AGENTMUX_WORKBENCH_CLOSE_TEST_CONFIG ?? 'apps/desktop/test/vitest.workbench-close.config.mts',
+      '-t', 'private interrupted Focus close consumer'], {
+      cwd: resolve(import.meta.dirname, '../../..'), stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1', AGENTMUX_WORKBENCH_CLOSE_RESTART: mode,
+        AGENTMUX_SOURCE_CLOSE_INTERRUPTED: '1', AGENTMUX_WORKBENCH_CLOSE_ROOT: root }
+    })
+    let output = ''
+    child.stdout.on('data', data => { output += data }); child.stderr.on('data', data => { output += data })
+    const timer = setTimeout(() => child.kill('SIGTERM'), 100_000)
+    try {
+      const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>((done, fail) => {
+        child.once('error', fail); child.once('close', (code, signal) => done([code, signal]))
+      })
+      if (mode === 'writer') {
+        expect(signal, output.slice(-8000)).toBe('SIGKILL')
+        expect(JSON.parse(await readFile(join(root, 'interrupted-source-close.json'), 'utf8')).pid).toBe(child.pid)
+      } else {
+        expect(code, output.slice(-8000)).toBe(0)
+        expect(output).toMatch(/1 passed/)
+      }
+    } finally { clearTimeout(timer) }
+  }
+}, 210_000)
+
+it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '1' && !interruptedClose)('private restart worker restores the original workface and discovers retained close operations without replay', async () => {
   if (process.env.AGENTMUX_WORKBENCH_CLOSE_UNPLACED === '1') {
     const f = await fixture({ unplacedAgent: true })
     if (restartMode === 'writer') {

@@ -36,7 +36,7 @@ const evidence = join(root, '.local/agent-card-operations/mutations', task)
 await mkdir(evidence, { recursive: true })
 const config = 'apps/desktop/test/vitest.agent-operation-feedback.config.mts'
 const runs = []
-async function check(name, files, mutant, testNamePattern) {
+async function check(name, files, mutant, testNamePattern, { nativeSource = true } = {}) {
   const loaded = join(evidence, `${name}.loaded.jsonl`)
   await writeFile(loaded, '')
   const sourceClose = files.includes(sourceCloseTest)
@@ -46,7 +46,7 @@ async function check(name, files, mutant, testNamePattern) {
     ...(testNamePattern ? ['--testNamePattern', testNamePattern] : [])]
   const result = await new Promise((done, reject) => {
     const child = spawn('pnpm', args, { cwd: root, env: { ...process.env,
-      ...(sourceClose ? { AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1' } : {}),
+      ...(sourceClose ? { AGENTMUX_WORKBENCH_CLOSE_NATIVE: nativeSource ? '1' : '0' } : {}),
       pnpm_config_verify_deps_before_run: 'false', AGENTMUX_AGENT_OPERATION_MUTANT: mutant ?? '', AGENTMUX_AGENT_OPERATION_LOADED: loaded } })
     let log = ''
     child.stdout.on('data', data => { log += data }); child.stderr.on('data', data => { log += data })
@@ -74,10 +74,13 @@ for (const [mutant, file, test] of cases) await check(mutant, [file], mutant, te
 await check('restored-green', files)
 if (task === 'focus-lifecycle') {
   const journey = 'actual Source focus-menu'
-  const sourceCases = 'actual Source (focus-menu|lost-ack|Focus can cancel|Focus batch|Focus last original|tab-x|Focus refuses to apply)'
+  const sourceCases = 'actual Source (focus-menu|lost-ack|Focus can cancel|Focus batch|Focus last original|tab-x|region-x|Focus refuses to apply|Focus reads)|Source close retains the old plan'
   await check('source-close-green', [sourceCloseTest], undefined, sourceCases)
   await check('modal-waits-for-source-close', [sourceCloseTest], 'modal-waits-for-source-close', journey)
   await check('repeat-source-close-on-inspect', [sourceCloseTest], 'repeat-source-close-on-inspect', 'actual Source lost-ack')
+  await check('apply-source-close-before-save', [sourceCloseTest], 'apply-source-close-before-save', 'actual Source tab-x')
+  await check('source-inspection-joins-write', [sourceCloseTest], 'source-inspection-joins-write', 'actual Source Focus reads')
+  await check('source-close-interrupted', [sourceCloseTest], undefined, 'Focus discovers and checks the original Source close', { nativeSource: false })
   await check('source-close-restored-green', [sourceCloseTest], undefined, sourceCases)
 }
 if (task === 'T-004') {

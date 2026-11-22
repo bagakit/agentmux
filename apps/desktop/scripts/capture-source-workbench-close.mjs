@@ -11,8 +11,9 @@ const temporary = await mkdtemp(join(tmpdir(), 'source-close-scene-')), prefix =
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 await mkdir(output, { recursive: true })
 try {
-  const tests = spawnSync('pnpm', ['exec', 'vitest', 'run', '--config', 'apps/desktop/test/vitest.workbench-close.config.mts', '-t', 'actual Source (focus-menu|changed-agent|lost-ack|region-x)', '--maxWorkers=1', '--testTimeout=90000'], {
-    cwd: root, env: { ...process.env, AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1', AGENTMUX_SOURCE_CLOSE_VISUAL_DOM: prefix }, encoding: 'utf8' })
+  const config = process.env.AGENTMUX_WORKBENCH_CLOSE_TEST_CONFIG ?? 'apps/desktop/test/vitest.workbench-close.config.mts'
+  const tests = spawnSync('pnpm', ['exec', 'vitest', 'run', '--config', config, '-t', 'actual Source (focus-menu|changed-agent|lost-ack|region-x|tab-x)', '--maxWorkers=1', '--testTimeout=90000'], {
+    cwd: root, env: { ...process.env, AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1', AGENTMUX_SOURCE_CLOSE_VISUAL_DOM: prefix }, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
   await writeFile(join(output, 'actual-consumers.log'), tests.stdout + tests.stderr)
   assert.equal(tests.status, 0, tests.stdout + tests.stderr)
   const { build } = createRequire(require.resolve('vite/package.json'))('esbuild')
@@ -26,7 +27,7 @@ try {
   await writeFile(join(output, 'paint.log'), logs.join('\n'))
   assert.equal(run.exitCode, 0, logs.join('\n'))
   const { images } = JSON.parse(await readFile(join(output, 'render.json'), 'utf8'))
-  assert.equal(images.length, 32)
+  assert.equal(images.length, 36)
   for (const image of images) image.sha256 = hash(await readFile(join(output, image.file)))
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ completed: true, captureOnly: true, aestheticReview: 'pending',
     boundary: 'Actual Source Focus/Main/Preload/original owner consumer tests produce the original confirmation and nonmodal feedback DOM. Electron paints that DOM with current production CSS; the expanded shared SelectionField replays those exact choices and measures the actual Electron DOM. These screenshots do not prove physical input, live user installation or Runtime restoration.', sources, images }, null, 2))
