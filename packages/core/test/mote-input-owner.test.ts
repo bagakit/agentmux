@@ -134,6 +134,23 @@ it('real Host MOTE source + Hosted human input + native result + public CLI pres
   }
 })
 
+it('settles the original Mote wait from its input receipt with no Session status change', async () => {
+  const f = await fixture()
+  f.inner.connected = false; f.inner.kernel.isConnected = () => false
+  const original = await f.client.submitAgentPrompt({
+    agentSessionId: 'member', expectedRun: { runId: 'run-member' }, operationId: 'wait-on-receipt',
+    prompt: 'Original waiting input', admissionIntent: { kind: 'manual-actor' }, execution: 'immediate', authorHuman: true, moteSource: source
+  })
+  if (!original || !('ref' in original)) throw Error('A controlled input receipt is required')
+  const id = f.observation('wait-on-receipt')
+  await f.settle()
+  expect((await f.queue.readMoteInputObservation(id))?.input).toBe('waiting')
+  await f.client.stopAgentInputWaiting({ ref: original.ref, cancelOperationId: 'stop-original' })
+  await f.settle()
+  expect((await f.queue.readMoteInputObservation(id))?.input).toBe('stopped')
+  expect(f.writes).toHaveLength(0)
+})
+
 it('unavailable or slow source never blocks the original member and late source cannot share accepted input', async () => {
   const f = await fixture()
   let release!: (value: any) => void
