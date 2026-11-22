@@ -220,6 +220,26 @@ it('restores a future occurrence at its original time even after the series chan
   expect(reopened.inspectLoop(scheduleId)?.nextCheckAt).toBe(first + 120_000)
 })
 
+it('refuses to restore a time held by another occurrence and reopens the original series', async () => {
+  const h = await owner()
+  const { schedule } = await h.manager.call('schedule.create', { target, everyMs: 60_000,
+    operationId: 'original-interval', prompt: 'Keep each occurrence distinct' })
+  const first = schedule.nextCheckAt, originalAt = first + 60_000, otherAt = first + 120_000, scheduleId = schedule.loopId
+  await h.manager.call('schedule.occurrence.edit', { scheduleId, originalAt, expectedRevision: 1,
+    operationId: 'move-original', change: { kind: 'move', at: originalAt + 10_000 } })
+  await h.manager.call('schedule.update', { scheduleId, expectedRevision: 2, operationId: 'new-cadence', everyMs: 120_000 })
+  const occupying = await h.manager.call('schedule.occurrence.edit', { scheduleId, originalAt: otherAt, expectedRevision: 3,
+    operationId: 'occupy-released-time', change: { kind: 'move', at: originalAt } })
+  await expect(h.manager.call('schedule.occurrence.edit', { scheduleId, originalAt, expectedRevision: 4,
+    operationId: 'restore-occupied-time', change: { kind: 'restore' } }))
+    .rejects.toMatchObject({ code: 'SCHEDULE_OCCURRENCE_CONFLICT' })
+  expect(h.manager.inspectLoop(scheduleId)).toEqual(occupying.schedule)
+  await h.manager.stop()
+  const reopened = h.reopen()
+  await reopened.start()
+  expect(reopened.inspectLoop(scheduleId)).toEqual(occupying.schedule)
+})
+
 it('keeps an unconfirmed occurrence operation ID with its original arrangement', async () => {
   const h = await owner()
   const create = (operationId: string) => h.manager.call('schedule.create', {
