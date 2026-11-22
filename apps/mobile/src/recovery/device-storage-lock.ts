@@ -1,4 +1,11 @@
 export const DEVICE_WORKFACE_KEY = 'agentmux-mobile-workface-v1'
+/** The exact write committed, but its synchronous view has not finished publication. */
+export class DeviceProjectionError<T> extends Error {
+  constructor(readonly committed: T, cause: unknown) {
+    super('设备已提交原记录，但本页的恢复视图尚未持久保存。原数据仍在，可以重试保存。', { cause })
+  }
+}
+
 type HeadOwner = { prepared(): string | undefined; publish(committed: string): void }
 
 /** IndexedDB owns the committed index. The synchronous localStorage view is published from that exact index. */
@@ -42,7 +49,10 @@ export async function withDeviceStorageLock<T>(action: (head?: string) => T, sig
     }, true)
     // A newer writer can finish between these transactions. Publishing the index read under
     // this lock also repairs a process exit after its commit but before the synchronous view.
-    if (owner) await transact((_store, committed) => { if (committed !== undefined) owner.publish(committed) }, false)
+    if (owner) {
+      try { await transact((_store, committed) => { if (committed !== undefined) owner.publish(committed) }, false) }
+      catch (error) { throw new DeviceProjectionError(result, error) }
+    }
     return result
   } finally { database.close() }
 }

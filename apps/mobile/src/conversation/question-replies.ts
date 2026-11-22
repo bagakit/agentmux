@@ -26,9 +26,9 @@ export async function submitMobileQuestionReply(local: Local, sessionId: string,
       if (local.questions.get(key) !== expected) throw new Error('另一个页面更新了这条答复，请核对记录。')
       local.questions.set(key, next)
       notify()
-      const saved = await local.save(), issue = local.saveIssue
+      const saved = await local.save('durable')
       notify()
-      if (!saved || issue || local.questions.get(key) !== next) throw new Error(issue ?? '答复还没存到这台手机上，恢复设备存储后可以重试。')
+      if (!saved || local.questions.get(key) !== next) throw new Error(local.saveIssue ?? '答复还没存到这台手机上，恢复设备存储后可以重试。')
     },
     submit: async frozen => {
       if (!client) throw new Error('Mac 还没连接，连上后可以核对发送结果。')

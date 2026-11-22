@@ -8,7 +8,7 @@ import { parseAgentInputMoteSource } from '@agentmux/core/mote-input-source'
 import { parseMobileMoteMainInput } from '../conversation/mote-main-input'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { collectDraftGeneration, confirmDraftPublication, draftPageIndex, hasPreparedDrafts, publishDraftPages, readDraftPage, storedDraftPages, unconfirmedDraftText, type DeviceStorage, type DraftPageIndex, type TextBucket, type TextValue, type PreparedDraft } from './device-draft-pages'
-import { withDeviceStorageLock, DEVICE_WORKFACE_KEY } from './device-storage-lock'
+import { DeviceProjectionError, withDeviceStorageLock, DEVICE_WORKFACE_KEY } from './device-storage-lock'
 import { parseMobileGoalOperationRecord, type MobileGoalOperationRecord } from './goal-operation-record'
 import { validateDeliveryLogId } from '@agentmux/core/delivery-attempt'
 import { validateAgentPromptCondition, validateAgentPromptInputBinding, validateAgentPromptInputKey } from '@agentmux/core/prompt-condition'
@@ -470,7 +470,7 @@ export class DeviceWorkfaceStore {
     }
     if (this.readUnavailable) {
       this.readUnavailable = false
-      this.issue = null
+      if (!this.writeUnavailable) this.issue = null
     }
     try {
       if (raw === this.lastRaw) return
@@ -486,7 +486,7 @@ export class DeviceWorkfaceStore {
         return
       }
       this.value = this.readRecord(raw)
-      this.issue = null
+      if (!this.writeUnavailable) this.issue = null
     } catch {
       // A retained index can become readable again when the original page returns.
       this.lastRaw = undefined
@@ -582,7 +582,6 @@ export class DeviceWorkfaceStore {
       this.durable = { raw: bytes, record: value, base: value }
       this.lastRaw = bytes
     }
-    this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
   }
 
   private writeText(latest: DeviceWorkface, next: DeviceWorkface, edits: readonly ConversationEdit[]): void {
@@ -608,7 +607,7 @@ export class DeviceWorkfaceStore {
     if (bytes > MAX_BYTES) throw invalid()
     const raw = publishDraftPages(storage, original.index, base, bytes, changes, this.preparing)
     this.durable = { raw, record: next, base: original.base, index: draftPageIndex(JSON.parse(raw))! }
-    this.lastRaw = raw; this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
+    this.lastRaw = raw
   }
   private exclusive<T>(action: () => T, signal?: AbortSignal, replace = false): Promise<T> {
     const storage = this.storage()
@@ -628,7 +627,11 @@ export class DeviceWorkfaceStore {
       const index = draftPageIndex(JSON.parse(raw))!
       confirmDraftPublication(storage, index.publication)
       if (raw === preparing.raw && !index.changes.length) collectDraftGeneration(storage, index)
-    } } : undefined).then(result => { preparing.confirmed?.(); return result })
+    } } : undefined).then(result => {
+      preparing.confirmed?.()
+      this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
+      return result
+    })
   }
   retainGoalRequest(item: MobileGoalOperationRecord, expectedRecordId: string | null, signal?: AbortSignal): Promise<void> {
     const captured = parseMobileGoalOperationRecord(item)
@@ -737,7 +740,7 @@ export class DeviceWorkfaceStore {
       }
       if (!domainFailure && (!this.issue || this.writeUnavailable)) {
         this.writeUnavailable = true
-        this.issue = '操作尚未持久保存在这台手机上，先前记录仍保留。可以继续使用，但刷新保障不足，请导出备份，存储恢复后重试保存。'
+        this.issue = error instanceof DeviceProjectionError ? error.message : '操作尚未持久保存在这台手机上，先前记录仍保留。可以继续使用，但刷新保障不足，请导出备份，存储恢复后重试保存。'
       }
       throw error
     }).finally(() => { if (signal && cancelWait) signal.removeEventListener('abort', cancelWait) })

@@ -2,6 +2,7 @@ import type { MobileQuestionReplyAttempt } from './question-replies'
 import type { MobileMoteMainInput } from './mote-main-input'
 import type { AgentInputMoteSource, AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentSessionHistoryQuestionAnswer, AgentMuxAgentInteractionInput, AgentMuxInteractionOperationReceipt, AgentPromptSubmissionRecord } from '@agentmux/core'
 import type { AgentPromptCondition } from '@agentmux/core/prompt-condition'
+import { DeviceProjectionError } from '../recovery/device-storage-lock'
 import { DeviceWorkfaceRecordChangedError, getDeviceWorkface, type ConversationBucket, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
 
 export type PromptAttempt = {
@@ -169,7 +170,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   function exportBackup(): string {
     return owner.exportConversationBackup({ ...originalRecord, conversation: durableBaseline }, changesSince(durableBaseline, serialize()))
   }
-  function save(): Promise<boolean> {
+  function save(requirement?: 'durable'): Promise<boolean> {
     const captured = serialize(), revision = ++saveRevision, expectedRecordId = recordId
     const capturedTextEdits = new Map([...textEdits].map(([key, value]) => [key, value.intent]))
     const edits = changesSince(baseline, captured)
@@ -217,7 +218,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       }
       durableBaseline = durable
       if (revision === saveRevision) baseline = durable
-    })
+    }, requirement)
   }
   /** A text edit owns these exact keys, not a snapshot of other input intents. */
   function saveText(key: string, expected: string | undefined, source?: { key: string; expected: string | undefined; next: string }): Promise<boolean> {
@@ -253,7 +254,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     return { ...record, [bucket]: value === undefined ? others : [...others, [key, value]] }
   }
   function acknowledge(operation: Promise<ConversationCommit>, revision: number, expectedRecordId: string | null,
-    adopt: (saved: DraftRecord) => void): Promise<boolean> {
+    adopt: (saved: DraftRecord) => void, requirement?: 'durable'): Promise<boolean> {
     pendingSaves++
     return operation.then(committed => {
       if (committed.recordId !== expectedRecordId || owner.recordIdentity() !== expectedRecordId) {
@@ -271,12 +272,17 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       }
       return true
     }).catch(error => {
+      // Keep the exact original as the next merge baseline when only its synchronous view failed.
+      if (error instanceof DeviceProjectionError) {
+        const committed: ConversationCommit = error.committed
+        if (committed.recordId === expectedRecordId) adopt(committed.conversation)
+      }
       const issue = owner.snapshotIssue()
       if (revision === saveRevision) baseline = durableBaseline
       state.recordChanged = error instanceof DeviceWorkfaceRecordChangedError
       state.canSave = !state.recordChanged && owner.canRetrySave()
       state.notice = error instanceof DeviceWorkfaceRecordChangedError ? error.message : issue ?? '草稿暂时存不到这台手机上，先前记录仍保留。可以继续编辑和发送，但新草稿只留在当前页面。请恢复设备存储后重试保存。'
-      return !(error instanceof DeviceWorkfaceRecordChangedError)
+      return requirement !== 'durable' && !(error instanceof DeviceWorkfaceRecordChangedError)
     }).finally(() => {
       if (--pendingSaves === 0) textEdits.clear()
     })
