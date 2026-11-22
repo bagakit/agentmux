@@ -50,7 +50,7 @@ if (kind === 'react') {
   assert.ok(native.length > 0, 'The actual copied Koffi Node-API binary must load')
   for (const path of native) await inside(path)
   const recovery = await import(pathToFileURL(await inside(join(root, 'dist/agent-session-recovery/supervisor.js'))).href)
-  assert.equal(typeof recovery.AgentSessionContinuitySupervisor, 'function', 'The portable Core must load its recovery scheduler')
+  assert.equal(typeof recovery.AgentSessionContinuitySupervisor, 'function', 'The portable Core must load its supervisor with Resurge')
   const directory = await import(pathToFileURL(join(root, 'dist/directory-write.js')).href)
   const clone = await import(pathToFileURL(join(root, 'dist/native-file-clone.js')).href)
   await mkdir(work, { recursive: true })
