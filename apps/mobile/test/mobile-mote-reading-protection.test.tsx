@@ -115,6 +115,44 @@ it('mobile reading navigation retries historical question answers without replac
   expect(view.element.textContent).toContain('如何继续？')
 })
 
+it('mobile reading navigation takes adjacent pages in both directions after touch input and leaves passive layout alone', async () => {
+  const f = fixture(), read = vi.spyOn(f.client, 'readAgentConversation')
+  f.readHistory.mockImplementation(async (id, input) => {
+    const page = history(id)
+    if (input?.cursor) {
+      delete page.nextCursor
+      page.items.unshift({ id: 'older-body', kind: 'assistant-message', contentParts: [{ kind: 'text', text: '较早一页里的原话' }] })
+    }
+    return page
+  })
+  const view = await mount(<MobileConversationSurface {...props(f)} />)
+  await wait(() => expect(view.element.textContent).toContain('原生回答'))
+  const feed = view.element.querySelector<HTMLElement>('.mobile-conversation__reading')!
+  Object.defineProperties(feed, { scrollHeight: { configurable: true, value: 1800 }, clientHeight: { configurable: true, value: 300 } })
+  const touch = async (type: string, y: number) => {
+    const event = new Event(type, { bubbles: true })
+    Object.defineProperty(event, 'touches', { value: [{ clientX: 80, clientY: y }] })
+    await act(async () => { feed.dispatchEvent(event) })
+  }
+  await paste(view.element, '回翻时保留输入')
+  const input = editor(view.element)
+  read.mockClear()
+  feed.scrollTop = 80
+  await act(async () => { feed.dispatchEvent(new Event('scroll', { bubbles: true })) })
+  expect(read).not.toHaveBeenCalled()
+  await touch('touchstart', 80)
+  await touch('touchmove', 160)
+  await wait(() => expect(view.element.textContent).toContain('较早一页里的原话'))
+  expect(read.mock.calls[0]![0].cursor).toBe('older-opaque')
+  feed.scrollTop = 1400
+  await touch('touchstart', 160)
+  await touch('touchmove', 80)
+  await wait(() => expect(read.mock.calls.some(([request]) => request.cursor === 'fixture-latest')).toBe(true))
+  await wait(() => expect(view.element.textContent).not.toContain('较早一页里的原话'))
+  expect(editor(view.element)).toBe(input)
+  expect(input.textContent).toBe('回翻时保留输入')
+})
+
 it('keeps an observed Discussion role after its current Main becomes unknown, freezing the original public input instead of generic input', async () => {
   const f = fixture(), options = props(f), owner = getDeviceWorkface()
   const rpc = vi.fn(async (method: string, input: any) => {

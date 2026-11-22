@@ -8,7 +8,7 @@ const owner = 'apps/desktop/src/renderer/src/lib/session-conversation-window.ts'
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-batch', plugins: [...base.plugins ?? [], {
   name: 'original-coverage-batch', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    const ahead = 'apps/desktop/src/renderer/src/lib/use-conversation-read-ahead.ts'
+    const ahead = 'packages/client-ui/src/lib/use-conversation-read-ahead.ts'
     const anchor = 'packages/client-ui/src/lib/conversation-reading-anchor.ts'
     if (![owner, ahead, anchor, 'packages/client-ui/src/lib/use-conversation-view.ts',
       'apps/desktop/src/renderer/src/components/ActivityView.tsx', 'apps/desktop/src/renderer/src/components/ConversationReadingRuler.tsx'].includes(path)) return

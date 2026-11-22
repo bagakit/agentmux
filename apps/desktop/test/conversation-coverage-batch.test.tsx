@@ -13,7 +13,7 @@ import { useSessionConversationWindow } from '../src/renderer/src/lib/session-co
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
-import { useConversationReadAhead } from '../src/renderer/src/lib/use-conversation-read-ahead'
+import { useConversationReadAhead } from '@agentmux/client-ui/use-conversation-read-ahead'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => {
