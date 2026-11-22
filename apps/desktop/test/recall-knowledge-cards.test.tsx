@@ -240,10 +240,11 @@ it('writes the chosen original file and projects one exact card from the Noteboo
     })
     const link = container!.querySelector<HTMLButtonElement>('button[aria-label="Open Research note"]')!
     await act(async () => link.click())
-    expect(originalRead).toHaveBeenCalledWith(workspace.id, path)
+    expect(originalRead).not.toHaveBeenCalled()
     expect(openFile).toHaveBeenCalledWith(path, 'notes-group', {
       line: 1, noteBlock: { noteId: saved.page.noteId, blockId: saved.blockId }
     }, workspace.id, true, expect.objectContaining({
+      expectedNoteId: saved.page.noteId,
       space: expect.objectContaining({ zoneId: workspaceZoneId(spaceId, workspace.id) })
     }), undefined)
   } finally {
