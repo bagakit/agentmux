@@ -320,7 +320,7 @@ it('replaces an unconfirmed identity notice after inspecting that exact saved re
   f.chatRequests.mockImplementation(async (method, input, owner) => { const result = await forward(method, input, owner); if (method === 'space.mote.chat.configure' && 'refreshCreator' in input && input.refreshCreator) throw Error('Controlled lost identity acknowledgement'); return result })
   await button('Confirm Main identity'); await ready(() => expect(chat().textContent).toContain('The original Main identity check was not confirmed.'))
   await fill('Guest conversation inactivity in minutes', '58'); await button('Check original request')
-  await ready(() => expect(chat().textContent).toContain('Original Main identity confirmation recorded for'))
+  await ready(() => expect(chat().textContent).toContain('Main account confirmed.'))
   expect(chat().textContent).not.toContain('The original Main identity check was not confirmed.')
   expect(chat().querySelector<HTMLInputElement>('[aria-label="Guest conversation inactivity in minutes"]')!.value).toBe('58')
 })
