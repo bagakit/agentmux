@@ -26,6 +26,7 @@ beforeEach(async () => {
   const { credentialRef } = await f.connections.secrets.store({ operationId: 'private-chat-credential', secret: 'controlled-private-chat-credential' })
   await f.client.call('connection.configure', { operationId: 'save-private-chat-bot', expectedRevision: null,
     connection: { connectionId: 'private-chat-bot', adapterId: 'signed-profile', application, label: 'Mote chat identity', enabled: true, credentialRef } })
+  Object.assign(f.adapter.profile!, { provesCreator: true })
   vi.spyOn(f.adapter.profile!, 'get').mockImplementation(async (config, revision) => ({ connectionId: config.connectionId, connectionRevision: revision,
     application: config.application, state: 'observed', language: null, profile: null, metadata: null, creator: { idType: creator.idType, userId: creator.userId }, botId: null, onlineVersionId: null, reviewingVersionId: null, version: null }))
 })
@@ -47,8 +48,8 @@ async function chooseAndEnable() {
   await ready(() => expect(chat().querySelector('[aria-label="Private chat bot"]')).not.toBeNull())
   const trigger = chat().querySelector<HTMLElement>('[aria-label="Private chat bot"]')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await ready(() => expect([...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].some(item => item.textContent?.includes('Mote chat identity'))).toBe(true))
-  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.includes('Mote chat identity'))!.click())
+  await ready(() => expect([...document.querySelectorAll<HTMLElement>('[role="option"]')].some(item => item.textContent?.includes('Mote chat identity'))).toBe(true))
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('Mote chat identity'))!.click())
   await act(async () => chat().querySelector<HTMLInputElement>('[aria-label="Enable external private chat"]')!.click())
 }
 async function seed(limit = 2) {
@@ -199,11 +200,27 @@ it('keeps a retained request with missing original hosting unknown without disco
   expect(useAppStore.getState().moteChatIntents[input.operationId]?.input).toEqual(input)
 })
 
+it.each([['discord', 'discord.com'], ['telegram', 'telegram.org']])('chooses %s directly as the Mote default', async (adapterId, domain) => {
+  const connection = { connectionId: 'default-' + adapterId, application: { domain, appId: '12345' } }
+  await f.client.call('connection.configure', { operationId: 'seed-default-' + adapterId, expectedRevision: null,
+    connection: { ...connection, adapterId, label: 'Bot for ' + adapterId, enabled: true, credentialRef: 'controlled-reference' } })
+  await f.open()
+  const trigger = () => document.querySelector<HTMLButtonElement>('.mote-connection-dialog [aria-label="Mote chat bot"]')!
+  await ready(() => expect(trigger()).toBeTruthy())
+  expect(trigger().closest('details')).toBeNull()
+  await act(async () => trigger().click())
+  const option = () => [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(item => item.textContent?.includes('Bot for ' + adapterId))
+  await ready(() => expect(option()).toBeTruthy())
+  await act(async () => option()!.click())
+  await f.click('Use this bot')
+  expect((await f.preferenceCli()).values).toEqual({ connection })
+})
+
 it('shows unknown native creator as a Main limitation while saving finite guest policy through the original public owner', async () => {
   vi.mocked(f.adapter.profile!.get).mockImplementation(async (config, revision) => ({ connectionId: config.connectionId, connectionRevision: revision,
     application: config.application, state: 'observed', language: null, profile: null, metadata: null, creator: null, botId: null, onlineVersionId: null, reviewingVersionId: null, version: null }))
   await seed(0); await f.renderMotePanel()
-  await ready(() => expect(chat()?.textContent).toContain('Native creator not confirmed.'))
+  await ready(() => expect(chat()?.textContent).toContain('No account linked'))
   expect(chat().textContent).toContain('Zero blocks new guests until you explicitly grant an allowance.')
   expect(chat().textContent).toContain('Shared Mote Executor')
   await fill('New guest message allowance', '3'); await button('Save chat settings')
@@ -228,7 +245,7 @@ it('confirms Main identity with saved values while preserving a dirty guest draf
     state: 'unknown', language: null, profile: null, metadata: null, creator: null, botId: null, onlineVersionId: null, reviewingVersionId: null, version: null }))
   await button('Refresh Main identity')
   await ready(() => expect(chat().textContent).toContain('The original Main identity check was not confirmed.'))
-  expect(chat().textContent).toContain('Confirmed bot creator')
+  expect(chat().textContent).toContain('Account linked')
   expect(useAppStore.getState().moteChatIntents).toEqual({})
   expect((await f.client.call('space.mote.chat.inspect', { target: f.target() })).configuration?.creator).toEqual(creator)
   expect(chat().querySelector<HTMLInputElement>('[aria-label="Guest conversation inactivity in minutes"]')!.value).toBe('47')

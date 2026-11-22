@@ -21,7 +21,6 @@ app.whenReady().then(async () => {
     async function capture(name) { await settle(); const file = name + '.png'; fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); result.frames.push(file) }
     await capture(`${channel}-library-wide`)
     await click(`${pane} [data-enrollment-existing]`)
-    await type(`${pane} [aria-label="Connection app ID"]`, `123456789012345678`)
     await type(`${pane} [aria-label="Connection app secret"]`, `preview-masked-token`)
     assert.equal(await read(`document.querySelector(` + JSON.stringify(`${pane} [aria-label="Connection app secret"]`) + `).type`), `password`)
     await capture(`${channel}-credentials-wide`)

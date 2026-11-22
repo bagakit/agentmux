@@ -36,8 +36,9 @@ const mutations: Record<string, { path: string; changes: Array<[string, string]>
   'accept-unqualified-refresh': { path: owner, changes: [['if (!observation?.creator) fail(', 'if (false && !observation?.creator) fail('], ['creator = parseConnectionActor({ application: ref.application, ...observation.creator })', 'creator = observation?.creator ? parseConnectionActor({ application: ref.application, ...observation.creator }) : creator']] },
   'skip-stale-refresh-cas': { path: owner, changes: [['if ((actual?.revision ?? null) !== input.expectedRevision)', 'if (!input.refreshCreator && (actual?.revision ?? null) !== input.expectedRevision)']] },
   'guest-selected-alias-revokes-admission': { path: owner, changes: [['same(a!.actor, actor) && this.active(row)', 'same(a!.actor, actor) && this.active(row) && this.store.configuration(row.generation.target.spaceId)?.values.connection?.connectionId === row.connectionId']] },
-  'main-selected-alias-revokes-admission': { path: owner, changes: [['same(current.creator, admission.actor) &&', 'current.values.connection?.connectionId === admission.binding.connectionId && same(current.creator, admission.actor) &&']] },
-  'accept-null-refresh-result': { path: 'packages/core/src/mote/chat-codec.ts', changes: [["if (i && 'refreshCreator' in i && i.refreshCreator === true && o.configuration.creator === null) fail(code)", '']] }
+  'main-selected-alias-revokes-admission': { path: owner, changes: [['same(moteMainAccount(current), admission.actor) &&', 'current.values.connection?.connectionId === admission.binding.connectionId && same(moteMainAccount(current), admission.actor) &&']] },
+  'accept-null-refresh-result': { path: 'packages/core/src/mote/chat-codec.ts', changes: [["if (i && 'refreshCreator' in i && i.refreshCreator === true && o.configuration.creator === null) fail(code)", '']] },
+  'accept-group-main-proof': { path: owner, changes: [['!source || source.conversationKind !== \'direct\' || !same(source.application, ref.application)', '!source || !same(source.application, ref.application)']] }
 }
 const mutation = process.env.AGENTMUX_MOTE_CHAT_MUTANT
 if (mutation && !mutations[mutation]) throw new Error('Unknown Mote chat mutation')

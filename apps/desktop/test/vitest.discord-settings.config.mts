@@ -9,7 +9,7 @@ import { candidateResolve } from '../scripts/candidate-package-resolve.mjs'
 const root = resolve(import.meta.dirname, '../../..'), mutant = process.env.AGENTMUX_DISCORD_SETTINGS_MUTANT
 const mutations: Record<string, { path: string; before: string; after: string }> = {
   'wrong-native-adapter': { path: 'apps/desktop/src/renderer/src/components/settings/modules/discord.tsx', before: 'channel="discord"', after: 'channel="lark"' },
-  'expose-token-as-reference': { path: 'apps/desktop/src/renderer/src/components/settings/ExternalConnectionsSettings.tsx', before: 'input.connection.credentialRef = credential.credentialRef', after: 'input.connection.credentialRef = secret' },
+  'expose-token-as-reference': { path: 'apps/desktop/src/renderer/src/components/settings/ExternalConnectionsSettings.tsx', before: 'credentialRef: credential.credentialRef', after: 'credentialRef: secret' },
   'unbound-recovery-lost': { path: 'apps/desktop/src/renderer/src/components/settings/ConnectionSetupResult.tsx', before: 'return hostingTarget ? <ConnectorReceiverControl', after: 'return false && hostingTarget ? <ConnectorReceiverControl' },
   'hide-explicit-check': { path: 'packages/connectors/src/connection-host.ts', before: 'observation: { ...result.observation, authentication: observation.authentication,', after: 'observation: { ...result.observation,' }
 }

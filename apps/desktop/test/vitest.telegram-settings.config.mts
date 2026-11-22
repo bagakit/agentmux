@@ -6,8 +6,8 @@ if (mutant && mutant !== 'platform-isolation') throw Error('Unknown Telegram Set
 export default defineConfig({ ...sourceOwner, define: original.define, plugins: [...sourceOwner.plugins!, {
   name: 'telegram-settings-platform-isolation', enforce: 'pre', transform(source, id) {
     if (!mutant || !id.endsWith('/components/settings/ExternalConnectionsSettings.tsx')) return
-    const anchor = "result.connections.filter(record => record.config.adapterId === (channel === 'lark' ? 'feishu' : channel))"
+    const anchor = "records.filter(record => record.config.adapterId === (manual?.adapterId ?? 'feishu'))"
     if (source.split(anchor).length !== 2) throw Error('Telegram Settings mutant anchor must be unique')
-    return "console.error('TELEGRAM_SETTINGS_MUTANT_LOADED: platform-isolation');\n" + source.replace(anchor, "result.connections.filter(record => record.config.adapterId !== 'discord')")
+    return "console.error('TELEGRAM_SETTINGS_MUTANT_LOADED: platform-isolation');\n" + source.replace(anchor, "records.filter(record => record.config.adapterId !== 'discord')")
   }
 }], test: { ...original.test, globalSetup: [], include: ['apps/desktop/test/telegram-settings-consumer.test.tsx', 'apps/desktop/test/discord-settings-consumer.test.tsx'], fileParallelism: false, passWithNoTests: false, testTimeout: 30_000 } })

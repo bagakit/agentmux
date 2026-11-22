@@ -1,3 +1,3 @@
-# Mote preference request presentation
+# Mote default channel and Main account
 
-Operate the original MoteConnectionPanel and production CSS at desktop and phone widths. Expand retained original save requests and verify that an old owner-unconfirmed File save retains its reference without replay. The current read and a separate new choice remain distinct. Synthetic display DTOs only; the separate Mote identity hosting consumer proves public Core/File/SQLite routing.
+Operate the production default bot panel and private account picker at desktop and phone widths. The connected Discord and Telegram bots share the same choice surface. Expand the original save history to verify the unknown owner reference is kept. In the account picker, select the original received private message and check the exact confirmation. [Product contract](../../../../../docs/design/behavior/conversation-channels.md#从-mote-连接外部渠道) and production CSS. The fixture provides controlled display DTOs and never writes settings, sends messages or changes permissions.

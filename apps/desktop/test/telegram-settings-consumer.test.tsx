@@ -55,6 +55,7 @@ async function fixture() {
   vi.spyOn(api.connections, 'hostingTarget').mockImplementation(hostId => runtime.connectionHostingTarget(hostId))
   const calls: Array<{ method: string; params: unknown; target: unknown }> = []
   vi.spyOn(api.connections, 'call').mockImplementation(async (method, params, target) => { calls.push({ method, params: structuredClone(params), target: structuredClone(target) }); return unwrapSessionInputOperationResult(await handlers.get('connections:call')!({}, method, params, target)) })
+  vi.spyOn(api.connections, 'identifyCredential').mockImplementation((input, target) => handlers.get('connections:identifyCredential')!({}, input, target))
   const store = vi.spyOn(api.connections, 'storeCredential').mockImplementation((input, target) => handlers.get('connections:storeCredential')!({}, input, target))
   vi.spyOn(api.connections, 'inspectCredential').mockImplementation((operationId, target) => handlers.get('connections:inspectCredential')!({}, operationId, target))
   const external = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
@@ -81,8 +82,9 @@ it('the real Telegram settings contribution configures the native bot through se
   expect(settingsNavGroups('').find(group => group.id === 'conversation-channels')!.items.map(item => item.id)).toContain('telegram')
   expect(settingsCatalog.searchResults('telegram').map(result => result.module.id)).toContain('telegram')
   await mount(f); await dom.click('[data-enrollment-existing]')
-  expect(dom.container.textContent).toContain('Bot user ID'); expect(dom.container.textContent).not.toContain('Credentials & Basic Info')
-  await fill('Connection app ID', '100'); await fill('Connection app secret', '100:private-telegram-token')
+  expect(dom.container.textContent).toContain('Bot token'); expect(dom.container.textContent).not.toContain('Credentials & Basic Info')
+  expect(dom.container.querySelector('[aria-label="Connection app ID"]')).toBeNull()
+  await fill('Connection app secret', '100:private-telegram-token')
   await dom.click('[data-connection-save]')
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Application saved.') }, { timeout: 5_000 })
   const record = (await f.services.connections.list()).connections[0]!

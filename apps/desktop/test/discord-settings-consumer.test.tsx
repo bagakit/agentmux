@@ -18,6 +18,7 @@ import { DiscordAdapter } from '../../../packages/connectors/src/adapters/discor
 import { discordTransport } from '../../../packages/connectors/test/fixtures/discord.js'
 import { context } from '../../../packages/connectors/test/fixtures/room-binding.js'
 import { feishuConfig } from '../../../packages/connectors/test/fixtures/feishu.js'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 
 const dom = composerDOM(), cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => { await dom.render(null); for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -29,10 +30,12 @@ async function fixture() {
   const cors = browser.happyDOM.settings.fetch.disableSameOriginPolicy
   browser.happyDOM.settings.fetch.disableSameOriginPolicy = true
   cleanup.push(() => { browser.happyDOM.settings.fetch.disableSameOriginPolicy = cors })
-  let rejectCheck = false
-  const adapter = new DiscordAdapter({ http: { makeRequest: async (url, init) => rejectCheck && new URL(url).pathname.endsWith('/oauth2/applications/@me')
-    ? new Response(JSON.stringify({ message: 'Unauthorized', code: 0 }), { status: 401, headers: { 'content-type': 'application/json' } })
-    : wire.http.makeRequest!(url, init) } })
+  let rejectCheck = false, alternateBot = false
+  const adapter = new DiscordAdapter({ http: { makeRequest: async (url, init) => {
+    if (!new URL(url).pathname.endsWith('/oauth2/applications/@me') || !rejectCheck && !alternateBot) return wire.http.makeRequest!(url, init)
+    const body = rejectCheck ? { message: 'Unauthorized', code: 0 } : { id: '999', bot: { id: '998', username: 'Other bot' } }
+    return new Response(JSON.stringify(body), { status: rejectCheck ? 401 : 200, headers: { 'content-type': 'application/json' } })
+  } } })
   const services = await createConnectionServices({ directory: join(original.root, 'discord-settings'), adapters: [adapter],
     bindings: { spatial: original.spatial, checkpoint: ref => original.client.conversationCheckpoint(ref) }, ingress: { core: hostId => hostId === 'local' ? original.client : undefined } })
   cleanup.push(() => services.close())
@@ -56,6 +59,7 @@ async function fixture() {
   vi.spyOn(api.connections, 'hostingTarget').mockImplementation(hostId => runtime.connectionHostingTarget(hostId))
   const calls: Array<{ method: string; params: unknown; target: unknown }> = []
   vi.spyOn(api.connections, 'call').mockImplementation(async (method, params, target) => { calls.push({ method, params: structuredClone(params), target: structuredClone(target) }); return unwrapSessionInputOperationResult(await handlers.get('connections:call')!({}, method, params, target)) })
+  vi.spyOn(api.connections, 'identifyCredential').mockImplementation((input, target) => handlers.get('connections:identifyCredential')!({}, input, target))
   const store = vi.spyOn(api.connections, 'storeCredential').mockImplementation((input, target) => handlers.get('connections:storeCredential')!({}, input, target))
   vi.spyOn(api.connections, 'inspectCredential').mockImplementation((operationId, target) => handlers.get('connections:inspectCredential')!({}, operationId, target))
   const external = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
@@ -64,7 +68,8 @@ async function fixture() {
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
   window.localStorage.clear(); await useAppStore.persist.rehydrate()
   const stopStartup = await useAppStore.getState().initialize(); stopStartup()
-  return { ...original, services, wire, calls, store, external, config, hostingTarget, rejectCheck: () => { rejectCheck = true } }
+  const identify = (secret: string) => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'connection', 'credential', 'identify', '--adapter', 'discord', '--secret-stdin'], objectCliEnvironment(original.root), secret)
+  return { ...original, services, wire, calls, store, external, config, hostingTarget, identify, rejectCheck: () => { rejectCheck = true }, identifyOtherBot: () => { alternateBot = true } }
 }
 async function fill(label: string, text: string) {
   const input = dom.container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
@@ -77,6 +82,39 @@ async function mount(f: Awaited<ReturnType<typeof fixture>>) {
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[data-enrollment-existing]')).not.toBeNull() })
 }
 
+it('the compiled credential CLI returns native bot identity and rejected tokens leave the real settings save untouched', async () => {
+  const f = await fixture()
+  const result = await f.identify('synthetic-read-only-token')
+  expect(result.code, result.stdout + result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout).result).toMatchObject({ application: { domain: 'discord.com', appId: '100' } })
+  expect(result.stdout + result.stderr).not.toContain('synthetic-read-only-token')
+  expect((await f.services.connections.list()).connections).toEqual([])
+  f.rejectCheck()
+  await mount(f); await dom.click('[data-enrollment-existing]'); await fill('Connection app secret', 'synthetic-rejected-token')
+  await dom.click('[data-connection-save]')
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('The platform rejected this bot token.'))
+  expect(f.store).not.toHaveBeenCalled()
+  expect(f.calls.find(call => call.method === 'connection.configure')).toBeUndefined()
+  expect((await f.services.connections.list()).connections).toEqual([])
+}, 20_000)
+
+it('refuses a different bot token when continuing a save whose original credential was never stored', async () => {
+  const f = await fixture()
+  f.store.mockRejectedValueOnce(new Error('The credential write did not reach its Host'))
+  await mount(f); await dom.click('[data-enrollment-existing]'); await fill('Connection app secret', 'synthetic-original-token')
+  await dom.click('[data-connection-save]')
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-connection-save]')?.textContent).toBe('Check this save'))
+  await dom.click('[data-connection-save]')
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-connection-save]')?.textContent).toBe('Continue this save'))
+  f.identifyOtherBot()
+  await fill('Connection app secret', 'synthetic-other-token')
+  await dom.click('[data-connection-save]')
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('That token belongs to a different bot.'))
+  expect(f.store).toHaveBeenCalledOnce()
+  expect((await f.services.connections.list()).connections).toEqual([])
+  expect(Object.values(useAppStore.getState().manualConnectionIntents).find(intent => intent.pending)?.pending?.connection.application.appId).toBe('100')
+}, 20_000)
+
 it('the real Discord settings contribution stores the token through secure IPC and configures the original native adapter with exact application identity', async () => {
   const f = await fixture()
   const group = settingsNavGroups('').find(group => group.id === 'conversation-channels')!
@@ -85,7 +123,8 @@ it('the real Discord settings contribution stores the token through secure IPC a
   await mount(f); await dom.click('[data-enrollment-existing]')
   expect(dom.container.textContent).toContain('Bot token'); expect(dom.container.textContent).not.toContain('Credentials & Basic Info')
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Connection app secret"]')!.type).toBe('password')
-  await fill('Connection app ID', '100'); await fill('Connection app secret', 'private-discord-token')
+  expect(dom.container.querySelector('[aria-label="Connection app ID"]')).toBeNull()
+  await fill('Connection app secret', 'private-discord-token')
   await dom.click('[data-connection-save]')
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Application saved.') })
   const record = (await f.services.connections.list()).connections[0]!

@@ -13,6 +13,7 @@ import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixture
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { createMoteApp, selectMoteThreadCategory, settleMoteApp } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, neighborAgent, moteAgent, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { moteChatHostingKey } from '../src/renderer/src/lib/mote-chat-intent'
 import { moteConnectionTarget } from '../src/renderer/src/lib/mote-connection-default'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -66,7 +67,7 @@ beforeEach(async () => {
     if (failRead && method === 'space.mote.chat.inspect') throw Error('Original hosting read unavailable')
     return parseMoteChatResult(method, await rpc.call(method, input), input) as never
   })
-  useAppStore.setState({ manualConnectionSelections: { ...useAppStore.getState().manualConnectionSelections, lark: hosting } })
+  useAppStore.setState({ moteChatHosting: { [moteChatHostingKey(target)]: hosting }, manualConnectionSelections: { lark: { hostId: 'unrelated-lark-host', runtimeId: 'unrelated-lark-runtime' } } })
   vi.spyOn(api.connections, 'hostingTarget').mockRejectedValue(Error('Do not borrow the default Host'))
   vi.spyOn(api.files, 'readDirectory').mockResolvedValue([])
   const current = { hostId: 'local', sessionId: defaultAgent.id, displayWorkspaceId: scratchWorkspace.id, groupId: 'mote-group', tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }
@@ -147,7 +148,7 @@ it('reads the original one-to-one Mote conversation from the main discussion', a
   unchanged()
 })
 
-it('keeps read originals when the hosting owner fails, refuses an unknown owner without borrowing local and keeps reading passive', async () => {
+it('keeps read originals when the hosting owner fails and ignores unrelated Lark settings', async () => {
   await openPrivate(); const row = app.container.querySelector('[data-mote-chat-generation="original-generation"]')!
   await act(async () => row.closest<HTMLButtonElement>('button')!.click()); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
   expect([...app.container.querySelectorAll('button')].filter(button => !button.closest('[hidden]') && button.textContent === '刷新私聊')).toHaveLength(1)
@@ -157,7 +158,7 @@ it('keeps read originals when the hosting owner fails, refuses an unknown owner 
   const count = chat.mock.calls.length
   const defaultOwnerReads = vi.mocked(api.connections.hostingTarget).mock.calls.length
   await act(async () => useAppStore.setState({ manualConnectionSelections: { ...useAppStore.getState().manualConnectionSelections, lark: null } }))
-  await wait(() => expect(app.container.textContent).toContain('原机器人托管 Host 尚未确认'))
+  await wait(() => expect(app.container.textContent).toContain('Original hosting read unavailable'))
   expect(chat.mock.calls).toHaveLength(count); expect(api.connections.hostingTarget).toHaveBeenCalledTimes(defaultOwnerReads); unchanged()
 })
 

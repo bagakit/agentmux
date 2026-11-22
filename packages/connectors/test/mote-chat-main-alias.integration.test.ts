@@ -5,6 +5,55 @@ async function delivered(f: Awaited<ReturnType<typeof fixture>>, ingressId: stri
   await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId })).inputReceipt?.status).toBe('terminal-confirmed'), { timeout: 4_000 })
 }
 
+it('links an exact native private intake to the original Main through the public CLI, without replaying the first message', async () => {
+  const f = await journey(0, 60_000, 'headless', false, 'grok', undefined, 'bound', 'signed-room')
+  async function updateIdentity(operationId: string, mainIdentity: { ingressId: string } | null) {
+    const current = (await f.sdk.call('space.mote.chat.inspect', { target: f.target })).configuration!
+    return { operationId, target: f.target, expectedRevision: current.revision, expectedConnectionRevision: 1, values: current.values, mainIdentity }
+  }
+  await f.cli('configure', await updateIdentity('unlink-initial-creator', null))
+  expect(await f.wire.post(f.message('private-account-proof', f.guest))).toBe(202)
+  let original: Awaited<ReturnType<typeof f.records>>[number] | undefined
+  await vi.waitFor(async () => {
+    original = (await f.records()).find(item => item.externalMessageId === 'message/private-account-proof')
+    expect(original).toMatchObject({ state: 'refused', code: 'MOTE_CHAT_QUOTA_EXHAUSTED' })
+  })
+  const listed = await f.cli('events', { target: f.target, order: 'recent' })
+  expect(listed.events).toEqual(expect.arrayContaining([expect.objectContaining({ ingressId: original!.ingressId, author: f.guest })]))
+  const unknown = await updateIdentity('reject-unknown-private-proof', { ingressId: 'invented-source' })
+  await expect(f.sdk.call('space.mote.chat.configure', unknown)).rejects.toMatchObject({ code: 'MOTE_CHAT_MAIN_MESSAGE_UNCONFIRMED' })
+  expect(await f.wire.post({ ...f.message('group-account-proof', f.guest), nativeKind: 'group', roomKey: 'unrelated-room' })).toBe(202)
+  let group: typeof original
+  await vi.waitFor(async () => {
+    group = (await f.records()).find(item => item.externalMessageId === 'message/group-account-proof')
+    expect(group?.conversationKind).toBe('group')
+  })
+  await expect(f.sdk.call('space.mote.chat.configure', await updateIdentity('reject-group-proof', { ingressId: group!.ingressId })))
+    .rejects.toMatchObject({ code: 'MOTE_CHAT_MAIN_MESSAGE_UNCONFIRMED' })
+  const selected = await updateIdentity('link-exact-private-proof', { ingressId: original!.ingressId })
+  const agent = await f.cliRaw('configure', selected, f.credentials(0))
+  expect(agent.code).not.toBe(0)
+  expect(agent.stdout + agent.stderr).toContain('CONTROL_PERMISSION_DENIED')
+  const linked = await f.cli('configure', selected)
+  expect(linked.configuration).toMatchObject({ creator: f.creator, mainIdentity: f.guest, values: selected.values })
+  expect(await f.cli('configure', selected)).toEqual(linked)
+  const { mainIdentity: _selection, ...refresh } = await updateIdentity('refresh-native-creator-after-link', null)
+  expect((await f.cli('configure', { ...refresh, refreshCreator: true })).configuration)
+    .toMatchObject({ creator: f.creator, mainIdentity: f.guest })
+  expect((await f.records()).find(item => item.ingressId === original!.ingressId)).toEqual(original)
+  expect(f.submission).not.toHaveBeenCalled()
+
+  expect(await f.wire.post(f.message('after-link', f.guest))).toBe(202)
+  const next = await f.claimed('after-link')
+  expect(next.input?.agentSessionId).toBe('original-main')
+  await delivered(f, next.ingressId)
+  const unlinked = await f.cli('configure', await updateIdentity('revoke-private-proof', null))
+  expect(unlinked.configuration.mainIdentity).toBeNull()
+  expect(await f.wire.post(f.message('after-unlink', f.guest))).toBe(202)
+  await vi.waitFor(async () => expect((await f.records()).find(item => item.externalMessageId === 'message/after-unlink')).toMatchObject({ state: 'refused', code: 'MOTE_CHAT_QUOTA_EXHAUSTED' }))
+  expect(f.submission).toHaveBeenCalledTimes(1)
+}, 25_000)
+
 it('retains an original Main admission after selecting a same-application alias and replies only through its original Connection', async () => {
   const f = await fixture()
   expect(await f.wire.post(f.message('alias-main-original'))).toBe(202)

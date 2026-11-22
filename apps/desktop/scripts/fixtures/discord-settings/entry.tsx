@@ -18,6 +18,7 @@ useAppStore.setState({ config, sessions: [], botTaskSelections: {} })
 mountThemeRuntime(window, config.appearance)
 api.connections.hostingTarget = async (hostId = 'local') => ({ hostId, runtimeId: 'channel-preview-runtime' })
 api.connections.inspectCredential = async () => null
+api.connections.identifyCredential = async () => ({ application: { domain: channel === 'telegram' ? 'telegram.org' : 'discord.com', appId: '123456789012345678' }, name: 'Research bot' })
 api.connections.storeCredential = async () => { calls.push('secure-credential-write'); return { credentialRef: 'private-preview-reference' } }
 api.ui.openExternal = async () => { calls.push('developer-portal') }
 api.connections.call = async <M extends ConnectionMethod>(method: M, input: ConnectionParamsMap[M]): Promise<ConnectionResultMap[M]> => {

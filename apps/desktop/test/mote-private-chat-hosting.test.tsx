@@ -64,8 +64,8 @@ async function remoteOwner() {
 async function chooseRemoteBot() {
   const trigger = panel().querySelector<HTMLElement>('[aria-label="Private chat bot"]')!
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await ready(() => expect([...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].some(item => item.textContent?.includes('Remote private chat bot'))).toBe(true))
-  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.includes('Remote private chat bot'))!.click())
+  await ready(() => expect([...document.querySelectorAll<HTMLElement>('[role="option"]')].some(item => item.textContent?.includes('Remote private chat bot'))).toBe(true))
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('Remote private chat bot'))!.click())
   await act(async () => panel().querySelector<HTMLInputElement>('[aria-label="Enable external private chat"]')!.click())
 }
 
