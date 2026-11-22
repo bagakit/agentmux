@@ -51,6 +51,8 @@ it('keeps the exact owner when another Host presents the same ID', () => {
   const f = original()
   f.state.timelines[f.alias] = f.page
   const foreign = { ...f.session, hostId: 'other-host', control: { ...f.session.control, hostId: 'other-host' } }
+  const foreignOnly = reduceAgentMembershipSnapshot(f.state, { ...f.snapshot, sessions: [foreign] })
+  expect(foreignOnly).toBe(f.state)
   const snapshot = { ...f.snapshot, sessions: [f.session, foreign] }
   const membership = reduceAgentMembershipSnapshot(f.state, snapshot)
   expect(membership.sessions[0]?.control).toBe(f.session.control)
