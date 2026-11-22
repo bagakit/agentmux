@@ -195,7 +195,7 @@ export class AgentMuxClientEventPublisher {
 
   publishRunEvent(
     event: AgentMuxRunDataEvent | AgentMuxRunExitEvent,
-    agentSession?: AgentMuxAgentSession
+    agentSession?: Pick<AgentMuxAgentSession, 'agentSessionId'>
   ): void {
     if (event.type === 'data') {
       const evidence: Extract<AgentMuxClientEvent, { type: 'terminal-output' }>['evidence'] = {

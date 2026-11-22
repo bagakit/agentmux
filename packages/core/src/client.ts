@@ -7567,7 +7567,7 @@ export class AgentMuxClient {
         if (closed) return
         if (event.type === 'data') {
           publishedThroughByte = event.endByte
-          publisher.publishRunEvent(event, this.projectSession(session))
+          publisher.publishRunEvent(event, session)
         }
         else if (event.type === 'exit') publisher.publish({
           type: 'process-state', agentSessionId, run: session.run, state: event.state.type,
