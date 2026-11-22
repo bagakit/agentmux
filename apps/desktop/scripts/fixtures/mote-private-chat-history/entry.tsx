@@ -1,5 +1,5 @@
 import '../mote-companion-workflows/persona-entry'
-import { MOTE_CHAT_DEFAULT_VALUES, moteChatDiagnosisKey, type MoteChatConfiguration, type MoteChatDiagnosis, type MoteGroupPolicy, type MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
+import { MOTE_CHAT_DEFAULT_VALUES, moteChatDiagnosisKey, type MoteChatConfiguration, type MoteChatDiagnosis, type MoteChatDiagnosisReply, type MoteGroupPolicy, type MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
 import type { AgentInputMailboxPage } from '@agentmux/core/agent-input-mailbox'
 import type { AgentInputSubmissionReceipt } from '@agentmux/core'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
@@ -22,6 +22,7 @@ const receipt: AgentInputSubmissionReceipt = { key, ref, originalControlOperatio
 const reads: unknown[] = [], forbidden: string[] = []
 let historyState: 'ready' | 'unavailable' | 'loading' = 'ready', finishHistory: (() => void) | undefined
 let inputStatus: 'waiting' | 'admitted' = 'waiting'
+let reply: MoteChatDiagnosisReply | undefined
 api.connections.hostingTarget = async () => owner
 api.connections.onMetadataChanged = (_listener, observation) => { observation?.('ready'); return () => {} }
 api.connections.call = async (method, input, target) => {
@@ -46,11 +47,12 @@ api.moteChat.call = async (method, input, target) => {
   if (method === 'space.mote.chat.inspect') return { configuration, operation: null } as never
   if (method === 'space.mote.chat.diagnose') return { targetKey: moteChatDiagnosisKey(chatTarget!), limit: 5,
     configuration: { revision: 1, enabled: true, connection }, readiness: { state: 'ready', code: null }, service: { enabled: true, revision: 1 }, adapterService: { enabled: true, revision: 1 }, connection: null, publications: [], issues: [],
-    incoming: { more: false, rows: [{ key: 'a'.repeat(64), state: 'claimed', code: null, codeRecorded: false, preparation: 'ready', input: {
+    incoming: { more: false, rows: (reply ? [reply, undefined] : [undefined]).map((receipt, index) => ({
+      key: (index ? 'b' : 'a').repeat(64), state: 'claimed', code: null, codeRecorded: false, preparation: 'ready', ...(receipt ? { reply: receipt } : {}), input: {
       status: inputStatus, observation: 'observed', controlState: inputStatus === 'waiting' ? 'enabled' : 'dispatch-authorized', receiptObservation: inputStatus === 'waiting' ? 'rejoin-needed' : 'closed',
       waiting: inputStatus === 'waiting' ? { phase: 'input-environment', reason: 'original-input-unconfirmed', wake: 'explicit-rejoin' } : null,
       preparationReason: null, failureCode: inputStatus === 'waiting' ? 'STALE_AGENT_SESSION' : null,
-      runtime: inputStatus === 'waiting' ? { target: 'original', state: 'interrupted', exitCode: null } : null } }] } } satisfies MoteChatDiagnosis as never
+      runtime: inputStatus === 'waiting' ? { target: 'original', state: 'interrupted', exitCode: null } : null } })) } } satisfies MoteChatDiagnosis as never
   if (method === 'space.mote.chat.audience') return { people: [{ actor, name: 'Ava Chen', creator: true, revision: 1, total: null, used: 3, remaining: null },
     ...(peopleOnly ? [{ actor: guest, name: null, creator: false, revision: 1, total: 8, used: 3, remaining: 5 }] : [])], next: null } as never
   if (method === 'space.mote.chat.history') {
@@ -103,5 +105,6 @@ Object.assign(window, { privateChatPreview: {
   theme(light: boolean) { updateThemeSelection({ ...config.appearance, appAppearance: light ? 'light' : 'dark' }) },
   history(state: typeof historyState) { historyState = state }, finish() { finishHistory?.(); finishHistory = undefined; historyState = 'ready' },
   accepted() { inputStatus = 'admitted' },
+  reply(value: MoteChatDiagnosisReply | undefined) { reply = value },
   facts() { const state = useAppStore.getState(); return { reads, forbidden, drafts: state.agentComposerDrafts, focus: state.focusAgentReveal, sessions: state.sessions.length } }
 } })

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { connectAgentMuxRpc } from '@agentmux/core'
+import { moteChatDiagnosisKey } from '@agentmux/core/mote-chat'
 import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
 
@@ -161,6 +162,19 @@ it('keeps an applied reply with lost ACK inspect-only across owner restart witho
   const reply = await f.cli('reply', input, f.credentials(0))
   await vi.waitFor(() => expect(f.wire.effects).toHaveLength(1))
   await vi.waitFor(async () => expect((await f.cli('inspect', { operationId: input.operationId }, f.credentials(0))).deliveries).toMatchObject([{ state: 'unknown' }]))
+  expect(await f.wire.post(f.message('unanswered-neighbor'))).toBe(202)
+  const neighbor = await f.claimed('unanswered-neighbor')
+  await delivered(f, neighbor.ingressId)
+  const originalKey = moteChatDiagnosisKey(f.target, source.ingressId)
+  const neighborKey = moteChatDiagnosisKey(f.target, neighbor.ingressId)
+  const rows = async () => (await f.cli('diagnose', { target: f.target })).incoming.rows
+  expect(await rows()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: originalKey, reply: { state: 'unconfirmed', confirmed: 0, total: 1 } }),
+    expect.objectContaining({ key: neighborKey })
+  ]))
+  expect((await rows()).find((row: { key: string }) => row.key === neighborKey)).not.toHaveProperty('reply')
+  const redacted = await f.cli('diagnose', { target: f.target }, f.credentials(0))
+  expect(redacted.incoming.rows.every((row: { reply?: unknown }) => row.reply === undefined)).toBe(true)
   await f.restart()
   expect((await f.cli('reply', input, f.credentials(0))).operation).toEqual(reply.operation)
   expect(effects).toHaveBeenCalledOnce()
@@ -168,6 +182,8 @@ it('keeps an applied reply with lost ACK inspect-only across owner restart witho
   // A startup inspection can still own the lane. Its unchanged result waits for the next Host refresh.
   await vi.waitFor(async () => expect((await f.cli('inspect', { operationId: input.operationId }, f.credentials(0))).deliveries)
     .toMatchObject([{ state: 'confirmed' }]), { timeout: 8000 })
+  expect((await rows()).find((row: { key: string }) => row.key === originalKey))
+    .toHaveProperty('reply', { state: 'confirmed', confirmed: 1, total: 1 })
   expect(effects).toHaveBeenCalledOnce(); expect(f.wire.effects).toHaveLength(1)
   expect(observations).toHaveBeenCalled()
   expect(observations.mock.calls.every(([prepared]) => reply.operation.deliveryOperationIds.includes(prepared.requestKey))).toBe(true)
@@ -233,6 +249,8 @@ it('pauses a prepared reply on exact chat policy change while keeping its origin
   const input = { operationId: 'paused-reply', ingressId: source.ingressId, body: 'Retain this exact pending answer' }
   const original = await f.cli('reply', input, f.credentials(0))
   await arrived
+  expect((await f.sdk.call('space.mote.chat.diagnose', { target: f.target })).incoming?.rows[0]?.reply)
+    .toEqual({ state: 'saved', confirmed: 0, total: 1 })
   const configuration = (await f.sdk.call('space.mote.chat.inspect', { target: f.target })).configuration!
   const disabled = await f.sdk.call('space.mote.chat.configure', { operationId: 'pause-exact-chat', target: f.target, expectedRevision: configuration.revision,
     expectedConnectionRevision: 1, values: { ...configuration.values, enabled: false } })

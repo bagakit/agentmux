@@ -9,6 +9,7 @@ const variants: Record<string, { path: string; before: string; after: string; al
   delivered: { path: 'packages/connectors/src/mote-chat.ts', before: 'this.replyProof(source, delivery.inputReceipt)\n    const proof = { key: delivery.inputReceipt!.key, status: delivery.inputReceipt!.status }',
     after: "const proof = { key: { kind: 'message' as const, agentSessionId: source.input.agentSessionId, expectedRun: source.input.expectedRun, messageId: source.input.messageId }, status: 'terminal-confirmed' as const }" },
   hint: { path: 'packages/core/src/agent-message-input.ts', before: "moteReply ? renderAmuxProtocol('channel-input', 'private-reply', { mid: envelope.messageId })", after: "moteReply ? undefined" },
+  'private-reply-diagnosis': { path: 'packages/connectors/src/mote-chat-diagnosis.ts', before: 'reply = owner.replyStatus(target, record.ingressId)', after: 'reply = undefined' },
   'connection-reply': { path: 'packages/core/src/public-rpc-service.ts', before: 'if (isConnectionReplyMethod(method)) {', after: 'if (false && isConnectionReplyMethod(method)) {' },
   'original-message-route': { path: 'packages/core/src/public-rpc-service.ts', before: "if ('sourceMessageId' in input && input.sourceMessageId !== undefined &&", after: "if (false && 'sourceMessageId' in input && input.sourceMessageId !== undefined &&" },
   'source-ingress': { path: 'packages/core/src/public-rpc-service.ts', before: ' || original.ingressId !== ingress.ingressId', after: '' },

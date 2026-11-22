@@ -34,4 +34,4 @@ export default defineConfig({ ...base, cacheDir: resolve(base.root!, '.cache/con
     return { code: "import { appendFileSync as __sharingLoaded } from 'node:fs'; __sharingLoaded(" + JSON.stringify(process.env.CONNECTOR_SHARING_LOADED) + ', ' + JSON.stringify(JSON.stringify(marker) + '\n') + ');\n' + loaded, map: null }
   }
 }], test: { ...base.test, include: ['apps/desktop/test/connector-sharing-craft.test.tsx', 'apps/desktop/test/connector-details-modern.test.tsx',
-  'apps/desktop/test/launch-input-consumers.test.tsx'], testNamePattern: /Sharing choices|Sharing audiences|opens View group details|keeps configured paused|shows group publication and removal/, passWithNoTests: false, fileParallelism: false } })
+  'apps/desktop/test/launch-input-consumers.test.tsx'], testNamePattern: /Sharing choices|Sharing audiences|opens View group details|keeps configured paused|shows group publication and removal|private reply receipt/, passWithNoTests: false, fileParallelism: false } })

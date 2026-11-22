@@ -3,6 +3,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), assert = re
 const [html, privateRoot, evidence] = process.argv.slice(2)
 const peopleOnly = process.argv.includes('--people-only')
 const groupModes = process.argv.includes('--group-reply-modes')
+const replyReceipts = process.argv.includes('--reply-receipts')
 app.setPath('userData', path.join(privateRoot, 'userData'))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const result = { passed: false, images: [], operations: [] }
@@ -31,6 +32,23 @@ app.whenReady().then(async () => {
     await until(`!!window.privateChatPreview && document.querySelector('.mote-profile__preferences > summary')`)
     await click('.mote-profile__preferences > summary')
     await until(`document.querySelector('[data-mote-chat-saved="on"]') && document.querySelector('.mote-chat-activity')?.textContent.includes('interrupted')`)
+    if (replyReceipts) {
+      const activity = '.mote-chat-activity'
+      const update = async (reply, text) => {
+        await read('privateChatPreview.accepted(); privateChatPreview.reply(' + JSON.stringify(reply) + ')')
+        await click('[aria-label="Refresh private chat activity"]')
+        await until(`document.querySelector('${activity}')?.textContent.includes(${JSON.stringify(text)})`)
+      }
+      await update({ state: 'unconfirmed', confirmed: 1, total: 2 }, '1 of 2 parts delivered')
+      await click(activity + ' details > summary')
+      await until(`document.querySelector('${activity} details[open] li:nth-child(2)')?.checkVisibility()`)
+      await capture('private-reply-pending-wide-dark', activity)
+      await click(activity + ' details > summary')
+      win.setContentSize(390, 850); await until('innerWidth===390'); await read('privateChatPreview.theme(true)')
+      await update({ state: 'confirmed', confirmed: 2, total: 2 }, 'Reply delivered')
+      await capture('private-reply-delivered-narrow-light', activity)
+      result.passed = true; return
+    }
     if (groupModes) {
       await click('[data-mote-group-preferences] > summary')
       const row = '[data-mote-chat-generation="original-external-group"]', mode = '[data-mote-group-reply-policy]', select = mode + ' select'

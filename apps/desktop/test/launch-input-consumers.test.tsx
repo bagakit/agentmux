@@ -147,6 +147,23 @@ it('shows group publication and removal receipts separately from incoming reques
     .toEqual(['Published to the group', 'Removed from the group', 'Removal unconfirmed'])
 })
 
+it('places a private reply receipt under the exact original request', async () => {
+  const target: MoteChatTarget = { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('repo') } }
+  const input = { status: 'admitted', observation: 'observed', controlState: 'dispatch-authorized', receiptObservation: 'closed',
+    waiting: null, waitObservation: null, preparationReason: null, failureCode: null, runtime: null }
+  const report = parseMoteChatDiagnosis({ targetKey: moteChatDiagnosisKey(target), limit: 5, configuration: null,
+    readiness: { state: 'ready', code: null }, service: null, adapterService: null, connection: null, publications: [], issues: [],
+    incoming: { rows: ['newer', 'original'].map(name => ({ key: moteChatDiagnosisKey(target, name), state: 'claimed', code: null,
+      codeRecorded: false, preparation: 'ready', input, ...(name === 'original' ? { reply: { state: 'unconfirmed', confirmed: 1, total: 2 } } : {}) })), more: false } })
+  vi.spyOn(api.moteChat, 'call').mockResolvedValue(report)
+  await dom.render(<MoteChatActivity target={target} hostingTarget={{ hostId: 'local', runtimeId: 'original-runtime' }} active revision={1} />)
+  await vi.waitFor(() => expect(dom.container.querySelectorAll('.mote-chat-activity details li')).toHaveLength(2))
+  const rows = dom.container.querySelectorAll('.mote-chat-activity details li')
+  expect(rows[0]?.textContent).not.toContain('Reply')
+  expect(rows[1]?.textContent).toContain('Reply · 1 of 2 parts delivered · remaining delivery unconfirmed')
+  expect(dom.container.querySelector('.mote-chat-activity__latest')?.textContent).not.toContain('Reply')
+})
+
 it('names a private-chat input waiting for its Agent to start, not a recovery or an unknown environment', async () => {
   const target: MoteChatTarget = { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('repo') } }
   const report = parseMoteChatDiagnosis({ targetKey: moteChatDiagnosisKey(target), limit: 5, configuration: null,
