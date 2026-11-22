@@ -211,9 +211,10 @@ function controlledPaint() {
   const pending = new Map<number, FrameRequestCallback>()
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { pending.set(++sequence, callback); return sequence })
   vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(frame => { pending.delete(frame) })
-  return () => act(async () => {
+  return (afterFrame?: () => void) => act(async () => {
     const paint = [...pending.values()]; pending.clear()
     for (const callback of paint) callback(performance.now())
+    afterFrame?.()
   })
 }
 
@@ -240,8 +241,9 @@ it.each(['earlier', 'newer'] as const)('a real %s gesture has priority before op
   expect(inspect.mock.calls.some(([input]) => input.preserveCurrent), 'Physical direction cancels unsent ruler coverage').toBe(false)
 })
 
-it('an Earlier gesture that adopted an optional full-window failure continues through its original cursor', async () => {
+it.each(['after React commits', 'before React commits'] as const)('an Earlier gesture that adopted an optional full-window failure %s continues through its original cursor', async timing => {
   const f = await fixture({ total: 150 })
+  const paint = timing === 'before React commits' ? controlledPaint() : null
   const read = f.client.readAgentConversation.bind(f.client), requests: Parameters<typeof read>[0][] = []
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
@@ -255,16 +257,29 @@ it('an Earlier gesture that adopted an optional full-window failure continues th
     return read(input, options)
   })
   await f.activity()
-  await wait(() => expect(requests.filter(input => input.preserveCurrent)).toHaveLength(1))
+  const reading = () => inspectConversationConsumers(f.reference).consumers[0]
+  await wait(() => expect(reading()?.accepted?.recordCount).toBe(100))
   const original = f.host.querySelector('[data-native-record-id="original-149"]')!
   const feed = foldedReadingGeometry(f.host)
-  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
-  const reading = () => inspectConversationConsumers(f.reference).consumers[0]
+  const upward = () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 }))
+  if (paint) {
+    await wait(() => expect(reading()).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true } }))
+    await paint()
+    await paint(() => {
+      expect(reading(), 'The original Reader issues coverage before React commits its busy state').toMatchObject({ loading: false, inFlight: true })
+      upward()
+      expect(reading()?.directionalReadPending).toBe(true)
+    })
+  } else {
+    await wait(() => expect(requests.filter(input => input.preserveCurrent)).toHaveLength(1))
+    await act(async () => upward())
+  }
+  await wait(() => expect(requests.filter(input => input.preserveCurrent)).toHaveLength(1))
   expect(reading()?.directionalReadPending).toBe(true)
   expect(requests.filter(input => input.cursor)).toHaveLength(1)
   await act(async () => release())
   await wait(() => {
-    expect(f.host.querySelector('[data-native-record-id="original-0"]')).not.toBeNull()
+    expect(f.host.querySelector('[data-native-record-id="original-0"]'), 'The original Earlier page reached the viewport after the optional budget refusal').not.toBeNull()
     expect(reading()?.directionalReadPending).toBe(false)
   })
   const continuation = requests.filter(input => input.cursor)

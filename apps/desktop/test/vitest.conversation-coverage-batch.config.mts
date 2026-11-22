@@ -19,6 +19,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'ignore-direction-priority': ['current.attempt.background = false', 'void current.attempt.background'],
       'ignore-coverage-direction': ['readingWindow.cancelCoverage()', 'void 0'],
       'stop-on-coverage-budget': ["receipt = await view.readDirection('older', original)", 'return null'],
+      'rely-on-rendered-coverage-budget': ["if (direction === 'earlier' && receipt?.snapshot === original &&", 'if (takingCoverage && receipt?.snapshot === original &&'],
       'linear-anchor-scan': ['if (visibleShells) {', 'if (false && visibleShells) {'],
       'unbounded-batch': ['    coverageDemand.current.remaining--', '    void 0'],
       'repaint-refill': ['const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })', 'const coverageDemand = { current: { key, duration: coverageDuration, remaining: 2 } }'],
