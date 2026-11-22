@@ -174,8 +174,12 @@ describe('event-driven original Goal responsibility notice', () => {
     expect(f.runtime.submitPrompt).toHaveBeenCalledOnce()
     const saved = (await f.demands.inspectDelegation('goal', task.operationId))!
     expect(saved.attention).toMatchObject({ hostId: 'local', supervisorAgentSessionId: 'owner', supervisorRunId: 'owner-run' })
-    const note = JSON.parse(saved.attention!.agentMuxNote)
-    expect(note).toMatchObject({ schema: 'agentmux.goal-attention.v1', goalId: 'goal', sourceMessageId: task.sourceMessageId, workerRunId: task.workerRunId })
+    const note = saved.attention!.agentMuxNote
+    expect(note).toContain(ended === 'exited' ? 'The original worker Run has ended' : 'The original worker Run was interrupted')
+    expect(note).toContain('amux://goal/goal')
+    expect(note).toContain(task.sourceMessageId)
+    expect(note).toContain(task.workerRunId)
+    expect(note).toContain('amux goal collect')
     expect(f.actualInputs, JSON.stringify(await f.owner.observe('goal', saved))).toHaveLength(1)
     expect((await f.owner.observe('goal', saved))!.state).toBe('confirmed')
     expect((await f.demands.get('goal'))!).toMatchObject({ status: 'in_progress', supervisorSessionId: 'owner', alignment: { confirmedAt: null } })
