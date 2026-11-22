@@ -6,7 +6,7 @@ import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.j
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxError } from '../src/errors.js'
-import { consumeConversationWindowPage, type ConversationWindowSnapshot, type ConversationWindowAssembly, type ConversationChangesInput } from '../src/conversation.js'
+import { consumeConversationWindowPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationWindowAssembly, type ConversationChangesInput } from '../src/conversation.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { const errors: unknown[] = []; for (const close of closes.splice(0).reverse()) { try { await close() } catch (error) { errors.push(error) } }; vi.restoreAllMocks(); if (errors.length) throw new AggregateError(errors, 'Private isolation cleanup failed') })
@@ -57,6 +57,55 @@ it('a rejected native primitive keeps its exact cut and body while actual captur
   if (parsed.kind === 'complete') { expect(ids(parsed.snapshot)).toEqual(ids(after)); expect(cut(parsed.snapshot, 'native')).toEqual(cut(before, 'native')); expect(parsed.snapshot.coverage.find(source => source.source.kind === 'native')!.current).toBe('unavailable') }
   untouched(f)
 })
+it('an accepted view follows captured changes across native rebinding and resumes the original native cut', async () => {
+  const f = await fixture()
+  await captured(f, 'original-captured')
+  const before = await frame(f)
+  const replacement = { kind: 'provider' as const, providerId: 'claude', sessionId: 'replacement-native', transcriptPath: join(f.root, 'replacement.jsonl') }
+  await writeFile(replacement.transcriptPath, jsonl([{ ...native('replacement-body'), sessionId: replacement.sessionId }]))
+  const original = (await f.store.readMetadata(f.session.agentSessionId))!
+  await f.store.compareAndSwapMetadata(original, { ...original, nativeHandle: replacement, updatedAt: original.updatedAt + 1 })
+  await captured(f, 'new-captured')
+  const selected = await frame(f)
+  expect(ids(selected)).toContain('replacement-body')
+  const providerRead = vi.spyOn(f.client['providers'].get('claude'), 'readConversationChanges')
+  const capturedRead = vi.spyOn(f.store, 'readCapturedHistory')
+  const input = { ...f.ref, view: requestRelativeConversationView(before.window.view!), checkpoint: before.window.checkpoint }
+  await expect(f.rpc.call('agent.conversation.changes', { ...f.ref, checkpoint: before.window.checkpoint }))
+    .rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  for (const changed of [{ ...input, agentSessionId: 'foreign-session' }, { ...input, view: input.view + 'x' },
+    { ...input, checkpoint: selected.window.checkpoint }]) {
+    await expect(f.rpc.call('agent.conversation.changes', changed)).rejects.toBeTruthy()
+  }
+  expect(capturedRead).not.toHaveBeenCalled()
+  const page = await f.rpc.call('agent.conversation.changes', input)
+  const assembled = consumeConversationWindowPage(page, undefined, before)
+  if (assembled.kind !== 'complete') throw Error('The small relative changes frame must complete in one response.')
+  const after = assembled.snapshot
+  expect(after.window.id).toBe(before.window.id)
+  expect(after.scope).toEqual(before.scope)
+  expect(ids(after)).toEqual(expect.arrayContaining(['retained-native', 'original-captured', 'new-captured']))
+  expect(ids(after)).not.toContain('replacement-body')
+  expect(cut(after, 'native')).toEqual(cut(before, 'native'))
+  expect(cut(after, 'captured')).toEqual(cut(selected, 'captured'))
+  expect(cut(after, 'captured')).not.toEqual(cut(before, 'captured'))
+  expect(after.coverage.find(({ source }) => source.kind === 'native')).toMatchObject({
+    current: 'unavailable', gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })]
+  })
+  expect(capturedRead).toHaveBeenCalled()
+  expect(providerRead).not.toHaveBeenCalled()
+
+  const current = (await f.store.readMetadata(f.session.agentSessionId))!
+  await f.store.compareAndSwapMetadata(current, { ...current, nativeHandle: original.nativeHandle, updatedAt: current.updatedAt + 1 })
+  await appendFile(f.path, jsonl([native('more-original-native')]))
+  const recovered = await availableFrame(f, after)
+  expect(recovered.window.id).toBe(before.window.id)
+  expect(ids(recovered)).toEqual(expect.arrayContaining(['more-original-native', 'new-captured']))
+  expect(cut(recovered, 'native')).not.toEqual(cut(before, 'native'))
+  expect(recovered.coverage.find(({ source }) => source.kind === 'native')?.current).toBe('complete-through-cut')
+  untouched(f)
+})
+
 it.each(['refusal', 'epoch', 'future', 'range', 'omitted', 'foreign-page', 'unordered', 'changed-position', 'within-batch-position'] as const)('a captured %s failure keeps its exact cut and originals while native progress remains readable', async mode => {
   const f = await fixture(); await captured(f, 'retained-captured'); const before = await frame(f)
   if (mode === 'range' || mode === 'omitted' || mode === 'foreign-page' || mode === 'unordered') await captured(f, 'unqualified-captured-row')

@@ -7,9 +7,11 @@ const root = resolve(import.meta.dirname, '../../..')
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-source-isolation', plugins: [...original.plugins ?? [], {
   name: 'source-isolation-proof', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (path !== 'packages/core/src/conversation-reader.ts') return
     const mutation = process.env.AGENTMUX_ISOLATION_MUTATION
+    const owner = mutation === 'reject-rebound-view' ? 'client.ts' : 'conversation-reader.ts'
+    if (path !== 'packages/core/src/' + owner) return
     const edits: Record<string, [string, string]> = {
+      'reject-rebound-view': ["const acceptedView = input.view && ('checkpoint' in input ? !input.through && !input.recover :", "const acceptedView = input.view && ('checkpoint' in input ? false :"],
       'restore-native-throw': ['port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, cut.checkpoint.cursor)', 'port.signal?.throwIfAborted(); throw error; coverage[at] = unavailable(source, error, cut.checkpoint.cursor)'],
       'restore-captured-throw': ['port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, String(cut.sequence))', 'port.signal?.throwIfAborted(); throw error; coverage[at] = unavailable(source, error, String(cut.sequence))'],
       'advance-failed-native': ['coverage[at] = unavailable(source, error, cut.checkpoint.cursor)', "cuts[cuts.indexOf(cut)] = { kind: 'native', checkpoint: { ...cut.checkpoint, cursor: 'unconfirmed-cut' } }; coverage[at] = unavailable(source, error, cut.checkpoint.cursor)"],
