@@ -25,13 +25,13 @@ async function fixture(initialContext?: MobileSurveyContext) {
   await mkdir(join(path, 'docs'))
   await writeFile(join(path, 'docs/first.md'), '# 首个无关文件\n\n不能替代原选择。')
   await writeFile(join(path, 'docs/original.md'), '# 准确原 Markdown\n\n原文件的完整正文。')
-  await writeFile(join(path, 'docs/original.note.md'), serializeNoteDocument(newNoteDocument('准确原 Note 正文', 'note-original-owner', 'block-original-owner')))
+  await writeFile(join(path, 'docs/original.recall.md'), serializeNoteDocument(newNoteDocument('准确原 Note 正文', 'note-original-owner', 'block-original-owner')))
   const workspace = { id: 'workspace-original-owner', hostId: 'local', name: '原资料', path, kind: 'folder' as const }
   const zone = { zoneId: 'zone-original-owner', workspaceId: workspace.id, kind: 'directory' as const, hostId: workspace.hostId, directoryPath: join(path, 'docs'), branch: null }
   const tabId = 'tab-original-owner'
   let original: AgentMuxSpaceCatalog = { spaces: [], zones: [zone], tabs: [{ tabId, zoneId: zone.zoneId, workspaceId: workspace.id, name: '准确原工作面', regionIds: ['first-region', 'original-region', 'note-region', 'browser-region'] }],
     regions: ['first', 'original', 'note'].map((name, index) => ({ regionId: ['first-region', 'original-region', 'note-region'][index]!, tabId, kind: 'file', agentSessionId: null, runId: null, execution: null,
-      file: { workspaceId: workspace.id, path: name === 'note' ? 'docs/original.note.md' : `docs/${name}.md`, zoneRelativePath: name === 'note' ? 'original.note.md' : `${name}.md` } })), bindings: [], locations: [] }
+      file: { workspaceId: workspace.id, path: name === 'note' ? 'docs/original.recall.md' : `docs/${name}.md`, zoneRelativePath: name === 'note' ? 'original.recall.md' : `${name}.md` } })), bindings: [], locations: [] }
   original.regions.push({ regionId: 'browser-region', tabId, kind: 'browser', browserId: 'browser-original-owner', agentSessionId: null, runId: null, execution: null })
   original.locations = original.regions.flatMap(region => ['display-first', 'display-exact-second'].map(displayWorkspaceId => ({ spaceId: null, zoneId: zone.zoneId, workspaceId: workspace.id, displayWorkspaceId, groupId: 'group-original', tabId, regionId: region.regionId })))
   const state = { surveyCollectedZones: { [zone.zoneId]: true }, surveyExplorationNames: { [zone.zoneId]: '原研究目录' }, surveyZoneSelection: { zoneId: zone.zoneId, selection: [{ tabId, regionId: 'first-region' }], active: { tabId, regionId: 'first-region' } }, tabs: { [tabId]: { id: tabId, regions: {} } } } as any
@@ -100,8 +100,8 @@ describe('T-007 original Survey selected content frame', () => {
   })
   it('keeps the exact mounted Note editor and unknown save across Region back and a different Browser, without retrying or selecting the first file', async () => {
     const view = await fixture()
-    await view.click('原研究目录'); await view.click('original.note.md')
-    const noteReadIndex = view.rpc.mock.calls.findIndex(([method, params]) => method === 'file.read' && params.path === 'original.note.md')
+    await view.click('原研究目录'); await view.click('original.recall.md')
+    const noteReadIndex = view.rpc.mock.calls.findIndex(([method, params]) => method === 'file.read' && params.path === 'original.recall.md')
     expect(noteReadIndex).toBeGreaterThanOrEqual(0)
     // This selected Note becomes editable only after its original Files receipt renders.
     await act(async () => { await view.rpc.mock.results[noteReadIndex]!.value })
@@ -112,17 +112,17 @@ describe('T-007 original Survey selected content frame', () => {
     await view.edit('后来编辑不重注册Back'); expect(view.back.mock.calls).toHaveLength(registrations)
     view.failReceipt(); await view.click('保存原笔记')
     await vi.waitFor(() => expect(view.element.textContent).toContain('保存回执未知'))
-    const saved = readNoteDocument(await readFile(join(view.path, 'docs/original.note.md'), 'utf8'))
+    const saved = readNoteDocument(await readFile(join(view.path, 'docs/original.recall.md'), 'utf8'))
     expect(saved.status).toBe('valid'); expect(JSON.stringify(saved)).toContain('本机未确认保存的原补充')
     expect(JSON.stringify(saved)).toContain('note-original-owner'); expect(JSON.stringify(saved)).toContain('block-original-owner')
     const reads = view.fileRead.mock.calls.length
     await view.stepBack(); await view.click('查看网页')
     expect(view.element.querySelector('a')?.href).toBe('http://original.example/read')
     expect(view.element.textContent).toContain('在手机上单独打开这个网页，不会控制 Mac 上的浏览器。')
-    await view.stepBack(); await view.click('original.note.md')
+    await view.stepBack(); await view.click('original.recall.md')
     expect(view.editor()).toBe(originalEditor); expect(view.editor().textContent).toContain('后来编辑不重注册Back')
     await vi.waitFor(() => expect(view.fileRead).toHaveBeenCalledTimes(reads + 1))
-    expect(view.fileRead.mock.calls.at(-1)?.[1]).toBe('docs/original.note.md'); expect(view.fileWrite).toHaveBeenCalledTimes(1)
+    expect(view.fileRead.mock.calls.at(-1)?.[1]).toBe('docs/original.recall.md'); expect(view.fileWrite).toHaveBeenCalledTimes(1)
     expect(view.element.textContent).toContain('保存回执未知')
     expect(Object.keys(localStorage).filter(key => key.startsWith('agentmux-mobile-note-draft:'))).toHaveLength(1)
     await view.render({ connected: false })

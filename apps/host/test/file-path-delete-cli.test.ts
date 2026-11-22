@@ -172,7 +172,7 @@ it('a partial recursive producer retains prepared Note bodies and the exact rema
   const f = await hostFixture(), notes = new core.AgentMuxNotebookStore()
   await mkdir(join(f.root, 'tree'))
   const content = (id: string) => '---\nschema: agentmux.note.md.v1\nnote-id: ' + id + '\n---\n\nOriginal ' + id + '\n'
-  for (const id of ['first', 'second']) await writeFile(join(f.root, 'tree/' + id + '.note.md'), content(id))
+  for (const id of ['first', 'second']) await writeFile(join(f.root, 'tree/' + id + '.recall.md'), content(id))
   const actual = FileDeleteHistory.prototype.snapshot, seen: string[] = []
   vi.spyOn(FileDeleteHistory.prototype, 'snapshot').mockImplementation(async function (value) {
     seen.push(value.suffix)
@@ -277,8 +277,8 @@ it('actual CLI retains the selected Notes library, ancestors and exact catalog/d
   expect(link.body.result.result.filesystem).toBe('deleted')
   expect(producer).toHaveBeenCalledTimes(1)
   const innerBody = '---\nschema: agentmux.note.md.v1\nnote-id: ordinary-inside-library\n---\n\nOrdinary managed body\n'
-  await writeFile(join(current.directory, 'ordinary.note.md'), innerBody)
-  const ordinary = await f.cli(['delete'], await target(f, 'container/library/ordinary.note.md', 'ordinary-library-file', { expectedRevision: noteHistoryRevision(innerBody) }))
+  await writeFile(join(current.directory, 'ordinary.recall.md'), innerBody)
+  const ordinary = await f.cli(['delete'], await target(f, 'container/library/ordinary.recall.md', 'ordinary-library-file', { expectedRevision: noteHistoryRevision(innerBody) }))
   expect(ordinary.body.result.result).toMatchObject({ filesystem: 'deleted', noteHistory: { status: 'recorded' } })
   expect(await new core.AgentMuxNotebookStore().readHistoryOperation('library-original-history')).toMatchObject({ content: body, actor, resource })
   expect(await readFile(join(f.root, resource.path), 'utf8')).toBe(body)

@@ -650,7 +650,7 @@ it('protects the actual Note editor when its separate local draft write fails', 
   vi.stubGlobal('Worker', NoteSnapshotTestWorker)
   vi.spyOn(location, 'assign').mockImplementation(() => {})
   const document = serializeNoteDocument(newNoteDocument('original', 'note-original', 'block-original'))
-  const file = { ...resource, zoneId: 'zone-original', zonePath: '/opaque', path: 'original.note.md' }
+  const file = { ...resource, zoneId: 'zone-original', zonePath: '/opaque', path: 'original.recall.md' }
   const read = { resource: file, result: { status: 'read' as const, document: { path: file.path, content: document, revision: fileUploadRevision(Buffer.from(document)) } } }
   const rpc = vi.fn(async () => ({ resourceChanges: [], conversionIssues: [] })) as any
   const view = await mount(<MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Action /><MobileNoteFile rpc={rpc}

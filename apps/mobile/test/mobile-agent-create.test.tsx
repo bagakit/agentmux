@@ -53,7 +53,7 @@ function setup(options: { launcher?: boolean; requireRetainedIntent?: boolean } 
   const catalog = spatialCatalog(state, [])
   const target = { spaceId: catalog.spaces[0]!.spaceId, zoneId: catalog.zones[0]!.zoneId, tabId: 'original-tab', regionId: 'original-region' }
   return { client, rpc, catalog, launch, execute, target, state: () => state, occupy: () => {
-    state = { ...state, tabs: { ...state.tabs, 'original-tab': createWorkbenchTab('original-tab', { kind: 'file', regionId: 'original-region', workspaceId: 'original-workspace', path: 'kept.note.md' }, 'Occupied workface') } }
+    state = { ...state, tabs: { ...state.tabs, 'original-tab': createWorkbenchTab('original-tab', { kind: 'file', regionId: 'original-region', workspaceId: 'original-workspace', path: 'kept.recall.md' }, 'Occupied workface') } }
   }, remove: () => { state = { ...state, tabs: {} } }, unbind: () => {
     state = { ...state, spaceZoneBindings: { [target.zoneId]: { spaceId: target.spaceId, workspaceId: 'original-workspace', relations: { [target.spaceId]: false } } } }
   }, open: vi.fn(), props: { client, connected: true, visible: true, target: {}, platform: createBrowserPlatform(), onClose: vi.fn(), openSession: vi.fn() } }

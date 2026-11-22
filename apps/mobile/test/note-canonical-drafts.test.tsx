@@ -37,7 +37,7 @@ it.each([false, true])('shared NoteReader accepts canonical saved bytes and pres
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   let finish!: (result: FileWriteReceipt) => void
   const onDraft = vi.fn(), save = vi.fn(() => new Promise<FileWriteReceipt>(resolve => { finish = resolve }))
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={revision}
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={revision}
     editing={{ onDraft, save, readCurrent: vi.fn() }} />))
   const click = async (text: string) => { const button = [...host!.querySelectorAll('button')].find(node => node.textContent === text)!; await act(async () => button.click()) }
   await click('编辑原笔记'); await click('保存原笔记')
@@ -76,7 +76,7 @@ it('retains the original durable pending attempt if receipt reconciliation canno
 })
 
 const bodyRevision = (content: string) => fileUploadRevision(new TextEncoder().encode(content))
-const readerResource = { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('original'), zoneId: 'original-zone', zonePath: fixturePath('original'), path: 'original.note.md' }
+const readerResource = { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('original'), zoneId: 'original-zone', zonePath: fixturePath('original'), path: 'original.recall.md' }
 const known = (body: string): Extract<FileWriteReceipt, { status: 'written' }> => ({ status: 'written', revision: bodyRevision(body),
   contentUnavailable: 'The body was saved; canonical content cannot fit this reply.', noteHistory: { status: 'committed', eventId: 'original-operation', batchId: 'original-batch' } })
 
@@ -128,7 +128,7 @@ it.each([false, true])('shared NoteReader reads an unavailable canonical reply w
   const saved = serializeNoteDocument(newNoteDocument('Saved canonical body', source.noteId, 'original-block'))
   let finish!: (result: FileReadResult) => void
   const onDraft = vi.fn(), save = vi.fn(async () => known(saved)), readCurrent = vi.fn(() => new Promise<FileReadResult>(resolve => { finish = resolve }))
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save, readCurrent }} />))
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save, readCurrent }} />))
   const click = async (text: string) => act(async () => [...host!.querySelectorAll('button')].find(button => button.textContent === text)!.click())
   await click('编辑原笔记'); await click('保存原笔记')
   expect(readCurrent).toHaveBeenCalledOnce()
@@ -136,7 +136,7 @@ it.each([false, true])('shared NoteReader reads an unavailable canonical reply w
   expect(host.textContent).toContain('原文件已保存，正文待核对')
   if (later) await act(async () => (host!.querySelector('.mobile-note-body') as EditingElement).editor.commands.insertContentAt(1, 'LATER '))
   const draft = (onDraft.mock.lastCall![0] as NoteEditState).draft
-  await act(async () => finish({ resource: readerResource, result: { status: 'read', document: { path: 'original.note.md', content: saved, revision: bodyRevision(saved) } } }))
+  await act(async () => finish({ resource: readerResource, result: { status: 'read', document: { path: 'original.recall.md', content: saved, revision: bodyRevision(saved) } } }))
   const retained = onDraft.mock.lastCall![0] as NoteEditState
   expect(retained.attempt).toBeUndefined(); expect(retained.receipt?.noteHistory?.eventId).toBe('original-operation')
   expect(retained.draft).toBe(saved)
@@ -148,8 +148,8 @@ it('does not infer that an unknown original operation committed when the current
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const onDraft = vi.fn(), save = vi.fn(async (): Promise<FileWriteReceipt> => ({ status: 'unknown', code: 'LOST_REPLY', message: 'Original reply lost', noteHistory: { status: 'unconfirmed', eventId: 'unknown-operation', reason: 'Keep original identity' } }))
-  const readCurrent = vi.fn(async (): Promise<FileReadResult> => ({ resource: readerResource, result: { status: 'read', document: { path: 'original.note.md', content, revision: bodyRevision(content) } } }))
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save, readCurrent }} />))
+  const readCurrent = vi.fn(async (): Promise<FileReadResult> => ({ resource: readerResource, result: { status: 'read', document: { path: 'original.recall.md', content, revision: bodyRevision(content) } } }))
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save, readCurrent }} />))
   const click = async (text: string) => act(async () => [...host!.querySelectorAll('button')].find(button => button.textContent === text)!.click())
   await click('编辑原笔记'); await click('保存原笔记'); await click('核对当前原文')
   expect(onDraft.mock.lastCall![0]).toMatchObject({ attempt: { phase: 'unknown', noteHistory: { eventId: 'unknown-operation' } } })
@@ -164,12 +164,12 @@ it('waits for the final IME draft before acknowledging a canonical read that arr
   const saved = serializeNoteDocument(newNoteDocument('Saved canonical body', source.noteId, 'original-block'))
   let finish!: (result: FileReadResult) => void
   const onDraft = vi.fn(), readCurrent = vi.fn(() => new Promise<FileReadResult>(resolve => { finish = resolve }))
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save: async () => known(saved), readCurrent }} />))
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save: async () => known(saved), readCurrent }} />))
   const click = async (text: string) => act(async () => [...host!.querySelectorAll('button')].find(button => button.textContent === text)!.click())
   await click('编辑原笔记'); await click('保存原笔记')
   const editor = (host.querySelector('.mobile-note-body') as HTMLElement & { editor: Editor }).editor
   await act(async () => { editor.view.dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); editor.commands.insertContentAt(1, '共同知识') })
-  await act(async () => finish({ resource: readerResource, result: { status: 'read', document: { path: 'original.note.md', content: saved, revision: bodyRevision(saved) } } }))
+  await act(async () => finish({ resource: readerResource, result: { status: 'read', document: { path: 'original.recall.md', content: saved, revision: bodyRevision(saved) } } }))
   expect(onDraft.mock.lastCall![0]).toMatchObject({ attempt: { phase: 'written' } })
   expect(editor.getText()).toContain('共同知识')
   await act(async () => editor.view.dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '共同知识' })))
@@ -183,7 +183,7 @@ it('keeps a title projection failure visible as saved body metadata in the share
   const onDraft = vi.fn()
   const save = vi.fn(async (): Promise<FileWriteReceipt> => ({ status: 'written', revision: bodyRevision(content), content,
     noteTitleProjection: { status: 'unconfirmed', noteId: source.noteId, resource: { hostId: readerResource.hostId, workspaceId: readerResource.workspaceId, workspacePath: readerResource.workspacePath, path: readerResource.path }, code: 'catalog-unavailable', message: 'Original catalog is unavailable' } }))
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save, readCurrent: vi.fn() }} />))
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)} editing={{ onDraft, save, readCurrent: vi.fn() }} />))
   const click = async (text: string) => act(async () => [...host!.querySelectorAll('button')].find(button => button.textContent === text)!.click())
   await click('编辑原笔记'); await click('保存原笔记')
   expect(onDraft.mock.lastCall![0]).toMatchObject({ receipt: { status: 'written', noteTitleProjection: { status: 'unconfirmed' } } })
@@ -196,7 +196,7 @@ it.each(['written', 'unknown', 'conflict'] as const)('does not let a late %s rec
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   let finish!: (result: FileWriteReceipt) => void, publish!: (state: NoteEditState) => void
   const onDraft = vi.fn(), other = serializeNoteDocument(newNoteDocument('Another workface draft', source.noteId, 'original-block'))
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={revision}
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={revision}
     editing={{ onDraft, subscribe: listener => { publish = listener; return () => {} }, save: () => new Promise(resolve => { finish = resolve }), readCurrent: vi.fn() }} />))
   const click = async (text: string) => { const button = [...host!.querySelectorAll('button')].find(node => node.textContent === text)!; await act(async () => button.click()) }
   await click('编辑原笔记'); await click('保存原笔记')
@@ -217,7 +217,7 @@ it.each([false, true])('maps local input before a canonical worker echo without 
   const base = serializeNoteDocument(initial), remote = base.replace(overlap ? 'Original text' : 'Independent original', overlap ? 'Remote overlap' : 'Remote acknowledged')
   let publish!: (state: NoteEditState) => void, last!: NoteEditState
   const onDraft = (state: NoteEditState) => { last = state }
-  await act(async () => root!.render(<NoteReader content={base} path="original.note.md" workspaceId="workspace" revision={bodyRevision(base)}
+  await act(async () => root!.render(<NoteReader content={base} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(base)}
     editing={{ onDraft, subscribe: listener => { publish = listener; return () => {} }, save: vi.fn(), readCurrent: vi.fn() }} />))
   const click = async (text: string) => { const button = [...host!.querySelectorAll('button')].find(node => node.textContent === text)!; await act(async () => button.click()) }
   await click('编辑原笔记')
@@ -244,7 +244,7 @@ it('drains the actual composition delta after its final publish while retaining 
   original.content.content!.push({ type: 'paragraph', attrs: { blockId: 'independent-block' }, content: [{ type: 'text', text: 'Independent original' }] })
   const base = serializeNoteDocument(original), remote = base.replace('Independent original', 'Remote acknowledged')
   let publish!: (state: NoteEditState) => void, last!: NoteEditState
-  await act(async () => root!.render(<NoteReader content={base} path="original.note.md" workspaceId="workspace" revision={bodyRevision(base)}
+  await act(async () => root!.render(<NoteReader content={base} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(base)}
     editing={{ onDraft: state => { last = state }, subscribe: listener => { publish = listener; return () => {} }, save: vi.fn(), readCurrent: vi.fn() }} />))
   await act(async () => [...host!.querySelectorAll('button')].find(node => node.textContent === '编辑原笔记')!.click())
   const editor = (host!.querySelector('.mobile-note-body') as HTMLElement & { editor: Editor }).editor
@@ -296,8 +296,8 @@ it.each(['written', 'read'] as const)('maps sent-to-later edits onto the actual 
   const submitted = serializeNoteDocument(original), saved = submitted.replace('Independent submitted paragraph', 'Agent canonical paragraph')
   let finish!: (value: FileWriteReceipt) => void, last!: NoteEditState
   const save = vi.fn((text: string) => save.mock.calls.length === 1 ? new Promise<FileWriteReceipt>(resolve => { finish = resolve }) : Promise.resolve<FileWriteReceipt>({ status: 'written', revision: bodyRevision(text), content: text }))
-  await act(async () => root!.render(<NoteReader content={submitted} path="original.note.md" workspaceId="workspace" revision={bodyRevision(submitted)}
-    editing={{ onDraft: value => { last = value }, save, readCurrent: async () => ({ resource: readerResource, result: { status: 'read', document: { path: 'original.note.md', content: saved, revision: bodyRevision(saved) } } }) }} />))
+  await act(async () => root!.render(<NoteReader content={submitted} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(submitted)}
+    editing={{ onDraft: value => { last = value }, save, readCurrent: async () => ({ resource: readerResource, result: { status: 'read', document: { path: 'original.recall.md', content: saved, revision: bodyRevision(saved) } } }) }} />))
   const click = async (text: string) => act(async () => [...host!.querySelectorAll('button')].find(node => node.textContent === text)!.click())
   await click('编辑原笔记'); await click('保存原笔记')
   const editor = (host.querySelector('.mobile-note-body') as HTMLElement & { editor: Editor }).editor
@@ -317,8 +317,8 @@ it.each(['written', 'read'] as const)('keeps exact sent/canonical/later sources 
   const submitted = content, saved = content.replace('Original text', 'Agent overlap')
   let finish!: (value: FileWriteReceipt) => void, last!: NoteEditState
   const save = vi.fn(() => new Promise<FileWriteReceipt>(resolve => { finish = resolve }))
-  await act(async () => root!.render(<NoteReader content={submitted} path="original.note.md" workspaceId="workspace" revision={bodyRevision(submitted)}
-    editing={{ onDraft: value => { last = value }, save, readCurrent: async () => ({ resource: readerResource, result: { status: 'read', document: { path: 'original.note.md', content: saved, revision: bodyRevision(saved) } } }) }} />))
+  await act(async () => root!.render(<NoteReader content={submitted} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(submitted)}
+    editing={{ onDraft: value => { last = value }, save, readCurrent: async () => ({ resource: readerResource, result: { status: 'read', document: { path: 'original.recall.md', content: saved, revision: bodyRevision(saved) } } }) }} />))
   const click = async (text: string) => act(async () => [...host!.querySelectorAll('button')].find(node => node.textContent === text)!.click())
   await click('编辑原笔记'); await click('保存原笔记')
   const editor = (host.querySelector('.mobile-note-body') as HTMLElement & { editor: Editor }).editor
@@ -348,7 +348,7 @@ it('recovers known canonical bytes after an older pending input, without replaci
   const restored = noteDrafts(['ordered-canonical-recovery']).initial!
   expect(restored).toMatchObject({ input, attempt: { phase: 'written', canonicalContent: canonical } })
   let last = restored
-  await act(async () => root!.render(<NoteReader content={submitted} path="original.note.md" workspaceId="workspace" revision={bodyRevision(submitted)}
+  await act(async () => root!.render(<NoteReader content={submitted} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(submitted)}
     editing={{ initial: restored, onDraft: value => { last = value }, save: vi.fn(), readCurrent: vi.fn() }} />))
   await vi.waitFor(() => { expect(last.attempt).toBeUndefined(); expect(last.input).toBeUndefined(); expect(last.draft).toContain('Earlier local observation'); expect(last.draft).toContain('Pending editor input'); expect(last.draft).toContain('Agent canonical third') })
 })
@@ -361,7 +361,7 @@ it('automatically drains a known canonical receipt received from another workfac
   const sent = serializeNoteDocument(note), later = sent.replace('Submitted first', 'Later local first'), saved = sent.replace('Submitted second', 'Canonical second')
   let publish!: (value: NoteEditState) => void, last!: NoteEditState
   const readCurrent = vi.fn(), save = vi.fn()
-  await act(async () => root!.render(<NoteReader content={sent} path="original.note.md" workspaceId="workspace" revision={bodyRevision(sent)}
+  await act(async () => root!.render(<NoteReader content={sent} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(sent)}
     editing={{ onDraft: value => { last = value }, subscribe: listener => { publish = listener; return () => {} }, save, readCurrent }} />))
   const acknowledged = acknowledgeNoteWrite({ noteId: source.noteId, draft: later, expectedRevision: bodyRevision(sent), attempt: { phase: 'sending', content: sent, expectedRevision: bodyRevision(sent) } }, sent, bodyRevision(sent), { status: 'written', revision: bodyRevision(saved), content: saved })
   await act(async () => publish(acknowledged))
@@ -375,7 +375,7 @@ it('does not automatically rebroadcast an already conflicted input received from
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   let publish!: (value: NoteEditState) => void
   const onDraft = vi.fn(), post = vi.spyOn(SharedNoteTestWorker.prototype, 'postMessage')
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)}
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)}
     editing={{ onDraft, subscribe: listener => { publish = listener; return () => {} }, save: vi.fn(), readCurrent: vi.fn() }} />))
   const proposed = content.replace('Original text', 'Another pending input'), observed = content.replace('Original text', 'Observed overlap')
   const received: NoteEditState = { noteId: source.noteId, draft: observed, expectedRevision: bodyRevision(observed), input: { baseContent: content, observedContent: observed, proposedContent: proposed, issue: 'Already compared overlap' } }
@@ -394,7 +394,7 @@ it('retains the displayed shared editor draft when incoming blocks cannot be map
   moved.content.content = [note.content.content![0]!, note.content.content![2]!, note.content.content![1]!]
   const incoming = serializeNoteDocument(moved), attempt = { phase: 'unknown' as const, content: base, expectedRevision: bodyRevision(base), noteHistory: { status: 'unconfirmed' as const, eventId: 'original-unknown', reason: 'Reply lost' } }
   let publish!: (value: NoteEditState) => void, last!: NoteEditState
-  await act(async () => root!.render(<NoteReader content={base} path="original.note.md" workspaceId="workspace" revision={bodyRevision(base)}
+  await act(async () => root!.render(<NoteReader content={base} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(base)}
     editing={{ initial: { noteId: source.noteId, draft: base, expectedRevision: bodyRevision(base), attempt }, onDraft: value => { last = value }, subscribe: listener => { publish = listener; return () => {} }, save: vi.fn(), readCurrent: vi.fn() }} />))
   const editor = (host.querySelector('.mobile-note-body') as HTMLElement & { editor: Editor }).editor
   await act(async () => publish({ noteId: source.noteId, draft: incoming, expectedRevision: bodyRevision(base), attempt }))
@@ -414,7 +414,7 @@ it('preserves every original input source as readable alternate drafts before ac
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const observed = content.replace('Original text', 'Original observed D'), proposed = content.replace('Original text', 'Original proposed L'), recognized = content.replace('Original text', 'New recognized draft R')
   let publish!: (value: NoteEditState) => void, last!: NoteEditState
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)}
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)}
     editing={{ initial: { noteId: source.noteId, draft: content, expectedRevision: bodyRevision(content) }, onDraft: value => { last = value }, subscribe: listener => { publish = listener; return () => {} }, save: vi.fn(), readCurrent: vi.fn() }} />))
   const editor = (host.querySelector('.mobile-note-body') as HTMLElement & { editor: Editor }).editor
   await act(async () => {
@@ -434,7 +434,7 @@ it.each([false, true])('preserves all original input sources when explicitly cho
   const observed = content.replace('Original text', 'Original observed D'), proposed = content.replace('Original text', 'Original proposed L'), recognized = content.replace('Original text', 'New recognized draft R')
   let publish!: (value: NoteEditState) => void, last!: NoteEditState
   const save = vi.fn()
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)}
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)}
     editing={{ initial: { noteId: source.noteId, draft: content, expectedRevision: bodyRevision(content) }, onDraft: value => { last = value }, subscribe: listener => { publish = listener; return () => {} }, save, readCurrent: vi.fn() }} />))
   await act(async () => publish({ noteId: source.noteId, draft: recognized, expectedRevision: bodyRevision(recognized), input: { baseContent: content, observedContent: observed, proposedContent: proposed, issue: 'Original unresolved input' } }))
   await act(async () => [...host!.querySelectorAll('button')].find(button => button.textContent === (adopt ? '保留两份，采用这次输入' : '保留两份，采用当前草稿'))!.click())
@@ -453,7 +453,7 @@ it.each(['unknown', 'written'] as const)('preserves the original %s save and eve
   const attempt: NonNullable<NoteEditState['attempt']> = { phase, content, expectedRevision: bodyRevision(content), noteHistory: history, ...(phase === 'written' ? { written, canonicalContent: canonical } : {}) }
   let publish!: (value: NoteEditState) => void, last!: NoteEditState
   const save = vi.fn(), adopted = vi.fn()
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)}
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)}
     editing={{ initial: { noteId: source.noteId, draft: content, expectedRevision: bodyRevision(content) }, onDraft: value => { last = value }, subscribe: listener => { publish = listener; return () => {} }, save, readCurrent: vi.fn(), readDeviceDraft: () => device, adoptDeviceDraft: adopted }} />))
   await act(async () => publish({ noteId: source.noteId, draft, expectedRevision: phase === 'written' ? written.revision : bodyRevision(content), attempt,
     input: { baseContent: content, observedContent: observed, proposedContent: proposed, issue: 'Original unresolved input' }, alternates: [{ draft: oldAlternate, expectedRevision: bodyRevision(content) }] }))
@@ -473,7 +473,7 @@ it('retains an unpersisted original unknown save across another device publicati
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   let finish!: (value: FileWriteReceipt) => void, last!: NoteEditState
   const save = vi.fn((body: string, expected: string) => drafts.send(body, expected, () => new Promise<FileWriteReceipt>(resolve => { finish = resolve })))
-  await act(async () => root!.render(<NoteReader content={content} path="original.note.md" workspaceId="workspace" revision={bodyRevision(content)}
+  await act(async () => root!.render(<NoteReader content={content} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(content)}
     editing={{ onDraft: value => { last = value; drafts.save(value) }, subscribe: drafts.subscribe, save, readCurrent: vi.fn() }} />))
   const click = async (text: string) => { await act(async () => [...host!.querySelectorAll('button')].find(button => button.textContent === text)!.click()) }
   await click('编辑原笔记'); await click('保存原笔记')
@@ -509,7 +509,7 @@ it('maps an exact original known-written publication after a quota failure befor
   let finish!: (value: FileWriteReceipt) => void, last!: NoteEditState
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const save = vi.fn((body: string, expected: string) => drafts.send(body, expected, () => save.mock.calls.length === 1 ? new Promise<FileWriteReceipt>(resolve => { finish = resolve }) : Promise.resolve<FileWriteReceipt>({ status: 'written', revision: bodyRevision(body), content: body })))
-  await act(async () => root!.render(<NoteReader content={sent} path="original.note.md" workspaceId="workspace" revision={bodyRevision(sent)}
+  await act(async () => root!.render(<NoteReader content={sent} path="original.recall.md" workspaceId="workspace" revision={bodyRevision(sent)}
     editing={{ onDraft: value => { last = value; drafts.save(value) }, subscribe: drafts.subscribe, save, readCurrent: vi.fn() }} />))
   const click = async (text: string) => act(async () => [...host!.querySelectorAll('button')].find(button => button.textContent === text)!.click())
   await click('编辑原笔记'); await click('保存原笔记')

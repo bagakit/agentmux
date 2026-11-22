@@ -150,10 +150,10 @@ it('the actual Node Host and compiled preference CLI share original exclusive cr
   // Rich public Note writes keep the original Main route; this internal ordinary
   // File owner must not intercept or publish them when that client is absent.
   const resource = moteConnectionBaseline(await f.read(rpc))!.resource, note = 'Original Note baseline.\n'
-  await expect(rpc.call('file.write', { ...f.target, path: 'original.note.md', expectedResource: { ...resource, path: resource.path.replace(/MOTE\.md$/u, 'original.note.md') },
+  await expect(rpc.call('file.write', { ...f.target, path: 'original.recall.md', expectedResource: { ...resource, path: resource.path.replace(/MOTE\.md$/u, 'original.recall.md') },
     content: 'Original Note edit.\n', baseContent: note, expectedRevision: 'sha256:' + sha(note), operationId: 'original-note-operation' })).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   expect(f.writes).toBe(2)
-  await expect(stat(join(f.physical, 'original.note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(stat(join(f.physical, 'original.recall.md'))).rejects.toMatchObject({ code: 'ENOENT' })
   // Plain catalog reads use this same registered graph. Rich public Note writes
   // above retain their original Desktop owner and cannot use the ordinary leaf.
   expect((await rpc.call('space.ls', { target: {} })).catalog).toEqual(core.spatialCatalog(f.graph))

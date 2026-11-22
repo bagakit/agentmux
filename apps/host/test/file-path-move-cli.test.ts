@@ -185,7 +185,7 @@ it('directory move relocates registered and unregistered original Note history/c
   const actor = { kind: 'user' as const, id: 'original-note-person' }
   const originals = []
   for (const registered of [true, false]) {
-    const noteId = registered ? 'registered-original' : 'unregistered-original', resource = { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'source/' + noteId + '.note.md' }
+    const noteId = registered ? 'registered-original' : 'unregistered-original', resource = { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'source/' + noteId + '.recall.md' }
     const content = 'Original ' + noteId + '\n', revision = noteHistoryRevision(content)
     await writeFile(join(f.root, resource.path), content)
     if (registered) await f.notes.apply({ expectedRevision: 0, operationId: 'register-original-note', change: { kind: 'register', noteId, resource, title: 'Original' } }, actor)
@@ -222,7 +222,7 @@ it('directory move relocates registered and unregistered original Note history/c
     expect(await reopened.readHistoryOperation(original.noteId + '-edit')).toMatchObject({ eventId: original.noteId + '-edit', actor, resource: destination, originalResource: original.resource, content: original.content })
     expect(await reopened.readProvenance({ noteId: original.noteId, resource: destination, revision: original.revision, blockIds: ['original'] })).toMatchObject({ blocks: original.provenance.blocks })
   }
-  expect((await reopened.read()).pages['registered-original']!.resource.path).toBe('destination/registered-original.note.md')
+  expect((await reopened.read()).pages['registered-original']!.resource.path).toBe('destination/registered-original.recall.md')
   expect((await reopened.read()).pages['unregistered-original']).toBeUndefined()
   facts.push({ scenario: 'original-notes-relocation', operationId: input.operationId, originalIds: originals.map(value => value.noteId), creatorsPreserved: true, originalEventsPreserved: true, bodyBytesPreserved: true, noFakeRegistration: true, originalLeaseConsumed: true })
 })
@@ -459,7 +459,7 @@ it('compiled CLI moves 1000 original Notes with a compact pair plan, preserves d
   await mkdir(join(f.root, source))
   const body = (id: string, historical = false) => '---\nschema: agentmux.note.md.v1\nnote-id: ' + id + '\n---\n\nOriginal ' + (historical ? 'historical ' : '') + id + '\n\n^original\n'
   for (let index = 0; index < count; index++) {
-    const id = 'capacity-note-' + String(index).padStart(4, '0'), path = source + '/' + id + '.note.md'
+    const id = 'capacity-note-' + String(index).padStart(4, '0'), path = source + '/' + id + '.recall.md'
     state.pages[id] = { noteId: id, notebookId: 'quick-notes', parentNoteId: null, title: id,
       resource: { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path }, createdAt: 1, updatedAt: 1, sources: [], topics: [] }
     await writeFile(join(f.root, path), body(id))
@@ -468,7 +468,7 @@ it('compiled CLI moves 1000 original Notes with a compact pair plan, preserves d
   const probes = []
   for (const index of [0, count - 1, -1]) {
     const id = 'capacity-note-' + String(Math.max(0, index)).padStart(4, '0'), historical = index === -1
-    const resource = { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: source + '/' + (historical ? 'historical-same-id.note.md' : id + '.note.md') }
+    const resource = { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: source + '/' + (historical ? 'historical-same-id.recall.md' : id + '.recall.md') }
     const content = body(id, historical), revision = noteHistoryRevision(content), eventId = historical ? 'large-historical-event' : 'large-note-event-' + index
     if (historical) await writeFile(join(f.root, resource.path), content)
     const provenance = { noteId: id, resource, revision, blocks: { original: { created: { actor, at: 1 }, lastEdited: { actor, at: 2 } } } }
@@ -501,7 +501,7 @@ it('compiled CLI moves 1000 original Notes with a compact pair plan, preserves d
   expect(Object.keys(actual.pages)).toHaveLength(count)
   expect(await readdir(join(f.root, destination))).toHaveLength(count + 1)
   for (let index = 0; index < count; index++) {
-    const id = 'capacity-note-' + String(index).padStart(4, '0'), path = destination + '/' + id + '.note.md'
+    const id = 'capacity-note-' + String(index).padStart(4, '0'), path = destination + '/' + id + '.recall.md'
     expect(actual.pages[id]!.resource).toEqual({ ...target, path })
     expect(await readFile(join(f.root, path), 'utf8')).toBe(body(id))
   }
@@ -521,7 +521,7 @@ it('compiled CLI moves 1000 original Notes with a compact pair plan, preserves d
   await unlink(operationRecord(f.original.root, input.operationId))
   expect((await f.cli(['move'], input)).body.result.result).toMatchObject({ filesystem: 'unknown', code: 'FILE_MUTATION_RECORD_UNAVAILABLE' })
   expect(nativeMove).toHaveBeenCalledTimes(1)
-  expect((await new core.AgentMuxNotebookStore().read()).pages['capacity-note-0000']!.resource.path).toBe(destination + '/capacity-note-0000.note.md')
+  expect((await new core.AgentMuxNotebookStore().read()).pages['capacity-note-0000']!.resource.path).toBe(destination + '/capacity-note-0000.recall.md')
   facts.push({ scenario: 'compiled-cli-1000-note-compact-plan', count, physicalEntries: count + 1, entries: plan.entries.length, planBytes,
     elapsedMs, duplicateIdDistinctResources: true, allCatalogAndBodyBytesPreserved: true, originalHistoryAndCreatorsPreserved: true,
     originalMemberLossNeverRedispatched: true, nativeMoveCalls: nativeMove.mock.calls.length, destination, freshOwnerProcess: child })

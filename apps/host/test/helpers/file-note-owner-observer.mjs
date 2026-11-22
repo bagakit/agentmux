@@ -8,7 +8,7 @@ const store = new AgentMuxNotebookStore(c.path), state = await store.read()
 assert.equal(Object.keys(state.pages).length, c.count)
 assert.equal((await readdir(join(c.target.workspacePath, c.destination))).length, c.count + 1)
 for (let index = 0; index < c.count; index++) {
-  const id = 'capacity-note-' + String(index).padStart(4, '0'), path = c.destination + '/' + id + '.note.md'
+  const id = 'capacity-note-' + String(index).padStart(4, '0'), path = c.destination + '/' + id + '.recall.md'
   assert.deepEqual(state.pages[id].resource, { ...c.target, path })
   assert.equal(await readFile(join(c.target.workspacePath, path), 'utf8'), '---\nschema: agentmux.note.md.v1\nnote-id: ' + id + '\n---\n\nOriginal ' + id + '\n\n^original\n')
 }

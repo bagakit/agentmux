@@ -31,12 +31,12 @@ async function owner(name: string) {
   const files = new OrdinaryWorkspaceFiles()
   cleanup.push(async () => { await rm(root, { recursive: true, force: true }) })
   await mkdir(join(root, 'zone'), { recursive: true })
-  await writeFile(join(root, 'zone', 'original.note.md'), serializeNoteDocument(newNoteDocument(name + ' ORIGINAL FILE', 'same-note', 'same-block')))
+  await writeFile(join(root, 'zone', 'original.recall.md'), serializeNoteDocument(newNoteDocument(name + ' ORIGINAL FILE', 'same-note', 'same-block')))
   const catalog: AgentMuxSpaceCatalog = { spaces: [{ spaceId: 'same-space', kind: 'folder', hostId: 'local', name, directoryPath: root, projectId: null }],
     zones: [{ zoneId: 'same-zone', workspaceId: 'same-workspace', hostId: 'local', kind: 'directory', directoryPath: join(root, 'zone'), branch: null }],
     tabs: [{ tabId: 'same-tab', zoneId: 'same-zone', workspaceId: 'same-workspace', name: name + ' original tab', regionIds: ['file', 'agent'] }],
     regions: [{ regionId: 'file', tabId: 'same-tab', kind: 'file', agentSessionId: null, runId: null, execution: null,
-      file: { workspaceId: 'same-workspace', path: 'zone/original.note.md', zoneRelativePath: 'original.note.md' } },
+      file: { workspaceId: 'same-workspace', path: 'zone/original.recall.md', zoneRelativePath: 'original.recall.md' } },
     { regionId: 'agent', tabId: 'same-tab', kind: 'agent', agentSessionId: 'same-sid', runId: name + '-run', execution: { hostId: 'local', runtimeId: name + '-runtime', cwd: root } }],
     locations: [{ spaceId: 'same-space', zoneId: 'same-zone', workspaceId: 'same-workspace', displayWorkspaceId: 'same-display', groupId: 'same-group', tabId: 'same-tab', regionId: 'agent' }],
     bindings: [{ spaceId: 'same-space', zoneId: 'same-zone' }], agentPresentation: [{ agentSessionId: 'same-sid', name: name + ' Agent', project: name, detail: '', group: 'results', state: 'done', providerId: 'codex', recap: null }] }

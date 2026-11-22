@@ -125,7 +125,7 @@ async function fixture() {
       start: () => {}, dispose: () => { observers.delete(listener) } } } } })
   await desktop.start(); close.push(() => desktop.stop())
   const local = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path } }); close.push(() => local.dispose())
-  const fileParams = { zoneId: 'original-zone', path: 'original.note.md', expectedResource: { hostId: 'local', workspaceId: workspace.id, workspacePath: workspace.path } }
+  const fileParams = { zoneId: 'original-zone', path: 'original.recall.md', expectedResource: { hostId: 'local', workspaceId: workspace.id, workspacePath: workspace.path } }
   const device = async () => {
     const key = randomBytes(32).toString('base64'), record = await authority.authorizeKey(key)
     const actor = { kind: 'device' as const, id: `${authority.hostId}:${record.deviceId}` }
@@ -206,12 +206,12 @@ it('keeps window operation actors and device subscriptions independent when one 
 
 it('keeps ordinary Unix and authenticated Agent file writes while rejecting wire supplied authority', async () => {
   const f = await fixture()
-  const input = { ...f.fileParams, path: 'local.note.md' }, absent = await f.local.call('file.read', input)
+  const input = { ...f.fileParams, path: 'local.recall.md' }, absent = await f.local.call('file.read', input)
   const created = await f.local.call('file.create', { ...input, expectedResource: absent.resource!, expectedRevision: null,
     content: serializeNoteDocument(newNoteDocument('Local user', 'local-note', 'local-block')) })
   expect(created.result).toMatchObject({ status: 'written', noteProvenance: { blocks: { 'local-block': { created: { actor: localActor } } } } })
   const agent = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.host.server.path }, credentials: f.original.credentials }); close.push(() => agent.dispose())
-  const agentInput = { ...f.fileParams, path: 'agent.note.md' }, agentAbsent = await agent.call('file.read', agentInput)
+  const agentInput = { ...f.fileParams, path: 'agent.recall.md' }, agentAbsent = await agent.call('file.read', agentInput)
   expect(await agent.call('file.create', { ...agentInput, expectedResource: agentAbsent.resource!, expectedRevision: null,
     content: serializeNoteDocument(newNoteDocument('Agent body', 'agent-note', 'agent-block')) })).toMatchObject({ result: { status: 'written',
       noteProvenance: { blocks: { 'agent-block': { created: { actor: { kind: 'agent', id: f.original.credentials.agentSessionId } } } } } } })
