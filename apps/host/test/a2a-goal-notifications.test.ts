@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer } from '@agentmux/core'
@@ -8,13 +7,6 @@ import { GoalAdvanceObserver } from '../src/goal-advance-observer.js'
 import { GoalDelegationOwner } from '../src/goal-delegation-owner.js'
 import { agentPromptCondition } from '../../../packages/core/src/agent-prompt-condition.js'
 import { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue.js'
-
-vi.mock('node:child_process', async original => {
-  const actual = await original<typeof import('node:child_process')>()
-  return { ...actual, fork: ((path: string | URL, args: readonly string[], options: import('node:child_process').ForkOptions) =>
-    actual.fork(String(path).endsWith('/control-endpoint-listener-worker.js')
-      ? fileURLToPath(new URL('../../../packages/core/src/control-endpoint-listener-worker.ts', import.meta.url)) : path, args, options)) as typeof actual.fork }
-})
 
 const cleanup: CrossHostCleanup = []
 afterEach(async () => { vi.useRealTimers(); for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })

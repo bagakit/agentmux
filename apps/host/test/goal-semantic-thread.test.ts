@@ -1,18 +1,9 @@
-import { fileURLToPath } from 'node:url'
 import { readFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 import { sessionSemanticResumeSourceRuns, type AgentMuxAgentSession } from '@agentmux/core'
 import { nativeInputCorrelationKey } from '../../../packages/core/src/native-input-correlation.js'
 import { messagePacketDigest } from '../../../packages/core/src/agent-message-federation.js'
-
-// The private listener is independent of shared dist writes during concurrent builds.
-vi.mock('node:child_process', async original => {
-  const actual = await original<typeof import('node:child_process')>()
-  return { ...actual, fork: ((path: string | URL, args: readonly string[], options: import('node:child_process').ForkOptions) =>
-    actual.fork(String(path).endsWith('/control-endpoint-listener-worker.js')
-      ? fileURLToPath(new URL('../../../packages/core/src/control-endpoint-listener-worker.ts', import.meta.url)) : path, args, options)) as typeof actual.fork }
-})
 
 const cleanup: CrossHostCleanup = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
