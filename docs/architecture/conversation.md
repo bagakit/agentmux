@@ -135,6 +135,7 @@ Hook、Permission、Usage 与问题回答各自单独声明；history reader 可
 Codex 保存的 rollout 由首条 `session_meta` 中的 `history_mode` 声明格式；之后被复制进 fork 的元数据不能改写它（[saved-history.ts](../../packages/providers/src/codex/saved-history.ts) 的 `open`）：
 
 - `history_mode` 为 `paginated` 时，canonical 用户发言是同一 thread、带 turn 的 `event_msg`／`item_completed` 中的 `UserMessage` TurnItem；`response_item` 中 role 为 user 的消息只作为「Model context」过程记录保留原文，内容资格为 private。typed MCP 工具结果中的文件 part 也只在这种格式下提取。
+- 同格式下，已由 `retained_source` 确认自身身份的助手模型记录，若前序有同一原 thread 和回合的完整可读 `AgentMessage` 完成记录且原 ID 不同，则沿原 ID 作为 Model context 保留。实际发言由完成记录提供。分页、精确读取和增量共用该判定，正文及两条各自身份均保留，不产生跨 ID 关联。
 - 其他格式保留各自原有的合同：`response_item` 的用户消息仍是用户发言。
 - 有界的 app-server indexed history（[app-server-native-history.ts](../../packages/providers/src/app-server/native-history.ts)）要求 `thread/read` 返回的 `historyMode` 为 `paginated`，否则页读取报告 `AGENT_SESSION_HISTORY_UNSUPPORTED`，精确记录读取报告记录不受支持；保存的 JSONL 读取不依赖这个 helper。
 
