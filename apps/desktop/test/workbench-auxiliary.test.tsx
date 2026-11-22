@@ -8,6 +8,7 @@ import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { createWorkbenchUserDocument, WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { auxiliaryUserValues } from './helpers/auxiliary-user-values'
 import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture'
+import { fixturePath as _hygiene_fixturePath } from '../../../test/fixture-values.mjs'
 
 const roots: string[] = [], disposers: (() => void | Promise<void>)[] = []
 beforeEach(() => { vi.resetModules(); localStorage.clear(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true) })
@@ -22,7 +23,7 @@ async function host() {
 }
 async function fixture(importOld = false,
   heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts' | 'agentBookmarks' | 'launcher' | 'moteFloating'; enter: () => void; release: Promise<void>; afterRelease?: () => void },
-  values = auxiliaryUserValues()) {
+  values = auxiliaryUserValues(), storedState: Record<string, unknown> = {}) {
   const f = await host()
   const { api } = await import('../src/renderer/src/lib/api')
   const { useAppStore: store, prepareRendererUpdate } = await import('../src/renderer/src/store')
@@ -48,7 +49,7 @@ async function fixture(importOld = false,
     promptSubmissionPredecessor: null, latestOutputBytes: 0, status: { state: 'working', source: 'native-hook', observedAt: 1 },
     capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: true, replyCorrelation: 'none' },
     control: { kind: 'agent', hostId: 'local', agentSessionId: 'original-agent', run: { runId: 'original-run' } } }
-  await f.user.write(JSON.stringify({ state: { activeWorkspaceId: 'original-workspace' }, version: 1,
+  await f.user.write(JSON.stringify({ state: { activeWorkspaceId: 'original-workspace', ...storedState }, version: 1,
     ...(importOld ? {} : { desktopFragments: values.fragments }) }))
   if (importOld) for (const [key, raw] of Object.entries(values.legacy)) localStorage.setItem(key, raw)
   vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => f.user.read())
@@ -521,6 +522,67 @@ it('Mote floating preferences retry from the actual entry and open the exact rem
     expect(owner.readPmoTeamsTopicFloatingState()?.preferenceIssue).toBeUndefined()
     expect(document.activeElement, 'the restored Mote must preserve the later keyboard focus').toBe(editor)
   } finally { release.resolve(); await startup.catch(() => undefined) }
+})
+
+it('avatar configuration handoff leaves startup usable and preserves newer configuration', async () => {
+  const entered = barrier(), release = barrier()
+  const { api } = await import('../src/renderer/src/lib/api')
+  const { useAppStore: store } = await import('../src/renderer/src/store')
+  const { spaceObjectIdentityKey } = await import('../src/renderer/src/lib/space-object-appearance')
+  const iconKey = spaceObjectIdentityKey('local', _hygiene_fixturePath('work/avatar-target'))
+  const oldIcons = { [iconKey]: 'code' }
+  const writeback = vi.spyOn(api.config, 'save').mockImplementation(async config => {
+    entered.resolve(); await release.promise; return config
+  })
+  const startup = fixture(false, undefined, auxiliaryUserValues(), { spaceObjectIcons: oldIcons })
+  try {
+    await entered.promise
+    await vi.waitFor(() => expect(store.getState().loading, 'avatar configuration writeback must not block startup').toBe(false), { timeout: 3000 })
+    const f = await startup
+    expect(f.store.getState().activeWorkspaceId).toBe('original-workspace')
+    expect(f.store.getState().sessions.find(item => item.id === 'original-agent')?.control.run.runId).toBe('original-run')
+    expect(f.store.getState().spaceObjectIcons).toEqual(oldIcons)
+    expect((await f.saved()).state.spaceObjectIcons).toEqual(oldIcons)
+    expect(writeback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ appearance: expect.objectContaining({ spaceObjectIcons: oldIcons }) }), f.config)
+    const unrelatedPublication = { ...f.config, appearance: { ...f.config.appearance, terminalFontSize: 16 } }
+    f.store.getState().setConfig(unrelatedPublication)
+    expect(f.store.getState().spaceObjectIcons).toEqual(oldIcons)
+    const newer = { ...unrelatedPublication, appearance: { ...unrelatedPublication.appearance, spaceObjectIcons: { [iconKey]: 'folder' } } }
+    f.store.getState().setConfig(newer)
+    release.resolve()
+    await writeback.mock.results[0]?.value
+    await Promise.resolve()
+    expect(f.store.getState().config, 'late avatar acknowledgement must keep newer configuration').toBe(newer)
+    expect(f.store.getState().spaceObjectIcons).toEqual(newer.appearance.spaceObjectIcons)
+  } finally { release.resolve(); await startup.catch(() => undefined) }
+})
+
+it('avatar configuration handoff keeps original bytes when the response lacks avatar ownership', async () => {
+  const { api } = await import('../src/renderer/src/lib/api')
+  const { spaceObjectIdentityKey } = await import('../src/renderer/src/lib/space-object-appearance')
+  const iconKey = spaceObjectIdentityKey('local', _hygiene_fixturePath('work/other-avatar-target'))
+  const oldIcons = { [iconKey]: 'book' }
+  const writeback = vi.spyOn(api.config, 'save').mockImplementation(async (config, baseline) => baseline ?? config)
+  const f = await fixture(false, undefined, auxiliaryUserValues(), { spaceObjectIcons: oldIcons })
+  await vi.waitFor(() => expect(f.store.getState().error).toContain('Avatar preservation is unconfirmed'))
+  expect(writeback).toHaveBeenCalledOnce()
+  expect(f.store.getState().spaceObjectIcons).toEqual(oldIcons)
+  await f.prepareRendererUpdate('quit')
+  expect((await f.saved()).state.spaceObjectIcons).toEqual(oldIcons)
+})
+
+it('avatar configuration handoff releases original local custody after a confirmed receipt', async () => {
+  const { api } = await import('../src/renderer/src/lib/api')
+  const { spaceObjectIdentityKey } = await import('../src/renderer/src/lib/space-object-appearance')
+  const iconKey = spaceObjectIdentityKey('local', _hygiene_fixturePath('work/confirmed-avatar-target'))
+  const oldIcons = { [iconKey]: 'folder' }
+  const writeback = vi.spyOn(api.config, 'save').mockImplementation(async submitted => submitted)
+  const f = await fixture(false, undefined, auxiliaryUserValues(), { spaceObjectIcons: oldIcons })
+  await vi.waitFor(() => expect(f.store.getState().config?.appearance.spaceObjectIcons).toEqual(oldIcons))
+  expect(writeback).toHaveBeenCalledOnce()
+  expect(f.store.getState().spaceObjectIcons).toEqual(oldIcons)
+  await f.prepareRendererUpdate('quit')
+  expect((await f.saved()).state).not.toHaveProperty('spaceObjectIcons')
 })
 
 it('quit cannot silently discard current auxiliary input while the original root hydration remains unknown', async () => {
