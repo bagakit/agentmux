@@ -15,6 +15,16 @@ export const CODEX_ACTOR_LIFECYCLE_ENV = 'AGENTMUX_CODEX_ACTOR_LIFECYCLE'
 export const codexFrontendSocketPath = (token: string): string => '/tmp/amxf-' + createHash('sha256').update(token).digest('hex').slice(0, 32) + '.sock'
 const unavailable = (message = 'The original managed frontend control is unconfirmed. The Session, backend and existing input remain available.') =>
   new AgentMuxError(message, 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED')
+const maxControlFrame = 16_384
+
+function writeObservation(socket: Socket, frame: string): void {
+  // A false write result means Node accepted the bytes. Keep a bounded queue for this watcher.
+  if (socket.writableLength + Buffer.byteLength(frame) > socket.writableHighWaterMark + 4 * maxControlFrame) {
+    socket.destroy(unavailable('The frontend observation reader exceeded its pending byte budget.'))
+    return
+  }
+  socket.write(frame)
+}
 type Identity = { actorId: string; lifecycleOperationId: string; processId: number }
 // Keep the declared native-session wire stable for already running actors.
 // The new initialization action has its own frozen capability and target field.
@@ -34,9 +44,10 @@ export async function openCodexFrontendControl(token: string, identity: Identity
     socket.on('error', () => socket.destroy())
     let buffer = '', admitted = false
     socket.setTimeout(10_000, () => { if (!admitted) socket.destroy() })
-    socket.on('data', bytes => {
-      buffer += bytes.toString('utf8')
-      if (buffer.length > 16_384 || admitted) { socket.destroy(); return }
+    socket.setEncoding('utf8')
+    socket.on('data', text => {
+      buffer += text
+      if (buffer.length > maxControlFrame || admitted) { socket.destroy(); return }
       const newline = buffer.indexOf('\n'); if (newline < 0) return
       admitted = true; socket.setTimeout(0)
       void (async () => {
@@ -74,12 +85,12 @@ export async function openCodexFrontendControl(token: string, identity: Identity
   return {
     publish(frontend: AgentTerminalFrontendObservation): void {
       const bytes = JSON.stringify({ frontend }) + '\n'
-      for (const socket of watchers) if (!socket.write(bytes)) { watchers.delete(socket); socket.destroy() }
+      for (const socket of watchers) writeObservation(socket, bytes)
     },
     publishConfiguration(configuration: CodexConfigurationPacket): void {
       const bytes = JSON.stringify({ configuration }) + '\n'
       for (const [socket, nativeSessionId] of configurationWatchers) {
-        if (configuration.nativeSessionId === nativeSessionId && !socket.write(bytes)) { configurationWatchers.delete(socket); socket.destroy() }
+        if (configuration.nativeSessionId === nativeSessionId) writeObservation(socket, bytes)
       }
     },
     async close(): Promise<void> {
@@ -103,11 +114,14 @@ async function connect(context: Pick<Parameters<NonNullable<AgentProvider['obser
     rejectInitial = error => { clearTimeout(timer); reject(error) }
     const fail = (error: unknown) => { clearTimeout(timer); if (!ready) reject(error); else if (!closed) onUnavailable(error instanceof Error ? error.message : String(error)) }
     socket.on('error', fail); socket.on('close', () => { if (!closed) fail(unavailable()) })
-    socket.on('data', bytes => {
+    socket.setEncoding('utf8')
+    socket.on('data', text => {
       try {
-        buffer += bytes.toString('utf8'); if (buffer.length > 16_384) throw unavailable()
+        buffer += text
         for (;;) {
-          const newline = buffer.indexOf('\n'); if (newline < 0) break
+          const newline = buffer.indexOf('\n')
+          if ((newline < 0 ? buffer.length : newline) > maxControlFrame) throw unavailable()
+          if (newline < 0) break
           const packet = JSON.parse(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1)
           if (packet.error) {
             if (method === 'observe-configuration' && packet.errorCode === 'AGENT_CONFIGURATION_OBSERVATION_UNSUPPORTED') throw new AgentMuxError(
