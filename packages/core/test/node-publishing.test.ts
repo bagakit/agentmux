@@ -79,7 +79,7 @@ it('uses two real isolated Core processes and the actual CLI for remote policy, 
     await symlink(outside, join(root, 'escape'));
     const initial = await b.cli(['settings', 'node', 'inspect']);
     expect(initial.code).toBe(0);
-    const policy = { alias: 'real-node-b', shareResources: true, allowedPaths: [root], deniedPaths: [join(root, 'secret')], defaultPath: root };
+    const policy = { alias: 'real-node-b', displayName: 'SampleNode', shareResources: true, allowedPaths: [root], deniedPaths: [join(root, 'secret')], defaultPath: root };
     const input = { expectedRevision: initial.value.result.policyRevision, operationId: 'private-two-core-save', policy };
     const configured = await b.cli(['settings', 'node', 'configure', '--input', '-'], input);
     expect(configured.code, configured.stdout + configured.stderr).toBe(0);
@@ -87,6 +87,7 @@ it('uses two real isolated Core processes and the actual CLI for remote policy, 
     const metadata = await a.cli(['node', 'inspect', '--host', 'remote-b', '--expected-runtime', b.owner.runtimeId]);
     expect(metadata.code, metadata.stdout + metadata.stderr).toBe(0);
     expect(metadata.value.result.node.runtimeId).toBe(b.owner.runtimeId);
+    expect(metadata.value.result.node.displayName).toBe('SampleNode');
     expect(metadata.stdout).not.toContain(b.root);
     const resources = await a.cli(['node', 'resources', '--host', 'remote-b']);
     expect(resources.code, resources.stdout + resources.stderr).toBe(0);

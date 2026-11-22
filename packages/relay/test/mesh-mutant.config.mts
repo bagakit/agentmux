@@ -8,6 +8,7 @@ const root=resolve(import.meta.dirname,'../../..')
 const mode=process.env.RELAY_MESH_MUTANT
 const report=process.env.RELAY_MESH_LOADED
 const mutations:Record<string,[string,string]>={
+  'no-node-profile-forward':['if (from.peerId === body.peerId) {','if (false) {'],
   'origin-signature':['!verifyMesh(rawRecord(record),record.signature,pin.publicKey)','false'],
   'reciprocal-edge':['ab.connectionId!==ba.connectionId||',''],
   'circuit-origin':['!verifyMesh({purpose:\'agentmux-relay-mesh-circuit/1\',networkId:config.networkId,circuitId:p.circuitId,route,edges},p.signature,origin.publicKey)','false'],

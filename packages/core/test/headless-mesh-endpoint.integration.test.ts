@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { generateKeyPair, exportPublicKey } from '@agentmux/relay/e2ee'
 import { createRelayMeshIdentity, startRelayGateway, hashPublisherToken } from '@agentmux/relay/gateway'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
@@ -31,6 +32,16 @@ it('the real headless CLI publishes its original E2EE business endpoint and reta
   if (published.endpoint.state !== 'available') throw Error('Original headless endpoint missing')
   const offer = parseConnectionOffer({ ...published.endpoint.offer, relay })
   await until(() => gateway.resolvePublisher(offer.serverId), Boolean, 'real gateway path to original headless endpoint')
+  const originalNode = await local.call('settings.node.inspect', {})
+  const named = await local.call('settings.node.configure', { operationId: 'publish-original-node-profile',
+    expectedRevision: originalNode.policyRevision, policy: { ...originalNode.policy, displayName: 'LAB-W04', shareMeshProfile: true } })
+  expect(named.operation?.status).toBe('confirmed')
+  await until(() => gateway.inspectMesh(), value => value.publishedNodes?.some(node =>
+    node.runtimeId === scope.owner.runtimeId && node.displayName === 'LAB-W04') === true, 'original headless Node publication')
+  const cli = JSON.parse(execFileSync(process.execPath,
+    [resolve(import.meta.dirname, '../dist/agentmux.js'), '--endpoint', `unix://${scope.socketPath}`, 'mesh', 'inspect'],
+    { env: scope.env, encoding: 'utf8' }))
+  expect(cli.result.network.publishedNodes).toContainEqual(expect.objectContaining({ runtimeId: scope.owner.runtimeId, displayName: 'LAB-W04' }))
   const client = await scope.client()
   const session = await client.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: scope.root, injectAgentMuxGuide: false,
     createOperationId: 'headless-endpoint-agent', commandOverride: resolve(import.meta.dirname, 'fixtures/fake-codex-cli.mjs'), env: { AGENTMUX_FAKE_NATIVE_RECORD: '1' } })
@@ -61,6 +72,8 @@ it('the real headless CLI publishes its original E2EE business endpoint and reta
   expect(devices.mobileAccess.state).toBe('unavailable')
   await expect(local.call('device.link', {})).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   await expect(remote.call('settings.mesh.configure', { expectedRevision: saved.settings.revision, operationId: 'device-must-not-administer', configuration })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(remote.call('settings.node.configure', { expectedRevision: named.policyRevision, operationId: 'device-must-not-rename-node',
+    policy: { ...named.policy, displayName: 'Another device' } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   await expect(remote.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: session.agentSessionId } }, { runtimeFence: { ownerInstanceId: scope.owner.ownerInstanceId, runtimeId: 'another-core-runtime' } })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
   const stranger = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer }, relayKeyPair: generateKeyPair() }); cleanup.push(() => stranger.dispose())
   await expect(stranger.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: session.agentSessionId } })).rejects.toBeDefined()
@@ -81,6 +94,8 @@ it('the real headless CLI publishes its original E2EE business endpoint and reta
   expect(republished.endpoint.offer).toMatchObject({ serverId: offer.serverId, daemonPublicKeyB64: offer.daemonPublicKeyB64 })
   expect(republished.identity).toMatchObject({ peerId: published.identity!.peerId, publicKey: published.identity!.publicKey, epoch: published.identity!.epoch + 1 })
   await until(() => gateway.resolvePublisher(offer.serverId), Boolean, 'restarted original publisher route')
+  await until(() => gateway.inspectMesh(), value => value.publishedNodes?.some(node =>
+    node.peerId === republished.identity?.peerId && node.displayName === 'LAB-W04') === true, 'restarted original Node publication')
   const next = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer }, relayKeyPair: key }); cleanup.push(() => next.dispose())
   const restored = await next.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: session.agentSessionId } })
   expect(restored.session).toMatchObject({ agentSessionId: session.agentSessionId, run: session.run })

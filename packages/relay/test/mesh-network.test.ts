@@ -29,6 +29,33 @@ afterEach(async ({ task }) => {
 });
 const logger: RelayLogger = { child: () => logger, info() { }, warn() { }, debug() { } };
 const keys = () => ({ ...createRelayMeshIdentity(), epoch: 1 });
+it('relays a signed Node profile to a gateway participant without admitting the original peer', async () => {
+  const [origin, gateway, viewer] = [keys(), keys(), keys()];
+  const members = [origin, gateway, viewer].map(({ peerId, publicKey }) => ({ peerId, publicKey }));
+  const networkId = 'profile-discovery';
+  const host = await startRelayGateway({ port: 0, publishers: [], mesh: { networkId, identity: gateway, members,
+    peers: [origin, viewer].map(peer => ({ peerId: peer.peerId, endpoints: [] })) } });
+  cleanup.push(() => host.stop());
+  const peers = [{ peerId: gateway.peerId, endpoints: [{ endpoint: `127.0.0.1:${host.port}`, useTls: false }] }];
+  let displayName = 'SampleNode';
+  const author = createRelayGateway({ publishers: [], mesh: { networkId, identity: origin, members, peers } },
+    async () => ({ runtimeId: 'origin-runtime', displayName, location: null }));
+  cleanup.push(() => author.stop());
+  const reader = createRelayGateway({ publishers: [], mesh: { networkId, identity: viewer,
+    members: members.filter(member => member.peerId !== origin.peerId), peers } });
+  cleanup.push(() => reader.stop());
+  await vi.waitFor(() => expect(reader.inspectMesh().publishedNodes).toEqual([
+    { runtimeId: 'origin-runtime', peerId: origin.peerId, viaPeerId: gateway.peerId, displayName: 'SampleNode', location: null }
+  ]), { timeout: 7000 });
+  expect(reader.inspectMesh().records.some(record => record.originPeerId === origin.peerId)).toBe(false);
+  displayName = 'LAB-W04';
+  author.refreshNodeProfile();
+  await vi.waitFor(() => expect(reader.inspectMesh().publishedNodes?.[0]?.displayName).toBe('LAB-W04'));
+  displayName = '';
+  author.refreshNodeProfile();
+  await vi.waitFor(() => expect(reader.inspectMesh().publishedNodes).toBeUndefined());
+  expect(reader.inspectMesh().peers[0]?.state).toBe('connected');
+});
 it('reports the actual outbound upgrade refusal and clears it when the same peer authenticates', async () => {
   const [device, gateway] = [keys(), keys()];
   const members = [device, gateway].map(({ peerId, publicKey }) => ({ peerId, publicKey }));

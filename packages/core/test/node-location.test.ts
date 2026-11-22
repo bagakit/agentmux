@@ -69,10 +69,15 @@ it('serves only a published location through the real RPC endpoint and preserves
     expect(await rpc.call('node.location', input)).toMatchObject({ location: { ...fixtureSite, source: 'site' }, meshPeer: { networkId: 'network', peerId: 'this-peer' } })
     const initial = await rpc.call('settings.node.inspect', {})
     const mapLocation = { coordinates: '25, -45', label: 'Field office', estimatePublicEgress: false }
-    const saved = await rpc.call('settings.node.configure', { operationId: 'set-map', expectedRevision: initial.policyRevision, policy: { ...initial.policy, mapLocation } })
+    const saved = await rpc.call('settings.node.configure', { operationId: 'set-map', expectedRevision: initial.policyRevision,
+      policy: { ...initial.policy, displayName: 'LAB-W04', shareMeshProfile: true, mapLocation } })
     expect(saved.operation?.status).toBe('confirmed')
+    expect(saved.node.displayName).toBe('LAB-W04')
     const after = await owner().call('node.location', input)
+    expect(after.node.displayName).toBe('LAB-W04')
     expect(after.location).toEqual({ latitude: 25, longitude: -45, source: 'node', label: 'Field office' })
+    expect(await owner().meshProfile()).toEqual({ runtimeId: 'original', displayName: 'LAB-W04',
+      location: { latitude: 25, longitude: -45, source: 'node', label: 'Field office', accuracyKm: 80 } })
     await expect(rpc.call('node.location', { ...input, expectedRuntimeId: 'elsewhere' })).rejects.toMatchObject({ code: 'NODE_RUNTIME_MISMATCH' })
     expect(() => parseNodePublishingResult('node.location', after, { ...input, expectedRuntimeId: 'elsewhere' })).toThrow()
     expect(await rpc.call('node.inspect', input)).not.toHaveProperty('location')
@@ -83,8 +88,10 @@ it('serves only a published location through the real RPC endpoint and preserves
     expect(lookup).not.toHaveBeenCalled()
     expect((await rpc.call('node.location', input)).location).toEqual({ latitude: 35, longitude: 140, label: 'Example', source: 'public-egress', accuracyKm: 100 })
     expect(lookup).toHaveBeenCalledExactlyOnceWith('https://get.geojs.io/v1/ip/geo.json', expect.objectContaining({ signal: expect.anything() }))
-    await rpc.call('settings.node.configure', { operationId: 'stop-egress', expectedRevision: next.policyRevision, policy: { ...next.policy, mapLocation: { ...publicPolicy, estimatePublicEgress: false } } })
+    await rpc.call('settings.node.configure', { operationId: 'stop-egress', expectedRevision: next.policyRevision,
+      policy: { ...next.policy, shareMeshProfile: false, mapLocation: { ...publicPolicy, estimatePublicEgress: false } } })
     expect((await rpc.call('node.location', input)).location).toBeNull()
+    expect(await owner().meshProfile()).toEqual({ runtimeId: 'original', displayName: '', location: null })
     expect(lookup).toHaveBeenCalledTimes(1)
   } finally { await rpc?.dispose(); await server.stop(); await rm(root, { recursive: true, force: true }) }
 })
