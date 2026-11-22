@@ -17,8 +17,9 @@ export type RecoveryQueueOptions = Readonly<{
 type Group = {
   waiting: Map<string, RecoveryCandidate>
   active: boolean
-  interval: number
+  interval?: number
   nextCheckAt: number
+  earliestDue?: number
 }
 
 /** In-memory scheduling only. A callback must settle when its actual check releases resources. */
@@ -30,26 +31,38 @@ export class RecoveryQueue {
   private timer: ReturnType<typeof setTimeout> | undefined
   private wakeAt: number | undefined
   private closed = false
+  private readonly schedule: RecoveryQueueOptions
 
   constructor(
-    private readonly schedule: RecoveryQueueOptions,
+    schedule: RecoveryQueueOptions,
     private readonly check: (candidate: RecoveryCandidate) => Promise<RecoveryCheck>,
     private readonly failed: (candidate: RecoveryCandidate, error: unknown) => void
-  ) {}
+  ) {
+    if (!Number.isSafeInteger(schedule.concurrency) || schedule.concurrency < 1 ||
+        ![schedule.dispatchIntervalMs, schedule.quietIntervalMs, schedule.progressIntervalMs]
+          .every(interval => Number.isSafeInteger(interval) && interval > 0) ||
+        schedule.progressIntervalMs > schedule.quietIntervalMs) {
+      throw new RangeError('Recovery queue requires positive integer concurrency and intervals, with progress no slower than quiet pacing')
+    }
+    this.schedule = { ...schedule }
+  }
 
   offer(candidate: RecoveryCandidate): void {
     if (this.closed) return
     const prior = this.candidates.get(candidate.key)
     if (prior?.operation === candidate.operation && prior.dependency === candidate.dependency &&
         prior.notBefore === candidate.notBefore) return
+    const entry = Object.freeze({ ...candidate })
+    if (entry.notBefore !== undefined && (!Number.isSafeInteger(entry.notBefore) || entry.notBefore < 0)) {
+      throw new RangeError('Recovery candidate notBefore must be a non-negative integer timestamp')
+    }
     if (prior) this.remove(prior.key)
     const now = Date.now()
-    const group = this.group(candidate.dependency, candidate.notBefore === undefined ? now + this.schedule.quietIntervalMs : now)
-    this.candidates.set(candidate.key, candidate)
-    group.waiting.set(candidate.key, candidate)
+    const group = this.group(entry.dependency, now, entry.notBefore === undefined ? this.schedule.quietIntervalMs : 0)
+    this.candidates.set(entry.key, entry)
+    this.addWaiting(group, entry)
     if (!group.active && this.active < this.schedule.concurrency) {
-      const at = Math.max(group.nextCheckAt, this.nextDispatchAt, candidate.notBefore ?? 0)
-      if (this.wakeAt === undefined || at < this.wakeAt) this.arm(at)
+      this.wakeBy(Math.max(group.nextCheckAt, this.nextDispatchAt, entry.notBefore ?? 0))
     }
   }
 
@@ -58,15 +71,15 @@ export class RecoveryQueue {
     if (this.closed || this.active >= this.schedule.concurrency) return
     const now = Date.now(), group = this.groups.get(dependency)
     if (now < this.nextDispatchAt || group?.active || group?.waiting.size || (group && now < group.nextCheckAt)) return
-    const queued = this.next(now)
-    if (queued && queued.at <= now) return
-    const acquired = group ?? this.group(dependency, now)
+    // A future alarm proves no queued item can start now.
+    if (this.wakeAt !== undefined && this.wakeAt <= now && this.next(now).ready) return
+    const acquired = this.group(dependency, now)
     this.begin(dependency, acquired)
     let held = true
     return result => {
       if (!held) return
       held = false
-      this.complete(dependency, acquired, result)
+      this.complete(acquired, result)
     }
   }
 
@@ -83,9 +96,12 @@ export class RecoveryQueue {
     if (!candidate) return
     this.candidates.delete(key)
     const group = this.groups.get(candidate.dependency)!
-    group.waiting.delete(key)
-    this.releaseGroup(candidate.dependency, group)
-    if (!this.candidates.size) this.arm(undefined)
+    this.removeWaiting(group, candidate)
+    if (!group.active && !group.waiting.size) {
+      if (group.interval === undefined || group.nextCheckAt <= Date.now()) this.groups.delete(candidate.dependency)
+      else this.wakeBy(group.nextCheckAt)
+    }
+    if (!this.groups.size) this.arm(undefined)
   }
 
   close(): void {
@@ -95,43 +111,64 @@ export class RecoveryQueue {
     clearTimeout(this.timer)
   }
 
-  private group(dependency: string, nextCheckAt: number): Group {
+  private group(dependency: string, now: number, initialDelay = 0): Group {
     const existing = this.groups.get(dependency)
-    if (existing) return existing
-    const group = { waiting: new Map<string, RecoveryCandidate>(), active: false,
-      interval: this.schedule.quietIntervalMs, nextCheckAt }
+    if (existing && (existing.active || existing.waiting.size || existing.nextCheckAt > now)) return existing
+    const group = { waiting: new Map<string, RecoveryCandidate>(), active: false, nextCheckAt: now + initialDelay }
     this.groups.set(dependency, group)
     return group
   }
 
-  private releaseGroup(dependency: string, group: Group): void {
-    if (!group.active && !group.waiting.size) this.groups.delete(dependency)
+  private addWaiting(group: Group, candidate: RecoveryCandidate): void {
+    const due = candidate.notBefore ?? 0
+    if (!group.waiting.size) group.earliestDue = due
+    else if (group.earliestDue !== undefined) group.earliestDue = Math.min(group.earliestDue, due)
+    group.waiting.set(candidate.key, candidate)
   }
 
-  private next(now: number): { candidate: RecoveryCandidate; group: Group; at: number } | undefined {
-    let next: { candidate: RecoveryCandidate; group: Group; at: number } | undefined
-    if (this.active >= this.schedule.concurrency) return
-    for (const group of this.groups.values()) {
+  private removeWaiting(group: Group, candidate: RecoveryCandidate): void {
+    if (group.waiting.delete(candidate.key) && (candidate.notBefore ?? 0) === group.earliestDue) group.earliestDue = undefined
+  }
+
+  private dueAt(group: Group): number {
+    if (group.earliestDue !== undefined) return group.earliestDue
+    let earliest = Infinity
+    for (const candidate of group.waiting.values()) {
+      earliest = Math.min(earliest, candidate.notBefore ?? 0)
+      if (earliest === 0) break
+    }
+    group.earliestDue = earliest
+    return earliest
+  }
+
+  private next(now: number): { ready?: { candidate: RecoveryCandidate; group: Group }; at?: number } {
+    let next = Infinity
+    const hasCapacity = this.active < this.schedule.concurrency
+    for (const [dependency, group] of this.groups) {
       if (group.active) continue
-      const oldest = group.waiting.values().next().value
-      if (!oldest) continue
-      const at = Math.max(group.nextCheckAt, this.nextDispatchAt)
-      if (at <= now && (oldest.notBefore ?? 0) <= now) return { candidate: oldest, group, at }
-      if (oldest.notBefore === undefined) {
-        if (!next || at < next.at) next = { candidate: oldest, group, at }
+      if (!group.waiting.size) {
+        if (group.nextCheckAt <= now) this.groups.delete(dependency)
+        else next = Math.min(next, group.nextCheckAt)
         continue
       }
-      for (const candidate of group.waiting.values()) {
-        const due = Math.max(at, candidate.notBefore ?? 0)
-        if (due <= now) return { candidate, group, at: due }
-        if (!next || due < next.at) next = { candidate, group, at: due }
+      if (!hasCapacity) continue
+      const at = Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group))
+      if (at <= now) {
+        for (const candidate of group.waiting.values()) {
+          if ((candidate.notBefore ?? 0) <= now) return { ready: { candidate, group }, at }
+        }
       }
+      next = Math.min(next, at)
     }
-    return next
+    return next === Infinity ? {} : { at: next }
   }
 
   private wake(): void {
-    if (!this.closed) this.arm(this.next(Date.now())?.at)
+    if (!this.closed) this.arm(this.next(Date.now()).at)
+  }
+
+  private wakeBy(at: number): void {
+    if (this.wakeAt === undefined || at < this.wakeAt) this.arm(at)
   }
 
   private arm(at: number | undefined): void {
@@ -141,9 +178,9 @@ export class RecoveryQueue {
     if (at === undefined) return
     this.timer = setTimeout(() => {
       this.wakeAt = undefined
-      const now = Date.now(), due = this.next(now)
-      if (due && due.at <= now) void this.run(due.candidate, due.group)
-      else this.wake()
+      const next = this.next(Date.now())
+      if (next.ready) void this.run(next.ready.candidate, next.ready.group)
+      else this.arm(next.at)
     }, Math.min(0x7fffffff, Math.max(0, at - Date.now())))
     this.timer.unref()
   }
@@ -155,24 +192,27 @@ export class RecoveryQueue {
     this.groups.delete(dependency)
     this.groups.set(dependency, group)
     this.nextDispatchAt = Date.now() + this.schedule.dispatchIntervalMs
-    this.wake()
   }
 
-  private complete(dependency: string, group: Group, result: RecoveryCheck): void {
+  private complete(group: Group, result: RecoveryCheck): void {
+    const wasFull = this.active === this.schedule.concurrency
     this.active--
     group.active = false
     if (this.closed) return
+    const interval = group.interval ?? this.schedule.quietIntervalMs
     group.interval = result === 'progress'
-      ? Math.max(this.schedule.progressIntervalMs, Math.ceil(group.interval / 2))
-      : result === 'waiting' || result === 'stalled' ? this.schedule.quietIntervalMs : group.interval
+      ? Math.max(this.schedule.progressIntervalMs, Math.ceil(interval / 2))
+      : result === 'waiting' || result === 'stalled' ? this.schedule.quietIntervalMs : interval
     group.nextCheckAt = Date.now() + group.interval
-    this.releaseGroup(dependency, group)
-    this.wake()
+    if (wasFull) this.wake()
+    else if (group.waiting.size) this.wakeBy(Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group)))
+    else this.wakeBy(group.nextCheckAt)
   }
 
   private async run(candidate: RecoveryCandidate, group: Group): Promise<void> {
-    group.waiting.delete(candidate.key)
+    this.removeWaiting(group, candidate)
     this.begin(candidate.dependency, group)
+    this.wake()
     let outcome: RecoveryCheck = 'waiting'
     try {
       outcome = await this.check(candidate)
@@ -180,10 +220,10 @@ export class RecoveryQueue {
       this.failed(candidate, error)
     } finally {
       if (this.current(candidate)) {
-        if (outcome === 'waiting') group.waiting.set(candidate.key, candidate)
+        if (outcome === 'waiting') this.addWaiting(group, candidate)
         else this.candidates.delete(candidate.key)
       }
-      this.complete(candidate.dependency, group, outcome)
+      this.complete(group, outcome)
     }
   }
 }
