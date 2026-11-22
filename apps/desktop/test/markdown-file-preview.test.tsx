@@ -32,6 +32,22 @@ const preview = (content: string) => <SourceFilePreview kind="markdown" regionId
   path="docs/README.md" content={content} visible openReference={vi.fn()} openHttpLink={vi.fn()} />
 const render = async (content: string) => { await act(async () => root.render(preview(content))); await tick() }
 
+it('places Find with the available document controls and keeps it reachable without headings or layout settings', async () => {
+  useAppStore.setState({ config: config() })
+  await render('# Field notes')
+  const labels = () => [...host.querySelectorAll('.md-document-tools button')].map(button => button.getAttribute('aria-label'))
+  expect(labels()).toEqual(['Reading layout', 'Show document outline', 'Find in loaded Markdown preview'])
+  await act(async () => useAppStore.setState({ config: null }))
+  await render('Just the text')
+  expect(labels()).toEqual(['Find in loaded Markdown preview'])
+  const trigger = host.querySelector<HTMLButtonElement>('.md-document-tools .reading-find__trigger')!
+  await act(async () => { trigger.focus(); trigger.click() }); await tick()
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  expect(document.activeElement).toBe(search)
+  await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); await tick()
+  expect(document.activeElement).toBe(trigger)
+})
+
 it('passes the real remote image port: HTTPS README badges load lazily without a referrer, other schemes stay text', async () => {
   useAppStore.setState({ config: config() })
   await render('![Badge](https://img.shields.io/badge/a-b-green) ![Plain](http://insecure.example/a.png) <img src="https://img.shields.io/badge/c" alt="Html badge">')
