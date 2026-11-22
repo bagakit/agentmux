@@ -334,12 +334,13 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
     if (result.state !== 'applied') throw Error('Original sharing intent not applied: ' + JSON.stringify(result))
     return result.binding
   }
-  async function reply(agentSessionId: string, id: string, text: string) {
+  async function reply(agentSessionId: string, id: string, text: string | readonly string[]) {
     const session = await original.client.readAgentSession(agentSessionId), source = session!.nativeHandle!
     if (source.kind !== 'provider') throw new Error('Original native source is missing')
     if (!source.transcriptPath && nativeProvider === 'grok') source.transcriptPath = join(grokHome, 'sessions', encodeCwdDirname(session!.workspacePath), source.sessionId, 'updates.jsonl')
     if (!source.transcriptPath) throw new Error('Original native path is missing')
-    await appendFile(source.transcriptPath, nativeProvider === 'grok' ? [grokChunk(source.sessionId, text, id), grokDone(source.sessionId, id)].map(row => JSON.stringify(row)).join('\n') + '\n' : JSON.stringify({ sessionId: source.sessionId, uuid: id, type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n')
+    const parts = typeof text === 'string' ? [text] : text
+    await appendFile(source.transcriptPath, nativeProvider === 'grok' ? [grokChunk(source.sessionId, parts.join('\n'), id), grokDone(source.sessionId, id)].map(row => JSON.stringify(row)).join('\n') + '\n' : JSON.stringify({ sessionId: source.sessionId, uuid: id, type: 'assistant', message: { role: 'assistant', content: parts.map(part => ({ type: 'text', text: part })) } }) + '\n')
   }
   return { ...original, shareMain, setExecutionReplyRoute(enabled: boolean) { executionReplyRoute = enabled }, coldExecutionOwnerObservation() {
       if (!executionReader) throw Error('No original remote execution reader')

@@ -149,6 +149,9 @@ it('applies four original group reply modes and carries original history guidanc
   await f.reply(recipient, 'required-relevant-answer', 'A real reply to the mention')
   await vi.waitFor(() => expect(f.wire.effects).toContainEqual(expect.objectContaining({ room: 'relevant-room', text: 'A real reply to the mention' })))
   expect(f.wire.effects.some(effect => effect.text.includes('group-no-reply'))).toBe(false)
+  await f.reply(recipient, 'quoted-marker-answer', [marker, 'That line is a protocol example in this reply.'])
+  await vi.waitFor(() => expect(f.wire.effects).toContainEqual(expect.objectContaining({ room: 'relevant-room',
+    text: expect.stringMatching(/group-no-reply[\s\S]*That line is a protocol example in this reply\./u) })))
 
   await setup('adaptive-room', 'adaptive')
   expect(await post('undetermined', 'adaptive-room')).toBe(202); await ignored('undetermined', 'MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED')
