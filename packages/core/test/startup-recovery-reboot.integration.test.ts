@@ -27,6 +27,20 @@ it.runIf(process.platform === 'darwin')('restores the original native Session an
   const original = await sdk.statusAgent(f.original.agentSessionId)
   // A Core owner restart must leave its healthy native process and input usable.
   await sdk.dispose(); await f.scope.restart(); sdk = await f.scope.client()
+  const healthyRuns = await sdk.listRuns(), healthyFrontends = await f.starts()
+  const healthyInputs = await readFile(f.native, 'utf8')
+  const retained = healthyRuns.find(run => run.runId === original.run.runId)!
+  expect(retained.acceptedInputBytes).not.toBeNull()
+  const checked = await sdk.ensureAgentContinuity({ agentSessionId: f.original.agentSessionId, expectedRun: original.session.run,
+    operationId: 'startup-healthy-original', trigger: 'startup' })
+  expect(checked).toMatchObject({ kind: 'reattachable', previousRun: original.session.run,
+    session: { agentSessionId: f.original.agentSessionId, nativeHandle: original.session.nativeHandle },
+    run: { runId: original.run.runId, pid: original.run.pid, state: 'running' } })
+  const afterCheck = await sdk.listRuns()
+  expect(afterCheck.map(run => run.runId).sort()).toEqual(healthyRuns.map(run => run.runId).sort())
+  expect(afterCheck.find(run => run.runId === retained.runId)?.acceptedInputBytes).toBe(retained.acceptedInputBytes)
+  expect(await f.starts()).toEqual(healthyFrontends)
+  expect(await readFile(f.native, 'utf8')).toBe(healthyInputs)
   const healthy = await sdk.reattachAgent(f.original.agentSessionId, 0, 'raw')
   expect(healthy.session.run).toEqual(original.session.run)
   expect((await sdk.statusAgent(f.original.agentSessionId)).run).toMatchObject({ runId: original.run.runId, pid: original.run.pid, state: 'running' })
