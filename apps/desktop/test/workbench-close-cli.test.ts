@@ -496,8 +496,12 @@ async function sourceViewCloseJourney(entry: string) {
   }
   if (entry === 'focus-location-cancel') {
     try {
-      const cancel = () => document.querySelector<HTMLButtonElement>('.confirmation-dialog[aria-busy="true"] .confirmation-dialog__cancel')
-      await vi.waitFor(() => expect(cancel()).not.toBeNull())
+      const cancel = () => document.querySelector<HTMLButtonElement>('.confirmation-dialog .confirmation-dialog__cancel')
+      await vi.waitFor(() => {
+        expect(calls.mock.calls.some(([method]) => method === 'closeLocations')).toBe(true)
+        expect(cancel(), document.querySelector('.confirmation-dialog')?.outerHTML ?? 'Source close dialog is absent').not.toBeNull()
+      })
+      expect(cancel()?.closest('[role=dialog]')?.getAttribute('aria-busy')).toBe('true')
       expect(cancel()?.disabled).toBe(false)
       await act(async () => cancel()!.click())
       expect(document.querySelector('.confirmation-dialog')).toBeNull()
