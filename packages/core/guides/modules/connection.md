@@ -14,6 +14,11 @@ receipts. Managed Agents authenticate with their original Session capability, ne
 
 When the original input offers an explicit private reply, use
 `amux connection reply --source MID --operation-id ID --text TEXT`.
+Add `--mention-back` to explicitly mention the requester. In a shared group,
+use `amux connection reply --source MID --operation-id ID --mention-back`
+before writing the final answer in the Agent conversation. Use `--mention USER_ID`
+for another confirmed member of that group. The final answer follows its shared
+timeline and the Connector attaches the selection when it proves the original turn.
 Keep the same MID and operation ID for `amux connection reply inspect`.
 The Host derives the original audience. An operation can be saved while
 its delivery is still pending or unconfirmed.

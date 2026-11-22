@@ -108,7 +108,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 私聊诊断沿现有 `space.mote.chat.diagnose` 返回准确原入站的可选 `reply`。仅原人或设备读取此有界、无正文的投影，来源为同一 Connector 上该入站最近保存的显式回复及其原 Outbox。分片数来自原操作，已确认数量来自平台回执。群的发布窗口维持原归属。
 
-`connection.reply` 和 `connection.reply.inspect` 以原外部输入的 Core MID 和操作 ID 寻址。原收件 Agent 提交显式正文，Core 验证原收件身份和托管路由，原 Connector 沿[单请求回复授权](../design/behavior/conversation-channels.md#消息对应与独立交付)处理。当前范围为 Mote 创建者私聊的 Main。调用结果包含原 MID、操作 ID、完整有序的分片操作 ID 和已观察的分片投递。只有 ID 而无观察时，该分片仍待核对。查询只读，仅返回调用者可核对的原操作。查询失败不能证明回复未施效。冻结的 `space.mote.chat` 回复和查询仍指向同一操作。
+`connection.reply` 和 `connection.reply.inspect` 以原外部输入的 Core MID 和操作 ID 寻址。Core 验证原收件身份和原托管路由，原 Connector 沿[单请求回复授权](../design/behavior/conversation-channels.md#消息对应与独立交付)处理。Mote 创建者私聊提交 `body`，可附 `mention: {kind: "requester"}` 或 `{kind: "user", userId}`。共享群提交 `mention` 并由原时间线承担正文。CLI 分别用 `--text`、`--mention-back`、`--mention` 表达。跨 Host 的精确转发保留同一 MID、原 ingress 和调用者的执行 Runtime。持有 ingress ID 不授予权限。
+
+私聊返回完整有序的分片操作 ID。共享群返回 `publication` 为 `awaiting-final`、`attached` 或 `not-attached`，附加成功后返回承载提及的准确分片操作 ID。只有 ID 而无观察时，该分片仍待核对。投递 `address` 保存请求的原生引用和可选提及。确认回执的 `mapping.address` 仅包含平台已确认的字段。飞书、Discord 和 Telegram 由各自适配器解释这些事实。查询只读，查询失败不证明回复未施效。冻结的 `space.mote.chat` 操作仍指向原投递。
 
 方法：`connection.delivery.inspect/ls/retry`、`connection.delivery.source.recover`。合同：[connection-delivery-contract](../../packages/core/src/connection-delivery-contract.ts)。行为要求见[共同来源与双向交付](../design/behavior/conversation-channels.md#共同来源与双向交付)。
 
