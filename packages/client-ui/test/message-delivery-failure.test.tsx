@@ -32,7 +32,15 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() })
 const render = async (node: ReactNode) => { await act(async () => root.render(node)) }
+async function reveal(selector: string) {
+  const details = container.querySelector<HTMLDetailsElement>(selector)!
+  if (!details.open) await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+}
 async function click(label = '复制诊断摘要') {
+  if (label === '复制完整资料') {
+    await reveal('.message-delivery-failure__details')
+    if (!container.querySelector('[data-embedded]')) await reveal('.message-delivery-failure__original')
+  }
   const button = [...container.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === label || button.textContent === label)
   expect(button).toBeDefined(); await act(async () => button!.click())
 }
@@ -65,6 +73,7 @@ it('the compact host presentation folds explanations without clipping original d
   await click(); expect(container.querySelector('[data-copy-state]')!.getAttribute('data-copy-state')).toBe('copied')
   const report = copy.mock.calls[1]![0]
   expect(report).toBe(messageDeliveryDiagnosticReport({ error, logId, log: diagnostic }))
+  await reveal('.message-delivery-failure__details')
   expect(container.querySelector('[aria-label="诊断摘要"]')!.textContent).toBe(report)
   for (const value of [logId, 'original-host', 'original-session', 'original-run', 'original-operation', 'previous-submission']) expect(report).toContain(value)
   expect(retry).not.toHaveBeenCalled()
@@ -97,6 +106,7 @@ it('shows confirmed recovery failure without opening technical details or sugges
   await render(<MessageDeliveryFailure compact context="tool" error={error} copyText={async () => true} onRetry={vi.fn()} />)
   expect(container.querySelector('[role="alert"]')?.textContent).toContain('消息未送出 · 尚未确认原会话的续接标识')
   expect(container.querySelector('details')?.open).toBe(false)
+  await reveal('.message-delivery-failure__details')
   expect(container.querySelector('[aria-label="诊断摘要"]')?.textContent).toContain('original-log')
   expect([...container.querySelectorAll('button')].some(button => button.textContent === '重试')).toBe(false)
   expect(presentMessageDeliveryFailure({ error, inputUnconfirmed: true })).toMatchObject({ kind: 'unknown' })
@@ -168,6 +178,23 @@ it('keeps named copy actions ahead of the diagnostic text and reports a failure 
   expect(copy.mock.calls[0]![0]).toBe(copy.mock.calls[1]![0])
   expect(JSON.parse(copy.mock.calls[1]![0]).inputReceipt).toEqual(inputReceipt)
   expect(retry).not.toHaveBeenCalled()
+})
+
+it('reads full diagnostic facts only on demand and reuses them through clipboard feedback', async () => {
+  const readOriginal = vi.fn(() => 'original native details')
+  const error = Object.defineProperty(failure(), 'nativeFact', { get: readOriginal })
+  const copy = vi.fn<(text: string) => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  await render(<MessageDeliveryFailure embedded error={error} copyText={copy} />)
+  expect(readOriginal).not.toHaveBeenCalled()
+  await reveal('.message-delivery-failure__details')
+  await click()
+  expect(readOriginal).not.toHaveBeenCalled()
+  await click('复制完整资料')
+  await click('复制完整资料')
+  await reveal('.message-delivery-failure__original')
+  expect(readOriginal).toHaveBeenCalledTimes(1)
+  expect(container.querySelector('[aria-label="完整诊断原文"]')?.textContent).toBe(copy.mock.calls[2]![0])
+  expect(JSON.parse(copy.mock.calls[2]![0]).error.nativeFact).toBe('original native details')
 })
 
 it('cannot let an old delayed clipboard completion acknowledge a different report', async () => {
