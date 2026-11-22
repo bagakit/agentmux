@@ -26,6 +26,8 @@ const mutations: Record<string, { file: string; before: string; after: string }>
     after: 'const flight = writes.get(key)?.request ?? reads.get(key)' },
   'source-inspection-waits-to-settle-batch': { file: 'lib/source-workbench-close-background.ts',
     before: 'write.finish(applied)', after: 'if (!reading) write.finish(applied)' },
+  'source-read-error-erases-result': { file: 'lib/source-workbench-close-background.ts',
+    before: 'if (!reading || mayPublishIncompleteRead()) {', after: 'if (!reading || started === current()) {' },
   'repeat-restart-on-inspect': { file: 'lib/agent-operation-feedback.ts',
     before: "original.operationId, mode === 'inspect')", after: "original.operationId, false)" },
   'wrong-stop-receipt': { file: 'lib/agent-operation-feedback.ts', before: 'receipt.expectedRun.runId !== control.run.runId', after: 'false' },

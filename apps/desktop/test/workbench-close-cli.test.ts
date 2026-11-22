@@ -475,6 +475,7 @@ async function sourceViewCloseJourney(entry: string) {
   const focusClose = entry !== 'tab-x' && entry !== 'region-x'
   const verifyInFlight = entry === 'focus-verify-inflight' || entry.startsWith('focus-batch-verify-')
   let appliedBeforeReply: Core.SpaceCloseReceipt | undefined
+  let inspectionUnavailable = false
   const holdCheckpoint = entry === 'focus-menu' || entry === 'tab-x'
   let letSave: () => void = () => {}
   const savePermission = holdCheckpoint ? new Promise<void>(done => { letSave = done }) : undefined
@@ -495,6 +496,8 @@ async function sourceViewCloseJourney(entry: string) {
   const holdLocation = entry === 'focus-location-cancel' ? new Promise<void>(done => { releaseLocation = done }) : undefined
   let reconcileFirstClose = entry === 'focus-batch-reconciled'
   const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input, signal) => {
+    if (inspectionUnavailable && method === 'close' && (input as { method: string }).method === 'space.close.inspect')
+      throw Error('The original receipt reader is temporarily unavailable')
     if (entry === 'focus-location-failure' && method === 'closeLocations') throw Error('The original display position observation is unavailable.')
     if (method === 'closeLocations') await holdLocation
     if (!verifyInFlight && method === 'close' && (input as { method: string }).method === 'space.close.apply') await holdApply
@@ -639,6 +642,11 @@ async function sourceViewCloseJourney(entry: string) {
     if (partial) {
       await expect(calls.mock.results[calls.mock.calls.indexOf(apply()[0]!)]!.value).rejects.toThrow('Original write acknowledgement was lost')
       expect(node.querySelector('[data-kind="source-close"][data-phase="partial"]')).not.toBeNull()
+      const { inspectAgentOperation } = await import('../src/renderer/src/lib/agent-operation-feedback.js')
+      const retained = Object.values(observer.getState().agentOperations).find(operation => operation.operationId === appliedBeforeReply!.operationId)!
+      inspectionUnavailable = true
+      await act(async () => { await inspectAgentOperation(retained) })
+      expect(Object.values(observer.getState().agentOperations).find(operation => operation.operationId === retained.operationId)?.phase).toBe('partial')
     } else if (entry === 'focus-batch-lost') {
       await vi.waitFor(() => expect(request.dataset.closeActive).toBe('false'))
       expect(locations()).toHaveLength(1)
