@@ -1,7 +1,7 @@
 import { Agent as HttpAgent, type ClientRequestArgs } from 'node:http'
 import { Agent as HttpsAgent } from 'node:https'
 import { HttpsProxyAgent } from 'https-proxy-agent'
-import { Agent as DirectDispatcher, Client, ProxyAgent, type Dispatcher } from 'undici'
+import { Agent as DirectDispatcher, Pool, ProxyAgent, type Dispatcher } from 'undici'
 import type { DiscordHttpOptions } from './client.js'
 
 /** Resolves only the original Host policy. The URL is the SDK's actual destination. */
@@ -49,7 +49,7 @@ export class DiscordEgress {
         const previous = this.proxy
         const url = proxy.href, token = proxyAuthorization(proxy)
         this.proxy = { url, dispatcher: new ProxyAgent({ uri: proxy.href, ...(token ? { token } : {}),
-          clientFactory: (origin, options) => new Client(origin, options).compose(classifyConnect) }) }
+          clientFactory: (origin, options) => new Pool(origin, options).compose(classifyConnect) }) }
         void previous?.dispatcher.close().catch(() => {})
       }
       return request(url, { ...init, dispatcher: proxy ? this.proxy!.dispatcher : this.direct })
