@@ -664,7 +664,7 @@ it('authenticated Mobile pages the original captured stream beyond the recent wi
   })
   await vi.waitFor(() => expect(button(view.element, '更早消息').disabled).toBe(false))
   await click(button(view.element, '更早消息'))
-  await vi.waitFor(() => expect(onStatusChange.mock.calls.at(-1)?.[0].readingIssue).toContain('Conversation data changed scope, version or shape.'))
+  await vi.waitFor(() => expect(onStatusChange.mock.calls.at(-1)?.[0].readingIssue).toContain('Relative conversation data requires its exact accepted window.'))
   expect([...view.element.querySelectorAll<HTMLElement>('[data-message-id^="captured:retained-mobile:"]')].map(node => node.dataset.messageId?.slice(9))).toEqual(originalIds)
   expect(editor(view.element).textContent).toContain('Original retained draft')
   foreignSource = false
