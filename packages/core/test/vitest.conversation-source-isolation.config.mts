@@ -8,7 +8,7 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-source
   name: 'source-isolation-proof', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     const mutation = process.env.AGENTMUX_ISOLATION_MUTATION
-    const owner = mutation === 'reject-rebound-view' ? 'client.ts' : 'conversation-reader.ts'
+    const owner = mutation === 'reject-rebound-view' ? 'client.ts' : mutation === 'ignore-peer-cut' ? 'conversation-changes.ts' : 'conversation-reader.ts'
     if (path !== 'packages/core/src/' + owner) return
     const edits: Record<string, [string, string]> = {
       'reject-rebound-view': ["const acceptedView = input.view && ('checkpoint' in input ? !input.through && !input.recover :", "const acceptedView = input.view && ('checkpoint' in input ? false :"],
@@ -20,7 +20,8 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-source
       'ignore-ordered-range': ['index > 0 && record.sequence <= page.records[index - 1]!.sequence', 'false'],
       'ignore-position-witness': ['(firstSequence !== undefined && record.firstSequence !== firstSequence)', 'false'],
       'accept-foreign-result': ['page.agentSessionId !== ref.agentSessionId || page.hostId !== ref.hostId ||', 'false || page.hostId !== ref.hostId ||'],
-      'wait-for-unselected-source': ['if (state.changeSource && !same(state.changeSource, source)) continue', 'if (false && state.changeSource && !same(state.changeSource, source)) continue']
+      'wait-for-unselected-source': ['if (state.changeSource && !same(state.changeSource, source)) continue', 'if (false && state.changeSource && !same(state.changeSource, source)) continue'],
+      'ignore-peer-cut': ['if (!same(otherCuts(input.checkpoint.frontier), otherCuts(checkpoint.frontier)))', 'if (false)']
     }
     let output = source
     if (mutation) { const edit = edits[mutation]; if (!edit || source.split(edit[0]).length !== 2) throw Error('Missing unique source isolation mutation'); output = source.replace(edit[0], edit[1]) }

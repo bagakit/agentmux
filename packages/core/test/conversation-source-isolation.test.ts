@@ -6,7 +6,7 @@ import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.j
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxError } from '../src/errors.js'
-import { consumeConversationWindowPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationWindowAssembly, type ConversationChangesInput } from '../src/conversation.js'
+import { consumeConversationWindowPage, parseConversationChangesPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationWindowAssembly, type ConversationChangesInput } from '../src/conversation.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { const errors: unknown[] = []; for (const close of closes.splice(0).reverse()) { try { await close() } catch (error) { errors.push(error) } }; vi.restoreAllMocks(); if (errors.length) throw new AggregateError(errors, 'Private isolation cleanup failed') })
@@ -75,6 +75,10 @@ it.each(['native', 'captured'] as const)('a qualified live source advances while
     expect(cut(next, heldKind)).toEqual(cut(base, heldKind))
     expect(next.coverage.find(source => source.source.kind === heldKind)).toEqual(base.coverage.find(source => source.source.kind === heldKind))
     expect(slow).toHaveBeenCalledTimes(1)
+    const page = await ready, checkpoint = { ...page.checkpoint, frontier: { ...page.checkpoint.frontier,
+      cuts: page.checkpoint.frontier.cuts.filter(value => value.kind !== heldKind) } }
+    expect(() => parseConversationChangesPage({ ...page, checkpoint, window: { ...page.window, checkpoint } }, { ...request, source: readySource }))
+      .toThrow(/moved another original cut/)
   } finally {
     unblock.resolve()
     const result = await pending
