@@ -27,7 +27,8 @@ async function fixture() {
 }
 describe('Git discovery authority through both product services', () => {
   it('confirms a plain folder from filesystem facts with arbitrary Git diagnostic wording', async () => {
-    const { runner, config } = await fixture()
+    const { path, runner, config } = await fixture()
+    await writeFile(join(path, 'HEAD'), 'Document heading')
     expect((await new GitService(() => runner).status('test', config)).kind).toBe('not-a-git-repository')
     expect((await new WorktreeService(() => runner, { save: vi.fn() }).list('test', config)).kind).toBe('not-a-git-repository')
   })
@@ -37,6 +38,14 @@ describe('Git discovery authority through both product services', () => {
     await writeFile(join(path, '.git', 'HEAD'), 'ref: refs/heads/\n')
     await expect(new GitService(() => runner).status('test', config)).rejects.toThrow('diagnostic wording')
     await expect(new WorktreeService(() => runner, { save: vi.fn() }).list('test', config)).rejects.toThrow('diagnostic wording')
+  })
+  it('retains a bare repository diagnostic even with a damaged HEAD', async () => {
+    const { path, runner, config } = await fixture()
+    expect((await runner.run('git', ['init', '--bare', path])).exitCode).toBe(0)
+    const service = new WorktreeService(() => runner, { save: vi.fn() })
+    await expect(service.list('test', config)).rejects.toThrow('diagnostic wording')
+    await writeFile(join(path, 'HEAD'), 'damaged')
+    await expect(service.list('test', config)).rejects.toThrow('diagnostic wording')
   })
   it('keeps unavailable metadata observation unknown rather than granting absence', async () => {
     const { runner, config } = await fixture()
