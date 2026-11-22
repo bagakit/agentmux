@@ -1,6 +1,8 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +17,10 @@ vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 vi.mock('../src/renderer/src/components/TerminalView.js', () => ({ TerminalView: () => null }))
 
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface.js'
-import { useAppStore } from '../src/renderer/src/store.js'
+import { executionFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection.js'
+import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control.js'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
+import { checkpointSpatialWorkbench, useAppStore } from '../src/renderer/src/store.js'
 
 function session(id: string, pendingInteraction?: AgentMuxInteractionRequest): Extract<SessionSnapshot, {kind:'agent'}> {
   return {
@@ -49,15 +54,33 @@ const testConfig = {
   browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }
 } as unknown as ReturnType<typeof useAppStore.getState>['config']
 
+function FocusWithSelection() {
+  const state = useAppStore()
+  const presentation = executionFocusPresentation(state.agentFocus.execution, state.tabs, spatialCatalog(state, []),
+    reference => state.selectMainRegion(reference, state.workbenchSpaceSelection))
+  return createElement(GlobalFocusSurface, { presentation })
+}
+
 describe('attention request resolution boundaries', () => {
   const baseline = useAppStore.getState()
   let root: Root
   let container: HTMLDivElement
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const tabs = ['a', 'b'].map(sessionId => createWorkbenchTab(sessionId, {
+      kind: 'agent', phase: 'attached', sessionId, workspaceId: 'workspace', regionId: 'region-' + sessionId
+    }))
+    useAppStore.setState({ mainSurface: 'agents', focusView: 'list', activeWorkspaceId: 'workspace',
+      tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])), layouts: { workspace: createWorkspaceLayout('group', tabs.map(tab => tab.id)) } })
     container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   })
-  afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(baseline, true) })
+  afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(baseline, true); vi.restoreAllMocks() })
+
+  async function renderFocus(): Promise<void> {
+    await initializeSpatialControlFixture()
+    await checkpointSpatialWorkbench()
+    await act(async () => root.render(createElement(FocusWithSelection)))
+  }
 
   function reviewButton(): HTMLButtonElement {
     const button = container.querySelector<HTMLButtonElement>('.focus-toolbar__review')
@@ -67,7 +90,7 @@ describe('attention request resolution boundaries', () => {
 
   it('does not invent answer controls when Core has no typed request', async () => {
     useAppStore.setState({ config: testConfig, sessions: [session('a')], providerCatalog: [] })
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => (container.querySelector('[data-session-id="a"]') as HTMLElement).click())
     await act(async () => reviewButton().click())
     expect(container.querySelector('.attention-request-panel [aria-label="Agent question"]')).toBeNull()
@@ -77,7 +100,7 @@ describe('attention request resolution boundaries', () => {
   it('keeps A and B request identities separate when the list changes', async () => {
     const selectSession = vi.fn()
     useAppStore.setState({ config: testConfig, sessions: [session('a', request), session('b', request)], providerCatalog: [], selectSession: selectSession as never })
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     const rows = [...container.querySelectorAll<HTMLElement>('.focus-context')]
     await act(async () => rows[1]!.click())
     await act(async () => reviewButton().click())
@@ -87,7 +110,7 @@ describe('attention request resolution boundaries', () => {
 
 
   async function openReview(id: string): Promise<void> {
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => (container.querySelector(`[data-session-id="${id}"]`) as HTMLElement).click())
     await act(async () => reviewButton().click())
   }
@@ -102,7 +125,7 @@ describe('attention request resolution boundaries', () => {
     resolveResponse()
     await act(async () => response)
     expect(container.querySelector('.attention-request-panel')?.textContent).toContain('Choose one')
-    expect(container.querySelector<HTMLButtonElement>('.attention-request-panel .agent-interaction button')?.disabled).toBe(true)
+    expect(answer.disabled).toBe(true)
 
     await act(async () => useAppStore.setState({ sessions: [completedSession('a'), session('b', replacement)] }))
     expect(container.querySelector('.attention-request-panel')?.textContent).toContain('New request')
@@ -117,7 +140,7 @@ describe('attention request resolution boundaries', () => {
     await act(async () => answer.click())
     await act(async () => response)
     expect(container.querySelector('.attention-request-panel [aria-label="Agent question"]')).not.toBeNull()
-    expect(container.querySelector<HTMLButtonElement>('.attention-request-panel .agent-interaction button')?.disabled).toBe(true)
+    expect(answer.disabled).toBe(true)
 
     await act(async () => useAppStore.setState({ sessions: [session('a'), session('b', replacement)] }))
     expect(useAppStore.getState().sessions).toHaveLength(2)
@@ -158,7 +181,8 @@ describe('attention request resolution boundaries', () => {
     await openReview('a')
     const answer = [...container.querySelectorAll<HTMLButtonElement>('.attention-request-panel .agent-interaction button')].find((button) => button.textContent?.includes('Yes'))!
     await act(async () => answer.click())
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Core rejected answer')
+    expect(container.querySelector('.agent-interaction__error')?.textContent).toContain('Core rejected answer')
+    expect(answer.disabled).toBe(false)
     expect(container.querySelector('.attention-request-panel')?.textContent).toContain('Choose one')
   })
 
@@ -179,7 +203,7 @@ describe('attention request resolution boundaries', () => {
 
   it('returns focus to Review here when Escape closes the panel', async () => {
     useAppStore.setState({ config: testConfig, sessions: [session('a', request)], providerCatalog: [] })
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => (container.querySelector('[data-session-id="a"]') as HTMLElement).click())
     const review = reviewButton()
     review.focus()

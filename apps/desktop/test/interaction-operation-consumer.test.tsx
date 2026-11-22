@@ -22,7 +22,8 @@ async function fixture() {
   useAppStore.setState({ sessions: [session], agentSteerQueues: {}, agentComposerDrafts: { [AGENT_SESSION_ID]: 'Retain this draft' } })
   // The configured host is the test seam; actual lifecycle tracking and response forwarding stay real.
   const runtime = Object.create(RuntimeController.prototype) as RuntimeController
-  Object.assign(runtime, { hostReconfigurationReservations: new Set(),
+  const reservations = new Set<string>()
+  Object.assign(runtime, { hostReconfigurationReservations: reservations,
     hosts: new Map([[session.control.hostId, { client: h.client, activeOperations: 0, operationRevision: 0 }]]) })
   const inspect = vi.spyOn(api.sessions, 'inspectInteraction').mockImplementation((control, operationId) => runtime.inspectInteraction(control, operationId))
   const respond = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation((control, response, intent) => runtime.respondInteraction(control, response, intent))
@@ -31,7 +32,7 @@ async function fixture() {
   const rejectLabel = request.options.find(option => option.id === 'reject-once')!.label
   const button = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent?.trim() === rejectLabel)!
   expect(button).toBeTruthy()
-  return { ...h, request, runtime, respond, inspect, submit, button }
+  return { ...h, request, runtime, reservations, respond, inspect, submit, button }
 }
 
 it('the original Desktop request card reaches the same Core operation owner with its displayed request', async () => {
@@ -46,6 +47,46 @@ it('the original Desktop request card reaches the same Core operation owner with
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
   expect(dom.container.textContent).toContain('Waiting for confirmation')
   expect(useAppStore.getState().agentComposerDrafts[AGENT_SESSION_ID]).toBe('Retain this draft')
+})
+
+it('a refusal before dispatch stays on the original card and retries only on request', async () => {
+  const h = await fixture()
+  const dispatch = vi.spyOn(h.client, 'respondAgentInteraction')
+  h.reservations.add('local')
+  await act(async () => {
+    h.button.click()
+    await expect(h.submit.mock.results[0]!.value).rejects.toThrow('Runtime host is being reconfigured')
+  })
+  expect(dispatch).not.toHaveBeenCalled()
+  const [control, response, intent] = h.respond.mock.calls[0]!
+  expect(h.inspect).not.toHaveBeenCalled()
+  const reason = 'Runtime host is being reconfigured: local'
+  expect(dom.container.textContent?.split(reason)).toHaveLength(2)
+  expect(dom.container.querySelector('.agent-interaction__error')?.textContent).toContain(reason)
+  expect(h.button.disabled).toBe(false)
+  h.reservations.delete('local')
+  await act(async () => { h.button.click(); await h.submit.mock.results[1]!.value })
+  expect(h.respond).toHaveBeenLastCalledWith(control, response, intent)
+  expect(dispatch).toHaveBeenCalledOnce()
+  expect(await h.callback).toMatchObject({ hookSpecificOutput: { decision: { behavior: 'deny' } } })
+})
+
+it('keeps the original answer locked while its reply and receipt lookup are unavailable', async () => {
+  const h = await fixture()
+  h.respond.mockImplementationOnce(async (...args) => {
+    await h.runtime.respondInteraction(...args)
+    throw new Error('IPC reply lost')
+  })
+  h.inspect.mockRejectedValueOnce(new Error('Original host temporarily unreachable'))
+  await act(async () => { h.button.click(); await Promise.allSettled([h.submit.mock.results[0]!.value]) })
+  expect(h.button.disabled).toBe(true)
+  const check = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Check original response')!
+  expect(check).toBeDefined()
+  await act(async () => { check.click(); await h.inspect.mock.results.at(-1)!.value })
+  expect(h.inspect).toHaveBeenLastCalledWith(h.respond.mock.calls[0]![0], h.respond.mock.calls[0]![2].operationId)
+  expect(dom.container.textContent).toContain('Waiting for confirmation')
+  await act(async () => h.button.click())
+  expect(h.respond).toHaveBeenCalledOnce()
 })
 
 it('a lost IPC response queries the same operation instead of submitting another answer', async () => {
