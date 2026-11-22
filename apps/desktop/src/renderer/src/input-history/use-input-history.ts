@@ -46,7 +46,11 @@ export function useInputHistory(active: boolean) {
         return { records: [...known.values()], previouslyRead, nextCursor: page.nextCursor, coverage: { ...page.coverage, unavailable }, error: null, loading: false }
       })
     } catch (error) {
-      if (!controller.signal.aborted) setHistory(current => ({ ...current, loading: false, error: presentError(error), retryCursor: cursor }))
+      if (!controller.signal.aborted) setHistory(current => ({
+        ...current,
+        previouslyRead: cursor ? current.previouslyRead : new Set(current.records.map(record => record.id)),
+        loading: false, error: presentError(error), retryCursor: cursor,
+      }))
     } finally {
       if (pending.current === controller) pending.current = null
     }
