@@ -138,6 +138,36 @@ it('clicking the original hovered trigger enters query so subsequent typing neve
   expect(editor.editor.state.selection.toJSON()).toEqual(selection)
 })
 
+it('returns to the trigger after accepting a preview and preserves focus moved after Escape', async () => {
+  vi.spyOn(api.ui, 'listAgentSkills').mockResolvedValue(skills)
+  const write = vi.spyOn(api.sessions, 'write')
+  await session()
+  const original = trigger()
+  const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  await act(async () => { editor.focus(); editor.editor.commands.setTextSelection({ from: 2, to: 5 }) })
+  const selection = editor.editor.state.selection.toJSON(), draft = dom.draft()
+  await act(async () => original.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  await act(async () => { original.focus(); original.click() })
+  expect(document.activeElement).toBe(query())
+  const firstPanel = menu()
+  await search('architecture'); await close()
+  expect(document.activeElement).toBe(original)
+
+  await open()
+  expect(menu()).not.toBe(firstPanel); expect(query().value).toBe('')
+  const reopened = menu()
+  const moveFocus = new MutationObserver(() => {
+    if (!reopened.isConnected) editor.focus()
+  })
+  moveFocus.observe(reopened.parentElement!, { childList: true })
+  try { await close() } finally { moveFocus.disconnect() }
+  expect(document.querySelector('.search-choice[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(editor)
+  expect(editor.editor.state.selection.toJSON()).toEqual(selection)
+  expect(dom.draft()).toBe(draft)
+  expect(write).not.toHaveBeenCalled()
+})
+
 it.each(['resolve', 'reject'] as const)('stale discovery %s after reopen cannot replace current choices or failure', async outcome => {
   let resolve!: (value: typeof skills) => void, reject!: (error: Error) => void
   vi.spyOn(api.ui, 'listAgentSkills').mockImplementationOnce(() => new Promise((yes, no) => { resolve = yes; reject = no })).mockResolvedValueOnce([skills[1]!])
