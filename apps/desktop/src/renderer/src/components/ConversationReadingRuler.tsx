@@ -64,11 +64,12 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
     const ruler = feedEl.querySelector<HTMLElement>('.activity-ruler')
     let headerHeight = -1
     let observer: IntersectionObserver
-    function observeViewport(): void {
+    const observeViewport = (): void => {
       if (!active) return
       const height = Math.ceil(ruler?.getBoundingClientRect().height ?? 0)
       if (height === headerHeight) return
       headerHeight = height
+      feedEl.style.setProperty('--activity-ruler-height', `${height}px`)
       observer?.disconnect()
       const current = new IntersectionObserver(entries => {
         if (!active || observer !== current) return
@@ -119,7 +120,11 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
       recompute()
     })
     mutations.observe(feedEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded'] })
-    return () => { active = false; mutations.disconnect(); resize.disconnect(); observer.disconnect() }
+    return () => {
+      active = false
+      mutations.disconnect(); resize.disconnect(); observer.disconnect()
+      feedEl.style.removeProperty('--activity-ruler-height')
+    }
   }, [rulerRecords, placed, feedEl, sessionId, readingEnabled])
   return <Ruler visible={readingEnabled}
         items={ruler.items}

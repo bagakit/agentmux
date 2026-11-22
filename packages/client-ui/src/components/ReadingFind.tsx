@@ -105,8 +105,13 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
     for (let element = range.startContainer.parentElement; element && content.current!.contains(element); element = element.parentElement) {
       if (element === viewport || (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth) && /auto|scroll/.test(getComputedStyle(element).overflow + getComputedStyle(element).overflowX + getComputedStyle(element).overflowY)) {
         const rect = range.getBoundingClientRect(), box = element.getBoundingClientRect()
-        if (rect.top < box.top + 8) element.scrollTop += rect.top - box.top - 8
-        else if (rect.bottom > box.bottom - 8) element.scrollTop += rect.bottom - box.bottom + 8
+        // The host reserves its sticky controls with scroll-padding. Nested code
+        // scrollers keep their own visible bounds, independent of the outer ruler.
+        const style = getComputedStyle(element)
+        const top = box.top + (parseFloat(style.scrollPaddingTop) || 0) + 8
+        const bottom = box.bottom - (parseFloat(style.scrollPaddingBottom) || 0) - 8
+        if (rect.top < top) element.scrollTop += rect.top - top
+        else if (rect.bottom > bottom) element.scrollTop += rect.bottom - bottom
         if (rect.left < box.left + 8) element.scrollLeft += rect.left - box.left - 8
         else if (rect.right > box.right - 8) element.scrollLeft += rect.right - box.right + 8
         markProgrammaticReadingScroll(element, 'navigation')
