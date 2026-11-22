@@ -102,6 +102,8 @@ it('the public CLI carries a resumed worker report and Dispatch fact through the
   const g = await goal(a)
   a.routes([{ hostId: 'worker-host', client: b.reader }]); b.routes([])
   await a.call('same-session', ['goal', 'delegate', '--input', '-'], { goalId: g.goalId, intent: g.intent })
+  await a.call('same-session', ['goal', 'delegate', '--input', '-'], { goalId: g.goalId,
+    intent: { ...g.intent, operationId: 'unrelated-delegation', sourceMessageId: 'unrelated-source', threadId: 'unrelated-thread' } })
   const original = (await b.call('same-session', ['message', 'read', '--host', 'local', '--message-id', 'source'])).message
   await resume(b); const worker = await resume(b), owner = await resume(a)
   const nativeNotices = await idleNotifications(a)
@@ -112,12 +114,18 @@ it('the public CLI carries a resumed worker report and Dispatch fact through the
   await a.call('same-session', ['message', 'dispatch', 'sync', '--source-message', 'source', '--host', 'worker-host'])
   await settleNotifications(a)
   expect(nativeNotices).toHaveBeenCalledTimes(1)
+  const originalReads = vi.spyOn(a.client(), 'readDispatch')
   const collected = await a.call('same-session', ['goal', 'collect', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', collection: { operationId: 'collect', replyMessageId: 'reply' } })
-  expect(collected.delegations[0]).toMatchObject({ report: g.report, collection: { replyMessageId: 'reply' } })
-  expect(collected.observations[0].communication.dispatch.events[0]).toMatchObject({ kind: 'worker_done', authority: { provenance: { source: { runId: worker.run.runId } } } })
+  expect(collected.delegations.find((entry: { operationId: string }) => entry.operationId === 'delegation')).toMatchObject({ report: g.report, collection: { replyMessageId: 'reply' } })
+  expect(collected.notificationSettlement).toMatchObject({ messageId: 'reply', operationId: 'collect', state: 'confirmed' })
+  expect(collected).not.toHaveProperty('observations')
+  expect(originalReads.mock.calls.every(([input]) => input.sourceMessageId !== 'unrelated-source')).toBe(true)
   await settleNotifications(a)
   expect(nativeNotices).toHaveBeenCalledTimes(1)
-  await a.call('same-session', ['goal', 'delegations', '--goal', g.goalId]); await settleNotifications(a); expect(nativeNotices).toHaveBeenCalledTimes(1)
+  const observed = await a.call('same-session', ['goal', 'delegations', '--goal', g.goalId])
+  expect(observed.observations.find((entry: { operationId: string }) => entry.operationId === 'delegation').communication.dispatch.events[0]).toMatchObject({ kind: 'worker_done', authority: { provenance: { source: { runId: worker.run.runId } } } })
+  expect(observed.observations).toContainEqual(expect.objectContaining({ operationId: 'unrelated-delegation' }))
+  await settleNotifications(a); expect(nativeNotices).toHaveBeenCalledTimes(1)
   const queue = Reflect.get(a.client(), 'messageQueue')
   expect(await queue.pendingNotificationPosition('same-session', sessionSemanticResumeSourceRuns(owner))).toBe(0)
   expect((await queue.readByMessageId('reply')).notification.state).toBe('submitted')
@@ -125,9 +133,10 @@ it('the public CLI carries a resumed worker report and Dispatch fact through the
   await a.stop(); await b.stop(); await b.start(); await a.start(); a.routes([{ hostId: 'worker-host', client: b.reader }]); b.routes([])
   expect(a.identity.runtimeId).toBe(authorityA); expect(b.identity.runtimeId).toBe(authorityB)
   const restored = await a.call('same-session', ['goal', 'delegations', '--goal', g.goalId])
-  expect(restored.delegations[0]).toMatchObject({ report: g.report, collection: { replyMessageId: 'reply' } })
-  expect(restored.observations[0].communication.source.provenance).toEqual(original.provenance)
-  expect(restored.observations[0].communication.replies[0].envelope.senderRunId).toBe(worker.run.runId)
+  expect(restored.delegations.find((entry: { operationId: string }) => entry.operationId === 'delegation')).toMatchObject({ report: g.report, collection: { replyMessageId: 'reply' } })
+  const restoredSource = restored.observations.find((entry: { operationId: string }) => entry.operationId === 'delegation').communication
+  expect(restoredSource.source.provenance).toEqual(original.provenance)
+  expect(restoredSource.replies[0].envelope.senderRunId).toBe(worker.run.runId)
   expect(a.native.stop).not.toHaveBeenCalled(); expect(b.native.stop).not.toHaveBeenCalled()
 })
 
@@ -206,7 +215,9 @@ it('the local Goal owner validates both original Core recovery chains before a r
   const reported = await a.call('worker', ['goal', 'report', '--input', '-'], { goalId: g.goalId, operationId: 'delegation', sourceMessageId: 'source', report: g.report })
   expect(sendReply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ replySourceMessageId: 'source', messageId: g.report.replyMessageId }), expect.anything())
   expect(reported.delegations[0].report).toMatchObject(g.report)
-  const reply = reported.observations[0].communication.replies[0]
+  expect(reported).not.toHaveProperty('observations')
+  const observed = await a.call('same-session', ['goal', 'delegations', '--goal', g.goalId])
+  const reply = observed.observations[0].communication.replies[0]
   expect(reply.provenance).toBeUndefined()
   expect(reply.envelope).toMatchObject({ senderRunId: worker.run.runId, recipientRunId: owner.run.runId, threadId: 'thread', replyTo: 'source' })
   const savedWorker = (await a.original.store.readMetadata('worker'))!

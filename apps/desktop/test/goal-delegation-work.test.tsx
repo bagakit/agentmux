@@ -57,6 +57,23 @@ function result(record: DemandRecord): GoalDelegationResult {
     ...(record.grounding ? { grounding: record.grounding } : {}) }
 }
 
+it('applies a collected report while leaving the last Goal observations visible until the next query', () => {
+  const first = { ...goal(), delegationObservations: [observation()], delegationObservationIssue: 'Original partial observation' }
+  const demands = useAppStore.getState().demands
+  useAppStore.setState({ demands: { [first.id]: first } })
+  try {
+    const collected = { ...delegation(), report: report(), collection: { operationId: 'original-collect', replyMessageId: 'original-reply',
+      collector: { kind: 'user' as const, id: 'original-user' }, collectedAt: first.updatedAt + 1, groundingSubmissionId: 'original-result' } }
+    const saved = { goalId: first.id, goalUpdatedAt: first.updatedAt + 1, diskDurability: 'confirmed' as const, delegations: [collected] }
+    applyGoalDelegationResult(saved)
+    expect(useAppStore.getState().demands[first.id]).toMatchObject({ delegations: [collected],
+      delegationObservations: first.delegationObservations, delegationObservationIssue: first.delegationObservationIssue })
+    applyGoalDelegationResult({ ...saved, observations: [] })
+    expect(useAppStore.getState().demands[first.id]?.delegationObservations).toEqual([])
+    expect(useAppStore.getState().demands[first.id]).not.toHaveProperty('delegationObservationIssue')
+  } finally { useAppStore.setState({ demands }); currentDemandIndex(demands) }
+})
+
 function finiteStart(): DemandDispatch {
   return { operationId: 'original-start', agentSessionId: 'original-worker', hostId: 'original-host', runId: 'original-run',
     execution: 'finite', prompt: 'Original finite Goal work', stage: 'confirmed', preparedAt: _reshape_fixtureEpoch(0, 0, 10), submittedAt: _reshape_fixtureEpoch(0, 0, 11),
