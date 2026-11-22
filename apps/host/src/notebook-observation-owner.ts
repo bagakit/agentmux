@@ -121,8 +121,11 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     const { observation, document } = await read(selected), { content: _content, ...metadata } = observation as NoteContentObservation & { content?: string }
     if (observation.status !== 'read' || !document) return { ...base, blocks: [], observation: metadata, result: { status: observation.status === 'missing' ? 'missing' : 'unknown', stage: 'original', message: 'message' in observation ? observation.message : 'The original file is not confirmed.' } }
     const knowledge = noteKnowledge([{ location: { workspaceId: selected.resource.workspaceId, path: selected.resource.path }, document }])
-    const blocks = [...knowledge.sources[0]!.blocks.values()].map(block => ({ blockId: block.blockId, text: block.text, type: block.content.type! }))
+    const source = knowledge.sources[0]!
+    const blocks = [...source.blocks.values()].map(block => ({ blockId: block.blockId, text: block.text, type: block.content.type! }))
     const resultBase = { ...base, blocks, observation: metadata }
+    if (!params.select && source.note.title !== undefined && normalizeNoteLinkName(source.note.title) !== parsed.query.page)
+      return { ...resultBase, result: { status: 'unknown', stage: 'original', message: 'The original Markdown title changed. Refresh its catalog title or choose the exact Note ID. The query is retained.' } }
     if (!parsed.query.fragment) return { ...resultBase, result: { status: 'resolved', target: { noteId: selected.noteId } } }
     if (!params.select?.blockId && parsed.query.fragment.kind !== 'block' && (observation.unanchoredBlockCount ?? 0) > 0) return { ...resultBase, result: { status: 'unknown', stage: 'fragment', message: 'Some original blocks have no persisted identity. Save the original Markdown to assign their IDs before confirming a unique heading.' } }
     const matches = params.select?.blockId ? blocks.filter(block => block.blockId === params.select!.blockId) : matchingNoteLinkBlocks(blocks, parsed.query.fragment)
