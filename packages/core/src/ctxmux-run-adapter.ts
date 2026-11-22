@@ -1422,8 +1422,11 @@ export class CtxmuxRunAdapter {
     if (request.env.AGENTMUX_LIFECYCLE_OPERATION_ID !== operationKey) throw new AgentMuxError(
       'The prepared Run has no original creation binding.', expected ? 'INVALID_PREPARED_RUN' : 'INVALID_TERMINAL_PREPARATION')
     try {
-      const client = this.requireClient()
-      if (expected && parseCreationRuntime(expected).runtimeId !== this.creationRuntimeIdentity().runtimeId) throw new AgentMuxError(
+      // A frozen creation read carries its own persistent Runtime witness.
+      // A cold inspector can read it without attaching or activating a daemon.
+      const coldRead = !this.client && runId === undefined && expected !== undefined
+      const client = coldRead ? new CtxmuxClient({ socketPath: this.socketPath }) : this.requireClient()
+      if (expected && !coldRead && parseCreationRuntime(expected).runtimeId !== this.creationRuntimeIdentity().runtimeId) throw new AgentMuxError(
         'The original prepared Start belongs to another persistent Runtime.', 'PREPARED_START_RUNTIME_MISMATCH')
       if (runId !== undefined) {
         let run: RunInfo
