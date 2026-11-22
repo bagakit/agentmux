@@ -166,3 +166,79 @@ it('keeps confirmed unapplied recovery input distinct and lets the user move its
   expect(useAppStore.getState().agentSteerQueues[old.id]![0]!.movedToDraft).toBe(true)
   expect(pendingSteerInput(useAppStore.getState().agentSteerQueues[old.id]![0]!)).toBe(false)
 })
+
+function admittedRecovery() {
+  const entry = useAppStore.getState().agentSteerQueues[old.id]![0]!
+  const restored = launched(entry.operationId, entry.resumeInputIntent!.input)
+  restored.continuity.launchInput!.state = 'native-admitted'
+  restored.continuity.launchInput!.delivery = 'post-launch'
+  delete restored.continuity.launchInput!.receipt
+  const run = { runId: 'after-another-restart' }
+  const session: AgentMuxAgentSession = { kind: 'agent', agentSessionId: old.id, providerId: old.providerId, executorId: old.executorId,
+    hostId: 'local', workspacePath: old.workspacePath, run, retiredRuns: [old.control.run, fresh.control.run], createdAt: 1, updatedAt: 2,
+    continuity: restored.continuity, continuityOperations: restored.continuityOperations }
+  return { entry, session, snapshot: { ...restored, control: { ...restored.control, run } } }
+}
+
+type Recovery = Awaited<ReturnType<typeof api.sessions.recover>>
+
+it('reports the existing attempt when another Send selects the same pending message', async () => {
+  let finish!: (value: Recovery) => void
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+  await vi.waitFor(() => expect(recover).toHaveBeenCalledOnce())
+  const entry = useAppStore.getState().agentSteerQueues[old.id]![0]!
+  try {
+    await expect(useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'repeat-original-send',
+      operation: 'message.pending.send', agentSessionId: old.id, pendingId: entry.operationId })).resolves.toMatchObject({
+      disposition: 'unconfirmed', message: { pendingId: entry.operationId, phase: 'preparing', errorCode: null } })
+    expect(recover).toHaveBeenCalledOnce()
+    expect(submit).not.toHaveBeenCalled()
+  } finally {
+    finish({ kind: 'resumed', session: launched(entry.operationId, entry.resumeInputIntent!.input) })
+    await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.resumeInputReceipt?.state).toBe('launch-carried'))
+  }
+})
+
+it.each(['snapshot', 'buffered event'] as const)('settles the receipt from a reconnect %s without a later event or Send', async source => {
+  vi.spyOn(api.sessions, 'recover').mockRejectedValue(new Error('Lost original recovery reply'))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.awaitingExplicitSend).toBe(true))
+  const { entry, session, snapshot } = admittedRecovery()
+  const contents = { sessions: source === 'snapshot' ? [snapshot] : [], timelines: {}, recoveryCandidates: [] }
+  let finish!: () => void
+  const read = vi.spyOn(api.sessions, 'snapshot').mockImplementation(() => new Promise(resolve => { finish = () => resolve(contents) }))
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  useAppStore.setState({ tabs: {}, layouts: {} })
+  useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored',
+    observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'run-process', observedAt: 2 } } })
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  if (source === 'buffered event') useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session } })
+  finish()
+  await vi.waitFor(() => expect(useAppStore.getState().sessions.find(s => s.id === old.id)?.control.run).toEqual(session.run))
+  await expect(useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'read-after-reconnect', operation: 'message.pending.ls',
+    agentSessionId: old.id })).resolves.toMatchObject({ messages: [{ pendingId: entry.operationId, runId: fresh.control.run.runId,
+    delivery: 'confirmed', archived: true }] })
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('returns the accepted input when the in-flight recovery reply later reports a Run conflict', async () => {
+  const recover = vi.spyOn(api.sessions, 'recover').mockRejectedValueOnce(new Error('Lost original recovery reply'))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.awaitingExplicitSend).toBe(true))
+  const { entry, session } = admittedRecovery()
+  let finish!: (value: Recovery) => void
+  recover.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const outcome = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'retry-original-send', operation: 'message.pending.send',
+    agentSessionId: old.id, pendingId: entry.operationId }).then(value => ({ value }), error => ({ error }))
+  await vi.waitFor(() => expect(recover).toHaveBeenCalledTimes(2))
+  useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session } })
+  expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.resumeInputReceipt?.state).toBe('native-admitted')
+  finish({ kind: 'conflict', agentSessionId: old.id, previousRun: old.control.run, currentRun: session.run,
+    reason: 'session-run-changed', evidence: { kind: 'agent-session-store' } })
+  expect(await outcome).toMatchObject({ value: { disposition: 'submitted', message: { delivery: 'confirmed', archived: true } } })
+  expect(submit).not.toHaveBeenCalled()
+})

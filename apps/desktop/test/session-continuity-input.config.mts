@@ -5,7 +5,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const inputOwner = 'packages/core/src/agent-session-recovery/input.ts'
 const mutations: Record<string, { file?: string; before: string; after: string }> = {
   'launch-store-carrier': { file: 'apps/desktop/src/renderer/src/store.ts', before: 'if (resumeInputIntent) {', after: 'if (false) {' },
-  'launch-live-receipt': { file: 'apps/desktop/src/renderer/src/store.ts', before: '...projectResumeInputReceipts({ ...state, ...next }, core.session.agentSessionId),', after: '' },
+  'launch-live-receipt': { file: 'apps/desktop/src/renderer/src/store.ts', before: 'agentSteerQueues: reconcileResumeInputReceipts(state.agentSteerQueues, runtimeEventSession(next.sessions, event))', after: 'agentSteerQueues: state.agentSteerQueues' },
   'launch-concurrent-records': { file: 'packages/core/src/agent-session-store.ts', before: 'continuityOperations: { ...next.continuityOperations, ...previous.continuityOperations,', after: 'continuityOperations: { ...next.continuityOperations,' },
   'launch-pending-freeze': { file: "packages/core/src/agent-session-recovery/continuity-attempt.ts", before: "if (saved && receipt.launchInput && !isDeepStrictEqual(saved.input, receipt.launchInput.input))", after: "if (false)" },
   'launch-early-freeze': { file: "packages/core/src/agent-session-recovery/continuity-attempt.ts", before: "if (!prior && input.input && current) receipt.launchInput = prepareContinuityLaunchInput", after: "if (false) receipt.launchInput = prepareContinuityLaunchInput" },
