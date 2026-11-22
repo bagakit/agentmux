@@ -3691,7 +3691,7 @@ export class AgentMuxClient {
   async readAgentConversation(input: ConversationTimelineReadInput, options: ConversationReadOptions = {}): Promise<AgentConversationReadPage> {
     return await this.withSessionRecordRead(input.agentSessionId, async () => {
       return this.observeConversationRead(input, input.cursor || input.record || input.anchor || input.view ? undefined : 'latest', async () => {
-        const owner = await this.conversationReader(input, options)
+        const owner = await this.conversationReader(input, options, 'inspect')
         if (input.anchor) { parseConversationCheckpoint(input.anchor.frontier, input); parseConversationFrontier(input.anchor.frontier.frontier, owner.reference) }
         const anchor = input.anchor ? { ...input.anchor, frontier: { ...input.anchor.frontier, ...owner.reference } } : undefined
         const page = await readUnifiedConversation({ ...input, ...owner.reference, ...(anchor ? { anchor } : {}) }, owner.port)
@@ -3761,12 +3761,13 @@ export class AgentMuxClient {
       ...this.conversationReadState.release(input.view, { hostId: descriptor.hostId, agentSessionId: input.agentSessionId }) }
   }
 
-  private async conversationReader(input: ConversationTimelineReadInput | ConversationChangesInput, options: ConversationReadOptions): Promise<{ reference: ConversationRef; port: ConversationReaderPort }> {
+  private async conversationReader(input: ConversationTimelineReadInput | ConversationChangesInput, options: ConversationReadOptions,
+    operation?: 'inspect'): Promise<{ reference: ConversationRef; port: ConversationReaderPort }> {
     parseConversationRef({ hostId: input.hostId, agentSessionId: input.agentSessionId })
     options.signal?.throwIfAborted()
     const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
       !('record' in input && input.record) && !input.nativeSource ? this.store : undefined
-    const held = openingStore && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
+    const held = operation === 'inspect' && openingStore && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
       ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal)
       : undefined
     const storedDescriptor = held?.descriptor ?? await this.historyDescriptor(input.agentSessionId, options.signal)
