@@ -251,7 +251,7 @@ Use `Switch` from `@agentmux/client-ui/input` for an on/off setting. It keeps th
 
 `src/input/` is the shared native field module: import `TextInput`, `Textarea` and `InputGroup` from `@agentmux/client-ui/input`, plus `@agentmux/client-ui/input/styles.css` when not using the full stylesheet. Each component forwards native props and React 19 refs; callers keep labels, values, validation and actions. `InputGroup` is the field container with one focus boundary, not an extra wrapper or form-state provider. Surface classes keep their own geometry.
 
-`Textarea` is the native field. `ComposerTextarea` delegates to it while preserving composition and final-value writeback in a controlled draft. Rich messages can use `AgentComposer` with `InlineComposer` (Tiptap). The value and change, references, commands, attachments, actions and feedback are explicit props. The host owns draft persistence, file IO and delivery.
+`Textarea` is the native field. `ComposerTextarea` delegates to it while preserving composition and final-value writeback in a controlled draft. Rich messages can use `AgentComposer` with `InlineComposer` (Tiptap). Set `InlineComposer.autoFocus` to a boolean or a stable `(input: HTMLElement) => boolean` callback. The callback runs when the editor is ready and the autofocus request becomes active, after sibling controls have committed. Desktop’s Launcher uses it to let an expanded tool keep its query when the tab returns. The value and change, references, commands, attachments, actions and feedback are explicit props. The host owns draft persistence, file IO and delivery.
 
 ## Verification
 
