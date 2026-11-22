@@ -1,5 +1,7 @@
 import { join } from 'node:path'
+import { unlink, writeFile } from 'node:fs/promises'
 import { parseAgentMuxSearchPage } from '../src/search-codec.js'
+import { parseAgentSessionHistoryReadPage } from '../src/session-history-read-codec.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -128,6 +130,64 @@ it('enumerates original user messages across retained sources with the same Unix
   expect(messages(native)[0]?.inputSubmission).toBeUndefined()
   const help = await runCompiledObjectCli(['app', 'search', '--help'], objectCliEnvironment(f.root))
   expect(help.stdout).toContain('--kind text|user-message')
+  expect(f.execute).not.toHaveBeenCalled()
+  await f.noControls()
+})
+
+it('enumerates current and previous native user messages and reopens their exact original source through the CLI', async () => {
+  const f = await fixture()
+  const { agentSessionId, run, nativeHandle: previousNativeHandle } = f.session
+  expect(previousNativeHandle?.kind).toBe('provider')
+  if (previousNativeHandle?.kind !== 'provider') throw new Error('The fixture needs its original Provider history.')
+  const currentPath = join(f.root, 'current.jsonl')
+  const current = { providerId: previousNativeHandle.providerId, nativeSessionId: 'current-native' }
+  const previous = { providerId: previousNativeHandle.providerId, nativeSessionId: previousNativeHandle.sessionId }
+  const nativeHandle = { kind: 'provider' as const, providerId: current.providerId, sessionId: current.nativeSessionId, transcriptPath: currentPath }
+  await writeFile(currentPath, JSON.stringify({ type: 'user', uuid: 'record-4', sessionId: current.nativeSessionId,
+    message: { role: 'user', content: 'Current original input' } }) + '\n')
+  const confirmedAt = f.session.updatedAt + 2
+  await f.store.compareAndSwap(f.session, { ...f.session, updatedAt: confirmedAt, nativeHandle,
+    nativeConfirmation: { operationId: 'confirm-new-source', run, previousNativeHandle, nativeHandle,
+      observedAt: confirmedAt, candidateObservedAt: confirmedAt - 1 } })
+
+  const search = { mode: 'history', kind: 'user-message', query: '', source: 'native', hostId: 'local', agentSessionId } as const
+  const one = { ...search, limit: 1 }
+  const searchCli = ['app', 'search', '--mode', 'history', '--kind', 'user-message', '--query', '', '--source', 'native', '--host', 'local', '--session', agentSessionId, '--limit', '1']
+  const first = await f.rpc.call('app.search', one)
+  expect(first.coverage).toMatchObject({ complete: false, totalSources: 2 })
+  expect(first.hits[0]).toMatchObject({ page: { nativeSource: current, userMessages: [{ rawId: 'record-4', content: 'Current original input' }] } })
+  expect(first.nextCursor).toBeTypeOf('string')
+  const continued = await runCompiledObjectCli([...searchCli, '--cursor', first.nextCursor!], objectCliEnvironment(f.root))
+  expect(continued.code, continued.stderr).toBe(0)
+  const next = parseAgentMuxSearchPage(JSON.parse(continued.stdout).result, one)
+  expect(next.hits[0]).toMatchObject({ page: { nativeSource: previous, userMessages: [{ rawId: 'record-4', content: 'input 4' }] } })
+  const complete = await f.rpc.call('app.search', search)
+  expect(complete.hits).toHaveLength(6)
+  expect(complete.coverage).toMatchObject({ complete: true, totalSources: 2, completedSources: 2 })
+  const text = await f.rpc.call('app.search', { ...search, kind: 'text' })
+  expect(text.coverage).toMatchObject({ complete: true, totalSources: 1 })
+  expect(text.hits[0]).toMatchObject({ page: { nativeSource: current } })
+
+  const query = { hostId: 'local', agentSessionId, source: 'native', kind: 'user-message', limit: 1 } as const
+  const exact = { ...query, nativeSource: previous }
+  const page = await f.rpc.call('agent.history', exact)
+  expect(page).toMatchObject({ nativeSource: previous, userMessages: [{ rawId: 'record-4', content: 'input 4' }] })
+  expect(page.nextCursor).toBeTypeOf('string')
+  await expect(f.rpc.call('agent.history', { ...query, cursor: page.nextCursor! })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  await expect(f.rpc.call('agent.history', { ...exact, nativeSource: current, cursor: page.nextCursor! })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  await expect(f.rpc.call('agent.history', { ...exact, nativeSource: { ...previous, nativeSessionId: 'unretained-native' } })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  await expect(f.rpc.call('agent.history', { ...exact, source: 'captured' })).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_HISTORY_OPTIONS' })
+  expect(() => parseAgentSessionHistoryReadPage(page, { ...exact, nativeSource: current })).toThrow()
+  const cli = await runCompiledObjectCli(['agent', 'history', '--host', 'local', '--session', agentSessionId, '--source', 'native', '--kind', 'user-message',
+    '--native-provider', previous.providerId, '--native-session', previous.nativeSessionId, '--limit', '1', '--cursor', page.nextCursor!], objectCliEnvironment(f.root))
+  expect(cli.code, cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result).toMatchObject({ nativeSource: previous, userMessages: [{ rawId: 'record-3' }] })
+
+  await unlink(currentPath)
+  const partial = await f.rpc.call('app.search', search)
+  expect(partial.hits).toHaveLength(5)
+  expect(partial.coverage).toMatchObject({ complete: false, completedSources: 1,
+    unavailable: [{ source: 'native', hostId: 'local', agentSessionId, nativeSource: current }] })
   expect(f.execute).not.toHaveBeenCalled()
   await f.noControls()
 })
