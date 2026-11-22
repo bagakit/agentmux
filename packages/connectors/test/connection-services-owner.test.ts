@@ -84,6 +84,7 @@ it('retains the original connection directory during a publication table failure
   }, bindings: { spatial: { read: async () => null }, checkpoint: noSource } })
   cleanup.push(() => services.close())
   expect(await services.connections.list()).toEqual({ connections: [] })
+  expect((await services.connections.enrollment!.list({})).operations).toEqual([])
   const original = await services.openDatabase()
   expect(original.prepare('SELECT * FROM connector_publication_operation').all()).toEqual([])
   await expect(services.connections.delivery!.inspect({ operationId: 'original-delivery' })).rejects.toMatchObject({ code: 'CONNECTION_STORAGE_UNAVAILABLE' })
