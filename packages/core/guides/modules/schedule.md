@@ -40,6 +40,9 @@ For an explicit scope, pass one selector to `amux schedule list --data -`:
 - `{scope:{hostId,workspacePath}}` for an execution directory
 
 With no selector the command reads visible arrangements on the connected Host.
+One list response supports up to 4,096 arrangements, including stopped ones. For a
+larger Host list, select the original Mote, directory or Session. If that scope also
+exceeds the limit, inspect a known schedule by ID. List has no continuation cursor.
 `createdByAgent` records who saved an arrangement, independently of its destination.
 The field can be absent on historical or user-authored work. These reads change no
 schedule and grant no control authority. The SDK schedule-calendar projection
@@ -69,7 +72,8 @@ file. Each entry is a local inline plugin `{id,version,schedules}` or a remote `
 
 Publish the remote resource as a UTF-8 JSON array of inline plugins. Each schedule declares
 `{id,title,description,defaultTiming,prompt,category?,version?,preview?}`. External definitions without a category
-appear under Scenarios. Use a unique plugin ID. The plugin version is the default definition version.
+appear under Scenarios. Give each external plugin its own unique ID. The Host loads
+`agentmux.builtins` from the [official resource package](../../../official-schedules/README.md). The plugin version is the default definition version.
 A schedule can declare its own version and advance it independently when its task changes. The manifest contributes descriptions, recurring timing and prompts for the existing
 scheduler. The Host accepts explicit HTTPS addresses and HTTPS redirects, with up to 4 MiB per
 resource. The release asset can be retrieved without a GitHub credential.
@@ -87,7 +91,7 @@ Use `calendar: true` with an image to display both, or `calendar: false` for ima
 The renderer falls back to the rule when the image is absent or invalid. Preview metadata
 does not change the definition digest or its authorization.
 
-The official package publishes the same JSON resource. A catalog entry with
+The bundled entry with
 `management: "mote-heartbeat"` leads to the original Mote's [quick preferences](mote.md#inspect-an-original-presence-and-heartbeat-arrangement).
 This system entry represents that Mote's standing arrangement and can be managed there.
 Its controls use the original Mote and schedule receipts.
@@ -132,16 +136,24 @@ A user or device can use `amux schedule history --data <FILE|->` at the original
 schedule Host to read retained input receipts. The authorized Mote Main can also read
 occurrences of its own Mote work. Use
 `{scheduleId,from,to,limit?,cursor?}` with inclusive from and exclusive to in Unix
-milliseconds. Continue with the same window and returned nextCursor. Occurrence time,
-input delivery, and native outcome are distinct. A receipt includes its original Run
-and a bounded excerpt of the frozen user-facing input, when available. Unconfirmed coverage leaves the
-original records available for a later read. History never starts or redelivers an input.
+milliseconds. Continue with the same window and returned nextCursor. Read `coverage` to interpret a page.
+
+- `recorded-inputs` covers direct Session inputs and internal Mote Thread inputs.
+  Each row in `entries` carries its occurrence time, original Run, delivery, native
+  outcome and any available input excerpt. Thread rows also carry `agentSessionId` and `threadId`.
+- `recorded-publications` covers published Mote assignments. Each row in `publications`
+  identifies its `occurrenceAt`, `operationId`, `conversationId` and `messageId`.
+- `unconfirmed` marks incomplete observation. Retain any available receipts and retry the original window.
+
+History never starts or redelivers an input.
 For a calendar overview supply `bucketStarts` with the ascending UTC start of each visible
-period, beginning at `from` (up to 168 starts across 43 days). Each page counts up to 256
+period, beginning at `from` (up to 168 starts across 43 days). For recorded inputs, each page counts up to 256
 original input records by bucket, delivery and native state. It returns nonempty buckets
 with counts, first/last occurrence times and the shared short original input label, if any. Follow the original cursor with the same
 boundaries and add the counts across pages. A partial or unconfirmed read cannot certify
-a total. Read the original period without bucketStarts for individual receipts and recaps.
+a total. Published assignments return `publicationBuckets` in one page with the count
+and first and last occurrence of each nonempty period. Read the original period
+without `bucketStarts` for individual receipts.
 
 Use `amux schedule result read --data FILE|-` to read the attributed business report for
 one occurrence. The request is `{scheduleId,occurrenceAt,inputOperationId}`. For a history

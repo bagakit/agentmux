@@ -1,8 +1,10 @@
 # Official schedules
 
 `@agentmux/official-schedules/catalog.json` is the official declarative Schedule plugin catalog.
-The same JSON array can be distributed as a release asset for the Host catalog loader. See the
-`amux schedule --skill` guide for the Host resource contract.
+The default Host loads it from this package. The plugin ID `agentmux.builtins` is reserved
+for that bundled source. External releases use the same JSON format and their own unique
+plugin ID. See the [schedule guide](../core/guides/modules/schedule.md#discover-and-subscribe)
+for Host configuration and refresh.
 
 Edit a definition in `definitions.json` and its task in `official-schedules.amux.prompt.md`.
 The existing AMUX compiler produces the exact prompts exposed by Core and the portable JSON.
