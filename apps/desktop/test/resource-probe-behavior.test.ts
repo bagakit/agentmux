@@ -96,7 +96,10 @@ vi.mock('../src/main/workspace-files.js', () => ({
   workspaceFileObserverCount: () => hoisted.fileWatchers()
 }))
 
+const originalDebug = process.env.AGENTMUX_DESKTOP_RESOURCE_DEBUG
+delete process.env.AGENTMUX_DESKTOP_RESOURCE_DEBUG
 const { runDesktopResourceProbe, diagnosticWorkingSet } = await import('../src/main/resource-probe.js')
+if (originalDebug !== undefined) process.env.AGENTMUX_DESKTOP_RESOURCE_DEBUG = originalDebug
 
 const openBrowserSelector = desktopActionSelector('openBrowser')
 
@@ -176,6 +179,7 @@ function createWorld(options: {
   let metricsCalls = 0
   let sessionCounter = 0
   let stopCount = 0
+  let debugReads = 0
   const projectionRead = vi.fn(async () => ({ subjects: [...running.values()] }))
   const runRead = vi.fn(async ({ runId }: { kind: 'terminal-run'; runId: string }) => {
     const subject = running.get(runId)
@@ -336,7 +340,10 @@ function createWorld(options: {
         hiddenWorkspaceCount: 2
       }
     }
-    if (source.includes('activeWorkspaceRows')) return {}
+    if (source.includes('activeWorkspaceRows')) {
+      debugReads++
+      return {}
+    }
     if (source.includes("getAttribute('data-workbench-tab-id')")) {
       const id = sessionIdFromSource(source)
       const tab = id && running.has(id) ? terminalTabs.get(id) : undefined
@@ -376,6 +383,7 @@ function createWorld(options: {
     browserWebContentsCount: () => owners.browserWebContents,
     fileWatchers: () => owners.fileWatchers,
     sampleCount: () => Math.floor(metricsCalls / METRICS_CALLS_PER_SAMPLE),
+    debugReadCount: () => debugReads,
     stoppedRunIds,
     newTabWorkspaces,
     projectionRead,
@@ -440,6 +448,7 @@ type Drive = {
   stoppedRunIds: readonly string[]
   newTabWorkspaces: readonly WorkspaceKey[]
   sampleCount: number
+  debugReads: number
   projectionReads: number
   runReads: ReadonlyArray<{ kind: 'terminal-run'; runId: string }>
 }
@@ -524,6 +533,7 @@ async function driveProbe(options: {
     stoppedRunIds: world.stoppedRunIds,
     newTabWorkspaces: world.newTabWorkspaces,
     sampleCount: world.sampleCount(),
+    debugReads: world.debugReadCount(),
     projectionReads: world.projectionRead.mock.calls.length,
     runReads: world.runRead.mock.calls.map(([target]) => target)
   }
@@ -565,6 +575,13 @@ describe('desktop resource probe behaviour', () => {
     expect(drive.report?.phases.browser.owners).toMatchObject({ terminalBaseAddons: 4, terminalImageAddons: 2, terminalAddons: 4 })
     expect(drive.report?.phases.browserReleased.owners)
       .toMatchObject({ terminalBaseAddons: 6, terminalImageAddons: 3, terminalAddons: 7 })
+  })
+
+  it('takes no debug DOM snapshots during default resource sampling', async () => {
+    const drive = await driveProbe({ plan: ASCENDING_PLAN })
+    expect(drive.resolved).toBe(true)
+    expect(drive.report?.releaseCycles).toHaveLength(7)
+    expect(drive.debugReads).toBe(0)
   })
 
   it.each([false, true])('records cold Monaco and verifies each File occurrence with WebGL %s', async webgl => {
