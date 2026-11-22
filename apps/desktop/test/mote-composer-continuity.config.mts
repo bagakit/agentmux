@@ -18,7 +18,11 @@ const mutations: Record<string, { file: string; from: string; to: string }> = {
     from: '((projectedReaderVisible ?? true) || (floatingProjection && Boolean(moteComposer?.active)))',
     to: '(projectedReaderVisible ?? true)' },
   'discard-selected-hold': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
-    from: '...(onSelected ? { onSelected } : {}),', to: '...{},' },
+    from: '    submitFrozen,\n', to: '    submitFrozen: undefined,\n' },
+  'consume-stale-composer-publication': { file: 'packages/client-ui/src/components/ComposerHost.tsx',
+    from: 'source?.submitFrozen && current.current?.publication === source &&', to: 'source?.submitFrozen &&' },
+  'consume-inactive-composer': { file: 'packages/client-ui/src/components/ComposerHost.tsx',
+    from: 'activeSurface.current && source?.submitFrozen', to: 'source?.submitFrozen' },
   'mint-new-held-operation': { file: 'apps/desktop/src/renderer/src/store.ts',
     from: 'const operationId = options?.operationId ?? mintObjectId()',
     to: 'const operationId = mintObjectId()' },
@@ -79,6 +83,7 @@ export default { ...base, cacheDir: resolve(root, '.cache/mote-composer-continui
   } }],
   test: { ...base.test, name: 'mote-composer-continuity', include: process.env.AGENTMUX_COMPOSER_PUBLIC
     ? ['apps/desktop/test/mote-conversation-start-public-consumer.test.tsx']
-    : ['apps/desktop/test/mote-composer-continuity.test.tsx', 'apps/desktop/test/mote-held-entry-input.test.tsx'],
+    : ['apps/desktop/test/mote-composer-continuity.test.tsx', 'apps/desktop/test/mote-held-entry-input.test.tsx',
+      'packages/client-ui/test/composer-host.test.tsx'],
     maxWorkers: 1, fileParallelism: false, testTimeout: 30_000, passWithNoTests: false }
 }

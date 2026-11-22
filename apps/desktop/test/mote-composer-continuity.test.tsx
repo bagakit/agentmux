@@ -11,7 +11,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { requestPmoTeamsTopicFloatingOpen, requestPmoTeamsTopicFloatingClose, requestAgentConversationFloatingOpen } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
-import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
+import { promptCarrierTerminal, promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 import { originalTopicAddress } from '../src/shared/space-addresses'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
 
@@ -291,7 +291,8 @@ it('an attachment chosen before close cannot write into the later reopened Mote 
 }, 30_000)
 
 
-it('an explicit member Send keeps its direct manual producer and Session draft separate from the Mote', async () => {
+it('explicit member and Main sends are independent operations on the same Session', async () => {
+ submit.mockImplementation(async (control, body, id) => promptCarrierTerminal(control.agentSessionId, control.run.runId, id, body))
  await openReading(); await moteType(editor(), 'Keep the logical Mote draft'); await land()
  const key = draftKey()
  await act(async () => requestAgentConversationFloatingOpen(defaultAgent.id, 'local'))
@@ -306,6 +307,15 @@ it('an explicit member Send keeps its direct manual producer and Session draft s
  expect(submit.mock.calls[0]![3]).toEqual({ expectedRun: defaultAgent.control.run, admissionIntent: { kind: 'manual-actor' } })
  expect(submit.mock.calls[0]![4]?.moteMain).toBeUndefined()
  expect(useLauncherState.getState().drafts[key]?.prompt).toBe('Keep the logical Mote draft')
+ await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
+ await vi.waitFor(() => expect(composerSend()?.disabled).toBe(false))
+ expect(editor().textContent).toBe('Keep the logical Mote draft')
+ await moteClick(composerSend())
+ await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+ expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0])
+ expect(submit.mock.calls[1]![1]).toBe('Keep the logical Mote draft')
+ expect(submit.mock.calls[1]![2]).not.toBe(submit.mock.calls[0]![2])
+ expect(submit.mock.calls[1]![4]?.moteMain?.expectedRoleRevision).toBe('saved-role')
 }, 30_000)
 
 
