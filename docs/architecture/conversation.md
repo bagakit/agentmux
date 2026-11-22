@@ -256,6 +256,8 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 
 一个阅读位置只有一个在途读取，显式返程优先。合法页提交后的几何反馈只能继续仍有效的需求，不会形成「布局不足就一直扫全历史」的循环。全部源记录仍在持久 owner，停止预取不等于删除历史。行为约束见 [History 阅读面](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)。
 
+覆盖补读从实际阅读区所属 document 的呈现机会之后开始，沿同一 Reader 读取。显式 Earlier 接管已经发出的同向页时沿用原在途操作和窗版本，同时推进当前用户意图，阻止迟到的首次来源发现替换窗口。仅当 Core 确认原页因保留当前记录的预算无法接纳时，才沿同一原游标续一次普通 Earlier。
+
 #### 页位置索引
 
 Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](../../packages/core/src/conversation-reader.ts) 的 `HistoryPosition`），只记录实际访问过的页：该页的输入位置（Provider 提供 `replayCursor` 时带上它）、limit、切点和各来源的原序边界。已访问的历史页保存 native 首末记录 ID、条数和原序记录版本摘要，以及 captured 首末序号、条数和原序记录位置摘要。没有 `replayCursor` 的原生首页保留原先读到的页快照对象。
@@ -269,6 +271,7 @@ Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](.
 共同布局为每个阅读位置持有一个 [`ConversationBodyWork`](../../packages/client-ui/src/lib/conversation-body-work.ts)：经 `ownerDocument` 的 IntersectionObserver 维护邻近候选，每个动画帧最多启动一个重正文的首次挂载，等实际组件提交后再继续。短正文立即呈现；重 Markdown、代码、图片与已展开的工具载荷经 [`ConversationProgressiveBody`](../../packages/client-ui/src/components/ConversationProgressiveBody.tsx) 延后首次工作，记录外壳、来源与 Copy 仍可达。默认折叠的思考或工具详情不使短答案整体变成占位；未自动呈现的正文保留显式展开入口，键盘焦点所在的占位不被后台挂载替换。
 
 - Desktop 把滚动锚点与跟随动作交给共同布局，Mobile 复用同一跟随意图。尺寸变化与首次正文提交只恢复屏幕位置，不产生新的跟随或读取意图。
+- 首次正文提交复用该次变更前取得的锚点，提交后执行一次几何动作。没有捕获可用锚点时，保留当前用户位置；仍在跟随时由实际贴底动作更新尾部事实。
 - 已读正文离屏、隐藏或收起后保留节点；只有内容改变或离开 Core 窗口时才随所属组件释放。隐藏与换 document 解除相应的观察，旧回调不能更新新的阅读位置。
 - Sequence 仍遍历完整的已载序列，所以这是有界窗口内的渐进首次挂载，不是固定 DOM 数量的完整虚拟列表。
 
