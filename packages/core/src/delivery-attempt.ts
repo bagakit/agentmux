@@ -1,6 +1,6 @@
 import { mintObjectId } from './object-id.js'
 import { isDeliveryLogId } from './delivery-log-id.js'
-import { AgentMuxError, storageCapacityFailure, type AgentMuxControlFailure, type StorageCapacityFailure } from './errors.js'
+import { AgentMuxError, isStorageCapacityFailure, storageCapacityFailure, type AgentMuxControlFailure, type StorageCapacityFailure } from './errors.js'
 import { normalizeOperationDevice } from './operation-device.js'
 import type { AgentOperationDevice } from './types.js'
 import { rpcRecord } from './rpc-data.js'
@@ -92,10 +92,6 @@ export function deliveryFailure(error: unknown, depth = 0): DeliveryFailure {
     ...(value?.cause !== undefined && depth < 2 && value.cause !== error ? { cause: deliveryFailure(value.cause, depth + 1) } : {}),
     ...(truncated || value?.cause !== undefined && depth >= 2 ? { truncated: true as const } : {})
   }
-}
-
-function isStorageCapacityFailure(value: unknown): value is StorageCapacityFailure {
-  return value === 'disk-full' || value === 'quota' || value === 'capacity'
 }
 
 const fail = (): never => { throw new AgentMuxError('Delivery diagnostic record is malformed.', 'DELIVERY_LOG_CORRUPT') }

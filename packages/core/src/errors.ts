@@ -46,6 +46,11 @@ export function isAgentInputIntakeRetryable(error: unknown): boolean {
 }
 
 export type StorageCapacityFailure = 'disk-full' | 'quota' | 'capacity'
+
+export function isStorageCapacityFailure(value: unknown): value is StorageCapacityFailure {
+  return value === 'disk-full' || value === 'quota' || value === 'capacity'
+}
+
 const SQLITE_FULL = 13
 
 /** Node's SQLite carrier reports an extended code without a transaction receipt. */
