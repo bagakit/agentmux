@@ -100,6 +100,8 @@ captured 历史由 Session Store 持有，当前或近期窗口只是查询，�
 
 已有的 captured JSONL 只接管一次（[captured-history-import.ts](../../packages/core/src/captured-history-import.ts) 的 `importCapturedFile`）：沿 writer、事务、source generation 与 durability 边界进行，保留全部完整记录与原文件（`archiveCapturedOriginal` 按内容摘要归档），确认同一个 source witness，之后只有一个活跃的事实 owner，没有双写或 fallback reader。确认结果不确定时，按原事务对账。末尾不完整的记录保留字节与诊断，之前完整的历史照常保留。
 
+读取已接管的 captured 流时，Session Store 从同一 SQLite 只读快照取流状态、切点、原文件见证及有界正文。读取事务结束后，用该见证观察保留的原文件，并将变化作为这次阅读的诊断。普通写入只负责自己的变更和持久确认。同一次对话请求的原生页复用已取得的原来源描述，Provider 读取前后仍核对当前原来源。
+
 Hook 的活动查重沿原 Session、captured 流及活动 ID 核对一个已提交记录。流已接管时，同一数据库快照确认删除状态、原流和记录。近期阅读窗口独立于查重，旧活动离开阅读窗口后仍可按原 ID 核对。准确活动的记录或来源读失败时，沿已有活动历史缺口处理，保留已确认状态和健康 Run。
 
 ### Provider 原生来源
