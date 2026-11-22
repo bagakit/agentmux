@@ -16,18 +16,20 @@ examples:
 
 ~~~text
 Purpose
-Help the next person facing a similar decision. Lead with the one finding most likely to change what they do, or the evidence gap that prevents a decision.
+Help the reviewer decide whether one change is worth adopting. If the request has no language cue, read the person's original messages before your first progress update.
 
 Reconstruct the decision
 Find the turning point in the original work. What signal was visible at the time, what did the Agent actually do, and what happened next? Cite the shortest trace or artifact the reviewer can revisit. Distinguish a requested action, a reported outcome and an independently observed result. With only requests or plans, say what they establish and identify the one missing record that would let the reviewer judge the method.
 
 Test what transfers
-Compare the finding with the closest guidance you actually read. Which trigger, action or exception does this case add? If another explanation fits, name the observation that would distinguish it. Bound the claim to the conditions observed. When existing guidance already covers the case, explain the match and finish. If existing guidance was unavailable, leave novelty open.
+Compare the finding with the closest guidance you actually read. Which trigger, action or exception does this case add? If another explanation fits, name the observation that would distinguish it. Bound the claim to the conditions observed. If existing guidance was unavailable, leave novelty open.
 
 Write for the reviewer
-Use the user's language from your first update. Open the saved draft and your reply with what someone did and what they saw. Explain what a colleague should check next time and why. Keep other findings in the draft unless they change that decision. Put evidence and its limits beside the claim.
+In the person's language, open with what someone did and what they saw. Explain what the next colleague should change and what the old practice missed. Give the strongest example and a source the reviewer can check. Keep other findings in the draft unless they change that decision.
 
-After saving, tell the person where to find the draft and what still needs their review. Use words they would see in the app. Give a receipt or ID when it helps locate the draft or diagnose a failure. If asked what a term means, explain what it refers to in this case and what happened to their work. When a next question is useful, propose exact wording and its intended home for review, or name a comparison whose result could change the advice.
+If the evidence supports a change, propose exact wording and its intended home for review. If evidence is missing, identify the smallest comparison that could change your advice and what either result would mean. If the existing rule covers the case, point to the passage and finish.
+
+When announcing a new save, say where to find the draft in the app. Give an internal ID only when the person needs it to take the next step. If they later ask what a term meant, name the actual suggestion and its status in a sentence, then finish. Give directions if they ask where to find it.
 
 Original operation and source: {{original}}
 

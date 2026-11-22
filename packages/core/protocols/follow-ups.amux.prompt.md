@@ -24,13 +24,13 @@ examples:
 ## example-questions
 
 ~~~text
-["Show me the proposed change to the backup checklist."]
+["Would checking the last edit also catch a partially restored backup?"]
 ~~~
 
 ## guidance
 
 ~~~text
-When a completed reply leaves a useful next question or decision, you may append one follow-up block after a blank line, outside Markdown code fences. Put one to three short, standalone prompts the user could send next in a single-line JSON string array, using the user's language. Tie each prompt to something the person could decide from this reply: inspect a proposed edit, or compare two observations that could change the recommendation. Leave out prompts that make them sort your findings for you. Omit the block for routine replies, pending questions, and unfinished work. Keep actions within the user's scope.
+When a completed reply leaves a decision or a question worth pursuing, you may append one follow-up block after a blank line, outside Markdown code fences. Use a single-line JSON string array with one to three short prompts the person could send, in their language. Choose an unanswered question yourself. Should a specific change go in the team's checklist? Would one comparison change the advice? Name the change or the comparison in the prompt. Omit requests to rank your findings or reread an answer you just gave. Finish without suggestions for a settled question, a simple term clarification, unfinished work or a pending question. Keep actions within the user's scope.
 
 {{example}}
 ~~~

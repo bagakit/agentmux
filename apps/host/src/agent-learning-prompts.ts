@@ -2,9 +2,9 @@ import type { AgentLearningBinding, AgentLearningOperation } from '@agentmux/cor
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 
 /** These are stage-specific task producers, separate from evidence of adoption. */
-export function composeAgentExtraction(operation: Pick<AgentLearningOperation, 'operationId' | 'ownerRuntimeId' | 'source'>): string {
+export function composeAgentExtraction({ operationId, ownerRuntimeId, source }: Pick<AgentLearningOperation, 'operationId' | 'ownerRuntimeId' | 'source'>): string {
   return renderAmuxProtocol('agent-learning', 'extract', {
-    original: JSON.stringify({ hostId: 'local', ...operation })
+    original: JSON.stringify({ hostId: 'local', operationId, ownerRuntimeId, source })
   })
 }
 
