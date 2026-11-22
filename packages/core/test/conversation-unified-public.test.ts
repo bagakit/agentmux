@@ -79,6 +79,36 @@ it('the backend Reader retains every accepted contribution when an exact event c
   expect(f.controls.every(control => !control.mock.calls.length)).toBe(true)
 })
 
+it('many observations of one unread target retain every original relation and one gap per exact target', async () => {
+  const f = await fixture([]), store = new AgentMuxMemoryAgentSessionStore()
+  await store.compareAndSwap(null, f.session)
+  const client = f.createClient(() => new AgentMuxClient({ store }))
+  release.push(() => client.dispose())
+  const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: ref.hostId, client }] })
+  release.push(() => service.dispose())
+  const target = (recordId: string) => ({ ...ref, source: { kind: 'captured' as const, recordId } })
+  const first = target('first-unread'), second = target('second-unread')
+  const observe = (i: number, observes = first) => store.applyTimelineMutation({
+    type: 'append', agentSessionId: ref.agentSessionId,
+    item: { ...captured('observation-' + i, _historyFixtureEpoch(0, 0, 1) + i), conversation: { observes } }
+  })
+  for (let i = 0; i < 100; i++) await observe(i)
+  const options = { ...ref, limit: 100, maxBytes: 1024 * 1024 }
+  const opening = (await collect(input => service.call('agent.conversation.inspect', input), options)).pages.at(-1)!
+  await observe(100)
+  await observe(101, second)
+  const read = await collect(input => service.call('agent.conversation.changes', {
+    ...input, view: opening.window.view!, checkpoint: opening.window.checkpoint
+  }), options)
+  expect(read.pages.at(-1)!.coverage.find(row => row.source.kind === 'captured')).toMatchObject({
+    current: 'partial', gaps: [first, second].map(record => ({ code: 'CONVERSATION_OBSERVED_TARGET_UNREAD', record }))
+  })
+  const observations = read.units.flatMap(unit => unit.event.relations.filter(relation => relation.kind === 'observes'))
+  expect(new Set(observations.map(relation => relation.from.source.recordId)).size).toBe(102)
+  for (const relation of observations)
+    expect(relation.target).toEqual(relation.from.source.recordId === 'observation-101' ? second : first)
+})
+
 it('one backend window replaces late relationships through its original cut and rejects another epoch before comparing revisions', async () => {
   const f = await fixture(), original = captured('late-submission', _historyFixtureEpoch(0, 0, 300))
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: original })

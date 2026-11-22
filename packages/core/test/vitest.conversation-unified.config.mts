@@ -6,6 +6,7 @@ import original, { conversationSourceAliases } from '../../../vitest.config.ts'
 const root = resolve(import.meta.dirname, '../../..')
 const changes: Record<string, [string, string, string]> = {
   'invert-tail-clock': ['packages/conversation/src/conversation-stream.ts', 'at > bt', 'at < bt'],
+  'merge-distinct-gap-targets': ['packages/conversation/src/conversation-stream.ts', 'JSON.stringify([source, code, target ? conversationRecordId(target) : null])', 'JSON.stringify([source, code])'],
   'accept-future-captured-cut': ['packages/core/src/conversation-reader.ts', 'cut.sequence > stream.sequence || ', ''],
   'repeat-captured-changes-probe': ['packages/core/src/conversation-reader.ts', '        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,',
     '        await port.captured({ limit: 1 })\n        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,'],
