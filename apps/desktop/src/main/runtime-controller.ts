@@ -125,8 +125,10 @@ type SessionAttachmentOwner = {
   control: SessionControl
   controlIdentity: string
   attachmentIds: Set<string>
-  refresh?: Promise<SessionAttachResult>
+  refresh?: SessionAttachmentRefresh
 }
+
+type SessionAttachmentRefresh = { afterByte: number; attachment?: ReturnType<AgentMuxClient['refreshRunAttachment']> }
 
 type SessionAttachmentLease = {
   key: string
@@ -1823,7 +1825,7 @@ export class RuntimeController {
     control: SessionControl,
     afterByte: number,
     config: AppConfig,
-    refresh?: { attachmentId: string | null }
+    refresh?: { attachmentId: string | null; shared: SessionAttachmentRefresh }
   ): Promise<SessionAttachResult> {
     if ('run' in control && this.toolkitRuns.has(terminalInputKey(control.hostId, control.run.runId))) {
       throw new AgentMuxError('Toolkit owns this raw Attachment.', 'RUN_KIND_MISMATCH')
@@ -1834,14 +1836,21 @@ export class RuntimeController {
       const client = await this.connectedClient(control.hostId, 'runtime')
       const existing = this.sessionAttachmentOwners.get(key)
       const identity = sessionControlIdentity(control)
+      if (refresh?.attachmentId) this.requireSessionAttachmentLease(webContentsId, refresh.attachmentId, key)
       if (existing && existing.controlIdentity !== identity) {
         throw new Error('A Session Attachment owner already exists for this exact Run identity.')
       }
       let retainedRun: { runId: string } | null = null
       try {
-        const attached = refresh
-          ? await client.refreshRunAttachment(control.run, afterByte, 'terminal')
-          : existing
+        const shared = refresh?.shared
+        const refreshed = shared
+          ? await (shared.attachment ??= client.refreshRunAttachment(control.run, shared.afterByte, 'terminal'))
+          : undefined
+        if (refreshed && !existing) retainedRun = refreshed.run
+        if (refreshed && refreshed.run.runId !== control.run.runId) {
+          throw new Error('The shared refresh returned a different exact Run.')
+        }
+        const attached = refreshed && shared?.afterByte === afterByte ? refreshed : existing
           ? await client.readRunReplay(control.run, afterByte, 'terminal')
           : control.kind === 'agent'
             ? (await client.reattachAgent(control.agentSessionId, afterByte, 'terminal')).attachment
@@ -1899,16 +1908,10 @@ export class RuntimeController {
     if (attachmentId) this.requireSessionAttachmentLease(webContentsId, attachmentId, key)
     const owner = this.sessionAttachmentOwners.get(key)
     if (owner && owner.controlIdentity !== sessionControlIdentity(control)) throw new Error('Attachment refresh belongs to another Session.')
-    let refresh = owner?.refresh
-    if (!refresh) {
-      refresh = this.attachSession(webContentsId, control, afterByte, config, { attachmentId })
-      if (owner) owner.refresh = refresh
-    }
+    const refresh = owner?.refresh ?? { afterByte }
+    if (owner) owner.refresh = refresh
     try {
-      const result = await refresh
-      if (!attachmentId) return result
-      this.requireSessionAttachmentLease(webContentsId, attachmentId, key)
-      return { ...result, attachmentId }
+      return await this.attachSession(webContentsId, control, afterByte, config, { attachmentId, shared: refresh })
     } finally {
       if (owner?.refresh === refresh) delete owner.refresh
     }
@@ -1931,8 +1934,8 @@ export class RuntimeController {
     if (!owner || !owner.attachmentIds.has(attachmentId)) {
       throw new Error('The Session Attachment owner is no longer available.')
     }
-    if (this.sessionReplayReads.has(lease.key)) {
-      throw new Error('A retained history read for this Run is still pending. Live input remains available.')
+    if (this.sessionReplayReads.has(attachmentId)) {
+      throw new Error('A retained history read for this Attachment is still pending. Live input remains available.')
     }
     const read = (async (): Promise<SessionReplayResult> => {
       const client = await this.connectedClient(owner.control.hostId, 'runtime')
@@ -1942,10 +1945,10 @@ export class RuntimeController {
       }
       return { replay: result.replay, gap: result.gap }
     })()
-    this.sessionReplayReads.set(lease.key, read)
+    this.sessionReplayReads.set(attachmentId, read)
     try { return await read }
     finally {
-      if (this.sessionReplayReads.get(lease.key) === read) this.sessionReplayReads.delete(lease.key)
+      if (this.sessionReplayReads.get(attachmentId) === read) this.sessionReplayReads.delete(attachmentId)
     }
   }
 
@@ -2661,11 +2664,10 @@ export class RuntimeController {
 
     return await this.trackHostOperation(control.hostId, async () => {
       const client = await this.connectedClient(control.hostId, 'runtime')
-      // Revoke at dispatch, after Host admission and connection. Stop stays outside
-      // the attachment queue so resize and an earlier unanswered Stop cannot hold it.
-      this.forgetSessionAttachmentOwner(sessionAttachmentKey(control))
       try {
-        return await client.stopAgent(control.agentSessionId, control.run, operationId === undefined ? {} : { operationId })
+        const receipt = await client.stopAgent(control.agentSessionId, control.run, operationId === undefined ? {} : { operationId })
+        this.forgetSessionAttachmentOwner(sessionAttachmentKey(control))
+        return receipt
       } catch (error) {
         if (!(error instanceof Error) || operationId === undefined) throw error
         // Inspect is read-only; when it is unavailable the original error stays the answer.
