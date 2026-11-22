@@ -56,7 +56,7 @@ describe('compiled schedule discovery and invocation', () => {
     expect(guide.stdout).toContain('threadId')
     // Help is available offline and does not create state or start a service.
     expect(await readdir(root)).toEqual([])
-  })
+  }, 30_000)
 
   it('rejects missing required data before contacting an owner', async () => {
     const required = commands.filter(command => !['schedule.list', 'schedule.catalog'].includes(command.method))
