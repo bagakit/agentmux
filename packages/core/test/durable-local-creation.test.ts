@@ -45,9 +45,10 @@ async function fixture() {
   const clients: Array<{ client: InstanceType<typeof core.AgentMuxClient>; inner: any; nativeList: () => Promise<any[]>;
     start: any; startPrepared: MockInstance<CtxmuxRunAdapter['startPrepared']>; stop: any; input: any }> = []
   const storePath = join(root, 'sessions.sqlite')
-  async function reader() {
+  async function reader(beforeConnect?: (client: InstanceType<typeof core.AgentMuxClient>) => void) {
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider] }), inner = client as any
     Object.defineProperty(inner.hookServer, 'port', { value: 0 })
+    beforeConnect?.(client)
     await client.connect()
     const kernel: CtxmuxRunAdapter = inner.kernel
     const value = { store, client, inner, nativeStart: kernel.start.bind(kernel), nativeStartPrepared: kernel.startPrepared.bind(kernel),
@@ -90,6 +91,24 @@ async function fixture() {
 }
 
 function errno(code: string) { return Object.assign(new Error(`Controlled storage ${code}`), { code }) }
+
+it('publishes recovery progress without repeating restored or scheduling the business owners again', async () => {
+  const f = await fixture()
+  const events: Source.AgentMuxClientEvent[] = []
+  const restorations: ReturnType<typeof vi.spyOn>[] = []
+  const next = await f.reader(client => {
+    client.onEvent(event => { events.push(event) }, { observeMessages: false })
+    for (const field of ['moteInputs', 'messageNotifications']) restorations.push(vi.spyOn(Reflect.get(client, field), 'restore'))
+  })
+  await next.client.connect()
+  const restored = events.filter(event => event.type === 'connection-state' && event.state === 'restored')
+  expect(restored, 'one business transition per connected generation').toHaveLength(1)
+  const messages = events.flatMap(event => event.type === 'connection-observation' && event.diagnostic ? [event.diagnostic.message] : [])
+  for (const phase of ['lifecycle recovery', 'Session store observation', 'Run observation', 'pending interaction recovery', 'native status observation']) {
+    expect(messages.some(message => message.includes(phase)), phase).toBe(true)
+  }
+  for (const restore of restorations) expect(restore).toHaveBeenCalledOnce()
+})
 
 it('creates and reopens the private runtime observation without binding a Hook-free launch to an occupied port', async () => {
   const f = await fixture(), server = createServer()
