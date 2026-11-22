@@ -1190,8 +1190,9 @@ export class ContinuousProgressLoopManager {
       throw new AgentMuxError('Choose a future occurrence which has not entered preparation.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
     if (change.kind === 'restore' && (!existing || existing.at === originalAt))
       throw new AgentMuxError('This occurrence already follows its original rule.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
-    if (change.kind === 'move' && (change.at <= now || isRegularScheduleOccurrence(loop, change.at) ||
-        entries.some(value => value.at === change.at && value.originalAt !== originalAt)))
+    const destination = change.kind === 'move' ? change.at : change.kind === 'restore' ? originalAt : null
+    if (destination !== null && entries.some(value => value.at === destination && value.originalAt !== originalAt) ||
+        change.kind === 'move' && (change.at <= now || isRegularScheduleOccurrence(loop, change.at)))
       throw new AgentMuxError('Choose a future time that is free in this arrangement.', 'SCHEDULE_OCCURRENCE_CONFLICT')
     if (change.kind === 'restore' && originalAt <= now)
       throw new AgentMuxError('The original time has passed. Choose another future time.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
