@@ -2021,12 +2021,12 @@ export async function registerIpc(args: {
     return await args.runtime.configureExecutor(hostId, input)
   })
   handle('sessions:endpointWarnings', () => args.runtime.endpointWarningSnapshot())
+  handle('sessions:nameMetadata', () => args.runtime.readSessionNames(config))
   handle('sessions:snapshot', async () => {
     const snapshot = await args.runtime.snapshot(config)
     const preparation = { runtimeBindings: args.runtime.runtimeBindings() }
-    try {
-      await configOwner.update(current => configWithRuntimeBindings(current, preparation))
-    } catch (error) { args.runtime.reportBindingSaveFailure(preparation, error) }
+    void configOwner.update(current => configWithRuntimeBindings(current, preparation))
+      .catch(error => args.runtime.reportBindingSaveFailure(preparation, error))
     const runtimeEndpointWarnings = [...new Map([
       ...args.runtime.endpointWarningSnapshot().map(warning => [JSON.stringify([warning.hostId, warning.step]), warning] as const),
       // A connection that completed during this read does not make an omitted endpoint a full

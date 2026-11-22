@@ -276,6 +276,7 @@ import type {
   ExecutorDetectionInput,
   RuntimeEvent,
   RuntimeSnapshot,
+  SessionNameObservation,
   ProviderCatalogObservation,
   RuntimeEndpointWarning,
   ScratchTopicSnapshot,
@@ -1354,10 +1355,10 @@ export type AppState = GitReadingActions & {
   desktopNavigationNotice: AgentMuxSpatialIssue | null
   config: AppConfig | null
   providerCatalog: AgentCatalogEntry[]
-  sessions: SessionSnapshot[]
   providerCatalogsByHost: ProviderCatalogObservation['catalogsByHost']
+  sessions: SessionSnapshot[]
   sessionNameMetadata: SessionNameMetadata
-  sessionNameMetadataWarning: RuntimeSnapshot['sessionNameMetadataWarning'] | null
+  sessionNameMetadataWarning: SessionNameObservation['sessionNameMetadataWarning'] | null
   /** Recovery candidates surfaced by Runtime reconciliation for launcher Resume. */
   recoveryCandidates: AgentSessionRecoveryCandidate[]
   // The create page can render this shell directly, but it stays outside the ordinary
@@ -3922,6 +3923,7 @@ let regionCaretFocusNonce = 0
 let sessionMembershipResync: SessionMembershipResync | null = null
 let runtimeSubscriptionCount = 0
 let sessionObservationGeneration = 0
+let pendingSessionNames: { generation: number; again: boolean } | null = null
 let startupHistoryReadSequence = 0
 let startupProviderRead: { cancelDelay: (() => void) | null; recheck: boolean } | null = null
 let startupProviderReceiptRevision = 0
@@ -4327,6 +4329,34 @@ async function readMembershipTimelines(snapshot: RuntimeSnapshot, generation: nu
   }
 }
 
+function refreshSessionNames(generation: number): void {
+  if (pendingSessionNames?.generation === generation) {
+    pendingSessionNames.again = true
+    return
+  }
+  const read = { generation, again: false }
+  pendingSessionNames = read
+  void (async () => {
+    try {
+      do {
+        read.again = false
+        const result: SessionNameObservation = await api.sessions.nameMetadata().catch(error => ({
+          sessionNameMetadataWarning: { code: 'SESSION_NAME_METADATA_UNAVAILABLE', message: presentError(error),
+            recovery: 'Refresh the Session snapshot to retry reading saved names.' }
+        }))
+        if (generation !== sessionObservationGeneration) return
+        if (!read.again) useAppStore.setState(state => ({
+          sessionNameMetadata: result.sessionNameMetadata === undefined ? state.sessionNameMetadata
+            : sessionNameMetadataRecord(result.sessionNameMetadata, state.sessionNameMetadata),
+          sessionNameMetadataWarning: result.sessionNameMetadataWarning ?? null
+        }))
+      } while (read.again)
+    } finally {
+      if (pendingSessionNames === read) pendingSessionNames = null
+    }
+  })()
+}
+
 function startSessionMembershipResync(
   event?: RuntimeEvent,
   options: { recoverSavedAgents?: boolean; restoredHostId?: string } = {}
@@ -4352,6 +4382,7 @@ function startSessionMembershipResync(
   }
   if (event) enqueueSessionMembershipEvent(entry, event)
   sessionMembershipResync = entry
+  refreshSessionNames(entry.generation)
   let retryDelay = 50
   let startupObservationAttempts = 0
   let historyAttempts = 0
@@ -4501,7 +4532,7 @@ function startSessionMembershipResync(
             return event.hostTransport === undefined || event.hostTransportSequence === undefined || snapshot.hostTransportCut === undefined || event.hostTransportSequence <= snapshot.hostTransportCut
               ? facts : { ...facts, [event.hostId]: event.hostTransport }
           }, snapshot.hostTransports ?? {})
-          const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessionNameMetadata: snapshot.sessionNameMetadataWarning ? state.sessionNameMetadata : sessionNameMetadataRecord(snapshot.sessionNameMetadata ?? [], state.sessionNameMetadata), sessionNameMetadataWarning: snapshot.sessionNameMetadataWarning ?? null, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice, runtimeEndpointWarnings, runtimeOwnershipWarnings: snapshot.runtimeOwnershipWarnings ?? [], environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
+          const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice, runtimeEndpointWarnings, runtimeOwnershipWarnings: snapshot.runtimeOwnershipWarnings ?? [], environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
           return { ...next, ...resolvedSessionNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
             noticeReadReceipts: next.noticeReadReceipts ?? state.noticeReadReceipts }) }
         })
@@ -7218,6 +7249,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   retainedSpatialFocus: null,
   config: null,
   providerCatalog: [],
+  providerCatalogsByHost: {},
   sessions: [],
   sessionNameMetadata: {},
   sessionNameMetadataWarning: null,
@@ -7249,7 +7281,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   savingDocuments: {},
   documentRevealTargets: {},
   noteBlockSelections: {},
-  providerCatalogsByHost: {},
   noteCanvasLayouts: {}, noteCanvasSaveIssues: {},
   setNoteBlockSelection(presentation, target) {
     const state = get(), reference = presentation.reference

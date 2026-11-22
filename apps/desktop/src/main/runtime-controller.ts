@@ -75,6 +75,7 @@ import type {
   HostConfig,
   RuntimeEvent,
   RuntimeSnapshot,
+  SessionNameObservation,
   HostTransportSnapshot,
   RuntimeEndpointWarning,
   ProviderCatalogObservation,
@@ -865,8 +866,8 @@ export class RuntimeController {
         new AgentMuxError('The execution Host changed while reading its Provider catalog.', 'EXECUTOR_HOST_CHANGED'), false))
     }
     const catalog = new Map<string, AgentCatalogEntry>()
-    for (const result of current) {
     const catalogsByHost: Record<string, AgentCatalogEntry[]> = Object.create(null)
+    for (const result of current) {
       if (result.status !== 'fulfilled') continue
       catalogsByHost[result.value.hostId] = result.value.entries
       for (const entry of result.value.entries) {
@@ -932,7 +933,6 @@ export class RuntimeController {
   }
 
   async snapshot(config: AppConfig): Promise<RuntimeSnapshot> {
-    const sessionNames = this.readSessionNames(config)
     const hosts = [...this.hosts]
     const unobservedWarnings = new Map<string, RuntimeEndpointWarning>()
     const results = await Promise.allSettled(hosts.map(async ([hostId, { client, config: hostConfig }]) => {
@@ -1006,7 +1006,6 @@ export class RuntimeController {
       client.runtimeIdentity().ownership === 'unverified' ? [hostId] : []
     ))
     return {
-      ...await sessionNames,
       hostTransports: Object.fromEntries([...this.hosts].map(([hostId, host]) => [hostId, hostTransportSnapshot(host.client)])),
       hostTransportCut: this.hostTransportSequence,
       sessions, recoveryCandidates,
@@ -1017,11 +1016,11 @@ export class RuntimeController {
     }
   }
 
-  private async readSessionNames(config: AppConfig): Promise<Pick<RuntimeSnapshot, 'sessionNameMetadata' | 'sessionNameMetadataWarning'>> {
+  async readSessionNames(config: AppConfig): Promise<SessionNameObservation> {
     const localHostIds = new Set<string>(config.hosts.filter(host => host.kind === 'local').map(host => host.id))
-    if (localHostIds.size === 0) return {}
+    if (localHostIds.size === 0) return { sessionNameMetadata: [] }
     try {
-      // One catalogue read per complete snapshot, never per Host, label, or output event. The
+      // Read one local catalogue, independently of Runtime membership. The
       // original store also covers stale bindings and retirement without consulting a live Run.
       const sources = await loadSessionHistorySources(this.agentSessionStore)
       const sessionNameMetadata = sources.flatMap((source): AgentSessionNameMetadata[] => {
@@ -1033,7 +1032,7 @@ export class RuntimeController {
           label: agentFallbackLabel(config, { hostId: source.hostId, providerId, executorId, workspacePath })
         }]
       })
-      return sessionNameMetadata.length > 0 ? { sessionNameMetadata } : {}
+      return { sessionNameMetadata }
     } catch (error) {
       return { sessionNameMetadataWarning: {
         code: error instanceof AgentMuxError ? error.code : 'SESSION_NAME_METADATA_UNAVAILABLE',

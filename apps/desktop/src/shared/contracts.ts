@@ -1308,14 +1308,15 @@ export type AgentSessionNameMetadata = {
 /** Ephemeral original-client channel observation; never persisted or inferred from Host configuration. */
 export type HostTransportSnapshot = import('@agentmux/core').RemoteTransportObservation & { runtimeId?: string }
 
+/** Names are an independent read of the local Core store, scoped to the original execution Host. */
+export type SessionNameObservation =
+  | { sessionNameMetadata: AgentSessionNameMetadata[]; sessionNameMetadataWarning?: never }
+  | { sessionNameMetadata?: never; sessionNameMetadataWarning: { code: string; message: string; recovery: string } }
+
 export type RuntimeSnapshot = {
   hostTransports?: Record<string, HostTransportSnapshot | null>
   /** Synchronous current-client metadata cut, after this snapshot’s awaited Runtime reads. */
   hostTransportCut?: number
-  /** Original local Core store metadata, independent of Runtime connection or recovery eligibility. */
-  sessionNameMetadata?: AgentSessionNameMetadata[]
-  /** A name read failed; this does not change any endpoint's connection or capabilities. */
-  sessionNameMetadataWarning?: { code: string; message: string; recovery: string }
   /** Connected hosts whose daemon launch provenance could not be verified. */
   runtimeOwnershipWarnings?: string[]
   /** These endpoints did not provide an authoritative complete projection. */
@@ -2212,6 +2213,7 @@ export type AgentMuxDesktopApi = {
   }
   sessions: {
     snapshot(): Promise<RuntimeSnapshot>
+    nameMetadata(): Promise<SessionNameObservation>
     /** Current Desktop connection observations; never waits for Session membership. */
     endpointWarnings(): Promise<RuntimeEndpointWarning[]>
     executionCoordinatorTarget(): Promise<AgentExecutionRecoveryReference['coordinator']>

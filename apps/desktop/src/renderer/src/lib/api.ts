@@ -1086,6 +1086,7 @@ const mockApi: AgentMuxDesktopApi = {
     continueCreation: async () => { throw new Error('Continuing the original creation requires the Desktop host.') },
     resolveCreationSessionId: async (_hostId, createOperationId) => deriveAgentSessionId(createOperationId),
     snapshot: async () => structuredClone(mockSnapshot),
+    nameMetadata: async () => ({ sessionNameMetadata: [] }),
     endpointWarnings: async () => structuredClone(mockSnapshot.runtimeEndpointWarnings ?? []),
     resolveExecutionBinding: async () => null,
     executionCoordinatorTarget: async () => { throw new Error('Reading the original Coordinator requires its native Desktop owner.') },
