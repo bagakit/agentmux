@@ -32,6 +32,7 @@ app.whenReady().then(async () => {
       const time = row.querySelector('time'), action = row.querySelector('.message-disclosure__action')
       const center = node => { const box = node.getBoundingClientRect(); return box.top + box.height / 2 }
       return row.textContent.includes('原生记录已对应') && !row.querySelector('.message-disclosure__preview') && time.offsetWidth > 0
+        && action.textContent === '展开原文' && Number.parseFloat(getComputedStyle(action).fontSize) > 0
         && Math.abs(center(time) - center(action)) <= 1 && row.scrollWidth <= row.clientWidth + 1
     }), true, 'The confirmed receipt and its recorded time share one row without duplicate text')
     await frame(name)
@@ -118,6 +119,8 @@ app.whenReady().then(async () => {
     await read(() => document.querySelector('[data-captured-reply-observation]').scrollIntoView({ block: 'start' }))
     await hasNoOverflow(); await frame('mobile-original-light.png')
     await captureReceipt('mobile-linked-receipt.png')
+    window.setContentSize(332, 960); await settle()
+    await captureReceipt('mobile-linked-receipt-narrow.png')
     assert.deepEqual(await read(() => window.readingDensityPreview.controls), [])
     result.operations.push({ scene: 'mobile', actualMobileConsumer: true, width: 390, originalCopy: true, keyboardExpand: true, themes: ['dark', 'light'], physicalDevice: false })
     assert.deepEqual(result.errors, []); result.passed = true
