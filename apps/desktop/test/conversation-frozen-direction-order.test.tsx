@@ -21,7 +21,7 @@ it('keeps the common original message order in frozen Earlier and Newer windows 
   }))
   const fixture = await nativeHistoryFixture('claude', jsonl(native))
   const store = new AgentMuxMemoryAgentSessionStore()
-  const client = new AgentMuxClient({ store })
+  const client = fixture.createClient(() => new AgentMuxClient({ store }))
   try {
     await store.compareAndSwap(null, fixture.session)
     const ref = { hostId: 'local', agentSessionId: fixture.session.agentSessionId }
