@@ -1,9 +1,10 @@
 import { fixtureCivil as _hygiene_fixtureCivil, fixtureClock as _hygiene_fixtureClock, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   detectTerminalPathLinks,
   resolveWorkspaceRelativePath
 } from '@agentmux/client-ui/terminal-path-link'
+import { splitMarkdownFileReferences } from '@agentmux/client-ui/markdown-file-reference'
 
 const ROOT = _hygiene_fixturePath("Users/dev/proj")
 
@@ -15,6 +16,29 @@ function onlyLink(text: string, root = ROOT) {
 }
 
 describe('detectTerminalPathLinks — real tool output', () => {
+  it('routes ordinary prose through the shared Markdown and Terminal readers without token scans', () => {
+    const prose = '阅读结论：原记录保持完整。 The result is v1.2, ready to read.'
+    const matchAll = String.prototype.matchAll
+    let scans = 0
+    const spy = vi.spyOn(String.prototype, 'matchAll').mockImplementation(function (this: string, pattern: RegExp) {
+      if (String(this) === prose) scans++
+      return matchAll.call(this, pattern)
+    })
+    try {
+      expect(detectTerminalPathLinks(prose, ROOT)).toEqual([])
+      expect(splitMarkdownFileReferences(prose, ROOT)).toEqual([{ kind: 'text', text: prose }])
+      expect(scans).toBe(0)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('retains root files with parenthesized and traceback locations and line anchors', () => {
+    expect(onlyLink('File "检查.py", line 12, in handler')).toMatchObject({ path: '检查.py', line: 12 })
+    expect(onlyLink('检查.rs(12,4)')).toMatchObject({ path: '检查.rs', line: 12, column: 4 })
+    expect(onlyLink('检查.md#L12')).toMatchObject({ path: '检查.md', line: 12 })
+  })
+
   it('detects a bare relative path', () => {
     const link = onlyLink('src/index.ts')
     expect(link.path).toBe('src/index.ts')
