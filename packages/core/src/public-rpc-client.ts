@@ -176,7 +176,7 @@ async function openRequest(endpoint: AgentMuxRpcEndpoint, request: JSONRPCReques
     try { lines.accept(chunk, onFrame) } catch (error) { finish(transportError(error)) } })
   input.once('end', () => { try { lines.end(); finish() } catch (error) { finish(transportError(error)) } })
   const connectionFailed = (error: Error) => {
-    const failure = transportError(error, 'connection')
+    const failure = transportError(error, requestSent ? 'connection' : 'unix-connect')
     // The local socket never dispatched this request. A post-write failure cannot
     // establish the remote business outcome and must retain its original uncertainty.
     finish(!requestSent && failure instanceof AgentMuxError
@@ -530,7 +530,7 @@ class RpcClient implements AgentMuxRpcClient {
               })
               const channel = new AgentMuxRpcStreamTransport({ input: socket, output: socket, close: () => socket.destroy() },
                 () => { lifetime.abort(); if (route.unix === channel) delete route.unix }, { ready, failure: error => {
-                  const failure = transportError(error, 'connection')
+                  const failure = transportError(error, connected ? 'connection' : 'unix-connect')
                   return !connected && failure instanceof AgentMuxError
                     ? new AgentMuxError(failure.message, failure.code, failure.detail,
                       { disposition: 'not_applied', confirmedInputBytes: null }, failure.logId)
