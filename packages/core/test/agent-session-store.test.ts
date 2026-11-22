@@ -804,6 +804,38 @@ describe('semantic session persistence boundary', () => {
     }
   })
 
+  it.each(['memory', 'file'])('fences an Activity write by the live Run in the %s store', async kind => {
+    const root = await mkdtemp(join(tmpdir(), 'amux-activity-run-'))
+    try {
+      const store = kind === 'memory' ? new AgentMuxMemoryAgentSessionStore() : new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
+      const { agentSessionId, providerId, executorId, hostId, workspacePath, run, hookBindingId, hookToken, createdAt, updatedAt } = storedSession()
+      const original: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId, providerId, executorId, hostId, workspacePath,
+        run, hookBindingId, hookToken, createdAt, updatedAt, retiredRuns: [] }
+      await store.compareAndSwap(null, original)
+      const currentRun = { runId: 'daemon-replacement' }
+      const replacement = { ...original, run: currentRun, retiredRuns: [run] }
+      await store.compareAndSwap(original, replacement)
+      const item: AgentTimelineItem = { id: 'reply', agentSessionId, kind: 'assistant_message', status: 'failed', source: 'acp',
+        createdAt: 1, updatedAt: 1, title: 'Original Activity' }
+      const mutation = { type: 'upsert' as const, agentSessionId, item }
+      await expect(store.compareAndSwapMetadataWithTimeline(original, original, mutation, undefined, 'timeline-only'))
+        .rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+      // An older SDK Store may implement only the original four-argument form.
+      const existingStore: Pick<AgentMuxAgentSessionStore, 'compareAndSwapMetadataWithTimeline'> = {
+        compareAndSwapMetadataWithTimeline: (expected, next, activity, signal) => store.compareAndSwapMetadataWithTimeline(expected, next, activity, signal)
+      }
+      await expect(existingStore.compareAndSwapMetadataWithTimeline(original, original, mutation, undefined, 'timeline-only'))
+        .rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+      expect((await store.loadTimeline(agentSessionId)).items).toEqual([])
+      await expect(store.compareAndSwapMetadataWithTimeline(replacement, replacement, mutation, undefined, 'timeline-only'))
+        .resolves.toMatchObject({ timeline: { changed: true } })
+      expect((await store.loadTimeline(agentSessionId)).items).toEqual([item])
+      expect(await store.readMetadata(agentSessionId)).toMatchObject(replacement)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('does not commit a Session write after an aborted lock wait', async () => {
     const root = await mkdtemp(fixturePath("tmp/agentmux-store-abort-"))
     const path = join(root, 'sessions.json')

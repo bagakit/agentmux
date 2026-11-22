@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
-import type { AgentMuxRunRef } from '../src/types.js'
+import type { AgentMuxClientEvent, AgentMuxRunRef } from '../src/types.js'
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
@@ -199,13 +199,19 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
     ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
   const core = await scope.client()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
+  const failedActivity = new Map<string, Extract<AgentMuxClientEvent, { type: 'agent-timeline' }>>()
+  const stopTimeline = core.onEvent(event => {
+    if (event.type === 'agent-timeline' && event.mutation.type === 'upsert' &&
+        event.mutation.item.content === 'Prompt reply' && event.mutation.item.status === 'failed') failedActivity.set(event.agentSessionId, event)
+  }, { observeMessages: false })
   let started: { agentSessionId: string; run: AgentMuxRunRef } | undefined
   try {
     const trace = join(scope.root, 'native-requests.ndjson')
     const release = join(scope.root, 'ready')
     await writeFile(release, '')
     const stateDirectory = scope.env.AGENTMUX_STATE_DIRECTORY!
-    if (background === 'refusal') await writeFile(join(stateDirectory, 'force-acp-reply-before-ack'), '')
+    const failedPrompt = background === 'refusal' || background === 'rpc-error'
+    if (failedPrompt) await writeFile(join(stateDirectory, 'force-acp-reply-before-ack'), '')
     const executorId = 'agy-structured-fixture'
     await core.configureHostExecutor({ executorId, config: {
       providerId: 'antigravity', label: 'AGY structured', command: entry('./fixtures/acp-run-cli.mjs'),
@@ -237,7 +243,7 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
       options: [{ id: '1', label: 'Same label' }, { id: '2', label: 'Same label' },
         ...(background === 'split' ? [{ id: '3', label: '3' }] : [])] }] })
     const readTimeline = () => core.sessionTimeline(agentSessionId)
-    const replyStatus = background === 'rpc-error' || background === 'refusal' ? 'failed' : 'complete'
+    const replyStatus = failedPrompt ? 'failed' : 'complete'
     const timeline = await until(readTimeline, snapshot =>
       snapshot.items.some(item => item.content?.includes('Later update')) &&
         snapshot.items.some(item => item.content === 'Prompt reply' && item.status === replyStatus), 'post-turn output of the original AGY Session')
@@ -270,9 +276,13 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
         'post-turn output does not keep the original Agent working')
     }
     const inspectPrompt = () => rpc.call('agent.input.inspect', { key: submitted.key })
-    if (background === 'refusal') {
+    if (failedPrompt) {
+      const observed = await until(() => failedActivity.get(agentSessionId), Boolean, 'the original failed ACP Activity through the hosted stream')
+      expect(observed?.evidence).toMatchObject({ source: 'acp', run })
       expect((await rpc.call('agent.input.inspect', { key: { ...submitted.key, submissionId: 'unsubmitted-operation' } })).record).toBeNull()
       expect(await readFile(join(stateDirectory, 'acp-reply-before-ack'), 'utf8')).toBe('claimed')
+      await expect(access(join(stateDirectory, 'acp-ack-during-activity'))).resolves.toBeUndefined()
+      expect((await inspectPrompt()).record?.nativeResult?.state).toBe('failed')
     } else {
       expect((await inspectPrompt()).record?.nativeResult?.state).toBe('unknown')
     }
@@ -282,19 +292,21 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
     expect(restarted).toMatchObject({ agentSessionId, nativeHandle: original!.nativeHandle })
     expect(restarted.run.runId).not.toBe(runId)
     const requests: RecordedRequest[] = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
-    if (background === 'refusal') {
+    if (failedPrompt) {
       const keyFile = join(scope.root, 'inspect-original-prompt.json')
       await writeFile(keyFile, JSON.stringify({ key: submitted.key }))
       const inspected = await exec(process.execPath, [...cli, 'agent', 'input', 'inspect', '--input', keyFile], { env: scope.env })
-      expect(JSON.parse(inspected.stdout).result.record.nativeResult, 'native refusal for the original input operation').toMatchObject({
-        state: 'failed', run, nativeSessionId: 'fixture-original-acp-session',
-        nativeTurnId: requests[2]!.id, correlation: { kind: 'native-request-end' }
+      expect(JSON.parse(inspected.stdout).result.record, 'delivery and native failure for the original input operation').toMatchObject({
+        admission: { acknowledged: true, native: { outcome: 'admitted' } },
+        nativeResult: { state: 'failed', run, nativeSessionId: 'fixture-original-acp-session',
+          nativeTurnId: requests[2]!.id, correlation: { kind: 'native-request-end' } }
       })
     }
     expect(requests.map(item => item.method)).toEqual(['initialize', 'session/new', 'session/prompt', 'client-response', 'initialize', 'session/resume'])
     expect(requests[3]).toMatchObject({ id: 49, result: { outcome: { outcome: 'selected', optionId: '2' } } })
     expect(requests[5]!.params).toMatchObject({ sessionId: 'fixture-original-acp-session', cwd: scope.root })
   } finally {
+    stopTimeline()
     try {
       if (started) await core.stopAgent(started.agentSessionId, started.run, { operationId: 'stop-original-agy' }).catch(() => {})
       await rpc.dispose()

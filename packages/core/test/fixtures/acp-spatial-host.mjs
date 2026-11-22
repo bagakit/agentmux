@@ -21,7 +21,25 @@ await spatial.registerFolder(workspace)
 const store = new AgentMuxFileAgentSessionStore(storePath)
 const settle = store.settlePromptAdmission.bind(store)
 const forceEarlyReply = join(state, 'force-acp-reply-before-ack'), replySaved = join(state, 'acp-reply-before-ack')
+const activityReady = join(state, 'acp-failed-activity-ready'), ackSaved = join(state, 'acp-ack-during-activity')
 const exists = path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })
+async function waitForReceipt(path) {
+  for (let attempt = 0; !await exists(path); attempt++) {
+    if (attempt === 150) throw new Error(`The fixture did not observe ${path}.`)
+    await delay(20)
+  }
+}
+async function acknowledgeWhileActivityCommits(mutation) {
+  if (mutation.type !== 'upsert' || mutation.item.status !== 'failed' || mutation.item.content !== 'Prompt reply'
+      || !await exists(forceEarlyReply)) return
+  await writeFile(activityReady, '')
+  await waitForReceipt(ackSaved)
+}
+const compareWithTimeline = store.compareAndSwapMetadataWithTimeline.bind(store)
+store.compareAndSwapMetadataWithTimeline = async (expected, next, mutation, signal, scope) => {
+  await acknowledgeWhileActivityCommits(mutation)
+  return await compareWithTimeline(expected, next, mutation, signal, scope)
+}
 let busyOnce = true
 store.settlePromptAdmission = async (expected, next, signal) => {
   if (expected.admission?.submissionId !== 'original-prompt' || !await exists(forceEarlyReply)) return await settle(expected, next, signal)
@@ -35,10 +53,11 @@ store.settlePromptAdmission = async (expected, next, signal) => {
     return
   }
   if (next.admission?.native?.outcome === 'admitted') {
-    for (let attempt = 0; !await exists(replySaved); attempt++) {
-      if (attempt === 150) throw new Error('The ACP refusal was not retained before the sender ACK.')
-      await delay(20)
-    }
+    await waitForReceipt(replySaved)
+    await waitForReceipt(activityReady)
+    await settle(expected, next, signal)
+    await writeFile(ackSaved, '')
+    return
   }
   await settle(expected, next, signal)
 }

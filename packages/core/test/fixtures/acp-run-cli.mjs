@@ -86,6 +86,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         ...(background === 'split' ? [{ optionId: '3', name: ' ', kind: 'allow_once' }] : [])
       ] } }
     ]
+    if (background === 'joined') {
+      const otherId = id.slice(0, -1) + (id.endsWith('a') ? 'b' : 'a')
+      send({ id: otherId, error: { code: -32077, message: 'A different native request failed' } })
+    }
     if (background === 'split') {
       send(result)
       await setTimeout(20)
