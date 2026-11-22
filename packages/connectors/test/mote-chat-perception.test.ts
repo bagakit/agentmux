@@ -8,6 +8,7 @@ import { config } from './fixtures/room-binding.js'
 import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
 import type { MoteGroupReplyMode } from '@agentmux/core/mote-chat'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
@@ -144,14 +145,21 @@ it('applies four original group reply modes and carries original history guidanc
   const conditional = await f.claimed('relevant-ambient')
   expect(conditional.group?.mote?.guidance).toEqual({ reply: 'if-relevant', readGroupContext: false })
   const recipient = await mention('relevant-mentioned', 'relevant-room')
-  const marker = `<amux:group-no-reply ingress="${conditional.ingressId}" />`
+  const marker = renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: conditional.ingressId })
+  await vi.waitFor(async () => {
+    const page = await f.client.readAgentInputMailbox({ agentSessionId: recipient, maxBytes: 256 * 1024 })
+    expect(page.items).toContainEqual(expect.objectContaining({ item: expect.objectContaining({ intent: expect.objectContaining({
+      key: expect.objectContaining({ messageId: conditional.input!.messageId }), source: expect.objectContaining({
+        representation: expect.objectContaining({ reminder: expect.stringContaining(marker) }) })
+    }) }) }))
+  })
   await f.reply(recipient, 'quiet-relevant-test', marker)
   await f.reply(recipient, 'required-relevant-answer', 'A real reply to the mention')
   await vi.waitFor(() => expect(f.wire.effects).toContainEqual(expect.objectContaining({ room: 'relevant-room', text: 'A real reply to the mention' })))
-  expect(f.wire.effects.some(effect => effect.text.includes('group-no-reply'))).toBe(false)
+  expect(f.wire.effects.some(effect => effect.text.includes(marker))).toBe(false)
   await f.reply(recipient, 'quoted-marker-answer', [marker, 'That line is a protocol example in this reply.'])
-  await vi.waitFor(() => expect(f.wire.effects).toContainEqual(expect.objectContaining({ room: 'relevant-room',
-    text: expect.stringMatching(/group-no-reply[\s\S]*That line is a protocol example in this reply\./u) })))
+  await vi.waitFor(() => expect(f.wire.effects.some(effect => effect.room === 'relevant-room' && effect.text.includes(marker) &&
+    effect.text.includes('That line is a protocol example in this reply.'))).toBe(true))
 
   await setup('adaptive-room', 'adaptive')
   expect(await post('undetermined', 'adaptive-room')).toBe(202); await ignored('undetermined', 'MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED')
