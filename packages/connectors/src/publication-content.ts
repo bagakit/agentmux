@@ -120,7 +120,7 @@ export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBin
     let value: string | undefined, segments: PublicationMarkdown['segments'] | undefined
     if (original.kind === 'native' && slot.selector.kind === 'native-part') {
       const raw = original.item.contentParts[slot.selector.partIndex]!, body = options.resolved.get(key) ?? raw
-      if (unit.event.author.kind === 'agent' && original.item.kind === 'assistant-message' && original.item.messagePhase !== 'progress' &&
+      if (unit.event.content.length === 1 && unit.event.author.kind === 'agent' && original.item.kind === 'assistant-message' && original.item.messagePhase !== 'progress' &&
         raw.kind === 'text' && options.quietGroupResponse?.(raw.text)) { excluded.push(part); continue }
       if (narrow && body.kind !== 'text' && body.kind !== 'markdown' && !(body.kind === 'resource' && body.content?.kind === 'text')) { excluded.push(part); continue }
       phase ??= original.item.messagePhase
