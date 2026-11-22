@@ -29,6 +29,8 @@ const fixture = vi.hoisted(() => ({
     // 组件回归（记忆 hand-rolled-store-fake-must-cover-every-slice）。
     agentNames: {} as Record<string, string>,
     timelines: {} as Record<string, unknown>,
+    sessionNameMetadata: {},
+    recoveryCandidates: [],
     scratchTopicOrder: [] as string[],
     pinnedItems: {} as Record<string, string[]>,
     spaceObjectIcons: {},
@@ -43,8 +45,6 @@ const fixture = vi.hoisted(() => ({
     renameScratchTopic: vi.fn(),
     setScratchTopicOrder: vi.fn(),
     selectSession: vi.fn(),
-    selectWorkspace: vi.fn(async () => {}),
-    activateTab: vi.fn(),
     reportError: vi.fn(),
     togglePinnedItem: vi.fn()
   }
@@ -60,15 +60,17 @@ vi.mock('../src/renderer/src/lib/api.js', () => ({
   }
 }))
 
-vi.mock('../src/renderer/src/store.js', () => ({
-  agentRegionExecution: () => null,
-  useAppStore: Object.assign(
-    (selector: (state: typeof fixture.state) => unknown) => selector(fixture.state),
-    { getState: () => fixture.state }
-  )
-}))
+vi.mock('../src/renderer/src/store.js', async () => {
+  const { create } = await import('zustand')
+  return {
+    agentRegionExecution: () => null,
+    currentCoreSpatialGraph: () => null,
+    useAppStore: create(() => fixture.state)
+  }
+})
 
 import { WorkspaceTopicsPanel } from '../src/renderer/src/components/WorkspaceTopicsPanel.js'
+import { useAppStore } from '../src/renderer/src/store.js'
 
 const workspace: WorkspaceRecord = {
   id: SCRATCH_WORKSPACE_ID,
@@ -89,6 +91,7 @@ let root: Root
 
 async function mount(): Promise<void> {
   await act(async () => {
+    useAppStore.setState({ ...fixture.state } as unknown as ReturnType<typeof useAppStore.getState>, true)
     root.render(createElement(WorkspaceTopicsPanel, { workspace, onRevealDirectory: vi.fn() }))
   })
   // effect 里的 listTopics().then(setTopics) 是个微任务链，冲一次事件循环让它落地再断言。
@@ -145,8 +148,6 @@ afterEach(async () => {
   fixture.state.agentNames = {}
   fixture.state.timelines = {}
   fixture.state.selectSession.mockReset()
-  fixture.state.selectWorkspace.mockReset()
-  fixture.state.activateTab.mockReset()
   fixture.state.openScratchTopic.mockReset()
   fixture.state.renameScratchTopic.mockReset()
   fixture.state.togglePinnedItem.mockReset()
@@ -249,7 +250,7 @@ describe('Topic live Agent presence', () => {
     expect(fixture.state.openScratchTopic).toHaveBeenCalledWith('view:click', SCRATCH_WORKSPACE_ID)
   })
 
-  it('renders only live Agents in layout tab order and opens the selected Session', async () => {
+  it('renders only live Agents in layout tab order and opens the selected Tab', async () => {
     const shared = topic('view:shared', 'Shared Topic')
     shared.collaborators = [
       { fileName: 'codex.offline.identity.md', sessionId: 'offline', providerId: 'codex' }
@@ -269,31 +270,41 @@ describe('Topic live Agent presence', () => {
     fixture.state.sessions = sessions
     fixture.state.tabs = Object.fromEntries(sessions.map(({ id }) => {
       const tabId = `tab-${id}`
-      return [tabId, createWorkbenchTab(tabId, {
+      const tab = createWorkbenchTab(tabId, {
         regionId: `region-${id}`, kind: 'agent', phase: 'attached',
         workspaceId: workspace.id, sessionId: id
-      })]
+      })
+      tab.topicId = shared.id
+      return [tabId, tab]
     }))
     // Input order deliberately opposes the user's tab order. Removing the sort must fail.
     fixture.state.layouts = { [workspace.id]: createWorkspaceLayout('main', ['tab-beta', 'tab-alpha']) }
 
     await mount()
 
-    const avatars = [...rowByTitle('Shared Topic').querySelectorAll<HTMLButtonElement>('.agent-avatar')]
+    const row = rowByTitle('Shared Topic')
+    const avatars = [...row.querySelectorAll<HTMLElement>('.agent-avatar')]
     // Exact nonempty roster also rejects "render nothing" and the durable offline collaborator.
     expect(avatars.map((avatar) => avatar.getAttribute('aria-label'))).toEqual(['beta · working', 'alpha · working'])
-    await act(async () => avatars[0]!.click())
-    expect(fixture.state.selectSession).toHaveBeenCalledWith('beta')
+    const originalTab = avatars[0]!.closest<HTMLButtonElement>('[data-topic-tab-id="tab-beta"]')
+    expect(originalTab).not.toBeNull()
+    await act(async () => originalTab!.click())
+    expect(fixture.state.openScratchTopic).toHaveBeenCalledExactlyOnceWith(shared.id, SCRATCH_WORKSPACE_ID, { tabId: 'tab-beta', groupId: 'main' })
   })
   it('puts active avatars inside their own Region, retains background/unknown, and omits ended Agents', async () => {
     const shared = topic('view:shared', 'Shared Topic')
     fixture.snapshot = [shared]
     const sessions = ['left', 'right', 'background', 'unknown', 'ended', 'interrupted'].map((id) => ({
       id, kind: 'agent', providerId: 'codex', executorId: 'codex',
+      capabilities: {
+        terminal: true, timeline: 'complete-events', permission: 'observe',
+        providerResume: true, replyCorrelation: 'none'
+      },
       hostId: 'local', workspacePath: shared.directoryPath, label: id,
       createdAt: 1, updatedAt: 1,
       processState: id === 'ended' ? 'exited' : id === 'interrupted' ? 'interrupted' : 'running',
-      status: { state: id === 'unknown' ? 'disconnected' : 'working', source: 'run-process', observedAt: 1 }
+      status: { state: id === 'unknown' ? 'disconnected' : 'working', source: 'run-process', observedAt: 1 },
+      control: { kind: 'agent', hostId: 'local', agentSessionId: id, run: { runId: `run-${id}` } }
     }))
     fixture.state.sessions = sessions
     const tab = createWorkbenchTab('split', {
@@ -314,9 +325,10 @@ describe('Topic live Agent presence', () => {
       .toEqual(['left · working', 'right · working', 'background · working', 'unknown · disconnected'])
     const tabButton = row.querySelector<HTMLButtonElement>('[data-topic-tab-id="split"]')!
     await act(async () => tabButton.click())
-    expect(fixture.state.openScratchTopic).not.toHaveBeenCalled()
-    expect(fixture.state.selectWorkspace).toHaveBeenCalledWith(SCRATCH_WORKSPACE_ID)
-    expect(fixture.state.activateTab).toHaveBeenCalledWith(SCRATCH_WORKSPACE_ID, 'main', 'split')
+    expect(fixture.state.openScratchTopic).toHaveBeenCalledExactlyOnceWith(shared.id, SCRATCH_WORKSPACE_ID, { tabId: 'split', groupId: 'main' })
+    await act(async () => avatars[2]!.click())
+    expect(fixture.state.selectSession).toHaveBeenCalledExactlyOnceWith('background')
+    expect(fixture.state.openScratchTopic).toHaveBeenCalledTimes(1)
     // Serializing and reloading the durable layout retains the same geometry/identity projection.
     fixture.state.tabs = JSON.parse(JSON.stringify(fixture.state.tabs))
     fixture.state.layouts = JSON.parse(JSON.stringify(fixture.state.layouts))
@@ -388,10 +400,10 @@ describe('Topics 面板的 pin', () => {
     const row = rowByTitle('Topic B')
     const mark = row.querySelector('.workspace-topic-entry__pin')
     expect(mark, '已 pin 的静息态标记没渲染').not.toBeNull()
-    // 标记是个 svg，不是按钮——行上仍只有一枚常驻图标按钮（Reveal-in-Files），没被挤掉也没被压住。
+    // 标记保持为 svg。原对象菜单仍是行上唯一的图标按钮。
     expect(mark!.tagName.toLowerCase()).toBe('svg')
     expect(row.querySelectorAll('button.icon-button').length, '行上出现了不止一个常驻图标按钮').toBe(1)
-    expect(row.querySelector('button.icon-button')?.className).toContain('workspace-topic-reveal')
+    expect(row.querySelector('button.icon-button')?.getAttribute('aria-label')).toBe('Actions for Topic B')
   })
 
   it('右键菜单切换 pin，写回派生的 SCRATCH_WORKSPACE_ID scope', async () => {
