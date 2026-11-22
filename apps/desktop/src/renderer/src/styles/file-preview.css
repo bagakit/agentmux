@@ -6,13 +6,13 @@
 @property --md-gutter { syntax: '<length>'; inherits: true; initial-value: 0px; }
 .file-markdown-preview { --md-gutter:max(var(--sp-7), calc((100cqi - 60ch) / 2)); height:100%; overflow:auto; padding:var(--sp-6) var(--md-gutter); color:var(--text); font-size:var(--fs-prose); line-height:1.65; overflow-wrap:anywhere; }
 .file-markdown-preview > :not(.md-document-tools) { width:100%; max-width:100%; margin-inline:0; }
-/* Find, reading layout and Contents are one group with one anchor, the Region's top-right corner: the
-   zero-height tool row ends just before the find control (28px plus the 4px group gap). A wide gutter holds
-   the group; a narrow one pulls the tools in over the first line, where their halo separates them. */
-.file-markdown-preview > .md-document-tools { width:auto; max-width:none; margin-inline:0 calc(var(--sp-5) + 32px - var(--md-gutter)); }
-.reading-find:has(.file-markdown-preview) > .reading-find__content > .reading-find__floating-trigger { top:var(--sp-6); right:var(--sp-5); }
-.reading-find:has(.file-markdown-preview) > .reading-find__content > .reading-find__floating-trigger > .reading-find__trigger { width:28px; height:26px; background:var(--surface-1); box-shadow:var(--hl), 0 0 0 var(--sp-1) var(--surface-0); }
-.reading-find:has(.file-markdown-preview) > .reading-find__content > .reading-find__floating-trigger > .reading-find__trigger:hover { background:var(--surface-2); }
+/* The whole tool row anchors to the Region edge, independently of the prose width. */
+.file-markdown-preview > .md-document-tools { width:auto; max-width:none; margin-inline:0 calc(var(--sp-5) - var(--md-gutter)); }
+.file-markdown-preview .md-document-tools > .reading-find__trigger { min-width:28px; min-height:26px; background:var(--surface-1); box-shadow:var(--hl), 0 0 0 var(--sp-1) var(--surface-0); }
+.file-markdown-preview .md-document-tools > .reading-find__trigger:hover { background:var(--surface-2); }
+@media (pointer: coarse) {
+  .file-markdown-preview .md-outline__trigger { min-width:44px; min-height:44px; }
+}
 /* ch is the width of "0"; prose averages about 0.77ch per glyph, so 60ch and 80ch hold about 78 and 104 visible Latin characters. */
 .file-markdown-preview[data-reading-width='wide'] { --md-gutter:max(var(--sp-7), calc((100cqi - 80ch) / 2)); padding-inline:var(--md-gutter); }
 .file-markdown-preview[data-reading-width='full'] { --md-gutter:var(--sp-7); padding-inline:var(--md-gutter); }
@@ -41,7 +41,7 @@
 @container (max-width:360px) {
   .editor-header__label { display:none; }
   .editor-header__actions .small-button { width:24px; min-width:24px; padding:0; justify-content:center; }
-  .file-markdown-preview { padding:var(--sp-5); }
+  .file-markdown-preview, .file-markdown-preview[data-reading-width] { --md-gutter:var(--sp-5); padding:var(--sp-5); }
 }
 
 .file-path-label { display:flex; align-items:center; gap:var(--sp-3); min-width:0; overflow:hidden; }

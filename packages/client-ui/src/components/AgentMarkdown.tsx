@@ -411,6 +411,8 @@ type AgentMarkdownProps = {
   primaryMessageBody?: boolean
   /** Document reading layout owned by the Host; only an interactive file document offers it. */
   readingLayout?: MarkdownReadingLayout
+  /** Extra controls for the interactive document's existing toolbar. */
+  documentTools?: ReactNode
 }
 
 /** Shared safe content renderer. Parsing is lazy until display or an explicit local query. */
@@ -451,12 +453,14 @@ export function AgentMarkdown(props: AgentMarkdownProps) {
   return <ConversationProgressiveBody heavy={needsProgressiveText(content)} reveal={reveal} reading={reading}
     primaryMessageBody={props.primaryMessageBody === true}>
     <AgentMarkdownBody content={content} className={className} context={context} parse={parse}
-      readingLayout={documentMode && !readOnly ? readingLayout : undefined} />
+      readingLayout={documentMode && !readOnly ? readingLayout : undefined}
+      documentTools={documentMode && !readOnly ? props.documentTools : undefined} />
   </ConversationProgressiveBody>
 }
 
-function AgentMarkdownBody({ content, className, context, parse, readingLayout }: {
+function AgentMarkdownBody({ content, className, context, parse, readingLayout, documentTools }: {
   content: string; className?: string | undefined; context: InlineContext; readingLayout?: MarkdownReadingLayout | undefined
+  documentTools?: ReactNode
   parse: () => { document: ReturnType<typeof parseAgentMarkdownDocument> | null; blocks: BlockNode[] } | null
 }) {
   const parsed = parse()
@@ -469,12 +473,13 @@ function AgentMarkdownBody({ content, className, context, parse, readingLayout }
   if (plainContent) return <ConversationImageCollection references={imageReferences} readImage={readPastedImage}><p className={className ? `${className} md-paragraph` : 'md-paragraph'}><TextWithFileReferences text={content} context={context} /></p></ConversationImageCollection>
   const { document, blocks } = parsed!
   const layout = readingLayout?.value
-  const tools = Boolean(document?.headings.length || readingLayout)
+  const tools = Boolean(document?.headings.length || readingLayout || documentTools)
   return <ConversationImageCollection references={imageReferences} readImage={readPastedImage}><div data-markdown-root="" className={`${className ? className + ' ' : ''}md${documentMode ? ' md-document' : isInput ? ' md-input' : ''}`}
     {...(layout ? { 'data-reading-width': layout.width, 'data-reading-typeface': layout.typeface, style: { '--md-reading-size': `${layout.fontSize}px` } as CSSProperties } : {})}>
     {tools ? <div className="md-document-tools" data-reading-find-exclude>
       {readingLayout ? <MarkdownReadingLayoutControl layout={readingLayout} /> : null}
       {document && <MarkdownOutline headings={document.headings} onNavigate={(source, anchor) => navigateWithinMarkdown(source, 'data-md-anchor', anchor)} />}
+      {documentTools}
     </div> : null}
     {blocks.map((block, index) => <Block key={index} node={block} context={context} path={String(index)} topLevel />)}
   </div></ConversationImageCollection>

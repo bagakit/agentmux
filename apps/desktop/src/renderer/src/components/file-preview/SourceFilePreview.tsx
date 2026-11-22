@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState, type ReactNode } from 'react'
+import { createContext, lazy, useContext, useEffect, useState, type ReactNode } from 'react'
 import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import type { WorkspaceSourcePreview } from '@agentmux/editor-extensions/catalog'
@@ -79,16 +79,23 @@ export function SourceFilePreview(props: SourceFilePreviewProps) {
   }
 }
 
+// Only the trigger subscribes to Find. Typing a query does not render the document's blocks again.
+const FileFind = createContext<ReactNode>(null)
+function FileFindTrigger() { return useContext(FileFind) }
+
 /** The Markdown document reads its layout from the one Desktop preference owner. */
 function MarkdownFilePreview({ content, path, workspaceId, workspaceRoot, visible, recallCards, openReference, openHttpLink, nativeRead }: SourceFilePreviewProps) {
   const readingLayout = useMarkdownReadingLayout()
-  return <ReadingFind source={JSON.stringify([workspaceId, path])} active={visible} label="loaded Markdown preview"
-      bodySelector=".file-markdown-preview" scrollSelector=".file-markdown-preview"><AgentMarkdown documentMode outline className="file-markdown-preview" content={content} workspaceRoot={workspaceRoot} sourcePath={path}
+  const document = <AgentMarkdown documentMode outline documentTools={<FileFindTrigger />} className="file-markdown-preview" content={content} workspaceRoot={workspaceRoot} sourcePath={path}
       {...(recallCards ? { renderCard: renderRecallCard } : {})}
       renderWorkspaceImage={(image, alt, linked) => nativeRead === false
         ? <button type="button" className="note-text-button" onClick={() => openReference(image)}>{alt || 'Open original image'}</button>
         : <WorkspaceImage key={`${workspaceId}:${image}`} workspaceId={workspaceId} path={image} alt={alt} linked={Boolean(linked)} openFile={() => openReference(image)} />}
-      renderImage={renderRemoteDocumentImage} openWorkspaceFile={openReference} openHttpLink={openHttpLink} {...(readingLayout ? { readingLayout } : {})} /></ReadingFind>
+      renderImage={renderRemoteDocumentImage} openWorkspaceFile={openReference} openHttpLink={openHttpLink} {...(readingLayout ? { readingLayout } : {})} />
+  return <ReadingFind source={JSON.stringify([workspaceId, path])} active={visible} label="loaded Markdown preview"
+      bodySelector=".file-markdown-preview" scrollSelector=".file-markdown-preview">
+    {findTrigger => <FileFind.Provider value={findTrigger}>{document}</FileFind.Provider>}
+  </ReadingFind>
 }
 
 function renderRecallCard(id: string, children: ReactNode) {
