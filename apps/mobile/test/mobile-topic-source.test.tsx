@@ -4,7 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MobileTopicSource } from '../src/topics/MobileTopicSource'
-import type { TopicsRpc } from '../src/topics/MobileTopicKnowledge'
+import type { TopicsRpc } from '../src/topics/topics-source'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const mounted: { root: Root; element: HTMLDivElement }[] = []

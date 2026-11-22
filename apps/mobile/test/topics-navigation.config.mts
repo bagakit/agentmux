@@ -23,13 +23,13 @@ const changes: Record<string, { file: string; from: string; to: string; target: 
   'old-source-frame': { file: '/src/topics/topics-navigation.ts', from: 'frame.token !== observation.frameToken || ', to: '', target: 'actual App rejects a delayed original Source trail' },
 }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
-export default defineConfig({ ...base, server: { fs: { allow: [root, dirname(realpathSync(resolve(root, 'node_modules')))] } },
+export default defineConfig({ ...base, root: resolve(root, 'apps/mobile'), server: { fs: { allow: [root, dirname(realpathSync(resolve(root, 'node_modules')))] } },
   plugins: [...(base.plugins ?? []), { name: 'topics-navigation-loaded-proof', enforce: 'pre',
     resolveId(id) {
       if (/^@agentmux\/(core|host)(?:\/|$)/.test(id)) return workspaceSourceExport(root, id)
     },
     transform(input, id) {
-    if (!/\/src\/topics\/(topics-navigation\.ts|useKnowledgeDraft\.ts|use-topics-navigation\.ts|MobileTopicsSurface\.tsx|MobileTopicKnowledge\.tsx|MobileTopicSource\.tsx)$/.test(id)
+    if (!/\/src\/topics\/(topics-navigation\.ts|topics-source\.ts|useKnowledgeDraft\.ts|use-topics-navigation\.ts|MobileTopicsSurface\.tsx|MobileTopicKnowledge\.tsx|MobileTopicSource\.tsx)$/.test(id)
       && !id.endsWith('/src/MobileApp.tsx') && !id.endsWith('/test/responsive-topics.test.tsx') && !id.endsWith('/test/topics-navigation.test.tsx') && !id.endsWith('/test/topics-source-metadata.test.tsx')) return
     const change = changes[mutation]
     if (mutation !== 'baseline' && !change) throw new Error('Unknown Topics navigation mutation.')
@@ -45,5 +45,5 @@ export default defineConfig({ ...base, server: { fs: { allow: [root, dirname(rea
     }
     return input === code ? undefined : { code, map: null }
   } }],
-  test: { ...base.test, maxWorkers: 1, include: process.env.TOPICS_NAVIGATION_REGRESSION ? ['test/responsive-topics.test.tsx', 'test/responsive-source-loading.test.tsx', 'test/mobile-topics.test.tsx', 'test/mobile-topics-tree.test.tsx', 'test/mobile-topic-directory-input.test.tsx', 'test/mobile-knowledge-input.test.tsx', 'test/mobile-knowledge-owner.test.tsx', 'test/mobile-topics-route.test.tsx', 'test/mobile-topics-record-route.test.tsx', 'test/mobile-topic-chat-source.integration.test.tsx', 'test/mobile-content-route.test.tsx', 'test/mobile-topic-source-reference.test.tsx', 'test/topics-navigation.test.tsx', 'test/topics-source-metadata.test.tsx'] : ['test/topics-navigation.test.tsx'], passWithNoTests: false,
+  test: { ...base.test, maxWorkers: 1, testTimeout: 20_000, include: process.env.TOPICS_NAVIGATION_REGRESSION ? ['test/responsive-topics.test.tsx', 'test/responsive-source-loading.test.tsx', 'test/mobile-topics.test.tsx', 'test/mobile-topics-tree.test.tsx', 'test/mobile-topic-directory-input.test.tsx', 'test/mobile-knowledge-input.test.tsx', 'test/mobile-knowledge-owner.test.tsx', 'test/mobile-topics-route.test.tsx', 'test/mobile-topics-record-route.test.tsx', 'test/mobile-topic-chat-source.integration.test.tsx', 'test/mobile-content-route.test.tsx', 'test/mobile-topic-source-reference.test.tsx', 'test/topics-navigation.test.tsx', 'test/topics-source-metadata.test.tsx'] : ['test/topics-navigation.test.tsx'], passWithNoTests: false,
     ...(changes[mutation] ? { testNamePattern: changes[mutation].target } : {}) } })

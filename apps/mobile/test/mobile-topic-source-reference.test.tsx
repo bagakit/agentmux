@@ -12,7 +12,7 @@ import { FileReadOwner } from '@agentmux/host/file-read-owner'
 import { WorkspaceFiles } from '../../desktop/src/main/workspace-files'
 import { MobileTopicSource, type MobileTopicSourceProps } from '../src/topics/MobileTopicSource'
 import { parseMobileTopicSourceContentReference, type MobileTopicSourceContentReference } from '../src/topics/source-reference'
-import type { TopicsRpc } from '../src/topics/MobileTopicKnowledge'
+import type { TopicsRpc } from '../src/topics/topics-source'
 import { mount as mountConversation, mounted } from './conversation-fixture'
 import { MobileHeaderMenuContext } from '../src/navigation/MobileHeaderMenu'
 

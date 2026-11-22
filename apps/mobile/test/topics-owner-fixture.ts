@@ -14,7 +14,7 @@ import { ScratchTopics } from '../../desktop/src/main/scratch-topics'
 import { WorkspaceFiles } from '../../desktop/src/main/workspace-files'
 import { SCRATCH_WORKSPACE_ID } from '../../host/src/mote-model'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import type { TopicsRpc } from '../src/topics/MobileTopicKnowledge'
+import type { TopicsRpc } from '../src/topics/topics-source'
 
 export async function createTopicsOwnerFixture() {
   localStorage.clear()

@@ -16,7 +16,7 @@ import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { WorkspaceFiles } from '../../desktop/src/main/workspace-files'
 import { SCRATCH_WORKSPACE_ID } from '../../host/src/mote-model'
-import type { TopicsRpc } from '../src/topics/MobileTopicKnowledge'
+import type { TopicsRpc } from '../src/topics/topics-source'
 
 vi.mock('electron', () => ({ nativeImage: { createFromBuffer: () => { throw new Error('Avatar decoding is not consumed by this Topics tree proof.') } } }))
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true

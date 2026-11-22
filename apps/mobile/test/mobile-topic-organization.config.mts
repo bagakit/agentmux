@@ -10,6 +10,7 @@ const variants = {
   'optimistic-management-record': ['}, undefined, false)\n  }\n  /** One exact Mote file', '}, undefined, true)\n  }\n  /** One exact Mote file'],
   'unretained-management': ["if (!valid() || retained !== 'saved')", "if (!valid() || retained === 'conflict')"],
   'late-management-owner': ['start.rpc(method, input, context, fence)', 'start.rpc(method, input, context)'],
+  'source-unavailable': ["runtime.availability !== 'connected'", "runtime.availability === 'connected'"],
   'first-management-draft': ['const primary = savedSlots.find(slot => slot.key === scopeKey) ?? (savedSlots.length === 1 ? savedSlots[0] : undefined)', 'const primary = savedSlots[0]'],
   'foreign-management-action': ['const slot = localFor(scopeKey), current = slot.draft', 'const slot = [...slots.current.values()].find(entry => entry.draft) ?? localFor(scopeKey), current = slot.draft'],
   'forget-topic-source': ['if (source.rpc !== rpc)', 'if (false)'],
@@ -27,9 +28,11 @@ const mutant = process.env.MOBILE_TOPIC_ORGANIZATION_MUTANT as keyof typeof vari
 const evidence = process.env.MOBILE_TOPIC_ORGANIZATION_LOADED
 if (mutant && !variants[mutant]) throw Error('Unknown organization mutation')
 const source = 'src/topics/MobileTopicOrganization.tsx'
+const topicSource = 'src/topics/topics-source.ts'
 const hostOwner = '../host/src/topic-knowledge.ts'
 const deviceOwner = 'src/recovery/device-workface.ts'
-const mutationSource = mutant === 'optimistic-management-record' ? deviceOwner : source
+const mutationSource = mutant === 'optimistic-management-record' ? deviceOwner
+  : mutant === 'source-unavailable' ? topicSource : source
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 export default defineConfig({ ...base, root, server: { fs: { allow: [repository, dirname(realpathSync(resolve(repository, 'node_modules')))] } },
   plugins: [...base.plugins ?? [], { name: 'mobile-topic-organization-loaded-source', enforce: 'pre',
@@ -41,7 +44,7 @@ export default defineConfig({ ...base, root, server: { fs: { allow: [repository,
     const [before, after] = mutant && file === mutationSource ? variants[mutant] : []
     if (before && original.split(before).length !== 2) throw Error('Expected one live Mobile organization mutation anchor')
     let loaded = before && after ? original.replace(before, after) : original
-    if (evidence && [source, hostOwner, deviceOwner, 'src/MobileApp.tsx', 'src/topics/MobileTopicsSurface.tsx', 'test/topics-owner-fixture.ts'].includes(file)) {
+    if (evidence && [source, topicSource, hostOwner, deviceOwner, 'src/MobileApp.tsx', 'src/topics/MobileTopicsSurface.tsx', 'test/topics-owner-fixture.ts'].includes(file)) {
       const record = { file, originalSHA256: hash(original), loadedSHA256: hash(loaded), mutation: before ? mutant : null }
       loaded += `\nimport { appendFileSync as reportLoaded } from 'node:fs'; reportLoaded(${JSON.stringify(evidence)}, ${JSON.stringify(JSON.stringify(record) + '\n')});\n`
     }
