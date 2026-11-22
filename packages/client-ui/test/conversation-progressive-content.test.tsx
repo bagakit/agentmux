@@ -109,6 +109,28 @@ it('keeps 180 original shells while admitting only one nearby heavy body each fr
   console.log(JSON.stringify({ records: 180, initialParses: 0, initialImageReads: 0, nearbyParsesAfter4Frames: parse.mock.calls.length, nearbyImageReads: resources.mock.calls.length }))
 })
 
+it.each([true, false])('admits one visible body in reading order for following=%s', async following => {
+  const items = page.items.slice(0, 64)
+  const latest = items[63]!
+  items[63] = { ...latest, contentParts: [...latest.contentParts,
+    { kind: 'resource', resourceType: 'image', reference: 'latest-optional-image' }] }
+  page = { ...page, items }
+  await render({ viewport: () => host, following: () => following, pinToBottom: vi.fn() })
+  await near([60, 61, 62, 63])
+  await frame()
+
+  const first = following ? 63 : 60
+  expect(body(first).getAttribute('data-conversation-body-presented')).toBe('true')
+  expect(body(first).textContent).toContain(`Original body ${first}.`)
+  expect(body(following ? 60 : 63).getAttribute('data-conversation-body-presented')).toBe('false')
+  expect(shell(63).querySelectorAll('[data-conversation-body-presented="false"]')).toHaveLength(following ? 1 : 2)
+  expect(parse).toHaveBeenCalledOnce()
+  expect(resources).not.toHaveBeenCalled()
+  await frame()
+  if (following) expect(body(62).textContent).toContain('Original body 62.')
+  else expect(resources).toHaveBeenCalledOnce()
+})
+
 it('retains the exact read Text node and Range after leaving, hiding and appending', async () => {
   await render(); await near([60]); await frame()
   const original = shell(60).querySelector('strong')!.firstChild!

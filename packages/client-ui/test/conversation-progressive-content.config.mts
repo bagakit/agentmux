@@ -9,6 +9,8 @@ const mutation = process.env.AGENTMUX_BODY_MUTATION
 const mobile = process.env.AGENTMUX_BODY_MOBILE === '1' || mutation === 'restore-resumes-follow'
 const base = mobile ? mobileBase : desktop
 const edits: Record<string, { file: string; from: string; to: string }> = {
+  'body-registration-order': { file: 'packages/client-ui/src/lib/conversation-body-work.ts', from: 'if (gap < distance || preferTail)', to: 'if (gap < distance)' },
+  'body-attachment-as-primary': { file: 'packages/client-ui/src/components/ConversationProgressiveBody.tsx', from: '() => setMounted(true), primaryMessageBody', to: '() => setMounted(true), true' },
   'restore-resumes-follow': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', from: "programmatic === 'restore'", to: 'false' },
   'mount-all': { file: 'packages/client-ui/src/components/ConversationProgressiveBody.tsx', from: 'useState(!work || !heavy)', to: 'useState(true)' },
   'unmount-away': { file: 'packages/client-ui/src/components/ConversationProgressiveBody.tsx', from: '{mounted ? children :', to: '{mounted && active ? children :' },
