@@ -857,9 +857,10 @@ export async function performAgentContinuity(
       }
     }
   }
-  if (decision.kind === 'reattachable' && current && input.env !== undefined) {
+  if (decision.kind === 'reattachable' && current && current.managedHooks !== false && input.env !== undefined) {
+    const endpoint = ports.hooks.activeBinding(current.run.runId)?.endpoint
     void ports.hooks.ensureManagedHooks(ports.providers.providers.get(current.providerId), current.workspacePath, current.agentSessionId,
-      input.env, ports.hooks.activeBinding(current.run.runId)?.endpoint).catch(error => {
+      input.env, endpoint?.url ? { url: endpoint.url, token: endpoint.token } : undefined).catch(error => {
       if (epoch !== ports.connection.connectionEpoch || signal.aborted) return
       receipt.error = `Managed Hook restoration is unconfirmed. The original running Agent remains available. ${error instanceof Error ? error.message : String(error)}`
       ports.events.publisher.publish({ type: 'agent-error', agentSessionId: input.agentSessionId, code: 'AGENT_CONTINUITY_HOOK_UNCONFIRMED',
