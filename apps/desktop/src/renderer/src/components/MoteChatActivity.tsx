@@ -52,6 +52,15 @@ function currentNotice(row: MoteChatDiagnosisIntake): string | null {
   return null
 }
 
+function groupPublicationLabel(effect: NonNullable<MoteChatDiagnosis['publications'][number]['effects']>[number]): string {
+  const removing = effect.effect === 'withdraw', action = removing ? 'Removal' : 'Publication'
+  if (effect.receipt?.state === 'confirmed') return removing ? 'Removed from the group' : 'Published to the group'
+  if (effect.receipt?.state === 'unknown' || effect.state === 'unknown' || effect.state === 'confirmed') return action + ' unconfirmed'
+  if (effect.receipt?.state === 'not-applied' || effect.state === 'not-applied') return action + ' did not apply'
+  if (effect.state === 'cancelled' || effect.state === 'superseded') return action + ' ' + effect.state
+  return action + ' pending'
+}
+
 export function MoteChatActivity({ target, hostingTarget, active, revision, conversationKind }: {
   target: MoteChatTarget; hostingTarget: ConnectionHostingTarget; active: boolean; revision: number | null; conversationKind?: 'group'
 }) {
@@ -76,7 +85,7 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
     {issue ? <p className="mote-details__issue" role="status">{report ? 'Previously read status is kept. ' : ''}{issue}</p> : null}
     {report ? <details><summary>Message details{reading ? ' · refreshing' : ''}</summary>
       {rows.length ? <ol>{rows.map((row, index) => { const view = intakeLabel(row); return <li key={row.key}><strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong><p>{view.detail}</p>{currentNotice(row) ? <p><strong>Current route notice</strong> · {currentNotice(row)}</p> : null}{row.input.failureCode || row.code ? <code>{row.input.failureCode ?? row.code}</code> : null}</li> })}</ol> : null}
-      {group && report.publications.length ? <ul aria-label="Group reply delivery">{report.publications.flatMap(source => (source.effects ?? []).filter(effect => effect.kind === 'conversation').map((effect, index) => <li key={`${source.generationKey}:${index}`}>Group reply · {effect.receipt?.state === 'confirmed' ? 'Delivered to the group' : effect.state}</li>))}</ul> : null}
+      {group && report.publications.length ? <ul aria-label="Group publication activity">{report.publications.flatMap(source => (source.effects ?? []).filter(effect => effect.kind === 'conversation').map((effect, index) => <li key={`${source.generationKey}:${index}`}>{groupPublicationLabel(effect)}</li>))}</ul> : null}
       {report.readiness.state === 'unavailable' ? <p>New conversation preparation is unavailable{report.readiness.code ? <code> · {report.readiness.code}</code> : '.'}</p> : null}
       {report.issues.length ? <p>Some observations are unavailable: {report.issues.join(', ')}.</p> : null}
       <p>Only the latest {report.limit} recorded intakes are checked. Saved settings do not confirm delivery.</p>

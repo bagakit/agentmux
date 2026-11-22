@@ -48,7 +48,7 @@ export function ConnectorSharingMap({ name, avatar, bindings, connections, curre
 }
 
 const modes = [
-  { value: 'mentions-and-replies', title: 'Only @mentions', detail: 'Mentions and replies to the Agent', icon: MentionIcon },
+  { value: 'mentions-and-replies', title: '@mentions and replies', detail: 'Messages addressed to this bot', icon: MentionIcon },
   { value: 'all-messages', title: 'Every message', detail: 'All messages from authorized members', icon: ConversationIcon }
 ] as const
 
@@ -57,7 +57,7 @@ export function ConnectorReplyMode({ id, value, disabled, changed, onChange }: {
   id: string; value: RoomBinding['scope']['input']; disabled: boolean; changed: boolean; onChange(value: RoomBinding['scope']['input']): void
 }) {
   return <fieldset className="connector-reply-mode" disabled={disabled} aria-label="Group input scope" data-value={value}>
-    <legend>When should the Agent reply?{changed ? <small>Unsaved</small> : null}</legend>
+    <legend>Which group messages reach the Agent?{changed ? <small>Unsaved</small> : null}</legend>
     <div className="connector-reply-mode__choices">{modes.map(({ value: mode, title, detail, icon: Icon }) => <label key={mode} className="connector-reply-mode__choice">
       <input type="radio" name={id} value={mode} checked={value === mode} onChange={() => onChange(mode)} />
       <span className="connector-reply-mode__surface"><Icon size={19} aria-hidden="true" /><span><strong>{title}</strong><small>{detail}</small></span><CheckIcon className="connector-reply-mode__check" size={14} aria-hidden="true" /></span>
