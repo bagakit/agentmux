@@ -494,10 +494,13 @@ async function runLocalObserver(
   }
 }
 
+class RemotePathUnresolved extends Error {}
+
 async function remoteRealPath(host: ExecutionHost, path: string, signal?: AbortSignal): Promise<string> {
   const result = await host.run('realpath', ['--', path], { timeoutMs: 15_000, captureStdoutBytes: true, ...(signal ? { signal } : {}) })
   if (result.exitCode !== 0) {
-    throw new Error(result.stderr.trim() || `Could not resolve ${basename(path)}`)
+    const message = result.stderr.trim() || `Could not resolve ${basename(path)}`
+    throw result.exitCode === 1 ? new RemotePathUnresolved(message) : new Error(message)
   }
   // Like the directory probe, remove only realpath's one record LF. The path
   // itself may end with whitespace, CR, or one or more literal newlines.
@@ -884,7 +887,7 @@ export class WorkspaceFiles {
     finally { if (reads.get(key) === reading) reads.delete(key) }
   }
 
-  private async readRemoteDirectory(host: ExecutionHost, workspace: WorkspaceRecord, requestedPath: string): Promise<WorkspaceDirectoryEntry[]> {
+  private async readRemoteDirectory(host: ExecutionHost, workspace: WorkspaceRecord, requestedPath: string, signal?: AbortSignal): Promise<WorkspaceDirectoryEntry[]> {
     const lexical = remotePathWithin(workspace.path, requestedPath || '.')
     let cursor = posix.resolve(workspace.path)
     const ancestors = [cursor]
@@ -896,7 +899,7 @@ export class WorkspaceFiles {
     try {
       result = await host.run('sh', ['-c', REMOTE_DIRECTORY_READ_SCRIPT, 'agentmux-directory',
         REMOTE_DIRECTORY_ENTRY_SCRIPT, ...ancestors], {
-        timeoutMs: REMOTE_DIRECTORY_READ_TIMEOUT_MS, maxOutputBytes: 2 * 1024 * 1024
+        timeoutMs: REMOTE_DIRECTORY_READ_TIMEOUT_MS, maxOutputBytes: 2 * 1024 * 1024, ...(signal ? { signal } : {})
       })
       if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'Remote directory listing failed')
     } catch (error) {
@@ -931,13 +934,34 @@ export class WorkspaceFiles {
     return sortDirectoryEntries(entries)
   }
 
+  /** Only a completed listing from the same original Host can establish absence. */
+  private async remoteFileMissing(host: ExecutionHost, workspace: WorkspaceRecord, requestedPath: string, signal?: AbortSignal): Promise<boolean> {
+    let leaf = posix.relative(posix.resolve(workspace.path), remotePathWithin(workspace.path, requestedPath))
+    while (leaf) {
+      signal?.throwIfAborted()
+      if (this.hostFor(workspace.hostId) !== host) return false
+      const parent = posix.dirname(leaf), name = posix.basename(leaf).normalize('NFC').toLowerCase()
+      try {
+        const entries = await this.readRemoteDirectory(host, workspace, parent, signal)
+        signal?.throwIfAborted()
+        return this.hostFor(workspace.hostId) === host && !entries.some(entry => entry.name.normalize('NFC').toLowerCase() === name)
+      } catch {
+        signal?.throwIfAborted()
+        if (parent === '.') return false
+        leaf = parent
+      }
+    }
+    return false
+  }
+
   async read(workspace: WorkspaceRecord, requestedPath: string, budget?: WorkspaceFileReadBudget): Promise<WorkspaceFileReadResult> {
     budget?.signal?.throwIfAborted()
     if (budget && (!Number.isSafeInteger(budget.maxFileBytes) || budget.maxFileBytes < 1 || budget.maxFileBytes > WORKSPACE_FILE_MAX_BYTES)) {
       throw new Error('A bounded original file read requires a byte cap inside the existing transfer budget.')
     }
+    let host: ExecutionHost | undefined
     try {
-      const host = this.hostFor(workspace.hostId)
+      host = this.hostFor(workspace.hostId)
       if (host.kind === 'local') return await this.ordinary.read(workspace, requestedPath, budget)
       const assertOriginalHost = () => {
         if (this.hostFor(workspace.hostId) !== host) throw Object.assign(new Error(ORIGINAL_FILE_HOST_CHANGED.message), { code: ORIGINAL_FILE_HOST_CHANGED.code })
@@ -965,7 +989,10 @@ export class WorkspaceFiles {
       if ((budget && result.exitCode === 4) || (result.exitCode === 0 && bytes && bytes.byteLength > limit)) {
         throw Object.assign(new Error(`File content exceeds the ${limit}-byte remote read budget. The original file was kept.`), { code: 'WORKSPACE_FILE_BYTE_LIMIT' })
       }
-      if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'The original remote file could not be read.')
+      if (result.exitCode !== 0) {
+        const message = result.stderr.trim() || 'The original remote file could not be read.'
+        throw result.exitCode === 1 ? new RemotePathUnresolved(message) : new Error(message)
+      }
       if (!bytes) throw Object.assign(new Error('The original remote file bytes could not be confirmed.'), { code: 'REMOTE_WORKSPACE_FILE_BYTES_UNCONFIRMED' })
       budget?.onReadCost?.({ payloadBytes: bytes.byteLength })
       const revision = revisionFor(bytes)
@@ -977,8 +1004,12 @@ export class WorkspaceFiles {
         if (readCost) budget.onReadCost?.(readCost)
         budget.signal?.throwIfAborted()
       }
-      // Only the local filesystem owner can confirm absence. ENOENT here can
-      // be a failure to spawn SSH while the original remote file still exists.
+      // A local ENOENT may mean SSH never ran. A failed remote path probe
+      // can be reconciled only by a complete directory read on the same Host.
+      if (host && error instanceof RemotePathUnresolved) {
+        try { if (await this.remoteFileMissing(host, workspace, requestedPath, budget?.signal)) return { status: 'deleted' } }
+        catch { budget?.signal?.throwIfAborted() }
+      }
       return resultError(error)
     }
   }
