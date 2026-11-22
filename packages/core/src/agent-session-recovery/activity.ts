@@ -56,14 +56,14 @@ export class RecoveryActivity {
     const active = supervision && supervision.activeAttemptOperationId !== operationId
       ? session.continuityOperations?.[supervision.activeAttemptOperationId] : root
     if (!active || active.agentSessionId !== session.agentSessionId) return
-    if (changed.operationId !== root.operationId && changed.operationId !== active.operationId) {
+    if (changed.operationId !== active.operationId) {
       const delivery = changed.recoveryDelivery
       if (delivery?.continuation.selected && delivery.observedAt >= this.startedAt &&
           delivery.context.agentSessionId === session.agentSessionId && delivery.context.newRun.runId === changed.newRun?.runId) {
         this.recordLatest({ kind: 'continuation', agentSessionId: session.agentSessionId, operationId,
           attemptOperationId: changed.operationId, runId: delivery.context.newRun.runId, phase: delivery.phase })
       }
-      return
+      if (changed.operationId !== root.operationId) return
     }
     const sourceObservedAt = Math.max(active.observedAt, supervision?.observedAt ?? 0, active.recoveryDelivery?.observedAt ?? 0)
     if (sourceObservedAt < this.startedAt) return
