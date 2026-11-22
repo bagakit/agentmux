@@ -532,6 +532,16 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     const choices = [...document.querySelectorAll<HTMLButtonElement>('.mobile-command-menu[role="dialog"] button[data-choice]')]
     expect(view.element.querySelector('[aria-label="Skills"]')).toBeNull()
     expect(choices.map(choice => choice.querySelector('strong')!.textContent)).toEqual(['review-evidence'])
+    const source = button(document.body, 'review-evidence 的项目来源与路径')
+    expect(document.getElementById(choices[0]!.getAttribute('aria-describedby')!)?.textContent).toBe('项目')
+    const detail = document.getElementById(source.getAttribute('aria-controls')!)!
+    expect(detail.hidden).toBe(true)
+    await click(source)
+    expect(source.getAttribute('aria-expanded')).toBe('true')
+    expect(detail.hidden).toBe(false)
+    expect(detail.textContent).toBe(path)
+    expect(editor(view.element).querySelector('[data-tool-reference]')).toBeNull()
+    expect(f.submit).not.toHaveBeenCalled()
     await click(choices[0]!)
     expect(editor(view.element).textContent).toContain('保留正在编辑的正文')
     expect(editor(view.element).textContent).toContain('review-evidence')
