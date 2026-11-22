@@ -17,6 +17,7 @@ const mutations = {
   'prepared-topic-reminted': ['store.ts', 'const topicId = preparation?.topicId ?? mintObjectId()', 'const topicId = mintObjectId()'],
   'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true'],
   'promotion-default-dropped': ['components/SessionTakeoverSurface.tsx', 'clubExecutors.find(executor => executor.id === source.executorId)?.id ??', ''],
+  'promotion-exact-mote-scans-library': ['topic-knowledge.ts', 'const exactMoteId = moteView ? p.topicId as string | undefined : undefined', 'const exactMoteId = undefined as string | undefined'],
   'promotion-archive-leaks': ['mote-directory.ts', "&& topic.moteArchive?.state !== 'archived'", ''],
   'promotion-archive-admitted': ['promotion-policy.ts', "archive.state === 'archived' && !await admitted()", 'false'],
   'promotion-art-dropped': ['components/SessionTakeoverSurface.tsx', '{promotion ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}', '{null}'],

@@ -4,7 +4,7 @@ import { webcrypto } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { act } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
@@ -459,6 +459,38 @@ it('archived Motes leave the Promotion chooser and a new exact destination becom
       agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } } })
   expect(opened).toMatchObject({ outcome: 'opened', issues: [expect.objectContaining({ code: 'MOTE_ARCHIVE_OBSERVATION_UNCONFIRMED' })] })
   expect(f.started).toHaveLength(1)
+})
+
+it('reads only the exact Mote directory and reports an unconfirmed original', async () => {
+  const { contents, scratch, topic } = await makeClub()
+  const sibling = await contents.ensureMote(scratch, 'launcher:' + mintObjectId())
+  const read = vi.spyOn(ScratchTopics.prototype, 'read')
+  const list = vi.spyOn(ScratchTopics.prototype, 'list')
+
+  const exact = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'topic', 'ls', '--motes', 'all', '--topic', topic.id],
+    objectCliEnvironment(f.root))
+  expect(exact.code, exact.stderr || exact.stdout).toBe(0)
+  expect(JSON.parse(exact.stdout).result).toEqual({ topics: [expect.objectContaining({ topicId: topic.id, archiveState: 'active' })], unavailable: [] })
+  expect(read.mock.calls.map(([, id]) => id)).toEqual([topic.id])
+  expect(list).not.toHaveBeenCalled()
+
+  const library = await f.rpc.call('topic.ls', { motes: 'all' })
+  expect(library.topics).toEqual(expect.arrayContaining([
+    expect.objectContaining({ topicId: topic.id }), expect.objectContaining({ topicId: sibling.id }),
+  ]))
+  expect(list).toHaveBeenCalledOnce()
+
+  const absent = await f.rpc.call('topic.ls', { motes: 'all', topicId: 'launcher:' + mintObjectId() })
+  expect(absent).toEqual({ topics: [], unavailable: [] })
+
+  const directory = topic.physicalDirectoryPath!
+  await rename(directory, directory + '.retained')
+  await writeFile(directory, 'The exact address is temporarily obstructed.')
+  const unavailable = await f.rpc.call('topic.ls', { motes: 'new-targets', topicId: topic.id })
+  expect(unavailable).toEqual({
+    topics: [],
+    unavailable: [expect.objectContaining({ source: topic.id, code: 'TOPIC_CONTENT_UNAVAILABLE' })],
+  })
 })
 
 it.each(['archive-first', 'admission-first'] as const)('orders archiving and admission on the exact Mote (%s)', async order => {
