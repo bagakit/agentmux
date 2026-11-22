@@ -217,6 +217,43 @@ const web = {
   }
 }
 
+it('reads imperative actions only for the terminal operation that uses them', async () => {
+  await act(async () => root.render(<>
+    <TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={origin} autoFocus={false} />
+    {Array.from({ length: 7 }, (_, index) =>
+      <TerminalView key={index} session={session} themeId="graphite" visible={false}
+        interactiveResize={false} linkOrigin={{ ...origin, regionId: `retained-region-${index}` }} autoFocus={false} />
+    )}
+  </>))
+  expect(renderer.Terminal.instances).toHaveLength(8)
+
+  const onOpen = vi.fn<typeof initial.openHttpLink>().mockResolvedValue(undefined)
+  await act(async () => useAppStore.setState({ openHttpLink: onOpen }))
+  const state = useAppStore.getState()
+  const actions = {
+    openHttpLink: state.openHttpLink, reportError: state.reportError, clearRegionCaretFocus: state.clearRegionCaretFocus,
+    refreshSession: state.refreshSession, recoverSession: state.recoverSession
+  }
+  const actionReads = vi.fn()
+  await act(async () => {
+    for (let publication = 0; publication < 12; publication++) {
+      const next = { ...state, errorDismissed: publication % 2 === 0 }
+      for (const [name, action] of Object.entries(actions)) {
+        // Zustand persistence spreads enumerable state. Count consumers of the command itself.
+        Object.defineProperty(next, name, { enumerable: false, get: () => { actionReads(name); return action } })
+      }
+      useAppStore.setState(next, true)
+    }
+  })
+  expect(actionReads).not.toHaveBeenCalled()
+
+  const destination = 'https://example.test/original-terminal'
+  await act(async () => terminal.options.linkHandler!.activate(new MouseEvent('mouseup', { metaKey: true }), destination, range))
+  expect(actionReads.mock.calls).toEqual([['openHttpLink']])
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith(origin, destination, 'system', expect.objectContaining({ active: true }))
+  expect(openHttp).not.toHaveBeenCalled()
+})
+
 describe('mounted Terminal object-link activation', () => {
   const source = { occurrence: { displayWorkspaceId: origin.workspaceId, groupId: origin.tabGroupId, tabId: origin.tabId, regionId: origin.regionId } }
 
