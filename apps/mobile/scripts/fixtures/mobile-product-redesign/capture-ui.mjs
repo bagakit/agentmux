@@ -76,7 +76,7 @@ try {
         after: '  const [open, setOpen] = useState(false)\n  if (!issues.length) return null' }
     ] },
     'posture-menu-no-return-focus': { file: 'packages/client-ui/src/components/HoverDropdownMenu.tsx',
-      before: 'if (menu.hover.current) event.preventDefault()\n        onCloseAutoFocus?.(event)',
+      before: 'if (menu.hover.current || menu.preserveCloseFocus.current) event.preventDefault()\n        onCloseAutoFocus?.(event)',
       after: 'event.preventDefault()\n        onCloseAutoFocus?.(event)' },
     'agent-locations-stale-membership': { file: 'apps/mobile/src/navigation/mobile-agent-locations.ts', before: 'if (!catalog.locations.some(value => locationContextKey(value) === exact)) return false', after: 'void exact' },
     'search-enter-inserts': { file: 'packages/client-ui/src/widgets/search-choice/index.tsx',
@@ -378,10 +378,13 @@ if (privateServer) await new Promise(resolve => privateServer.close(resolve))
 receipt.compiled = Object.fromEntries(await Promise.all((await fs.readdir(compiled)).map(async file => [file, sha(await fs.readFile(path.join(compiled, file)))])))
 await fs.writeFile(path.join(directory, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
 await fs.rm(compiled, { recursive: true, force: true })
-if (receipt.process?.exitConfirmed === true && (['topic-organization', 'pending-delivery', 'mailbox-current-observation', 'topic-directory-search', 'topic-directory-rework', 'topic-directory-placeholders', 'topic-directory-confidence-order'].includes(receipt.captureSubset) ||
+if (receipt.process?.exitConfirmed === true && (['conversation-controls', 'topic-organization', 'pending-delivery', 'mailbox-current-observation', 'topic-directory-search', 'topic-directory-rework', 'topic-directory-placeholders', 'topic-directory-confidence-order'].includes(receipt.captureSubset) ||
     ['exact-first-read', 'topic-reload'].includes(receipt.captureSubset) && receipt.restartProcess?.exitConfirmed === true)) {
   await fs.rm(path.join(directory, 'userData'), { recursive: true, force: true })
   receipt.profileCleanup = { removed: true, reason: 'Private OS process exit confirmed; original raw evidence retained.' }
+  if (receipt.captureSubset === 'conversation-controls') {
+    await fs.rm(path.join(directory, 'original-project'), { recursive: true, force: true })
+  }
   await fs.writeFile(path.join(directory, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
 }
 console.log(path.relative(root, path.join(directory, 'receipt.json')))
