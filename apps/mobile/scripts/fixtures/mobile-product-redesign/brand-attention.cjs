@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 
-// Actual Focus and the original permission consumer; no answer or lifecycle operation is sent.
+// Actual Focus and original permission actions against the isolated Hosted fixture.
 module.exports = async ({ win, read, until, resize, tap, button, capture, result }) => {
   await read('mobileProductScene.prepareFocusState()')
   await button('Focus', '.mobile-navigation')
@@ -15,7 +15,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
       const cards = [...document.querySelectorAll('.mobile-needs-you-card')]
       const rows = [...document.querySelectorAll('.mobile-focus-project .mobile-agent-row[data-needs-you] > .mobile-agent-row__open')]
       const choices = [...document.querySelectorAll('.mobile-ticket-answer__choices button')]
-      return {cards:cards.map(style),rows:rows.map(style),states:[...document.querySelectorAll('.mobile-row-state')].map(n=>n.textContent),
+      return {cards:cards.map(style),rows:rows.map(style),states:[...document.querySelectorAll('.mobile-focus-project .mobile-session-recap[data-state]')].map(n=>n.textContent),
         choices:choices.map(n=>({label:n.textContent,height:n.getBoundingClientRect().height})),title:document.querySelector('.mobile-ticket-answer__title')?.textContent}
     })()`)
     assert.ok(facts.cards.length && facts.rows.length, 'Real attention cards and their original directory rows are present')
@@ -59,4 +59,25 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   assert.equal(await read('window.brandOriginalEditor.textContent'), '品牌优化保留这份原对话草稿')
   const writes = await read(`mobileProductScene.facts().calls.slice(${start}).filter(c=>/submitAgentPrompt|respondAgentInteraction|signalAgent|resumeAgent|performAgentContinuity/.test(c.method)||['goal.create','goal.discuss','goal.confirm','goal.accept','agent.open','agent.resume'].includes(c.method))`)
   assert.deepEqual(writes, [], 'Visual inspection and navigation do not dispatch original inputs, answers or lifecycle actions')
+  await read('mobileProductScene.restoreWaitingRequest()')
+  await until('document.querySelector("[data-focus-request-status]")?.textContent.includes("原待办已变化")')
+  assert.equal(await read('!!document.querySelector(".mobile-conversation-panel:not([hidden]) .agent-interaction")'), false)
+  await capture('focus-original-request-changed')
+  await button('查看当前请求', '[data-focus-request-status]')
+  await until('document.querySelector(".mobile-conversation-panel:not([hidden]) .agent-interaction")?.dataset.requestId==="request-next"')
+  await button('拒绝本次读取', '.mobile-conversation-panel:not([hidden]) .agent-interaction')
+  await until('mobileProductScene.facts().calls.filter(c=>c.method==="sdk.respondAgentInteraction").length===1')
+  const dispatched = await read('mobileProductScene.facts().calls.find(c=>c.method==="sdk.respondAgentInteraction").params')
+  assert.equal(dispatched.agentSessionId, 'session-waiting')
+  assert.equal(dispatched.expectedRun.runId, 'run-session-waiting')
+  assert.equal(dispatched.expectedRequest.id, 'request-next')
+  assert.equal(dispatched.response.decision.optionId, 'deny-original')
+  await read('mobileProductScene.settleWaitingAnswer()')
+  await until('document.querySelector("[data-original-response]")?.dataset.phase==="confirmed"')
+  assert.equal(await read('document.querySelector("[data-original-response]").dataset.originalResponse'), dispatched.operationId)
+  assert.equal(await read('window.brandOriginalEditor.textContent'), '品牌优化保留这份原对话草稿')
+  await capture('focus-original-response-receipt')
+  await button('Focus', '.mobile-navigation')
+  await until('!document.querySelector(".mobile-needs-you-card .mobile-ticket-answer__choices button")')
+  assert.equal(await read('mobileProductScene.facts().calls.filter(c=>c.method==="sdk.respondAgentInteraction").length'), 1)
 }

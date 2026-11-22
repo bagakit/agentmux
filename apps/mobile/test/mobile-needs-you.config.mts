@@ -9,6 +9,9 @@ import { bundleIdentityRuntime } from '../../../packages/identity/scripts/runtim
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.MOBILE_NEEDS_YOU_MUTATION, report = process.env.MOBILE_NEEDS_YOU_LOADED
 const variants: Record<string, { file: string; before: string; after: string }> = {
+  'trust-host-label': { file: 'apps/mobile/src/navigation/mobile-member-target.ts', before: 'region.execution.hostId === observedHost', after: 'Boolean(region.execution.hostId)' },
+  'answer-replacement': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', before: 'request && requestKey && !focusRequestChanged', after: 'request && requestKey' },
+  'answer-source-namesake': { file: 'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', before: "item.reason === 'waiting' && !object.member", after: "item.reason === 'waiting'" },
   'unscoped-ticket-choice': { file: 'apps/mobile/src/navigation/MobileNeedsYouAnswer.tsx', before: 'chosen?.requestKey === requestKey && chosen?.choiceId === choice.id', after: 'chosen?.choiceId === choice.id' },
   'premature-attention-zero': { file: 'apps/mobile/src/navigation/use-mobile-attention-catalog.ts', before: 'unconfirmed: !active || !current || !state.confirmed', after: 'unconfirmed: !active || current && !state.confirmed' },
   'drop-unmounted-receipt': { file: 'apps/mobile/src/conversation/use-mobile-interaction-controller.ts', before: 'if (responses.current.get(originalKey) !== original) return', after: 'if (!mounted.current || responses.current.get(originalKey) !== original) return' },
@@ -46,7 +49,7 @@ export default defineConfig({ ...base, root: resolve(root, 'apps/mobile'), cache
       }
       return code === original ? undefined : { code, map: null }
     }
-  }], test: { ...base.test, include: ['test/mobile-needs-you-answer.test.tsx', 'test/mobile-needs-you-navigation.test.tsx', 'test/mobile-attention-catalog.test.tsx',
+  }], test: { ...base.test, include: ['test/mobile-focus-request.test.tsx', 'test/mobile-needs-you-answer.test.tsx', 'test/mobile-needs-you-navigation.test.tsx', 'test/mobile-attention-catalog.test.tsx',
       'test/conversation-surface.test.tsx', 'test/mobile-navigation-consumers.test.tsx', 'test/concurrent-drafts.test.tsx', 'test/manual-input-receipt.test.tsx'],
     passWithNoTests: false, maxWorkers: 1, fileParallelism: false, testTimeout: 15000 }
 })

@@ -35,9 +35,10 @@ function receipt(input: Parameters<ReturnType<typeof fixture>['respond']>[0], de
 async function focus(request: AgentMuxInteractionRequest, mote = false) {
   const f = fixture(), open = vi.fn(), reads = vi.fn()
   f.sessions.set('waiting', waiting(request))
+  f.client.runtimeIdentity = () => ({ hostId: 'host-original' } as ReturnType<typeof f.client.runtimeIdentity>)
   const context = { spaceId: 'mote-space', zoneId: 'mote-zone', tabId: 'mote-tab', regionId: 'mote-region' }
   const catalog = { spaces: mote ? [{ spaceId: context.spaceId, kind: 'mote', name: '协调', hostId: 'host-original' }] : [],
-    zones: [], tabs: [], regions: mote ? [{ kind: 'agent', tabId: context.tabId, regionId: context.regionId, agentSessionId: 'waiting' }] : [], bindings: [], locations: mote ? [context] : [], agentPresentation: [row] }
+    zones: [], tabs: [], regions: mote ? [{ kind: 'agent', tabId: context.tabId, regionId: context.regionId, agentSessionId: 'waiting', execution: { hostId: 'host-original' }, runId: 'run-waiting' }] : [], bindings: [], locations: mote ? [context] : [], agentPresentation: [row] }
   f.client.forwardRpc = vi.fn().mockImplementation(async () => { reads(); return { catalog } })
   let local!: MobileLocalDrafts
   function LocalProbe() { local = useMobileLocalDrafts(); return null }

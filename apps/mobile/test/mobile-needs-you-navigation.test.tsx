@@ -64,8 +64,8 @@ describe('the needs-you Focus home', () => {
     expect(byName('迁移脚本').dataset.needsYou).toBe('error')
     expect(byName('重构登录').dataset.needsYou).toBeUndefined()
     expect(byName('旧实验').dataset.needsYou).toBeUndefined()
-    expect(byName('资料整理').querySelector('.mobile-row-dot')?.getAttribute('data-mark')).toBe('attention')
-    expect(byName('重构登录').querySelector('.mobile-row-dot')?.getAttribute('data-mark')).toBe('working')
+    expect(byName('资料整理').querySelector('.focus-state-mark')?.getAttribute('data-focus-state-icon')).toBe('attention')
+    expect(byName('重构登录').querySelector('.focus-state-mark')?.getAttribute('data-focus-state-icon')).toBe('working')
     expect(byName('重构登录').querySelector('time')?.textContent).toMatch(/^\d{2}:\d{2}$/)
     expect(byName('旧实验').querySelector('time')).toBeNull()
     for (const value of view.element.querySelectorAll<HTMLElement>('.mobile-agent-row__open')) {
