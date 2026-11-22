@@ -95,17 +95,21 @@ async function exercise() {
   }
   if (scope === 'signed-route') {
     const deviceWindow = window
-    const { socketPath: carrierSocket, edgeId, actor, identity, target } = qualifications.signedRoute
-    const { remoteRelayHostView } = await import(pathToFileURL(join(work, 'main/remote-host-view.mjs')).href)
+    const { socketPath: carrierSocket, edgeId, secondEdgeId, actor, identity, target } = qualifications.signedRoute
+    const { remoteRelayHostViews } = await import(pathToFileURL(join(work, 'main/remote-host-view.mjs')).href)
     const { connectAgentMuxRpc } = await import(pathToFileURL(join(work, 'main/public-rpc-client.mjs')).href)
     const carrier = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: carrierSocket } })
     const receiver = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
     try {
+      let routeChoices = 0
       const original = {
-        forwardRpc: (method, params, context, fence) => carrier.call(method, params, { signal: context.signal, runtimeFence: fence }),
+        forwardRpc: (method, params, context, fence) => {
+          if (method === 'route.choices') routeChoices++
+          return carrier.call(method, params, { signal: context.signal, runtimeFence: fence })
+        },
         subscribeRpc: (method, params, handlers) => carrier.subscribe(method, params, handlers),
       }
-      const runtime = { openRemoteRelayView: (edge, expected, signal) => remoteRelayHostView(original, () => true, edge, expected, signal) }
+      const runtime = { openRemoteRelayViews: signal => remoteRelayHostViews(original, () => true, signal) }
       const openSigned = () => openRemoteView(runtime, { relayEdgeId: edgeId, expectedRuntimeId: qualifications.runtimeId }, join(work, 'mobile'))
       const ids = () => BrowserWindow.getAllWindows().map(candidate => candidate.id).sort()
       const resource = await carrier.call('node.resources', { relayEdgeId: edgeId, expectedRuntimeId: qualifications.runtimeId })
@@ -171,11 +175,14 @@ async function exercise() {
       const windows = ids()
       await openSigned()
       assert.deepEqual(ids(), windows, 'the same current signed reader should be reused')
+      const beforeSelection = routeChoices
       const selected = await openRemoteViewForDevices(runtime, { expectedRuntimeId: qualifications.runtimeId,
-        candidates: [{ relayEdgeId: edgeId }, { deviceLinks: [url] }] }, join(work, 'mobile'))
+        candidates: [{ relayEdgeId: edgeId }, { relayEdgeId: secondEdgeId }, { deviceLinks: [url] }] }, join(work, 'mobile'))
       assert.equal(selected.runtimeId, qualifications.runtimeId)
-      assert.ok([0, 1].includes(selected.candidate), 'Either independently granted original window can win')
+      assert.equal(routeChoices - beforeSelection, 1, 'Both signed candidates use one exact source route discovery')
+      assert.ok([0, 2].includes(selected.candidate), 'Either independently granted original window can win')
       assert.deepEqual(ids(), windows, 'Mixed opening keeps both expressly opened windows and reuses the confirmed choice')
+      console.log('Signed Relay candidates shared one original route discovery')
 
       await ev(`(() => {
         const settings = document.querySelector('[aria-label="手机设置与连接"]')

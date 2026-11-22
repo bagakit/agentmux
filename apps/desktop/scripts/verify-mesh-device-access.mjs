@@ -78,6 +78,7 @@ try {
     'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
     'drop-late-device-window': [".then(original => {\n            if (!original || original.record.window.isDestroyed() || signal.aborted)",
       ".then(original => {\n            if (true || !original || original.record.window.isDestroyed() || signal.aborted)"],
+    'repeat-signed-route-discovery': ['(openRelay ??= runtime.openRemoteRelayViews(signal))', 'runtime.openRemoteRelayViews(signal)'],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
     'require-input-observation-before-signed-view': ['const key = createHash(',
@@ -160,12 +161,14 @@ try {
     const { identity, actor } = await ingress.call('route.choices', {})
     const target = await source.call('route.identity', {})
     const edge = { edgeId: 'original-relay-workface', label: 'Original signed workface', target, offer }
+    const standby = { ...edge, edgeId: 'second-relay-workface', label: 'Second saved workface' }
     const route = { source: identity, hops: [{ edgeId: edge.edgeId, kind: 'relay', target }] }
+    const secondRoute = { source: identity, hops: [{ edgeId: standby.edgeId, kind: 'relay', target }] }
     const revision = (await ingress.call('route.inspect', {})).revision
     await ingress.call('route.configure', { expectedRevision: revision, operationId: 'save-original-workface-route',
-      configuration: { routes: [{ id: 'original-workface', route }], grants: [], relayEdges: [edge] } })
+      configuration: { routes: [{ id: 'original-workface', route }, { id: 'second-workface', route: secondRoute }], grants: [], relayEdges: [edge, standby] } })
     const brokerKey = await loadOrCreateRelayKeyPair(join(gateway.env.HOME, '.agentmux/relay-client-keypair.json'))
-    signedRoute = { edgeId: edge.edgeId, actor, identity, target, socketPath: gateway.socketPath, brokerKey: exportPublicKey(brokerKey.publicKey) }
+    signedRoute = { edgeId: edge.edgeId, secondEdgeId: standby.edgeId, actor, identity, target, socketPath: gateway.socketPath, brokerKey: exportPublicKey(brokerKey.publicKey) }
   }
   const recording = join(device.native.env.HOME, '.codex/sessions', 'rollout-' + device.session.agentSessionId + '.jsonl')
   await until(() => readFile(recording, 'utf8'), bytes => bytes.includes('task_complete'), 'Original Provider finished its initial turn')
