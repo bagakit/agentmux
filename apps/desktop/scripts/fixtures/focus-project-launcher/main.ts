@@ -121,9 +121,18 @@ async function click(selector: string) {
 const locationField = panel + ' button[aria-label="New tab location"]'
 const options = '[role="listbox"][aria-label="New tab location"] [role="option"]'
 async function chooseGroup(name: string, saveChooser = false, group = 2) {
+  const initialResolutions = await evalJs('focusLauncherProof.locationResolutions()')
   await click(heading(name))
   if (name !== 'Beta') return
   await until('!!' + query(locationField))
+  if (saveChooser || phase === 'repeated-location-resolution') {
+    const afterOpening = await evalJs('focusLauncherProof.locationResolutions()')
+    await evalJs('focusLauncherProof.updateUnrelatedStore()')
+    const afterUnrelatedUpdate = await evalJs('focusLauncherProof.locationResolutions()')
+    receipt.locationCost = { opening: afterOpening - initialResolutions, unrelatedUpdate: afterUnrelatedUpdate - afterOpening }
+    assert.equal(afterOpening - initialResolutions, 1, 'Opening with the confirmed default enumerates project locations once')
+    assert.equal(afterUnrelatedUpdate, afterOpening, 'An unrelated Store update does not enumerate project locations')
+  }
   if (saveChooser) {
     assert.match(await evalJs(query(locationField) + '.textContent'), /Review changes/)
     await until('!!' + query(editor))
@@ -195,7 +204,7 @@ async function interruptLaunch(selector: string, expectedCount: number) {
 app.whenReady().then(async () => {
   try {
     runtime.commit(await runtime.prepare(config))
-    if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview'].includes(phase ?? '')) {
+    if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview', 'repeated-location-resolution'].includes(phase ?? '')) {
       for (const workspace of config.workspaces.slice(0, 2)) originals.push(await runtime.launchAgent({
         executorId: 'codex', hostId: workspace.hostId, workspacePath: workspace.path
       }, config))
@@ -216,7 +225,7 @@ app.whenReady().then(async () => {
     assert.ok(before.tabs['alpha-tab'] && before.tabs['beta-tab'])
     assert.ok(((await spatial.read())?.graph.zones.filter(zone => zone.workspaceId === 'beta').length ?? 0) >= 3,
       'The private Core retains the registered project Zone and its two same-directory contexts')
-    if (phase === 'duplicate-location' || phase === 'wrong-pane-preview') {
+    if (phase === 'duplicate-location' || phase === 'wrong-pane-preview' || phase === 'repeated-location-resolution') {
       await open('Beta')
     } else if (phase === 'seed' || phase === 'mutation') {
       await open('Alpha')

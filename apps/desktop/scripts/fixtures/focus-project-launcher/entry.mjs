@@ -45,7 +45,7 @@ api.ui.writeWorkbenchState = async value => {
 api.ui.importWorkbenchState = value => request('user-import', value)
 api.ui.requestStorageFlush = () => request('flush')
 
-if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview'].includes(setup.phase)) {
+if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview', 'repeated-location-resolution'].includes(setup.phase)) {
   const makeTab = (workspace, session) => createWorkbenchTab(workspace.id + '-tab', {
     regionId: workspace.id + '-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id
   })
@@ -86,7 +86,13 @@ if (['seed', 'mutation', 'duplicate-location', 'wrong-pane-preview'].includes(se
   } }))
 }
 
+let locationResolutions = 0
+window.addEventListener('focus-launcher-proof-resolve', () => { locationResolutions++ })
 window.focusLauncherProof = {
+  locationResolutions: () => locationResolutions,
+  updateUnrelatedStore() {
+    useAppStore.setState(state => ({ timelines: { ...state.timelines } }))
+  },
   theme(appAppearance) { updateThemeSelection({ themeId: 'graphite', appAppearance }) },
   facts() {
     const state = useAppStore.getState()

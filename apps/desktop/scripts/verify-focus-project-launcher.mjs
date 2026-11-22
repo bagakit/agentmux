@@ -53,7 +53,7 @@ try {
     } }],
     build: { ssr: join(fixture, 'main.ts'), target: 'node22', outDir: join(temporary, 'main'), emptyOutDir: true,
       rollupOptions: { external: ['electron'], output: { format: 'es', entryFileNames: 'main.mjs' } } } })
-  const mutations = ['mutation', 'duplicate-location', 'wrong-pane-preview']
+  const mutations = ['mutation', 'duplicate-location', 'wrong-pane-preview', 'repeated-location-resolution']
   const variants = scenario === 'both' ? ['baseline', ...mutations] : scenario === 'mutation' ? mutations : ['baseline']
   for (const variant of variants) {
     stage = 'build-' + variant
@@ -85,6 +85,13 @@ try {
             return { code, map: null }
           }
           if (id !== product) return
+          if (variant === 'repeated-location-resolution') {
+            const anchor = 'select(target, owner, targets)'
+            assert.equal(source.split(anchor).length, 2)
+            const code = source.replace(anchor, 'select(target, owner)')
+            receipt.loadedResolutionMutation = { original: hash(source), changed: hash(code) }
+            return { code, map: null }
+          }
           if (variant === 'wrong-pane-preview') {
             const anchor = 'groupLeafId(node) === pane || undefined'
             assert.equal(source.split(anchor).length, 2)
@@ -99,7 +106,12 @@ try {
           receipt.loadedMutation = { original: hash(source), changed: hash(code) }
           return { code, map: null }
         }
-      }])],
+      }]), { name: 'observe-focus-launcher-resolution', enforce: 'pre', transform(source, id) {
+        if (id !== placement) return
+        const anchor = 'export function focusLauncherTargets(project: FocusLauncherProject): FocusLauncherTarget[] {'
+        assert.equal(source.split(anchor).length, 2)
+        return { code: source.replace(anchor, anchor + "\n  window.dispatchEvent(new Event('focus-launcher-proof-resolve'))"), map: null }
+      } }],
       build: { target: 'esnext', write: false, reportCompressedSize: false } })
     const artifacts = new Map((Array.isArray(bundle) ? bundle : [bundle]).flatMap(result =>
       result.output.map(file => ['/' + file.fileName, file.type === 'asset' ? file.source : file.code])))
@@ -116,6 +128,7 @@ try {
     if (variant === 'mutation') assert.ok(receipt.loadedMutation, 'The actual production component must load the mutation')
     if (variant === 'duplicate-location') assert.ok(receipt.loadedLocationMutation, 'The actual destination resolver must load the mutation')
     if (variant === 'wrong-pane-preview') assert.ok(receipt.loadedPaneMutation, 'The actual pane preview must load the mutation')
+    if (variant === 'repeated-location-resolution') assert.ok(receipt.loadedResolutionMutation, 'The actual Launcher opener must load the repeated-resolution mutation')
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       name !== 'ELECTRON_RUN_AS_NODE' && !name.startsWith('AGENTMUX_'))),
       AGENTMUX_RUNTIME_DIRECTORY: join(variantRoot, 'runtime'),
@@ -130,13 +143,13 @@ try {
       const exit = await runProbeProcess(electron, [join(temporary, 'main/main.mjs'), page, variantRoot, phase,
         join(desktop, 'scripts/fixtures/focus-project-history/preload.cjs'), evidence, process.execPath,
         join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs')], {
-        temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: phase === 'restore' ? 65_000 : 45_000,
+        temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: phase === 'seed' || phase === 'restore' ? 90_000 : 45_000,
         onLine: line => lines.push(line.slice(0, 1800))
       })
       await writeFile(join(evidence, phase + '.log'), lines.join('\n'))
-      const actual = JSON.parse(await readFile(join(evidence, phase + '.json'), 'utf8').catch(() => {
-        throw new Error(`${phase} produced no receipt (exit ${exit.exitCode}). ${lines.at(-1) ?? 'No process output'}`)
-      }))
+      const actual = await readFile(join(evidence, phase + '.json'), 'utf8').then(JSON.parse).catch(cause => {
+        throw new Error(`${phase} produced no readable receipt (exit ${exit.exitCode}, signal ${exit.exitSignal}, timeout ${exit.timedOut}). ${lines.at(-1) ?? 'No process output'}`, { cause })
+      })
       receipt.phases.push({ phase, exit, actual })
       assert.equal(exit.timedOut, false)
       if (phase === 'mutation') {
@@ -151,6 +164,10 @@ try {
         assert.equal(exit.exitCode, 1)
         assert.match(actual.failure?.message ?? '', /Each picture highlights the actual destination pane/)
         receipt.paneMutationRejected = true
+      } else if (phase === 'repeated-location-resolution') {
+        assert.equal(exit.exitCode, 1)
+        assert.match(actual.failure?.message ?? '', /Opening with the confirmed default enumerates project locations once/)
+        receipt.resolutionMutationRejected = true
       } else if (phase === 'restore') {
         assert.equal(actual.passed, true, actual.failure?.message)
         assert.equal(exit.exitSignal, 'SIGKILL', 'The original Desktop must exit before the pending receipt')
