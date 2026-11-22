@@ -31,9 +31,11 @@ Provider 解释原生初始化、会话创建／恢复及前台连接协议，�
 
 Supervisor 从已持久化的启动回执取得候选键和受阻依赖，交给独立的 [Resurge](../../packages/resurge/README.md)（`@agentmux/resurge`）。每个队列共用一个定时器，在依赖组间轮转，完成反馈只改变同组节奏。首次 Start 准入前，初始观察若因 Runtime 状态未知而暂停，Supervisor 会在 Session 串行区外通过 ctxmux SDK 的可取消连接重新读取原 Run。进入恢复事务后，Core 仍在原 Store 核对回执与原生绑定。公共观察消费同一回执。Resurge 与 Cadence 无依赖。
 
+原 Run 已确认结束或丢失后，Core 可将当前主 turn 的原生中断计入最近活动。它核对原 Run、Provider、完整原生来源和 turn，并使用 Provider 记录的原时间；后续语义输入在原领取回执记录前序 turn 和领取时间，防止迟到或重复读取的旧中断重新获得资格。准确的 Provider 输入准入回执也能将新 turn 归到原输入。是否发送续行仍由独立的中断核对和原输入回执决定。
+
 后台资格核对使用观察预算。通过核对后，候选才进入独立的 Start 准入队列。少量已就绪候选在内存中等待，其余仍由原 continuity 回执重建。等待名额期间释放 Session 串行区。选中后重新进入串行区，由原 Store 原子核对原操作、目标和当前资格。监督重试领取名额后才增加原 attempt 计数。Start 进展只反映本机执行路径，原生上下文和输入由各自的回执确认。Start 回执未知且已有原准备回执时，即使旧 Run 状态暂时不可读，Core 仍沿原操作对账。
 
-恢复输入观察器复用 Core Registry 已提交的状态与回执引用，内容变化仍由原输入 owner 核对。最后一项原操作离开观察队列时释放比较状态，持久记录仍由原 Store 读取。
+恢复输入观察器复用 Core Registry 已提交的状态与回执引用，内容变化仍由原输入 owner 核对。原输入 owner 选择载体，原生载体受闲置队列限制，终端载体沿原 Run 的输入与字节核对。两者写入前都重查准确的当前 turn，避免把旧中断续行写入新轮。最后一项原操作离开观察队列时释放比较状态，持久记录仍由原 Store 读取。
 
 初始化协议可以先确认准确原生 ID，原 Provider 随后再确认同一会话的记录来源。恢复模块在绑定原 ID 后唤醒既有 native discovery；对本次声明初始化能力的 actor，发现流程只补充同一 Provider／ID 尚缺失、且由原进程证明的 locator，已有 ID 和已知 locator 均不能被替换。补充观察仍核原 Run／PID、Provider witness 与 Store CAS；失败保留已确认身份和健康输入，不把缺少记录来源说成原生对象尚未创建。
 
