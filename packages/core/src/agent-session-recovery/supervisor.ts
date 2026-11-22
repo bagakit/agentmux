@@ -89,6 +89,10 @@ export function startupStartFeedback(result: AgentMuxAgentContinuityResult): Rec
 }
 
 function startupQualificationDependency(session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation): string {
+  if (root.supervision?.phase === 'retry-wait') {
+    const reason = root.supervision.reason === 'runtime-start-refused' ? 'lifecycle-unverified' : 'runtime-unverified'
+    return startupObservationDependency(session, reason)
+  }
   const active = root.supervision && session.continuityOperations?.[root.supervision.activeAttemptOperationId]
   const reason = active?.reason
   return reason && isInitialContinuityObservationReason(reason)
