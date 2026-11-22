@@ -8,6 +8,7 @@ import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
+import { conversationAwaitingFirstContent } from '@agentmux/client-ui/use-conversation-view'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { DeliveryLogDetails } from '@agentmux/client-ui/components/DeliveryLogDetails'
 import { initFollowState, onContentChange, onScroll, shouldShowJumpToLatest } from '@agentmux/client-ui/activity-autoscroll'
@@ -594,7 +595,10 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           {...(moteWorkMemberName ? { memberName: moteWorkMemberName } : {})} {...(onOpenMoteWork ? { onOpenWork: onOpenMoteWork } : {})}
           {...(onShowMoteThreads ? { onShowThreads: onShowMoteThreads } : {})}
           readingGeometry={readingGeometry}
-          renderCurrent={insertions => <ConversationView key={readingKey} insertions={insertions}
+          renderCurrent={insertions => <>
+            {!insertions.length && !reading.readError && conversationAwaitingFirstContent(reading.frame) &&
+              <p className="mobile-conversation__empty" role="status">正在读取对话…</p>}
+            <ConversationView key={readingKey} insertions={insertions}
             readProcessDetail={reading.readProcessDetail} sourceLabelsInDetails detailsOnlyMetadata coverageSummary="阅读范围与来源" readingGeometry={readingGeometry} presentation={{ controller: presentation, pending: reading.held, onRelease: reading.acceptHeld, intent: presentationIntent.current }} page={reading.page} readActivity={reading.readActivity} timeline={reading.timeline ?? undefined} questionAnswerContext={reading.answerContext} records={reading.projection?.records ?? []} originalRecords={reading.projection?.originalRecords ?? []} coverage={reading.projection?.timeline.coverage ?? []} showInputSource={false} sessionId={agentSessionId} describeSpeaker={describeSpeaker}
             renderProcess={props => <NativeProcessObservation {...props} compact />}
             questionReplyState={target => {
@@ -616,7 +620,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             } : undefined}
             questionReplyContext={JSON.stringify([session?.hostId, agentSessionId, session?.run.runId, client?.runtimeOwnerIdentity?.()?.runtimeId])}
             {...(onShowTerminal && pageClient === client ? { onOpenQuestionTerminal: onShowTerminal } : {})}
-            {...(reading.page ? nativeReadingProps : readingProps)} />} />
+            {...(reading.page ? nativeReadingProps : readingProps)} /></>} />
           : !reading.reading ? <p className="mobile-conversation__empty">暂无已确认的对话内容，可发送消息或查看 Terminal。</p> : null}
       </div>
       {(jump || reading.newerAvailable || reading.olderWindow) && <ConversationLatestButton className="mobile-reading-latest" onClick={() => {

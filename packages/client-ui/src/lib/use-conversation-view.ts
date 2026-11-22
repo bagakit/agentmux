@@ -60,6 +60,12 @@ function diagnosticErrorReason(error: unknown): ReadingDiagnosticReason {
   } catch { /* A diagnostic explanation cannot replace the original error. */ }
   return 'unknown'
 }
+/** An accepted empty opening may still have another source's first page outstanding. */
+export function conversationAwaitingFirstContent(snapshot: ConversationWindowSnapshot | null | undefined): boolean {
+  return !!snapshot && !snapshot.units.length && snapshot.coverage.some(source => source.current === 'partial' &&
+    source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && gap.continuation))
+}
+
 function sourceReadError(snapshot: ConversationWindowSnapshot): Error | null {
   const failures = snapshot.coverage.filter(source => source.current === 'unavailable')
   if (!failures.length) return null

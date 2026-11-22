@@ -62,7 +62,7 @@ import type { ConversationConsumerQuery } from '@agentmux/core/control'
 import type { ConversationConsumerSample } from '../../../shared/conversation-consumer-observation'
 import { channelProfileKey, useChannelActorProfiles } from '../lib/use-channel-actor-profiles'
 import { agentSessionIdsOfUserMessages, createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
-import { useConversationView, type ConversationReadProgress } from '@agentmux/client-ui/use-conversation-view'
+import { conversationAwaitingFirstContent, useConversationView, type ConversationReadProgress } from '@agentmux/client-ui/use-conversation-view'
 import { api } from '../lib/api'
 
 const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
@@ -822,7 +822,7 @@ export function ActivityView({
     || conversationRecords.some(record => record.source.kind === 'native')
   const hasItems = unifiedItems.length > 0 || conversationRecords.length > 0
   const readPending = readingEnabled && readingWindow.loading
-  const initialReadPending = readPending && !hasAcceptedFrame
+  const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
   const hasReadContent = hasUserMessages || hasNativeRecords || hasItems || rulerRecords.length > 0
   const readingIssues: ConversationReadIssue[] = []
