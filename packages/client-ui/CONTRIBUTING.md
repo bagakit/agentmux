@@ -62,6 +62,6 @@ The gate builds the portable entries and declarations from the supported entry d
 
 The searchable chooser also has a focused installation check with `node scripts/verify-standalone-tarball.mjs --chooser`. This builds and installs the real archive, checks the original export graph, and operates the chooser in an independent React host. The full command adds other browser scenarios and archive mutations.
 
-The archived provenance and notices record the bundled dependency versions, local patches, and the origin of included vector glyphs. Brand artwork, Provider portraits and fonts stay in the workspace. The qualification gate leaves a local archive and receipt and cleans up its external test app. Public distribution requires the project license decision and a separate release review.
+The archived provenance and notices record the bundled dependency versions, verified local patches, and the origin of included vector glyphs. The gate checks each bundled patch against its installed package and records the hashes of the loaded inputs. Brand artwork, Provider portraits and fonts stay in the workspace. The gate keeps the tested archive, the scroll-lock regression archive when exercised, and its receipt. It cleans up its external test app. Public distribution requires the project license decision and a separate release review.
 
 Review changes to public types, CSS tokens, roles, keyboard behavior, meanings of states and host events as compatibility changes. Document the affected entry and sequence of consumer changes before release.
