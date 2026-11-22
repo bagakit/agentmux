@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
+import * as focusCodec from '@agentmux/core/focus-control'
 import { createFocusObservation } from '../src/main/focus-observation'
 import type { AgentMuxControlFocusReadRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { DesktopLoadedRenderer } from '../src/shared/client-observation'
 
 const request: AgentMuxControlFocusReadRequest = { schemaVersion: 5, requestId: 'original-read', operation: 'focus.ls', input: { limit: 1 } }
 const renderer: DesktopLoadedRenderer = { kind: 'bundled', id: 'a'.repeat(64), identity: { shell: 'original-shell', ctxmux: 'original-runtime' } }
-function page(input: AgentMuxControlFocusReadRequest): AgentMuxControlResult {
+function page(input: AgentMuxControlFocusReadRequest): Extract<AgentMuxControlResult, { operation: 'focus.ls' }> {
   if (input.operation !== 'focus.ls' || !input.source) throw new Error('Original Main observation source required')
   return { operation: input.operation, page: { schemaVersion: 1, source: input.source, readAt: 1,
     status: 'observed', items: [], nextCursor: null, coverage: { complete: true, total: 0, selected: 0, returned: 0,
@@ -43,8 +44,30 @@ it.each(['renderer', 'generation'] as const)('a changed original %s cannot retur
 it('a mismatched reply source cannot replace the original Main observation owner', async () => {
   const read = createFocusObservation({ renderer: () => renderer, generation: () => 2, execute: async input => {
     const result = page(input)
-    if (result.operation !== 'focus.ls') throw new Error('Original directory expected')
     return { ...result, page: { ...result.page, source: { ...result.page.source, clientId: 'another-client' } } }
   } })
   await expect(read(request)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+})
+
+const selectedRead: AgentMuxControlFocusReadRequest = { ...request, operation: 'focus.read',
+  input: { scope: { kind: 'project', hostId: 'host', projectSpaceId: 'project' }, selection: { kind: 'members', references: [] } } }
+
+it('validates each directory or member page once and still rejects a different selection', async () => {
+  const validate = vi.spyOn(focusCodec, 'parseFocusResult')
+  let otherSelection = false
+  const read = createFocusObservation({ renderer: () => renderer, generation: () => 2, execute: async input => {
+    if (input.operation === 'focus.ls') return page(input)
+    const directory = page({ ...input, operation: 'focus.ls', input: {} })
+    return { operation: 'focus.read', page: { ...directory.page, items: [], ...input.input,
+      selection: otherSelection ? { kind: 'all' } : input.input.selection } }
+  } })
+  try {
+    for (const input of [request, selectedRead]) {
+      validate.mockClear()
+      expect((await read(input)).operation).toBe(input.operation)
+      expect(validate).toHaveBeenCalledTimes(1)
+    }
+    otherSelection = true
+    await expect(read(selectedRead)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  } finally { validate.mockRestore() }
 })
