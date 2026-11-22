@@ -2181,6 +2181,32 @@ function sessionOwnsControl(session: SessionSnapshot, control: SessionControl): 
     session.control.run.runId === control.run.runId
 }
 
+function createdAgentControl(created: AgentLaunchResult['created']): AgentSessionControl {
+  return { kind: 'agent', hostId: created.hostId, agentSessionId: created.agentSessionId, run: created.run }
+}
+
+function matchesCreatedAgent(session: SessionSnapshot, control: AgentSessionControl): session is Extract<SessionSnapshot, { kind: 'agent' }> {
+  return session.kind === 'agent' && session.id === control.agentSessionId && session.hostId === control.hostId &&
+    session.control.agentSessionId === control.agentSessionId && sessionOwnsControl(session, control)
+}
+
+/** Creation is already accepted. Session metadata and work history are separate observations. */
+async function readCreatedAgentProjection(result: AgentLaunchResult): Promise<AgentLaunchResult> {
+  const control = createdAgentControl(result.created)
+  const [session, timeline] = await Promise.allSettled([
+    api.sessions.refresh(control),
+    api.sessions.timeline(control)
+  ])
+  const next: AgentLaunchResult = { ...result, projectionFailures: [] }
+  if (session.status === 'fulfilled' && matchesCreatedAgent(session.value, control)) next.session = session.value
+  else next.projectionFailures.push({ step: 'session', message: session.status === 'rejected'
+    ? presentError(session.reason) : 'Created Session re-read returned a different identity.' })
+  if (timeline.status === 'fulfilled' && timeline.value.agentSessionId === control.agentSessionId) next.timeline = timeline.value
+  else next.projectionFailures.push({ step: 'timeline', message: timeline.status === 'rejected'
+    ? presentError(timeline.reason) : 'Created Timeline re-read returned a different identity.' })
+  return next
+}
+
 function isGoalBusinessRequest(request: AgentMuxControlRequest): request is Extract<AgentMuxControlRequest, { operation: `demand.${string}` }> {
   return request.operation.startsWith('demand.')
 }
@@ -15087,9 +15113,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!workbenchViewCloseAllowsSession(before.closingWorkbenchViews, sessionId)) return
     const current = before.sessions.find((item) => item.id === sessionId)
     const accepted = before.pendingAgentLaunches[sessionId]?.created
-    const control: SessionControl | undefined = current?.control ?? (accepted ? {
-      kind: 'agent', hostId: accepted.hostId, agentSessionId: accepted.agentSessionId, run: accepted.run
-    } : undefined)
+    const control = current?.control ?? (accepted ? createdAgentControl(accepted) : undefined)
     if (!control) return
     const originalViews = Object.values(before.tabs).flatMap(tab => workbenchSurfaces(tab).flatMap(surface => (
       isSessionSurface(surface) && surface.phase === 'attached' && surface.sessionId === sessionId
@@ -15116,19 +15140,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
     try {
       if (accepted) {
-        const result: AgentLaunchResult = { created: accepted, projectionFailures: [] }
-        try {
-          const session = await api.sessions.refresh(control)
-          if (session.kind !== 'agent' || !sameOriginalOwner(session) || session.control.run.runId !== accepted.run.runId) {
-            throw new Error('Created Session re-read returned a different identity.')
-          }
-          result.session = session
-        } catch (error) { result.projectionFailures.push({ step: 'session', message: presentError(error) }) }
-        try {
-          const timeline = await api.sessions.timeline(control as AgentSessionControl)
-          if (timeline.agentSessionId !== sessionId) throw new Error('Created Timeline re-read returned a different identity.')
-          result.timeline = timeline
-        } catch (error) { result.projectionFailures.push({ step: 'timeline', message: presentError(error) }) }
+        const result = await readCreatedAgentProjection({ created: accepted, projectionFailures: [] })
         set((state) => {
           const live = state.sessions.find((item) => item.id === sessionId)
           if (!workbenchViewCloseAllowsSession(state.closingWorkbenchViews, sessionId) ||
@@ -15514,7 +15526,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async canonicalizeAgentLaunch(result) {
     const id = result.created.agentSessionId
-    if (result.session && (result.session.id !== id || result.session.control.run.runId !== result.created.run.runId)) {
+    if (result.session && !matchesCreatedAgent(result.session, createdAgentControl(result.created))) {
       const { session: _invalid, ...rest } = result
       result = { ...rest, projectionFailures: [...result.projectionFailures,
         { step: 'session', message: 'Agent launch projected a different Session or Run.' }] }
@@ -15531,25 +15543,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         return { pendingAgentLaunches: { ...state.pendingAgentLaunches,
           [id]: { ...pending, events: [], overflowed: false } } }
       })
-      try {
-        const snapshot = await api.sessions.snapshot()
-        const pending = get().pendingAgentLaunches[id]
-        if (!pending) return null
-        if (pending.overflowed) continue
-        const session = snapshot.sessions.find((candidate) => candidate.id === id)
-        const timeline = snapshot.timelines[id]
-        return { ...result,
-          ...(session?.kind === 'agent' && session.control.run.runId === result.created.run.runId ? { session } : {}),
-          ...(timeline?.agentSessionId === id ? { timeline } : {}),
-          projectionFailures: [
-            ...(session?.kind === 'agent' ? [] : [{ step: 'session' as const, message: 'Created Session display is not yet available.' }]),
-            ...(timeline?.agentSessionId === id ? [] : [{ step: 'timeline' as const, message: 'Created Session Timeline is not yet available.' }])
-          ] }
-      } catch (error) {
-        // A failed display read cannot revoke the already accepted Core creation.
-        return { ...result, projectionFailures: [...result.projectionFailures,
-          { step: 'session', message: `Launch display re-read failed: ${presentError(error)}` }] }
-      }
+      const observed = await readCreatedAgentProjection(result)
+      const pending = get().pendingAgentLaunches[id]
+      if (!pending) return null
+      if (!pending.overflowed) return observed
     }
     return result
   },
