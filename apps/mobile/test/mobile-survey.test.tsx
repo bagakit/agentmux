@@ -420,11 +420,11 @@ describe('T-006 existing Note editing and original cross-file references', () =>
     })
     await view.click('刷新引用来源')
     if (status === 'directory-listed') {
+      await vi.waitFor(() => expect(view.element.textContent).toContain('引用需要的文件名称列表尚未确认'))
       expect(candidates().length).toBe(0)
-      expect(view.element.textContent).toContain('引用需要的文件名称列表尚未确认')
       expect(view.element.textContent).not.toContain('not-a-recursive-name.recall.md')
     } else {
-      expect(view.element.textContent).toContain('原文件名称观察暂未确认')
+      await vi.waitFor(() => expect(view.element.textContent).toContain('原文件名称观察暂未确认'))
       expect(candidates().length).toBe(3)
     }
     expect(view.element.querySelector('[contenteditable=true]')?.textContent).toContain('保留尚未保存的手机笔记')
