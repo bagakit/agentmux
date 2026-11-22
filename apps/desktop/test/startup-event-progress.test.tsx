@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { conversationRevision } from '@agentmux/core/conversation'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import type { AgentTimelineItem, AgentTimelineSnapshot, AgentSessionHistoryDescriptor } from '@agentmux/core'
@@ -23,7 +24,7 @@ const empty = (): RuntimeSnapshot => ({ sessions: [], recoveryCandidates: [] })
 const complete = (): RuntimeSnapshot => ({ ...empty(), sessions: ids.map(id => composerSession(id)) })
 const status = (id: string, observedAt: number, state: 'working' | 'done' = 'working'): RuntimeEvent => ({
   type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId: id, state,
-    evidence: { source: 'native-hook', observedAt } }
+    evidence: { source: 'native-hook', observedAt, run: composerSession(id).control.run } }
 })
 const reconnect = (): RuntimeEvent => ({ type: 'core', hostId: 'local', event: {
   type: 'connection-state', state: 'restored', evidence: { source: 'run-process', observedAt: 2 }
@@ -31,10 +32,16 @@ const reconnect = (): RuntimeEvent => ({ type: 'core', hostId: 'local', event: {
 const item = (id: string, revision: number): AgentTimelineItem => ({ id: `fact-${revision}`, agentSessionId: id,
   kind: 'assistant_message', status: 'complete', source: 'native-hook', createdAt: revision, updatedAt: revision,
   title: `Original fact ${revision}`, content: `Kept history ${revision}` })
-const timelineEvent = (revision: number): RuntimeEvent => ({ type: 'core', hostId: 'local', event: {
-  type: 'agent-timeline', agentSessionId: ids[0]!, revision, mutation: { type: 'append', agentSessionId: ids[0]!, item: item(ids[0]!, revision) },
-  evidence: { source: 'native-hook', observedAt: revision }
-} })
+function timelineEvent(revision: number): RuntimeEvent {
+  const agentSessionId = ids[0]!, captured = item(agentSessionId, revision)
+  return { type: 'core', hostId: 'local', event: {
+    type: 'agent-timeline', agentSessionId, sourceHostId: 'local', revision,
+    stream: { epoch: 'original-timeline', sequence: revision, revision, origin: 'beginning', gaps: [] },
+    position: { id: captured.id, firstSequence: revision, sequence: revision, revision: conversationRevision(captured) },
+    mutation: { type: 'append', agentSessionId, item: captured },
+    evidence: { source: 'native-hook', observedAt: revision, run: composerSession(agentSessionId).control.run }
+  } }
+}
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(done => { resolve = done })
@@ -60,7 +67,17 @@ beforeEach(async () => {
   historyObservation = Promise.resolve({ sources: [], warnings: [] })
   vi.spyOn(api.sessions, 'historySources').mockImplementation(readHistory)
   vi.spyOn(api.sessions, 'onEvent').mockImplementation(callback => { listener = callback; return () => {} })
-  recover = vi.spyOn(api.sessions, 'recover'); stop = vi.spyOn(api.sessions, 'stop'); send = vi.spyOn(api.sessions, 'submitPrompt')
+  vi.spyOn(api.sessions, 'timelineObservations').mockImplementation(async sources => sources.map(source => ({
+    source, timeline: { agentSessionId: source.agentSessionId, sourceHostId: source.hostId, revision: 0, items: [] }
+  })))
+  recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async control => {
+    const original = useAppStore.getState().sessions.find(session => session.kind === 'agent' && control.kind === 'agent' &&
+      session.control.agentSessionId === control.agentSessionId && session.control.hostId === control.hostId &&
+      session.control.run.runId === control.run.runId)
+    if (original?.processState === 'running') return { kind: 'reattachable', session: original }
+    throw new Error('Unexpected startup recovery target')
+  })
+  stop = vi.spyOn(api.sessions, 'stop'); send = vi.spyOn(api.sessions, 'submitPrompt')
   directory = await mkdtemp(join(tmpdir(), 'agentmux-startup-progress-'))
   const spatial = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.read())
@@ -92,17 +109,13 @@ afterEach(async () => {
   vi.useRealTimers(); input?.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks()
   await rm(directory, { recursive: true, force: true })
 })
-function retained({ reattached = false } = {}) {
+function retained(recoveryTargets: readonly string[] = ids) {
   const state = useAppStore.getState()
   expect({ tabs: state.tabs, layouts: state.layouts, agentFocus: state.agentFocus, agentComposerDrafts: state.agentComposerDrafts }).toEqual(original)
   expect(input.value).toBe('Original input under observation')
   expect([input.selectionStart, input.selectionEnd, document.activeElement === input]).toEqual([3, 12, true])
-  if (reattached) {
-    expect(recover.mock.calls.map(([control, , , options]) => [control, options])).toEqual(
-      ids.map(id => [composerSession(id).control, { trigger: 'startup' }]))
-  } else {
-    expect(recover).not.toHaveBeenCalled()
-  }
+  expect(recover.mock.calls.map(([control, workspacePath, operationId, options]) => [control, workspacePath, operationId, options])).toEqual(
+    recoveryTargets.map(id => [composerSession(id).control, composerSession(id).workspacePath, expect.any(String), { trigger: 'startup' }]))
   expect(stop).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled()
 }
 function storm(start = 100) { for (let index = 0; index < 257; index++) listener(status(ids[1]!, start + index)) }
@@ -110,16 +123,11 @@ async function boot(snapshot: RuntimeSnapshot = complete()) {
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue(snapshot)
   dispose = await useAppStore.getState().initialize()
   expect(useAppStore.getState().loading).toBe(false)
+  await ticks()
   retained()
 }
 
 it('publishes original membership before history and preserves an independent history failure', async () => {
-  recover.mockImplementation(async control => {
-    const original = ids.map(id => composerSession(id)).find(session => control.kind === 'agent' &&
-      session.id === control.agentSessionId && session.hostId === control.hostId && session.control.run.runId === control.run.runId)
-    if (original) return { kind: 'reattachable', session: original }
-    throw new Error('Unexpected startup recovery target')
-  })
   const history = deferred<Awaited<ReturnType<typeof api.sessions.timelineObservations>>>()
   releases.push(() => history.resolve([]))
   const read = vi.spyOn(api.sessions, 'timelineObservations').mockReturnValue(history.promise)
@@ -131,7 +139,7 @@ it('publishes original membership before history and preserves an independent hi
   expect(useAppStore.getState().sessions.map(({ id, processState }) => ({ id, processState }))).toEqual(
     ids.map(id => ({ id, processState: 'running' })))
   expect(useAppStore.getState().timelines).toEqual({})
-  retained({ reattached: true })
+  retained()
 
   history.resolve([
     { source: { hostId: 'local', agentSessionId: ids[0]! }, issue: { code: 'HISTORY_READ_FAILED', message: 'Original history unavailable' } },
@@ -140,23 +148,37 @@ it('publishes original membership before history and preserves an independent hi
   await vi.waitFor(() => expect(useAppStore.getState().timelines[ids[1]!]?.revision).toBe(3))
   expect(useAppStore.getState().sessions[0]).toMatchObject({ id: ids[0], processState: 'running',
     timelineObservation: { code: 'HISTORY_READ_FAILED', run: composerSession(ids[0]!).control.run } })
-  retained({ reattached: true })
+  retained()
 })
 
-it('publishes the durable workface after one compensating read even when every completed startup read overflows', async () => {
-  const secondRead = deferred<void>(), background = deferred<RuntimeSnapshot>()
-  releases.push(() => background.resolve(complete()))
-  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockImplementationOnce(async () => { storm(); return complete() })
-    .mockImplementationOnce(async () => { storm(500); secondRead.resolve(); return complete() })
+it('publishes the durable workface before startup membership and keeps it through two overflowing cuts', async () => {
+  vi.useFakeTimers()
+  const first = deferred<RuntimeSnapshot>(), second = deferred<RuntimeSnapshot>(), background = deferred<RuntimeSnapshot>()
+  releases.push(() => first.resolve(complete()), () => second.resolve(complete()), () => background.resolve(complete()))
+  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     .mockReturnValue(background.promise)
   initializing = useAppStore.getState().initialize()
-  await secondRead.promise; await ticks()
-  expect(useAppStore.getState().loading, 'continuous events must not keep the original workface behind a third read').toBe(false)
-  expect(snapshot).toHaveBeenCalledTimes(3)
-  retained()
   dispose = await initializing
-  // A compensation-only observation cannot broaden startup recovery authorization.
-  // This later canonical cut would qualify for the existing recent-done resume policy.
+  initializing = undefined
+  expect(useAppStore.getState().loading).toBe(false)
+  expect(snapshot).toHaveBeenCalledTimes(1)
+  retained([])
+
+  storm(); first.resolve(complete()); await ticks()
+  expect(useAppStore.getState().sessions.find(session => session.id === ids[1])?.status.observedAt).toBe(356)
+  expect(useAppStore.getState().errorNoticeContext?.startupSessionSnapshot?.sessionIds).toEqual(ids)
+  retained()
+  await vi.advanceTimersByTimeAsync(50)
+  expect(snapshot).toHaveBeenCalledTimes(2)
+  storm(500); second.resolve(complete()); await ticks()
+  expect(useAppStore.getState().sessions.find(session => session.id === ids[1])?.status.observedAt).toBe(756)
+  expect(useAppStore.getState().loading).toBe(false)
+  expect(useAppStore.getState().errorNoticeContext?.startupSessionSnapshot?.sessionIds).toEqual(ids)
+  retained()
+  await vi.advanceTimersByTimeAsync(100)
+  expect(snapshot).toHaveBeenCalledTimes(3)
+
+  // The latest membership facts may update the original status without repeating recovery.
   const now = Date.now()
   vi.mocked(api.sessions.recover).mockRejectedValue(new Error('Observation must not request execution'))
   background.resolve({ ...complete(), sessions: [
@@ -167,6 +189,7 @@ it('publishes the durable workface after one compensating read even when every c
   ] })
   await ticks()
   expect(useAppStore.getState().sessions.find(session => session.id === ids[0])!.processState).toBe('exited')
+  expect(useAppStore.getState().errorNoticeContext).toBeNull()
   retained()
 })
 
@@ -186,30 +209,32 @@ it('adopts each overflowing background pass and compensates quiet history while 
   expect(useAppStore.getState().sessions.find(session => session.id === ids[1])!.status.observedAt).toBe(356)
   expect(timeline).toHaveBeenCalledWith(composerSession(ids[0]!).control)
   expect(useAppStore.getState().timelines[ids[0]!]).toEqual(history)
-  expect(snapshot).toHaveBeenCalledTimes(3)
-  await vi.advanceTimersByTimeAsync(49); expect(snapshot).toHaveBeenCalledTimes(3)
-  await vi.advanceTimersByTimeAsync(1); expect(snapshot).toHaveBeenCalledTimes(4)
-  retained()
+  expect(snapshot).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(49); expect(snapshot).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1); expect(snapshot).toHaveBeenCalledTimes(3)
+  retained([...ids, ...ids])
 })
 
-it('rechecks overflow after history metadata awaits and keeps the scoped notice until a loss-free canonical cut', async () => {
+it('publishes an overflowing membership cut while history metadata is pending and keeps the scoped notice until a clean cut', async () => {
   const canonical = deferred<RuntimeSnapshot>(), metadata = deferred<SessionHistorySourcesObservation>()
   const repair = deferred<RuntimeSnapshot>()
   releases.push(() => canonical.resolve(complete()), () => metadata.resolve({ sources: [], warnings: [] }), () => repair.resolve(complete()))
-  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockResolvedValueOnce(empty()).mockReturnValueOnce(canonical.promise).mockReturnValue(repair.promise)
+  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockReturnValueOnce(canonical.promise).mockReturnValue(repair.promise)
   historyObservation = metadata.promise
+  vi.useFakeTimers()
   dispose = await useAppStore.getState().initialize()
   const notice = useAppStore.getState().errorNoticeContext
   expect(notice?.startupSessionSnapshot?.sessionIds).toEqual(ids)
-  vi.useFakeTimers()
+  listener(status(ids[0]!, 60, 'done')); storm()
   canonical.resolve(complete()); await ticks()
   expect(api.sessions.historySources).toHaveBeenCalledTimes(1)
-  listener(status(ids[0]!, 60, 'done')); storm()
-  metadata.resolve({ sources: [], warnings: [] }); await ticks()
   expect(useAppStore.getState().sessions.find(session => session.id === ids[0])!.status.state).toBe('done')
-  expect(useAppStore.getState().errorNoticeContext, 'truncated metadata wait is not a complete observation').toBe(notice)
-  expect(snapshot).toHaveBeenCalledTimes(2)
-  await vi.advanceTimersByTimeAsync(50); expect(snapshot).toHaveBeenCalledTimes(3)
+  expect(useAppStore.getState().errorNoticeContext, 'an overflowing membership cut cannot settle the startup notice').toBe(notice)
+  expect(snapshot).toHaveBeenCalledTimes(1)
+  metadata.resolve({ sources: [], warnings: [] }); await ticks()
+  expect(useAppStore.getState().errorNoticeContext, 'empty history metadata cannot settle the startup notice').toBe(notice)
+  await vi.advanceTimersByTimeAsync(49); expect(snapshot).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1); expect(snapshot).toHaveBeenCalledTimes(2)
   repair.resolve(complete()); await ticks()
   expect(useAppStore.getState().errorNoticeContext).toBeNull()
   retained()
@@ -218,7 +243,8 @@ it('rechecks overflow after history metadata awaits and keeps the scoped notice 
 it('uses a single in-flight read and capped backoff under successive pressured cuts, then cancels on disposal', async () => {
   await boot()
   vi.useFakeTimers()
-  const reads = Array.from({ length: 4 }, () => deferred<RuntimeSnapshot>())
+  const delays = [50, 100, 200, 400, 800, 1000, 1000]
+  const reads = Array.from({ length: delays.length + 1 }, () => deferred<RuntimeSnapshot>())
   releases.push(...reads.map(read => () => read.resolve(complete())))
   let index = 0, inFlight = 0, maximum = 0
   const snapshot = vi.mocked(api.sessions.snapshot).mockImplementation(() => {
@@ -226,22 +252,21 @@ it('uses a single in-flight read and capped backoff under successive pressured c
     return reads[index++]!.promise.finally(() => { inFlight-- })
   })
   listener(reconnect())
-  for (let pass = 0; pass < 3; pass++) {
+  for (const [pass, delay] of delays.entries()) {
     for (let count = 0; count < 12; count++) listener(reconnect())
     storm(1000 + pass * 1000)
     expect(inFlight).toBe(1)
     reads[pass]!.resolve(complete()); await ticks()
     expect(useAppStore.getState().sessions.find(session => session.id === ids[1])!.status.observedAt).toBe(1256 + pass * 1000)
-    const delay = 50 * 2 ** pass
     await vi.advanceTimersByTimeAsync(delay - 1); expect(index).toBe(pass + 1)
     await vi.advanceTimersByTimeAsync(1); expect(index).toBe(pass + 2)
   }
   expect(maximum).toBe(1)
   const before = useAppStore.getState().sessions
   dispose!(); dispose = undefined
-  reads[3]!.resolve({ ...complete(), sessions: complete().sessions.map(session => ({ ...session, label: 'stale disposed read' })) })
+  reads[delays.length]!.resolve({ ...complete(), sessions: complete().sessions.map(session => ({ ...session, label: 'stale disposed read' })) })
   await ticks(); await vi.advanceTimersByTimeAsync(5000)
   expect(useAppStore.getState().sessions).toBe(before)
-  expect(snapshot).toHaveBeenCalledTimes(6)
+  expect(snapshot).toHaveBeenCalledTimes(delays.length + 2)
   retained()
 })
