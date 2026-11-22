@@ -91,14 +91,14 @@ function coordinationEntries(demand: DemandProjection): CoordinationEntry[] {
 }
 
 /** A workbench over the Goal owner's records and explicit actions. */
-export function GoalSupervisorRail({ demand, onChooseSupervisor, onAddAssignee, planning, inspectionIsCurrent = false, currentDelivery, onRevealAttempt, coordinationReveal, onReturnToTimeline }: {
+export function GoalSupervisorRail({ demand, onChooseSupervisor, onAddAssignee, planning, inspectionIsCurrent = false, deliveries = [], onRevealAttempt, coordinationReveal, onReturnToTimeline }: {
   demand: DemandProjection
   onChooseSupervisor?: () => void
   onAddAssignee?: () => void
   planning?: ReactNode
   inspectionIsCurrent?: boolean
-  currentDelivery?: AttemptTarget | undefined
-  onRevealAttempt(nodeId: string, operationId: string, trigger: HTMLButtonElement): void
+  deliveries?: AttemptTarget[]
+  onRevealAttempt(nodeId: string, operationId: string, trigger: HTMLButtonElement, reviewDelivery?: boolean): void
   coordinationReveal?: GoalCoordinationReveal | undefined
   onReturnToTimeline?: (() => void) | undefined
 }) {
@@ -144,12 +144,12 @@ export function GoalSupervisorRail({ demand, onChooseSupervisor, onAddAssignee, 
         </Button> : null}
     </div>
     {showDiagnostic ? <p className="goal-supervisor-rail__issue" role="status">{diagnostic}</p> : null}
-    {currentDelivery ? <button type="button" className="goal-supervisor-rail__review" onClick={event => onRevealAttempt(currentDelivery.nodeId, currentDelivery.operationId, event.currentTarget)}>
-      <ReviewIcon size={16} aria-hidden="true" /><span>Awaiting review<small>{currentDelivery.title}</small></span><ForwardIcon size={14} aria-hidden="true" />
-    </button> : null}
-    {next && next.execution.operationId !== currentDelivery?.operationId ? <div className="goal-supervisor-rail__next" data-goal-supervisor-next={next.execution.operationId}>
+    {deliveries.map(delivery => <button key={delivery.operationId} type="button" className="goal-supervisor-rail__review" onClick={event => onRevealAttempt(delivery.nodeId, delivery.operationId, event.currentTarget, true)}>
+      <ReviewIcon size={16} aria-hidden="true" /><span>Awaiting review<small>{delivery.title}</small></span><ForwardIcon size={14} aria-hidden="true" />
+    </button>)}
+    {next && !deliveries.some(delivery => delivery.operationId === next.execution.operationId) ? <div className="goal-supervisor-rail__next" data-goal-supervisor-next={next.execution.operationId}>
       <span>{next.nextOwner.kind === 'manager' ? 'Supervisor’s next step' : `Waiting on · ${nextOwner}`}</span><p>{next.nextOwner.action}</p>
-    </div> : !currentDelivery && (rows.length || demand.dispatches?.length || demand.delegations?.length) ? <p className="goal-supervisor-rail__empty">{demand.responsibility ? 'No open execution responsibility recorded.' : 'Current execution responsibility is unconfirmed.'}</p> : null}
+    </div> : !deliveries.length && (rows.length || demand.dispatches?.length || demand.delegations?.length) ? <p className="goal-supervisor-rail__empty">{demand.responsibility ? 'No open execution responsibility recorded.' : 'Current execution responsibility is unconfirmed.'}</p> : null}
     <GoalPatrolControl demand={demand} embedded primary={inspectionIsCurrent} />
     {planning}
     <GoalContinuationControl demand={demand} active={active}

@@ -62,6 +62,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const [saveError, setSaveError] = useState<string | null>(null)
   const [deleteRequested, setDeleteRequested] = useState(false)
   const actionsRef = useRef<HTMLButtonElement>(null)
+  const deliveryMenuTrigger = useRef<HTMLButtonElement>(null)
+  const chosenDelivery = useRef(false)
   const detailRef = useRef<HTMLElement>(null)
   const teamRef = useRef<HTMLElement>(null)
   const teamRegionId = useId()
@@ -214,12 +216,12 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     if (actions) actions.open = true
     revealSupervisor(true, target)
   }
-  function revealAttempt(nodeId: string, operationId: string, trigger: HTMLButtonElement) {
+  function revealAttempt(nodeId: string, operationId: string, trigger: HTMLButtonElement, reviewDelivery = false) {
     previousReadingTop.current = null
     setShowSupervisor(false)
     jumpedToScrollTop.current = null
     setReadingSection('plan')
-    setPlanReveal({ target: { nodeId, attemptId: operationId }, trigger,
+    setPlanReveal({ target: { nodeId, attemptId: operationId }, trigger, reviewDelivery,
       ...(showSupervisor ? { restore: () => revealSupervisor(false) } : {}) })
   }
   useLayoutEffect(() => {
@@ -320,7 +322,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   }
   const projection = useMemo(() => goalPlanProjection(demand, fact), [demand, fact])
   const deliveries = useMemo(() => goalPlanDeliveries(projection), [projection])
-  const currentDelivery = deliveries[0]
+  const onlyDelivery = deliveries.length === 1 ? deliveries[0] : undefined
   const currentWork = !acknowledgementFeedback.failure && (fact.source.kind === 'start' || fact.source.kind === 'delegation' || fact.source.kind === 'patrol') ? fact.source : null
   const originalPatrol = currentWork?.kind === 'patrol' ? demandPatrolByRequest(demand.patrols, currentWork.operationId) : undefined
   const parallelReady = currentWork?.kind === 'delegation' ? goalReadyTickets(demand.planState).length : 0
@@ -395,7 +397,17 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               {deliveries.length ? <span className="goals-detail__pending-review">{deliveries.length} awaiting review</span> : null}
               {projection.progress ? <span className="goals-detail__progress" data-goal-meta-plan={`${projection.progress.done}/${projection.progress.total}`}>
                 {projection.progress.done} of {projection.progress.total} Tickets passed</span> : null}
-              {currentDelivery ? <Button variant="primary" onClick={event => revealAttempt(currentDelivery.node.id, currentDelivery.delegation.operationId, event.currentTarget)}>View delivery<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button> : null}
+              {onlyDelivery ? <Button variant="primary" onClick={event => revealAttempt(onlyDelivery.node.id, onlyDelivery.delegation.operationId, event.currentTarget, true)}>View delivery<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button>
+                : deliveries.length > 1 ? <Menu.Root modal={false}>
+                  <Menu.Trigger asChild><Button variant="primary" ref={deliveryMenuTrigger}>Choose delivery<ThemeNavigationDisclosureIcon size={13} aria-hidden="true" /></Button></Menu.Trigger>
+                  <Menu.Portal><Menu.Content className="tab-context-menu" align="end" aria-label="Deliveries awaiting review"
+                    onCloseAutoFocus={event => { if (chosenDelivery.current) event.preventDefault(); chosenDelivery.current = false }}>
+                    {deliveries.map(({ node, delegation }) => <Menu.Item key={delegation.operationId} className="tab-context-menu__item" onSelect={() => {
+                      const trigger = deliveryMenuTrigger.current
+                      if (trigger) { chosenDelivery.current = true; revealAttempt(node.id, delegation.operationId, trigger, true) }
+                    }}>{node.title}</Menu.Item>)}
+                  </Menu.Content></Menu.Portal>
+                </Menu.Root> : null}
               {!acknowledgementFeedback.failure && (fact.source.kind === 'plan' || parallelReady > 0) ? <Button type="button" onClick={() => revealWork(planRef.current)}>
                 {parallelReady ? `View ${parallelReady} ready ${parallelReady === 1 ? 'Ticket' : 'Tickets'}` : fact.action === 'view-ready' ? 'View ready Tickets' : 'View plan'}<ThemeNavigationForwardIcon size={13} aria-hidden="true" />
               </Button> : null}
@@ -437,20 +449,20 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               <GoalClosure key={demand.id} goal={demand} />
             </div>
           </section>
-          {hasExecution ? <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !currentDelivery && !closeoutAction} onRevealResults={() => revealGoalReview(false)} /> : null}
+          {hasExecution ? <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !deliveries.length && !closeoutAction} onRevealResults={() => revealGoalReview(false)} /> : null}
           {hasActivity ? <div ref={activityRef} tabIndex={-1} className="goals-detail__activity" data-goal-reading-section="activity" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>{partialActivity ? <div role="status">{activityIssue ?? 'Reading original activity…'}
             {activityIssue && <Button type="button" onClick={() => retryActivity(value => value + 1)}>Read again</Button>}
           </div> : <GoalActivity demand={demand} />}</div> : null}
         </div>
       </div>
         <aside ref={teamRef} id={teamRegionId} tabIndex={-1} className="goals-detail__side" aria-label="Goal team and properties">
-          <GoalSupervisorRail demand={demand} coordinationReveal={timelineReading?.kind === 'coordination' ? timelineReading.reveal : undefined} onReturnToTimeline={returnToTimeline} inspectionIsCurrent={currentWork?.kind === 'patrol' && !currentDelivery}
+          <GoalSupervisorRail demand={demand} coordinationReveal={timelineReading?.kind === 'coordination' ? timelineReading.reveal : undefined} onReturnToTimeline={returnToTimeline} inspectionIsCurrent={currentWork?.kind === 'patrol' && !deliveries.length}
             onChooseSupervisor={() => setInspectorRole('supervisor')} onAddAssignee={() => setInspectorRole('assignees')}
             planning={!finished ? <div ref={planningControls} className="goal-supervisor-rail__planning" tabIndex={-1} aria-label="Planning with Supervisor">
               <GoalPlanRequest demand={demand} onRequest={onPlan} pending={motePending === 'plan'} busy={Boolean(motePending)}
                 onChooseSupervisor={() => setInspectorRole(demand.assigneeSessionIds?.length ? 'supervisor' : 'assignees')} />
             </div> : null}
-            currentDelivery={currentDelivery ? { nodeId: currentDelivery.node.id, operationId: currentDelivery.delegation.operationId, title: currentDelivery.node.title } : undefined} onRevealAttempt={revealAttempt} />
+            deliveries={deliveries.map(({ node, delegation }) => ({ nodeId: node.id, operationId: delegation.operationId, title: node.title }))} onRevealAttempt={revealAttempt} />
           <details className="goals-detail__relationships"><summary>Team and relationships</summary>
             <GoalExecution demand={demand} onUpdate={update} onChooseSupervisor={() => setInspectorRole('supervisor')} />
           </details>

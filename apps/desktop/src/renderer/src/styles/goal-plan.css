@@ -224,7 +224,7 @@
   }
   .goal-plan-node__reader-slot .goal-plan__reading-header { justify-content: flex-end; }
   .goal-plan-node__reader-slot .goal-plan__reading-header > :is(.goal-plan-node__mark, .goal-plan__reading-status) { display: none; }
-  .goal-plan-node__reader-slot .goal-plan__reading-header h3 {
+  .goal-plan-node__reader-slot .goal-plan__reading:not([data-review-entry]) .goal-plan__reading-header h3 {
     position: absolute; inset-block-start: 0; min-width: 0; width: 1px; height: 1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }

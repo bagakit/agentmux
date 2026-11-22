@@ -31,7 +31,7 @@ import { markWindowOverlayDismissal, wasWindowOverlayDismissed } from './WindowO
 
 /** A node as its Goal owner derived it; `state` is null when the owner returned no derivation. */
 export type GoalPlanReadingTarget = { nodeId: string; attemptId?: string; wholeGoal?: true; reviewOperationId?: string }
-export type GoalPlanReveal = { target: GoalPlanReadingTarget; trigger?: HTMLButtonElement; restore?: () => void; restoreFocus?: () => void }
+export type GoalPlanReveal = { target: GoalPlanReadingTarget; reviewDelivery?: boolean; trigger?: HTMLButtonElement; restore?: () => void; restoreFocus?: () => void }
 type GoalPlanSelection = GoalPlanReveal
 export type GoalPlanNodeView = Omit<GoalPlanNodeProjection, 'state' | 'unknown' | 'predecessors' | 'claimBasis' | 'claimToken'> & GoalPlanNodePresentation & { team?: DemandAgentReference[]; teamRole?: 'Task target' | 'Executor'; targetOnly?: true; claimed?: true; claimable?: true }
 /** A revision belongs to the saved breakdown. The whole Goal is revision-free. */
@@ -280,9 +280,10 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
 }) {
   const projection = useMemo(() => provided ?? goalPlanProjection(demand), [demand, provided])
   const wholeGoal = projection.revision === null
-  const firstDelivery = goalPlanDeliveries(projection)[0]
+  const deliveries = goalPlanDeliveries(projection)
+  const onlyDelivery = deliveries.length === 1 ? deliveries[0] : undefined
   const [selection, setSelection] = useState<GoalPlanSelection | null>()
-  const defaultNode = firstDelivery?.node.id, defaultAttempt = firstDelivery?.delegation.operationId
+  const defaultNode = onlyDelivery?.node.id, defaultAttempt = onlyDelivery?.delegation.operationId
   const selectedTarget = selection === undefined && defaultNode && defaultAttempt ? { nodeId: defaultNode, attemptId: defaultAttempt } : selection?.target
   const open = Boolean(selectedTarget && 'wholeGoal' in selectedTarget && selectedTarget.wholeGoal) === wholeGoal ? selectedTarget?.nodeId : undefined
   const [issue, setIssue] = useState<string | null>(null)
@@ -322,6 +323,15 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
   useLayoutEffect(() => {
     if (!selection?.trigger) return
     const heading = readingHeading.current
+    const reader = heading?.closest('.goal-plan__reading')
+    if (selection.reviewDelivery && selection.target.attemptId && reader) {
+      const original = reader.querySelector<HTMLElement>(`[data-goal-delivery="${CSS.escape(selection.target.attemptId)}"]`)
+      const form = original?.querySelector<HTMLDetailsElement>('.goal-delivery__form')
+      if (form) form.open = true
+      reader.scrollIntoView?.({ block: 'start' })
+      heading?.focus({ preventScroll: true })
+      return
+    }
     const card = heading?.closest('.goal-plan-node__reader-slot')?.previousElementSibling
     if (card) card.scrollIntoView?.({ block: 'start' })
     else heading?.scrollIntoView?.({ block: 'nearest' })
@@ -454,7 +464,7 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     </div>
     {scrollable ? <p className="goal-plan__scroll-hint">Scroll to explore the full plan</p> : null}
     {selected ? <GoalPlanReadingPlacement canvas={canvas} inline={inlineReader} target={selected.node.id} explicit={Boolean(selection?.trigger)}>
-      <div className="goal-plan__reading" id={readingId} onKeyDown={event => {
+      <div className="goal-plan__reading" data-review-entry={selection?.reviewDelivery || undefined} id={readingId} onKeyDown={event => {
         if (selection?.restoreFocus && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !wasWindowOverlayDismissed(event.nativeEvent)) {
           markWindowOverlayDismissal(event.nativeEvent)
           event.stopPropagation()
