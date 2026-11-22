@@ -53,6 +53,24 @@ it('coalesces only an exact late relation while retaining both original contribu
   expect(next.order.crossSource).toBe('partial')
 })
 
+it('lets a newly confirmed relationship take precedence over the retained event order', () => {
+  const firstNative = { id: 'native-first', kind: 'user-message' as const, startedAt: fixtureEpoch(0, 0, 300), contentParts: [{ kind: 'text' as const, text: 'First original' }] }
+  const secondNative = { ...firstNative, id: 'native-second', startedAt: fixtureEpoch(0, 0, 400) }
+  const captured = { id: 'captured-after', agentSessionId: sid, kind: 'user_message' as const, source: 'user' as const,
+    status: 'complete' as const, title: 'Captured original', content: 'Captured original', createdAt: fixtureEpoch(0, 0, 200), updatedAt: fixtureEpoch(0, 0, 200) }
+  const projection = (items: readonly typeof captured[]) => accepted(projectConversationTimeline({ agentSessionId: sid, executionHostId: hostId,
+    historyPage: { agentSessionId: sid, source, nextCursor: null, items: [firstNative, secondNative] },
+    timeline: { agentSessionId: sid, revision: 1, items } }))
+  const retained = projectConversationStream(projection([captured]))
+  expect(retained.events.map(event => event.reference?.source.recordId)).toEqual(['captured-after', 'native-first', 'native-second'])
+  const adopted = { ...captured, id: 'captured-adoption', conversation: { sameEvent: { ...target, source: { ...target.source, recordId: firstNative.id } } } }
+  const between = { ...captured, id: 'captured-between' }
+  const next = projectConversationStream({ ...projection([adopted, between, captured]), previousEventOrder: retained.events.map(event => event.id) })
+  expect(next.events.map(event => event.reference?.source.recordId)).toEqual(['native-first', 'captured-between', 'captured-after', 'native-second'])
+  expect(next.records).toHaveLength(5)
+  expect(next.events[0]!.recordIds).toHaveLength(2)
+})
+
 it('keeps a foreign Host contribution independent and exposes the original namespace conflict', () => {
   const input = accepted(originals(true)), captured = input.records.find(record => record.original.kind === 'captured')!
   const foreign = { ...captured, reference: { ...captured.reference!, hostId: 'another-host' } }

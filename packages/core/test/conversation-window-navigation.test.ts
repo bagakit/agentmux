@@ -1,11 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxClient } from '../src/client'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc'
-import { consumeConversationWindowPage, projectConversationWindow, type ConversationTimelineReadInput, type ConversationWindowAssembly, type AgentConversationReadPage } from '../src/conversation'
+import { consumeConversationWindowPage, projectConversationWindow, requestRelativeConversationView, type ConversationTimelineReadInput, type ConversationWindowAssembly, type AgentConversationReadPage } from '../src/conversation'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 const closes: Array<() => Promise<unknown>> = []
@@ -21,6 +23,31 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   }
   throw new Error('The original frame did not finish within its bounded wire pages')
 }
+it.each(['native', 'captured'] as const)('a backward clock on a new %s original leaves previously accepted messages in place', async source => {
+  const native = (id: string, seconds: number) => ({ type: 'assistant', uuid: id, sessionId: 'native-main',
+    timestamp: new Date(_historyFixtureEpoch(0, seconds)).toISOString(), message: { role: 'assistant', content: id } })
+  const fixture = await nativeHistoryFixture('claude', jsonl([native('original-native', source === 'native' ? 10 : 5)])); closes.push(fixture.close)
+  const ref = { hostId: 'local', agentSessionId: fixture.session.agentSessionId }
+  const capture = (id: string, seconds: number) => fixture.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
+    id, agentSessionId: ref.agentSessionId, kind: 'user_message', source: 'user', title: id, content: id, status: 'complete',
+    createdAt: _historyFixtureEpoch(0, seconds), updatedAt: _historyFixtureEpoch(0, seconds),
+  } })
+  await capture('original-captured', source === 'captured' ? 10 : 5)
+  const server = new AgentMuxControlServer({ socketPath: join(fixture.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: fixture.client }] })
+  await server.start(); closes.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
+  const before = await complete(input => rpc.call('agent.conversation.inspect', input), { ...ref, limit: 10 })
+  const expected = source === 'native' ? ['original-captured', 'original-native'] : ['original-native', 'original-captured']
+  expect(projectConversationWindow(before).records.map(record => record.rawId)).toEqual(expected)
+  if (source === 'native') await appendFile(fixture.path, jsonl([native('new-original', 1)]))
+  else await capture('new-original', 1)
+  const result = await rpc.call('agent.conversation.changes', { ...ref, checkpoint: before.window.checkpoint,
+    view: requestRelativeConversationView(before.window.view!), limit: 10 })
+  const consumed = consumeConversationWindowPage(result, undefined, before)
+  expect(consumed.kind).toBe('complete')
+  if (consumed.kind !== 'complete') return
+  expect(projectConversationWindow(consumed.snapshot).records.map(record => record.rawId)).toEqual([...expected, 'new-original'])
+})
 it('retains earlier navigation through changes and recovers evicted newer pages in original source order', async () => {
   const f = await nativeHistoryFixture('claude', jsonl(rows(1400))); closes.push(f.close)
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, read = (input: ConversationTimelineReadInput) => f.client.readAgentConversation(input)
