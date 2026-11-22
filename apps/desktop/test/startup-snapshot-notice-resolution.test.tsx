@@ -454,6 +454,22 @@ it('startup observation keeps metadata failures visible without taking known hea
   expect(useAppStore.getState().sessions[1]?.processState).not.toBe('running')
   f.retained()
 })
+it('publishes a late binding save failure beside the already confirmed membership and clears it on retry', async () => {
+  const receipt = Promise.withResolvers<RuntimeEndpointWarning[]>()
+  const sync = vi.spyOn(api.sessions, 'syncRuntimeBindings').mockReturnValueOnce(receipt.promise).mockResolvedValue([])
+  const f = await fixture(false, undefined, { initialSnapshot: complete() })
+  expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(ids)
+  expect(sync).toHaveBeenCalledTimes(1)
+  const warning: RuntimeEndpointWarning = { hostId: 'local', step: 'Saving Runtime binding', scope: 'observation',
+    availability: 'connected', code: 'BINDING_SAVE_FAILED', message: 'The binding is unsaved', recovery: 'Retry saving' }
+  await act(async () => { receipt.resolve([warning]); await receipt.promise })
+  expect(useAppStore.getState().runtimeEndpointWarnings).toContainEqual(warning)
+  expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(ids)
+  await f.settle(complete())
+  await vi.waitFor(() => expect(useAppStore.getState().runtimeEndpointWarnings).not.toContainEqual(warning))
+  f.retained()
+})
+
 it('startup observation reads partial Provider diagnostics after publishing the complete original workface', async () => {
   const catalog = new AgentProviderRegistry().catalog()
   const providers = vi.mocked(api.providers.list).mockImplementation(providerCatalogReader(catalog))

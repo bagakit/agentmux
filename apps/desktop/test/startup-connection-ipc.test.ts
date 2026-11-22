@@ -87,14 +87,20 @@ it('actual preload reads the cached Main connection cut before Renderer startup 
     await expect(bridge.api!.sessions.endpointWarnings()).resolves.toEqual([])
     expect(snapshot).not.toHaveBeenCalled(); expect(client.connect).not.toHaveBeenCalled(); expect(client.writeAgent).not.toHaveBeenCalled()
     snapshot.mockResolvedValue({ sessions: [], recoveryCandidates: [] })
+    config.hosts.push({ id: 'remote-reader', kind: 'ssh', hostname: 'reader.invalid', label: 'Reader' })
+    vi.spyOn(controller, 'runtimeBindings').mockReturnValue(new Map([['remote-reader', 'original-runtime']]))
     const write = Promise.withResolvers<typeof config>()
-    const queued = vi.spyOn(ConfigOwner.prototype, 'update').mockReturnValueOnce(write.promise)
+    const queued = vi.spyOn(ConfigOwner.prototype, 'update').mockReturnValue(write.promise)
     try {
       let membership: import('../src/shared/contracts').RuntimeSnapshot | undefined
+      const binding = bridge.api!.sessions.syncRuntimeBindings()
       const reading = bridge.api!.sessions.snapshot().then(value => { membership = value })
       await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(1))
       await vi.waitFor(() => expect(membership?.sessions).toEqual([]))
       await reading
+      write.reject(new Error('Original binding storage unavailable'))
+      await expect(binding).resolves.toEqual([expect.objectContaining({ hostId: 'remote-reader', scope: 'observation', availability: 'connected' })])
+      await expect(bridge.api!.sessions.endpointWarnings()).resolves.toEqual(await binding)
     } finally { write.resolve(config); queued.mockRestore() }
   } finally { if (dispose) await dispose(); else await controller.dispose() }
 })
