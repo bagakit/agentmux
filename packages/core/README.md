@@ -134,7 +134,7 @@ console.log(session.agentSessionId, creation.initialPrompt)
 
 `createAgent` 返回同一次创建的 Session；`createAgentWithDelivery` 另外返回 `promptConfirmed` 和 `creation`。`creation.createOperationId` 是关联标识，不能凭它盲目重试创建。`initialPrompt` 取值 `not-requested`、`confirmed`、`unconfirmed` 或 `unknown`，不说明任务是否被接受或执行。Agent 已启动但保存投递结果失败时，这次调用仍返回实际回执、发出明确提醒并保留健康 Run；之后的持久查询如实保留 `unknown`，不会据此自动重发。
 
-声明了初始化控制的受管启动，先确认原生对象再连接终端；初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知；后台进程仍在运行不等于这些步骤成功。用 `creation.initialInputKey` 调用 `inspectAgentPromptSubmission(key)` 核对回执。投递未知时保留原操作。Session 投影目前可能带出冻结输入的正文，具体范围见「初始输入与公共消费」（仓库 `docs/architecture/agent-session-recovery.md`）。
+声明了初始化控制的受管启动，先确认原生对象再连接终端；初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知；后台进程仍在运行不等于这些步骤成功。用 `creation.initialInputKey` 调用 `inspectAgentPromptSubmission(key)` 核对回执。投递未知时保留原操作。公开 Session 保留初始输入的回执与意图摘要。正文读取边界见「初始输入与公共消费」（仓库 `docs/architecture/agent-session-recovery.md`）。
 
 启动与恢复的类型、策略和解析器从 `@agentmux/core/agent-session-recovery` 导入，Core 的创建、恢复与 continuity 方法沿用同一 Session 与 operation；模块边界见 「Agent Session Recovery」（仓库 `docs/architecture/agent-session-recovery.md`）。
 

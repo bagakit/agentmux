@@ -68,7 +68,7 @@ Session 元数据与历史贡献可以在一次提交中合并：
 
 ## 初始输入与公共消费
 
-原始初始输入在 Runtime Start 之前写入原创建准备记录，绑定实际 Run 后沿原 submission owner 提交；作者、上下文与正文保持原意图。公共调用方用 `creation.initialInputKey` 核对原输入回执，原文与 actor 凭据应留在私有恢复记录。当前 `cloneSession` 排除了顶层 `initialInput` 和 `nativeActor`，但复制 `promptCompletionAdmission` 时仍可能带出冻结意图中的 `prompt`。这影响返回 Session 的公共读取入口。[输入冻结](../../packages/core/src/prompt-submission.ts) · [Session 投影](../../packages/core/src/agent-session-identity.ts) · [公共读取](../../packages/core/src/public-rpc-service.ts)
+原始初始输入在 Runtime Start 之前写入原创建准备记录，绑定实际 Run 后沿原 submission owner 提交；作者、上下文与正文保持原意图。公共调用方用 `creation.initialInputKey` 核对原输入回执，原文与 actor 凭据应留在私有恢复记录。Session 的公共读取与事件保留原输入键、传输及确认状态。若当前准入记录属于创建时的初始输入，Core 只投影意图摘要。冻结正文、原始消息和投递内容由原 submission 的精确读取提供。[输入冻结](../../packages/core/src/prompt-submission.ts) · [Session 投影](../../packages/core/src/agent-session-identity.ts) · [公共读取](../../packages/core/src/public-rpc-service.ts)
 
 Native admitted、终端 confirmed、Runtime launch carried 和 unknown 分开保留；Core owner 重启不把 unknown 还原成待发送。
 
