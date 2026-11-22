@@ -116,7 +116,7 @@ function NoteFile({ rpc, params, read, visible = true, target }: MobileNoteFileP
     {conversionIssue && <MobileNotice identity={[conversionIssue]} role="status">{conversionIssue}<button type="button" onClick={() => retryDraftLookup(value => value + 1)}>刷新转换状态</button></MobileNotice>}
     {draftIssue && <MobileNotice identity={[draftIssue]} role="status">{draftIssue}<button type="button" onClick={() => retryDraftLookup(value => value + 1)}>重新接上设备草稿</button></MobileNotice>}
     {draft.issue && <MobileNotice identity={[draft.issue]} role="status">{draft.issue}</MobileNotice>}
-    {deviceDraft && deviceDraft.noteId === noteId && <details><summary>查看保留的设备草稿</summary>
+    {deviceDraft && deviceDraft.noteId === noteId && <details><summary>查看保留的设备草稿{deviceDraft.attempt ? ' · 保存待核对' : ''}</summary>
       {deviceDraft.attempt && <p role="status">原保存结果有待核对。原文件和设备草稿均可单独查看。</p>}
       <pre>{deviceDraft.draft}</pre>
     </details>}
