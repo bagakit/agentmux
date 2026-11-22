@@ -978,7 +978,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         if (p.messageId !== envelope.messageId || input.messageId === undefined && envelope.operationId !== input.operationId || envelope.body !== input.text ||
           input.messageId !== undefined && envelope.messageId !== input.messageId) fail()
         const target = record(input.target)
-        if (target.kind === 'reply' && (envelope.operationId !== input.operationId || envelope.replyTo !== target.sourceMessageId ||
+        if (target.kind === 'reply' && (envelope.replyTo !== target.sourceMessageId ||
           envelope.correlationId !== target.sourceMessageId || input.threadId !== undefined && envelope.threadId !== input.threadId)) fail()
         if (target.kind === 'agent-session' && !rpcSessionTargetMatches(target.agentSessionId, envelope.recipientSessionId ?? '') ||
           target.kind === 'self' && !rpcSessionTargetMatches('self', envelope.recipientSessionId ?? '', credentials) ||

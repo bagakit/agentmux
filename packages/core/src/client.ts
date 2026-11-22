@@ -646,13 +646,17 @@ export class AgentMuxClient {
     const source = await this.messageQueue.readByMessageId(input.replySourceMessageId)
     if (!source) throw new AgentMuxError('The original reply source is unavailable at this Core.', 'MESSAGE_NOT_FOUND')
     const original = source.envelope
-    if (source.provenance || original.senderRuntimeId !== undefined || original.recipientRuntimeId !== undefined)
-      return (await this.prepareFederatedMessage(input, context)).receipt
+    if (source.provenance || original.senderRuntimeId !== undefined || original.recipientRuntimeId !== undefined) {
+      const sameRuntime = original.senderRuntimeId !== undefined && original.senderRuntimeId === original.recipientRuntimeId &&
+        original.senderRuntimeId === (await this.agentMessageAuthority()).runtimeId
+      if (!sameRuntime) return (await this.prepareFederatedMessage(input, context)).receipt
+    }
     const sourceRun = original.recipientRunId, originalPeerRun = original.senderRunId
-    if (source.deliveryMode === 'outbox' || original.recipient.kind !== 'agent-session' || original.recipientSessionId !== author.agentSessionId ||
+    if (source.deliveryMode === 'outbox' || original.recipient.kind !== 'agent-session' || original.recipient.agentSessionId !== author.agentSessionId ||
+        original.recipientSessionId !== author.agentSessionId ||
         !sourceRun || sourceRun !== author.run.runId && !sessionSemanticResumeSourceRuns(author).includes(sourceRun)) throw new AgentMuxError(
       'Reply requires the original local recipient or its confirmed semantic successor.', 'MESSAGE_PARTICIPANT_MISMATCH')
-    if (original.sender.kind !== 'agent-session' || !originalPeerRun) throw new AgentMuxError(
+    if (original.sender.kind !== 'agent-session' || original.sender.agentSessionId !== original.senderSessionId || !originalPeerRun) throw new AgentMuxError(
       'This original source has no retained Agent reply target.', 'MESSAGE_RECIPIENT_MISMATCH')
     if (input.threadId !== undefined && input.threadId !== original.threadId || input.correlationId !== undefined && input.correlationId !== original.messageId ||
         input.replyTo !== undefined && input.replyTo !== original.messageId) throw new AgentMuxError(
@@ -660,7 +664,7 @@ export class AgentMuxClient {
 
     const peerId = original.sender.agentSessionId
     const retained = await this.messageQueue.readByOperationId(input.operationId) ?? await this.messageQueue.readByMessageId(input.messageId)
-    if (retained && (retained.envelope.operationId !== input.operationId || retained.envelope.replyTo !== original.messageId ||
+    if (retained && (retained.envelope.messageId !== input.messageId || retained.envelope.replyTo !== original.messageId ||
         retained.envelope.senderSessionId !== author.agentSessionId || retained.envelope.recipientSessionId !== peerId)) throw new AgentMuxError(
       'This identity already names a different original message or reply.', 'MESSAGE_ID_CONFLICT')
     const peer = retained ? undefined : await this.currentStoredAgentSession(peerId)
@@ -720,7 +724,9 @@ export class AgentMuxClient {
     if (!target || !targetKeyFingerprint) throw new AgentMuxError('The exact remote participant and approved target key are required.', 'MESSAGE_RECIPIENT_MISMATCH')
     if (input.expectedRun && input.expectedRun.runId !== target.runId) throw new AgentMuxError('The explicit recipient Run conflicts with this original signed target. No new outbox was saved.', 'MESSAGE_RECIPIENT_MISMATCH')
     const original = await this.messageQueue.readByOperationId(input.operationId) ?? await this.messageQueue.readByMessageId(input.messageId)
-    const envelope: AgentMuxMessageEnvelope = { schema: 'agentmux.a2a.v1', operationId: input.operationId, messageId: input.messageId,
+    if (original && original.envelope.messageId !== input.messageId) throw new AgentMuxError(
+      'This operation already names a different original message.', 'MESSAGE_ID_CONFLICT')
+    const envelope: AgentMuxMessageEnvelope = { schema: 'agentmux.a2a.v1', operationId: original?.envelope.operationId ?? input.operationId, messageId: input.messageId,
       createdAt: original?.envelope.createdAt ?? Date.now(), sender: { kind: 'agent-session', agentSessionId: author.agentSessionId },
       recipient: { kind: 'agent-session', agentSessionId: target.agentSessionId }, threadId, correlationId, replyTo, workspaceId: null,
       senderSessionId: author.agentSessionId, senderRunId: original?.envelope.senderRunId ?? author.run.runId, senderRuntimeId: identity.runtimeId,
@@ -731,7 +737,8 @@ export class AgentMuxClient {
     if (original?.provenance && original.provenance.targetKeyFingerprint !== targetKeyFingerprint) throw new AgentMuxError('The original message target key is frozen. Keep its original operation.', 'AGENT_MESSAGE_TARGET_MISMATCH')
     const provenance = original?.provenance ?? await this.requireCreationAuthority().attestMessage({ agentSessionId: author.agentSessionId, runId: author.run.runId }, target, messagePacketDigest(payload), targetKeyFingerprint)
     const packet = parseSignedMessage({ ...payload, provenance })
-    const receipt = await this.messageQueue.append({ ...packet.envelope, execution: packet.execution, sourceChannel: packet.sourceChannel }, { deliveryMode: 'outbox', provenance,
+    // The packet keeps its signed operation. The journal still checks the requested operation for conflicts before matching its MID.
+    const receipt = await this.messageQueue.append({ ...packet.envelope, operationId: input.operationId, execution: packet.execution, sourceChannel: packet.sourceChannel }, { deliveryMode: 'outbox', provenance,
       reauthorize: async () => {
         context.requestSignal?.throwIfAborted()
         await this.authorizeRetainedAgentCaller(input.caller.capability, author.agentSessionId)
