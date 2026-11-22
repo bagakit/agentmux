@@ -5,15 +5,17 @@ import { createHash } from 'node:crypto'
 import { registerHooks } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { candidateExport } from './candidate-export.mjs'
+import { candidateResolve } from '../../candidate-package-resolve.mjs'
 import { fixtureEpoch } from '../../../../../test/fixture-values.mjs'
+import { settledConversationOpening } from '../../../../../packages/core/test/helpers/settled-conversation-opening.ts'
 import { sessionId, source, originalRows, appendedRow, snapshots, reply, draft } from './scene.mjs'
 
 const root = resolve(import.meta.dirname, '../../../../..'), coreBuildInputs = {}
 const observed = registerHooks({ resolve(specifier, context, next) {
   if (!specifier.startsWith('@agentmux/')) return next(specifier, context)
-  const { file, manifest } = candidateExport(root, specifier)
-  coreBuildInputs[relative(root, manifest)] = createHash('sha256').update(readFileSync(manifest)).digest('hex')
+  const file = candidateResolve(root, specifier, { onManifest: (path, bytes) => {
+    coreBuildInputs[relative(root, path)] = createHash('sha256').update(bytes).digest('hex')
+  } })
   return { url: pathToFileURL(file).href, shortCircuit: true }
 }, load(url, context, next) {
   const loaded = next(url, context)
@@ -41,7 +43,7 @@ for (const item of snapshots) await store.applyTimelineMutation({ type: 'append'
 const client = new AgentMuxClient({ store })
 try {
   const ref = { hostId: 'local', agentSessionId: sessionId, limit: 100, maxBytes: 4 * 1024 * 1024 }
-  const before = await readFile(nativePath), frame = await client.readAgentConversation(ref)
+  const before = await readFile(nativePath), frame = await settledConversationOpening(input => client.readAgentConversation(input), ref)
   const assembled = consumeConversationWindowPage(frame)
   assert.equal(assembled.kind, 'complete', 'One complete bounded public Core frame')
   assert.ok(assembled.snapshot.units.length > 0)

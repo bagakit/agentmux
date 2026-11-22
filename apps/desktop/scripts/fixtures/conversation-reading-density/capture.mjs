@@ -8,7 +8,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join, relative, resolve, sep } from 'node:path'
 import { runProbeProcess, stopProbeProcesses } from '../../probe-process.mjs'
-import { candidateExport } from './candidate-export.mjs'
+import { candidateResolve } from '../../candidate-package-resolve.mjs'
 const fixture = import.meta.dirname, root = resolve(fixture, '../../../../..')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { build, loadConfigFromFile } = require('vite'), hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -32,9 +32,7 @@ export async function captureReadingDensity(evidence) {
       build: { outDir: compiled, emptyOutDir: true, target: 'esnext' },
       plugins: [{ name: 'actual-reading-inputs', enforce: 'pre', resolveId(specifier) {
         if (!specifier.startsWith('@agentmux/')) return
-        const { file, manifest } = candidateExport(root, specifier, true)
-        receipt.sources[relative(root, manifest)] = hash(readFileSync(manifest))
-        return file
+        return candidateResolve(root, specifier, { browser: true, onManifest: (file, bytes) => { receipt.sources[relative(root, file)] = hash(bytes) } })
       }, transform(code, id) {
         assert.ok(id.startsWith(root + sep) || id.includes('/node_modules/') || !/\/(?:packages|apps)\/[^/]+\/(?:src|dist)\//u.test(id), 'First-party browser source is outside this exact candidate: ' + id)
         if (id.startsWith(root + sep) && !id.includes('/node_modules/') && !id.includes('?') && /\.([cm]?[jt]sx?|css)$/.test(id)) receipt.sources[relative(root, id)] = hash(readFileSync(id))
@@ -46,7 +44,7 @@ export async function captureReadingDensity(evidence) {
     Object.assign(receipt.sources, sample.coreBuildInputs)
     for (const file of ['packages/client-ui/src/components/ConversationView.tsx', 'apps/desktop/src/renderer/src/components/ActivityView.tsx', 'apps/mobile/src/conversation/MobileConversationSurface.tsx']) assert.ok(receipt.sources[file], 'The actual candidate product consumer must be loaded: ' + file)
     await cp(join(temporary, 'reading.json'), join(compiled, 'reading.json')); await cp(join(temporary, 'reading.json'), join(evidence, 'public-reading.json'))
-    for (const name of ['capture.mjs', 'candidate-export.mjs', 'generate.mjs', 'main.cjs', 'scene.mjs', 'desktop.tsx', 'index.html', 'preview.css', 'vitest.owning.config.mts']) receipt.sources[relative(root, join(fixture, name))] = hash(await readFile(join(fixture, name)))
+    for (const name of ['capture.mjs', '../../candidate-package-resolve.mjs', 'generate.mjs', 'main.cjs', 'scene.mjs', 'desktop.tsx', 'index.html', 'preview.css', 'vitest.owning.config.mts']) receipt.sources[relative(root, join(fixture, name))] = hash(await readFile(join(fixture, name)))
     const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
     server = createServer(async (request, response) => {
       try {
