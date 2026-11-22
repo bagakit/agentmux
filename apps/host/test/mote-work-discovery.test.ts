@@ -120,7 +120,7 @@ it('actual SDK and source CLI discover own original arrangements with empty link
   expect(viaCli.arrangements).toEqual(page.arrangements)
   const reads = calls.mock.calls.filter(([method]) => method === 'schedule.list')
   expect(reads).toHaveLength(2)
-  for (const [, input, context] of reads) { expect(input).toEqual({ target: f.execution() }); expect(context?.caller?.agentSessionId).toBe('primary') }
+  for (const [, input, context] of reads) { expect(input).toEqual({ target: f.execution(), limit: 101 }); expect(context?.caller?.agentSessionId).toBe('primary') }
   expect(inspect).not.toHaveBeenCalled(); expect(f.writes).toEqual([])
   await fact({ kind: 'public-discovery', sdk: page.arrangements, cli: viaCli.arrangements, ownIds: entries.map(row => row.scheduleId), foreignId: foreign.loopId,
     excludedMaintenance: maintenance.loopId, scheduleListCalls: reads.length, inputInspections: inspect.mock.calls.length, writes: f.writes.length })
@@ -140,10 +140,20 @@ it('a failed arrangement source preserves real readable linked work and its orig
 })
 
 it('bounded schedule coverage is separate from the empty linked-page cursor', async () => {
-  const f = await fixture(); await f.create('bounded-first'); await f.create('bounded-second')
+  const f = await fixture(), main = await f.main.readCurrentMoteMain(f.target)
+  await f.create('current-maintenance', 'primary', { sourceId: motePresenceSourceId(main.identity!), revision: main.roleRevision! })
+  const first = await f.create('bounded-first')
+  await f.create('bounded-second')
+  const reads = vi.spyOn(f.schedules, 'call')
   const page = await f.read(1)
   expect(page.next).toBeNull(); expect(page.arrangements.sourceStatus).toBe('read')
-  expect(page.arrangements.entries).toHaveLength(1); expect(page.arrangements.hasMore).toBe(true)
+  expect(page.arrangements.entries.map(entry => entry.scheduleId)).toEqual([first.loopId])
+  expect(page.arrangements.hasMore).toBe(true)
+  const windows = reads.mock.calls.filter(([method]) => method === 'schedule.list').map(([, input]) => input)
+  expect(windows).toEqual([
+    { target: f.execution(), limit: 2 },
+    { target: f.execution(), limit: 1, cursor: expect.any(String) }
+  ])
   expect(MOTE_INPUT_GUIDANCE).toContain('amux mote --skill')
   expect(MOTE_COORDINATION_ROLE).toContain('"$AGENTMUX_CLI" mote --skill')
   const guide = agentMuxModuleSkill('mote')!
@@ -175,7 +185,7 @@ it('a Main change during the original indexed read marks only that source unconf
   } finally { release() }
   const page = await pending
   expect(page.arrangements.sourceStatus).toBe('unconfirmed'); expect(page.arrangements.entries).toEqual([])
-  expect(reads.mock.calls.filter(([method]) => method === 'schedule.list').map(([, input]) => input)).toEqual([{ target: f.execution() }])
+  expect(reads.mock.calls.filter(([method]) => method === 'schedule.list').map(([, input]) => input)).toEqual([{ target: f.execution(), limit: 101 }])
 })
 
 it('the strict public codec rejects private fields, wrong origin, duplicates and false empty coverage', async () => {
@@ -206,7 +216,7 @@ it('a routed Main keeps the original resource schedule owner and retained unknow
   expect(page.arrangements.entries).toHaveLength(1)
   expect(page.arrangements.entries[0]).toMatchObject({ status: 'paused', lastOutcome: 'unknown' })
   const listed = calls.mock.calls.filter(([method]) => method === 'schedule.list')
-  expect(listed).toHaveLength(1); expect(listed[0]![1]).toEqual({ target: f.execution() })
+  expect(listed).toHaveLength(1); expect(listed[0]![1]).toEqual({ target: f.execution(), limit: 101 })
   expect(listed[0]![2]?.caller).toEqual({ agentSessionId: 'primary', capability: f.capability })
   const original = await f.rpc.call('schedule.inspect', { scheduleId: page.arrangements.entries[0]!.scheduleId })
   expect(original.schedule).not.toBeNull()

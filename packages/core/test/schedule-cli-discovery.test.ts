@@ -87,6 +87,36 @@ describe('compiled schedule discovery and invocation', () => {
     expect(await readdir(root)).toEqual([])
   })
 
+  it('continues the exact bounded arrangement list through the compiled CLI', async () => {
+    const target = { hostId: 'local', agentSessionId: 'original', providerId: 'generic', workspacePath: new URL('private/original', new URL('/', import.meta.url)).pathname }
+    const cursor = 'a'.repeat(64) + ':0:1'
+    const request = (position?: string) => ({ target, limit: 1, ...(position ? { cursor: position } : {}) })
+    const observed = vi.fn()
+    const owner = new AgentMuxControlServer({ socketPath: join(root, 'schedule-pagination.sock'), schedules: {
+      call: async (method, input) => {
+        observed(method, input)
+        const page = input as import('../src/public-rpc-schedules.js').ScheduleParamsMap['schedule.list']
+        const id = page.cursor ? 'second-original' : 'first-original'
+        return { executionScope: 'connected-host', schedules: [{ ...target, loopId: id, intervalMs: 60_000, everyMs: 60_000,
+          nextCheckAt: 60_000, status: 'active', prompt: 'Original input', revision: 1, futureIntentId: id, creationOperationId: id }],
+          ...(page.cursor ? {} : { nextCursor: cursor }) } as never
+      }
+    } })
+    try {
+      await owner.start()
+      const args = ['--endpoint', `unix:${owner.path}`, 'schedule', 'list', '--data', '-']
+      const first = await run(args, JSON.stringify(request()))
+      expect(first.code, first.stderr).toBe(0)
+      const result = JSON.parse(first.stdout).result
+      expect(result).toMatchObject({ schedules: [{ loopId: 'first-original' }], nextCursor: cursor })
+      const next = await run(args, JSON.stringify(request(result.nextCursor)))
+      expect(next.code, next.stderr).toBe(0)
+      expect(JSON.parse(next.stdout).result).toMatchObject({ schedules: [{ loopId: 'second-original' }] })
+      expect(JSON.parse(next.stdout).result).not.toHaveProperty('nextCursor')
+      expect(observed.mock.calls).toEqual([['schedule.list', request()], ['schedule.list', request(cursor)]])
+    } finally { await owner.stop() }
+  })
+
   it('uses the original dispatcher for listed syntax and preserves unavailable owner detail', async () => {
     const detail = 'Saved arrangements remain available; this private reader is unavailable.'
     const owner = new AgentMuxControlServer({ socketPath: join(root, 'schedule.sock'), schedules: {

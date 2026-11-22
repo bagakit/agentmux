@@ -11,6 +11,7 @@ import { composerDOM } from './helpers/composer-dom-fixture'
 import { seedMoteWorkface, defaultAgent, neighborAgent, executionAgent, defaultTab, scratchWorkspace, moteTopics } from './fixtures/mote-workface'
 import { scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import type { MoteWorkfaceScope } from '../src/renderer/src/lib/mote-workface'
+import * as calendarRange from '../src/renderer/src/lib/mote-calendar-range'
 
 const dom = composerDOM()
 const topic = { ...moteTopics[0]!, physicalDirectoryPath: defaultAgent.workspacePath, identityDirectoryPath: defaultAgent.workspacePath, confirmedDirectoryPaths: [defaultAgent.workspacePath] }
@@ -86,6 +87,40 @@ it('reads the same target label once for many arrangements when another Session 
   for (let index = 0; index < 5; index++) await foreignStatus(index)
   expect(labelReads).toBe(5)
   expect(h.commits()).toBe(renders)
+})
+
+it('one late receipt updates only its own preview in a dense day', async () => {
+  const observedAt = Date.now() - 1000
+  const readList = vi.mocked(api.schedule.list).getMockImplementation()!
+  const records = Array.from({ length: 48 }, (_, index) => ({ ...saved(), loopId: 'dense-' + index, status: 'stopped' as const, lastOccurrenceAt: observedAt }))
+  vi.mocked(api.schedule.list).mockImplementation(async (...args) => ({ ...await readList(...args), schedules: records }))
+  const held = Promise.withResolvers<void>()
+  vi.mocked(api.schedule.history).mockImplementation(async ({ scheduleId, from, to, bucketStarts }) => {
+    const late = scheduleId === 'dense-47'
+    if (late) await held.promise
+    const index = bucketStarts?.findIndex((start, i) => start <= observedAt && observedAt < (bucketStarts[i + 1] ?? to)) ?? -1
+    return { scheduleId, from, to, executionScope: 'connected-host', coverage: 'recorded-inputs', entries: [], nextCursor: null, buckets:
+      index < 0 || !bucketStarts ? [] : [{ from: bucketStarts[index]!, to: bucketStarts[index + 1] ?? to,
+        groups: [{ delivery: late ? 'unconfirmed' : 'native-admitted', nativeState: 'unknown',
+          count: 2, originalLabel: late ? 'Late original receipt' : 'Confirmed original receipt', firstAt: observedAt - 1, lastAt: observedAt }] }] }
+  })
+  const projection = vi.spyOn(calendarRange, 'calendarCellContribution')
+  try {
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const checked = () => vi.mocked(api.schedule.history).mock.calls.length
+    await vi.waitFor(() => {
+      expect(checked()).toBe(48)
+      expect(dom.container.textContent).toContain('Reading recorded events')
+      expect(dom.container.textContent).toContain('Confirmed original receipt')
+      expect(dom.container.textContent).toContain('+45 more')
+    })
+    projection.mockClear()
+    await act(async () => held.resolve())
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('Late original receipt'))
+    expect(projection.mock.calls.map(([record]) => record.loopId)).toEqual(['dense-47'])
+    expect(dom.container.textContent).toContain('+45 more')
+    expect(checked()).toBe(48)
+  } finally { held.resolve(); projection.mockRestore() }
 })
 
 it('updates exact discussion labels and ambiguity without rebuilding spatial confirmation', async () => {

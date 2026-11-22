@@ -49,6 +49,63 @@ async function owner(onTick: LoopTickHandler = async () => 'sent', save = async 
   return { dir, manager, store, reopen: () => open(new ContinuousProgressLoopStore(join(dir, 'loops.json'))), reload: () => new ContinuousProgressLoopStore(join(dir, 'loops.json')).load(), set: (values: { now?: number; occupied?: boolean; working?: boolean; permission?: boolean; missing?: boolean }) => { if (values.now !== undefined) now = values.now; if (values.occupied !== undefined) occupied = values.occupied; if (values.working !== undefined) working = values.working; if (values.permission !== undefined) permission = values.permission; if (values.missing !== undefined) missing = values.missing } }
 }
 
+it('continues a large exact Session list across changing state, without reading unrelated bodies', async () => {
+  const records = Array.from({ length: 4100 }, (_, index): ContinuousProgressLoop => ({
+    ...target, loopId: 'schedule-' + index, revision: 1, status: index % 4 ? 'stopped' : 'active',
+    creationOperationId: 'created-' + index, futureIntentId: 'intent-' + index,
+    nextCheckAt: 90_000, intervalMs: 60_000, everyMs: 60_000, prompt: 'Original recurring arrangement'
+  }))
+  const other = { ...records[0]!, loopId: 'other-scope', agentSessionId: 'another-agent' }
+  const f = await createScheduleRpcFixture({ records: [...records, other], futureInputs: {
+    saveFutureIntent: async () => {}, authorizeFutureIntent: async () => {}
+  } })
+  const clone = vi.spyOn(globalThis, 'structuredClone')
+  try {
+    const query = { target, limit: 128 }
+    const first = await f.rpc.call('schedule.list', query)
+    expect(first.schedules.map(item => item.loopId)).toEqual(records.slice(0, 128).map(item => item.loopId))
+    const copied = clone.mock.calls.flatMap(([value]) => typeof value === 'object' && value !== null && 'loopId' in value ? [value.loopId] : [])
+    expect(new Set(copied)).toEqual(new Set(first.schedules.map(schedule => schedule.loopId)))
+    await f.rpc.call('schedule.pause', { scheduleId: records[0]!.loopId, expectedRevision: 1, operationId: 'pause-original' })
+    await f.rpc.call('schedule.create', { target, everyMs: 120_000, prompt: 'Next read will include this', operationId: 'concurrent-save' })
+    await expect(f.rpc.call('schedule.list', { target: { ...target, agentSessionId: other.agentSessionId }, cursor: first.nextCursor! }))
+      .rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
+    const all = [...first.schedules]
+    let cursor = first.nextCursor
+    expect(cursor).toBeDefined()
+    while (cursor) {
+      const page = await f.rpc.call('schedule.list', { ...query, cursor })
+      all.push(...page.schedules)
+      cursor = page.nextCursor
+    }
+    expect(all.map(item => item.loopId)).toEqual(records.map(item => item.loopId))
+    const latest = await f.rpc.call('schedule.list', query)
+    expect(latest.schedules[0]).toMatchObject({ loopId: records[0]!.loopId, status: 'paused' })
+  } finally { clone.mockRestore(); await f.dispose() }
+})
+
+it('uses one saved sequence for mixed Mote calendars and rejects a cursor after directory scope changes', async () => {
+  const mote = { spaceId: 'mote-space', zoneId: 'mote-zone', expectedResource: { hostId: target.hostId, workspaceId: 'workspace', workspacePath: target.workspacePath } }
+  const alias = target.workspacePath + '-alias'
+  const make = (id: string): ContinuousProgressLoop => ({ ...target, loopId: id, status: 'stopped', revision: 1,
+    creationOperationId: 'create-' + id, futureIntentId: 'intent-' + id, everyMs: 60_000, intervalMs: 60_000,
+    nextCheckAt: 90_000, prompt: 'Original Mote work' })
+  const { futureIntentId: _, ...base } = make('thread')
+  const internal: ContinuousProgressLoop = { ...base, agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote, thread: 'reuse' } }
+  const f = await createScheduleRpcFixture({ records: [make('home'), internal, { ...make('alias'), workspacePath: alias }] })
+  try {
+    f.manager.setMoteScheduleScope(async () => ({ moteId: 'mote', directoryPaths: [alias, target.workspacePath] }))
+    const first = await f.rpc.call('schedule.list', { mote, limit: 1 })
+    expect(first.schedules.map(loop => loop.loopId)).toEqual(['home'])
+    f.manager.setMoteScheduleScope(async () => ({ moteId: 'mote', directoryPaths: [target.workspacePath, alias] }))
+    const second = await f.rpc.call('schedule.list', { mote, cursor: first.nextCursor! })
+    expect(second.schedules.map(loop => loop.loopId)).toEqual(['thread', 'alias'])
+    expect(second.nextCursor).toBeUndefined()
+    f.manager.setMoteScheduleScope(async () => ({ moteId: 'mote', directoryPaths: [target.workspacePath] }))
+    await expect(f.rpc.call('schedule.list', { mote, cursor: first.nextCursor! })).rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
+  } finally { await f.dispose() }
+})
+
 describe('civil calendar', () => {
   it('computes once/day/week/month/year without fixed-duration drift', () => {
     expect(nextCalendarOccurrence(rules('once', { date: _hygiene_fixtureCivil(12, 31) }), stamp((_hygiene_fixtureCivil(10, 1) + "Z")))).toBe(stamp(_hygiene_fixtureIso(31483800000, "minute")))

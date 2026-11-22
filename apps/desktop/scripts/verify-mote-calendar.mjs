@@ -19,7 +19,7 @@ export async function verifyMoteCalendar(subject = 'all') {
   const config = join(root, 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts')
   const component = name => 'apps/desktop/src/renderer/src/components/' + name + '.tsx'
   const paths = [...['MoteCalendar', 'MoteCalendarTimes', 'MoteCalendarEvents', 'MoteDetailsPanel', 'MoteIdeaControls', 'CalendarScheduleControl', 'ScheduleArrangementRow', 'ScheduleCreateForm', 'ScheduleOperationNotice', 'ContinuousProgressControl', 'SessionMailbox'].map(component),
-    ...['mote-calendar-range', 'mote-calendar-receipts', 'mote-schedule-records', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
+    ...['mote-calendar-range', 'mote-calendar-preview', 'mote-calendar-receipts', 'mote-schedule-records', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
     ...['mote-calendar', 'agent', 'automation'].map(name => 'apps/desktop/src/renderer/src/styles/' + name + '.css'), 'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts',
     ...['mote-calendar', 'mote-calendar-related-cost', 'calendar-schedule-control', 'continuous-progress-panel'].map(name => 'apps/desktop/test/' + name + '.test.tsx'),
     'apps/desktop/test/helpers/schedule-rpc-fixture.ts', 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts',

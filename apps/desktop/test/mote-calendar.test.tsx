@@ -90,6 +90,33 @@ async function openForm() {
 describe('Mote calendar original schedule consumer', () => {
 
 
+  it('keeps a confirmed page when a later schedule read fails and retries through the original scope', async () => {
+    const records = Array.from({ length: 65 }, (_, index) => saved('paged-' + index))
+    await owner(records)
+    const call = vi.mocked(api.schedule.list).getMockImplementation()!
+    const held = Promise.withResolvers<void>()
+    let fail = true
+    vi.mocked(api.schedule.list).mockImplementation(async params => {
+      if (params.cursor && fail) { await held.promise; throw new Error('Continuation could not be confirmed') }
+      return call(params)
+    })
+    try {
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+      await button('Upcoming')
+      await vi.waitFor(() => expect(dom.container.querySelector('[data-schedule-id="paged-0"]')).not.toBeNull())
+      expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(64)
+      expect(dom.container.querySelector('[data-schedule-id="paged-64"]')).toBeNull()
+      await act(async () => held.resolve())
+      await vi.waitFor(() => expect(dom.container.textContent).toContain('Continuation could not be confirmed'))
+      expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(64)
+      fail = false
+      await button('Retry arrangements')
+      await vi.waitFor(() => expect(dom.container.querySelector('[data-schedule-id="paged-64"]')).not.toBeNull())
+      expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(65)
+      expect(api.schedule.list).toHaveBeenLastCalledWith(expect.objectContaining({ mote: moteTarget, cursor: expect.any(String) }))
+    } finally { held.resolve() }
+  })
+
   it('focuses the calendar arrangement that was clicked', async () => {
     const first = saved('earlier', { prompt: 'Review earlier evidence', nextCheckAt: now + 60000 })
     const selected = saved('selected', { prompt: 'Review selected evidence', nextCheckAt: now + 120000 })
