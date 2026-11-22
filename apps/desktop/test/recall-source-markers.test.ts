@@ -26,6 +26,10 @@ it('marks malformed boundaries but leaves literal code and quoted example fences
   expect(broken.issues.map(issue => issue.message)).toEqual([
     'Leave a blank line before and after this Recall card marker.'
   ])
+  expect(readNoteDocument(header + example)).toMatchObject({ status: 'valid' })
+  expect(readNoteDocument(header + example + ':::card{#thought}\nA missing blank line.\n\n:::')).toMatchObject({
+    status: 'invalid', message: broken.issues[0]!.message, sourceRange: { start: broken.issues[0]!.start, end: broken.issues[0]!.end }
+  })
   expect(inspectNoteCardSource(header + '\n:::\n').issues).toEqual([])
   expect(inspectNoteCardSource(header + ':::card{#\n\nPlain text.').issues[0]?.message).toContain('Start the ID')
   expect(inspectNoteCardSource(header + ':::card{#open}\n\nPlain text.').issues[0]?.message).toContain('Close this Recall card')
@@ -50,6 +54,12 @@ it('locates an invalid YAML field and round trips a literal caret line as prose'
   const invalid = header.replace('---\n\n', 'title: ""\n---\n\n')
   const checked = readNoteDocument(invalid)
   expect(checked).toMatchObject({ status: 'invalid', sourceRange: { start: invalid.indexOf('""'), end: invalid.indexOf('""') + 2 } })
+  const unsupported = header.replace('---\n\n', 'tags: [research]\n---\n\n')
+  expect(readNoteDocument(unsupported)).toMatchObject({ status: 'invalid', message: expect.stringContaining('"tags"'),
+    sourceRange: { start: unsupported.indexOf('tags'), end: unsupported.indexOf('tags') + 'tags'.length } })
+  const marker = '<!--amux-code-language:ts-->'
+  expect(readNoteDocument(original + '\n' + marker)).toMatchObject({ status: 'invalid',
+    sourceRange: { start: original.length + 1, end: original.length + 1 + marker.length } })
   const literal = readNoteDocument(header + '\\^literal\n')
   expect(literal).toMatchObject({ status: 'valid', note: { content: { content: [{ content: [{ text: '^literal' }] }] } } })
   if (literal.status === 'valid') expect(readNoteDocument(serializeNoteDocument(literal.note))).toEqual(literal)

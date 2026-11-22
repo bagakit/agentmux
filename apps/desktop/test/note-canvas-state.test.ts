@@ -94,17 +94,21 @@ it('rejects only a mismatched block operation before reading or moving the origi
   expect(useAppStore.getState().documentRevealTargets).toEqual({})
 })
 
-it('reopens the original Recall file with an invalid body and still rejects a different Note identity', async () => {
+it('reopens the original Recall file with invalid content and still rejects a different Note identity', async () => {
   const { page, docKey, document, tab } = seedOriginalNote()
-  const malformed = document.content + '\n^extra-anchor\n'
-  vi.mocked(api.files.read).mockResolvedValue({ status: 'read', document: { ...document, content: malformed } })
+  const bodyError = document.content + '\n^extra-anchor\n'
+  const metadataError = document.content.replace('\n---\n', '\ntags: [research]\n---\n')
+  for (const content of [bodyError, metadataError]) {
+    useAppStore.setState({ documents: {}, dirtyDocuments: {} })
+    vi.mocked(api.files.read).mockClear().mockResolvedValue({ status: 'read', document: { ...document, content } })
+    await expect(openNotebookPage(page)).resolves.toBe(true)
+    expect(api.files.read).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().recallZoneSelection?.active?.tabId).toBe(tab.id)
+    expect(useAppStore.getState().documents[docKey]?.content).toBe(content)
+  }
 
-  await expect(openNotebookPage(page)).resolves.toBe(true)
-  expect(useAppStore.getState().recallZoneSelection?.active?.tabId).toBe(tab.id)
-  expect(useAppStore.getState().documents[docKey]).toEqual(document)
-  expect(useAppStore.getState().dirtyDocuments[docKey]).toBe(true)
-
-  vi.mocked(api.files.read).mockResolvedValue({ status: 'read', document: { ...document, content: malformed.replace(page.noteId, 'different-note') } })
-  await expect(openNotebookPage(page)).rejects.toThrow('original Note file could not be confirmed')
-  expect(useAppStore.getState().documents[docKey]).toEqual(document)
+  useAppStore.setState({ documents: {}, dirtyDocuments: {} })
+  vi.mocked(api.files.read).mockResolvedValue({ status: 'read', document: { ...document, content: metadataError.replace(page.noteId, 'different-note') } })
+  await expect(openNotebookPage(page)).resolves.toBe(false)
+  expect(useAppStore.getState().documents[docKey]).toBeUndefined()
 })

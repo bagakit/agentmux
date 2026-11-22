@@ -35,6 +35,21 @@ async function fixture() {
   note.content.content!.push({ type: 'paragraph', attrs: { blockId: 'untouched-block' }, content: [{ type: 'text', text: 'Keep this source' }] })
   return { root, workspace, files, store, observation, writer, path, resource, note }
 }
+it('keeps a malformed Recall card byte-for-byte through the original writer and restores its address after repair', async () => {
+  const f = await fixture()
+  const raw = '---\nschema: agentmux.note.md.v1\nnote-id: original-note\n---\n\n:::card{#first-card}\n\nRead the whole paragraph.\n\n:::\n'
+  const first = await f.writer.write(f.workspace, { path: f.path, content: raw, expectedRevision: null }, { actor })
+  if (first.status !== 'written') throw new Error('The original card must be saved.')
+  const broken = raw.replace(/:::\n$/u, '')
+  const result = await f.writer.write(f.workspace, { path: f.path, content: broken, expectedRevision: first.revision }, { actor })
+  expect(result).toMatchObject({ status: 'written', noteAttribution: { status: 'unconfirmed' } })
+  if (result.status !== 'written') throw new Error('The malformed source must be retained.')
+  expect(await readFile(join(f.root, f.path), 'utf8')).toBe(broken)
+  const fixed = await f.writer.write(f.workspace, { path: f.path, content: raw, expectedRevision: result.revision }, { actor })
+  expect(fixed.status).toBe('written')
+  expect(readNoteDocument(await readFile(join(f.root, f.path), 'utf8'))).toMatchObject({ status: 'valid',
+    note: { content: { content: [{ type: 'noteCard', attrs: { blockId: 'first-card' } }] } } })
+})
 it('persists trusted authors outside Markdown, preserves creation and untouched blocks after a real edit', async () => {
   const f = await fixture()
   const first = await f.writer.write(f.workspace, { path: f.path, content: serializeNoteDocument(f.note), expectedRevision: null }, { actor })
