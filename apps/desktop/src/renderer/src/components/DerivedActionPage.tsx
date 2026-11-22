@@ -6,6 +6,23 @@ import { AgentAvatar } from './AgentAvatar'
 const ForwardIcon = semanticIconComponent('navigation.forward')
 const CancelIcon = semanticIconComponent('action.cancel')
 
+/** Quiet the covered siblings in their own document and restore their previous state on exit. */
+export function isolateDerivedBackground(node: HTMLElement) {
+  const siblings = Array.from(node.parentElement?.children ?? []).filter((item): item is HTMLElement =>
+    item !== node && 'inert' in item && !item.classList.contains('focus-workspace-stage'))
+  const changed = siblings.filter(item => !item.inert)
+  changed.forEach(item => { item.inert = true })
+  return () => changed.forEach(item => { item.inert = false })
+}
+
+export function restoreDerivedFocus(node: HTMLElement, target: HTMLElement | null | undefined) {
+  const doc = node.ownerDocument
+  if (target?.isConnected && target.ownerDocument === doc && !target.closest('[hidden], [inert], [aria-hidden="true"]') &&
+    !target.matches(':disabled, [aria-disabled="true"]') && (doc.activeElement === doc.body || node.contains(doc.activeElement))) {
+    target.focus({ preventScroll: true })
+  }
+}
+
 export function DerivedActionOrigin({ label, executorId, providerId, destination }: Pick<ComponentProps<typeof AgentAvatar>, 'label' | 'executorId' | 'providerId'> & { destination?: ReactNode }) {
   return <div className="session-takeover__origin">
     {destination === undefined ? <span className="session-takeover__from">From</span> : null}

@@ -41,7 +41,7 @@ export function FocusSavedHistory({ catalogue, visible, children }: {
   catalogue: FocusHistoryCatalogue; visible: boolean; children: ReactNode
 }) {
   const [preview, setPreview] = useState<(Preview & { conversation?: boolean }) | null>(null)
-  const [takeover, setTakeover] = useState<{ source: TakeoverSource; trigger: HTMLButtonElement | null } | null>(null)
+  const [takeover, setTakeover] = useState<{ source: TakeoverSource; sessionId: string; trigger: HTMLButtonElement | null } | null>(null)
   const actionsRef = useRef<SavedHistoryActions | null>(null)
   const active = useRef(visible)
   const inFlight = useRef(new Set<string>())
@@ -147,7 +147,7 @@ export function FocusSavedHistory({ catalogue, visible, children }: {
       canTakeOver: entry => Boolean(takeoverSource(entry)),
       takeOver: ({ entry, trigger }) => {
         const original = takeoverSource(entry)
-        if (original) setTakeover({ source: original, trigger })
+        if (original) setTakeover({ source: original, sessionId: entry.sessionId, trigger })
       } }
   }, [restore, restoreTarget, takeoverSource])
   return <SavedHistoryContext.Provider value={actionsRef}>
@@ -161,7 +161,7 @@ export function FocusSavedHistory({ catalogue, visible, children }: {
           {readable ? <Button data-focus-saved-conversation type="button" onClick={() => setPreview({ ...preview, conversation: true })}>Open conversation</Button> : null}
         </div>
       </AgentSessionActionSurface> : null}
-    {visible && takeover ? <FocusWorkspaceStage trigger={takeover.trigger} onNavigateAway={() => setTakeover(null)}><SessionTakeoverSurface active source={takeover.source}
+    {visible && takeover ? <FocusWorkspaceStage sessionId={takeover.sessionId} trigger={takeover.trigger} onNavigateAway={() => setTakeover(null)}><SessionTakeoverSurface active source={takeover.source}
       returnTrigger={takeover.trigger} onClose={() => setTakeover(null)} /></FocusWorkspaceStage> : null}
   </SavedHistoryContext.Provider>
 }

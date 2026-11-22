@@ -293,8 +293,8 @@ export function SessionPane({
   const consumerScope = useMemo(() => ({ sessionIds: [sessionId], navigation: visible && !readOnly,
     timeline: observationVisible, sessionActivityTime: observationVisible }), [sessionId, visible, readOnly, observationVisible])
   const projectionPolicy = sessionRegionProjectionPolicy(readOnly)
-  const [takeoverSelection, setTakeoverSelection] = useState<{ key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLElement | null; derived?: AgentDerivedAction; destinationKind?: 'club' } | null>(null)
-  const [learningSelection, setLearningSelection] = useState<{ key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLButtonElement | null; open: boolean } | null>(null)
+  type DerivedAction = 'take-over' | 'mote-promotion' | 'pass-on-experience' | AgentDerivedAction
+  const [derivedSelection, setDerivedSelection] = useState<{ action: DerivedAction; key: string; displayId: string | null; origin: OpenHttpLinkOrigin; trigger: HTMLElement | null } | null>(null)
   const primaryPresentation = useWorkbenchBrowserPresentation()
   const primaryReference = primaryPresentation.reference
   const mailboxOrigin = useMemo(() => primaryReference ? { ...linkOrigin, workspaceId: primaryReference.displayWorkspaceId,
@@ -754,20 +754,16 @@ export function SessionPane({
     ? { executorId: takeoverOriginal.executorId } : undefined
   const takeoverKey = JSON.stringify([activitySourceKey, takeoverOriginal?.hostId, takeoverOriginal?.cwd])
   useEffect(() => {
-    if (takeoverSelection !== null && takeoverSelection.key !== takeoverKey) setTakeoverSelection(null)
-  }, [takeoverKey, takeoverSelection])
-  const takeOverAt = (origin: OpenHttpLinkOrigin, displayId: string | null = null) => surfaceKind === 'agent' && projectionPolicy.allowsRecovery && origin.tabId && origin.regionId
-    ? (trigger?: HTMLButtonElement) => setTakeoverSelection({ key: takeoverKey, displayId, origin, trigger: trigger ?? null }) : undefined
-  const promoteAt = (origin: OpenHttpLinkOrigin, displayId: string | null = null) => surfaceKind === 'agent' && projectionPolicy.allowsRecovery && origin.tabId && origin.regionId
-    ? (trigger?: HTMLElement) => setTakeoverSelection({ key: takeoverKey, displayId, origin, trigger: trigger ?? null, destinationKind: 'club' }) : undefined
+    if (derivedSelection && derivedSelection.key !== takeoverKey) setDerivedSelection(null)
+  }, [derivedSelection, takeoverKey])
+  function openDerivedAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
+    if (surfaceKind !== 'agent' || !projectionPolicy.allowsRecovery || !origin.tabId || !origin.regionId) return undefined
+    return (action: DerivedAction, trigger?: HTMLElement) => setDerivedSelection({ action, key: takeoverKey, displayId, origin, trigger: trigger ?? null })
+  }
+  function takeOverAt(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
+    return openDerivedAt(origin, displayId)?.bind(null, 'take-over')
+  }
   const onTakeOver = takeOverAt(mailboxOrigin)
-  // A user's new-agent action uses the same in-place surface and creation path as Take over.
-  const derivedAt = (origin: OpenHttpLinkOrigin, displayId: string | null = null) => surfaceKind === 'agent' && projectionPolicy.allowsRecovery && origin.tabId && origin.regionId
-    ? (action: AgentDerivedAction, trigger?: HTMLButtonElement) => {
-      setTakeoverSelection({ key: takeoverKey, displayId, origin, trigger: trigger ?? null, derived: action })
-    } : undefined
-  const learnAt = (origin: OpenHttpLinkOrigin, displayId: string | null = null) => surfaceKind === 'agent' && projectionPolicy.allowsRecovery && takeoverOriginal?.hostId && origin.tabId && origin.regionId
-    ? (trigger?: HTMLButtonElement) => setLearningSelection({ key: takeoverKey, displayId, origin, trigger: trigger ?? null, open: true }) : undefined
   // A Focus card hands its derived action to this exact Region; only a matching Session and Run opens it here.
   const derivedRequest = useAppStore(state => {
     const request = state.regionDerivedActionRequest
@@ -780,34 +776,44 @@ export function SessionPane({
       useAppStore.getState().reportError(new Error('The original Agent or Run in this Region changed. Its work is kept; reopen the Agent menu to review its current source.'), { kind: 'indeterminate' })
       return
     }
-    if (derivedRequest.actionId === 'pass-on-experience') { learnAt(mailboxOrigin)?.(); return }
-    if (derivedRequest.actionId === 'mote-promotion') { promoteAt(mailboxOrigin)?.(); return }
-    if (derivedRequest.actionId === 'take-over') { takeOverAt(mailboxOrigin)?.(); return }
+    const open = openDerivedAt(mailboxOrigin)
+    const { actionId } = derivedRequest
+    if (actionId === 'take-over' || actionId === 'mote-promotion' || actionId === 'pass-on-experience') {
+      if (actionId !== 'pass-on-experience' || takeoverOriginal?.hostId) open?.(actionId)
+      return
+    }
     const action = useAppStore.getState().config?.agentDerivedActions?.actions?.find(item => item.id === derivedRequest.actionId && item.base === 'new-agent')
-    if (action) derivedAt(mailboxOrigin)?.(action)
+    if (action) open?.(action)
     else useAppStore.getState().reportError(new Error('This derived action changed or was removed. Nothing was started; the original Agent is kept.'), { kind: 'indeterminate' })
   }, [derivedRequest?.nonce, visible])
+  function selectedDerivedAt(origin: OpenHttpLinkOrigin, displayId: string | null) {
+    return derivedSelection?.key === takeoverKey && derivedSelection.displayId === displayId &&
+      JSON.stringify(derivedSelection.origin) === JSON.stringify(origin) ? derivedSelection : null
+  }
   function promotionCovers(origin: OpenHttpLinkOrigin, displayId: string | null = null) {
-    return takeoverSelection?.destinationKind === 'club' && takeoverSelection.key === takeoverKey &&
-      takeoverSelection.displayId === displayId && JSON.stringify(takeoverSelection.origin) === JSON.stringify(origin)
+    return selectedDerivedAt(origin, displayId)?.action === 'mote-promotion'
   }
   const promotionCoversPrimary = promotionCovers(mailboxOrigin)
-  const takeoverAt = (origin: OpenHttpLinkOrigin, active: boolean, displayId: string | null = null) => <>{learningSelection?.key === takeoverKey && learningSelection.displayId === displayId &&
-    JSON.stringify(learningSelection.origin) === JSON.stringify(origin) && takeoverOriginal?.hostId ? <SessionLearningSurface key={takeoverKey} active={active && learningSelection.open}
-      source={{ hostId: takeoverOriginal.hostId, agentSessionId: session?.kind === 'agent' ? session.control.agentSessionId : sessionId }} label={agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId}
+  function takeoverAt(origin: OpenHttpLinkOrigin, active: boolean, displayId: string | null = null) {
+    const selected = selectedDerivedAt(origin, displayId)
+    if (!selected) return null
+    const { action, trigger } = selected
+    const label = agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId
+    const close = () => setDerivedSelection(null)
+    if (action === 'pass-on-experience') return takeoverOriginal?.hostId ? <SessionLearningSurface key={takeoverKey} active={active}
+      source={{ hostId: takeoverOriginal.hostId, agentSessionId: session?.kind === 'agent' ? session.control.agentSessionId : sessionId }} label={label}
       sourceExecutorId={takeoverOriginal.executorId} sourceProviderId={session?.kind === 'agent' ? session.providerId : undefined}
-      returnTrigger={learningSelection.trigger} onClose={() => setLearningSelection(value => value ? { ...value, open: false } : null)} /> : null}{takeoverSelection?.key === takeoverKey && takeoverSelection.displayId === displayId &&
-    JSON.stringify(takeoverSelection.origin) === JSON.stringify(origin) ? <SessionTakeoverSurface key={takeoverKey} active={active}
-    returnTrigger={takeoverSelection.trigger} onClose={() => setTakeoverSelection(null)} source={{
-    ...(takeoverSelection.destinationKind ? { destinationKind: takeoverSelection.destinationKind } : {}),
-    ...(takeoverSelection.derived ? { derived: { id: takeoverSelection.derived.id, label: takeoverSelection.derived.label, instruction: takeoverSelection.derived.instruction } } : {}),
-    agentSessionId: sessionId, hostId: takeoverOriginal?.hostId, cwd: takeoverOriginal?.cwd,
-    label: agentInputIdentity ?? userName ?? tabName ?? session?.label ?? sessionId,
-    executorId: takeoverOriginal?.executorId, origin,
-    diagnostic: JSON.stringify({ status: session?.status ?? null, processState: session?.processState ?? 'unobserved',
-      interruptionReason: session?.interruptionReason, projectionFailures: pendingLaunch?.projectionFailures ?? [],
-      recovery: recoveryCandidate ?? null, pendingRequest: pendingLaunch?.request ?? null }, null, 2)
-  }} /> : null}</>
+      returnTrigger={trigger} onClose={close} /> : null
+    return <SessionTakeoverSurface key={JSON.stringify([takeoverKey, typeof action === 'string' ? action : action.id])} active={active}
+      returnTrigger={trigger} onClose={close} source={{
+        ...(action === 'mote-promotion' ? { destinationKind: 'club' } : {}),
+        ...(typeof action === 'object' ? { derived: { id: action.id, label: action.label, instruction: action.instruction } } : {}),
+        agentSessionId: sessionId, hostId: takeoverOriginal?.hostId, cwd: takeoverOriginal?.cwd, label, executorId: takeoverOriginal?.executorId, origin,
+        diagnostic: JSON.stringify({ status: session?.status ?? null, processState: session?.processState ?? 'unobserved',
+          interruptionReason: session?.interruptionReason, projectionFailures: pendingLaunch?.projectionFailures ?? [],
+          recovery: recoveryCandidate ?? null, pendingRequest: pendingLaunch?.request ?? null }, null, 2)
+      }} />
+  }
   const takeoverSurface = takeoverAt(mailboxOrigin, visible)
   const presentationOrigin = (target: WorkbenchViewTarget): OpenHttpLinkOrigin => ({ ...linkOrigin,
     workspaceId: target.reference!.displayWorkspaceId, tabGroupId: target.reference!.groupId, tabId: target.reference!.tabId })
@@ -1001,8 +1007,8 @@ export function SessionPane({
     <AgentRegionHeader name={name} executorLabel={surfaceKind === 'terminal' ? 'Shell' : executorLabel}
       sessionId={sessionId} sessionKind={surfaceKind} executionHost={preSnapshotHost}
       regionId={origin.regionId} readOnly={readOnly} portalTargetId={portalTargetId} onHistory={onHistory} onTakeOver={retainedHistory?.state === 'deleted' ? undefined : takeOverAt(origin, displayId)}
-      onPromotion={promoteAt(origin, displayId)}
-      onLearn={retainedHistory?.state === 'deleted' ? undefined : learnAt(origin, displayId)} onDerived={retainedHistory?.state === 'deleted' ? undefined : derivedAt(origin, displayId)}
+      onPromotion={openDerivedAt(origin, displayId)?.bind(null, 'mote-promotion')}
+      onLearn={retainedHistory?.state === 'deleted' || !takeoverOriginal?.hostId ? undefined : openDerivedAt(origin, displayId)?.bind(null, 'pass-on-experience')} onDerived={retainedHistory?.state === 'deleted' ? undefined : openDerivedAt(origin, displayId)}
       recordDetails={!session && retainedHistory && (retainedHistory.state === 'retired' || retainedHistory.state === 'deleted') ? <SessionRecordDetails key={JSON.stringify([retainedHistory.hostId, retainedHistory.agentSessionId])} target={{ hostId: retainedHistory.hostId, agentSessionId: retainedHistory.agentSessionId }} deleted={retainedHistory.state === 'deleted'} onDeleted={historyCatalogue.acceptDeletion} /> : undefined}
       currentConversationActions={currentConversationActions(origin)} forkAction={action => currentConversationActions(origin, { id: action.id, label: action.label, instruction: action.instruction })} resultReview={resultReview}
       onRefreshObservation={session?.kind === 'agent' && observationMounted ? () => void refresh(true) : undefined} refreshing={refreshing}

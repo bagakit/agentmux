@@ -14,7 +14,7 @@ import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
 import { useAppStore } from '../store'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
-import { DerivedActionOrigin, DerivedActionPage } from './DerivedActionPage'
+import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, restoreDerivedFocus } from './DerivedActionPage'
 import { SelectionField } from './SelectionField'
 import { MotePicker } from './MotePicker'
 import { agentNewTabDestinations } from '../lib/agent-new-tab-destination'
@@ -189,13 +189,6 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   activeRef.current = active && !closing
-  function restoreFocus(node: HTMLElement, target: HTMLElement | null | undefined) {
-    const document = node.ownerDocument
-    const focused = document.activeElement
-    if (visibleRef.current && target?.isConnected && target.ownerDocument === document &&
-      !target.closest('[hidden], [inert], [aria-hidden="true"]') && !target.matches(':disabled, [aria-disabled="true"]') &&
-      (focused === document.body || node.contains(focused))) target.focus({ preventScroll: true })
-  }
   function close(cancel = true) {
     cancelled.current = cancel
     activeRef.current = false
@@ -208,7 +201,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       onCloseRef.current()
       // Removing an inert local stage may leave focus on BODY. Return explicit
       // cancellation to its exact original trigger after the exit completes.
-      if (cancelled.current && node) restoreFocus(node, returnFocus.current)
+      if (cancelled.current && node && visibleRef.current) restoreDerivedFocus(node, returnFocus.current)
     }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 140)
     return () => clearTimeout(timer)
   }, [closing])
@@ -242,17 +235,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     const node = surface.current, parent = node.parentElement
     const previous = originalInvoker(node)
     returnFocus.current = previous
-    const held = Array.from(parent?.children ?? []).filter((item): item is HTMLElement => 'inert' in item && item !== node)
-      .map(item => ({ item, inert: item.inert }))
-    held.forEach(({ item }) => { item.inert = true })
+    const restoreBackground = isolateDerivedBackground(node)
     // The Region menu yields its close focus; the local surface owns entry focus,
     // including when the original Header is portalled into the Focus bar.
     const frame = requestAnimationFrame(() => focusChoice(node))
     return () => {
       cancelAnimationFrame(frame)
-      held.forEach(({ item, inert }) => { item.inert = inert })
+      restoreBackground()
       const target = previous?.isConnected ? previous : parent?.querySelector<HTMLElement>('.agent-region-header__more')
-      restoreFocus(node, target)
+      if (visibleRef.current) restoreDerivedFocus(node, target)
     }
   }, [active, closing])
   async function accept(report: AgentMuxSpaceMutationReport, observed?: AgentOperationFeedback, submittedHere = false, afterSubmit = false) {

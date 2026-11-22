@@ -8,56 +8,56 @@ import { api } from '../lib/api'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { executorsForHost } from '../lib/executors'
 import { retainAgentLearningReviewDraft, useAppStore } from '../store'
+import { useLearningOperation } from '../lib/use-learning-operation'
 import { learningReviewKey, type AgentLearningReviewDraft } from '../lib/agent-learning-review-draft'
 import { homeZoneId } from '../../../shared/space-addresses'
 import { desktopBindingsFromSpatial } from '../lib/desktop-spatial-state'
-import { DerivedActionOrigin, DerivedActionPage } from './DerivedActionPage'
+import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, restoreDerivedFocus } from './DerivedActionPage'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { SelectionField } from './SelectionField'
 
 /** This workface reads the Host's operation; it never decides approval from Agent prose. */
 export function SessionLearningSurface({ source, label, sourceExecutorId, sourceProviderId, active, onClose, returnTrigger }: {
   sourceExecutorId?: string | undefined; sourceProviderId?: ComponentProps<typeof DerivedActionOrigin>['providerId']
-  source: AgentLearningSource; label: string; active: boolean; onClose(): void; returnTrigger?: HTMLButtonElement | null
+  source: AgentLearningSource; label: string; active: boolean; onClose(): void; returnTrigger?: HTMLElement | null
 }) {
   const config = useAppStore(state => state.config)
   const detections = useAppStore(state => state.executorDetections)
   const inventory = useAppStore(state => state.hostExecutorInventories[source.hostId])
   const executors = useMemo(() => executorsForHost(config, source.hostId, detections, inventory), [config, detections, inventory, source.hostId])
-  const saved = useAppStore.getState().agentLearningReviewDrafts[learningReviewKey(source)]
-  const view = useRef<AgentLearningReviewDraft>(saved ?? { source, operationId: null, executorId: null, target: null, draft: null, extraction: null })
-  const [executorId, setExecutorId] = useState<string | null>(view.current.executorId)
-  const [operation, setOperation] = useState<AgentLearningOperation | null>(null)
+  const key = learningReviewKey(source)
+  const review = useAppStore(state => state.agentLearningReviewDrafts[key])
+  const executorId = review?.executorId ?? null
+  const pendingId = review?.operationId ?? null
+  const targetKey = review?.target ? JSON.stringify(review.target) : ''
+  const [operation, publishOperation] = useLearningOperation(key)
   const [operations, setOperations] = useState<AgentLearningOperation[]>([])
-  const [draft, setDraft] = useState(view.current.draft?.content ?? '')
+  const draft = review?.draft?.content ?? operation?.candidate?.content ?? ''
   const [targets, setTargets] = useState<Array<{ value: string; label: string; description: string; target: AgentLearningTarget }>>(() => {
-    const target = view.current.target
+    const target = review?.target
     return target ? [{ value: JSON.stringify(target), label: `Original ${target.kind === 'mote' ? 'Mote' : 'Topic'}`, description: 'Saved selection · current resource details unconfirmed', target }] : []
   })
-  const [targetKey, setTargetKey] = useState(view.current.target ? JSON.stringify(view.current.target) : '')
   const [issue, setIssue] = useState<{ message: string; action: 'read' | 'confirm' } | null>(null)
   const [busy, setBusy] = useState(false)
-  const admitted = useRef(false), pendingId = useRef<string | null>(view.current.operationId), surface = useRef<HTMLElement>(null), navigating = useRef(false)
-  const draftRef = useRef(draft)
-  draftRef.current = draft
-  const dirty = operation?.candidate !== null && draft !== (operation?.candidate?.content ?? '')
-  const conflict = !!operation?.candidate && !!view.current.draft && view.current.draft.expectedRevision !== operation.revision && dirty
-  async function retain(patch: Partial<AgentLearningReviewDraft>, flush = false) {
-    view.current = { ...view.current, ...patch }
-    await retainAgentLearningReviewDraft(view.current, flush)
+  const admitted = useRef(false), surface = useRef<HTMLElement>(null), navigating = useRef(false)
+  const dirty = draft !== (operation?.candidate?.content ?? '')
+  const conflict = !!operation?.candidate && !!review?.draft && review.draft.expectedRevision !== operation.revision && dirty
+  function currentReview() { return useAppStore.getState().agentLearningReviewDrafts[key] }
+  function retain(patch: Partial<AgentLearningReviewDraft>, flush = false) {
+    return retainAgentLearningReviewDraft({ operationId: null, executorId: null, target: null, draft: null, extraction: null, source, ...currentReview(), ...patch }, flush)
   }
   function keep(patch: Partial<AgentLearningReviewDraft>) { void retain(patch).catch(error => setIssue({ message: presentError(error), action: 'read' })) }
-  function accept(value: AgentLearningOperation, expectedDraft = draftRef.current, preserveDraft = false, submittedRevision?: number) {
+  function accept(value: AgentLearningOperation, submitted?: { revision: number; content: string }) {
     if (value.source.hostId !== source.hostId || value.source.agentSessionId !== source.agentSessionId) throw new Error('This operation belongs to another original source. The current draft and work are kept.')
-    setOperation(value); pendingId.current = value.operationId
-    if (!preserveDraft && draftRef.current === expectedDraft) {
-      setDraft(value.candidate?.content ?? '')
-      keep({ operationId: value.operationId, draft: null })
-    } else {
-      const later = view.current.draft
-      keep({ operationId: value.operationId, ...(later && submittedRevision !== undefined && value.revision === submittedRevision + 1 && value.candidate?.content === expectedDraft
-        ? { draft: { ...later, expectedRevision: value.revision } } : {}) })
-    }
+    const latest = currentReview()
+    if (latest?.operationId && latest.operationId !== value.operationId) return
+    publishOperation(value)
+    const edit = latest?.draft
+    const patch: Partial<AgentLearningReviewDraft> = { operationId: value.operationId }
+    if (edit && edit.expectedRevision <= value.revision && edit.content === value.candidate?.content) patch.draft = null
+    else if (edit && submitted && edit.expectedRevision === submitted.revision && value.revision === submitted.revision + 1 && value.candidate?.content === submitted.content)
+      patch.draft = { ...edit, expectedRevision: value.revision }
+    if (latest?.operationId !== value.operationId || patch.draft !== undefined) keep(patch)
   }
   async function run(action: () => Promise<void>, origin: 'read' | 'confirm' = 'read') {
     if (admitted.current) return
@@ -66,7 +66,6 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
     finally { admitted.current = false; setBusy(false) }
   }
   async function refresh() {
-    const originalDraft = draftRef.current
     await run(async () => {
       const rows: AgentLearningOperation[] = []
       let cursor: string | undefined
@@ -75,12 +74,12 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
         rows.push(...page.operations); cursor = page.nextCursor ?? undefined
       } while (cursor)
       setOperations(rows)
-      const id = pendingId.current ?? operation?.operationId ?? (rows.length === 1 ? rows[0]!.operationId : null)
+      const id = currentReview()?.operationId ?? operation?.operationId ?? (rows.length === 1 ? rows[0]!.operationId : null)
       if (id) {
         const result = await api.agentLearning.call('agent.learning.inspect', { hostId: source.hostId, operationId: id })
         if (result.operation) {
-          const retained = view.current.draft
-          accept(result.operation, originalDraft, retained !== null && retained.content !== result.operation.candidate?.content)
+          const retained = currentReview()?.draft
+          accept(result.operation)
           if (retained && retained.expectedRevision !== result.operation.revision) setIssue({ message: 'The original candidate changed. Your edits are kept here; save will check their original revision before changing it.', action: 'read' })
         }
       }
@@ -120,11 +119,14 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
   useEffect(() => { if (active) void refresh() }, [active, source.hostId, source.agentSessionId])
   useLayoutEffect(() => {
     if (!active || !surface.current) return
-    const node = surface.current, held = Array.from(node.parentElement?.children ?? []).filter((value): value is HTMLElement => value instanceof HTMLElement && value !== node).map(value => ({ value, inert: value.inert }))
-    held.forEach(({ value }) => { value.inert = true })
-    node.querySelector<HTMLButtonElement>('[aria-label="Close experience review"]')?.focus({ preventScroll: true })
+    const node = surface.current
+    const restoreBackground = isolateDerivedBackground(node)
+    node.querySelector<HTMLButtonElement>('[data-takeover-close]')?.focus({ preventScroll: true })
     navigating.current = false
-    return () => { const focusedHere = node.contains(document.activeElement); held.forEach(({ value, inert }) => { value.inert = inert }); if (!navigating.current && focusedHere && returnTrigger?.isConnected) returnTrigger.focus({ preventScroll: true }) }
+    return () => {
+      restoreBackground()
+      if (!navigating.current && node.contains(node.ownerDocument.activeElement)) restoreDerivedFocus(node, returnTrigger)
+    }
   }, [active])
   const selectedTarget = targets.find(item => item.value === targetKey)?.target
   const approvedTarget = operation?.approved ? targets.find(item => JSON.stringify(item.target) === JSON.stringify(operation.approved!.target)) : null
@@ -144,13 +146,12 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
   }
   async function continueOriginal(step: 'extraction' | 'learning') {
     if (!operation) return
-    const originalDraft = draftRef.current
-    await run(async () => accept((await api.agentLearning.call('agent.learning.continue', { hostId: source.hostId, operationId: operation.operationId, step })).operation, originalDraft, view.current.draft !== null))
+    await run(async () => accept((await api.agentLearning.call('agent.learning.continue', { hostId: source.hostId, operationId: operation.operationId, step })).operation))
   }
   async function extract() {
     if (!executorId || operation) return
-    const original = view.current.extraction ?? { operationId: pendingId.current ?? mintObjectId(), executorId }
-    pendingId.current = original.operationId
+    const latest = currentReview()
+    const original = latest?.extraction ?? { operationId: latest?.operationId ?? mintObjectId(), executorId }
     await run(async () => {
       await retain({ operationId: original.operationId, extraction: original }, true)
       accept((await api.agentLearning.call('agent.learning.prepare', { operationId: original.operationId, source, executorId: original.executorId })).operation)
@@ -158,18 +159,17 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
   }
   async function save(mergeCurrent = false) {
     if (!operation || !draft.trim()) return
-    const submittedDraft = draft, expectedRevision = mergeCurrent ? operation.revision : view.current.draft?.expectedRevision ?? operation.revision
+    const submittedDraft = draft, expectedRevision = mergeCurrent ? operation.revision : review?.draft?.expectedRevision ?? operation.revision
     if (mergeCurrent) keep({ draft: { expectedRevision, content: submittedDraft } })
-    await run(async () => accept((await api.agentLearning.call('agent.learning.revise', { hostId: source.hostId, operationId: operation.operationId, expectedRevision, content: submittedDraft })).operation, submittedDraft, false, expectedRevision))
+    await run(async () => accept((await api.agentLearning.call('agent.learning.revise', { hostId: source.hostId, operationId: operation.operationId, expectedRevision, content: submittedDraft })).operation, { revision: expectedRevision, content: submittedDraft }))
   }
   async function confirm() {
     if (!operation?.candidate || dirty || !executorId || !selectedTarget) return
-    const submittedDraft = draft
     await run(async () => {
       const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(operation.candidate!.content))
       const candidateDigest = Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('')
       accept((await api.agentLearning.confirm({ hostId: source.hostId, operationId: operation.operationId, ownerRuntimeId: operation.ownerRuntimeId, candidateDigest,
-        expectedRevision: operation.revision, target: selectedTarget, executorId, confirmationId: mintObjectId() })).operation, submittedDraft)
+        expectedRevision: operation.revision, target: selectedTarget, executorId, confirmationId: mintObjectId() })).operation)
     }, 'confirm')
   }
   const issueNotice = issue ? <Notice className="session-takeover__issue" role="status" tone="unknown" heading="Original result needs attention"><p>{issue.message}</p>
@@ -185,19 +185,19 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
       {!operation ? <>
         {operations.length > 1 ? <SelectionField label="Original extraction" value="" onValueChange={id => { const row = operations.find(item => item.operationId === id); if (row) accept(row) }} options={[
           { value: '', label: 'Choose an existing extraction' }, ...operations.map(row => ({ value: row.operationId, label: row.operationId, description: row.candidate ? 'Candidate ready for review' : 'Extraction in progress' }))]} /> : null}
-        <AgentExecutorPicker presentation="field" label="Extraction Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => { setExecutorId(id); keep({ executorId: id }) }} disabled={busy || pendingId.current !== null} />
-        <Button type="button" disabled={busy || !executorId} onClick={() => void extract()}>{pendingId.current ? 'Continue original extraction' : 'Extract experience'}</Button>
-        {pendingId.current ? <p>The original request is retained. Check it or explicitly continue this same request; no new identity will be created.</p> : null}
+        <AgentExecutorPicker presentation="field" label="Extraction Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => keep({ executorId: id || null })} disabled={busy || pendingId !== null} />
+        <Button type="button" disabled={busy || !executorId} onClick={() => void extract()}>{pendingId ? 'Continue original extraction' : 'Extract experience'}</Button>
+        {pendingId ? <p>The original request is retained. Check it or explicitly continue this same request; no new identity will be created.</p> : null}
       </> : <>
         {operation.approved ? <div className="session-learning__status" role="status"><strong>Reviewed candidate confirmed</strong><span>{operation.approved.target.kind === 'mote' ? 'Mote' : 'Topic'} · {approvedTarget?.label ?? 'Original destination'}</span>
           <p>{operation.learner?.state === 'created' && operation.learner.context === 'confirmed' ? 'The learning task was delivered. Review its result and saved content to confirm knowledge changes.' : 'Learning delivery is unconfirmed. Use Check original to inspect this same request.'}</p>
           {operation.learner ? <div className="session-learning__actions"><Button type="button" onClick={() => viewAgent(operation.learner!.agentSessionId)}>View learning Agent</Button>
             {['prepared', 'unknown', 'not-applied'].includes(operation.learner.state) ? <Button type="button" disabled={busy} onClick={() => void continueOriginal('learning')}>Continue original delivery</Button> : null}</div> : null}
-        </div> : <div className="session-learning__status" role="status"><strong>{operation.candidate ? 'Experience ready to review' : operation.proposer.state === 'created' ? 'Extraction task created' : 'Extraction delivery is unconfirmed'}</strong>
+        </div> : <div className="session-learning__status" role="status"><strong>{operation.candidate ? (operation.candidate.author === 'proposer' ? 'Proposed by the extraction Agent' : 'Proposal edited during review') : operation.proposer.state === 'created' ? 'Extraction task created' : 'Extraction delivery is unconfirmed'}</strong>
           <div className="session-learning__actions"><Button type="button" onClick={() => viewAgent(operation.proposer.agentSessionId)}>View extraction Agent</Button>
             {['prepared', 'unknown', 'not-applied'].includes(operation.proposer.state) ? <Button type="button" disabled={busy} onClick={() => void continueOriginal('extraction')}>Continue original extraction</Button> : null}</div></div>}
         {operation.candidate ? <>
-          {!operation.approved || dirty ? <label className="session-learning__draft">{operation.approved ? 'Later edit retained · outside the confirmed candidate' : `Candidate · revision ${operation.revision}`}<textarea aria-label="Experience candidate" value={draft} readOnly={!!operation.approved} onChange={event => { const content = event.target.value; setDraft(content); keep({ draft: { expectedRevision: view.current.draft?.expectedRevision ?? operation.revision, content } }) }} spellCheck={false} /></label> : null}
+          {!operation.approved || dirty ? <label className="session-learning__draft">{operation.approved ? 'Later edit retained · outside the confirmed candidate' : `Experience proposal · revision ${operation.revision}`}<textarea aria-label="Experience candidate" value={draft} readOnly={!!operation.approved} onChange={event => { const content = event.target.value; keep({ draft: { expectedRevision: review?.draft?.expectedRevision ?? operation.revision, content } }) }} spellCheck={false} /></label> : null}
           {operation.approved ? <details className="session-learning__candidate"><summary>Read the exact confirmed candidate · revision {operation.approved.candidateRevision}</summary><pre className="session-learning__confirmed">{operation.candidate.content}</pre>
             <Button type="button" onClick={() => viewAgent(operation.proposer.agentSessionId)}>View extraction Agent</Button></details> : null}
           {!operation.approved ? <>{conflict ? <div className="session-learning__conflict"><p>The saved candidate changed. Compare it below and merge the changes you want into your retained draft above.</p>
@@ -205,10 +205,10 @@ export function SessionLearningSurface({ source, label, sourceExecutorId, source
             <Button type="button" disabled={busy || !draft.trim()} onClick={() => void save(true)}>Save merged draft against revision {operation.revision}</Button></div> : null}
             <div className="session-learning__actions"><Button type="button" disabled={busy || conflict || !dirty || !draft.trim()} onClick={() => void save()}>Save draft</Button>{dirty ? <span>Save your edits before confirmation.</span> : <span>Review the sources, conditions and uncertainty.</span>}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning destination</span>
-              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => { setTargetKey(key); keep({ target: targets.find(item => item.value === key)?.target ?? null }) }} disabled={busy} options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targets]} />
+              <SelectionField label="Learning destination" value={targetKey} onValueChange={key => keep({ target: targets.find(item => item.value === key)?.target ?? null })} disabled={busy} options={[{ value: '', label: 'Choose a Mote or Topic' }, ...targets]} />
               {selectedTarget ? <p className="session-learning__destination">{targets.find(item => item.value === targetKey)!.description}</p> : null}</div>
             <div className="session-learning__field"><span aria-hidden="true">Learning Executor</span>
-              <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => { setExecutorId(id); keep({ executorId: id }) }} disabled={busy} /></div>
+              <AgentExecutorPicker presentation="field" label="Learning Executor" unsetLabel="Choose an Executor" executors={executors} selected={executorId} onSelect={id => keep({ executorId: id || null })} disabled={busy} /></div>
             <div className="session-learning__confirmation"><Button type="button" aria-label={issue?.action === 'confirm' ? 'Result needs attention · Inspect original result' : 'Confirm & send for learning'} disabled={busy || issue?.action !== 'confirm' && (dirty || !executorId || !selectedTarget)} onClick={() => {
               if (issue?.action === 'confirm') surface.current?.querySelector<HTMLElement>('.session-learning__confirmation .session-takeover__issue')?.scrollIntoView({ block: 'nearest' })
               else void confirm()
