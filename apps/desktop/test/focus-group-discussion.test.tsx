@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { getAmuxProtocolTemplate } from '@agentmux/core/amux-protocol'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { focusTaskHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { chooseField } from './helpers/selection-field'
@@ -92,13 +93,16 @@ async function chooseNewAgent() {
 it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exact group reference to the logical Main', async action => {
   const before = useAppStore.getState(), stop = vi.spyOn(before, 'closeTab'), launch = vi.spyOn(before, 'launchAgent')
   await showGroup()
+  const preview = document.querySelector(`[data-mote-task-action-id="${action.id}"]`)!
+    .closest('.mote-task-prompt')!.querySelector('.mote-task-prompt__body')!.textContent
   await click(`[data-mote-task-action-id="${action.id}"]`)
   const queue = useAppStore.getState().agentSteerQueues['main-ui']
   expect(queue).toHaveLength(1)
   expect(queue![0]!.moteMain).toEqual({ target: moteConnectionTarget(moteScope, {}), expectedRoleRevision: 'role-original' })
   const prompt = queue![0]!.text
+  expect(prompt).toBe(preview)
   expect(prompt).toContain({
-    organize: '给我一份可以逐项决定的清单',
+    organize: '误关会漏掉什么、能否恢复',
     analyze: '找反复出现的问题',
     learn: '与你职责相关、下次还能用的方法'
   }[action.id])
@@ -135,7 +139,7 @@ it('New Agent prepares the exact non-active project Launcher with its own prompt
   const state = useAppStore.getState(), added = Object.values(state.tabs).filter(tab => !before.tabs[tab.id])
   expect(added).toHaveLength(1); const tab = added[0]!, surface = tab.regions[tab.layout.activeRegionId]!
   expect(tab.workspaceId).toBe(project.id); expect(surface).toMatchObject({ kind: 'launcher', workspaceId: project.id })
-  expect(state.agentComposerDrafts[surface.regionId]).toContain('给我一份可以逐项决定的清单')
+  expect(state.agentComposerDrafts[surface.regionId]).toBe(getAmuxProtocolTemplate('focus-task', 'organize'))
   expect(state.agentComposerDrafts[surface.regionId]).not.toContain('core-first')
   expect(state.agentComposerNotes[surface.regionId], 'The prepared Launcher retains fixed original Focus read guidance').toEqual(expect.stringContaining('read-via="focus read --help"'))
   expect(state.agentComposerNotes[surface.regionId]).toContain('local/first、local/second')
