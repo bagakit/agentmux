@@ -55,6 +55,7 @@ async function owner(records: ContinuousProgressLoop[], readHistory?: FutureProg
     resource: async () => ({ path: target.workspacePath, executors: () => [] }),
     dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
     reportingInput: async () => null,
+    hasUnpreparedOccurrence: () => false,
     readHistory: async query => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null, ...(query.bucketStarts ? { buckets: [] } : {}) })
   })
   vi.spyOn(api.schedule, 'catalog').mockImplementation(() => rpc.call('schedule.catalog', {}))
@@ -87,6 +88,32 @@ async function openForm() {
 }
 
 describe('Mote calendar original schedule consumer', () => {
+
+  it('shows the fifth confirmed history row while the first schedule read is held', async () => {
+    const held = Promise.withResolvers<void>()
+    const ids = ['01-held', '02-ready', '03-ready', '04-ready', '05-ready']
+    const occurrenceAt = now - 60000
+    await owner(ids.map(id => saved(id, { lastOccurrenceAt: occurrenceAt, lastOutcome: 'sent' })), async (loop, query) => {
+      if (query.bucketStarts) return { coverage: 'recorded-inputs', entries: [], buckets: [], nextCursor: null }
+      if (loop.loopId === ids[0]) await held.promise
+      return { coverage: 'recorded-inputs', nextCursor: null, entries: [{
+        operationId: 'original-' + loop.loopId, occurrenceAt, runId: 'original-run', delivery: 'terminal-confirmed',
+        nativeResult: { state: 'unknown' }, recap: { text: 'Original input for ' + loop.loopId, truncated: false }
+      }] }
+    })
+    try {
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+      await vi.waitFor(() => expect(api.schedule.list).toHaveBeenCalled())
+      const date = DateTime.fromMillis(now, { zone: 'UTC' }).toISODate()
+      await act(async () => dom.container.querySelector<HTMLButtonElement>(`[data-mote-date="${date}"]`)!.click())
+      const event = (id: string) => dom.container.querySelector(`[data-event-kind="recorded"] [data-event-schedule="${id}"]`)
+      await vi.waitFor(() => expect(event(ids[4]!)).toBeTruthy())
+      expect(event(ids[0]!)).toBeNull()
+      await act(async () => held.resolve())
+      await vi.waitFor(() => expect(event(ids[0]!)).toBeTruthy())
+    } finally { held.resolve() }
+  })
+
   it('opens the latest exact scheduled Thread from the Mote without changing Main', async () => {
     const occurrenceAt = now - 60_000, loopId = 'original-thread'
     const { futureIntentId: _, ...base } = saved(loopId)
@@ -260,7 +287,7 @@ describe('Mote calendar original schedule consumer', () => {
       const row = (id: string) => dom.container.querySelector('[data-schedule-id="' + id + '"]')
       await vi.waitFor(() => expect(row('original-group')).toBeTruthy())
       expect(quickRead).not.toHaveBeenCalled()
-      await button('Subscriptions')
+      await act(async () => dom.container.querySelector<HTMLButtonElement>('.mote-calendar__saved-button')!.click())
       const pane = dom.container.querySelector('[aria-label="Subscribed schedules"]')!
       const personalSources = pane.querySelectorAll<HTMLInputElement>('[aria-label^="Show Personal calendar"]')
       expect(personalSources).toHaveLength(1)
@@ -287,9 +314,9 @@ describe('Mote calendar original schedule consumer', () => {
       const plugin = pane.querySelector<HTMLInputElement>('[aria-label="Show ' + definition.title + ' on calendar"]')!
       await act(async () => { personal.click(); care.click(); plugin.click() })
       expect([personal, care, plugin].every(input => !input.checked)).toBe(true)
-      await button('Subscriptions')
+      await act(async () => dom.container.querySelector<HTMLButtonElement>('.mote-calendar__saved-button')!.click())
       expect(row('original-directory')).toBeNull()
-      await button('Subscriptions')
+      await act(async () => dom.container.querySelector<HTMLButtonElement>('.mote-calendar__saved-button')!.click())
       expect(row('plugin-subscription')).toBeNull()
       await dom.render(<MoteCalendar scope={scope} reference={reference} active={false} />)
       await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
@@ -338,6 +365,83 @@ describe('Mote calendar original schedule consumer', () => {
     expect(vi.mocked(api.schedule.subscribe).mock.calls[0]?.[0]).toMatchObject({ mote: { target: moteTarget, thread: 'per-occurrence' },
       definition: { scheduleId: 'daily-work-plan' }, timing: { calendar: { kind: 'weekly', weekday: 1, time: '09:00', timezone: 'UTC' } } })
     expect(dialog().querySelector('form')).toBeNull()
+
+    const savedId = fixture!.manager.list()[0]!.loopId
+    await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Add another Daily work plan subscription"]')!.click())
+    const another = dialog().querySelector<HTMLFormElement>('form')!
+    const preview = another.closest('li')!.querySelector('[data-schedule-thumbnail="official"]')!
+    expect(preview.querySelectorAll('[data-beat]')).toHaveLength(7)
+    expect(another.closest('li')?.textContent).toContain('Official')
+    await edit('Repeat frequency', 'every', another)
+    const interval = another.querySelector<HTMLInputElement>('input[type="number"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(interval, '')
+      interval.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(another.closest('li')?.textContent).toContain('Check timing')
+    expect(preview.querySelector('[data-beat]')).toBeNull()
+    await edit('Repeat frequency', 'default', another)
+    await act(async () => another.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    await vi.waitFor(() => expect(dialog().querySelector('[aria-label="Choose Daily work plan subscription"]')).toBeTruthy())
+    const view = dialog().querySelector<HTMLButtonElement>('[aria-label="View Daily work plan subscription"]')!
+    expect(view.disabled).toBe(true)
+    expect(view.closest('li')?.querySelector('[data-beat]')).toBeNull()
+    await edit('Choose Daily work plan subscription', savedId, dialog())
+    await act(async () => view.click())
+    await vi.waitFor(() => expect(dom.container.querySelector(`[data-schedule-id="${savedId}"]`)).not.toBeNull())
+  })
+
+  it('keeps separate subscription options through collapse, other entries and a reopened Calendar', async () => {
+    await owner([])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const option = (name: string) => dialog()?.querySelector<HTMLButtonElement>(`[aria-label="Options for ${name}"]`)
+    await vi.waitFor(() => expect(option('Daily work plan')).toBeTruthy())
+    await act(async () => option('Daily work plan')!.click())
+    await edit('Repeat frequency', 'weekly', dialog())
+    await edit('Schedule Thread', 'per-occurrence', dialog())
+    await act(async () => option('Daily work plan')!.click())
+    expect(dialog().querySelector('form')).toBeNull()
+    await act(async () => option('DreamingRSI')!.click())
+    await edit('Repeat frequency', 'every', dialog())
+    await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Close schedule subscriptions"]')!.click())
+    await button('Subscribe')
+    await vi.waitFor(() => expect(option('Daily work plan')).toBeTruthy())
+    await act(async () => option('Daily work plan')!.click())
+    expect(dialog().querySelector<HTMLSelectElement>('[aria-label="Repeat frequency"]')?.value).toBe('weekly')
+    expect(dialog().querySelector<HTMLSelectElement>('[aria-label="Schedule Thread"]')?.value).toBe('per-occurrence')
+    await act(async () => option('DreamingRSI')!.click())
+    expect(dialog().querySelector<HTMLSelectElement>('[aria-label="Repeat frequency"]')?.value).toBe('every')
+    expect(api.schedule.subscribe).not.toHaveBeenCalled()
+  })
+
+  it('retains an existing unknown subscription when its definition disappears and another definition saves', async () => {
+    await owner([])
+    const definition = createDefaultAgentMuxPluginRegistry().scheduleCatalog().find(entry => entry.reference.scheduleId === 'dreaming-rsi')!
+    const original = { mote: { target: moteTarget, thread: 'reuse' as const }, definition: definition.reference, operationId: 'lost-original-subscription' }
+    await fixture!.rpc.call('schedule.subscribe', original)
+    const key = 'mote-schedule-subscribe:' + JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id])
+    useLauncherState.getState().setScheduleDraft(key, { pending: { action: 'subscribe', params: original } })
+    const catalog = await fixture!.rpc.call('schedule.catalog', {})
+    vi.mocked(api.schedule.catalog).mockResolvedValue({ ...catalog, definitions: catalog.definitions.filter(entry => entry.reference.scheduleId !== 'dreaming-rsi') })
+    vi.mocked(api.schedule.list).mockRejectedValueOnce(new Error('Original subscriptions are unavailable'))
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const control = (name: string) => [...dialog().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === name)
+    await vi.waitFor(() => expect(dialog().querySelector('[aria-label="Add a new Daily work plan subscription"]')).toBeTruthy())
+    expect(control('Check subscriptions')).toBeDefined()
+    await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Add a new Daily work plan subscription"]')!.click())
+    await vi.waitFor(() => expect(dialog().querySelector('[aria-label="View Daily work plan subscription"]')).toBeTruthy())
+    expect(vi.mocked(api.schedule.subscribe).mock.calls).toHaveLength(1)
+    expect(control('Check original operation')).toBeDefined()
+    await act(async () => control('Check original operation')!.click())
+    await vi.waitFor(() => expect(dialog().textContent).toContain('save receipt is still unconfirmed'))
+    await act(async () => control('Retry original operation')!.click())
+    await vi.waitFor(() => expect(control('Check original operation')).toBeUndefined())
+    expect(vi.mocked(api.schedule.subscribe).mock.calls[1]).toEqual([original])
+    expect(await fixture!.store.load()).toHaveLength(2)
   })
 
   it('retries the same one-click subscription after losing its confirmed save response', async () => {

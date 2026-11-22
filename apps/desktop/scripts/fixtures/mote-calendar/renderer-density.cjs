@@ -114,7 +114,7 @@ app.whenReady().then(async () => {
       const subscribe = control('.mote-calendar__subscribe-tools button', 'Subscribe')
 
       const categories = '.schedule-subscription-dialog__categories button'
-      const subscriptions = control('.mote-calendar__subscribe-tools button', 'Subscriptions')
+      const subscriptions = locator('.mote-calendar__saved-button')
       const choose = locator('[aria-label="Subscribe to DreamingRSI"]')
       const picker = locator('.schedule-subscription-dialog')
       const toolbar = '.mote-calendar__toolbar'
@@ -212,6 +212,8 @@ app.whenReady().then(async () => {
       await capture('subscriptions-dreaming-search')
       win.setContentSize(420, 680)
       await capture('subscriptions-dreaming-search-narrow')
+      win.setContentSize(320, 480)
+      await capture('subscriptions-dreaming-search-compact')
       win.setContentSize(1440, 900)
       await click(control(categories, 'Scenarios'))
       await waitFor(`!${choose} && ${picker}.textContent.includes('No matching schedules.')`, 'an explicit category can narrow global search')
@@ -285,6 +287,12 @@ app.whenReady().then(async () => {
       await capture('subscriptions-fixed-sources-wide')
       await click(personalVisibility)
       await waitFor(`!${personalRow} && !!${careRow}`, 'personal visibility includes the legacy group arrangement and leaves care visible')
+      await click(subscriptions)
+      await waitFor(`!${sources} && ${subscriptions}.textContent.includes('1 hidden')`, 'source filter remains visible when the list closes')
+      await capture('subscriptions-hidden-source')
+      await click(subscriptions)
+      await waitFor(`!!${sources} && !${personalVisibility}.checked`, 'reopening retains the source filter')
+
       await click(careVisibility)
       await waitFor(`!${careRow} && !!${locator('[data-schedule-id^="captured-subscription-"]')}`, 'automatic care has independent visibility')
       await click(personalVisibility)

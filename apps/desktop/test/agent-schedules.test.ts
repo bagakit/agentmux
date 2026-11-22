@@ -3,6 +3,8 @@ import { fixtureCivil as _hygiene_fixtureCivil, fixtureClock as _hygiene_fixture
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { createScheduleRpcFixture } from './helpers/schedule-rpc-fixture'
 import { nextCalendarOccurrence, latestCalendarOccurrence } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { readSchedulePlugins } from '../../host/src/schedule-plugins.js'
@@ -10,7 +12,7 @@ import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads.
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
 import { AgentMuxError, createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from '../../../packages/core/src/agent-schedule.js'
-import { parseScheduleRpcParams, parseScheduleRecord, validateScheduleRpcResult } from '../../../packages/core/src/public-rpc-schedules.js'
+import { moteScheduleInputOperationId, parseScheduleRpcParams, parseScheduleRecord, validateScheduleRpcResult } from '../../../packages/core/src/public-rpc-schedules.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
@@ -164,6 +166,107 @@ describe('original schedule owner', () => {
     expect((await inspect()).lastMotePublication!.conversationId).not.toBe(fourth.lastMotePublication!.conversationId)
   })
 
+  it('checks subscription authority for new Thread actions and reconciles an accepted claim read-only', async () => {
+    const h = await owner()
+    const path = join(h.dir, 'threads.sqlite')
+    const work = { kind: 'internal' as const, mote: { spaceId: 'mote', zoneId: 'home', expectedResource: {
+      hostId: 'local', workspaceId: 'workspace', workspacePath: target.workspacePath } }, thread: 'reuse' as const }
+    const tick = { scheduleId: 'subscription', occurrenceAt: 500, operationId: 'tick' }
+    const operationId = moteScheduleInputOperationId(tick.scheduleId, tick.occurrenceAt)
+    const run = { runId: 'original-run' }, sessionId = 'original-session'
+    const key = { kind: 'prompt', agentSessionId: sessionId, expectedRun: run, submissionId: operationId }
+    const inspect = vi.fn<() => Promise<unknown>>(async () => null)
+    const actions = vi.fn(async () => { throw new Error('Unexpected Thread mutation') })
+    const threads = createMoteScheduleThreads({ path, launch: actions,
+      resource: async () => ({ path: target.workspacePath, executors: () => [] }),
+      client: () => ({ inspectAgentInput: inspect, inspectAgentCreation: async () => ({ kind: 'agent' }),
+        listHostExecutors: actions, rejoinAgentInputWaiting: actions, submitAgentPrompt: actions
+      } as unknown as ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>)
+    })
+    const denied = vi.fn(async () => { throw new Error('Definition was removed') })
+    const dispatch = () => threads.dispatch(work, 'Frozen input', tick, async () => {}, true, target.workspacePath, denied)
+    await expect(dispatch()).rejects.toThrow('Definition was removed')
+    expect(actions).not.toHaveBeenCalled()
+    const claim = { threadId: 'original-thread', sessionId, run, recap: { text: 'Frozen input', truncated: false } }
+    const db = new DatabaseSync(path)
+    try {
+      db.exec('CREATE TABLE inputs (schedule TEXT, occurrence INTEGER, body TEXT, accepted INTEGER, PRIMARY KEY(schedule,occurrence))')
+      db.prepare('INSERT INTO inputs VALUES(?,?,?,0)').run(tick.scheduleId, tick.occurrenceAt, JSON.stringify(claim))
+    } finally { db.close() }
+    await expect(dispatch()).rejects.toThrow('Definition was removed')
+    inspect.mockResolvedValueOnce({ persistence: 'confirmed', continuation: 'rejoin-wait', ref: { key } })
+    await expect(dispatch()).rejects.toThrow('Definition was removed')
+    denied.mockClear()
+    inspect.mockRejectedValueOnce(new Error('Original receipt unavailable'))
+    await expect(dispatch()).rejects.toThrow('Original receipt unavailable')
+    inspect.mockResolvedValueOnce({ persistence: 'confirmed', status: 'admitted', key, control: { ref: { key } } })
+    const original = { conversationId: claim.threadId, messageId: operationId, agentSessionId: sessionId, runId: run.runId }
+    await expect(dispatch()).resolves.toEqual(original)
+    inspect.mockClear()
+    await expect(dispatch()).resolves.toEqual(original)
+    expect(inspect).not.toHaveBeenCalled()
+    expect(actions).not.toHaveBeenCalled()
+    expect(denied).not.toHaveBeenCalled()
+  })
+
+  it('pages original Thread history over RPC and projects only its original native outcome', async () => {
+    const fixture = await createScheduleRpcFixture({ now: () => 0 })
+    try {
+      const path = join(fixture.directory, 'threads.sqlite')
+      const run = { runId: 'history-run' }, sessionId = 'history-session'
+      const inspect = vi.fn(async ({ key }: { key: { submissionId: string } }) => ({
+        key, ref: { key }, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted',
+        admission: { agentSessionId: sessionId, run,
+          admission: { inputKey: key, submissionId: key.submissionId, transport: 'native', acknowledged: true, native: { outcome: 'admitted' } },
+          nativeResult: { state: 'completed', run, promptSubmissionId: key.submissionId, observedAt: 900 } }
+      }))
+      const launch = vi.fn(async () => { throw new Error('A history read cannot launch a Thread') })
+      fixture.manager.setMoteScheduleThreads(createMoteScheduleThreads({ path, launch,
+        resource: async () => ({ path: target.workspacePath, executors: () => [] }),
+        client: () => ({ inspectAgentInput: inspect } as unknown as ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>)
+      }))
+      const { schedule } = await fixture.rpc.call('schedule.create', { mote: { target: { spaceId: 'history-mote', zoneId: 'history-home',
+        expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: target.workspacePath } } },
+        prompt: 'Read the original work', everyMs: 60_000, operationId: 'history-pages' })
+      const scheduleId = schedule.loopId
+      const body = JSON.stringify({ threadId: 'thread', sessionId, run, recap: { text: 'Frozen input', truncated: false },
+        accepted: { delivery: 'native-admitted', runId: run.runId } })
+      const db = new DatabaseSync(path)
+      try {
+        db.exec('CREATE TABLE inputs (schedule TEXT, occurrence INTEGER, body TEXT, accepted INTEGER, PRIMARY KEY(schedule,occurrence))')
+        db.prepare('WITH RECURSIVE times(t) AS (VALUES(1) UNION ALL SELECT t+1 FROM times WHERE t<257) INSERT INTO inputs SELECT ?,t,?,1 FROM times').run(scheduleId, body)
+      } finally { db.close() }
+      const query = { scheduleId, from: 1, to: 258, bucketStarts: [1, 128] }
+      const reading = fixture.rpc.call('schedule.history', query)
+      await expect(reading).resolves.toMatchObject({ coverage: 'recorded-inputs' })
+      const first = await reading
+      expect(first.buckets?.map(bucket => bucket.groups)).toEqual([
+        [{ count: 126, firstAt: 2, lastAt: 127, nativeState: 'completed', delivery: 'native-admitted', originalLabel: 'Frozen input' }],
+        [{ count: 130, firstAt: 128, lastAt: 257, nativeState: 'completed', delivery: 'native-admitted', originalLabel: 'Frozen input' }]
+      ])
+      expect(inspect).toHaveBeenCalledTimes(256)
+      expect(first.nextCursor).toBeTruthy()
+      const second = await fixture.rpc.call('schedule.history', { ...query, cursor: first.nextCursor! })
+      expect(second).toMatchObject({ nextCursor: null, buckets: [{ groups: [{ count: 1, firstAt: 1, lastAt: 1 }] }] })
+      await expect(fixture.rpc.call('schedule.history', { ...query, cursor: first.nextCursor!, bucketStarts: [1, 129] })).rejects.toThrow(/cursor/i)
+      const single = { scheduleId, from: 257, to: 258 }
+      const entry = { occurrenceAt: 257, runId: run.runId, delivery: 'native-admitted', operationId: moteScheduleInputOperationId(scheduleId, 257) }
+      expect(await fixture.rpc.call('schedule.history', single)).toMatchObject({ entries: [{ ...entry, nativeResult: { state: 'completed', observedAt: 900 } }] })
+      const current = inspect.getMockImplementation()!
+      inspect.mockImplementationOnce(async query => {
+        const receipt = await current(query)
+        receipt.admission.nativeResult.run = { runId: 'later-run' }
+        return receipt
+      })
+      expect(await fixture.rpc.call('schedule.history', single)).toMatchObject({ entries: [{ ...entry, nativeResult: { state: 'unknown' } }] })
+      inspect.mockResolvedValueOnce(null as unknown as Awaited<ReturnType<typeof current>>)
+      expect(await fixture.rpc.call('schedule.history', single)).toMatchObject({ coverage: 'unconfirmed', entries: [{ ...entry, nativeResult: { state: 'unknown' } }] })
+      inspect.mockRejectedValueOnce(new Error('Core receipt temporarily unavailable'))
+      expect(await fixture.rpc.call('schedule.history', single)).toMatchObject({ coverage: 'unconfirmed', entries: [{ ...entry, nativeResult: { state: 'unknown' } }] })
+      expect(launch).not.toHaveBeenCalled()
+    } finally { await fixture.dispose() }
+  })
+
   it('publishes a result only for the confirmed original reporting Run and preserves it across restart', async () => {
     const knownRun = 'exact-result-run'
     const history = vi.fn<NonNullable<FutureProgressInputOwner['readHistory']>>(async (_loop, { from }) => ({
@@ -208,6 +311,131 @@ describe('original schedule owner', () => {
     expect(await reopened.call('schedule.result.read', { ...reference, inputOperationId: 'another-input' }, reader)).toEqual({ record: null })
   })
 
+
+  it.each([false, true])('keeps the original input when the source is withdrawn after a pending occurrence (accepted=%s)', async accepted => {
+    const catalogRoot = await mkdtemp(_hygiene_fixturePath('tmp/am-schedule-source-'))
+    dirs.push(catalogRoot)
+    const path = join(catalogRoot, 'schedule-plugins.json')
+    const plugin = { id: 'example.withdrawn', version: '1.0.0', schedules: [{
+      id: 'review', title: 'Review', description: 'Review the original work.', defaultTiming: { everyMs: 60000 }, prompt: 'Review the original work.'
+    }] }
+    await writeFile(path, JSON.stringify([plugin]))
+    const h = await owner(undefined, undefined, undefined, undefined, () => readSchedulePlugins(catalogRoot))
+    const mote = { spaceId: 'original-mote', zoneId: 'original-home', expectedResource: {
+      hostId: 'local', workspaceId: 'original-workspace', workspacePath: target.workspacePath
+    } }
+    const person = { principal: { kind: 'user' as const, id: 'person' } }
+    const threadAgent = { kind: 'agent', agentSessionId: 'original-thread-agent',
+      run: { runId: 'original-run' }, workspacePath: target.workspacePath }
+    let executorAvailable = accepted, receipt: unknown
+    const launch = vi.fn(async () => threadAgent.agentSessionId)
+    const submit = vi.fn(async ({ operationId }: { operationId: string }) => {
+      const key = { kind: 'prompt', agentSessionId: threadAgent.agentSessionId, expectedRun: threadAgent.run, submissionId: operationId }
+      receipt = { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+      throw new Error('The original Core response was lost.')
+    })
+    type Client = ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>
+    const client = {
+      listHostExecutors: async () => ({ executors: executorAvailable ? [{ executorId: 'original-executor', availability: 'available' }] : [] }),
+      readAgentInputEpoch: async () => undefined,
+      inspectAgentCreation: async () => threadAgent,
+      inspectAgentInput: async () => receipt ?? null,
+      submitAgentPrompt: submit
+    } as unknown as Client
+    const install = (manager: typeof h.manager) => manager.setMoteScheduleThreads(createMoteScheduleThreads({
+      path: join(h.dir, 'withdrawn-threads.sqlite'), client: () => client, launch,
+      resource: async () => ({ path: target.workspacePath, executors: () => ['original-executor'] })
+    }))
+    install(h.manager)
+    const definition = (await h.manager.call('schedule.catalog', {})).definitions.find(entry => entry.reference.pluginId === plugin.id)!.reference
+    const { schedule } = await h.manager.call('schedule.subscribe', { mote: { target: mote }, definition, operationId: 'original-plugin-subscription' }, person)
+    h.set({ now: schedule.nextCheckAt })
+    await h.manager.check(schedule.nextCheckAt)
+    const pending = (await h.manager.call('schedule.inspect', { scheduleId: schedule.loopId }, person)).schedule!
+    expect(pending.pendingCompletion).toBeDefined()
+    expect(submit).toHaveBeenCalledTimes(accepted ? 1 : 0)
+    await h.manager.stop()
+
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unrelated source is offline'))
+    try {
+      await writeFile(path, JSON.stringify([{ url: 'https://unrelated.invalid/schedules' }]))
+      const restarted = h.reopen()
+      install(restarted)
+      executorAvailable = true
+      const now = schedule.nextCheckAt + 15000
+      h.set({ now })
+      await restarted.start()
+      await restarted.check(now)
+      const current = (await restarted.call('schedule.inspect', { scheduleId: schedule.loopId }, person)).schedule!
+      expect(launch).toHaveBeenCalledTimes(accepted ? 1 : 0)
+      expect(submit).toHaveBeenCalledTimes(accepted ? 1 : 0)
+      if (accepted) {
+        expect(current.lastMotePublication).toMatchObject({
+          agentSessionId: threadAgent.agentSessionId, runId: threadAgent.run.runId, occurrenceAt: schedule.nextCheckAt
+        })
+      } else {
+        expect(current).toMatchObject({ status: 'paused', pause: { reason: 'source-changed' },
+          pendingCompletion: pending.pendingCompletion })
+      }
+    } finally { fetch.mockRestore() }
+  })
+
+
+  it('advances to the latest due time only when Thread preparation never began', async () => {
+    const h = await owner()
+    const mote = { spaceId: 'original-mote', zoneId: 'original-home', expectedResource: {
+      hostId: 'local', workspaceId: 'original-workspace', workspacePath: target.workspacePath
+    } }
+    let ready = false
+    const session = { kind: 'agent', agentSessionId: 'original-thread-agent', run: { runId: 'original-run' }, workspacePath: target.workspacePath }
+    const submit = vi.fn(async (input: { operationId: string }) => {
+      const key = { kind: 'prompt', agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: input.operationId }
+      return { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+    })
+    type Client = ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>
+    const client = { listHostExecutors: async () => ({ executors: ready ? [{ executorId: 'executor', availability: 'available' }] : [] }),
+      readAgentInputEpoch: async () => undefined, inspectAgentCreation: async () => session,
+      inspectAgentInput: async () => null, submitAgentPrompt: submit } as unknown as Client
+    h.manager.setMoteScheduleThreads(createMoteScheduleThreads({
+      path: join(h.dir, 'unprepared-threads.sqlite'), client: () => client, launch: async () => session.agentSessionId,
+      resource: async () => ({ path: target.workspacePath, executors: () => ['executor'] })
+    }))
+    const person = { principal: { kind: 'user' as const, id: 'person' } }
+    const { schedule } = await h.manager.call('schedule.create', {
+      mote: { target: mote }, operationId: 'prepare-original-thread', everyMs: 60000, prompt: 'Read the original work.'
+    }, person)
+    await h.manager.check(schedule.nextCheckAt)
+    expect(h.manager.inspectLoop(schedule.loopId)?.pendingCompletion).toBeDefined()
+    expect(submit).not.toHaveBeenCalled()
+    ready = true
+    const latest = schedule.nextCheckAt + 4 * 60000
+    await h.manager.check(latest)
+    expect(submit).toHaveBeenCalledOnce()
+    expect(h.manager.inspectLoop(schedule.loopId)?.lastMotePublication?.occurrenceAt).toBe(latest)
+  })
+
+  it('retains its last confirmed definitions while original plugin configuration is unreadable', async () => {
+    const directory = await mkdtemp(_hygiene_fixturePath('tmp/am-schedule-snapshot-'))
+    dirs.push(directory)
+    const file = join(directory, 'schedule-plugins.json')
+    const plugin = { id: 'example.retained', version: '1.0.0', schedules: [{
+      id: 'review', title: 'Review', description: 'Review the original work.', defaultTiming: { everyMs: 60000 }, prompt: 'Review the original work.'
+    }] }
+    await writeFile(file, JSON.stringify([plugin]))
+    const initial = await readSchedulePlugins(directory)
+    const entry = initial.registry.scheduleCatalog().find(entry => entry.reference.pluginId === plugin.id)
+    expect(entry).toBeDefined()
+    await writeFile(file, '{')
+    const unreadable = await readSchedulePlugins(directory)
+    expect(unreadable.coverage?.configConfirmed).toBe(false)
+    expect(unreadable.registry.scheduleCatalog()).toContainEqual(entry)
+    await writeFile(file, '[]')
+    const removed = await readSchedulePlugins(directory)
+    expect(removed.coverage?.configConfirmed).toBe(true)
+    expect(removed.registry.scheduleCatalog()).not.toContainEqual(entry)
+    expect(removed.coverage?.sources.get(plugin.id)).toBe('local:' + plugin.id)
+  })
+
   it('only subscribes the exact offered definition snapshot and retains original retry after a plugin change', async () => {
     const definition = { id: 'review', title: 'A third-party review', description: 'Review open work.', defaultTiming: { everyMs: 60_000 }, prompt: 'Review the original work.' }
     let version = '1.0.0'
@@ -244,7 +472,7 @@ describe('original schedule owner', () => {
   it('manages official automatic care through its original Mote', async () => {
     const h = await owner()
     h.manager.setMoteScheduleThreads({ resource: async () => ({ path: target.workspacePath, executors: () => [] }),
-      dispatch: async () => { throw new Error('Reading or rejecting a managed entry starts no Thread') }, reportingInput: async () => null, readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null }) })
+      dispatch: async () => { throw new Error('Reading or rejecting a managed entry starts no Thread') }, hasUnpreparedOccurrence: () => false, reportingInput: async () => null, readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null }) })
     const entry = (await h.manager.call('schedule.catalog', {})).definitions.find(item => item.management === 'mote-heartbeat')!
     expect(entry).toMatchObject({ source: 'official', category: 'agentmux', defaultTiming: { everyMs: 1_800_000 } })
     const direct = await h.manager.call('schedule.subscribe', { target, definition: entry.reference, operationId: 'duplicate-heartbeat' })

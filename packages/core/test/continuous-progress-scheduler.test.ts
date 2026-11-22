@@ -1,5 +1,6 @@
 import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it, vi } from 'vitest'
+import { AutomationClock } from '@agentmux/cadence'
 import { ContinuousProgressScheduler, isAgentSchedule } from '../src/continuous-progress-scheduler.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -20,6 +21,29 @@ describe('ContinuousProgressScheduler', () => {
       expect(clone).toHaveBeenCalledTimes(1)
     } finally { clone.mockRestore() }
   })
+
+  it('does not visit stopped history when evaluating its next due arrivals', () => {
+    const scheduler = new ContinuousProgressScheduler()
+    const active = { hostId: 'local', agentSessionId: 'original', providerId: 'generic', workspacePath: fixturePath('w'),
+      intervalMs: 100, prompt: 'Continue', loopId: 'live', nextCheckAt: 100, status: 'active' as const }
+    const paused = { ...active, loopId: 'inspectable', status: 'paused' as const }
+    scheduler.restore([active, paused, ...Array.from({ length: 512 }, (_, i) => ({ ...active, loopId: 'history-' + i, status: 'stopped' as const }))])
+    const due = AutomationClock.prototype.due
+    const observations: string[][] = []
+    const inspect = vi.spyOn(AutomationClock.prototype, 'due').mockImplementation(function (this: AutomationClock, values, ...args) {
+      const records = Array.from(values)
+      observations.push(records.map(loop => loop.status))
+      return due.call(this, records, ...args)
+    })
+    try {
+      expect(scheduler.due(100, undefined, () => true, () => true).map(loop => loop.loopId)).toEqual(['live', 'inspectable'])
+      scheduler.stop('live')
+      expect(scheduler.due(100, undefined, () => true, () => true).map(loop => loop.loopId)).toEqual(['inspectable'])
+      expect(observations).toEqual([['active', 'paused'], ['paused']])
+      expect(scheduler.get('history-511')?.status).toBe('stopped')
+    } finally { inspect.mockRestore() }
+  })
+
   it('creates, claims once per interval, and advances the next check', () => {
     let now = 1000
     const s = new ContinuousProgressScheduler({ now: () => now, id: (() => { let n = 0; return () => `id-${++n}` })() })

@@ -385,14 +385,15 @@ it('a new Mote without MOTE.md is a ready empty role for every Host reader, and 
   const manager=new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(root,'loops.json')),async()=>{throw new Error('No automatic delivery was authorized')},()=>100000,async()=>{throw new Error('No observation was admitted')})
   const presence=createHostMotePresence({configurationPath,spatial,files,main,roles:main.roles,schedules:manager,clients:()=>[]})
   cleanup.push(async()=>{presence.dispose();await manager.stop()})
-  const quick=new HostMoteQuickPreferences({files,main,catalog,executors:async()=>[{id:'saved',name:'Saved',providerId:'codex'}],maintenance:value=>presence.read(value)})
+  const quick=new HostMoteQuickPreferences({files,main,catalog,executors:async()=>[{id:'saved',name:'Saved',providerId:'codex'}],maintenance:value=>presence.read(value),changed:presence.invalidate})
   const connection=new MoteConnectionPreferences({files,catalog,connections:async()=>{throw new Error('No connection list was admitted')}})
   await manager.start();await manager.check(100000)
   const empty=await main.readCurrentMoteMain(target)
   expect(empty).toMatchObject({status:'ready',identity:{hostId:'local',moteId:topic.id},resource:{hostId:'local',workspaceId:SCRATCH_WORKSPACE_ID},documentRevision:null,roleRevision:expect.any(String),current:null,issue:null})
   expect(empty.resource!.path.endsWith('MOTE.md')).toBe(true)
   expect((await dialogue.read({target,kind:'main'})).main).toMatchObject({status:'ready',current:null,roleRevision:empty.roleRevision})
-  const read=await quick.read({kind:'quick',target})
+  const reordered = { spaceId, zoneId, expectedResource: { workspacePath: workspace.path, workspaceId: workspace.id, hostId: 'local' } }
+  const read=await quick.read({kind:'quick',target:reordered})
   expect(read).toMatchObject({status:'ready',issue:null,maintenance:{status:'unbound',issue:null}});expect(read.defaults).toEqual({})
   expect(await connection.read({kind:'connection',target})).toMatchObject({status:'ready',values:{connection:null},issue:null})
   const newMain = { hostId: 'local', sessionId: 'main-in-remapped-zone', displayWorkspaceId: workspace.id,
@@ -412,7 +413,7 @@ it('a new Mote without MOTE.md is a ready empty role for every Host reader, and 
   await manager.check(100002)
   expect(main.roles.forAgent({ hostId: newMain.hostId, agentSessionId: newMain.sessionId }).targets).toBeUndefined()
   // The first unrelated save keeps the role generation reported for the absent file.
-  const saved=await quick.save({kind:'quick',target,operationId:'first-executor',baseline:moteQuickBaseline(read)!,values:{executorId:'saved'},destination:{kind:'empty',displayWorkspaceId:workspace.id,groupId:'original-group'}})
+  const saved=await quick.save({kind:'quick',target:reordered,operationId:'first-executor',baseline:moteQuickBaseline(read)!,values:{executorId:'saved'},destination:{kind:'empty',displayWorkspaceId:workspace.id,groupId:'original-group'}})
   expect(saved).toMatchObject({status:'saved',source:{defaults:{executorId:'saved'}}})
   expect(await main.readCurrentMoteMain(target)).toMatchObject({status:'ready',current:null,roleRevision:empty.roleRevision})
   // A MOTE.md that exists but cannot be read as text is not an absence.
@@ -440,6 +441,7 @@ it('a new Mote without MOTE.md is a ready empty role for every Host reader, and 
     held.resolve()
     await pending
   }
+  expect(presence.read(reordered)).toEqual(presence.read(target))
   expect(presence.read(target)).toMatchObject({ status: 'unconfirmed', schedule: null,
     issue: 'The original Host maintenance observation has not completed.' })
 })

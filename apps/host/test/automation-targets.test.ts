@@ -23,7 +23,7 @@ it('executes unrelated Mote schedules while their neighbor is held', async () =>
   manager.setMoteScheduleThreads({
     resource: async work => ({ path: join(directory, work.mote.spaceId), executors: () => [] }),
     dispatch,
-    reportingInput: async () => null,
+    hasUnpreparedOccurrence: () => false, reportingInput: async () => null,
     readHistory: async () => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null })
   })
   let running: Promise<void> | undefined

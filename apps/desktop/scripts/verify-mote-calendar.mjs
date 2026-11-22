@@ -39,7 +39,7 @@ export async function verifyMoteCalendar(subject = 'all') {
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
     const filter = mutation?.filter ?? (subscriptions ?
-      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription|filters ordinary arrangements through a single Mote personal calendar|lists all arrangements directly for the exact Agent|keeps a healthy Calendar scope updating|uses one original Mote scope' : '') : null)
+      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|keeps separate subscription options|retains an existing unknown subscription|retries the same one-click subscription|filters ordinary arrangements through a single Mote personal calendar|lists all arrangements directly for the exact Agent|keeps a healthy Calendar scope updating|uses one original Mote scope' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
       'test/mote-calendar.test.tsx', ...(subscriptions ? moteThreads ? ['test/calendar-schedule-control.test.tsx'] : []
         : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
@@ -69,6 +69,8 @@ export async function verifyMoteCalendar(subject = 'all') {
     { file: 'apps/desktop/src/renderer/src/lib/schedule-controller.ts', name: 'disconnect-subscription', from: 'await api.schedule.subscribe(request.params)',
       to: 'await Promise.reject(new Error("Subscription request disconnected"))', filter: subscriptionFilter }
   ] : [
+    { file: component('MoteCalendarEvents'), name: 'held-history-blocks-other-schedules', from: 'Math.min(4, reads.length)',
+      to: '1', filter: 'shows the fifth confirmed history row' },
     { file: 'apps/desktop/src/renderer/src/lib/mote-calendar-receipts.ts', name: 'drop-earlier-page-count', from: 'match.count += part.count', to: 'match.count = part.count', filter: 'counts earlier recorded inputs across summary pages' },
     { file: component('MoteCalendarEvents'), name: 'omit-original-events', from: 'timeline.push({ at: receipt.occurrenceAt, saved, receipt })', to: '', filter: 'keeps an earlier completed event with its frozen recap' },
     { file: component('MoteCalendarEvents'), name: 'full-input-as-event-title', from: 'const label = heartbeat || record.subscription ? title : eventHeadline(title)', to: 'const label = title', filter: 'keeps an earlier completed event with its frozen recap' },
@@ -84,7 +86,13 @@ export async function verifyMoteCalendar(subject = 'all') {
   if (moteThreads) changes.push({ file: component('ScheduleCreateForm'), name: 'ignore-thread-policy',
     from: "thread: form.thread ?? 'reuse'", to: "thread: 'reuse'", filter: 'a date shortcut preserves an explicitly chosen Thread policy' })
   if (moteThreads) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'disconnect-direct-subscribe',
-    from: 'onClick={() => void subscribe(entry)}', to: 'onClick={() => saveDraft({ ...defaults, selected: entry })}', filter: subscriptionFilter })
+    from: 'onClick={() => void subscribe()}', to: 'onClick={() => {}}', filter: subscriptionFilter })
+  if (moteThreads) changes.push({ file: 'apps/desktop/src/renderer/src/lib/schedule-draft.ts', name: 'discard-prior-subscription-options',
+    from: 'const subscriptions = subscriptionDrafts(draft)', to: 'const subscriptions = {}',
+    filter: 'keeps separate subscription options' })
+  if (moteThreads) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'hide-detached-operation',
+    from: '{hidden.map(([key, draft]) => row(key,', to: '{hidden.slice(0, 0).map(([key, draft]) => row(key,',
+    filter: 'retains an existing unknown subscription' })
   if (subscriptions) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'ignore-schedule-category',
     from: 'definitions.filter(entry => categoryOf(entry) === value &&', to: 'definitions.filter(entry =>',
     filter: 'filters the real Host schedule catalog by purpose' })

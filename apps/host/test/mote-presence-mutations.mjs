@@ -26,6 +26,7 @@ export function presenceSharedSlices(path,source) {
 export const presenceMutants = {
   'schedule-self-unscoped': ['apps/host/src/continuous-progress-loop-manager.ts', 'this.readScheduleList({ target }, context.caller)', 'this.readScheduleList({}, context.caller)'],
   'schedule-self-stale-main': ['apps/host/src/continuous-progress-loop-manager.ts', 'await awaitUntilCancelled(() => reader.assertCurrent(main, signal), signal)', 'signal.throwIfAborted()'],
+  'presence-target-field-order': ['apps/host/src/mote-main-observation.ts', '= ({ spaceId, zoneId, expectedResource: { hostId, workspaceId, workspacePath } }: MotePreferencesTarget) =>\n  JSON.stringify([spaceId, zoneId, hostId, workspaceId, workspacePath])', '= (target: MotePreferencesTarget) => JSON.stringify(target)'],
   'role-source-mapping': ['apps/host/src/mote-main-observation.ts', 'previous?.source.mapping === source.mapping', 'previous !== undefined'],
   'schedule-self-stale-scope': ['apps/host/src/continuous-progress-loop-manager.ts', 'if (selected.isCurrent()) {', 'if (true) {'],
   'preferences-host': ['packages/core/src/public-rpc-service.ts', "p.kind === 'quick' ? this.ports.moteQuickPreferences", "p.kind === 'quick' ? undefined"],
@@ -54,7 +55,7 @@ export function instrumentPresence(original, path, surface) {
     if (source.split(selected[1]).length !== 2) throw Error('Presence mutant must modify one actual loaded owner: ' + mutant)
     source = source.replace(selected[1], selected[2])
   }
-  const owned = path === 'apps/desktop/src/main/mote-preferences-ipc.ts' || /^apps\/host\/src\/(mote-presence|mote-quick-preferences|mote-quick-mode|continuous-progress-loop-manager|host)\.ts$|^packages\/core\/src\/(mote\/preferences|automatic-input-source|continuous-progress-scheduler|agentmux-cli-commands|client|public-rpc-service|agent-message-notifications|agent-session-recovery\/(?:continuity-attempt|service))\.ts$/u.test(path)
+  const owned = path === 'apps/desktop/src/main/mote-preferences-ipc.ts' || /^apps\/host\/src\/(mote-main-observation|mote-presence|mote-quick-preferences|mote-quick-mode|continuous-progress-loop-manager|host)\.ts$|^packages\/core\/src\/(mote\/preferences|automatic-input-source|continuous-progress-scheduler|agentmux-cli-commands|client|public-rpc-service|agent-message-notifications|agent-session-recovery\/(?:continuity-attempt|service))\.ts$/u.test(path)
   if (report && owned) {
     const hash = s => createHash('sha256').update(s).digest('hex')
     const fact = { path, surface, originalSHA256: hash(original), loadedSHA256: hash(source), ...(presenceSharedSource[path] ? {sharedSlices:presenceSharedSlices(path,original)} : {}), ...(source !== original ? { mutant } : {}) }

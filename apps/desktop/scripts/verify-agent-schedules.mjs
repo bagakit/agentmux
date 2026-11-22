@@ -85,8 +85,8 @@ const mutations = [
 ]
 const reds = []
 const subscriptionMutations = [
-  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'const definition = registry.scheduleDefinition(request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
-    to: 'const definition = registry.scheduleDefinition(registry.scheduleCatalog().find(entry => entry.reference.scheduleId === request.definition.scheduleId)?.reference ?? request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'const definition = await this.offeredScheduleDefinition(request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
+    to: 'const definition = await this.offeredScheduleDefinition((await this.getSchedulePlugins()).registry.scheduleCatalog().find(entry => entry.reference.scheduleId === request.definition.scheduleId)?.reference ?? request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
     filter: 'exact offered definition snapshot', name: 'subscription-definition-identity' }
 ]
 if (resultTask) subscriptionMutations.push(
@@ -105,6 +105,14 @@ if (moteThreadTask) subscriptionMutations.push({
   file: 'apps/host/src/mote-schedule-threads.ts', from: "work.thread === 'reuse' ? null : occurrenceAt", to: 'occurrenceAt',
   filter: 'recovers their original Thread', name: 'mote-dedicated-thread-identity'
 })
+if (moteThreadTask) subscriptionMutations.push(
+  { file: 'apps/host/src/mote-schedule-threads.ts', from: 'const limit = scheduleHistoryPageSize(query)',
+    to: 'const limit = query.bucketStarts ? 255 : scheduleHistoryPageSize(query)', filter: 'pages original Thread history', name: 'thread-history-wrong-page-budget' },
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'Boolean(loop.subscription), loop.workspacePath, authorizeNewInput)',
+    to: 'Boolean(loop.subscription), loop.workspacePath)', filter: 'source is withdrawn after a pending occurrence', name: 'withdrawn-source-still-sends' },
+  { file: 'apps/host/src/mote-schedule-threads.ts', from: 'return !claimAt(scheduleId, at) && !thread(originalThreadId(work, scheduleId, at))',
+    to: 'return false', filter: 'Thread preparation never began', name: 'old-unqueued-occurrences-are-not-folded' }
+)
 if (officialTask) subscriptionMutations.push({
   file: 'packages/core/src/agent-plugin.ts', from: 'const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution)',
   to: "const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution).map(plugin => ({ ...plugin, schedules: plugin.schedules.filter(item => item.id !== 'weekly-work-review') }))",

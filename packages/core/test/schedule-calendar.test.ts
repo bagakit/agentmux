@@ -1,6 +1,6 @@
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
-import { projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
+import { latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
 import type { ContinuousProgressLoop } from '../src/continuous-progress-scheduler.js'
 import type { AgentScheduleCalendar } from '../src/agent-schedule.js'
 
@@ -92,4 +92,22 @@ it('keeps long interval projections compact and intersects exact half-open windo
     expect(scheduleForecastCount(due, original, start)).toBe(original === loop ? 1 : 0)
     expect(scheduleForecastCount(due, original, start + 1)).toBe(0)
   }
+})
+
+it('skips the original civil date removed by the zone even for a one-time arrangement', () => {
+  // Samoa lost one entire civil day when it moved across the date line.
+  const before = Date.UTC(2011, 11, 29)
+  const missing = new Date(Date.UTC(2011, 11, 30)).toISOString().slice(0, 10)
+  const rule = calendar({ kind: 'once', date: missing, time: '09:00', timezone: 'Pacific/Apia' })
+  expect(nextCalendarOccurrence(rule, before)).toBeNull()
+  expect(nextCalendarOccurrence(calendar({ ...rule, kind: 'daily', date: undefined }), Date.UTC(2011, 11, 29, 20)))
+    .toBe(Date.UTC(2011, 11, 30, 19))
+})
+
+it('finds yearly dates after several consecutive daylight-saving gaps', () => {
+  const rule = calendar({ kind: 'yearly', month: 3, day: 22, time: '00:30', timezone: 'Asia/Tehran' })
+  const start = Date.UTC(2010, 0, 1)
+  const next = nextCalendarOccurrence(rule, start)
+  expect(next).toBe(Date.UTC(2012, 2, 21, 20))
+  expect(latestCalendarOccurrence(rule, start, Date.UTC(2012, 5, 1))).toBe(next)
 })
