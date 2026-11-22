@@ -44,7 +44,11 @@ it.each([false, true])('reopens the exact Antigravity terminal with a retained o
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 it.each(['unix', 'http'] as const)('typed agent.reopen over real %s returns the same native identity and original retirement facts', async transport => {
-  const f = await endpoint(transport), result = await f.rpc.call('agent.reopen', f.input)
+  const f = await endpoint(transport)
+  vi.mocked(f.client.connect).mockRejectedValue(new Error('Unrelated Session observation is unavailable'))
+  const directory = vi.spyOn(f.store, 'loadRetiredAgentSessions').mockRejectedValue(new Error('Unrelated retirement is unreadable'))
+  const result = await f.rpc.call('agent.reopen', { ...f.input, hostId: 'local' })
+  expect(directory).not.toHaveBeenCalled()
   expect(result.session.agentSessionId).toBe(f.old.agentSessionId)
   expect(result.session.nativeHandle).toEqual(f.old.nativeHandle)
   expect(result.session.reopenedFrom).toEqual({ run: f.old.run, source: 'user', observedAt: f.retired.observedAt })
