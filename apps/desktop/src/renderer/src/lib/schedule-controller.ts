@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { dequal } from 'dequal'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleParamsMap } from '@agentmux/core'
 import { matchesScheduleList, type MoteScheduleScope, scheduleMatchesCreation, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
@@ -8,15 +9,20 @@ import { useLauncherState, checkpointLauncherState, initializeLauncherState } fr
 import { scheduleDraftFor, type ScheduleRequest } from './schedule-draft'
 
 export type ScheduleQuery = Exclude<ScheduleParamsMap['schedule.list'], { self: true }>
+const noSchedules: readonly ContinuousProgressLoop[] = []
 function mergeSchedules(previous: readonly ContinuousProgressLoop[], incoming: readonly ContinuousProgressLoop[]) {
   if (!incoming.length) return previous
   const result = new Map(previous.map(record => [record.loopId, record]))
+  let changed = false
   for (const record of incoming) {
     const held = result.get(record.loopId)
     if (!held || (record.revision ?? 0) > (held.revision ?? 0) ||
-      record.revision === held.revision && (record.lastTickAt ?? 0) >= (held.lastTickAt ?? 0)) result.set(record.loopId, record)
+      record.revision === held.revision && (record.lastTickAt ?? 0) >= (held.lastTickAt ?? 0) && !dequal(record, held)) {
+      result.set(record.loopId, record)
+      changed = true
+    }
   }
-  return [...result.values()]
+  return changed ? [...result.values()] : previous
 }
 
 type ScheduleRead = { concurrent: readonly ContinuousProgressLoop[]; promise: Promise<void> }
@@ -67,20 +73,39 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
       reading.current.set(key, flight)
       flight.promise = Promise.resolve().then(async () => {
         if (!isCurrent()) return
-        const { schedules, moteScope } = await api.schedule.list(exact)
-        if (!isCurrent()) return
-        setHeld(previous => {
-          const prior = previous?.key === key ? previous : undefined
-          const ids = new Set(schedules.map(record => record.loopId))
-          const partial = moteScope?.status === 'unconfirmed'
-          const preserved = prior?.records.filter(record => ids.has(record.loopId) || partial && !record.moteWork) ?? []
-          const concurrent = flight.concurrent.filter(record => matchesScheduleList(record, exact, partial ? prior?.confirmedScope : moteScope))
-          return { key, records: mergeSchedules(mergeSchedules(preserved, schedules), concurrent), observed: true,
-            confirmedScope: moteScope?.status === 'confirmed' ? moteScope : prior?.confirmedScope,
-            directoryIssue: partial ? moteScope.reason : undefined }
-        })
-      }).catch(error => {
-        if (isCurrent()) setHeld(previous => ({ ...(previous?.key === key ? previous : { key, records: [] }), readError: presentError(error) }))
+        const schedules: ContinuousProgressLoop[] = []
+        let moteScope: MoteScheduleScope | undefined
+        const publish = (finished: boolean, readError?: string) => {
+          const incoming = schedules.slice(), observedScope = moteScope
+          setHeld(previous => {
+            const prior = previous?.key === key ? previous : undefined
+            if (!finished && !readError && prior?.observed) return prior
+            const partial = observedScope?.status === 'unconfirmed'
+            const ids = finished ? new Set(incoming.map(record => record.loopId)) : undefined
+            const retained = prior?.records
+            const selected = ids ? retained?.filter(record => ids.has(record.loopId) || partial && !record.moteWork) : retained
+            const preserved = selected?.length === retained?.length ? retained ?? [] : selected ?? []
+            const confirmed = observedScope?.status === 'confirmed' ? observedScope : prior?.confirmedScope
+            const concurrent = flight.concurrent.filter(record => matchesScheduleList(record, exact, confirmed))
+            return { key, records: mergeSchedules(mergeSchedules(preserved, incoming), concurrent),
+              observed: finished, confirmedScope: confirmed, directoryIssue: partial ? observedScope?.reason : undefined,
+              ...(readError ? { readError } : {}) }
+          })
+        }
+        let cursor: string | undefined
+        try {
+          do {
+            const page = await api.schedule.list(cursor ? { ...exact, cursor } : exact)
+            if (!isCurrent()) return
+            moteScope = page.moteScope
+            schedules.push(...page.schedules)
+            if (!cursor && page.nextCursor) publish(false)
+            cursor = page.nextCursor
+          } while (cursor)
+          publish(true)
+        } catch (error) {
+          if (isCurrent()) publish(false, presentError(error))
+        }
       }).finally(() => { reading.current.delete(key) })
     }
     read(true)
@@ -89,7 +114,7 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
     const timer = window.setInterval(() => read(false), 5000)
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', foreground) }
   }, [key, enabled, refresh])
-  const records = projection?.records ?? []
+  const records = projection?.records ?? noSchedules
   const readError = projection?.readError, error = readError ?? projection?.directoryIssue
   return { records, observed: records.length > 0 || projection?.observed === true,
     complete: projection?.observed === true && !error,

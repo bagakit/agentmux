@@ -4,6 +4,7 @@ export * from './continuous-progress-input.js'
 import { parseAutomaticInputSource, sameAutomaticInputSource, type AutomaticInputSource } from './automatic-input-source.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
+import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
 import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } from './agent-prompt-condition.js'
 import { continuousProgressRequestDigest, isAgentSchedule, validateContinuousProgressPause, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
@@ -128,13 +129,28 @@ type ExplicitScheduleList =
   | { scope: ScheduleScope; target?: never; mote?: never; self?: never }
   | { mote: MotePreferencesTarget; scope?: never; target?: never; self?: never }
 export type ScheduleSelfScope = { target: ContinuousProgressTarget; mote?: MotePreferencesTarget; issue?: string }
+export type ScheduleListWindow = { limit?: number; cursor?: string }
+
+const DEFAULT_SCHEDULE_LIST_PAGE = 64
+export const MAX_SCHEDULE_LIST_PAGE = 128
+export const SCHEDULE_LIST_PAGE_BYTES = AGENTMUX_RPC_MAX_MESSAGE_BYTES / 2
+export const scheduleListPageSize = (request: ScheduleListWindow) => request.limit ?? DEFAULT_SCHEDULE_LIST_PAGE
+
+/** Read position only. The Host qualifies the cursor against the re-authorized scope. */
+export function decodeScheduleListCursor(cursor: string) {
+  const parts = /^([a-f0-9]{64}):([0-9]{1,16}):([0-9]{1,16})$/u.exec(cursor)
+  if (!parts) return undefined
+  const after = Number(parts[2]), through = Number(parts[3])
+  return Number.isSafeInteger(after) && Number.isSafeInteger(through) && after < through
+    ? { scope: parts[1]!, after, through } : undefined
+}
 
 export type ScheduleParamsMap = {
   'schedule.result.read': ScheduleOccurrenceReference
   'schedule.result.publish': ScheduleResultPublish
   'schedule.catalog': Record<string, never>
   'schedule.subscribe': ScheduleSubscribe
-  'schedule.list': ExplicitScheduleList | { self: true; target?: never; scope?: never; mote?: never }
+  'schedule.list': ScheduleListWindow & (ExplicitScheduleList | { self: true; target?: never; scope?: never; mote?: never })
   'schedule.inspect': { scheduleId?: string; operationId?: string }
   'schedule.history': ScheduleHistoryQuery
   'schedule.create': ScheduleCreate
@@ -185,7 +201,7 @@ export type ScheduleResultMap = {
   'schedule.result.publish': { record: ScheduleResultRecord; diskDurability: 'confirmed' }
   'schedule.catalog': { definitions: ScheduleCatalogEntry[]; issues: string[]; executionScope: 'connected-host' }
   'schedule.subscribe': ScheduleReceipt
-  'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host'; moteScope?: MoteScheduleScope; selfScope?: ScheduleSelfScope }
+  'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host'; moteScope?: MoteScheduleScope; selfScope?: ScheduleSelfScope; nextCursor?: string }
   'schedule.inspect': { schedule: ContinuousProgressLoop | null; executionScope: 'connected-host'; input?: ContinuousProgressInputReading }
   'schedule.history': ScheduleHistoryPage
   'schedule.create': ScheduleReceipt
@@ -281,12 +297,16 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
     if (p.timing !== undefined) parseSchedulePluginTiming(p.timing, code)
     return p as ScheduleParamsMap[M]
   }
-  const p = rpcRecord(value, method === 'schedule.list' ? ['target','scope','mote','self'] : method === 'schedule.inspect' ? ['scheduleId','operationId'] :
+  const p = rpcRecord(value, method === 'schedule.list' ? ['target','scope','mote','self','limit','cursor'] : method === 'schedule.inspect' ? ['scheduleId','operationId'] :
     method === 'schedule.create' ? ['inputEpoch','target','mote','calendar','afterMs','everyMs','prompt','operationId','checkIn','managedSource'] : method === 'schedule.update' ? ['scheduleId','expectedRevision','operationId','everyMs'] : ['scheduleId','expectedRevision','operationId'], code)
   if (method === 'schedule.list') {
     if ([p.target, p.scope, p.mote, p.self].filter(value => value !== undefined).length > 1)
       invalid('Choose self, one exact Agent, one execution directory, or one original Mote.', code)
     if (p.self !== undefined && p.self !== true) invalid('Schedule self must be true.', code)
+    if (p.limit !== undefined && (typeof p.limit !== 'number' || !Number.isInteger(p.limit) || p.limit < 1 || p.limit > MAX_SCHEDULE_LIST_PAGE))
+      invalid(`Schedule list limit must be between 1 and ${MAX_SCHEDULE_LIST_PAGE}.`, code)
+    if (p.cursor !== undefined && (typeof p.cursor !== 'string' || !decodeScheduleListCursor(p.cursor)))
+      invalid('Schedule continuation is invalid.', code)
     if (p.mote !== undefined) parseMotePreferencesTarget(p.mote, code)
     if (p.target !== undefined) parseScheduleTarget(p.target)
     if (p.scope !== undefined) {
@@ -442,7 +462,7 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
     catalog.issues.forEach(issue => string(issue, code))
     return { ...catalog, definitions } as ScheduleResultMap[M]
   }
-  const p = { ...rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code) }
+  const p = { ...rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope','nextCursor'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code) }
   if (p.executionScope !== 'connected-host') invalid('The schedule execution scope is unconfirmed.', code)
   let moteScope: MoteScheduleScope | undefined
   let listScope: ExplicitScheduleList | undefined
@@ -461,7 +481,15 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
       if (listScope && !listScope.mote) invalid('Schedule list returned an unexpected Mote scope.', code)
       moteScope = parseMoteScheduleScope(p.moteScope, code)
     }
-    if (!Array.isArray(p.schedules) || p.schedules.length > 4096) invalid('Schedule results must be bounded.', code);
+    if (!Array.isArray(p.schedules) || p.schedules.length > (query ? scheduleListPageSize(query) : MAX_SCHEDULE_LIST_PAGE))
+      invalid('Schedule results must be bounded.', code)
+    if (p.nextCursor !== undefined) {
+      const next = typeof p.nextCursor === 'string' ? decodeScheduleListCursor(p.nextCursor) : undefined
+      const prior = query?.cursor && decodeScheduleListCursor(query.cursor)
+      if (!next || !p.schedules.length ||
+          prior && (next.scope !== prior.scope || next.through !== prior.through || next.after <= prior.after))
+        invalid('Schedule continuation did not advance in its original range.', code)
+    }
     p.schedules = p.schedules.map(parseScheduleRecord)
   } else if (p.schedule !== null || method !== 'schedule.inspect') p.schedule = parseScheduleRecord(p.schedule)
   if (method === 'schedule.inspect' && p.input !== undefined) {

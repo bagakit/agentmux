@@ -166,7 +166,7 @@ import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFile
 import { isGitMethod, parseGitParams, parseGitResult, type AgentMuxRpcGitOwner, type GitMethod } from './public-rpc-git.js'
 import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
 import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner, type AppWindowActor, type AppWindowMethod } from './public-rpc-windows.js'
-import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleMethod } from './public-rpc-schedules.js'
+import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
 import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog, resolveSpatialRegion } from './spatial-state.js'
 import { displayLabel, type AgentMuxNameContext } from './display-label.js'
@@ -1702,13 +1702,13 @@ export class AgentMuxRpcService {
         readFile: (request: import('./public-rpc-files.js').FileReadParams) => this.call('file.read', request, context),
         readNoteHistory: (request: import('./public-rpc-files.js').FileHistoryParams) => this.call('file.history', request, context),
         readDispatch: async (hostId: string, sourceMessageId: string) => this.call('message.dispatch.read', { hostId, sourceMessageId }, context),
-        readSchedules: async (reference: { hostId: string; agentSessionId: string }) => {
+        readSchedules: async (reference: { hostId: string; agentSessionId: string }, window: ScheduleListWindow) => {
           const owners = (await this.clients()).filter(scope => scope.hostId === reference.hostId)
           if (owners.length !== 1 || this.endpointUnverified(owners[0]!.client)) throw new AgentMuxError('The original Main schedule target is unavailable or ambiguous.', 'CONTROL_UNAVAILABLE')
           const session = await owners[0]!.client.readAgentSession(reference.agentSessionId)
           if (!session || session.agentSessionId !== reference.agentSessionId || session.hostId !== 'local' && session.hostId !== reference.hostId)
             throw new AgentMuxError('The original Main schedule target is unconfirmed.', 'CONTROL_UNAVAILABLE')
-          return await this.call('schedule.list', { target: { hostId: reference.hostId, agentSessionId: session.agentSessionId,
+          return await this.call('schedule.list', { ...window, target: { hostId: reference.hostId, agentSessionId: session.agentSessionId,
             providerId: session.providerId, workspacePath: session.workspacePath } }, context)
         },
         ...(context.signal ? { signal: context.signal } : {}), assertCurrent: async () => {

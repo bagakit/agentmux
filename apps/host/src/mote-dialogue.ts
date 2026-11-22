@@ -6,10 +6,11 @@ import { moteMainCreatedReference, moteMainBindingDefaults } from '@agentmux/cor
 import { createHash } from 'node:crypto'
 import type { ConversationCheckpoint } from '@agentmux/core/mote-dialogue'
 import type { MoteMainTransitionMarker } from '@agentmux/core/mote-preferences'
-import { AgentMuxError, spatialCatalog, type AgentMuxSpatialStateStore, type DispatchObservation } from '@agentmux/core'
+import { AgentMuxError, spatialCatalog, type AgentMuxSpatialStateStore, type ContinuousProgressLoop, type DispatchObservation } from '@agentmux/core'
 import { moteMainRoleRevision, observeMoteWorkSource, type MoteMainReader, type MoteMainSnapshot, type MoteSupervisionObservation } from '@agentmux/core/mote-dialogue'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { AgentMuxRpcFilesOwner } from '@agentmux/core/files'
+import { MAX_SCHEDULE_LIST_PAGE } from '@agentmux/core/schedule-rpc'
 import { sameMoteDefaultConversation } from './mote-quick-mode.js'
 import { readMoteQuickModeSource, moteQuickModeDefaults } from './mote-quick-mode-source.js'
 import { readOriginalMoteConfiguration } from './mote-resources.js'
@@ -112,13 +113,20 @@ export function createHostMoteDialogue(options: {
       if (!main.current) return { ...base, sourceStatus: 'unbound', entries: [], hasMore: false, issue: null }
       if (!context?.readSchedules) throw new Error('The original authenticated schedule reader is unavailable.')
       const source = { hostId: main.current.hostId, agentSessionId: main.current.sessionId }
-      const original = await context.readSchedules(source)
-      await options.main.assertCurrent(main, context.signal)
       const maintenanceSource = motePresenceSourceId(main.identity)
-      const selected = original.schedules.filter(loop => {
-        if (loop.hostId !== source.hostId || loop.agentSessionId !== source.agentSessionId) throw new Error('The arrangement source returned another original Main target.')
-        return !(loop.managedSource?.sourceId === maintenanceSource && loop.managedSource.revision === main.roleRevision)
-      })
+      const selected: ContinuousProgressLoop[] = []
+      let cursor: string | undefined
+      do {
+        const remaining = Math.min(MAX_SCHEDULE_LIST_PAGE, limit + 1 - selected.length)
+        const page = await context.readSchedules(source, { limit: remaining, ...(cursor ? { cursor } : {}) })
+        await options.main.assertCurrent(main, context.signal)
+        for (const loop of page.schedules) {
+          if (loop.hostId !== source.hostId || loop.agentSessionId !== source.agentSessionId)
+            throw new Error('The arrangement source returned another original Main target.')
+          if (!(loop.managedSource?.sourceId === maintenanceSource && loop.managedSource.revision === main.roleRevision)) selected.push(loop)
+        }
+        cursor = page.nextCursor
+      } while (cursor && selected.length <= limit)
       return { ...base, sourceStatus: 'read', entries: selected.slice(0, limit).map(loop => ({ scheduleId: loop.loopId,
         ...(loop.revision === undefined ? {} : { revision: loop.revision }), status: loop.status,
         ...(loop.lastOutcome === undefined ? {} : { lastOutcome: loop.lastOutcome }) })), hasMore: selected.length > limit, issue: null }

@@ -129,23 +129,44 @@ export type ContinuousProgressSchedulerOptions = {
   id?: () => string
 }
 
+type ScheduleOrder = Map<string, number>
+type SchedulePosition = readonly [id: string, ordinal: number]
+
+export type ContinuousProgressScheduleScope = {
+  target?: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>
+  directory?: Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>
+  mote?: { target: MotePreferencesTarget; managedSourceId?: string; directoryPaths?: readonly string[] }
+}
+
+function firstScheduleAfter(entries: readonly SchedulePosition[], ordinal: number): number {
+  let left = 0, right = entries.length
+  while (left < right) {
+    const middle = Math.floor((left + right) / 2)
+    if (entries[middle]![1] <= ordinal) left = middle + 1
+    else right = middle
+  }
+  return left
+}
+
 /** Provider-neutral durable loop clock. Hosts persist returned loop records and perform observations. */
 export class ContinuousProgressScheduler {
   private readonly now: () => number
   private readonly id: () => string
   private readonly clock: AutomationClock
-  private moteLoops = new Map<string, Map<string, number>>()
+  private readonly moteLoops = new Map<string, ScheduleOrder>()
   private loops = new Map<string, ContinuousProgressLoop>()
   private readonly scheduledLoops = new Set<string>()
-  private readonly directoryLoops = new Map<string, Map<string, number>>()
-  private readonly sourceLoops = new Map<string, Map<string, number>>()
-  private readonly targetLoops = new Map<string, Map<string, number>>()
-  private nextOrdinal = 0
+  private readonly directoryLoops = new Map<string, ScheduleOrder>()
+  private readonly sourceLoops = new Map<string, ScheduleOrder>()
+  private readonly targetLoops = new Map<string, ScheduleOrder>()
+  private order: ScheduleOrder = new Map()
+  private readonly orderedIndexes = new WeakMap<ScheduleOrder, SchedulePosition[]>()
 
   constructor(options: ContinuousProgressSchedulerOptions = {}) {
     this.now = options.now ?? Date.now
     this.id = options.id ?? mintObjectId
     this.clock = new AutomationClock(this.id)
+    this.orderedIndexes.set(this.order, [])
   }
 
   restore(records: readonly ContinuousProgressLoop[]): void {
@@ -155,8 +176,13 @@ export class ContinuousProgressScheduler {
     this.targetLoops.clear()
     this.sourceLoops.clear()
     this.scheduledLoops.clear()
-    this.nextOrdinal = 0
-    for (const loop of this.loops.values()) this.indexLoop(loop, this.nextOrdinal++)
+    this.order = new Map()
+    this.orderedIndexes.set(this.order, [])
+    for (const loop of this.loops.values()) {
+      const ordinal = this.order.size
+      this.addPosition(this.order, loop.loopId, ordinal)
+      this.indexLoop(loop, ordinal)
+    }
   }
 
   list(target?: Readonly<Partial<ContinuousProgressTarget>>): ContinuousProgressLoop[] {
@@ -182,8 +208,53 @@ export class ContinuousProgressScheduler {
     return this.indexedRecords(this.moteLoops.get(this.moteKey(target))).map(loop => structuredClone(loop))
   }
 
-  private indexedRecords(index?: ReadonlyMap<string, number>): ContinuousProgressLoop[] {
-    return [...(index ?? [])].sort((a, b) => a[1] - b[1]).map(([id]) => this.loops.get(id)!)
+  private ordered(index: ScheduleOrder | undefined): readonly SchedulePosition[] {
+    if (!index) return []
+    let entries = this.orderedIndexes.get(index)
+    if (!entries) {
+      entries = [...index].sort((a, b) => a[1] - b[1])
+      this.orderedIndexes.set(index, entries)
+    }
+    return entries
+  }
+
+  private indexedRecords(index?: ScheduleOrder): ContinuousProgressLoop[] {
+    return this.ordered(index).map(([id]) => this.loops.get(id)!)
+  }
+
+  lastSavedOrdinal(): number { return this.order.size - 1 }
+
+  savedLoopIdAt(ordinal: number): string | undefined { return this.ordered(this.order)[ordinal]?.[0] }
+
+  /** Only identity positions are indexed. Callers copy a record after it qualifies for the page. */
+  *scheduleCandidates(scope: ContinuousProgressScheduleScope, after: number, through: number):
+    Iterable<{ ordinal: number; record: Readonly<ContinuousProgressLoop> }> {
+    const mote = scope.mote
+    const indexes = mote ? [
+      this.moteLoops.get(this.moteKey(mote.target)),
+      ...(mote.managedSourceId ? [this.sourceLoops.get(mote.managedSourceId)] : []),
+      ...(mote.directoryPaths ?? []).map(workspacePath =>
+        this.directoryLoops.get(this.directoryKey({ hostId: mote.target.expectedResource.hostId, workspacePath }))),
+    ] : scope.target ? [this.targetLoops.get(this.targetKey(scope.target))]
+      : scope.directory ? [this.directoryLoops.get(this.directoryKey(scope.directory))]
+      : [this.order]
+    const cursors = indexes.map(index => {
+      const entries = this.ordered(index)
+      return { entries, position: firstScheduleAfter(entries, after) }
+    })
+    let last = after
+    while (true) {
+      let next: SchedulePosition | undefined
+      for (const cursor of cursors) {
+        while ((cursor.entries[cursor.position]?.[1] ?? Infinity) <= last) cursor.position++
+        const candidate = cursor.entries[cursor.position]
+        if (candidate && (!next || candidate[1] < next[1])) next = candidate
+      }
+      if (!next || next[1] > through) return
+      const [id, ordinal] = next
+      last = ordinal
+      yield { ordinal, record: this.loops.get(id)! }
+    }
   }
 
   findCreation(operationId: string): ContinuousProgressLoop | undefined {
@@ -215,51 +286,53 @@ export class ContinuousProgressScheduler {
     return JSON.stringify([target.hostId, target.workspacePath])
   }
 
+  private addPosition(index: ScheduleOrder, id: string, ordinal: number): void {
+    index.set(id, ordinal)
+    const sorted = this.orderedIndexes.get(index)
+    if (!sorted) return
+    if ((sorted.at(-1)?.[1] ?? -1) < ordinal) sorted.push([id, ordinal])
+    else this.orderedIndexes.delete(index)
+  }
+
+  private addIndex(indexes: Map<string, ScheduleOrder>, key: string, id: string, ordinal: number): void {
+    const index = indexes.get(key) ?? new Map<string, number>()
+    if (index.has(id)) return
+    this.addPosition(index, id, ordinal)
+    indexes.set(key, index)
+  }
+
+  private removeIndex(indexes: Map<string, ScheduleOrder>, key: string, id: string): void {
+    const index = indexes.get(key)!
+    index.delete(id)
+    if (!index.size) indexes.delete(key)
+    this.orderedIndexes.delete(index)
+  }
+
   private indexLoop(loop: ContinuousProgressLoop, ordinal: number): void {
     if (loop.status === 'stopped') this.scheduledLoops.delete(loop.loopId)
     else this.scheduledLoops.add(loop.loopId)
-    const key = this.targetKey(loop), entries = this.targetLoops.get(key) ?? new Map<string, number>()
-    entries.set(loop.loopId, ordinal)
-    this.targetLoops.set(key, entries)
-    const directory = this.directoryKey(loop), paths = this.directoryLoops.get(directory) ?? new Map<string, number>()
-    paths.set(loop.loopId, ordinal)
-    this.directoryLoops.set(directory, paths)
-    if (loop.moteWork) {
-      const key = this.moteKey(loop.moteWork.mote), schedules = this.moteLoops.get(key) ?? new Map<string, number>()
-      schedules.set(loop.loopId, ordinal); this.moteLoops.set(key, schedules)
-    }
-    if (loop.managedSource) {
-      const sources = this.sourceLoops.get(loop.managedSource.sourceId) ?? new Map<string, number>()
-      sources.set(loop.loopId, ordinal); this.sourceLoops.set(loop.managedSource.sourceId, sources)
-    }
+    this.addIndex(this.targetLoops, this.targetKey(loop), loop.loopId, ordinal)
+    this.addIndex(this.directoryLoops, this.directoryKey(loop), loop.loopId, ordinal)
+    if (loop.moteWork) this.addIndex(this.moteLoops, this.moteKey(loop.moteWork.mote), loop.loopId, ordinal)
+    if (loop.managedSource) this.addIndex(this.sourceLoops, loop.managedSource.sourceId, loop.loopId, ordinal)
   }
 
   private setLoop(loop: ContinuousProgressLoop): void {
     const previous = this.loops.get(loop.loopId)
-    const oldKey = previous && this.targetKey(previous)
-    const oldEntries = oldKey === undefined ? undefined : this.targetLoops.get(oldKey)
-    const ordinal = oldEntries?.get(loop.loopId) ?? this.nextOrdinal++
-    if (oldKey !== undefined && oldKey !== this.targetKey(loop)) {
-      oldEntries!.delete(loop.loopId)
-      if (!oldEntries!.size) this.targetLoops.delete(oldKey)
-    }
-    const oldDirectory = previous && this.directoryKey(previous)
-    if (oldDirectory && oldDirectory !== this.directoryKey(loop)) {
-      const entries = this.directoryLoops.get(oldDirectory)!
-      entries.delete(loop.loopId)
-      if (!entries.size) this.directoryLoops.delete(oldDirectory)
-    }
-    const oldMote = previous?.moteWork && this.moteKey(previous.moteWork.mote)
-    if (oldMote && (!loop.moteWork || oldMote !== this.moteKey(loop.moteWork.mote))) {
-      const schedules = this.moteLoops.get(oldMote)!
-      schedules.delete(loop.loopId); if (!schedules.size) this.moteLoops.delete(oldMote)
-    }
-    if (previous?.managedSource && previous.managedSource.sourceId !== loop.managedSource?.sourceId) {
-      const entries = this.sourceLoops.get(previous.managedSource.sourceId)!
-      entries.delete(loop.loopId); if (!entries.size) this.sourceLoops.delete(previous.managedSource.sourceId)
+    if (!previous) {
+      this.addPosition(this.order, loop.loopId, this.order.size)
+    } else {
+      const oldKey = this.targetKey(previous)
+      if (oldKey !== this.targetKey(loop)) this.removeIndex(this.targetLoops, oldKey, loop.loopId)
+      const oldDirectory = this.directoryKey(previous)
+      if (oldDirectory !== this.directoryKey(loop)) this.removeIndex(this.directoryLoops, oldDirectory, loop.loopId)
+      const oldMote = previous.moteWork && this.moteKey(previous.moteWork.mote)
+      if (oldMote && (!loop.moteWork || oldMote !== this.moteKey(loop.moteWork.mote))) this.removeIndex(this.moteLoops, oldMote, loop.loopId)
+      if (previous.managedSource && previous.managedSource.sourceId !== loop.managedSource?.sourceId)
+        this.removeIndex(this.sourceLoops, previous.managedSource.sourceId, loop.loopId)
     }
     this.loops.set(loop.loopId, loop)
-    this.indexLoop(loop, ordinal)
+    this.indexLoop(loop, this.order.get(loop.loopId)!)
   }
 
   create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string; inputEpoch?:string; initialDelivery?: ContinuousProgressLoop['initialDelivery']; creationRequestDigest?: string; goalInstruction?: string }): ContinuousProgressLoop {

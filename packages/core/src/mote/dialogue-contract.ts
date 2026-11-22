@@ -97,7 +97,7 @@ export type MoteDialogueCallContext = {
   readFile?(input: import('../public-rpc-files.js').FileReadParams): Promise<import('../public-rpc-files.js').FileReadResult>
   readNoteHistory?(input: import('../public-rpc-files.js').FileHistoryParams): Promise<import('../public-rpc-files.js').FileHistoryResult>
   readDispatch?(hostId: string, sourceMessageId: string): Promise<import('../agent-handoff.js').DispatchObservation>
-  readSchedules?(reference: { hostId: string; agentSessionId: string }): Promise<import('../public-rpc-schedules.js').ScheduleResultMap['schedule.list']>
+  readSchedules?(reference: { hostId: string; agentSessionId: string }, window: import('../public-rpc-schedules.js').ScheduleListWindow): Promise<import('../public-rpc-schedules.js').ScheduleResultMap['schedule.list']>
 }
 export interface MoteDialoguePort {
   /** Trusted original MOTE owner for logical-main intake; not a wire-supplied snapshot. */
