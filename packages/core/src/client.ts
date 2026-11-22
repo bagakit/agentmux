@@ -5956,9 +5956,7 @@ export class AgentMuxClient {
   /** Reclaim only an ended, unpinned terminal record; never force process or Attachment teardown. */
   async removeTerminal(ref: AgentMuxRunRef): Promise<void> {
     this.requireConnected()
-    if (this.registry.findByRun(ref) || this.registry.isRetiredRun(ref)) {
-      throw new AgentMuxError('Agent Session Run cannot be removed through the terminal API.', 'RUN_KIND_MISMATCH')
-    }
+    await this.assertRawTerminal(ref)
     await this.kernel.remove(ref.runId)
     // A successful owner receipt invalidates only reads already in flight for this exact Run.
     for (const readers of [this.pendingRunSnapshots.get(null), this.pendingRunSnapshots.get(ref.runId)]) {
