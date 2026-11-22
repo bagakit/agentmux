@@ -42,7 +42,7 @@ import { readDatabaseScheduledPromptHistory, readMemoryScheduledPromptHistory,
 import { assertCurrentAgentCapabilityBinding, type AgentCapabilityBinding } from './agent-capability.js'
 import { agentActivityTimelineItem } from './agent-activity-state.js'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -337,12 +337,16 @@ function retainedExecutionDirectories(sessions: readonly AgentMuxStoredAgentSess
   return [...paths]
 }
 
+export type AgentRunOwner = { kind: 'current'; agentSessionId: string } | { kind: 'retired' }
+
 export type AgentMuxAgentSessionStore = {
   /** Original namespace cut, independent of whether a new SID already exists. */
   readInputEpoch(): Promise<string | undefined>
 
   /** Exact active/retired Run ownership, including preceding admitted binding writes. */
   hasAgentRun(run: AgentMuxRunRef): Promise<boolean>
+  /** Resolve the current semantic owner by its exact Run, without hydrating unrelated Sessions. */
+  readAgentRunOwner?(run: AgentMuxRunRef): Promise<AgentRunOwner | null>
   /** Cold Files mutation admission; distinct paths from the original metadata owner. */
   retainedExecutionDirectories?(hostId: string): Promise<readonly string[]>
 
@@ -2079,12 +2083,17 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     return 'unconfirmed' as const
   }
   private readonly closedCreations = new Map<string, AgentMuxClosedCreation>()
-  private readonly sessionRunIds = new Set<string>()
+  private readonly sessionRunIds = new Map<string, string>()
   private retiredRunIds = new Set<string>()
 
   async hasAgentRun(value: AgentMuxRunRef): Promise<boolean> {
     const run = runRef(value)
     return this.sessionRunIds.has(run.runId) || this.retiredRunIds.has(run.runId)
+  }
+  async readAgentRunOwner(value: AgentMuxRunRef): Promise<AgentRunOwner | null> {
+    const { runId } = runRef(value), id = this.sessionRunIds.get(runId)
+    if (id && this.sessions.get(id)?.run.runId === runId) return { kind: 'current', agentSessionId: id }
+    return id || this.retiredRunIds.has(runId) ? { kind: 'retired' } : null
   }
   async agentCreationKeyRole(key: string, agentSessionId?: string): Promise<'agent'|'unclaimed'|'unknown'> {
     let incomplete=false
@@ -2170,7 +2179,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
       for (const run of sessionRuns(this.sessions.get(id) ?? null)) this.sessionRunIds.delete(run.runId)
       if (next) this.sessions.set(id, next)
       else this.sessions.delete(id)
-      for (const run of sessionRuns(next)) this.sessionRunIds.add(run.runId)
+      for (const run of sessionRuns(next)) this.sessionRunIds.set(run.runId, id)
     }
   }
 
@@ -3094,7 +3103,19 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await Promise.all(this.runBindingWrites.get(id) ?? [])
     return await this.withReadDatabase(db => !!db.prepare('SELECT 1 FROM run_bindings WHERE run_id=?').get(id), () => {
       throw new AgentMuxError('Original Run ownership is unconfirmed. Keep the Run and inspect its original Store.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
-    }, undefined, this.database ? false : 'observation')
+    }, undefined, this.database ? false : 'observation', () => false)
+  }
+  async readAgentRunOwner(value: AgentMuxRunRef): Promise<AgentRunOwner | null> {
+    const id = runRef(value).runId
+    await Promise.all(this.runBindingWrites.get(id) ?? [])
+    return await this.withReadDatabase(db => {
+      const binding = db.prepare(`SELECT b.session_id, json_extract(s.json,'$.run.runId') AS current_run
+        FROM run_bindings b LEFT JOIN sessions s ON s.id=b.session_id WHERE b.run_id=?`).get(id)
+      if (!binding) return null
+      return typeof binding.session_id === 'string' && binding.current_run === id
+        ? { kind: 'current' as const, agentSessionId: binding.session_id } : { kind: 'retired' as const }
+    }, () => { throw new AgentMuxError('Original Run ownership is unconfirmed.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED') },
+    undefined, this.database ? false : 'observation', () => null)
   }
   async agentCreationKeyRole(key: string, agentSessionId?: string): Promise<'agent'|'unclaimed'|'unknown'> {
     // Called before enqueueing a new adoption, never from within this writer queue.
@@ -4545,7 +4566,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   private async withReadDatabase<T>(read: (db: DatabaseSync) => T,
-    rescue: (document: AgentSessionStoreDocument) => T, signal?: AbortSignal, committedOnly: boolean | 'observation' = false): Promise<T> {
+    rescue: (document: AgentSessionStoreDocument) => T, signal?: AbortSignal, committedOnly: boolean | 'observation' = false, pristine?: () => T): Promise<T> {
     signal?.throwIfAborted()
     if (this.database && !committedOnly) return read(this.database)
     let db: DatabaseSync | null = null
@@ -4555,7 +4576,14 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       signal?.throwIfAborted()
       if (!db) {
         // Metrics never initialize, convert, salvage or repair original user data.
-        if (committedOnly === 'observation') throw new AgentMuxError('The original committed Agent Store is unavailable for observation.', 'AGENT_RESOURCE_UNAVAILABLE')
+        if (committedOnly === 'observation') {
+          // The database reader already checked the original namespace and incarnation marker.
+          if (pristine) {
+            try { await lstat(this.path) }
+            catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return pristine(); throw error }
+          }
+          throw new AgentMuxError('The original committed Agent Store is unavailable for observation.', 'AGENT_RESOURCE_UNAVAILABLE')
+        }
         let raw: Buffer | undefined
         try { raw = await readFile(this.path, signal ? { signal } : undefined) } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
