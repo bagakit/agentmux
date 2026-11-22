@@ -211,7 +211,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   const selectRoute = (id: string, signal: AbortSignal) =>
     observeRead(checking ??= select(id).finally(() => { checking = undefined }), signal)
 
-  const findWorkfaceStandby = async (fence: AgentMuxRuntimeFence, signal: AbortSignal, exclude?: RelayAddress) => {
+  const findWorkfaceStandby = async (fence: AgentMuxRuntimeFence, signal: AbortSignal, readWait: number, exclude?: RelayAddress) => {
     const candidates = [offer.relay, ...alternates].filter(address => !(exclude && sameAddress(address, exclude)) &&
       !refusedWorkfaceReaders.has(addressKey(address)))
     if (candidates.length === 0) return null
@@ -221,7 +221,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const lifetime = AbortSignal.any([signal, checking.signal])
     try {
       return await firstWorkfaceRelay(eligible, CONCURRENT_WORKFACE_CHECKS, lifetime, async (address, probeSignal) => {
-        const readSignal = AbortSignal.any([probeSignal, AbortSignal.timeout(CARRIER_CHECK_MS)])
+        const readSignal = AbortSignal.any([probeSignal, AbortSignal.timeout(readWait)])
         // A scoped read on the original device and exact Runtime fence never opens a second directory.
         try { await readWorkface(relayFor(address), fence, readSignal) }
         catch (error) {
@@ -238,13 +238,17 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
 
   const waitForWorkfaceStandby = async (fence: AgentMuxRuntimeFence, signal: AbortSignal, exclude?: RelayAddress) => {
     let delay = WORKFACE_PROGRESS_WAIT_MS
+    let readWait = CARRIER_CHECK_MS
     for (;;) {
       signal.throwIfAborted()
-      const address = await findWorkfaceStandby(fence, signal, exclude)
+      const address = await findWorkfaceStandby(fence, signal, readWait, exclude)
       signal.throwIfAborted()
       if (address !== undefined) return address
       await waitForCarrierCheck(delay, signal)
       delay = Math.min(delay * 2, MAX_STANDBY_RECHECK_WAIT_MS)
+      // A quiet standby may be slow rather than unavailable. Give later reads
+      // more of the caller's remaining wait, still cancelled by original progress.
+      readWait = Math.min(readWait * 2, 2 ** 31 - 1)
     }
   }
 
