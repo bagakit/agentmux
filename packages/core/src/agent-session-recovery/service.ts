@@ -97,8 +97,9 @@ export class AgentSessionRecoveryService {
         await this.ports.terminal.ensureTerminalFrontendObservation(session)
         return this.ports.terminal.readFrontendObservation(session.agentSessionId)
       },
-      update: async (session, change) => {
+      update: async (session, change, operationId) => {
         const updated = await this.ports.sessions.updateExactAgentSession(session.agentSessionId, session.run, change)
+        this.activity.receipt(updated, operationId)
         this.ports.events.publishSession(updated); return updated
       },
       perform: (input, intentOperationId, inputContextSource, captured, startupObservation) => performAgentContinuity({
@@ -281,6 +282,7 @@ export class AgentSessionRecoveryService {
         return { ...current, continuityOperations: { ...current.continuityOperations, [root.operationId]: updated },
           ...(current.continuity?.operationId === root.operationId ? { continuity: updated } : {}), updatedAt: Math.max(current.updatedAt + 1, observedAt) }
       }, undefined, author)
+      this.activity.receipt(session, input.intentOperationId)
       this.ports.events.publishSession(session)
       this.continuitySupervisor.observe(session)
       if (receipt?.outcome === 'cancelled') {

@@ -18,7 +18,7 @@ type Dependencies = {
   status(session: AgentMuxStoredAgentSession, signal?: AbortSignal): Promise<CtxmuxAdapterRun>
   frontend?(session: AgentMuxStoredAgentSession): Promise<AgentTerminalFrontend | undefined>
   watch(run: CtxmuxAdapterRun, changed: (error?: AgentMuxError) => void): Promise<() => Promise<void>>
-  update(session: AgentMuxStoredAgentSession, change: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession): Promise<AgentMuxStoredAgentSession>
+  update(session: AgentMuxStoredAgentSession, change: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession, operationId: string): Promise<AgentMuxStoredAgentSession>
   perform(input: AgentMuxAgentContinuityInput, intentOperationId?: string, inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource,
     captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture, startupObservation?: StartupRecoveryObservation): Promise<AgentMuxAgentContinuityResult>
   activity?(lane: 'observation' | 'start', event: RecoveryQueueEvent): void
@@ -558,7 +558,7 @@ export class AgentSessionContinuitySupervisor {
       if (observation && observation.nextActionAt === undefined) delete updated.nextActionAt
       return { ...current, continuityOperations: { ...current.continuityOperations, [root.operationId]: updated, ...(extra ? { [extra.operationId]: extra } : {}) },
         ...(extra ? { continuity: extra } : current.continuity?.operationId === root.operationId ? { continuity: updated } : {}), updatedAt: Math.max(current.updatedAt + 1, Date.now()) }
-    })
+    }, root.operationId)
   }
 
   private async advance(id: string, rootId: string, bindingCandidate?: RecoveryCandidate): Promise<void | 'deferred'> {

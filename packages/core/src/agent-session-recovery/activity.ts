@@ -7,15 +7,16 @@ const EVENT_LIMIT = 1024
 export type RecoveryActivityLane = 'observation' | 'start'
 export type RecoveryActivityQuery = { hostId: string; since?: number }
 type QueueEvent = Omit<RecoveryQueueEvent, 'subject'> & { kind: 'queue'; lane: RecoveryActivityLane; agentSessionId?: string; operationId?: string }
-type ReceiptEvent = {
+type ReceiptEvent = Readonly<{
   kind: 'receipt'; at: number; agentSessionId: string; operationId: string; attemptOperationId: string
   previousRunId: string; newRunId?: string; status: AgentMuxContinuityOperation['kind']; reason: string
+  action: 'start' | 'frontend' | 'initialization'; supervisionReason?: string
   phase?: AgentMuxContinuitySupervision['phase']; attemptCount?: number; attemptLimit?: number
   nextActionAt?: number; process?: NonNullable<AgentMuxContinuitySupervision['process']>['state']
   contextConfirmed: boolean; continuation?: NonNullable<AgentMuxContinuityOperation['recoveryDelivery']>['phase']; errorCode?: string; hasError: boolean
-}
+}>
 type RecoveryActivityEntry = QueueEvent | ReceiptEvent
-export type RecoveryActivityEvent = RecoveryActivityEntry & { sequence: number }
+export type RecoveryActivityEvent = Readonly<RecoveryActivityEntry & { sequence: number }>
 export type RecoveryActivitySnapshot = {
   hostId: string; startedAt: number; coveredFrom: number; observedAt: number; truncated: boolean
   queues: Record<RecoveryActivityLane, RecoveryQueueSample>
@@ -31,30 +32,34 @@ export class RecoveryActivity {
 
   private record(entry: RecoveryActivityEntry): void {
     const sequence = ++this.sequence
-    this.ring[(sequence - 1) % EVENT_LIMIT] = { ...entry, sequence }
+    this.ring[(sequence - 1) % EVENT_LIMIT] = Object.freeze({ ...entry, sequence })
   }
 
   queue(lane: RecoveryActivityLane, { subject, ...event }: RecoveryQueueEvent): void {
-    this.record({ kind: 'queue', lane, ...event, ...(subject ? { agentSessionId: subject.key, operationId: subject.operation } : {}) })
+    this.record({ kind: 'queue', lane, ...event, sample: Object.freeze(event.sample), ...(subject ? { agentSessionId: subject.key, operationId: subject.operation } : {}) })
   }
 
-  receipt(session: AgentMuxStoredAgentSession): void {
+  receipt(session: AgentMuxStoredAgentSession, operationId = session.continuity?.intentOperationId ?? session.continuity?.operationId): void {
+    if (session.hostId !== 'local' || !operationId) return
     const pointed = session.continuity
-    if (session.hostId !== 'local' || pointed?.trigger !== 'startup' || pointed.agentSessionId !== session.agentSessionId) return
-    const operationId = pointed.intentOperationId ?? pointed.operationId
-    const root = session.continuityOperations?.[operationId] ?? pointed
+    const root = session.continuityOperations?.[operationId] ?? (pointed?.operationId === operationId ? pointed : undefined)
+    if (root?.trigger !== 'startup' || root.agentSessionId !== session.agentSessionId) return
     const supervision = root.supervision
-    const active = (supervision && session.continuityOperations?.[supervision.activeAttemptOperationId]) ?? pointed
+    const active = supervision && supervision.activeAttemptOperationId !== operationId
+      ? session.continuityOperations?.[supervision.activeAttemptOperationId] : root
+    if (!active || active.agentSessionId !== session.agentSessionId) return
     const sourceObservedAt = Math.max(active.observedAt, supervision?.observedAt ?? 0, active.recoveryDelivery?.observedAt ?? 0)
     if (sourceObservedAt < this.startedAt) return
     const nextActionAt = supervision?.phase === 'retry-wait'
-      ? supervision.nextAttemptAt : active.nextActionAt
+      ? supervision.nextAttemptAt : supervision?.observationError ? root.nextActionAt : active.nextActionAt
+    const activeRun = active.newRun ?? (active.frontendReconnect || active.initializationRecovery || active.kind === 'reattachable' ? active.previousRun : undefined)
     const entry: Omit<ReceiptEvent, 'at'> = {
       kind: 'receipt', agentSessionId: session.agentSessionId, operationId, attemptOperationId: active.operationId,
       previousRunId: root.previousRun.runId, ...(active.newRun ? { newRunId: active.newRun.runId } : {}),
-      status: active.kind, reason: supervision && supervision.phase !== 'observing' ? supervision.reason : active.reason,
-      ...(supervision ? { phase: supervision.phase, attemptCount: supervision.attemptCount, attemptLimit: supervision.attemptLimit } : {}),
-      ...(supervision?.process && supervision.process.run.runId === active.newRun?.runId ? { process: supervision.process.state } : {}),
+      status: active.kind, reason: active.reason,
+      action: active.initializationRecovery ? 'initialization' : active.frontendReconnect ? 'frontend' : 'start',
+      ...(supervision ? { phase: supervision.phase, supervisionReason: supervision.reason, attemptCount: supervision.attemptCount, attemptLimit: supervision.attemptLimit } : {}),
+      ...(supervision?.process && supervision.process.run.runId === activeRun?.runId ? { process: supervision.process.state } : {}),
       ...(nextActionAt === undefined ? {} : { nextActionAt }),
       ...(active.recoveryDelivery?.continuation.selected ? { continuation: active.recoveryDelivery.phase } : {}),
       ...(supervision?.observationError?.code || active.errorCode ? { errorCode: supervision?.observationError?.code ?? active.errorCode! } : {}),
@@ -126,7 +131,7 @@ export function parseRecoveryActivitySnapshot(value: unknown, hostId: string): R
     const common = ['kind', 'sequence', 'at', 'agentSessionId', 'operationId']
     const e = head.kind === 'queue'
       ? object(raw, [...common, 'lane', 'stage', 'dependency', 'waitedMs', 'sample', 'outcome', 'requeued'])
-      : object(raw, [...common, 'attemptOperationId', 'previousRunId', 'newRunId', 'status', 'reason', 'phase',
+      : object(raw, [...common, 'attemptOperationId', 'previousRunId', 'newRunId', 'status', 'reason', 'action', 'supervisionReason', 'phase',
         'attemptCount', 'attemptLimit', 'nextActionAt', 'process', 'contextConfirmed', 'continuation', 'errorCode', 'hasError'])
     if (!integer(e.sequence) || e.sequence <= sequence || !integer(e.at) || e.at < p.coveredFrom) invalid()
     sequence = e.sequence
@@ -139,7 +144,8 @@ export function parseRecoveryActivitySnapshot(value: unknown, hostId: string): R
     } else if (e.kind !== 'receipt' ||
       ![e.agentSessionId, e.operationId, e.attemptOperationId, e.previousRunId, e.reason].every(label) ||
       !['pending', 'starting', 'resumed', 'reattachable', 'unavailable', 'conflict', 'retired'].includes(e.status as string) ||
-      [e.newRunId, e.errorCode].some(v => v !== undefined && !label(v)) ||
+      !['start', 'frontend', 'initialization'].includes(e.action as string) ||
+      [e.newRunId, e.errorCode, e.supervisionReason].some(v => v !== undefined && !label(v)) ||
       [e.attemptCount, e.attemptLimit, e.nextActionAt].some(v => v !== undefined && !integer(v)) ||
       e.phase !== undefined && !['observing', 'retry-wait', 'paused', 'settled', 'cancelled'].includes(e.phase as string) ||
       e.process !== undefined && !['running', 'exited', 'interrupted', 'unknown'].includes(e.process as string) ||
