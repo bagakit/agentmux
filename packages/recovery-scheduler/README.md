@@ -2,8 +2,9 @@
 
 The scheduler paces temporary recovery checks by dependency. Callers supply the
 candidate identity, dependency group, earliest attempt, and the outcome of a
-check. A group has one in-flight check. Independent groups share a global rate
-and concurrency budget. Progress increases the rate only for the group that
+check. Each scheduler instance has one independent budget. A group has one
+in-flight check, and all groups share the instance’s rate and concurrency
+limits. A caller can also acquire a slot immediately when the budget allows. Progress increases the rate only for the group that
 made progress. Queue membership is disposable and comes from the caller.
 
 The caller owns recovery qualification, actual I/O cancellation, persistent

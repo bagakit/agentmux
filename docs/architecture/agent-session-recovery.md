@@ -31,6 +31,8 @@ Provider 解释原生初始化、会话创建／恢复及前台连接协议，�
 
 Supervisor 通过已经保存的当前启动回执，将原候选键和受阻依赖交给独立的 `@agentmux/recovery-scheduler`。该包持有单定时器、依赖轮转和观察速率，完成反馈仅改变同组节奏。Runtime 预检在 Session 串行区外执行，准确状态读取通过 ctxmux SDK 自己的可取消连接。进入原恢复事务后，在首次回执写入或 Start 准入时用原 Store 核对该回执与原生绑定。公共观察继续消费同一回执；调度包与 Cadence 无依赖。
 
+自动冷启动在准确恢复判定后、持久写入 Start 准入前领取独立名额。等待由原 continuity 回执表达，监督重试在增加原 attempt 计数前取得名额。收到名额后仍执行原事务，不用调度结果代签身份、终局或 Start 回执。
+
 恢复输入观察器复用 Core Registry 已提交的状态与回执引用，内容变化仍由原输入 owner 核对。最后一项原操作离开观察队列时释放比较状态，持久记录仍由原 Store 读取。
 
 初始化协议可以先确认准确原生 ID，原 Provider 随后再确认同一会话的记录来源。恢复模块在绑定原 ID 后唤醒既有 native discovery；对本次声明初始化能力的 actor，发现流程只补充同一 Provider／ID 尚缺失、且由原进程证明的 locator，已有 ID 和已知 locator 均不能被替换。补充观察仍核原 Run／PID、Provider witness 与 Store CAS；失败保留已确认身份和健康输入，不把缺少记录来源说成原生对象尚未创建。
