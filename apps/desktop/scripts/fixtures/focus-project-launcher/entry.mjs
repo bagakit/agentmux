@@ -46,7 +46,8 @@ api.ui.writeWorkbenchState = async value => {
 api.ui.importWorkbenchState = value => request('user-import', value)
 api.ui.requestStorageFlush = () => request('flush')
 
-const savedPrefix = 'Review the retained plan and compare delivery receipts before publishing'
+// The 22-code-unit Beta tail puts the final emoji across the preview's 23-unit cut.
+const savedPrefix = 'Review the retained plan and compare delivery receipts 👩‍💻before publishing'
 const savedAliases = [
   { zoneId: 'beta-separate-context', field: 'prompt', value: savedPrefix + ' Alpha' },
   { zoneId: 'beta-retained-context', field: 'prompt', value: savedPrefix + ' Alpha' },

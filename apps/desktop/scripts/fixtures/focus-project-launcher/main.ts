@@ -186,6 +186,10 @@ async function assertSavedLocations(saveVisual: boolean) {
   assert.equal(rows.length - retained.length, 6, 'Retained same-directory drafts do not duplicate ordinary destinations')
   assert.equal(new Set(retained.map(row => row.text)).size, 4, 'Saved setups in one pane have distinct visible labels')
   assert.equal(new Set(retained.map(row => row.accessibleName)).size, 4, 'Saved setups in one pane have distinct accessible names')
+  const betaRow = retained.find(row => row.id === saved[2]!.id)
+  assert.ok(betaRow)
+  assert.match(betaRow.text, /…before publishing Beta/u, 'The visible saved draft clue omits the whole emoji at the cut')
+  assert.match(betaRow.accessibleName, /…before publishing Beta/u, 'The accessible saved draft clue omits the whole emoji at the cut')
   const rowSelector = (id: string) => options + '[data-value=' + JSON.stringify(id) + ']'
   if (saveVisual) {
     await evalJs(query(rowSelector(saved[1]!.id)) + '.scrollIntoView({block:"center"})')
