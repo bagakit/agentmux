@@ -408,6 +408,32 @@ it('gives a slow saved standby the remaining opening budget when its slot is fre
   expect(f.watches().map(watch => watch.frame.params?.fence)).toEqual([f.fence])
 })
 
+it('extends a slow standby read when the original first state is stalled', async () => {
+  const f = await desktopWorkfaceFixture()
+  const opening = new AbortController()
+  const initialState = held()
+  f.cleanup(() => { opening.abort(); initialState.resolve() })
+  let stalled: number | undefined, standbyReads = 0
+  f.reply(async (frame, connection, send) => {
+    if (refusesAt('first event', frame) && stalled === undefined) {
+      stalled = connection
+      await initialState.promise
+    } else if (stalled !== undefined && f.requests.some(request => request.connection === connection &&
+        request.frame.id === frame.id && request.frame.method === 'runtime.bootstrap')) {
+      standbyReads++
+      await wait(2_300)
+    }
+    await send(frame)
+  })
+  const opened = await f.open(AbortSignal.any([opening.signal, AbortSignal.timeout(13_000)]))
+  f.cleanup(() => opened.client.dispose())
+  expect(opened.link).toBe(f.paths[1]!.link)
+  expect(standbyReads).toBeGreaterThanOrEqual(2)
+  expect(f.watches()).toHaveLength(2)
+  expect(new Set(f.watches().map(watch => watch.frame.params?.consumerId)).size).toBe(1)
+  expect(f.watches().map(watch => watch.frame.params?.fence)).toEqual([f.fence, f.fence])
+})
+
 it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues on the approved gateway after a first-state stall (%s)', async mode => {
   const f = await desktopWorkfaceFixture()
   const devices = f.authority.devices().map(device => device.deviceId)
