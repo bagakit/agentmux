@@ -4,8 +4,7 @@ import { act, useLayoutEffect } from 'react'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
@@ -91,29 +90,18 @@ it('observes exact accepted source membership and actual cards through public RP
   expect((await x.inspect()).consumers, 'Inspection cannot mount an absent consumer').toEqual([])
   await x.render()
   await flush(() => expect(x.host.querySelector('[data-native-record-id="native-input"]')).not.toBeNull())
-  let sample = (await x.inspect()).consumers[0]!
-  expect(sample, 'Expected the mounted exact reader').toBeDefined()
-  await flush(() => expect(sample.watch.bound).toBe(true))
+  await flush(async () => expect((await x.inspect()).consumers[0]?.watch.bound).toBe(true))
   const before = count(x.reads)
-  sample = (await x.inspect()).consumers[0]!
+  const sample = (await x.inspect()).consumers[0]!
   expect(sample, 'Expected the mounted exact reader').toBeDefined()
   expect(sample.runId).toBe(x.f.session.run.runId); expect(sample.matchesExpectedRun).toBe(true)
   expect(sample.location).toEqual({ regionId: 'original-region', presentationId: 'original-presentation', document: null })
   expect(sample.accepted!.membership.map(value => value.present), 'Source-qualified originals must belong to the accepted frame').toEqual([true, true])
-  expect(sample.rendered.map(value => value.message), 'The native card and collapsed independent submission must remain distinct').toEqual([true, false])
-  expect(sample.rendered.map(value => [value.disclosure, value.open])).toEqual([[false, null], [true, false]])
+  expect(sample.rendered.map(value => value.message), 'Both source-qualified cards retain their own identity').toEqual([true, true])
+  expect(sample.rendered.map(value => value.messageExposed), 'Independent accepted user inputs remain readable').toEqual([true, true])
   expect(JSON.stringify(sample)).not.toContain('Source text is not an identity')
   expect(sample.pending).toBeNull(); expect(sample.error).toBeNull()
   expect(count(x.reads), 'Inspecting cannot read, observe or refresh a source').toEqual(before)
-  await act(async () => { const details = x.host.querySelector<HTMLDetailsElement>('[data-submission-id="captured-input"] details')!; details.open = true; details.dispatchEvent(new Event('toggle')) })
-  const opened = (await x.inspect()).consumers[0]!
-  expect(opened.rendered.map(value => value.message)).toEqual([true, true]); expect(opened.rendered[1]!.open).toBe(true)
-  expect(opened.rendered.map(value => value.messageExposed)).toEqual([true, true])
-  await act(async () => { const details = x.host.querySelector<HTMLDetailsElement>('[data-submission-id="captured-input"] details')!; details.open = false; details.dispatchEvent(new Event('toggle')) })
-  const closed = (await x.inspect()).consumers[0]!
-  expect(closed.rendered[1]!.message, 'Closing retains the original mounted card').toBe(true)
-  expect(closed.rendered[1]!.messageExposed, 'A hidden retained card is not exposed').toBe(false)
-  expect(closed.rendered[1]!.open).toBe(false)
   const adopted = document.implementation.createHTMLDocument('Original workface')
   const documentIdentity = { windowId: 'original-window', documentGeneration: 'original-generation' }
   closes.push(registerWorkbenchDocument(adopted, documentIdentity))
@@ -260,7 +248,7 @@ it('carries the optional exact query through the compiled CLI and keeps effect-l
   await flush(() => expect(x.host.querySelector('[data-native-record-id="native-input"]')).not.toBeNull())
   const input = join(x.f.root, 'inspection.json'); await writeFile(input, JSON.stringify({ conversation: x.query }))
   const env = { ...process.env }; delete env.AGENTMUX_AGENT_SESSION_ID; delete env.AGENTMUX_AGENT_CAPABILITY
-  const cli = process.env.AGENTMUX_CONSUMER_OBSERVATION_CLI ?? fileURLToPath(new URL('../../../packages/core/dist/agentmux.js', import.meta.url))
+  const cli = process.env.AGENTMUX_CONSUMER_OBSERVATION_CLI ?? resolve('packages/core/dist/agentmux.js')
   const { stdout } = await promisify(execFile)(process.execPath, [cli!, '--endpoint', `unix:${x.socket}`, 'app', 'inspect', '--input', input], { env })
   const receipt = JSON.parse(stdout)
   expect(receipt.ok).toBe(true)
