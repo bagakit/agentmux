@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
@@ -272,10 +273,17 @@ export class WorkbenchUserDatabase {
     return 'missing'
   }
 
-  async fileStamp(): Promise<string> {
-    const stat = await lstat(this.path, { bigint: true })
-    if (!stat.isFile()) throw unavailable()
-    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
+  fileStamp(): string {
+    const file = openSync(this.path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      const stat = fstatSync(file, { bigint: true })
+      if (!stat.isFile()) throw unavailable()
+      // This owner creates rollback-journal databases. SQLite advances its header change
+      // counter on a committed page change. utimes/chmod leave that revision intact.
+      const header = Buffer.alloc(100)
+      if (readSync(file, header, 0, header.length, 0) !== header.length || !isWorkbenchUserDatabase(header)) throw unavailable()
+      return [stat.dev, stat.ino, stat.size, header.readUInt32BE(24), header.readUInt32BE(92)].join(':')
+    } finally { closeSync(file) }
   }
 
   async acknowledged(): Promise<string | undefined> {
@@ -322,9 +330,10 @@ export class WorkbenchUserDatabase {
     return this.use(metadata, options?.readOnly)
   }
 
-  async write(value: string, document: Document): Promise<Metadata> {
+  async write(value: string, document: Document, expectedFile?: string): Promise<Metadata> {
     let repeated = false
     const write = () => this.use(database => transaction(database, () => {
+      if (expectedFile !== undefined && this.fileStamp() !== expectedFile) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
       const previous = metadata(database)
       if (previous.contentDigest === digest(value) && previous.sizeBytes === Buffer.byteLength(value)) {
         repeated = true

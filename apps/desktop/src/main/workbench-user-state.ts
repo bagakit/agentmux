@@ -430,15 +430,14 @@ export class WorkbenchUserStateStore {
     let existed: boolean
     try {
       existed = await this.openDatabase()
-      await this.confirmOriginalDatabaseFile()
     }
     catch (error) { this.failed('read', error); throw error }
     try {
-      return await this.confirmReceipt(existed ? await this.database.write(value, document) : await this.database.create(value, document))
+      return await this.confirmReceipt(existed ? await this.database.write(value, document, this.confirmedDatabaseFile) : await this.database.create(value, document))
     } catch (error) {
       // A SQLite rollback can change the file stamp. Do not reuse the prior
       // receipt, or let the unknown result block the original writer's retry.
-      this.confirmedDatabaseFile = undefined
+      if ((error as NodeJS.ErrnoException).code !== 'WORKBENCH_USER_DATABASE_CHANGED') this.confirmedDatabaseFile = undefined
       this.failed('write', error)
       throw error
     }
