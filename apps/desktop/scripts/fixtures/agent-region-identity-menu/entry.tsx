@@ -53,6 +53,12 @@ const layoutCalls: { action: string; reference: unknown; query?: unknown; messag
 const layoutListeners = new Set<Parameters<typeof api.sessions.onEvent>[0]>()
 const listMessages = api.sessions.listMessages, readMessage = api.sessions.readMessage, inputMailbox = api.sessions.inputMailbox
 const onSessionEvent = api.sessions.onEvent, dispatches = api.sessions.dispatches, dispatch = api.sessions.dispatch
+const notifyLayoutMessage = api.sessions.notifyMessage
+api.sessions.notifyMessage = async (reference, messageId, operationId) => {
+  if (!layoutJournal) return notifyLayoutMessage(reference, messageId, operationId)
+  layoutCalls.push({ action: 'notify', reference: { ...reference }, messageId })
+  throw new Error('The original reminder receipt is unavailable.')
+}
 api.sessions.onEvent = listener => {
   layoutListeners.add(listener)
   const release = onSessionEvent(listener)

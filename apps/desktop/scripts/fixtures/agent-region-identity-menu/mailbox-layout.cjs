@@ -75,6 +75,23 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     assert.ok(card.avatar !== 'STRONG' && card.time && card.actions >= 2 && card.nested === 0, 'Original avatar/time and independent record actions render')
     assert.ok(!card.text.includes(original.incoming), 'Full message IDs remain in original Info rather than the list')
     await frame(width, theme, 'inbox')
+    if (width === 320) {
+      const options = `${top}.parentElement.querySelector('.composer-mailbox__notification-journal > summary')`
+      const manual = `${options}.parentElement.querySelector('[data-mailbox-notification-action="notify"]')`
+      assert.equal(await evaluate(`${options}.textContent`), 'Reminder options')
+      assert.equal(await evaluate(`${options}.parentElement.open`), false)
+      await reveal(options); await click(options)
+      await waitFor(visible(manual))
+      assert.match(await evaluate(`${manual}.textContent`), /Send manual reminder/)
+      await frame(width, theme, 'reminder-options')
+      await click(options)
+      const another = `[...${rows('inbox')}].find(row => row.textContent.includes('第25封')).parentElement`
+      const send = `${another}.querySelector('[data-mailbox-notification-action="notify"]')`
+      await reveal(send); await click(send)
+      await waitFor(`${send}.textContent.includes('Send separate notification')`)
+      assert.match(await evaluate(`${another}.querySelector('[data-mailbox-notification-action="inspect"]').textContent`), /^(Check|Refresh) receipt$/)
+      await frame(width, theme, 'manual-reminder-unknown')
+    }
     const earlier = `([...${folder('inbox')}.querySelectorAll('button')].find(n=>n.textContent==='Read earlier messages'))`
     await reveal(earlier); await click(earlier); await waitFor(`${rows('inbox')}.length===27`)
     assert.equal((await evaluate('identityMenu.mailboxLayoutFacts().calls')).filter(item => item.action === 'read').length, 0)

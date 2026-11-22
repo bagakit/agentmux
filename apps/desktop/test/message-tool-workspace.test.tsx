@@ -610,6 +610,22 @@ function notificationEvent(operationId: string, state: 'submitted' | 'not-applie
 const notifyAction = () => panel().querySelector<HTMLButtonElement>('[data-mailbox-notification-action="notify"]')!
 const receiptAction = (operation: string) => panel().querySelector<HTMLButtonElement>(`[data-notification-operation="${operation}"] [data-mailbox-notification-action="inspect"]`)!
 
+it('keeps a manual reminder available under the stopped automatic reminder status', async () => {
+  const notify = vi.spyOn(api.sessions, 'notifyMessage').mockImplementation(async (_reference, _messageId, operationId) => notificationReceipt(operationId))
+  const original = { ...notificationOriginal(), notification: { state: 'automatic-settled' as const } }
+  await received(original)
+  expect(panel().textContent).toContain('Automatic reminders stopped')
+  const disclosure = [...panel().querySelectorAll('summary')].find(item => item.textContent === 'Reminder options')!
+  expect(disclosure.parentElement?.hasAttribute('open')).toBe(false)
+  expect(disclosure.parentElement?.contains(notifyAction())).toBe(true)
+  await click(disclosure)
+  expect(notify).not.toHaveBeenCalled()
+  expect(notifyAction().textContent).toBe('Send manual reminder')
+  await click(notifyAction())
+  expect(notify).toHaveBeenCalledOnce()
+  expect(notify.mock.calls[0]?.[1]).toBe(original.envelope.messageId)
+})
+
 it('persists the original notification request identity and restores its receipt action without replay after a real Composer remount', async () => {
   const notify = vi.spyOn(api.sessions, 'notifyMessage').mockRejectedValue(new Error('Response lost before intake can be confirmed'))
   await received(); await click(notifyAction())
@@ -634,11 +650,11 @@ it('persists the original notification request identity and restores its receipt
   expect(receiptAction(operation)).toBeTruthy(); expect(notify).toHaveBeenCalledTimes(1)
 })
 
-it('offers an explicit Notify again and retains both unknown operations and their original read-only checks', async () => {
+it('separates a new reminder from checking the original unknown operation', async () => {
   const notify = vi.spyOn(api.sessions, 'notifyMessage').mockRejectedValue(new Error('Original response lost'))
   const inspect = vi.spyOn(api.sessions, 'inspectMessageNotification').mockResolvedValue({ hostId: 'local', notification: null, input: null })
   await received(); await click(notifyAction()); const first = notify.mock.calls[0]![2]
-  expect(notifyAction().textContent).toContain('Notify again')
+  expect(notifyAction().textContent).toBe('Send separate notification')
   expect(receiptAction(first)).toBeTruthy()
   await click(notifyAction()); const second = notify.mock.calls[1]![2]
   expect(first).not.toBe(second)

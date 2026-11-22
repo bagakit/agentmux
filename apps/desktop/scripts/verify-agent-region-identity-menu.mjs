@@ -127,7 +127,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   `)
   const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning||mailboxRadiusOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
   const loadedSourceInputs={},importedStyleInputs={},progressCssMutations=[],sourceMutations=[],isolatedSourceInputs=[],positioningImports={}
-  await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}, ...previewSourceAliases]},
+  await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}, {find:/^@agentmux\/client-ui\/styles\/(.+)$/, replacement:join(repository,'packages/client-ui/src/styles/$1')}, ...previewSourceAliases]},
     plugins:[{name:'record-private-renderer-inputs',enforce:'pre',async transform(source,id){
       if((id.startsWith(join(desktop,'src')+'/')||id.startsWith(join(repository,'packages/client-ui/src')+'/')||id.startsWith(fixture+'/')||
           (mailboxLayoutOwning||mailboxRadiusOwning)&&['packages/core/src','apps/host/src'].some(directory=>id.startsWith(join(repository,directory)+'/')))&&!id.includes('?'))loadedSourceInputs[id.slice(repository.length+1)]=hash(source)
