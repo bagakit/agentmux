@@ -43,27 +43,31 @@ it('opens View group details at the group overview from the actual channel menu 
   const trigger = () => document.querySelector<HTMLButtonElement>('[data-channel-entry="feishu"]')!
   await wait(() => expect(trigger()).not.toBeNull())
   await act(async () => { trigger().focus(); trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  let entry: HTMLElement | undefined
-  await wait(() => { entry = [...document.querySelectorAll<HTMLElement>('.connector-header-menu [role="menuitem"]')].find(node => node.textContent?.trim() === 'View group details'); expect(entry).toBeDefined() })
+  let groupEntry: HTMLElement | null = null
+  await wait(() => {
+    groupEntry = document.querySelector<HTMLElement>('.connector-header-menu [role="menuitem"][data-connection-action="overview"]')
+    expect(groupEntry?.getAttribute('aria-label')).toContain(binding.externalConversationId)
+  })
   const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-  await act(async () => entry!.click())
-  await wait(() => expect(dialog()?.querySelector('.connector-group-details')).not.toBeNull())
+  await act(async () => groupEntry!.click())
+  await wait(() => expect(dialog()?.querySelector('.connector-group-details')).toBeTruthy())
   expect(dialog().querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Overview')
   expect(scroll.mock.instances.some(node => (node as unknown as HTMLElement).dataset.connectionSection === 'activity')).toBe(false)
   await wait(() => expect(dialog().querySelector('.connector-group-details__identity')?.textContent).toContain('Original collaboration group'))
   const relationship = () => dialog().querySelector<HTMLElement>('[aria-label="Current conversation and group relationship"]')!
   expect(relationship().textContent).toContain('Original Mote Agent')
-  expect(relationship().textContent).toContain('This conversation')
-  expect(relationship().textContent).toContain('via Bot')
+  expect(relationship().textContent).toContain('Team bot')
+  expect(relationship().textContent).toContain('This group')
   expect(relationship().closest('.agent-connector-dialog__body')).toBeNull()
   const description = document.getElementById(dialog().closest('[role="dialog"]')!.getAttribute('aria-describedby')!)
   expect(description).not.toBeNull()
   expect(relationship().contains(description)).toBe(true)
-  expect(dialog().querySelector('.connector-group-details__header .connector-group-details__configuration')).not.toBeNull()
-  expect(dialog().querySelector('.connector-delivery-details > .connector-group-details__configuration')).toBeNull()
+  const overviewPanel = dialog().querySelector('[data-connection-panel="overview"]')!
+  expect(overviewPanel.querySelector('.connector-connection-overview')).not.toBeNull()
+  expect(dialog().querySelector('.connector-group-details__header .connector-group-details__configuration')).toBeNull()
   const overview = dialog().querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')!
   await act(async () => { overview.focus(); overview.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })) })
-  expect(document.activeElement?.textContent).toBe('Member access')
+  expect(document.activeElement?.textContent).toBe('Members')
   expect(dialog().querySelector<HTMLElement>('[data-connection-panel="overview"]')!.hidden).toBe(true)
   expect(dialog().querySelector<HTMLElement>('[data-connection-panel="members"]')!.hidden).toBe(false)
   const before = writes()
@@ -85,12 +89,12 @@ it('opens View group details at the group overview from the actual channel menu 
   expect(boundaries.closest('details:not([open])')).not.toBeNull()
   expect(relationship().textContent).toContain('Original Mote Agent')
   expect(writes()).toBe(before)
-  await f.button('Close')
+  await act(async () => dialog().querySelector<HTMLButtonElement>('[aria-label="Close group setup"]')!.click())
   await wait(() => expect(document.activeElement).toBe(trigger()))
   expect(writes()).toBe(before)
 }, 30_000)
 
-it('keeps configured paused replies-only relation and audiences visible across all four original tabs', async () => {
+it('keeps configured paused replies-only relation and audiences visible across the group tabs', async () => {
   const input = { ...f.original.input, operationId: 'recorded-clarity-bind', connectionId: f.config.connectionId, bindingId: 'original-dialog', externalConversationId: 'oc_original_dialog', scope: { ...f.original.input.scope, publication: 'future-native-user-facing' as const }, inputTarget: { kind: 'native-conversation' as const, source: f.original.input.expectedSource } }
   const saved = recordedGroupBinding(f.services.database!, input, await f.original.checkpoint({ hostId: input.executionHostId, agentSessionId: input.agentSessionId }), f.config.application, { kind: 'user', id: 'original-owner' })
   expect(saved.state).toBe('applied')
@@ -101,12 +105,14 @@ it('keeps configured paused replies-only relation and audiences visible across a
   await open()
   await wait(() => expect(dialog().querySelector('.connector-group-details__identity')?.textContent).toContain('Original collaboration group'))
   const before = writes()
-  for (const name of ['overview', 'members', 'sharing', 'joining']) {
+  for (const name of ['overview', 'members', 'sharing', 'joining', 'diagnostics']) {
     await section(name)
     const header = dialog().querySelector<HTMLElement>('.connector-group-details__header')!
     expect(header.textContent).toContain('Original Mote Agent')
     expect(header.textContent).toContain('Original collaboration group')
-    if (name === 'sharing') {
+    if (name === 'overview') {
+      await wait(() => expect(dialog().querySelector('[data-connection-panel="overview"] .connector-connection-overview')?.textContent).toContain('This group is paused'))
+    } else if (name === 'sharing') {
       const sharing = dialog().querySelector<HTMLElement>('[data-connection-panel="sharing"]')!
       expect(sharing.textContent).toContain('Paused')
       expect(sharing.textContent).toContain('Agent replies only')
