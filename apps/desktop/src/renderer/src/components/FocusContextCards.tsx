@@ -259,7 +259,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const createdAgents = created ? `Created ${created} ${created === 1 ? 'Agent' : 'Agents'}` : undefined
     const listCreationMark = Boolean(createdBy && !branch?.depth && !branch?.childCount)
     const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, 4) } as CSSProperties
-      : { display: 'flex', flexDirection: 'column', minHeight: cardHeight } as const
+      : { display: 'flex', flexDirection: 'column', minHeight: `var(--focus-card-min-height, ${cardHeight}px)` } as CSSProperties
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
     <FocusCardSlot cardKey={key} register={register} className="focus-context-card" style={branchStyle}
       data-focus-creation-depth={branch?.depth ? branch.depth : undefined} data-focus-creation-parent={branch?.childCount ? true : undefined}

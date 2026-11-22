@@ -79,6 +79,7 @@ import { useCollaborationActivity } from '../lib/use-collaboration-reading'
 import { focusListActivityKey, indexFocusListActivity, type FocusListActivity } from '../lib/focus-list-activity'
 
 const ThemeActionSearchIcon = semanticIconComponent('action.search')
+const ClearSearchIcon = semanticIconComponent('action.close')
 const ConversationSearchIcon = semanticIconComponent('object.conversation')
 const ThemeObjectTeamIcon = semanticIconComponent('object.team')
 const WorkfacesIcon = semanticIconComponent('object.tab')
@@ -447,16 +448,34 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const regions = new Map(searchCatalog.regions.map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
     const catalogTabs = new Map(searchCatalog.tabs.map(tab => [tab.tabId, tab]))
     const zones = new Map(searchCatalog.zones.map(zone => [zone.zoneId, zone]))
+    const spaces = new Map(searchCatalog.spaces.map(space => [space.spaceId, space]))
+    const spacesByZone = new Map<string, typeof searchCatalog.spaces[number][]>()
+    for (const binding of searchCatalog.bindings) {
+      const space = spaces.get(binding.spaceId)
+      if (!space) continue
+      const bound = spacesByZone.get(binding.zoneId) ?? []
+      bound.push(space)
+      spacesByZone.set(binding.zoneId, bound)
+    }
     const descriptions = new Map<string, string>()
     const locations = new Map(searchResult.locations.map(location => {
       const ref = location.reference, region = regions.get(JSON.stringify([ref.tabId, ref.regionId]))
-      const hostId = region?.execution?.hostId ?? zones.get(catalogTabs.get(ref.tabId)?.zoneId ?? '')?.hostId
+      const catalogTab = catalogTabs.get(ref.tabId), zone = catalogTab?.zoneId ? zones.get(catalogTab.zoneId) : undefined
+      const hostId = region?.execution?.hostId ?? zone?.hostId
       const workspace = config?.workspaces.find(item => item.id === ref.displayWorkspaceId && item.hostId === hostId)
       const host = config?.hosts.find(item => item.id === hostId), layout = layouts[ref.displayWorkspaceId]
       const index = layout ? groupIds(layout.root).indexOf(ref.groupId) : -1
-      descriptions.set(location.address, `${workspace?.name ?? 'Original workspace'} · ${host?.label ?? hostId ?? 'Host unconfirmed'} · ${index >= 0 ? `Group ${index + 1}` : 'Group unconfirmed'}`)
+      const boundSpaces = zone ? spacesByZone.get(zone.zoneId) ?? [] : []
+      const namedSpaces = boundSpaces.filter(space => (space.kind === 'mote' || space.kind === 'topic') && space.name.trim())
+      const confirmedSpaceName = namedSpaces.length === 1 ? namedSpaces[0]!.name.trim()
+        : boundSpaces.length === 1 ? boundSpaces[0]!.name.trim() || undefined : undefined
+      const placeLabel = confirmedSpaceName && confirmedSpaceName !== workspace?.name
+        ? confirmedSpaceName
+        : workspace?.name ?? 'Original workspace'
+      descriptions.set(location.address, `${placeLabel} · ${host?.label ?? hostId ?? 'Host unconfirmed'} · ${index >= 0 ? `Group ${index + 1}` : 'Group unconfirmed'}`)
       const name = hostId && location.sessionId && (location.kind === 'agent' || location.kind === 'terminal')
-        ? names.get(focusSearchContextKey(hostId, location.sessionId, location.kind)) : undefined
+        ? names.get(focusSearchContextKey(hostId, location.sessionId, location.kind))
+        : location.kind === 'file' ? region?.file?.zoneRelativePath || undefined : undefined
       const ids = [ref.regionId, ref.tabId, location.sessionId]
       return [location.address, focusSearchResultName(name, ids) ?? focusSearchResultName(tabs[ref.tabId]?.name, ids)] as const
     }))
@@ -711,9 +730,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   const leadingResults = coordinationResults.length || moteChoices ? <>
       {coordinationResults.length ? <section className="focus-coordination-results" aria-label="Matching Mote coordination contexts">
-        <header><strong>Mote coordination</strong><span>{coordinationResults.length}</span><small>Independent coordination focus</small></header>
-        <WorkbenchPresentationContext.Provider value={cardPresentation}><div>
-          <FocusContextCards list={list} contexts={[...coordinationResults].sort(compareCards)} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={visible && documentActive}
+        <header><strong>Mote coordination</strong><span className="focus-coordination-results__count">{coordinationResults.length}</span><small>Independent coordination focus</small></header>
+        <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-coordination-results__body">
+          <FocusContextCards list={list} replyLines={replyLines} contexts={[...coordinationResults].sort(compareCards)} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={visible && documentActive}
             selectedId={selectedMoteId} goalLinks={goalLinks} identities={contextIdentities} activity={listActivity} onSelect={openMoteContext} />
         </div></WorkbenchPresentationContext.Provider>
       </section> : null}
@@ -744,9 +763,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
               <label className="global-board-search"><ThemeActionSearchIcon size={13} /><TextInput ref={searchRef} aria-label="Search contexts" placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Enter searches case-sensitive text in retained conversations." onKeyDown={event => {
                 if (event.nativeEvent.isComposing) return
                 if (event.key === 'Enter') { event.preventDefault(); startHistorySearch() }
-                if (event.key === 'Escape' && historyOpen) { event.preventDefault(); event.stopPropagation(); closeHistorySearch() }
-              }} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-              {trimmedQuery ? <button type="button" className="focus-search-history-trigger" aria-label="Search retained conversation text" title="Search conversations · Enter" onClick={event => startHistorySearch(event.currentTarget)}><ConversationSearchIcon size={13} /></button> : null}
+                if (event.key === 'Escape') {
+                  if (historyOpen) { event.preventDefault(); event.stopPropagation(); closeHistorySearch() }
+                  else if (query) { event.preventDefault(); event.stopPropagation(); setQuery('') }
+                }
+              }} value={query} onChange={(event) => setQuery(event.target.value)} />{query ? <button type="button" className="focus-search-clear" aria-label="Clear search" title="Clear search · Esc" onClick={event => { event.preventDefault(); event.stopPropagation(); setQuery(''); searchRef.current?.focus({ preventScroll: true }) }}><ClearSearchIcon size={12} aria-hidden="true" /></button> : null}</label>
+              {trimmedQuery ? <button type="button" className="focus-search-history-trigger" aria-label="Search retained conversation text" title="Search conversations · Enter" onClick={event => startHistorySearch(event.currentTarget)}><ConversationSearchIcon size={13} aria-hidden="true" /><span className="focus-search-history-trigger__label">History</span></button> : null}
             </>}
             options={filterOptions} />
           <FocusScanActions active={taskScanVisible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} />
