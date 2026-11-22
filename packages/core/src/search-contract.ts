@@ -1,6 +1,6 @@
 import type { AmuxObjectLinkTarget } from './sharing.js'
 import type { AgentSessionHistoryReadPage } from './session-history-read-codec.js'
-import type { AgentSessionHistorySource } from './types.js'
+import type { AgentProviderId, AgentSessionHistorySource } from './types.js'
 import type { AgentMuxSearchLocation, AgentMuxSearchMetadata } from './search-metadata.js'
 
 export type AgentMuxSearchInput = {
@@ -20,7 +20,7 @@ export type AgentMuxSearchTarget =
 export const agentMuxSearchTargetKey = (target: AgentMuxSearchTarget) => JSON.stringify([target.kind, target.hostId ?? null,
   target.kind === 'goal' ? [target.runtimeId, target.namespace, target.goalId, target.section ?? null] : target.kind === 'agent' ? target.agentSessionId : target.kind === 'terminal' ? target.terminalId : target.kind === 'project' ? target.projectId : target.kind === 'workspace' ? target.workspaceId : target.kind === 'topic' || target.kind === 'mote' ? target.topicId : target.kind === 'space' ? target.spaceId : target.kind === 'zone' ? target.zoneId : target.kind === 'tab' ? target.tabId : target.kind === 'region' ? target.regionId : target.kind === 'capsule' ? target.capsuleId : target.topicId])
 export type AgentMuxSearchObjectHit = { kind: 'object'; target: AgentMuxSearchTarget; name: string; locations: AgentMuxSearchLocation[] }
-export type AgentMuxSearchHistoryReference = { hostId: string; sourceHostId: string; agentSessionId: string; source: 'captured' | 'native' }
+export type AgentMuxSearchHistoryReference = { hostId: string; sourceHostId: string; agentSessionId: string; source: 'captured' | 'native'; providerId?: AgentProviderId }
 export type AgentMuxSearchHistoryHit = { kind: 'history'; reference: AgentMuxSearchHistoryReference; page: AgentSessionHistoryReadPage }
 export type AgentMuxSearchHit = AgentMuxSearchObjectHit | AgentMuxSearchHistoryHit
 export type AgentMuxSearchIssue = { source: string; hostId?: string; agentSessionId?: string; nativeSource?: AgentSessionHistorySource; code: string; message: string; recovery: string }

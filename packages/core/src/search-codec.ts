@@ -72,7 +72,7 @@ export function parseAgentMuxSearchPage(value: unknown, input: AgentMuxSearchInp
     const h = rpcRecord(hit, undefined, 'CONTROL_PROTOCOL_ERROR')
     if (h.kind === 'history' && input.mode === 'history') {
       rpcRecord(h, ['kind', 'reference', 'page'], 'CONTROL_PROTOCOL_ERROR')
-      const ref = rpcRecord(h.reference, ['hostId', 'sourceHostId', 'agentSessionId', 'source'], 'CONTROL_PROTOCOL_ERROR')
+      const ref = rpcRecord(h.reference, ['hostId', 'sourceHostId', 'agentSessionId', 'source', 'providerId'], 'CONTROL_PROTOCOL_ERROR')
       if (![ref.hostId, ref.sourceHostId, ref.agentSessionId].every(id) || (typeof ref.source !== 'string' || !['captured', 'native'].includes(ref.source)) ||
         input.hostId && ref.hostId !== input.hostId || input.agentSessionId && ref.agentSessionId !== input.agentSessionId || input.source && ref.source !== input.source) return bad()
       const original = rpcRecord(h.page, undefined, 'CONTROL_PROTOCOL_ERROR')
@@ -81,6 +81,7 @@ export function parseAgentMuxSearchPage(value: unknown, input: AgentMuxSearchInp
       const entry = page.items[0]
       const recordId = input.kind === 'user-message' ? page.userMessages?.[0]?.rawId : entry?.kind === 'item' ? entry.item.id : undefined
       if (!recordId || input.kind === 'user-message' && page.sourceHostId !== ref.sourceHostId) return bad()
+      if (ref.providerId !== undefined && (input.kind !== 'user-message' || !id(ref.providerId) || ref.source === 'native' && ref.providerId !== page.nativeSource?.providerId)) return bad()
       const key = JSON.stringify([ref.hostId, ref.agentSessionId, ref.source, page.nativeSource, recordId])
       if (seen.has(key)) return bad(); seen.add(key)
     } else if (h.kind === 'object' && input.mode === 'metadata') {

@@ -192,7 +192,9 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
         if (page.nextCursor && page.nextCursor === position.sourceCursor) throw new AgentMuxError('The original history continuation did not advance.', 'CONTROL_PROTOCOL_ERROR')
         result.coverage.examined += page.scan.examined
         if (page.items.length || page.userMessages?.length) {
-          const hit = { kind: 'history' as const, reference: { hostId: source.hostId, sourceHostId: source.sourceHostId, agentSessionId: source.agentSessionId, source: source.source }, page }
+          const providerId = kind === 'user-message' ? page.nativeSource?.providerId ?? source.providerId : undefined
+          const hit = { kind: 'history' as const, reference: { hostId: source.hostId, sourceHostId: source.sourceHostId, agentSessionId: source.agentSessionId, source: source.source,
+            ...(providerId ? { providerId } : {}) }, page }
           if (size({ ...result, hits: [...result.hits, hit], nextCursor: cursor() }) > maxBytes) throw new AgentMuxError('The original source exceeded its negotiated search envelope.', 'CONTROL_PROTOCOL_ERROR')
           result.hits.push(hit)
         }

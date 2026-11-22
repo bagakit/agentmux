@@ -57,12 +57,14 @@ export function createAgentMuxSearchObservationOwner<C extends AgentMuxSearchRea
       const discovery = await discover(input, context), sources: AgentMuxSearchSource[] = [], issues = [...discovery.issues]
       for (const { hostId, original } of discovery.descriptors) {
         const reference = { hostId, sourceHostId: original.hostId, agentSessionId: original.agentSessionId }
-        if (input.source !== 'native') sources.push({ ...reference, source: 'captured' })
+        if (input.source !== 'native') sources.push({ ...reference, source: 'captured',
+          ...(input.kind === 'user-message' && original.history?.providerId ? { providerId: original.history.providerId } : {}) })
         if (input.source !== 'captured') {
           const history = original.history
           const current = history?.nativeHandle
           if (current && (input.kind !== 'user-message' || current.kind === 'provider')) {
-            sources.push({ ...reference, source: 'native', nativeSource: { providerId: history.providerId, nativeSessionId: current.sessionId } })
+            const providerId = input.kind === 'user-message' && current.kind === 'provider' ? current.providerId : history.providerId
+            sources.push({ ...reference, source: 'native', nativeSource: { providerId, nativeSessionId: current.sessionId } })
           }
           else issues.push({ source: 'native', hostId, agentSessionId: original.agentSessionId, code: 'AGENT_NATIVE_HISTORY_UNAVAILABLE',
             message: 'This original Session has no confirmed retained native locator; its captured text remains searchable.', recovery: 'Inspect this exact Session native source and retry; do not replace or restore its Run to search.' })
