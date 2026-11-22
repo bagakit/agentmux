@@ -28,7 +28,7 @@
 
 - Composer 属于 Agent Session Region，不属于 Activity。Agent 的 Terminal 与 Activity 只是同一 Session 的两种投影；切换投影时 Composer 必须保持挂载，不能清空未发送草稿。
 - Activity 区分机器事件与对话记录：连续的 native-hook 机器步骤折叠为一条“N steps”摘要；展开后仅把字节完全相同的重复步骤合为一行并标 xN，工具调用的 argv 默认折叠、按需展开。折叠按真实 kind 区分机器步骤，Agent 回复不因来自 native-hook 而被卷入机器摘要；原消息与已展开内容保持。共同消息的方向、气泡、头像和正文密度唯一见[《用户消息气泡的内文密度》](../presentation/conversation-mode.md#消息布局与身份密度)，机器行与节点尺寸见[《密度预算》](../presentation/shared-rules.md#密度预算)，身份色见[《对话身份色与语义色》](../presentation/agent-capabilities-and-messaging.md#对话身份色与语义色)。
-- 每个 Agent Region 都显示同一个 Composer。Agent 尚在启动、已经断连、退出或中断时仍显示，但在 Agent Run 不可交互时禁用；Raw Terminal 永远不显示 Agent Composer。
+- Agent 启动、断连或退出时保留原 Region 的 Composer 和草稿。编辑、提交和请求恢复各按[输入、草稿与提交意图](conversation-input.md#输入草稿与提交意图)处理。Raw Terminal 直接使用终端输入。
 - **对话体与顶部参与者轨共用头像和身份**。顶部同时保留说话人与本会话执行 Agent 两个身份语义，合为一排参与者头像，成员菜单分别标明本会话与发送者。执行／空闲另用状态轨表达，不让身份出现频次冒执行强度。
   - **作者是开放身份集合。** 人类、本会话 Agent 与其他 Agent 均使用已记录的作者事实；事件 `kind` 表达消息类型，不能反推作者。显示名、头像、正文方向与属性沿同一身份解析，来源未知保未知，不从消息内声明认证作者。
   - **身份与执行分别回答问题**。参与者轨回答是谁在说话，状态轨回答本 Session 已记录的执行、空闲或等待区间；二者共享真实时间基准与定位，不因视觉合排混淆作者或工作状态。

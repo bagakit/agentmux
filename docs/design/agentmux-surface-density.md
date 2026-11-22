@@ -61,4 +61,4 @@
 
 ## 更新与保全
 
-新约束原位合入所属专题，同一事实只定义一次，其他正文链接到 owner。入口只维护主题导航，不按日期、Task 或聊天轮次追加完整需求。修改步骤与检查见[完成一次文档修改](../guides/document-truth-and-maintenance.md#完成一次文档修改)，过程资料的留存边界见[过程目录](../process-directories.md)。
+呈现专题的选址、来源核对与更新步骤见[文档事实与维护规范](../guides/document-truth-and-maintenance.md#完成一次文档修改)。

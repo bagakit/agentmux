@@ -37,6 +37,7 @@
 | Provider 能力、语义身份、注入上下文、命名与输入环境 | [Provider、身份与输入能力](behavior/agent-capabilities-and-messaging.md) |
 | Agent Hook 的用途、配置隔离、运行器生命周期与各 Provider 取舍 | [Agent Hook](behavior/agent-hooks.md) |
 | A2A 发现、广播、双向事件、spawn、消息投递与协作责任 | [A2A 协作与可观测性](behavior/a2a-collaboration.md) |
+| 内置 Prompt 的来源、发送端与设置中的协议参考 | [AMUX 协议与内置 Prompt](behavior/amux-protocols.md) |
 | amux 可读信封、业务标记、内容分享与对象链接的格式 | [amux 格式协议](../specs/amux-protocol.md) |
 | ordered bytes、连续历史阅读、几何和相关成本 | [Terminal、历史与成本](behavior/terminal-reading.md) |
 | 协议、导航、自动化、控制交接与批准 | [Browser 工作面](behavior/browser-workface.md) |
@@ -54,4 +55,4 @@
 
 ## 更新与保全
 
-新约束原位合入所属专题，同一事实只定义一次，其他正文链接到 owner。入口只维护主题导航，不按日期、Task 或聊天轮次追加完整需求。修改步骤与检查见[完成一次文档修改](../guides/document-truth-and-maintenance.md#完成一次文档修改)，过程资料的留存边界见[过程目录](../process-directories.md)。
+行为专题的选址、来源核对与更新步骤见[文档事实与维护规范](../guides/document-truth-and-maintenance.md#完成一次文档修改)。
