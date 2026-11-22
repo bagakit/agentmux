@@ -1,6 +1,5 @@
-import type { AgentInputImageReference, AgentInputMoteSource, AgentInputSubmissionObservation, AgentPromptInputKey } from '@agentmux/core'
-import { conversationRecordId, type ConversationItemRef } from '@agentmux/core/conversation'
-import { agentPromptLogicalInputId } from '@agentmux/core/prompt-condition'
+import type { AgentInputImageReference, AgentInputMoteSource, AgentInputSubmissionObservation, AgentPromptInputKey, AgentSessionUserMessage } from '@agentmux/core'
+import { conversationInputIdentity, conversationRecordId, projectSessionInputs, type ConversationItemRef } from '@agentmux/core/conversation'
 import type { AgentMuxSearchHistoryHit } from '@agentmux/core/search'
 import { localInputPresentation, type LocalRetainedInput } from '../lib/local-retained-inputs'
 import type { WorkbenchInputArchiveEntry } from '../lib/workbench-input-archive'
@@ -28,6 +27,10 @@ export type InputHistoryRecord = {
   sourceHostId?: string | undefined
   providerId?: string | undefined
   moteSource?: AgentInputMoteSource | undefined
+  moteSourceFrom?: 'core' | 'desktop' | undefined
+  message?: AgentSessionUserMessage
+  fullTextLoaded?: true
+  historyEvidenceIds?: readonly string[]
   resources?: readonly string[] | undefined
   hasOriginalResources?: boolean | undefined
   route?: { hostId: string; agentSessionId: string } | undefined
@@ -36,13 +39,13 @@ export type InputHistoryRecord = {
   local?: LocalRetainedInput
   observation?: AgentInputSubmissionObservation['observation'] | undefined
   inputIdentity?: string | undefined
-  sameEvent?: string | undefined
 }
 
 const localId = (input: LocalRetainedInput) => JSON.stringify(['local', input.key, input.entry?.operationId])
-const recordId = (route: string, original: ConversationItemRef) => JSON.stringify([route, conversationRecordId(original)])
+export const inputHistoryRecordId = (route: string, original: ConversationItemRef) => JSON.stringify([route, conversationRecordId(original)])
+const scopedIdentity = (hostId: string, groupId: string) => JSON.stringify([hostId, groupId])
 const inputIdentity = (hostId: string, key: AgentPromptInputKey) =>
-  JSON.stringify([hostId, key.agentSessionId, key.expectedRun.runId, key.kind, agentPromptLogicalInputId(key), key.attemptId ?? null])
+  scopedIdentity(hostId, `input:${conversationInputIdentity(hostId, key)}`)
 
 function localStatus(input: LocalRetainedInput): Status {
   const entry = input.entry
@@ -75,36 +78,31 @@ function fromLocal(input: LocalRetainedInput): InputHistoryRecord {
   return {
     id: localId(input), text: input.text, originalText: input.text, images: entry?.inputImages, at: entry?.enqueuedAt,
     status: localStatus(input), source: entry ? 'Desktop queue' : 'Desktop draft', route: input.target,
-    moteSource: entry?.moteSource, hasOriginalResources: Boolean(entry?.browserInput),
+    moteSource: entry?.moteSource, moteSourceFrom: entry?.moteSource ? 'desktop' : undefined, hasOriginalResources: Boolean(entry?.browserInput),
     ...(entry ? {} : { draftKey: input.key }), local: input, observation: receipt?.observation, inputIdentity: identity,
   }
 }
 
 export function observedInputHistory(hits: readonly AgentMuxSearchHistoryHit[]): InputHistoryRecord[] {
   return hits.flatMap(({ reference, page }) => (page.userMessages ?? []).flatMap(message => {
-    if (message.author.kind === 'agent') return []
     const source = message.source, native = source.kind === 'native'
     const route = { hostId: reference.hostId, agentSessionId: reference.agentSessionId }
     const original = message.sourceRecord?.record ?? { hostId: reference.sourceHostId, agentSessionId: reference.agentSessionId,
       source: native ? { kind: 'native' as const, providerId: source.providerId, nativeSessionId: source.nativeSessionId, recordId: source.recordId }
         : { kind: 'captured' as const, recordId: source.submissionId } }
-    const adopted = message.conversation?.adoptedInput?.key
-    const key = message.inputRef ?? adopted
-    const status = adopted ? submissionStatuses.admitted : message.inputSubmission ? submissionStatuses[message.inputSubmission.status]
+    const status = message.inputSubmission ? submissionStatuses[message.inputSubmission.status]
       : message.deliveryStatus === 'failed' ? { filter: 'other' as const, label: 'Record failed' }
         : { filter: 'other' as const, label: 'Recorded · delivery unknown' }
     return [{
-      id: recordId(route.hostId, original), text: message.content,
+      id: inputHistoryRecordId(route.hostId, original), text: message.content,
       originalText: native ? message.contentParts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n') : message.content,
       images: message.inputImages, at: message.recordedAt, status, source: native ? `${source.providerId} history` : source.channel ?? 'Captured history',
       route, original, sourceHostId: reference.sourceHostId,
       providerId: reference.providerId ?? (native ? source.providerId : undefined),
-      moteSource: message.moteSource,
-      resources: message.contentParts.flatMap(part => part.kind === 'resource' ? [part.label || part.resourceType] : []),
+      moteSource: message.moteSource, moteSourceFrom: message.moteSource ? 'core' : undefined, message,
+      resources: message.contentParts.flatMap(part => part.kind === 'resource' && part.resourceType !== 'text' ? [part.label || part.resourceType] : []),
       hasOriginalResources: Boolean(message.inputContext),
       observation: message.inputSubmission?.observation,
-      inputIdentity: key ? inputIdentity(route.hostId, key) : undefined,
-      sameEvent: message.conversation?.sameEvent ? recordId(route.hostId, message.conversation.sameEvent) : undefined,
     }]
   }))
 }
@@ -123,31 +121,53 @@ export function inputHistoryFeed(local: readonly LocalRetainedInput[], archive: 
     const record = fromLocal(input)
     localRecords.set(record.id, record)
   }
-  const capturedByInput = new Map(history.flatMap(record =>
-    record.original?.source.kind === 'captured' && record.inputIdentity ? [[record.inputIdentity, record] as const] : []))
-  const capturedByEvent = new Map(history.flatMap(record =>
-    record.original?.source.kind === 'captured' && record.sameEvent ? [[record.sameEvent, record] as const] : []))
-  const adoptedRecords = new Set<string>(), duplicateEvents = new Set<string>()
-  for (const record of history) {
-    if (record.original?.source.kind !== 'native') continue
-    const captured = capturedByEvent.get(record.id) ?? (record.inputIdentity ? capturedByInput.get(record.inputIdentity) : undefined)
-    if (!captured) continue
-    duplicateEvents.add(record.id)
-    if (record.status.filter === 'confirmed') adoptedRecords.add(captured.id)
+  const indexedLocal = new Map<string, InputHistoryRecord | null>()
+  for (const record of localRecords.values()) if (record.inputIdentity) {
+    indexedLocal.set(record.inputIdentity, indexedLocal.has(record.inputIdentity) ? null : record)
   }
-  const indexedLocal = new Map([...localRecords.values()].flatMap(record =>
-    record.inputIdentity ? [[record.inputIdentity, record] as const] : []))
-  const originals = history.filter(record => !duplicateEvents.has(record.id)).map(record => {
-    const retained = record.inputIdentity ? indexedLocal.get(record.inputIdentity) : undefined
+  const sources = new Map<string, { hostId: string; sourceHostId: string; agentSessionId: string; messages: AgentSessionUserMessage[] }>()
+  const byMessage = new Map<AgentSessionUserMessage, InputHistoryRecord>()
+  for (const record of history) {
+    if (!record.message || !record.route || !record.sourceHostId) continue
+    const { hostId, agentSessionId } = record.route, sourceHostId = record.sourceHostId
+    const key = JSON.stringify([hostId, sourceHostId, agentSessionId])
+    const source = sources.get(key)
+    if (source) source.messages.push(record.message)
+    else sources.set(key, { hostId, sourceHostId, agentSessionId, messages: [record.message] })
+    byMessage.set(record.message, record)
+  }
+  const originals: InputHistoryRecord[] = []
+  for (const source of sources.values()) for (const group of projectSessionInputs(source)) {
+    if (group.author.kind === 'agent') continue
+    const visible = group.messages.filter(message => message.author.kind !== 'agent')
+    const captured = visible.find(message => message.source.kind === 'captured')
+    const selected = group.primary && group.primary.author.kind !== 'agent' ? group.primary : visible[0]
+    if (!selected) continue
+    const record = byMessage.get(selected)!
+    // Keep the already-read card identity when its exact native representation arrives.
+    const capture = captured ? byMessage.get(captured) : undefined
+    const related = visible.map(message => byMessage.get(message)!)
+    const key = scopedIdentity(source.hostId, group.id)
+    const retained = indexedLocal.get(key)
     if (retained) localRecords.delete(retained.id)
-    return {
+    const location = record.moteSource ? record : related.find(item => item.moteSource) ?? retained
+    const images = [...record.images ?? [], ...related.filter(item => item !== record).flatMap(item => item.images ?? []), ...retained?.images ?? []]
+    const receipt = related.find(item => item.message?.inputSubmission) ??
+      (retained?.local?.entry?.inputReceipt?.persistence === 'confirmed' ? retained : undefined)
+    originals.push({
       ...record,
+      id: capture?.id ?? record.id,
+      historyEvidenceIds: related.map(item => item.id),
+      at: record.at ?? capture?.at ?? retained?.at,
+      images: images.length ? images.sort((a, b) => a.start - b.start) : undefined,
+      resources: related.flatMap(item => item.resources ?? []),
+      moteSource: location?.moteSource, moteSourceFrom: location?.moteSourceFrom,
       ...(retained?.local ? { local: retained.local } : {}),
-      // The exact local submission can still own a resource which its history page does not project.
-      hasOriginalResources: record.hasOriginalResources || retained?.hasOriginalResources || Boolean(retained?.images?.length),
-      status: adoptedRecords.has(record.id) ? submissionStatuses.admitted : record.status,
-    }
-  })
+      hasOriginalResources: Boolean(retained?.hasOriginalResources || related.some(item => item.hasOriginalResources)),
+      status: group.nativeAdmitted ? submissionStatuses.admitted : receipt?.status ?? capture?.status ?? record.status,
+      observation: receipt?.observation ?? record.observation,
+    })
+  }
   return [...originals, ...localRecords.values()].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity))
 }
 
@@ -162,7 +182,8 @@ export function describeInputHistoryRecord(record: InputHistoryRecord, options?:
 export function blockableInputPhrase(record: InputHistoryRecord, presentation = describeInputHistoryRecord(record)): string | undefined {
   if (record.status.filter === 'draft' || record.status.filter === 'pending' ||
     (!record.original && !record.local?.entry?.archived) ||
-    record.hasOriginalResources || record.resources?.length || record.images?.length || presentation.hasResources) return
+    record.hasOriginalResources || record.resources?.length || record.images?.length || presentation.hasResources ||
+    (!record.fullTextLoaded && record.message?.contentParts.some(part => part.kind === 'resource' && part.resourceType === 'text'))) return
   return record.text.trim() || undefined
 }
 

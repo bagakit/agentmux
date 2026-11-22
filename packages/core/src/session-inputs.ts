@@ -5,7 +5,7 @@ import { recordedConversationAuthor } from './conversation-author.js'
 import { externalConversationAuthor } from './external-conversation.js'
 import {
   conversationInputAdoptionEdges, conversationInputIdentity, conversationInputKey, conversationRecordAnchors,
-  conversationRecordAuthor, conversationRecordId, conversationSameEventTarget, conversationValuesEqual,
+  conversationRecordAuthor, conversationRecordId, conversationSameEventTarget, conversationValuesEqual, mergeConversationInputAdoptionContexts,
   type ConversationAuthor, type ConversationInputRecord, type ConversationSourceRecord
 } from './conversation-stream.js'
 
@@ -15,6 +15,7 @@ export type SessionInputGroup = {
   messages: readonly AgentSessionUserMessage[]
   mailbox: readonly AgentInputMailboxItem[]
   author: ConversationAuthor
+  nativeAdmitted?: true
 }
 
 /** Original typed attribution only; journal reading never authenticates an unknown sender. */
@@ -77,12 +78,12 @@ export function projectSessionInputs(input: {
     if (!current) records.set(record.id, record)
     return record
   })
-  const contexts = canonical.flatMap(entity => entity.event.inputAdoption ? [entity.event.inputAdoption] : [])
   const known = [...records.values()]
-  const adoption = conversationInputAdoptionEdges(known, {
-    witnesses: contexts.flatMap(context => context.witnesses), ...(contexts.some(context => context.unconfirmed) ? { unconfirmed: true } : {})
-  })
+  const adoption = conversationInputAdoptionEdges(known, mergeConversationInputAdoptionContexts(
+    canonical.map(entity => ({ records: entity.records, context: entity.event.inputAdoption }))
+  ))
   const targets = new Map<string, string>()
+  const admittedRecords = new Set<string>()
   for (const record of known) {
     const target = conversationSameEventTarget(record, record.reference?.source.kind === 'native' ? record.reference.source : undefined, adoption.targets.get(record.id))
     if (target) targets.set(record.id, conversationRecordId(target))
@@ -99,13 +100,18 @@ export function projectSessionInputs(input: {
   }
   // Native adoption remains qualified by the shared matcher, including unseen retained witnesses.
   if (!adoption.unconfirmed) for (const [key, candidates] of adoption.byKey) {
-    if (!adoption.ambiguous.has(key) && candidates.length === 1 && candidates[0]!.key) addKey(conversationRecordId(candidates[0]!.record), key)
+    const candidate = candidates[0]
+    if (!adoption.ambiguous.has(key) && !adoption.unconfirmedKeys.has(key) && candidates.length === 1 && candidate?.key) {
+      const id = conversationRecordId(candidate.record)
+      addKey(id, key)
+      admittedRecords.add(id)
+    }
   }
   const groupId = (record: ConversationInputRecord): string => {
     const anchor = anchors.get(record.id) ?? record.id, identities = keys.get(anchor)
     return identities?.size === 1 ? `input:${identities.values().next().value!}` : `record:${anchor}`
   }
-  type Group = { id: string; messages: AgentSessionUserMessage[]; mailbox: AgentInputMailboxItem[]; authors: ConversationAuthor[] }
+  type Group = { id: string; messages: AgentSessionUserMessage[]; mailbox: AgentInputMailboxItem[]; authors: ConversationAuthor[]; nativeAdmitted?: true }
   const groups = new Map<string, Group>()
   const group = (id: string) => {
     let value = groups.get(id)
@@ -116,6 +122,7 @@ export function projectSessionInputs(input: {
     const record = queries[index], id = record ? groupId(record) : `message:${JSON.stringify([hostId, message.agentSessionId, message.id, message.sourceRecord ?? null])}`
     const value = group(id)
     value.messages.push(message); value.authors.push(message.author)
+    if (record?.original.kind === 'native' && admittedRecords.has(record.id)) value.nativeAdmitted = true
   })
   for (const record of originals.values()) {
     const value = groups.get(groupId(record))
@@ -137,7 +144,7 @@ export function projectSessionInputs(input: {
       ))) authors.push(author)
       if (authors.length > 1) break
     }
-    return { id: value.id, primary: value.messages.find(message => message.source.kind === 'native') ?? value.messages[0] ?? null,
+    return { id: value.id, ...(value.nativeAdmitted ? { nativeAdmitted: true as const } : {}), primary: value.messages.find(message => message.source.kind === 'native') ?? value.messages[0] ?? null,
       messages: value.messages, mailbox: value.mailbox, author: authors.length === 1 ? authors[0]! : { kind: 'unknown' as const } }
   })
 }
