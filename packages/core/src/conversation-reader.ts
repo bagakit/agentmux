@@ -42,8 +42,9 @@ type Batch = { index: number; offset: number;
 type Cursor = ConversationRef & { processDetails?: 'deferred'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
   through?: ConversationCheckpoint; recover?: ConversationCheckpoint; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; direction?: 'newer'; preserveCurrent?: true; unchanged?: true; ranges?: true }
 type HistoryPosition = { position: Position; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
-  native?: { witness: string; first: string; last: string; count: number; membership?: string };
+  native?: { witness: string; first: string; last: string; count: number; membership?: string; ids?: readonly string[] };
   captured?: { first: number; last: number; count: number; membership?: string };
+  revisions?: Readonly<Record<string, { range: NativeLiveRange; revision: string }>>
   head?: { page: NativeReadingPage; rows: ConversationSourceRecord[] }
   live?: { native?: NativeLiveReceipt; captured?: CapturedLiveMember[] };
   supplemental?: Readonly<Record<string, SupplementalMember>> }
@@ -60,14 +61,16 @@ type RelativeFrame = { update: ConversationRelativeUpdate; items: (ConversationU
 type Snapshot = { rows: ConversationSourceRecord[]; batch: Batch; units: CompleteUnit[]; deferredUnits?: ConversationUnit[]; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; relative?: RelativeFrame;
   requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationSourceRecord[]; navigation: ReturnType<typeof historyNavigation> }
-type ReadingView = ConversationRef & { processDetails?: 'deferred'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationSourceRecord[];
+/** Accepted source position. The view's lookup borrows the ID and witness of its measured history page. */
+type NativeLocation = { witness: string; offset: number }
+type ReadingView = ConversationRef & { nativeLocations: Map<string, NativeLocation>; processDetails?: 'deferred'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationSourceRecord[];
   checkpoint: ConversationFrontier; snapshots: Map<string, Snapshot>; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; capturedBodyGap?: CapturedBodyGap; inputWitnesses: ConversationInputWitnessIndex }
 /** Temporary views live until their explicit release or this Reader owner's disposal.
  * Stopping observation parks a workface; unrelated reads cannot expire its continuation. */
 export class ConversationReaderState {
   private readonly views = new Map<string, ReadingView>()
   create(ref: ConversationRef, checkpoint: ConversationFrontier, processDetails?: 'deferred'): ReadingView {
-    const view: ReadingView = { ...ref, ...(processDetails ? { processDetails } : {}), id: mintObjectId(), scope: checkpoint.scope, revision: 0, rows: [], history: [], checkpoint, snapshots: new Map(), outside: { older: null, newer: null }, inputWitnesses: new ConversationInputWitnessIndex() }
+    const view: ReadingView = { ...ref, ...(processDetails ? { processDetails } : {}), id: mintObjectId(), scope: checkpoint.scope, revision: 0, rows: [], history: [], nativeLocations: new Map(), checkpoint, snapshots: new Map(), outside: { older: null, newer: null }, inputWitnesses: new ConversationInputWitnessIndex() }
     this.views.set(view.id, view); return view
   }
   get(id: string, ref: ConversationRef, scope: ConversationFrontier['scope']): ReadingView {
@@ -556,6 +559,59 @@ async function replaySupplementalUpdates(ref: ConversationRef, port: Conversatio
   }
   for (const index of unavailableIndexes.sort((left, right) => right - left)) rows.splice(index, 1)
 }
+async function replayNativeRange(ref: ConversationRef, port: ConversationReaderPort, witness: string, positions: ReadonlyMap<string, number>,
+  originals: Map<number, ConversationSourceRecord>, range: NativeLiveRange, selected?: ReadonlySet<number>) {
+  for (let cut = range.from, more = true; more;) {
+    const page = await port.nativeChanges(cut, LIVE_SPAN_RECORDS, range.through)
+    if (page.hostId !== ref.hostId || page.agentSessionId !== ref.agentSessionId || page.checkpoint.agentSessionId !== ref.agentSessionId ||
+        !same(page.source, range.through.source) || !same(page.checkpoint.source, range.through.source))
+      return fail('The native primitive returned another original source. The displayed originals remain available.')
+    for (const item of page.items) {
+      const indexInPage = positions.get(item.id)
+      if (indexInPage === undefined || selected && !selected.has(indexInPage)) continue
+      const record = row(ref, { kind: 'native', item }, { kind: 'native-page', source: page.source, pageWitness: witness, indexInPage,
+        ...(page.digests?.[item.id] ? { recordDigest: page.digests[item.id] } : {}), ...(page.identities?.[item.id] ? { recordIdentity: page.identities[item.id] } : {}) })
+      originals.set(indexInPage, record)
+    }
+    if (page.more && page.checkpoint.cursor === cut.cursor) return fail('The original native live range did not advance.')
+    more = page.more; cut = page.checkpoint
+  }
+}
+
+/** The frozen physical page was verified before its accepted replacement ranges are replayed. */
+async function replayInspectedRevisions(ref: ConversationRef, port: ConversationReaderPort, position: HistoryPosition, loaded: LoadedBatch,
+  retained: ReadonlyMap<string, ConversationSourceRecord>, retry: () => string) {
+  const revisions = position.revisions!, native = position.native!
+  const positions = new Map(native.ids!.map((id, offset) => [id, offset]))
+  const originals = new Map<number, ConversationSourceRecord>(), ranges = new Map<NativeLiveRange, Set<number>>()
+  for (const record of loaded.rows) {
+    const id = record.original.item.id, offset = positions.get(id)
+    if (record.original.kind !== 'native' || offset === undefined || !Object.hasOwn(revisions, id)) continue
+    const member = revisions[id]!, existing = retained.get(record.id)
+    if (existing && liveNativeRevision(existing) === member.revision) { originals.set(offset, existing); continue }
+    const selected = ranges.get(member.range) ?? new Set<number>(); selected.add(offset); ranges.set(member.range, selected)
+  }
+  const at = loaded.batch.coverage.findIndex(entry => entry.source.kind === 'native')
+  const coverage = loaded.batch.coverage[at]!
+  const failures = new Map<NativeLiveRange, ConversationSourceCoverage['gaps'][number]>()
+  for (const [range, selected] of ranges) {
+    try { await replayNativeRange(ref, port, native.witness, positions, originals, range, selected) }
+    catch (error) { port.signal?.throwIfAborted(); failures.set(range, unavailable(coverage.source, error).gaps[0]!) }
+  }
+  const missing: ConversationSourceCoverage['gaps'][number][] = []
+  loaded.rows = loaded.rows.flatMap(frozen => {
+    const id = frozen.original.item.id, offset = positions.get(id)
+    if (frozen.original.kind !== 'native' || offset === undefined || !Object.hasOwn(revisions, id)) return [frozen]
+    const replacement = originals.get(offset)
+    if (replacement && liveNativeRevision(replacement) === revisions[id]!.revision) return [replacement]
+    missing.push({ ...(failures.get(revisions[id]!.range) ?? {
+      code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', message: 'The accepted native revision is unavailable at its original position.'
+    }), ...(frozen.reference ? { record: frozen.reference } : {}), ...(!missing.length ? { continuation: retry() } : {}) })
+    return []
+  })
+  if (missing.length) loaded.batch.coverage[at] = { ...coverage, current: 'partial', gaps: [...coverage.gaps, ...missing] }
+}
+
 /** Revisit each original source independently; a failed source leaves its exact span retryable. */
 async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort, scope: ConversationFrontier['scope'], span: HistoryPosition, frontier: ConversationFrontier): Promise<LoadedBatch> {
   const rows: ConversationSourceRecord[] = [], coverage = scope.sources.map(initialCoverage)
@@ -566,23 +622,8 @@ async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort,
     const at = scope.sources.findIndex(source => source.kind === 'native'), native = scope.sources[at]!
     try {
       const positions = nativeLiveMemberIndex(members), originals = new Map<number, ConversationSourceRecord>()
-      const replay = async (range: NativeLiveRange, selected?: ReadonlySet<number>) => {
-        for (let cut = range.from, more = true; more;) {
-          const page = await port.nativeChanges(cut, LIVE_SPAN_RECORDS, range.through)
-          if (page.hostId !== ref.hostId || page.agentSessionId !== ref.agentSessionId || page.checkpoint.agentSessionId !== ref.agentSessionId ||
-              !same(page.source, range.through.source) || !same(page.checkpoint.source, range.through.source))
-            return fail('The native primitive returned another original source. The displayed originals remain available.')
-          for (const item of page.items) {
-            const indexInPage = positions.get(item.id)
-            if (indexInPage === undefined || selected && !selected.has(indexInPage)) continue
-            const record = row(ref, { kind: 'native', item }, { kind: 'native-page', source: page.source, pageWitness: span.native!.witness, indexInPage,
-              ...(page.digests?.[item.id] ? { recordDigest: page.digests[item.id] } : {}), ...(page.identities?.[item.id] ? { recordIdentity: page.identities[item.id] } : {}) })
-            originals.set(indexInPage, record)
-          }
-          if (page.more && page.checkpoint.cursor === cut.cursor) return fail('The original native live range did not advance.')
-          more = page.more; cut = page.checkpoint
-        }
-      }
+      const replay = (range: NativeLiveRange, selected?: ReadonlySet<number>) =>
+        replayNativeRange(ref, port, span.native!.witness, positions, originals, range, selected)
       await replay(nativeReceipt)
       const replacements = new Map<NativeLiveRange, Set<number>>()
       for (const [index, [, revision, replacement]] of members.entries()) {
@@ -624,30 +665,42 @@ async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort,
   return { rows, batch: { index: 0, offset: 0, after: {}, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: frontier, more: false } }
 }
 /** Record source positions and versions before the window can evict their bodies. */
-function recordLiveSpan(history: HistoryPosition[], loaded: LoadedBatch, lower: ConversationFrontier, records: ReadonlyMap<string, ConversationSourceRecord>): boolean {
+function recordLiveSpan(history: HistoryPosition[], loaded: LoadedBatch, lower: ConversationFrontier, records: ReadonlyMap<string, ConversationSourceRecord>,
+  locations: ReadonlyMap<string, NativeLocation>, detached: Set<string>): boolean {
   const from = lower.cuts.find((cut): cut is NativeCut => cut.kind === 'native')?.checkpoint
   const through = loaded.batch.end?.cuts.find((cut): cut is NativeCut => cut.kind === 'native')?.checkpoint
   const capturedLower = lower.cuts.find((cut): cut is CapturedCut => cut.kind === 'captured')?.sequence ?? 0
   const captured = loaded.newCaptured ?? []
   const nativeRange = from && through ? { from, through } : undefined
   const nativeRows = loaded.rows.filter(row => row.original.kind === 'native')
-  const liveNative = nativeRows.length ? history.flatMap((position, index) => position.live?.native ?
-    [{ index, members: nativeLiveMemberIndex(position.live.native.members) }] : []) : []
+  let pages: Map<string, number> | undefined
   const additions = new Map<string, ConversationSourceRecord>()
   let restoresNativePosition = false
   for (const record of nativeRows) {
-    const id = record.original.item.id, owner = liveNative.find(page => page.members.has(id))
+    const id = record.original.item.id, owner = locations.get(id)
     if (owner && nativeRange) {
-      const { index } = owner, offset = owner.members.get(id)!, span = history[index]!, receipt = span.live!.native!, revision = liveNativeRevision(record)
-      if (receipt.members[offset]![1] !== revision) {
-        const members = receipt.members.slice(); members[offset] = [id, revision, nativeRange]
+      let index = 0
+      if (history[0]?.native?.witness !== owner.witness) {
+        pages ??= new Map(history.flatMap((position, index) => position.native ? [[position.native.witness, index] as const] : []))
+        index = pages.get(owner.witness)!
+      }
+      const offset = owner.offset, span = history[index]!, receipt = span.live?.native, revision = liveNativeRevision(record)
+      const prior = records.get(record.id)
+      const priorRevision = receipt?.members[offset]?.[1] ?? span.revisions?.[id]?.revision ?? (prior && liveNativeRevision(prior))
+      if (priorRevision !== revision) {
         const supplemental = { ...span.supplemental }
         delete supplemental[id]
         Object.assign(supplemental, supplementalMembers([record], loaded.supplementalRecords))
-        history[index] = { ...span, live: { ...span.live, native: { ...receipt, members } }, supplemental }
+        if (receipt) {
+          const members = receipt.members.slice(); members[offset] = [id, revision, nativeRange]
+          history[index] = { ...span, live: { ...span.live, native: { ...receipt, members } }, supplemental }
+        } else history[index] = { ...span, supplemental, revisions: { ...span.revisions, [id]: { range: nativeRange, revision } } }
       }
-      if (record.order.kind === 'native-page') record.order = { ...record.order, pageWitness: span.native!.witness, indexInPage: offset }
-      restoresNativePosition ||= !records.has(record.id)
+      if (record.order.kind === 'native-page') record.order = { ...record.order, pageWitness: owner.witness, indexInPage: offset }
+      if (!prior) {
+        if (receipt) restoresNativePosition = true
+        else detached.add(record.id)
+      }
     } else if (!records.has(record.id)) additions.set(id, record)
   }
   for (const record of loaded.rows) {
@@ -892,6 +945,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           ? frontier.cuts.find(cut => cut.kind === 'native') : undefined
         frontier = firstNativeCut ? { ...view.checkpoint, cuts: [...view.checkpoint.cuts, firstNativeCut] } : view.checkpoint
       }
+      const detached = new Set<string>()
       let restoresNativePosition = false
       if (mode === 'inspect' && !state.anchor && !previousPosition?.live) {
         if (pageIndex > history.length) return fail('The original page position is not adjacent to this window.')
@@ -902,7 +956,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         const position: HistoryPosition = { position: { ...state.position, ...(page?.replayCursor ? { native: page.replayCursor } : {}) },
           after: loaded.batch.after, checkpoint: loaded.batch.end ?? state.checkpoint!, limit: previousPosition?.limit ?? input.limit ?? 30, more: loaded.batch.more,
           ...(native.length && native[0]!.order.kind === 'native-page' ? { native: { witness: native[0]!.order.pageWitness!,
-            first: native[0]!.id, last: native.at(-1)!.id, count: native.length, membership: hash(JSON.stringify(native.map(row => [row.id, row.revision]))) } } : {}),
+            first: native[0]!.id, last: native.at(-1)!.id, count: native.length, ids: native.map(row => row.original.item.id),
+            membership: hash(JSON.stringify(native.map(row => [row.id, row.revision]))) } } : {}),
           ...(capturedPositions.length ? { captured: { first: Math.min(...capturedPositions), last: Math.max(...capturedPositions), count: captured.length,
             membership: hash(JSON.stringify(captured.map((row, index) => [row.id, capturedPositions[index]]))) } } : {}),
           ...(page?.supplementalRecords ? { supplemental: supplementalMembers(native, page.supplementalRecords) } : {}),
@@ -918,9 +973,13 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           if (nativeChanged || capturedChanged) return fail('The original page no longer has its accepted record boundaries. Its displayed originals remain available.')
         }
         history[pageIndex] = previousPosition ?? position
-      } else if (mode === 'changes') restoresNativePosition = recordLiveSpan(history, loaded, state.checkpoint!, records)
+      } else if (mode === 'changes') restoresNativePosition = recordLiveSpan(history, loaded, state.checkpoint!, records, view.nativeLocations, detached)
       if (mode === 'changes') acceptSupplementalUpdates(ref, history, loaded, records)
-      else if (previousPosition?.supplemental) await replaySupplementalUpdates(ref, port, previousPosition, loaded, records)
+      else if (previousPosition) {
+        if (previousPosition.revisions) await replayInspectedRevisions(ref, port, previousPosition, loaded, records,
+          () => encode({ ...state, viewRevision: view.revision + 1 }))
+        if (previousPosition.supplemental) await replaySupplementalUpdates(ref, port, previousPosition, loaded, records)
+      }
       const accepted = previousPosition?.live && mode === 'inspect' ? loaded.rows.map(record => {
         const prior = records.get(record.id)
         return prior && record.original.kind === 'native' && prior.revision !== record.revision && liveNativeRevision(prior) === liveNativeRevision(record) ? prior : record
@@ -928,6 +987,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const native = view.rows.filter(record => record.original.kind === 'native').map(record => record.id)
       const additions: string[] = []
       for (const record of accepted) {
+        // The source revision can qualify input provenance without entering this visible window.
+        if (detached.has(record.id)) continue
         const prior = records.get(record.id)
         // A hash verifies bytes only. The declared changes cut, never a hash comparison,
         // permits a newer original version; frozen history cannot silently replace one.
@@ -1093,7 +1154,13 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     port.signal?.throwIfAborted()
     if (page.window.complete && !snapshot.acceptedWindow) {
       if (view.revision !== state.viewRevision) return fail('Another read already advanced this accepted window. Retain this response as uncommitted and read the current view.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
-      view.rows = snapshot.rows; view.revision = snapshot.revision; view.checkpoint = snapshot.checkpoint; view.outside = snapshot.outside; view.history = snapshot.history; if (snapshot.anchor) view.anchor = snapshot.anchor; if (snapshot.capturedBodyGap) view.capturedBodyGap = snapshot.capturedBodyGap; view.inputWitnesses.accept(snapshot.inputRecords); snapshot.acceptedWindow = parsed.window
+      for (const record of snapshot.inputRecords) {
+        const position = record.order, id = record.original.item.id
+        if (position.kind === 'native-page' && position.pageWitness && !view.nativeLocations.has(id))
+          view.nativeLocations.set(id, { witness: position.pageWitness, offset: position.indexInPage })
+      }
+      view.rows = snapshot.rows; view.revision = snapshot.revision; view.checkpoint = snapshot.checkpoint; view.outside = snapshot.outside; view.history = snapshot.history; if (snapshot.anchor) view.anchor = snapshot.anchor; if (snapshot.capturedBodyGap) view.capturedBodyGap = snapshot.capturedBodyGap; view.inputWitnesses.accept(snapshot.inputRecords)
+      snapshot.inputRecords = []; snapshot.acceptedWindow = parsed.window
     }
     delivered = true
     return parsed
