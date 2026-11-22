@@ -36,21 +36,23 @@ export type ConnectionServices = {
   readonly ingress: DurableIngressHost | null
   close(): Promise<void>
 }
-type LiveServices = { lease?: number; database: DatabaseSync; connections: ConnectionHost; secrets: ConnectionSecrets; bindings?: RoomBindingHost; rooms?: RoomProvisioningHost; publication?: PublicationHost; ingress?: DurableIngressHost; receivers?: ConnectionReceivers; moteChat?: MoteChatHost }
+type ConnectionDirectory = { lease?: number; database: DatabaseSync; connections: ConnectionHost; secrets: ConnectionSecrets }
+type LiveServices = ConnectionDirectory & { bindings?: RoomBindingHost; rooms?: RoomProvisioningHost; publication?: PublicationHost; ingress?: DurableIngressHost; receivers?: ConnectionReceivers; moteChat?: MoteChatHost }
 /** Optional failure stays local. A later exact operation retries storage on the same Host and database. */
 export async function createConnectionServices(options: { directory: string | undefined; adapters?: readonly ConnectionAdapter[];
   connectionProxy?: import('./adapters/discord/egress.js').ResolveConnectionProxy;
   bindings?: Omit<RoomBindingHostOptions, 'connections'>; publication?: PublicationConversationPort; speaker?: PublicationSpeakerReader; ingress?: Pick<DurableIngressOptions, 'core' | 'authoritySource'>; moteChat?: Pick<MoteChatHostOptions, 'main' | 'replyAtOriginalOwner' | 'agents' | 'assertTarget' | 'assertReady' | 'member'> }): Promise<ConnectionServices> {
   const adapters = options.adapters ?? createBuiltinConnectionAdapters(options.connectionProxy)
   let live: LiveServices | undefined, opening: Promise<LiveServices> | undefined, closed = false
+  let directoryOwner: ConnectionDirectory | undefined, openingDirectory: Promise<ConnectionDirectory> | undefined
   let backingUp: Promise<ConnectionBackupReceipt> | undefined, closing: Promise<void> | undefined
   const metadataListeners = new Set<(change: ChannelMetadataChange) => void>()
   const relayMetadata = (change: ChannelMetadataChange) => { for (const listener of metadataListeners) try { listener(change) } catch { /* Display notification does not own native intake. */ } }
-  const ensure = async (): Promise<LiveServices> => {
+  const directoryServices = async (): Promise<ConnectionDirectory> => {
     if (closed) throw new AgentMuxError('The original connection owner is closed.', 'CONNECTION_STORAGE_UNAVAILABLE')
-    if (live) return live
-    opening ??= (async () => {
-      let database: DatabaseSync | undefined, lease: number | undefined, publication: PublicationHost | undefined, ingress: DurableIngressHost | undefined, receivers: ConnectionReceivers | undefined
+    if (directoryOwner) return directoryOwner
+    openingDirectory ??= (async () => {
+      let database: DatabaseSync | undefined, lease: number | undefined
       try {
         const directory = options.directory
         if (typeof directory !== 'string' || !isAbsolute(directory)) throw new Error('The original absolute connection directory is unavailable.')
@@ -69,6 +71,23 @@ export async function createConnectionServices(options: { directory: string | un
         const secrets = new ConnectionSecrets(database)
         const connections = new ConnectionHost({ database, secrets, adapters })
         connections.onChannelMetadataChanged(relayMetadata)
+        if (closed) { connections.close(); throw new Error('Owner closed while opening.') }
+        return directoryOwner = { ...(lease === undefined ? {} : { lease }), database, connections, secrets }
+      } catch (error) {
+        try { database?.close() } finally { if (lease !== undefined) closeSync(lease) }
+        if (error instanceof AgentMuxError && error.code === 'CONNECTION_OWNER_BUSY') throw error
+        throw new AgentMuxError('Connection storage is unavailable on this Host. Restore access to its original directory and retry.', 'CONNECTION_STORAGE_UNAVAILABLE')
+      }
+    })().finally(() => { openingDirectory = undefined })
+    return await openingDirectory
+  }
+  const ensure = async (): Promise<LiveServices> => {
+    const directory = await directoryServices()
+    if (live) return live
+    opening ??= (async () => {
+      const { database, connections } = directory
+      let publication: PublicationHost | undefined, ingress: DurableIngressHost | undefined, receivers: ConnectionReceivers | undefined
+      try {
         const publicationStore: PublicationStore | undefined = options.publication ? new PublicationStore(database, { readExact: (id, revision) => routing?.readExact(id, revision) ?? null },
           (bindingId, text) => moteChat?.quietGroupResponse(bindingId, text),
           connectionId => connections.readConfiguration(connectionId)?.config.queryReactions) : undefined
@@ -154,13 +173,10 @@ export async function createConnectionServices(options: { directory: string | un
         if (ingress) connections.ingress = ingress
         if (publication && routing && ingress) connections.sharedReply = sharedReplyPort(connections, routing, ingress, publication.store)
         receivers = ingress ? new ConnectionReceivers(connections, ingress) : undefined
-        if (closed) { receivers?.close(); ingress?.close(); publication?.close(); database.close(); throw new Error('Owner closed while opening.') }
-        return live = { ...(lease === undefined ? {} : { lease }), database, connections, secrets, ...(bindings ? { bindings } : {}), ...(rooms ? { rooms } : {}), ...(publication ? { publication } : {}), ...(ingress ? { ingress } : {}), ...(receivers ? { receivers } : {}), ...(moteChat ? { moteChat } : {}) }
+        if (closed) throw new Error('Owner closed while opening.')
+        return live = { ...directory, ...(bindings ? { bindings } : {}), ...(rooms ? { rooms } : {}), ...(publication ? { publication } : {}), ...(ingress ? { ingress } : {}), ...(receivers ? { receivers } : {}), ...(moteChat ? { moteChat } : {}) }
       } catch (error) {
         receivers?.close(); ingress?.close(); publication?.close()
-        try { database?.close() } catch { /* Original Host remains usable; connection storage is unconfirmed. */ }
-        if (lease !== undefined) closeSync(lease)
-        if (error instanceof AgentMuxError && error.code === 'CONNECTION_OWNER_BUSY') throw error
         throw new AgentMuxError('Connection storage is unavailable on this Host. Existing Agents remain available. Restore access to the Host connection storage and retry the original operation.', 'CONNECTION_STORAGE_UNAVAILABLE')
       }
     })().finally(() => { opening = undefined })
@@ -180,12 +196,12 @@ export async function createConnectionServices(options: { directory: string | un
     get rooms() { return live?.rooms ?? null },
     get publication() { return live?.publication ?? null },
     get ingress() { return live?.ingress ?? null },
-    get database() { return live?.database ?? null },
-    openDatabase: async () => (await ensure()).database,
+    get database() { return directoryOwner?.database ?? null },
+    openDatabase: async () => (await directoryServices()).database,
     backup: () => {
       if (closed) return Promise.reject(new AgentMuxError('The original connection owner is closed. Its retained database must be backed up through its current owner.', 'CONNECTION_STORAGE_UNAVAILABLE'))
       return backingUp ??= (async () => {
-        const owner = await ensure()
+        const owner = await directoryServices()
         return await backupConnections(owner.database, dirname(owner.database.location()!))
       })().finally(() => { backingUp = undefined })
     },
@@ -291,15 +307,15 @@ export async function createConnectionServices(options: { directory: string | un
       } satisfies import('@agentmux/core/connections').ConnectionIngressPort } : {}),
       delete: async (input, context) => { const owner = await ensure(); const result = await owner.connections.delete(input, context); owner.receivers?.refresh(); owner.publication?.refresh(); return result },
       inspectDeletion: async input => (await ensure()).connections.inspectDeletion(input),
-      list: async () => (await ensure()).connections.list(),
+      list: async () => (await directoryServices()).connections.list(),
       identifyCredential: async (input, signal) => (await ensure()).connections.identifyCredential(input, signal),
-      inspect: async input => (await ensure()).connections.inspect(input),
+      inspect: async input => (await directoryServices()).connections.inspect(input),
       receiver: { recover: async (input, context) => (await ensure()).connections.receiver.recover(input, context),
         inspect: async (input, context) => (await ensure()).connections.receiver.inspect(input, context) },
       configure: async input => { const owner = await ensure(); const result = await owner.connections.configure(input); owner.publication?.refresh(); owner.receivers?.refresh(); return result },
       test: async input => (await ensure()).connections.test(input)
     },
-    secrets: { store: async (input, assertCurrent) => (await ensure()).secrets.store(input, assertCurrent), inspect: async operationId => (await ensure()).secrets.inspect(operationId) },
+    secrets: { store: async (input, assertCurrent) => (await directoryServices()).secrets.store(input, assertCurrent), inspect: async operationId => (await directoryServices()).secrets.inspect(operationId) },
     close: () => closing ??= (async () => {
       closed = true; if (recovery) clearInterval(recovery); metadataListeners.clear()
       const failures: unknown[] = []
@@ -308,8 +324,10 @@ export async function createConnectionServices(options: { directory: string | un
       }
       if (backingUp) await backingUp.catch(() => {})
       if (opening) await opening.catch(() => {})
-      const owner = live
+      if (openingDirectory) await openingDirectory.catch(() => {})
+      const owner = directoryOwner
       live = undefined
+      directoryOwner = undefined
       for (const release of [() => owner?.connections.close(), () => owner?.database.close(),
         () => { if (owner?.lease !== undefined) closeSync(owner.lease) }]) {
         try { release() } catch (error) { failures.push(error) }
