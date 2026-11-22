@@ -109,6 +109,8 @@ Captured history is owned by the Session store; its current/recent window is a q
 
 ### Unified reading and changes
 
+A fresh current inspect starts both original source reads. Its first complete window may contain one source's records or its confirmed empty page. An unfinished source has `current: partial`, a gap with code `AGENT_CONVERSATION_SOURCE_OPENING`, and no cut. Its gap continuation accepts that same opening in the same view through the normal inspect cursor. Reads that need both original opening receipts can consume that continuation after assembling the first frame. A view-qualified watch signals when the other read finishes. Ordinary changes can then accept it and request catch-up from the resulting cuts. Releasing the view releases its pending read. The first actual captured page can establish a previously unknown epoch once. An already confirmed epoch, native identity or frozen range keeps its original scope.
+
 The existing Conversation operations carry the unified contract. Raw source inspection remains under `agent.history`; the Conversation API does not retain a second raw-output mode.
 
 | Operation | Input and result |
