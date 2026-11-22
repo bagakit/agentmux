@@ -42,3 +42,8 @@ it('opens and restores the same reader when a successful subscription stalls bef
   const { stdout } = await verifyRemoteView('first-state-stall')
   expect(stdout).toContain('Remote View cold and warm first-state handover retained the original consumer and Native Run')
 }, 220_000)
+
+it('confirms a single Host reader and retains a late original device window in a mixed opening', async () => {
+  const { stdout } = await verifyRemoteView('hosted-opening')
+  expect(stdout).toContain('Remote View confirmed the sole Host and adopted the late original device window')
+}, 220_000)

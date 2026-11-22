@@ -24,7 +24,7 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route', 'paired-device-observation'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route', 'paired-device-observation', 'hosted-opening'].includes(scope), 'Unknown Remote View proof scope')
 const needsNativeRoundTrip = !scope || scope === 'authority'
 const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
 const ignoreExplicitFirstState = mutant === 'ignore-explicit-first-state'
@@ -76,6 +76,8 @@ try {
     'primary-only': ['links: links.map(link => link.url)', 'links: [links[0]!.url]'],
     'no-window-reuse': ['const reused = findDeviceWorkface(observed, opening, signal)', 'const reused = Promise.resolve(null)'],
     'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
+    'drop-late-device-window': [".then(original => {\n            if (!original || original.record.window.isDestroyed() || signal.aborted)",
+      ".then(original => {\n            if (true || !original || original.record.window.isDestroyed() || signal.aborted)"],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
     'require-input-observation-before-signed-view': ['const key = createHash(',

@@ -247,6 +247,59 @@ async function exercise() {
     const partition = window.webContents.session
     const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
     assert.deepEqual(ids(), [window.id])
+    if (scope === 'hosted-opening') {
+      const { remoteHostView } = await import(pathToFileURL(join(work, 'main/remote-host-view.mjs')).href)
+      const { connectAgentMuxRpc } = await import(pathToFileURL(join(work, 'main/public-rpc-client.mjs')).href)
+      const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+      const entered = Promise.withResolvers(), ready = Promise.withResolvers()
+      const original = {
+        forwardRpc: (method, params, context, fence) => rpc.call(method, params, { signal: context.signal, runtimeFence: fence }),
+        subscribeRpc: async (method, params, handlers) => {
+          if (method === 'runtime.events') { entered.resolve(); await ready.promise }
+          return rpc.subscribe(method, params, handlers)
+        },
+      }
+      try {
+        const expectedRuntimeId = qualifications.runtimeId
+        const runtime = { openRemoteHostView: (_id, expected, signal) => remoteHostView(original, () => true, expected, signal) }
+        const hostId = 'fixture-host', directory = join(work, 'mobile')
+        const sole = openRemoteViewForDevices(runtime, { expectedRuntimeId, hostId }, directory)
+        void sole.catch(() => {})
+        await entered.promise
+        const host = existingMeshDeviceWindow('host:' + JSON.stringify([expectedRuntimeId, hostId]))
+        assert.ok(host)
+        assert.equal(host.isVisible(), false, 'a window without its original events must remain provisional')
+        ready.resolve()
+        assert.deepEqual(await sole, { candidate: 0, runtimeId: expectedRuntimeId })
+        assert.equal(host.isVisible(), true)
+        host.destroy()
+
+        await ev(`(() => {
+          const read = window.readOriginalDeviceWorkface
+          const waiting = new Promise(resolve => { window.releaseOriginalDeviceRead = resolve })
+          window.readOriginalDeviceWorkface = async token => { await waiting; return read(token) }
+          return true
+        })()`)
+        const newWindow = once(app, 'browser-window-created')
+        const foreignHost = { openRemoteHostView: (_id, _expected, signal) => remoteHostView(original, () => true, 'different-runtime', signal) }
+        const mixed = openRemoteViewForDevices(foreignHost, { expectedRuntimeId,
+          candidates: [{ hostId }, { deviceLinks: [url] }] }, directory)
+        void mixed.catch(() => {})
+        const [, replacement] = await newWindow
+        const closed = once(replacement, 'closed')
+        assert.equal(replacement.isVisible(), false)
+        await ev('(window.releaseOriginalDeviceRead(), true)')
+        const receipt = await mixed
+        assert.equal(receipt.candidate, 1)
+        assert.equal(receipt.link, url)
+        assert.equal(existingMeshDeviceWindow(url).id, window.id)
+        assert.ok(replacement.isDestroyed() || !replacement.isVisible(), 'the losing provisional window must never become visible')
+        await closed
+        assert.equal(replacement.isDestroyed(), true, 'the losing provisional window is released')
+        console.log('Remote View confirmed the sole Host and adopted the late original device window')
+      } finally { ready.resolve(); await rpc.dispose() }
+      return
+    }
     if (scope === 'opening-unavailable') {
       window.destroy()
       const endpoints = [directOffer.relay.endpoint, new URL(url).host]
