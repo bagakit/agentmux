@@ -139,9 +139,11 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   ]))
   // This private terminal executable has no native queue. Only the original Core claim owner
   // can confirm that its preparation failed before claiming input; the Host keeps it due.
-  const attempted = await until(()=>rpc.call('schedule.inspect',{scheduleId:scheduled.schedule.loopId}),value=>value.schedule?.lastOutcome==='skipped','actual Host due input reached original Core preparation',10000)
+  const attempted = await until(() => rpc.call('schedule.inspect', { scheduleId: scheduled.schedule.loopId }),
+    value => value.schedule?.lastOutcome === 'skipped' && value.schedule.pendingCompletion === undefined &&
+      value.schedule.lastDecision?.includes('native queue source is unconfirmed') === true,
+    'actual Host due input reached the original Core preparation without delivery', 20000)
   expect(attempted.schedule).toMatchObject({status:'active',nextCheckAt:scheduled.schedule.nextCheckAt,lastDecision:expect.stringContaining('native queue source is unconfirmed')})
-  expect(attempted.schedule!.pendingCompletion).toBeUndefined()
   expect((await client.statusAgent(sid)).run.acceptedInputBytes).toBe(original.run.acceptedInputBytes)
   expect((await cli(f,['schedule','list'],{})).schedules.find((value:any)=>value.loopId===scheduled.schedule.loopId)).toMatchObject({status:'active',lastOutcome:'skipped'})
   await rpc.call('schedule.cancel',{scheduleId:scheduled.schedule.loopId,expectedRevision:attempted.schedule!.revision!,operationId:'close-private-due-probe'})
