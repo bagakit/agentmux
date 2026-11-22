@@ -1,5 +1,5 @@
 import type { AgentMuxRunAttachment } from '@agentmux/core'
-import { composeTerminalLiveOutputWrite } from './live-output.js'
+import { composeTerminalLiveOutputWrite, joinTerminalByteSpans } from './live-output.js'
 
 export type TerminalReplayResult = Pick<AgentMuxRunAttachment, 'replay' | 'gap'>
 
@@ -52,32 +52,30 @@ async function writeTerminalBytes(
   write: (data: Uint8Array) => Promise<void>,
   yieldWork: () => Promise<void> = yieldTerminalWork
 ): Promise<void> {
-  if (chunks.length === 0) return
-  let batch = new Uint8Array(TERMINAL_REPLAY_BATCH_BYTES)
+  let parts: Uint8Array[] = []
   let length = 0
   const flush = async (): Promise<void> => {
-    if (length === 0) return
-    const current = batch.subarray(0, length)
-    batch = new Uint8Array(TERMINAL_REPLAY_BATCH_BYTES)
+    const current = joinTerminalByteSpans(parts, length)
+    parts = []
     length = 0
     await write(current)
     await yieldWork()
   }
-  for (const chunk of chunks) {
+  for (const { dataBytes } of chunks) {
     // Split oversized daemon chunks as well as aggregating many small chunks. Terminal control
     // sequences remain ordered across writes, while the host gets a scheduling point at the
     // configured upper bound instead of waiting for the entire scrollback to parse.
     let offset = 0
-    while (offset < chunk.dataBytes.byteLength) {
+    while (offset < dataBytes.byteLength) {
       const remaining = TERMINAL_REPLAY_BATCH_BYTES - length
-      const take = Math.min(remaining, chunk.dataBytes.byteLength - offset)
-      batch.set(chunk.dataBytes.subarray(offset, offset + take), length)
+      const take = Math.min(remaining, dataBytes.byteLength - offset)
+      parts.push(offset === 0 && take === dataBytes.byteLength ? dataBytes : dataBytes.subarray(offset, offset + take))
       length += take
       offset += take
-      if (length >= TERMINAL_REPLAY_BATCH_BYTES) await flush()
+      if (length === TERMINAL_REPLAY_BATCH_BYTES) await flush()
     }
   }
-  await flush()
+  if (length > 0) await flush()
 }
 
 /** A synthetic seed has no raw byte range and must not pass through output inspectors. */
