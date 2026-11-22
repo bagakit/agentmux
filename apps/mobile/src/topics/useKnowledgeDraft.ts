@@ -5,9 +5,10 @@ import { parseTopicResult, sameTopicKnowledgeResource, type TopicKnowledge, type
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { getDeviceWorkface, DeviceWorkfaceRecordChangedError, type DeviceWorkfaceStore } from '../recovery/device-workface'
 import { freezeMobileKnowledgeInput, knowledgeDraftIdentity, mobileKnowledgeDraftKey, parseMobileKnowledgeDraft,
-  parseMobileKnowledgeDraftKey, parseMobileKnowledgeDraftScope, sameMobileKnowledgeDraftScope,
+  parseMobileKnowledgeDraftKey, sameMobileKnowledgeDraftScope,
   type MobileKnowledgeDraft, type MobileKnowledgeDraftScope,
   type MobileKnowledgeAttempt } from '../recovery/knowledge-drafts'
+import { readTopicsSource } from './topics-source'
 
 type EditableDraft = Omit<MobileKnowledgeDraft, 'scope'> & { scope: MobileKnowledgeDraftScope | null }
 export type MobileKnowledgeEditTarget = { topicId: string; entryId: string; entry?: TopicKnowledge;
@@ -20,16 +21,6 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 const authored = (draft: EditableDraft) => ({ title: draft.title.trim(), content: draft.content, form: draft.form,
   certainty: draft.certainty, sources: draft.sources, ...(draft.authoringScope.trim() ? { scope: draft.authoringScope.trim() } : {}) })
 
-/** Read the original client identity, never infer a Host from the RPC function. */
-export function mobileKnowledgeDraftSource(client: AgentMuxHostedClient | null, owner: DeviceWorkfaceStore):
-  { scope: MobileKnowledgeDraftScope; ownerInstanceId: string } | null {
-  try {
-    const runtime = client?.runtimeOwnerIdentity(), { host } = owner.snapshotIdentity()
-    if (!runtime || runtime.availability !== 'connected' || !runtime.ownerInstanceId) return null
-    return { scope: parseMobileKnowledgeDraftScope({ origin: host?.origin || owner.snapshotNavigation().workface.hostUrl || location.origin,
-      runtimeId: runtime.runtimeId, deviceHostId: host?.hostId ?? null }), ownerInstanceId: runtime.ownerInstanceId }
-  } catch { return null }
-}
 function restore(draft: MobileKnowledgeDraft): MobileKnowledgeDraft {
   return { ...draft, attempts: draft.attempts.map(attempt => attempt.phase === 'sending'
     ? { ...attempt, phase: 'unknown', issue: attempt.issue ?? '上次保存还没确认。' } : attempt) }
@@ -41,7 +32,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
   const initial = useRef<{ owner: DeviceWorkfaceStore; recordId: string | null; saved: MobileKnowledgeDraft | null;
     draft: EditableDraft; choices: MobileKnowledgeDraft[] } | null>(null)
   if (!initial.current) {
-    const owner = getDeviceWorkface(), record = owner.snapshot().record, source = mobileKnowledgeDraftSource(client, owner)
+    const owner = getDeviceWorkface(), record = owner.snapshot().record, source = readTopicsSource(client, owner)
     const choices = (record.knowledgeDrafts ?? []).filter(value => value.topicId === target.topicId && value.entryId === target.entryId)
     let exactKey: string | null = null
     if (target.draftKey) {
@@ -90,12 +81,12 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
   const latest = useRef({ connected, onSaved }); latest.current = { connected, onSaved }
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; context.current.epoch += 1 } }, [])
   const display = (next: EditableDraft) => { current.current = next; if (mounted.current) setDraft(next) }
-  const confirmedSource = mobileKnowledgeDraftSource(client, owner)
+  const confirmedSource = readTopicsSource(client, owner)
   const sourceIssue = draft.scope && (confirmedSource && !sameMobileKnowledgeDraftScope(draft.scope, confirmedSource.scope)
     || draft.expectedResource && target.expectedResource && !sameTopicKnowledgeResource(draft.expectedResource, target.expectedResource))
     ? '本页草稿的原 Mac 或 Topic 与当前来源不同。正文仍可编辑和复制。' : ''
   useEffect(() => {
-    const entry = target.entry, source = mobileKnowledgeDraftSource(client, owner), old = current.current
+    const entry = target.entry, source = readTopicsSource(client, owner), old = current.current
     if (!entry || entry.topicId !== old.topicId || entry.entryId !== old.entryId || !old.expectedResource || !target.expectedResource
       || !sameTopicKnowledgeResource(old.expectedResource, target.expectedResource) || !source || !target.scope
       || !sameMobileKnowledgeDraftScope(source.scope, target.scope) || owner.recordIdentity() !== recordId) return
@@ -149,7 +140,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
   useEffect(() => {
     if (newIntentRetained.current) return
     const old = current.current, originalClient = context.current.client, epoch = context.current.epoch
-    const source = mobileKnowledgeDraftSource(originalClient, owner)
+    const source = readTopicsSource(originalClient, owner)
     if (!connected || !source || !old.scope || !sameMobileKnowledgeDraftScope(old.scope, source.scope)
       || owner.recordIdentity() !== recordId) {
       setStorageIssue('还没确认当前连接的 Mac，新知识的正文还没备份。')
@@ -160,7 +151,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
     newIntentRetained.current = true
     setStorageIssue('正在把新知识存到这台手机…')
     void retain(old, () => {
-      const now = mobileKnowledgeDraftSource(context.current.client, owner)
+      const now = readTopicsSource(context.current.client, owner)
       return mounted.current && context.current.client === originalClient && context.current.epoch === epoch
         && latest.current.connected && owner.recordIdentity() === recordId && !!now
         && now.ownerInstanceId === source.ownerInstanceId && sameMobileKnowledgeDraftScope(now.scope, old.scope!)
@@ -214,7 +205,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
     if (flight.current) return
     const old = current.current, epoch = context.current.epoch
     const valid = () => {
-      const source = mobileKnowledgeDraftSource(context.current.client, owner)
+      const source = readTopicsSource(context.current.client, owner)
       return mounted.current && latest.current.connected && owner.recordIdentity() === recordId && epoch === context.current.epoch
         && !!source && source.ownerInstanceId === choice.ownerInstanceId && sameMobileKnowledgeDraftScope(source.scope, choice.scope)
         && (!old.scope || sameMobileKnowledgeDraftScope(old.scope, choice.scope))
@@ -235,12 +226,12 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
       ...(!target.isNew ? { baselinePending: true } : {}) }, valid)
   }
   async function inspect() {
-    const old = current.current, originalClient = context.current.client, source = mobileKnowledgeDraftSource(originalClient, owner), epoch = context.current.epoch
+    const old = current.current, originalClient = context.current.client, source = readTopicsSource(originalClient, owner), epoch = context.current.epoch
     if (!old.expectedResource) { setNotice('请先选择具名原来源，正文和原请求保留。'); return }
     if (!originalClient?.forwardRpc || !latest.current.connected || !old.scope || !source || !sameMobileKnowledgeDraftScope(old.scope, source.scope)
       || owner.recordIdentity() !== recordId) { setNotice('没能核对：当前连接的 Mac 与这条知识不一致。'); return }
     const valid = () => {
-      const now = mobileKnowledgeDraftSource(context.current.client, owner)
+      const now = readTopicsSource(context.current.client, owner)
       return mounted.current && context.current.client === originalClient && context.current.epoch === epoch && latest.current.connected
         && owner.recordIdentity() === recordId && !!now && now.ownerInstanceId === source.ownerInstanceId
         && sameMobileKnowledgeDraftScope(now.scope, old.scope!)
@@ -256,14 +247,14 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
   async function adoptChecked() {
     if (flight.current) return
     const old = current.current, { client: originalClient, epoch } = context.current
-    const source = mobileKnowledgeDraftSource(originalClient, owner)
+    const source = readTopicsSource(originalClient, owner)
     if (!checked || !old.expectedResource || !sameTopicKnowledgeResource(checked.resource, old.expectedResource)
       || !old.scope || !source || !latest.current.connected || owner.recordIdentity() !== recordId
       || source.ownerInstanceId !== checked.ownerInstanceId || !sameMobileKnowledgeDraftScope(old.scope, checked.scope)
       || !sameMobileKnowledgeDraftScope(old.scope, source.scope)) { setNotice('没能采用这个版本：知识、Mac 或设备记录已变化。'); return }
     const originalCheck = checked, originalScope = old.scope
     const valid = () => {
-      const now = mobileKnowledgeDraftSource(context.current.client, owner)
+      const now = readTopicsSource(context.current.client, owner)
       return mounted.current && context.current.client === originalClient && context.current.epoch === epoch
         && owner.recordIdentity() === recordId && latest.current.connected && !!now
         && now.ownerInstanceId === originalCheck.ownerInstanceId && sameMobileKnowledgeDraftScope(now.scope, originalScope)
@@ -301,7 +292,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
     if (flight.current || old.blockedAttemptId) return
     if (!old.expectedResource) { setNotice('保存未发送：请选择具名原来源；正文仍可编辑和复制。'); return }
     if (old.baselinePending) { setNotice('还没确认编辑前的版本；请先检查保存结果并采用一个版本。'); return }
-    const originalClient = context.current.client, source = mobileKnowledgeDraftSource(originalClient, owner)
+    const originalClient = context.current.client, source = readTopicsSource(originalClient, owner)
     if (!originalClient?.forwardRpc || !latest.current.connected || !source || !old.scope
       || !sameMobileKnowledgeDraftScope(old.scope, source.scope) || owner.recordIdentity() !== recordId) {
       setNotice('保存未发送：知识、Mac 或设备记录不一致；正文仍可编辑和复制。'); return
@@ -313,7 +304,7 @@ export function useKnowledgeDraft(target: MobileKnowledgeEditTarget, client: Age
     const attempt: MobileKnowledgeAttempt = { attemptId: randomClientRequestId(), ownerInstanceId: source.ownerInstanceId, input, phase: 'sending', issue: null }
     const epoch = context.current.epoch
     const sameOwner = () => {
-      const now = mobileKnowledgeDraftSource(context.current.client, owner)
+      const now = readTopicsSource(context.current.client, owner)
       return mounted.current && context.current.client === originalClient && context.current.epoch === epoch && latest.current.connected
         && owner.recordIdentity() === recordId && !!now && now.ownerInstanceId === attempt.ownerInstanceId
         && sameMobileKnowledgeDraftScope(now.scope, old.scope!)

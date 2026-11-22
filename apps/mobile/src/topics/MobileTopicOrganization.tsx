@@ -6,13 +6,12 @@ import { TextInput } from '@agentmux/client-ui/input'
 import { useMarkdownCopyText } from '@agentmux/client-ui/platform'
 import type { KnowledgeTopic, TopicCategory } from '@agentmux/core/control'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
-import type { TopicsRpc } from './MobileTopicKnowledge'
+import { readTopicsSource, type TopicsRpc } from './topics-source'
 import { useMobileWebUpdateSafetyOwner } from '../mobile-web/update-safety'
 import { getDeviceWorkface } from '../recovery/device-workface'
 import { sameMobileKnowledgeDraftScope, type MobileKnowledgeDraftScope } from '../recovery/knowledge-drafts'
 import { organizationCategory, organizationDraftScopeKey, organizationTopic, sameOrganizationCategory, sameOrganizationTopic,
   type MobileTopicOrganizationDraft, type OrganizationAction, type OrganizationCategory } from '../recovery/topic-organization-drafts'
-import { mobileKnowledgeDraftSource } from './useKnowledgeDraft'
 import './topic-organization.css'
 
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
@@ -70,7 +69,7 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
     onBackChange(open ? close : null)
     return () => onBackChange(null)
   }, [visible, onBackChange, open, close])
-  const scope = mobileKnowledgeDraftSource(client, owner)?.scope ?? null
+  const scope = readTopicsSource(client, owner)?.scope ?? null
   const scopeKey = draftKey(scope)
   function publish() { if (mounted.current) render() }
   function setDraft(slot: LocalDraft, value: Draft | null) { slot.draft = value; publish() }
@@ -184,7 +183,7 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
       if (!mounted.current || owner.recordIdentity() !== recordId || live?.availability !== 'connected' ||
           live.ownerInstanceId !== fence.ownerInstanceId || live.runtimeId !== fence.runtimeId) return false
       if (retained) return true
-      const observed = mobileKnowledgeDraftSource(attached.current.client, owner)
+      const observed = readTopicsSource(attached.current.client, owner)
       return attached.current.rpc === start.rpc && attached.current.client === start.client
         && !!observed && sameMobileKnowledgeDraftScope(originalScope, observed.scope)
     }
@@ -210,7 +209,7 @@ export function MobileTopicOrganization({ rpc, client, categories, category, top
     setDraft(slot, null)
     if (mounted.current) {
       setScreen(value => value !== 'menu' && value.key === slot.key ? 'menu' : value)
-      const shown = mobileKnowledgeDraftSource(attached.current.client, owner)
+      const shown = readTopicsSource(attached.current.client, owner)
       if (shown && current.scope && sameMobileKnowledgeDraftScope(shown.scope, current.scope)) onChanged()
     }
   }

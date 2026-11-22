@@ -12,10 +12,10 @@ import { mobileKnowledgeDraftKey, sameMobileKnowledgeDraftScope, type MobileKnow
 import { knowledgePosition, sameKnowledgeTarget, type KnowledgeTarget, type TopicsNavigationController } from './topics-navigation'
 import { MobileWorkfaceFrame, MobileWorkfacePane } from '../layout/MobileWorkfaceFrame'
 import { workfacePanes } from '../layout/workface-presentation'
-import { mobileKnowledgeDraftSource, useKnowledgeDraft, type KnowledgeSourceChoice, type MobileKnowledgeEditTarget } from './useKnowledgeDraft'
+import { useKnowledgeDraft, type KnowledgeSourceChoice, type MobileKnowledgeEditTarget } from './useKnowledgeDraft'
+import { readTopicsSource, type TopicsRpc } from './topics-source'
 import './knowledge-actions.css'
 
-export type TopicsRpc = NonNullable<AgentMuxHostedClient['forwardRpc']>
 export type MobileTopicKnowledgeProps = { rpc: TopicsRpc; navigation: TopicsNavigationController; scopeTopicId: string | null; title: string; visible?: boolean;
   wide?: boolean; client?: AgentMuxHostedClient | null; connected?: boolean;
   openSource(source: TopicKnowledgeSource): void | Promise<void>; openHttpLink?: OpenHttpLink }
@@ -48,7 +48,7 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
   const viewFence = useRef({ visible: actionsVisible })
   if (viewFence.current.visible !== actionsVisible) viewFence.current = { visible: actionsVisible }
   const device = getDeviceWorkface()
-  const connectionSource = connected === false ? null : mobileKnowledgeDraftSource(client, device)
+  const connectionSource = connected === false ? null : readTopicsSource(client, device)
   const runtimeId = connectionSource?.scope.runtimeId, origin = connectionSource?.scope.origin
   const deviceHostId = connectionSource?.scope.deviceHostId, ownerInstanceId = connectionSource?.ownerInstanceId
   const [listing, setListing] = useState<{ rpc: TopicsRpc; topicId: string | undefined; entries: TopicKnowledgeItem[]; resources: Map<string, TopicKnowledgeResource>; sourceScope?: MobileKnowledgeDraftScope } | null>(null)
@@ -86,11 +86,11 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
   const existingResource = editor?.expectedResource ?? (sourceTopicId ? listingResources?.get(sourceTopicId) : undefined)
   useEffect(() => {
     if (!sourceTopicId || !actionsVisible || connected === false || editor?.expectedResource || !editor && (!currentListing || currentListing.entries.length > 0 || existingResource)) return
-    const owner = getDeviceWorkface(), recordId = owner.recordIdentity(), original = mobileKnowledgeDraftSource(client, owner)
+    const owner = getDeviceWorkface(), recordId = owner.recordIdentity(), original = readTopicsSource(client, owner)
     if (!original || editor?.sourceScope && !sameMobileKnowledgeDraftScope(editor.sourceScope, original.scope)) return
     let live = true
     void Promise.all([rpc('topic.inspect', { topicId: sourceTopicId }), rpc('app.snapshot', { include: ['workspaces'] })]).then(([result, snapshot]) => {
-      const topic = result.topic, current = mobileKnowledgeDraftSource(client, owner)
+      const topic = result.topic, current = readTopicsSource(client, owner)
       if (!live || !current || current.ownerInstanceId !== original.ownerInstanceId || owner.recordIdentity() !== recordId
         || !sameMobileKnowledgeDraftScope(original.scope, current.scope) || !topic || topic.readError || topic.topicId !== sourceTopicId) return
       const workspaces = snapshot.workspaces.filter(workspace => workspace.workspaceId === topic.workspaceId && workspace.hostId === topic.hostId)
@@ -125,13 +125,13 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
     if (!directoryVisible || editorVisible && !explicitListing.current || connected === false || !topicId && !search) return
     explicitListing.current = false
     let live = true; setLoading(true)
-    const recordId = device.recordIdentity(), source = mobileKnowledgeDraftSource(client, device)
+    const recordId = device.recordIdentity(), source = readTopicsSource(client, device)
     const fence = source ? { runtimeId: source.scope.runtimeId, ownerInstanceId: source.ownerInstanceId } : undefined
     const request = search ? rpc('topic.knowledge.search', { ...(topicId ? { topicId } : {}), query: search, includeEntryResources: true }, undefined, fence)
       : rpc('topic.knowledge.ls', { topicId: topicId!, includeEntryResources: true }, undefined, fence)
     void request.then(result => {
       if (!live || latestConnection.current === false || latestClient.current !== client || device.recordIdentity() !== recordId) return
-      const current = mobileKnowledgeDraftSource(client, device)
+      const current = readTopicsSource(client, device)
       if (source && (!current || current.ownerInstanceId !== source.ownerInstanceId || !sameMobileKnowledgeDraftScope(current.scope, source.scope))) return
       setListing({ rpc, topicId, entries: result.entries, resources: new Map(result.entryResources?.map(value => [value.topicId, value.resource])),
         ...(source ? { sourceScope: source.scope } : {}) })
@@ -143,7 +143,7 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
   useEffect(() => {
     if (!readingVisible || editorVisible || connected === false || !selection || selected) return
     const owner = getDeviceWorkface(), recordId = owner.recordIdentity()
-    const token = ++readIntent.current, originalClient = client, source = mobileKnowledgeDraftSource(client, owner)
+    const token = ++readIntent.current, originalClient = client, source = readTopicsSource(client, owner)
     const { topicId, entryId, expectedResource, sourceScope } = selection
     const fail = (message: string) => setBody({ ...selection, state: 'failed', message })
     if (!expectedResource || !sourceScope) return
@@ -152,7 +152,7 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
     let live = true
     const valid = () => {
       if (!live || latestConnection.current === false || token !== readIntent.current || latestClient.current !== originalClient) return false
-      const now = mobileKnowledgeDraftSource(latestClient.current, owner)
+      const now = readTopicsSource(latestClient.current, owner)
       if (owner.recordIdentity() === recordId && now && sameMobileKnowledgeDraftScope(source.scope, now.scope)
         && source.ownerInstanceId === now.ownerInstanceId) return true
       fail('正文所属的 Mac 或设备记录已变化。请重读正文。')
@@ -209,7 +209,7 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
         return
       }
     }
-    const source = mobileKnowledgeDraftSource(client, owner)
+    const source = readTopicsSource(client, owner)
     const originalScope = draft?.scope ?? (entry ? selectedScope : source?.scope ?? null)
     const expectedResource = draft ? draft.expectedResource : entry ? selection?.expectedResource : listingResources?.get(id)
       ?? (sourceChoice?.topicId === id && source && sameMobileKnowledgeDraftScope(source.scope, sourceChoice.scope) ? sourceChoice.resource : undefined)
@@ -267,7 +267,7 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
             const intent = readIntent.current
             setSourceIssue('')
             void Promise.resolve().then(() => {
-              const current = mobileKnowledgeDraftSource(latestClient.current, device)
+              const current = readTopicsSource(latestClient.current, device)
               if (source.kind !== 'url' && (latestConnection.current === false || !current || !selectedScope
                 || !sameMobileKnowledgeDraftScope(selectedScope, current.scope))) {
                 setSourceIssue('请连回原 Mac 再打开这条来源。')
