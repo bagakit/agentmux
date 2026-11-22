@@ -117,6 +117,25 @@ function physicalCapturedCut(f: Awaited<ReturnType<typeof conversationFixture>>)
   } finally { db.close() }
 }
 
+it('committed Unix Latest reads the ready Captured cut before a same-source update commits and advances its own view after confirmation', async () => {
+  const f = await conversationFixture(), [pause] = pauseCommits(f.store), pending: Promise<unknown>[] = []
+  try {
+    const write = f.publishNext(); pending.push(write)
+    await pause!.entered
+    expect(physicalCapturedCut(f)).toEqual({ sequence: f.cut.sequence, toolOutput: f.legacy.completed.toolOutput })
+    const arrival = nextUnixInspect(f.client)
+    let opened = false
+    const read = f.inspect().then(value => { opened = true; return value }); pending.push(read)
+    await arrival
+    await vi.waitFor(() => expect(opened, 'the Unix Latest request must be independent of the ordinary pending Captured writer').toBe(true),
+      { timeout: 1200, interval: 10 })
+    const openedBeforeCommit = await read
+    f.retainsOriginalCut(openedBeforeCommit)
+    pause!.release(); await write
+    await f.advancesOriginalView(openedBeforeCommit)
+  } finally { pause!.release(); await Promise.allSettled(pending) }
+})
+
 it('a Captured update visible to SQLite before its durability acknowledgement cannot advance committed Unix Latest', async () => {
   const f = await conversationFixture(), [pause] = pauseCommits(f.store, 1, 'after'), pending: Promise<unknown>[] = []
   try {
