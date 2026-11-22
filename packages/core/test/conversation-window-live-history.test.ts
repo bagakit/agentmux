@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { AgentMuxError } from '../src/errors.js'
 import { appendFile } from 'node:fs/promises'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
@@ -220,3 +221,58 @@ it('a live span re-read keeps one record once, at the latest version the source 
   expect(delivered).toBeGreaterThan(0)
   expect(delivered).toBeLessThanOrEqual(110)
 }, 120000)
+
+it('revising evicted native records from the opening and earlier pages keeps their first positions and new bodies', async () => {
+  const { f, read, changes, append } = await session(180)
+  const opened = await read()
+  expect(numbers(opened)).toContain(101)
+  expect(numbers(opened)).not.toContain(21)
+  const visited = await read(opened.window.navigation.older!)
+  expect(numbers(visited)).toContain(21)
+  await append(180, 1300)
+  const live = await changes(visited)
+  const updatedIds = [21, 101]
+  for (const id of updatedIds) expect(numbers(live)).not.toContain(id)
+  await appendFile(f.path, jsonl(updatedIds.map(id => ({
+    ...rows(id, 1)[0], message: { role: 'user', content: 'Continued original ' + id }
+  }))))
+
+  let frame = await changes(live)
+  const checkpoint = frame.window.checkpoint
+  const upper = checkpoint.frontier.cuts.find(cut => cut.kind === 'native')!.checkpoint.cursor
+  const provider = f.client.providers.get('claude'), nativeChanges = provider.readConversationChanges!.bind(provider)
+  let failed = false, retried = false
+  const suspended = vi.spyOn(provider, 'readConversationChanges').mockImplementation(async context => {
+    if (context.through === upper && !failed) {
+      failed = true
+      throw new AgentMuxError('Original revision source interrupted', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
+    }
+    return nativeChanges(context)
+  })
+  closes.push(async () => { suspended.mockRestore() })
+  const returned = new Set<number>()
+  for (;;) {
+    const positions = numbers(frame)
+    expect(positions).toEqual([...new Set(positions)].sort((a, b) => a - b))
+    for (const item of projectConversationWindow(frame).historyPage!.items) {
+      const id = Number(item.id.slice('original-'.length))
+      if (!updatedIds.includes(id)) continue
+      expect(item.contentParts[0]).toMatchObject({ text: 'Continued original ' + id })
+      returned.add(id)
+    }
+    const gap = frame.coverage.find(source => source.source.kind === 'native')?.gaps.find(value => value.message === 'Original revision source interrupted')
+    if (gap) {
+      expect(gap.code).toBe('AGENT_SESSION_HISTORY_INVALID_CURSOR')
+      expect(gap.record?.source.recordId).toBe('original-101')
+      expect(positions).toContain(100)
+      expect(positions).not.toContain(101)
+      expect(gap.continuation).toBeTruthy()
+      frame = await read(gap.continuation!)
+      retried = true
+    } else if (frame.window.navigation.older) frame = await read(frame.window.navigation.older)
+    else break
+    expect(frame.window.checkpoint).toEqual(checkpoint)
+  }
+  expect({ failed, retried }).toEqual({ failed: true, retried: true })
+  expect([...returned].sort((a, b) => a - b)).toEqual(updatedIds)
+}, 60000)
