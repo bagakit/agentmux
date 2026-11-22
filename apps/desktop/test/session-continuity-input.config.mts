@@ -50,7 +50,7 @@ const mutations: Record<string, { file?: string; before: string; after: string }
   'observer-unknown-gate': { before: 'const phase = operation.recoveryDelivery?.phase',
     after: "if (source?.run.runId === session.run.runId && source.state !== 'changed') throw new AgentMuxError('Required source observation', 'CONTINUITY_INPUT_UNCONFIRMED')\n    const phase = operation.recoveryDelivery?.phase" },
   'native-idle': { before: "evidence.state === 'working'", after: 'false' },
-  'dispose-observer': { before: 'this.controller.abort(); this.operations.clear();', after: 'this.operations.clear();' },
+  'dispose-observer': { before: 'this.controller.abort(); this.tracked.clear()', after: 'this.tracked.clear()' },
   'live-projection': { file: 'apps/desktop/src/renderer/src/lib/session-state.ts',
     before: '...(core.session.continuityOperations ? { continuityOperations: structuredClone(core.session.continuityOperations) } : {}),', after: '' },
   'persistent-notice': { file: 'apps/desktop/src/renderer/src/lib/session-service-notices.ts',
