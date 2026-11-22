@@ -161,7 +161,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     if (!pending) return null
     markNavigation(operation)
     return pending.then(async receipt => {
-      if (takingCoverage && receipt?.snapshot === original && (receipt.error as Error & { code?: string } | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL') {
+      if (direction === 'earlier' && receipt?.snapshot === original && (receipt.error as Error & { code?: string } | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL') {
         // Only the optional preservation constraint failed. Its original cursor
         // still permits the user's explicit navigation beyond the kept head.
         receipt = await view.readDirection('older', original)
