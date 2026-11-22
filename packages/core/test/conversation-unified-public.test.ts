@@ -298,12 +298,22 @@ it('a native source without an accepted ID remains unavailable and never hides c
   expect(changes.checkpoint.frontier.cuts.map(c => c.kind)).toEqual(['captured'])
 })
 
-it('future and foreign captured cuts fail this read instead of advancing from an empty range', async () => {
+it('keeps a future captured cut unavailable while qualified native progress remains readable', async () => {
   const f = await fixture(), cut = await f.client.conversationCheckpoint(ref)
   const change = (field: object) => ({ ...cut.checkpoint, frontier: { ...cut.checkpoint.frontier, cuts: cut.checkpoint.frontier.cuts.map(c => c.kind === 'captured' ? { ...c, ...field } : c) } })
-  await expect(f.client.readConversationChanges({ ...ref, checkpoint: change({ sequence: 9000 }) })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
   await expect(f.client.readConversationChanges({ ...ref, checkpoint: change({ epoch: 'foreign' }) })).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
   expect((await f.client.readConversationChanges({ ...ref, checkpoint: cut.checkpoint })).checkpoint).toEqual(cut.checkpoint)
+
+  await appendFile(f.path, jsonl([row('qualified-native-progress', _historyFixtureEpoch(0, 0, 200))]))
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: captured('new-captured-original', _historyFixtureEpoch(0, 0, 300)) })
+  const future = change({ sequence: 9000 })
+  const page = await f.client.readConversationChanges({ ...ref, checkpoint: future })
+  expect(page.coverage.find(source => source.source.kind === 'captured')).toMatchObject({ current: 'unavailable',
+    gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })] })
+  expect(page.checkpoint.frontier.cuts.find(value => value.kind === 'captured')).toEqual(future.frontier.cuts.find(value => value.kind === 'captured'))
+  const accepted = consumeConversationWindowPage(page)
+  if (accepted.kind !== 'complete') throw Error('Expected complete original native progress')
+  expect(accepted.snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))).toEqual(['qualified-native-progress'])
 })
 
 it('a transient native failure retains its exact source retry position without an empty continuation loop', async () => {
