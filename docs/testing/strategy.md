@@ -23,6 +23,8 @@ Terminal output 是 raw PTY bytes 的 UTF-8 投影，不是模型上下文、Too
 | Mounted Desktop | `pnpm --filter @agentmux/desktop package:mac` | [package-macos.mjs](../../apps/desktop/scripts/package-macos.mjs) 持有构建、DMG、挂载及安装身份核对，并内置隔离 packaged probe；ad-hoc 签名的开发候选跳过其中的 LaunchServices 检查（`verifyLaunchServices`）。源码中有 probe 不代表某次候选已执行。打包复用任务验收、不追加前置检查的边界唯一见 [macOS 打包指南](../guides/macos-packaging.md#必要核对与触发式补查)。bundle identity、package report 与 artifact hash 须绑定同一 source commit/tree/version/platform/arch。 |
 | Nightly | `pnpm test:nightly` | Native Package、Security、fuzz、reliability 和 Desktop resources 各执行一次；不重复 packed smoke 冒充 chaos。 |
 
+根 Vitest 配置在测试实际加载工作区包的 `dist` 文件时核验构建身份。包构建记录输入与输出内容的摘要，检查失败会指出需要重建的包。只加载源码的用例可以独立运行。[加载时检查](../../vitest.dist-freshness.ts) · [构建标识](../../scripts/package-build-identity.mjs)
+
 Security/Fuzz 的 Input 证据由 public recoverable Input、option-like prompt、并发 prompt 与 stop/input race 提供；Workspace 除 rooted path、静态 symlink 与 seeded traversal 外，还会在 worker 固定 cwd 后交换父目录为 outside symlink，覆盖 read/list/reveal/create/write/move/delete；Secret 由随机 Hook bearer、私有 Stored Session、公共 Session/View 去密及 managed Hook receipt 边界提供；Permission 由 ACP default-reject/invalid decision/oversized event 提供；运行适配层只测试 AgentMux public error/Replay 投影，不 fuzz 或复制 CtxMux wire。
 
 ## Shell 与 Desktop 的验证义务
