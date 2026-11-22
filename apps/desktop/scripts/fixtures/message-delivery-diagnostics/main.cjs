@@ -597,6 +597,8 @@ app.whenReady().then(async () => {
           const copy = `${technical}.querySelector('[aria-label="复制完整资料"]')`
           await click(`${technical}.querySelector('summary')`)
           await waitFor(`${technical}.open && ${technical}.querySelector('pre').textContent.length > 0`)
+          assert.equal(await evaluate(`Boolean(${copy}.compareDocumentPosition(${technical}.querySelector('pre')) & Node.DOCUMENT_POSITION_FOLLOWING)`),
+            true, 'The original full copy control precedes the long diagnostics')
           if (kind === 'density') {
             await click(`${technical}.querySelector('[aria-label="复制诊断摘要"]')`)
             await waitFor(`${technical}.querySelector('[data-copy-state="copied"]')`)
@@ -607,11 +609,13 @@ app.whenReady().then(async () => {
           }
           await evaluate('deliveryDiagnostics.copyFails(true)')
           await click(copy)
-          await waitFor(`${technical}.querySelector('[data-full-copy-state="failed"]')`)
+          await waitFor(`${technical}.querySelector('[data-copy-kind="full"][data-copy-state="failed"]')`)
+          assert.equal(await evaluate(`${copy}.textContent.trim()`), '复制完整资料')
+          assert.equal(await evaluate(`${copy}.parentElement.querySelectorAll('[role="status"]').length`), 1)
           await capture(width, `${kind}-copy-failed`)
           await evaluate('deliveryDiagnostics.copyFails(false)')
           await click(copy)
-          await waitFor(`${technical}.querySelector('[data-full-copy-state="copied"]')`)
+          await waitFor(`${technical}.querySelector('[data-copy-kind="full"][data-copy-state="copied"]')`)
           const report = await evaluate('deliveryDiagnostics.facts().copies.at(-1)'), received = JSON.parse(report)
           if (seeded.inputReceipt) assert.deepEqual(received.inputReceipt, seeded.inputReceipt)
           assert.deepEqual(received.log, seeded.report)

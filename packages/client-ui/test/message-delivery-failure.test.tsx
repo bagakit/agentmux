@@ -138,6 +138,38 @@ it.each(['false', 'reject'] as const)('reports actual clipboard %s and allows co
   expect(copy.mock.calls[0]![0]).toBe(copy.mock.calls[1]![0]); expect(retry).not.toHaveBeenCalled()
 })
 
+it('keeps named copy actions ahead of the diagnostic text and reports a failure in place', async () => {
+  let finishCopy!: (copied: boolean) => void
+  const copy = vi.fn<(text: string) => Promise<boolean>>()
+    .mockImplementationOnce(() => new Promise(resolve => { finishCopy = resolve })).mockResolvedValueOnce(true)
+  const retry = vi.fn(), error = failure(), inputReceipt = savedInput()
+  await render(<MessageDeliveryFailure embedded error={error} inputReceipt={inputReceipt} copyText={copy} onRetry={retry}
+    originalRecord={<p data-original-receipt>Original receipt</p>} />)
+  const technical = container.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  await act(async () => { technical.open = true; technical.dispatchEvent(new Event('toggle')) })
+  const originalReceipt = technical.querySelector('[data-original-receipt]')!
+  const full = technical.querySelector<HTMLButtonElement>('[aria-label="复制完整资料"]')!
+  const report = technical.querySelector('[aria-label="诊断摘要"]')!
+  expect(originalReceipt.compareDocumentPosition(full) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(full.compareDocumentPosition(report) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  full.focus()
+  await click('复制完整资料')
+  expect(document.activeElement).toBe(full)
+  expect(full.getAttribute('aria-disabled')).toBe('true')
+  await click('复制完整资料')
+  expect(copy).toHaveBeenCalledTimes(1)
+
+  await act(async () => finishCopy(false))
+  expect(full.textContent).toBe('复制完整资料')
+  expect(document.activeElement).toBe(full)
+  expect([...technical.querySelectorAll('[role="status"]')].map(status => status.textContent)).toEqual(['复制失败，请重试或在详情中选取原文。'])
+  await click('复制完整资料')
+  expect(technical.querySelector('[data-copy-state]')?.textContent).toBe('完整资料已复制')
+  expect(copy.mock.calls[0]![0]).toBe(copy.mock.calls[1]![0])
+  expect(JSON.parse(copy.mock.calls[1]![0]).inputReceipt).toEqual(inputReceipt)
+  expect(retry).not.toHaveBeenCalled()
+})
+
 it('cannot let an old delayed clipboard completion acknowledge a different report', async () => {
   let release!: (copied: boolean) => void
   const copy = vi.fn(() => new Promise<boolean>(resolve => { release = resolve }))
@@ -371,7 +403,7 @@ it('reports storage capacity and the confirmed zero-byte result without inferrin
     controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
   })
   expect(presentMessageDeliveryFailure({ error })).toMatchObject({
-    kind: 'not-applied', title: '存储受阻', state: '目标 Host 存储空间不足。本次尝试未写入输入。'
+    kind: 'not-applied', title: '目标 Host 磁盘空间不足', state: '目标 Host 磁盘空间不足。本次尝试未写入输入。'
   })
   expect(presentMessageDeliveryFailure({ error, inputUnconfirmed: true })).toMatchObject({
     kind: 'unknown', title: '发送结果待核实'

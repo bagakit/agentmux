@@ -115,10 +115,22 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
       await tap(technical, 'Open original receipt and technical details', { scroll: false })
       const report = `${content} [aria-label="诊断摘要"]`
       await until(`document.querySelector(${JSON.stringify(technical)})?.parentElement.open && document.querySelector(${JSON.stringify(report)})?.textContent.includes(${JSON.stringify(expected.operation)})`)
+      const copy = `${content} button[aria-label="复制完整资料"]`
+      assert.ok(await read(`(()=>{const action=document.querySelector(${JSON.stringify(copy)}), report=document.querySelector(${JSON.stringify(report)});return Boolean(action?.compareDocumentPosition(report)&Node.DOCUMENT_POSITION_FOLLOWING)})()`),
+        'The original full copy control precedes the long diagnostics on Mobile')
       const technicalScroll = await touchScroll(content)
       await until(`(()=>{const container=document.querySelector(${JSON.stringify(content)}).getBoundingClientRect(), report=document.querySelector(${JSON.stringify(report)}).getBoundingClientRect();return Math.min(innerHeight,container.bottom,report.bottom)-Math.max(container.top,report.top)>=44})()`)
       assertIdentity(closed, await state(selector))
       await capture(`${name}-technical-open`)
+      await read('Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.copiedDiagnostic = text } } })')
+      const copySize = await read(`(()=>{const node=document.querySelector(${JSON.stringify(copy)}), bounds=node.getBoundingClientRect(); return {width:bounds.width,height:bounds.height}})()`)
+      assert.ok(copySize.width >= 44 && copySize.height >= 44, 'The full copy action is a full touch target')
+      await tap(copy, 'Copy the original full diagnostic by touch')
+      await until(`document.querySelector(${JSON.stringify(content + ' [data-copy-state="copied"][data-copy-kind="full"]')})`)
+      const received = JSON.parse(await read('window.copiedDiagnostic'))
+      assert.equal(received.inputReceipt?.ref?.key?.submissionId, expected.operation, 'Copy preserves the exact original request')
+      assertIdentity(closed, await state(selector))
+      await capture(`${name}-copy-confirmed`)
       result.operations.push({ action: 'original-technical-disclosure-checked', name, operation: expected.operation, scroll, technicalScroll })
     }
     await tap(trigger, `Close ${expected.kind} on ${expected.operation}`)
@@ -207,7 +219,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   assert.equal((await state(current(unknown))).editor.text, laterDraft, 'Terminal confirmation does not clear a later draft')
   await tap('.mobile-message-tools__trigger', 'Open original input history')
   const history = operation => `.mobile-message-tools__attempt[data-operation-id=${JSON.stringify(operation)}] .mobile-delivery-details`
-  const terminal = { operation: unknown, kind: 'terminal-confirmed', body: unknownBody, status: '终端输入已确认', detail: 'Agent 是否接收尚未确认' }
+  const terminal = { operation: unknown, kind: 'terminal-confirmed', body: unknownBody, status: '已写入终端', detail: 'Agent 是否接收、何时处理仍待确认' }
   await inspect(history(unknown), terminal, 'pending-terminal-history-390x844-light', { history: true })
   await inspect(history(waiting), expectedWaiting, 'pending-waiting-history-390x844-light', { history: true })
   const calls = await read('mobileProductScene.facts().calls')

@@ -93,8 +93,9 @@ it('sends a new manual input without catalog or predecessor gates and keeps firs
   expect(v.element.querySelector('.mobile-send-status')).toBeNull()
   await click(v.element.querySelector<HTMLButtonElement>('.mobile-message-tools__trigger')!)
   await setDeliveryDisclosure(document.body, true)
-  expect(document.body.querySelector('[data-kind="terminal-confirmed"]')!.textContent).toContain('Agent 是否接收尚未确认')
-  expect(document.body.textContent).toContain('请在原对话或终端查看 Agent 后续处理。')
+  const terminalFeedback = document.body.querySelector('[data-kind="terminal-confirmed"]')!
+  expect(terminalFeedback.textContent).toContain('Agent 是否接收、何时处理仍待确认')
+  expect(terminalFeedback.textContent).toContain('可查看原对话或终端，避免重复发送。')
   await click(button(document.body, '关闭通信记录'))
   await act(async () => f.emit({ type: 'agent-input', receipt: current! }))
   expect(attempt().phase).toBe('confirmed')
