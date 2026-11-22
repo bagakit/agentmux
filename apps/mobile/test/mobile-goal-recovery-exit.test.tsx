@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MobileGoalLinks } from '../src/goals/MobileGoalLinks'
 import { MobileGoalOperationRecovery, MobileGoalOperationSafety } from '../src/goals/goal-operation-recovery'
 import { MobileWebUpdateSafetyProvider, useMobileWebUpdateSafety } from '../src/mobile-web/update-safety'
-import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { withDeviceStorageLock } from '../src/recovery/device-storage-lock'
 import { button, click, deferred, fixture, mount, mounted } from './conversation-fixture'
 
@@ -112,16 +112,12 @@ it('keeps an already-written request and records the confirmed receipt before pe
   await owner.replaceBackup(emptyDeviceWorkface())
   f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'original-runtime', ownerInstanceId: 'original-owner' } as never)
   const rpc = vi.fn(async () => ({ goal: { id: 'goal-original' } })); f.client.forwardRpc = rpc as any
-  const originalOpen = indexedDB.open.bind(indexedDB)
-  let intercepted = false
-  vi.spyOn(indexedDB, 'open').mockImplementation(((name: string, version?: number) => {
-    if (name !== 'agentmux-device-workface-write-lock' || intercepted) return originalOpen(name, version)
-    intercepted = true
-    const open: any = {}, request: any = {}, transaction: any = { objectStore: () => ({ get: () => request }), abort: () => queueMicrotask(() => transaction.onabort?.()) }
-    const database = { transaction: () => { queueMicrotask(() => request.onsuccess?.()); return transaction }, close() {} }
-    queueMicrotask(() => { open.result = database; open.onsuccess?.() })
-    return open
-  }) as typeof indexedDB.open)
+  // The transaction is durable, but the originating page has not received its completion.
+  const retain = owner.retainGoalRequest.bind(owner)
+  vi.spyOn(owner, 'retainGoalRequest').mockImplementationOnce(async (item, id, signal) => {
+    await retain(item, id, signal)
+    await new Promise<void>((_, reject) => signal!.addEventListener('abort', () => reject(new DOMException('Cancelled wait', 'AbortError')), { once: true }))
+  })
   const copy = vi.fn(async () => true), navigate = vi.spyOn(location, 'assign').mockImplementation(() => {})
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, url: `${location.origin}/mobile/new/${'a'.repeat(64)}/index.html` })))
   const render = (show: boolean) => <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Update /><MobileGoalOperationSafety /><MobileGoalOperationRecovery copyText={copy} />{show && <MobileGoalLinks client={f.client} goal={{ id: 'goal-original' } as any} updated={() => {}} />}</MobileWebUpdateSafetyProvider>
@@ -139,7 +135,7 @@ it('keeps an already-written request and records the confirmed receipt before pe
   expect(owner.snapshot().record.goalOperationRecords).toHaveLength(1)
   const confirmed = owner.snapshot().record.goalOperationRecords![0]!
   const { confirmation: _confirmation, ...original } = confirmed
-  expect(owner.readGoalRequest(original, owner.recordIdentity())).toBe('confirmed')
+  expect(await owner.readGoalRequest(original, owner.recordIdentity())).toBe('confirmed')
   await act(async () => { await owner.confirmGoalRequest(original, owner.recordIdentity()) })
   expect(owner.snapshot().record.goalOperationRecords).toEqual([confirmed])
   await view.render(render(false))
@@ -227,8 +223,12 @@ it('recognizes an exact confirmation recorded by another page and leaves that sa
   await click(button(view.element, '关联会话')); await vi.waitFor(() => expect(intercepted).toBe(true))
   await click(button(view.element, '复制请求')); await click(button(view.element, '已另行保全，移除本页副本…'))
   const copied = JSON.parse(copy.mock.calls.at(-1)![0]); delete copied.result
-  const saved = { ...copied, confirmation: 'confirmed' }, raw = readDeviceWorkface()
-  localStorage.setItem('agentmux-mobile-workface-v1', JSON.stringify({ ...raw, goalOperationRecords: [saved] }))
+  const saved = { ...copied, confirmation: 'confirmed' }, otherPage = new DeviceWorkfaceStore(() => localStorage)
+  const previousView = localStorage.getItem('agentmux-mobile-workface-v1'), recordId = otherPage.recordIdentity()
+  await otherPage.markGoalRequestConfirmed(copied, recordId)
+  const read = localStorage.getItem.bind(localStorage)
+  const delayedView = vi.spyOn(localStorage, 'getItem').mockImplementation(key => key === 'agentmux-mobile-workface-v1' ? previousView : read(key))
+  try { expect(await owner.readGoalRequest(copied, recordId)).toBe('confirmed') } finally { delayedView.mockRestore() }
   await click(button(view.element, '确认已保全并移除本页副本'))
   await vi.waitFor(() => expect(view.element.textContent).toContain('已收到确认'))
   expect(owner.snapshot().record.goalOperationRecords).toEqual([saved])
@@ -285,8 +285,8 @@ it('preserves a competing request while allowing explicit external preservation 
   await vi.waitFor(() => expect(intercepted).toBe(true))
   const original = JSON.parse(view.element.querySelector('pre')!.textContent!)
   const competing = { ...original, request: { ...original.request, sessionId: 'other-session' } }; delete competing.result
-  const raw = readDeviceWorkface()
-  localStorage.setItem('agentmux-mobile-workface-v1', JSON.stringify({ ...raw, goalOperationRecords: [competing] }))
+  const otherPage = new DeviceWorkfaceStore(() => localStorage)
+  await otherPage.retainGoalRequest(competing, otherPage.recordIdentity())
   await click(button(view.element, '复制请求')); await click(button(view.element, '已另行保全，移除本页副本…'))
   await click(button(view.element, '确认已保全并移除本页副本'))
   await vi.waitFor(() => expect(owner.snapshot().record.goalOperationRecords).toEqual([competing]))
