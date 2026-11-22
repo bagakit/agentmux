@@ -47,6 +47,8 @@ boundary/state. Diagnostic admission remains unconfirmed until its original arch
 otherwise. Missing Main/archive or exhausted diagnostic budgets leave existing phone and Agent
 operations available; retry only the retained original diagnostic occurrence when appropriate.
 
+## Resource metrics and captures
+
 system metrics app-memory inspect reads retained application-process working-set peaks
 without opening the resource panel or starting sampling. rssKib is Electron workingSetSize
 in KiB, not an independent RSS/footprint or reclaimable-memory reading. The Main owner samples
@@ -56,10 +58,15 @@ persistence acknowledgements stay separate. Sampling gaps and unsaved tail value
 unknown; Agent CLI and ctxmux are outside this archive. It cannot establish a leak or
 allocation stack. Reads after restart cannot reconstruct the prior write acknowledgement.
 
+Use `amux toolkit inspect performance` for the Performance tool's observation and
+execution state. The commands below read the resource owner directly.
 Metrics watch owns a reader; cancellation detaches that reader and never stops an Agent.
 system metrics get returns the first bounded frame and releases its own reader; a pending
 Renderer has not failed. Watch frames may update different sources: use the app source
 observation time and process intervalMs to identify actual CPU intervals.
+Run totals inherit process source availability and time. CPU uses the 10-second
+peak of same-batch sums across unique PIDs. RSS uses the latest PID sum. Missing
+roots leave full totals unknown.
 Input diagnostics preserve an optional Renderer parent {observerId,source,sequence}; it is an
 untrusted correlation label, never identity, an operation ID or an input receipt. Compare
 Host/Session/Run and execution owner too; Main sender/window facts are captured independently.

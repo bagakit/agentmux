@@ -137,10 +137,15 @@ and 127.0.0.1 belong to the execution Host; a remote Core does not expose its lo
 server or create a network tunnel. Desktop presentation uses the authorized carrier
 described above. Only the first capsule create
 or an explicit runtime start sets running intent; other calls on an unconfigured namespace
-return CAPSULE_RUNTIME_UNCONFIGURED. Reads never start, stop or rebind the service. For
-start, stop, unknown results and stranded-creation recovery, read capsule runtime inspect,
-start and stop --help and use their exact revision, Run and recoveryTarget. A Toolkit TUI
-kit may wrap these commands; closing that tool does not stop the service.
+return CAPSULE_RUNTIME_UNCONFIGURED. Reads leave the service lifecycle unchanged.
+For start, stop and stranded-creation recovery, read the respective leaf help
+and use the exact revision, Run and recoveryTarget.
+
+A Toolkit TUI can call `capsule runtime inspect` against the original Core
+endpoint. Pass that endpoint and the installed CLI as shell arguments. The
+Toolkit terminal has its own execution and Run. Closing or stopping the
+Toolkit terminal leaves the Capsule service and its saved run intent with
+Core.
 
 Keep page, request and answer identities and the original operation after an unknown
 response; read that operation before any next action. Service, theme or input failures
