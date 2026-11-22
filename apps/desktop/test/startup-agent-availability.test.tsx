@@ -10,15 +10,16 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
 import { desktopWorkbenchObservationSchema } from '../src/shared/client-observation'
-import type { AppConfig, ExecutorDetection, RuntimeSnapshot } from '../src/shared/contracts'
+import type { AppConfig, ExecutorDetection, RuntimeSnapshot, SessionSnapshot } from '../src/shared/contracts'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { toggleNotificationCenter, toggleNotificationDetails } from './helpers/notification-center'
 
 const initial = useAppStore.getState()
-let config: AppConfig, directory: string, dispose: (() => void) | undefined
+let config: AppConfig, directory: string, spatial: AgentMuxSpatialStateStore, dispose: (() => void) | undefined
 let releases: Array<() => void>
 let checks: Record<string, ReturnType<typeof deferred<ExecutorDetection>>>
 function deferred<T>() {
@@ -52,7 +53,7 @@ beforeEach(async () => {
   vi.spyOn(api.executors, 'detect').mockImplementation(id => checks[id]!.promise)
   vi.spyOn(api.sessions, 'stop'); vi.spyOn(api.sessions, 'recover'); vi.spyOn(api.sessions, 'submitPrompt')
   directory = await mkdtemp(join(tmpdir(), 'agentmux-startup-agents-'))
-  const spatial = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
+  spatial = new AgentMuxSpatialStateStore(join(directory, 'spatial.json'))
   vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.read())
   vi.spyOn(api.spatial, 'commit').mockImplementation(value => spatial.commit(value))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))
@@ -101,6 +102,58 @@ it('starts both Agent checks without mounting a Launcher and publishes the durab
   expect(observed.operation).toBe('inspect.client')
   if (observed.operation !== 'inspect.client') throw new Error('Wrong observation owner')
   expect(desktopWorkbenchObservationSchema.parse(observed.observation).startupAgentAvailability).toMatchObject({ current: 2, total: 2, pending: false })
+})
+
+it('starts observing the original Run before loading the Provider catalog and Goal index', async () => {
+  const configEntered = deferred<void>(), configRead = deferred<AppConfig>(), metadata = deferred<void>()
+  const terminal: Extract<SessionSnapshot, { kind: 'terminal' }> = {
+    id: 'original-run', kind: 'terminal', providerId: null, hostId: 'local', workspacePath: config.workspaces[0]!.path,
+    label: 'Original terminal', createdAt: 1, updatedAt: 1, latestOutputBytes: 0, processState: 'running',
+    status: { state: 'running', source: 'run-process', observedAt: 1 },
+    control: { kind: 'terminal', hostId: 'local', runId: 'original-run', run: { runId: 'original-run' } }
+  }
+  const tab = createWorkbenchTab('original-tab', { kind: 'terminal', phase: 'attached', regionId: 'original-region',
+    workspaceId: 'workspace', sessionId: terminal.id })
+  const tabs = { [tab.id]: tab }, layouts = { workspace: createWorkspaceLayout('original-group', [tab.id]) }
+  await spatial.commit({ expectedRevision: 0, graph: desktopSpatialGraph({ ...useAppStore.getState(), tabs, layouts, sessions: [terminal] }, []) })
+  vi.mocked(api.config.get).mockImplementation(() => { configEntered.resolve(); return configRead.promise })
+  const reads: Array<{ reader: string; regionId?: string; loading: boolean }> = []
+  function observe(reader: string) {
+    const state = useAppStore.getState()
+    reads.push({ reader, regionId: state.tabs[tab.id]?.layout.activeRegionId, loading: state.loading })
+  }
+  vi.mocked(api.sessions.snapshot).mockImplementation(async () => {
+    observe('runtime')
+    return { sessions: [terminal, composerSession()], recoveryCandidates: [], timelines: {} }
+  })
+  const providers = vi.mocked(api.providers.list)
+  providers.mockImplementationOnce((async () => {
+    observe('providers'); await metadata.promise
+    return { catalog: [], warnings: [{ hostId: 'local', scope: 'observation', availability: 'connected',
+      step: 'Reading Provider catalog', code: 'CATALOG_READ_FAILED', message: 'The original catalog read is incomplete',
+      recovery: 'Read the same Provider catalog again' }] }
+  }) as typeof api.providers.list)
+  vi.mocked(api.demands.list).mockImplementation(async () => { observe('goals'); await metadata.promise; return [] })
+
+  const startup = boot()
+  try {
+    await configEntered.promise
+    expect(reads, 'Startup must leave optional metadata alone until the original workface is published').toEqual([])
+    configRead.resolve(config)
+    await startup
+    expect(reads.slice(0, 3)).toEqual(['runtime', 'providers', 'goals'].map(reader => ({ reader, regionId: 'original-region', loading: false })))
+    originalWorkface()
+    expect(useAppStore.getState().sessions.find(session => session.id === terminal.id)?.control).toEqual(terminal.control)
+    metadata.resolve()
+    await vi.waitFor(() => {
+      expect(providers, 'A late partial catalog must schedule its existing retry').toHaveBeenCalledTimes(2)
+      expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([])
+    })
+  } finally {
+    configRead.resolve(config)
+    metadata.resolve()
+    await startup
+  }
 })
 
 it.each([undefined, false, true])('historical startup preference %s cannot gate or skip observation', async value => {
