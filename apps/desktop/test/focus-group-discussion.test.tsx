@@ -93,7 +93,10 @@ async function chooseNewAgent() {
 it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exact group reference to the logical Main', async action => {
   const before = useAppStore.getState(), stop = vi.spyOn(before, 'closeTab'), launch = vi.spyOn(before, 'launchAgent')
   await showGroup()
-  const preview = document.querySelector(`[data-mote-task-action-id="${action.id}"]`)!
+  const button = document.querySelector(`[data-mote-task-action-id="${action.id}"]`)!
+  const labels = { organize: '找出可合并或收尾的任务', analyze: '分析问题原因，给出改进建议', learn: '把可复用的做法写成草稿' }
+  expect(button.textContent).toBe(labels[action.id])
+  const preview = button
     .closest('.mote-task-prompt')!.querySelector('.mote-task-prompt__body')!.textContent
   await click(`[data-mote-task-action-id="${action.id}"]`)
   const queue = useAppStore.getState().agentSteerQueues['main-ui']

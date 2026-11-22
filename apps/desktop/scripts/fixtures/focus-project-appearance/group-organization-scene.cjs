@@ -9,13 +9,15 @@ module.exports = async function captureGroupOrganization({ win, read, click, fra
   }
   const close = async () => { await key('Escape'); await until('original menu closes', () => read(`!document.querySelector('${menu}')`)) }
   const typography = async label => {
-    const facts = await read(`(()=>{const panel=document.querySelector('${menu}'),style=getComputedStyle(panel);return{font:style.fontSize,line:style.lineHeight,animation:style.animationName,rows:[...panel.querySelectorAll('.tab-context-menu__item')].map(e=>{const r=e.getBoundingClientRect(),icon=e.querySelector('svg'),s=getComputedStyle(e);return{text:e.textContent,font:s.fontSize,line:s.lineHeight,height:r.height,icon:icon?.dataset.semanticIcon,iconLeft:icon?.getBoundingClientRect().left}}),fields:[...panel.querySelectorAll('label,input')].map(e=>({name:e.getAttribute('aria-label')??e.textContent,font:getComputedStyle(e).fontSize}))}})()`)
+    const facts = await read(`(()=>{const panel=document.querySelector('${menu}'),style=getComputedStyle(panel);return{font:style.fontSize,line:style.lineHeight,animation:style.animationName,rows:[...panel.querySelectorAll('.tab-context-menu__item')].map(e=>{const r=e.getBoundingClientRect(),icon=e.querySelector('svg'),s=getComputedStyle(e);return{task:e.dataset.moteTaskActionId,text:e.textContent,labelFits:e.querySelector('span')?.scrollWidth<=e.querySelector('span')?.clientWidth,font:s.fontSize,line:s.lineHeight,height:r.height,icon:icon?.dataset.semanticIcon,iconLeft:icon?.getBoundingClientRect().left}}),fields:[...panel.querySelectorAll('label,input')].map(e=>({name:e.getAttribute('aria-label')??e.textContent,font:getComputedStyle(e).fontSize}))}})()`)
     assert.ok(parseFloat(facts.font) <= 13, 'Portal uses the actual menu type scale')
     assert.equal(facts.animation, 'none', 'Original fixed recipient Portal has no scale animation')
     assert.ok(facts.rows.every(row => row.font === facts.font), 'Direct actions share a single type scale')
     assert.ok(facts.fields.every(field => parseFloat(field.font) <= 13), 'Fields cannot inherit page-sized type')
     assert.ok(facts.rows.filter(row => row.icon).every(row => Math.abs(row.iconLeft - facts.rows[0].iconLeft) < 1), 'Actions align on the shared semantic icon column')
-    const tasks = facts.rows.filter(row => ['整理任务', '从旁分析', '从中学习'].includes(row.text))
+    const tasks = facts.rows.filter(row => row.task)
+    assert.deepEqual(tasks.map(row => row.task), ['organize', 'analyze', 'learn'])
+    assert.ok(tasks.every(row => row.labelFits), 'Every task label is readable before opening the preview')
     assert.deepEqual(tasks.map(row => row.icon), ['object.list', 'action.inspect', 'object.notebook'])
     result.scenarios.push({ label, ...facts })
   }
