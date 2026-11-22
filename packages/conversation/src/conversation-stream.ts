@@ -457,29 +457,28 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
       readExtent: { through: 'accepted-records' }, earlier: 'unknown-before' as const, current: 'partial' as const, gaps: [] }
     return { ...value, gaps: [...value.gaps] }
   })
+  const reportedGaps = new Set<string>()
   const gap = (record: ConversationSourceRecord, code: string, message: string, target?: ConversationItemRef) => {
-    const row = coverage.find(value => sourceKey(value.source) === sourceKey(sourceOf(record)))
+    const source = sourceKey(sourceOf(record))
+    // Coverage reports a source condition once per exact target. Each event keeps its own relation.
+    const key = JSON.stringify([source, code, target ? conversationRecordId(target) : null])
+    if (reportedGaps.has(key)) return
+    reportedGaps.add(key)
+    const row = coverage.find(value => sourceKey(value.source) === source)
     if (row) { row.current = 'partial'; row.gaps = [...row.gaps, { code, message, ...(target ? { record: target } : {}) }] }
   }
   const relations: ConversationRelation[] = [], edges = new Map<string, { target: string; relation: Extract<ConversationRelation, { kind: 'same-event' }> }>()
   const adopted = conversationInputAdoptionEdges(records, input.inputAdoption)
-  const adoptionGaps = new Set<string>()
-  const adoptionGap = (record: ConversationSourceRecord, code: string, message: string) => {
-    const key = JSON.stringify([sourceKey(sourceOf(record)), code])
-    // Source coverage is collective. Exact diagnostics and ref witnesses remain on
-    // each original/event; duplicating this status for every row can block reading.
-    if (!adoptionGaps.has(key)) { adoptionGaps.add(key); gap(record, code, message) }
-  }
   if (conflictingHosts) for (const record of records) gap(record, 'CONVERSATION_SOURCE_HOST_CONFLICT', 'These accepted sources have different original Host namespaces. Original records remain independently readable; they do not authorize a cross-Host association.', record.reference ?? undefined)
   for (const record of records) {
     const provenance = record.original.item.conversation
     const target = provenance?.sameEvent ?? adopted.targets.get(record.id)
     const inputKey = conversationInputKey(record)
-    if (inputKey && (adopted.ambiguous.has(inputKey) || adopted.unconfirmed || adopted.unconfirmedKeys.has(inputKey))) adoptionGap(record,
+    if (inputKey && (adopted.ambiguous.has(inputKey) || adopted.unconfirmed || adopted.unconfirmedKeys.has(inputKey))) gap(record,
       adopted.ambiguous.has(inputKey) ? 'CONVERSATION_INPUT_ADOPTION_AMBIGUOUS' : 'CONVERSATION_INPUT_ADOPTION_COVERAGE_UNKNOWN',
       'The accepted source contains inputs with conflicting or incomplete native item witnesses. Original utterances and submissions remain independently readable.')
     const diagnostic = record.original.item.conversationDiagnostic
-    if (diagnostic?.code === 'CONVERSATION_INPUT_ADOPTION_UNCONFIRMED') adoptionGap(record, diagnostic.code, diagnostic.message)
+    if (diagnostic?.code === 'CONVERSATION_INPUT_ADOPTION_UNCONFIRMED') gap(record, diagnostic.code, diagnostic.message)
     if (target && record.reference) {
       if (!conversationSameEventTarget(record, input.nativeSource, adopted.targets.get(record.id))) {
         gap(record, 'CONVERSATION_RELATION_SCOPE', 'The recorded canonical target is outside this accepted source scope.', target)
