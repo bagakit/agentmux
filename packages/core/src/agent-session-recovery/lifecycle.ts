@@ -192,8 +192,7 @@ export class AgentSessionRunLifecycle {
       try { run = await this.inspectPreparedResume(reservation) }
       catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
-        return { ...result, phase: 'unconfirmed', canRetry: false, detail,
-          ...(error instanceof AgentMuxError ? { failure: { code: error.code, message: detail, observedAt: result.observedAt } } : {}) }
+        return { ...result, phase: 'unconfirmed', canRetry: false, detail }
       }
       const frozen = reservation.preparedSession.continuity?.restartLaunch
       if (run?.lifecycleOperationId === operation && run.workspacePath === reservation.preparedSession.workspacePath && frozen &&

@@ -148,7 +148,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   ensureAgentContinuity: 'runtime',
   controlAgentContinuity: 'owner',
   restartAgent: 'runtime',
-  inspectAgentRestart: 'runtime',
+  inspectAgentRestart: 'owner',
   inspectAgentStop: 'owner',
   resumeAgent: 'runtime',
   reopenAgent: 'session-observation',

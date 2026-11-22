@@ -108,20 +108,31 @@ export function acceptAgentStopReceipt(operation: Extract<AgentOperationFeedback
 }
 
 type RestartOperation = Extract<AgentOperationFeedback, { kind: 'restart' }>
-const restartFlights = new Map<string, Promise<void>>()
+const restartReads = new Map<string, Promise<void>>()
+const restartWrites = new Map<string, Promise<void>>()
 
 /** A confirmed restart outlives its confirmation and rereads only its exact original operation. */
 function restartSessionInBackground(operation: RestartOperation, mode: 'submit' | 'inspect' | 'continue'): Promise<void> {
   const key = agentOperationKey(operation)
-  const flight = restartFlights.get(key)
+  const reading = mode === 'inspect'
+  const flights = reading ? restartReads : restartWrites
+  const flight = flights.get(key)
   if (flight) return flight
   const held = useAppStore.getState().agentOperations[key]
   if (mode === 'submit' && held || mode === 'continue' && (held?.kind !== 'restart' || !held.canContinue)) return Promise.resolve()
   const original = beginAgentOperation(operation) as RestartOperation
-  if (mode !== 'inspect') updateAgentOperation(original, { phase: 'pending', canContinue: false, message: undefined })
+  if (!reading) updateAgentOperation(original, { phase: 'pending', canContinue: false, message: undefined })
+  const current = () => useAppStore.getState().agentOperations[key]
+  const started = current()
+  function canPublish(terminal: boolean) {
+    const latest = current()
+    return latest && latest.phase !== 'succeeded' && latest.phase !== 'failed' &&
+      (!reading || terminal || (!restartWrites.has(key) && latest === started))
+  }
   const request = Promise.resolve().then(async () => {
     try {
       const result = await useAppStore.getState().restartSession(original.control, original.operationId, mode === 'inspect')
+      if (!canPublish(result.phase === 'restarted' || result.phase === 'failed')) return
       updateAgentOperation(original, {
         phase: result.phase === 'restarted' ? 'succeeded' : result.phase === 'failed' ? 'failed'
           : (result.phase === 'stopping' || result.phase === 'starting') && !result.canRetry ? 'pending' : 'unconfirmed',
@@ -129,10 +140,10 @@ function restartSessionInBackground(operation: RestartOperation, mode: 'submit' 
         message: result.detail ?? (result.phase === 'not-found' ? '原工作区暂未找到这次重启。会话与草稿已保留。' : undefined)
       })
     } catch (error) {
-      updateAgentOperation(original, { phase: 'unconfirmed', canContinue: false, message: presentError(error) })
+      if (canPublish(false)) updateAgentOperation(original, { phase: 'unconfirmed', canContinue: false, message: presentError(error) })
     }
-  }).finally(() => restartFlights.delete(key))
-  restartFlights.set(key, request)
+  }).finally(() => flights.delete(key))
+  flights.set(key, request)
   return request
 }
 
@@ -187,7 +198,9 @@ export async function inspectAgentOperation(operation: AgentOperationFeedback) {
     if (operation.kind === 'stop') {
       const inspected = await api.sessions.inspectStop(operation.control, operation.operationId)
       if (!stillCurrent()) return
-      if (inspected.operationIdMatched !== true || inspected.agentSessionId !== operation.control.agentSessionId || inspected.expectedRun.runId !== operation.control.run.runId) {
+      const originalNotAdmitted = inspected.phase === 'not-requested' && inspected.operationIdMatched === false && inspected.canRetry
+      if ((!originalNotAdmitted && inspected.operationIdMatched !== true) ||
+          inspected.agentSessionId !== operation.control.agentSessionId || inspected.expectedRun.runId !== operation.control.run.runId) {
         updateAgentOperation(operation, { phase: 'unconfirmed', canContinue: false, message: '原操作结果尚未确认，保留原 Session 与工作面。' })
         return
       }

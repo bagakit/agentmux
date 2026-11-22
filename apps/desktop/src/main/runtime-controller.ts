@@ -2644,7 +2644,7 @@ export class RuntimeController {
     control: AgentSessionControl, config: AppConfig, operationId: string, observeOnly = false
   ): Promise<import('../shared/contracts.js').SessionRestartResult> {
     return await this.trackHostOperation(control.hostId, async () => {
-      const client = await this.connectedClient(control.hostId, 'runtime')
+      const client = observeOnly ? this.configuredClient(control.hostId) : await this.connectedClient(control.hostId, 'runtime')
       const identity = { agentSessionId: control.agentSessionId, expectedRun: control.run, operationId }
       if (!observeOnly) {
         const original = await client.inspectAgentRestart(identity)
@@ -2656,10 +2656,10 @@ export class RuntimeController {
       }
       const inspection = await client.inspectAgentRestart(identity)
       const { session: coreSession, ...receipt } = inspection
-      if (!coreSession || receipt.newRun && receipt.newRun.runId !== coreSession.run.runId) return receipt
+      if (observeOnly || !coreSession || receipt.newRun && receipt.newRun.runId !== coreSession.run.runId) return receipt
       // A later unrelated restart cannot replace this original operation's completion receipt.
-      const session = await this.sessionByTarget(client, { kind: 'agent-session', agentSessionId: control.agentSessionId }, config)
-      if (session.kind !== 'agent' || session.control.hostId !== control.hostId ||
+      const session = await this.sessionByTarget(client, { kind: 'agent-session', agentSessionId: control.agentSessionId }, config).catch(() => undefined)
+      if (session?.kind !== 'agent' || session.control.hostId !== control.hostId ||
           session.control.agentSessionId !== control.agentSessionId ||
           session.control.run.runId !== coreSession.run.runId) return receipt
       return { ...receipt, session }
