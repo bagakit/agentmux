@@ -270,7 +270,8 @@ it('keeps native invalidation of the original Gateway cursor when an earlier mes
     await until(() => expect(f.received).toEqual(['700']))
     expect(f.storage.get('gateway-session:0')?.value).toEqual({ kind: 'json', value: null })
   } finally { pending.resolve(); f.wire.resumeGateway() }
-  await until(() => expect(f.wire.sessions.map(session => session.op)).toEqual([2, 2]))
+  // Re-identification uses the SDK's five-second shard window and jitter.
+  await until(() => expect(f.wire.sessions.map(session => session.op)).toEqual([2, 2]), { timeout: 8_000 })
 })
 
 it('preserves a terminal HTTP refusal from Gateway discovery apart from successful bot identity', async () => {
