@@ -824,6 +824,25 @@ it.each([false, true])('an acknowledged startup notice cannot swallow a later or
 })
 
 
+it('keeps confirmed names visible while a coalesced refresh is pending', async () => {
+  const first = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.nameMetadata>>>()
+  const retry = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.nameMetadata>>>()
+  const names = vi.spyOn(api.sessions, 'nameMetadata').mockReturnValueOnce(first.promise).mockReturnValue(retry.promise)
+  const f = await fixture(false, undefined, { initialSnapshot: complete() })
+  await act(async () => { f.restore(); await Promise.resolve() })
+  await vi.waitFor(() => expect(f.snapshot.mock.calls.length).toBeGreaterThan(1))
+  const saved: AgentSessionNameMetadata = { agentSessionId: ids[0]!, hostId: 'local', providerId: 'codex',
+    executorId: 'codex', workspacePath: composerConfig.workspaces[0]!.path, label: 'Original name', state: 'active' }
+  try {
+    await act(async () => { first.resolve({ sessionNameMetadata: [saved] }); await first.promise })
+    await vi.waitFor(() => expect(names).toHaveBeenCalledTimes(2))
+    expect(Object.values(useAppStore.getState().sessionNameMetadata)).toContainEqual(saved)
+  } finally {
+    retry.resolve({ sessionNameMetadataWarning: { code: 'NAME_READ_FAILED', message: 'Label read pending', recovery: 'Refresh' } })
+    await f.settle(complete())
+  }
+})
+
 it('restores names before Runtime facts using original execution Host even after display moved', async () => {
   const metadata: AgentSessionNameMetadata[] = ids.map((agentSessionId,index) => ({agentSessionId,hostId:'local',providerId:'codex',executorId:'codex',workspacePath:_hygiene_fixturePath("repo"),label:index ? 'Retired · Project' : 'Codex · Project',state:index ? 'retired' : 'active'}))
   metadata.push({...metadata[0]!,hostId:'foreign-host',label:'Wrong Host'})
