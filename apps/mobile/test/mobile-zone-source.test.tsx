@@ -158,7 +158,7 @@ it('renders the matching execution Host for each Region when two Hosts share a S
   const a = await owner('First')
   const original = a.catalog.regions[1]!
   const second = { ...original, regionId: 'second-agent', execution: { ...original.execution!, hostId: 'second' } }
-  a.catalog.regions = [original, { ...original, regionId: 'first-copy' }, second]
+  a.catalog.regions = [original, { ...original, regionId: 'first-copy' }, second, { ...original, regionId: 'unconfirmed', execution: null }]
   a.catalog.tabs[0]!.regionIds = a.catalog.regions.map(region => region.regionId)
   const first = { ...a.catalog.agentPresentation![0]!, hostId: 'local', name: 'First Agent' }
   a.catalog.agentPresentation = [{ ...first, hostId: 'second', name: 'Second Agent' }, first]
@@ -166,7 +166,9 @@ it('renders the matching execution Host for each Region when two Hosts share a S
     zoneId="same-zone" name="Shared ID" visible openSession={vi.fn()} /></ClientUiProvider>)
   await settled(() => {
     const rows = [...view.element.querySelectorAll('.mobile-agent-row')].map(row => row.textContent)
-    expect(rows).toHaveLength(3)
-    expect(rows).toEqual([expect.stringContaining('First Agent'), expect.stringContaining('First Agent'), expect.stringContaining('Second Agent')])
+    expect(rows).toHaveLength(4)
+    expect(rows.slice(0, 3)).toEqual([expect.stringContaining('First Agent'), expect.stringContaining('First Agent'), expect.stringContaining('Second Agent')])
+    expect(rows[3]).not.toContain('First Agent')
+    expect(rows[3]).not.toContain('Second Agent')
   })
 })
