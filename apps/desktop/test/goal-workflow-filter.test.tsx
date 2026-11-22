@@ -163,6 +163,7 @@ it('toggles Compact in place with symbolized telemetry and retains the workbench
   expect(original.querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
   expect(original.querySelector('[data-goal-responsibility-alert]')).toBeNull()
   expect(button(compact).getAttribute('aria-pressed')).toBe('false')
+  expect(dom.container.querySelector('.goals-index')?.getAttribute('data-goals-density')).toBe('regular')
   expect(collection()?.getAttribute('data-goals-density')).toBe('regular')
   expect(dom.container.querySelector('.goals-flow')?.getAttribute('data-goals-density')).toBe('regular')
 
@@ -170,6 +171,7 @@ it('toggles Compact in place with symbolized telemetry and retains the workbench
   await dom.click(compact)
   expect(document.activeElement).toBe(button(compact))
   expect(button(compact).getAttribute('aria-pressed')).toBe('true')
+  expect(dom.container.querySelector('.goals-index')?.getAttribute('data-goals-density')).toBe('compact')
   expect(collection()?.getAttribute('data-goals-density')).toBe('compact')
   expect(dom.container.querySelector('.goals-flow')?.getAttribute('data-goals-density')).toBe('compact')
   expect(visible()).toEqual(['api'])

@@ -32,6 +32,11 @@ export default {
         if (source.split(original).length !== 2) throw new Error('Expected one compact team label consumer')
         return withEvidence(source, source.replace(original, 'const label = <GoalTeamMenu'), mutation)
       }
+      if (mutation === 'compact-keeps-tall-header' && file === consumer) {
+        const original = "data-goals-density={compactGoals && !selectedDemandId && !tickets ? 'compact' : 'regular'}"
+        if (source.split(original).length !== 2) throw new Error('Expected one compact header density consumer')
+        return withEvidence(source, source.replace(original, "data-goals-density=\"regular\""), mutation)
+      }
       if (mutation === 'compact-drops-alert-mark' && file === compactConsumer) {
         const original = 'const responsibilityAlert = compact ? goalResponsibilityAlert(demand) : null'
         if (source.split(original).length !== 2) throw new Error('Expected one compact responsibility alert consumer')
