@@ -94,9 +94,9 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     if (operation === 'older' && !boundary.current) boundary.current = nativeMetadata[0]?.id ?? null
     if (operation === 'latest') boundary.current = null
   }
-  const navigate = (operation: ConversationViewOperation) => {
+  const navigate = (operation: 'older' | 'newer' | 'changes') => {
     markNavigation(operation)
-    return operation === 'older' ? view.earlier() : operation === 'newer' ? view.newer() : operation === 'changes' ? view.changes() : view.refresh()
+    return operation === 'older' ? view.earlier() : operation === 'newer' ? view.newer() : view.changes()
   }
   useEffect(() => { boundary.current = null; intent.current = 'seed'; admissionIntent.current = 'seed' }, [key])
   // A time-range selection admits bounded complete Core pages. No raw records or
@@ -207,6 +207,10 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       intent.current = 'record'; boundary.current = null; cancelCoverage()
       return view.selectRecord(record, readOptions)
     },
-    showCurrent: () => { cancelCoverage(); void navigate('latest') },
+    showCurrent: () => {
+      cancelCoverage()
+      markNavigation('latest')
+      void (error ? view.refresh() : view.returnToLatest())
+    },
     showCurrentSource: () => selectSource(currentSource), showPreviousSource: () => selectSource(handleSource(reading?.nativeSourceFacts?.nativeConfirmation?.previousNativeHandle)) }
 }
