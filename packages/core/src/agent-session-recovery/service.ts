@@ -51,7 +51,7 @@ export class AgentSessionRecoveryService {
   constructor(private readonly ports: AgentSessionRecoveryPorts) {
     this.continuityInputs = new AgentSessionContinuityInputs({ providers: this.ports.providers.providers,
       read: id => this.ports.sessions.registry.get(id),
-      status: async (session, signal) => { const run = await this.ports.runtime.kernel.status(session.run.runId, signal); this.ports.runtime.assertAgentRun(session, run); return run },
+      status: async session => { const run = await this.ports.runtime.kernel.status(session.run.runId); this.ports.runtime.assertAgentRun(session, run); return run },
       updateOperation: async (id, operationId, update) => {
         const current = this.ports.sessions.registry.get(id)
         const next = await this.ports.sessions.updateExactAgentSession(id, current.run, value => {
@@ -99,9 +99,9 @@ export class AgentSessionRecoveryService {
         const updated = await this.ports.sessions.updateExactAgentSession(session.agentSessionId, session.run, change)
         this.ports.events.publishSession(updated); return updated
       },
-      perform: (input, intentOperationId, inputContextSource, captured, startupObservation) => performAgentContinuity({
+      perform: (input, intentOperationId, inputContextSource, captured, startupObservation, startPermit) => performAgentContinuity({
         ports: this.ports, supervisor: this.continuitySupervisor, lifecycle: this.lifecycle,
-        reconciler: this.reconciler, signal: this.lifetime.signal, ...(startupObservation ? { startupObservation } : {})
+        reconciler: this.reconciler, signal: this.lifetime.signal, ...(startupObservation ? { startupObservation } : {}), ...(startPermit === undefined ? {} : { startPermit })
       }, input, intentOperationId, inputContextSource, captured),
       failed: (agentSessionId, error, run) => this.ports.events.publisher.publish({ type: 'agent-error', agentSessionId,
         code: 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED', message: `Original recovery observation is unconfirmed. The Session, Run and input are retained. ${error instanceof Error ? error.message : String(error)}`,

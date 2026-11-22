@@ -20,7 +20,7 @@ type Dependencies = {
   watch(run: CtxmuxAdapterRun, changed: (error?: AgentMuxError) => void): Promise<() => Promise<void>>
   update(session: AgentMuxStoredAgentSession, change: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession): Promise<AgentMuxStoredAgentSession>
   perform(input: AgentMuxAgentContinuityInput, intentOperationId?: string, inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource,
-    captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture, startupObservation?: StartupRecoveryObservation): Promise<AgentMuxAgentContinuityResult>
+    captured?: import('../agent-input-context-capture-resolve.js').ResolvedAgentInputContextCapture, startupObservation?: StartupRecoveryObservation, startPermit?: StartupStartPermit): Promise<AgentMuxAgentContinuityResult>
   failed(id: string, error: unknown, run?: AgentMuxRunRef): void
 }
 const sameRun = (a: AgentMuxRunRef, b: AgentMuxRunRef) => a.runId === b.runId
@@ -29,6 +29,7 @@ const reobservableReasons = ['runtime-unverified', 'lifecycle-unverified', 'prov
 const startupObservationSchedule = { concurrency: 2, dispatchIntervalMs: 250, quietIntervalMs: 5000, progressIntervalMs: 250 }
 // Bound only the disposable status wire. Slow or unavailable observations never settle a Run.
 const startupStatusTimeoutMs = 5000
+const startupStartSchedule = { concurrency: 2, dispatchIntervalMs: 250, quietIntervalMs: 1000, progressIntervalMs: 250 }
 const operationInput = (op: AgentMuxContinuityOperation): AgentMuxAgentContinuityInput => ({ ...optionalInputEpoch(op.inputEpoch), agentSessionId: op.agentSessionId,
   ...(op.moteMainEntry ? { moteMainEntry: structuredClone(op.moteMainEntry) } : {}),
   operationId: op.operationId, ...(op.standingIntent ? { standingIntent: op.standingIntent } : {}), expectedRun: op.previousRun, trigger: op.trigger, policy: op.policy,
@@ -44,6 +45,8 @@ function isPausedStartupObservation(op: AgentMuxContinuityOperation): boolean {
     !op.action && !op.intentOperationId && !op.standingIntent && !op.newRun &&
     !op.launchInput && !op.messageInput && !op.frontendReconnect && !op.initializationRecovery
 }
+
+export type StartupStartPermit = Readonly<{ operationId: string; dependency: string }>
 
 export type StartupRecoveryObservation = {
   receipt: AgentMuxContinuityOperation
@@ -66,6 +69,45 @@ export function pausedStartupObservation(session: AgentMuxStoredAgentSession): A
     (!root.nativeTarget || matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle)) ? root : undefined
 }
 
+export function isAutomaticStartupBackend(operation: AgentMuxContinuityOperation): boolean {
+  return operation.trigger === 'startup' && !operation.standingIntent && !operation.launchInput && !operation.messageInput
+}
+
+export function startupStartDependency(session: AgentMuxStoredAgentSession): string {
+  const revision = session.creation?.executorRevision
+  return JSON.stringify(revision === undefined ? ['runtime', session.hostId]
+    : ['executor', session.hostId, session.providerId, session.executorId, revision])
+}
+
+function startupStartOperation(session: AgentMuxStoredAgentSession, operationId?: string): AgentMuxContinuityOperation | undefined {
+  const pointed = session.continuity
+  const rootId = operationId ?? pointed?.intentOperationId ?? pointed?.operationId
+  const root = rootId && session.continuityOperations?.[rootId]
+  if (!root || root.agentSessionId !== session.agentSessionId || session.hostId !== 'local' || !isAutomaticStartupBackend(root)) return
+  const supervision = root.supervision
+  if (!supervision || supervision.cancellation || ['cancelled', 'settled'].includes(supervision.phase)) return
+  const active = session.continuityOperations?.[supervision.activeAttemptOperationId]
+  if (!active || active.operationId !== root.operationId && active.intentOperationId !== root.operationId ||
+      !isAutomaticStartupBackend(active) || !sameRun(active.newRun ?? active.previousRun, session.run) ||
+      !root.nativeTarget || !matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle) ||
+      !matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget)) return
+  // An admitted child can be persisted before its first Start. This reason is
+  // recorded only on the pre-dispatch side of the original Start boundary.
+  if (pointed?.operationId === active.operationId && waitingForStartupCapacity(active)) return root
+  if (supervision.phase === 'retry-wait' &&
+      ['runtime-start-refused', 'confirmed-nonzero-exit'].includes(supervision.reason)) return root
+}
+
+function waitingForStartupCapacity(operation: AgentMuxContinuityOperation | undefined): operation is AgentMuxContinuityOperation {
+  return operation?.kind === 'pending' && operation.reason === 'start-capacity'
+}
+
+export function startupBackgroundReceipt(session: AgentMuxStoredAgentSession): AgentMuxContinuityOperation | undefined {
+  const start = startupStartOperation(session)
+  const active = start?.supervision && session.continuityOperations?.[start.supervision.activeAttemptOperationId]
+  return waitingForStartupCapacity(active) ? active : pausedStartupObservation(session)
+}
+
 /** One scheduling and serialization owner; all business facts stay in the original SessionStore. */
 export class AgentSessionContinuitySupervisor {
   private readonly tails = new Map<string, Promise<void>>()
@@ -80,6 +122,8 @@ export class AgentSessionContinuitySupervisor {
   private readonly observationController = new AbortController()
   private readonly startupObservations = new RecoveryScheduler(startupObservationSchedule,
     candidate => this.sampleStartup(candidate), (candidate, error) => this.deps.failed(candidate.key, error))
+  private readonly startupStarts = new RecoveryScheduler(startupStartSchedule,
+    candidate => this.dispatchStartupStart(candidate), (candidate, error) => this.deps.failed(candidate.key, error))
   private disposed = false
   constructor(private readonly deps: Dependencies) {}
 
@@ -224,9 +268,13 @@ export class AgentSessionContinuitySupervisor {
     if (startup) this.startupObservations.offer({ key: id, operation: startup.operationId,
       dependency: startupObservationDependency(session, startup.reason) })
     else this.startupObservations.remove(id)
+    const queuedStart = this.startupStarts.pending(id)
+    const start = (queuedStart && startupStartOperation(session, queuedStart.operation)) ?? startupStartOperation(session)
+    if (start) this.enqueueStartupStart(session, start)
+    else this.startupStarts.remove(id)
     const roots = Object.values(session.continuityOperations ?? {}).filter(op => {
       const active = op.supervision && session.continuityOperations?.[op.supervision.activeAttemptOperationId]
-      return !isPausedStartupObservation(op) && !op.action && op.supervision && active && (active.operationId === op.operationId || active.intentOperationId === op.operationId) &&
+      return op.operationId !== start?.operationId && !isPausedStartupObservation(op) && !op.action && op.supervision && active && (active.operationId === op.operationId || active.intentOperationId === op.operationId) &&
         (!terminal(op.supervision.phase) || op.supervision.phase === 'paused' && reobservableReasons.includes(op.supervision.reason) &&
           (retryObservation || this.reobservations.has(JSON.stringify([session.agentSessionId, op.operationId]))))
     })
@@ -265,7 +313,8 @@ export class AgentSessionContinuitySupervisor {
       const result = await this.serialize(id, () => this.deps.perform(operationInput(root), undefined, undefined, undefined,
         { receipt: root, nativeHandle: session.nativeHandle }))
       if (result.kind === 'resumed' && !result.continuity?.error ||
-          result.kind === 'reattachable' && root.reason === 'runtime-unverified') return 'progress'
+          root.reason === 'runtime-unverified' && (result.kind === 'reattachable' ||
+            result.kind === 'pending' && result.reason === 'start-capacity')) return 'progress'
       if (result.kind === 'pending' && (isInitialContinuityObservationReason(result.reason) ||
           result.reason === 'operation-unconfirmed' && result.continuity?.operationId === operation &&
           result.continuity.supervision?.attemptCount === 0)) return 'waiting'
@@ -276,7 +325,47 @@ export class AgentSessionContinuitySupervisor {
     }
   }
 
-  schedule(input: AgentMuxAgentContinuityInput, receipt: AgentMuxContinuityOperation): void {
+  tryStartupStart(dependency: string): ((outcome: RecoveryCheck) => void) | undefined {
+    return this.startupStarts.tryAcquire(dependency)
+  }
+
+  private enqueueStartupStart(session: AgentMuxStoredAgentSession, root: AgentMuxContinuityOperation): void {
+    const at = root.supervision?.nextAttemptAt
+    this.startupStarts.offer({ key: session.agentSessionId, operation: root.operationId,
+      dependency: startupStartDependency(session), ...(at === undefined ? {} : { notBefore: at }) })
+  }
+
+  private async dispatchStartupStart(candidate: RecoveryCandidate): Promise<RecoveryCheck> {
+    const { key: id, operation, dependency } = candidate
+    if (this.tails.has(id)) return 'waiting'
+    const session = await this.observation(() => this.deps.readStartup(id))
+    const root = session && startupStartOperation(session, operation)
+    if (!session || root?.operationId !== operation || startupStartDependency(session) !== dependency) return 'finished'
+    if (!this.startupStarts.current(candidate) || this.tails.has(id)) return 'waiting'
+    try {
+      const active = root.supervision && session.continuityOperations?.[root.supervision.activeAttemptOperationId]
+      if (waitingForStartupCapacity(active)) {
+        const result = await this.serialize(id, () => this.deps.perform(operationInput(active), active.intentOperationId, undefined, undefined,
+          { receipt: active, nativeHandle: session.nativeHandle }, { dependency, operationId: active.operationId }))
+        if (result.kind === 'resumed' && !result.continuity?.error) return 'progress'
+        if (result.kind === 'pending' && result.continuity?.operationId === active.operationId &&
+            waitingForStartupCapacity(result.continuity)) return 'waiting'
+        return result.kind === 'pending' && result.reason === 'operation-unconfirmed' ||
+          result.kind === 'unavailable' && result.reason === 'start-not-applied' ? 'stalled' : 'finished'
+      }
+      const result = await this.serialize(id, () => this.advance(id, operation, dependency))
+      return result ?? 'finished'
+    } catch (error) {
+      if (this.disposed || error instanceof AgentMuxError && ['AGENT_CONTINUITY_SUPERSEDED', 'STALE_AGENT_SESSION'].includes(error.code)) return 'finished'
+      throw error
+    }
+  }
+
+  schedule(input: AgentMuxAgentContinuityInput, receipt: AgentMuxContinuityOperation, current?: AgentMuxStoredAgentSession): void {
+    if (receipt.kind === 'pending' && receipt.reason === 'start-capacity' && current) {
+      this.observe(current)
+      return
+    }
     if (this.disposed || receipt.action) return
     const rootId = receipt.intentOperationId ?? (receipt.supervision ? receipt.operationId : undefined)
     if (rootId) {
@@ -356,7 +445,7 @@ export class AgentSessionContinuitySupervisor {
     })
   }
 
-  private async advance(id: string, rootId: string): Promise<void> {
+  private async advance(id: string, rootId: string, startDependency?: string): Promise<void | RecoveryCheck> {
     const session = await this.deps.read(id), root = session?.continuityOperations?.[rootId], supervision = root?.supervision
     if (this.disposed) return
     if (!session || !root || !supervision) { this.release(id); return }
@@ -441,17 +530,31 @@ export class AgentSessionContinuitySupervisor {
         this.at(id, rootId, nextAttemptAt, () => this.wake(id)); return
       }
       if (supervision.nextAttemptAt > Date.now()) { this.at(id, rootId, supervision.nextAttemptAt, () => this.wake(id)); return }
-      const attemptCount = supervision.attemptCount + 1
-      const operationId = 'recovery-' + createHash('sha256').update(JSON.stringify([id, rootId, attemptCount])).digest('base64url')
-      const attempt: AgentMuxContinuityOperation = { operationId, agentSessionId: id, intentOperationId: rootId, ...optionalInputEpoch(root.inputEpoch), trigger: root.trigger, ...(root.standingIntent ? { standingIntent: root.standingIntent } : {}), policy: root.policy,
-        previousRun: { ...session.run }, nativeTarget: structuredClone(nativeTarget), admittedAt: Date.now(), observedAt: Date.now(), rechecks: 0,
-        kind: 'pending', reason: 'runtime-unverified', evidence: process ? { kind: 'run-ended', state: 'exited', observedAt: process.observedAt } : active.evidence,
-        interruptedWorking: false, recoveryInputs: { reminder: '', continuation: '' } }
-      const next = { ...supervision, phase: 'observing' as const, reason: 'attempt-admitted', activeAttemptOperationId: operationId, attemptCount, observedAt: Date.now() }
-      delete next.nextAttemptAt
-      delete next.observationError
-      await this.save(session, root, next, attempt, { rechecks: 0 })
-      if (!this.disposed) await this.deps.perform(operationInput(attempt), rootId)
+      const dependency = isAutomaticStartupBackend(root) && isAutomaticStartupBackend(active) ? startupStartDependency(session) : undefined
+      const release = dependency !== undefined && dependency !== startDependency ? this.tryStartupStart(dependency) : undefined
+      if (dependency !== undefined && dependency !== startDependency && !release) {
+        this.enqueueStartupStart(session, root)
+        return 'waiting' as const
+      }
+      let outcome: RecoveryCheck = 'waiting'
+      try {
+        const attemptCount = supervision.attemptCount + 1
+        const operationId = 'recovery-' + createHash('sha256').update(JSON.stringify([id, rootId, attemptCount])).digest('base64url')
+        const attempt: AgentMuxContinuityOperation = { operationId, agentSessionId: id, intentOperationId: rootId, ...optionalInputEpoch(root.inputEpoch), trigger: root.trigger, ...(root.standingIntent ? { standingIntent: root.standingIntent } : {}), policy: root.policy,
+          previousRun: { ...session.run }, nativeTarget: structuredClone(nativeTarget), admittedAt: Date.now(), observedAt: Date.now(), rechecks: 0,
+          kind: 'pending', reason: 'runtime-unverified', evidence: process ? { kind: 'run-ended', state: 'exited', observedAt: process.observedAt } : active.evidence,
+          interruptedWorking: false, recoveryInputs: { reminder: '', continuation: '' } }
+        const next = { ...supervision, phase: 'observing' as const, reason: 'attempt-admitted', activeAttemptOperationId: operationId, attemptCount, observedAt: Date.now() }
+        delete next.nextAttemptAt
+        delete next.observationError
+        await this.save(session, root, next, attempt, { rechecks: 0 })
+        if (!this.disposed) {
+          const permit = dependency === undefined ? undefined : { dependency, operationId: attempt.operationId }
+          const result = await this.deps.perform(operationInput(attempt), rootId, undefined, undefined, undefined, permit)
+          outcome = result.kind === 'resumed' && !result.continuity?.error ? 'progress' : 'stalled'
+        }
+        return outcome
+      } finally { release?.(outcome) }
     }
     if (startRefused && !activeRun && sameRun(active.previousRun, session.run)) {
       if (active.errorCode === 'CTXMUX_backend_unavailable' && !root.launchInput && !root.messageInput && !active.launchInput && !active.messageInput) {
@@ -471,7 +574,7 @@ export class AgentSessionContinuitySupervisor {
     try {
       const watchError = this.watchErrors.get(id); this.watchErrors.delete(id)
       if (watchError?.run === session.run.runId) throw watchError.error
-      run = await this.observation(() => this.deps.status(session)); if (run.state.type === 'running') await this.watch(id, run); else this.closeWatch(id)
+      run = await this.observation(() => this.deps.status(session, root.trigger === 'startup' ? this.startupStatusSignal() : undefined)); if (run.state.type === 'running') await this.watch(id, run); else this.closeWatch(id)
     }
     catch (error) {
       return await recheckObservation(error, 'runtime-unverified', { run: { ...session.run }, state: 'unknown', observedAt: Date.now() })
@@ -545,6 +648,7 @@ export class AgentSessionContinuitySupervisor {
   async dispose(): Promise<void> {
     this.disposed = true
     this.startupObservations.close()
+    this.startupStarts.close()
     this.observationController.abort(new AgentMuxError('Original recovery observation owner was disposed; lifecycle and input receipts are retained.', 'AGENT_CONTINUITY_OBSERVATION_CANCELLED'))
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear(); this.roots.clear(); this.facts.clear(); this.reobservations.clear(); this.watchErrors.clear()

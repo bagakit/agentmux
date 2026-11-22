@@ -50,7 +50,7 @@ export class AgentSessionRunLifecycle {
   private readonly reopenSettlements = new Map<string, Promise<void>>()
   constructor(
     private readonly ports: AgentSessionRecoveryPorts,
-    private readonly continuitySupervisor: Pick<AgentSessionContinuitySupervisor, 'serialize'>,
+    private readonly continuitySupervisor: Pick<AgentSessionContinuitySupervisor, 'serialize' | 'startupStatusSignal'>,
     private readonly reconciler: AgentSessionRecoveryReconciler,
     private readonly signal: AbortSignal
   ) {}
@@ -461,7 +461,9 @@ export class AgentSessionRunLifecycle {
       }
       let oldRun: CtxmuxAdapterRun | null = null
       try {
-        oldRun = await this.ports.runtime.kernel.status(current.run.runId)
+        oldRun = continuity?.trigger === 'startup'
+          ? await this.ports.runtime.kernel.status(current.run.runId, this.continuitySupervisor.startupStatusSignal())
+          : await this.ports.runtime.kernel.status(current.run.runId)
         if (retirement) {
           if (oldRun.runId !== retirement.run.runId || oldRun.workspacePath !== current.workspacePath) {
             throw new AgentMuxError('The retired Run no longer matches its original native Session.', 'AGENT_SESSION_RUN_MISMATCH')

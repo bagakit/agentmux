@@ -82,7 +82,7 @@ export function parseAgentContinuityTrigger(value: unknown): AgentMuxContinuityT
   return value
 }
 
-export type AgentMuxContinuityPendingReason = 'runtime-unverified' | 'lifecycle-unverified' | 'active-manual' | 'active-delay' | 'idle-unknown' | 'not-active' | 'idle-window-expired' | 'resume-disabled' | 'provider-unverified' | 'operation-unconfirmed' | 'recovery-supervised' | 'intent-cancelled'
+export type AgentMuxContinuityPendingReason = 'runtime-unverified' | 'lifecycle-unverified' | 'active-manual' | 'active-delay' | 'idle-unknown' | 'not-active' | 'idle-window-expired' | 'resume-disabled' | 'provider-unverified' | 'start-capacity' | 'operation-unconfirmed' | 'recovery-supervised' | 'intent-cancelled'
 
 export function isInitialContinuityObservationReason(reason: string): boolean {
   return reason === 'runtime-unverified' || reason === 'lifecycle-unverified' || reason === 'provider-unverified'

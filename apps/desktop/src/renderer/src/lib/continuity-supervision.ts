@@ -65,13 +65,15 @@ export function continuitySupervisionPresentation(session: Agent) {
   const frontendNormalExit = supervision.phase === 'settled' && supervision.reason === 'frontend-normal-exit' && !targetChanged
   if ((frontendAttached || frontendNormalExit) && !inputUnconfirmed) return null
   const title = supervision.phase === 'cancelled' ? 'Automatic recovery cancelled'
+    : waitingForInitialAttempt && root.reason === 'start-capacity' ? 'Queued for automatic recovery'
     : waitingForInitialAttempt ? supervision.phase === 'paused' ? 'Initial recovery paused' : 'Waiting for initial recovery'
     : targetChanged ? 'Original recovery target is unconfirmed' : frontendAttached ? 'Original input needs review' : { observing: 'Checking restored context', 'retry-wait': 'Recovery retry scheduled', paused: 'Recovery paused',
     settled: 'Original input needs review', cancelled: 'Automatic recovery cancelled' }[supervision.phase]
   const process = supervision.process
   const processDetail = session.processState === 'exited'
     ? `Agent process exited${session.status.exitCode == null ? '' : ` with code ${session.status.exitCode}`}.`
-    : session.processState === 'running' ? 'The current Run is alive. This does not confirm task progress.'
+    : session.processState === 'interrupted' ? 'The previous Run was interrupted.'
+      : session.processState === 'running' ? 'The current Run is alive. This does not confirm task progress.'
       : 'The current process availability is unconfirmed.'
   const failure = attempt.reason === 'start-not-applied' ? attempt.error ?? 'The Runtime declined this attempt before startup.'
     : process?.state === 'exited' ? `Attempt Run ${process.run.runId} exited${process.exitCode == null ? '' : ` with code ${process.exitCode}`}${process.exitSignal == null ? '' : `, signal ${process.exitSignal}`}.` : undefined
