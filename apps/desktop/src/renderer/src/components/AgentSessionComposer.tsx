@@ -117,7 +117,7 @@ function followUpTarget(session: FollowUpSession | undefined) {
   const handle = session?.nativeHandle
   if (!session || session.capabilities.followUpPrompts !== 'assistant-reply' ||
     session.pendingInteraction || session.processState !== 'running' || handle?.kind !== 'provider' ||
-    nativeSourceUnconfirmed(session)) return
+    (session.nativeSourceObservation?.state !== 'unknown' && nativeSourceUnconfirmed(session))) return
   const { state, source } = session.status, settled = state === 'done'
   const activity = session.mainSessionActivity
   if (!settled && (state !== 'working' && state !== 'running' ||

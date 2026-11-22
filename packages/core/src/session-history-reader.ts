@@ -16,7 +16,7 @@ type Reader = Pick<AgentSessionHistoryReader, 'sessionHistorySources' | 'session
 export type AgentSessionHistoryReadContext = { signal?: AbortSignal; resolveSource?: (agentSessionId: string) => Promise<AgentSessionHistoryDescriptor>; readCapturedHistory?: (agentSessionId: string, input?: AgentCapturedTimelineRead) => Promise<AgentCapturedTimelinePage>
   readPinnedNativeHistory?: (agentSessionId: string, options: AgentSessionHistoryPageOptions, source: AgentSessionHistorySource) => Promise<AgentSessionHistoryPage>
   readMoteInputSource?: (key: AgentPromptInputKey) => Promise<AgentInputMoteSource | undefined>
-  qualifyFollowUp?: (item: AgentSessionHistoryItem, source: AgentSessionHistorySource) => Promise<boolean>
+  qualifyFollowUp?: (item: AgentSessionHistoryItem, source: AgentSessionHistorySource, atHead: boolean) => Promise<boolean>
 }
 type Cursor = AgentSessionContextReference & { version: 1; source: 'captured' | 'native';
   revision?: string; index: number; offset: number; nativeCursor?: string; nativeLimit?: number; captured?: { epoch: string; throughSequence: number; beforeFirstSequence?: number } }
@@ -76,7 +76,7 @@ export async function readAgentSessionHistory(client: Reader, input: AgentSessio
     }
     if (input.kind === 'follow-ups') {
       let reply = latestFollowUpReply(page.items)
-      if (input.expectedRun && reply && !await options.qualifyFollowUp?.(reply.item, page.source)) reply = undefined
+      if (input.expectedRun && reply && !await options.qualifyFollowUp?.(reply.item, page.source, reply.atHead)) reply = undefined
       const item = reply?.item
       const result: AgentSessionHistoryReadPage = { hostId: input.hostId, sourceHostId: descriptor.hostId, agentSessionId: input.agentSessionId,
         source: 'native', nativeSource: page.source, kind: 'follow-ups', availability: item ? 'available' : 'empty',

@@ -275,8 +275,9 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
     return {
       id,
       kind,
-      ...(kind === 'assistant-message' && (record.status === 'RUNNING' || Array.isArray(record.tool_calls) && record.tool_calls.length > 0)
-        ? { messagePhase: 'progress' as const } : {}),
+      ...(kind === 'assistant-message' ? record.status === 'RUNNING' || Array.isArray(record.tool_calls) && record.tool_calls.length > 0
+        ? { messagePhase: 'progress' as const }
+        : record.status === 'DONE' ? { messagePhase: 'final' as const } : {} : {}),
       contentParts,
       ...(title ? { title } : {}),
       ...(startedAt !== undefined ? { startedAt } : {})

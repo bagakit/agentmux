@@ -23,7 +23,7 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
   const sourceChanged = { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' }
   return {
     async read(signal) {
-      const options = { source: 'native', kind: 'follow-ups', limit: settled ? 12 : 1, expectedRun: { runId } } as const
+      const options = { source: 'native', kind: 'follow-ups', limit: 12, expectedRun: { runId } } as const
       try {
         const page = await (original ? original.readHistory(options, signal) : api.sessions.readHistory(reference, options, { signal }))
         if (page.hostId !== reference.hostId || page.agentSessionId !== agentSessionId || !sameSource(page.nativeSource)) {
@@ -32,7 +32,7 @@ export function composerFollowUpReading(target: FollowUpTarget, original?: Compo
         }
         if (page.kind !== options.kind) { unavailable({ code: 'CONTROL_PROTOCOL_ERROR' }, signal); return }
         const reply = page.followUpReply
-        if (reply && (settled || reply.atHead) && (!turnId || !reply.turnId || turnId === reply.turnId))
+        if (reply && (!turnId || !reply.turnId || turnId === reply.turnId))
           return { ...reply, revision: page.revision }
       } catch (error) { unavailable(error, signal) }
     },

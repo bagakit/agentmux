@@ -3527,16 +3527,19 @@ export class AgentMuxClient {
           return { ...captured, stream: { ...captured.stream, ...(inputJournal ? { inputJournal } : {}),
             gaps: [...captured.stream.gaps, ...(failure ? [failure] : [])] } }
         },
-          ...(input.expectedRun ? { qualifyFollowUp: (item, source) => this.currentFollowUpReply(input, item, source) } : {}) })
+          ...(input.expectedRun ? { qualifyFollowUp: (item, source, atHead) => this.currentFollowUpReply(input, item, source, atHead) } : {}) })
       return descriptor ? { ...page, hostId: input.hostId } : page
     })
   }
 
-  private async currentFollowUpReply(input: AgentSessionHistoryReadInput, item: AgentSessionHistoryItem, source: AgentSessionHistorySource): Promise<boolean> {
+  private async currentFollowUpReply(input: AgentSessionHistoryReadInput, item: AgentSessionHistoryItem, source: AgentSessionHistorySource, atHead: boolean): Promise<boolean> {
     const session = await this.store.readMetadata(input.agentSessionId)
     if (!session || !input.expectedRun || !sameRun(session.run, input.expectedRun) ||
         session.nativeHandle?.kind !== 'provider' || session.nativeHandle.providerId !== source.providerId ||
-        session.nativeHandle.sessionId !== source.nativeSessionId || session.pendingInteraction) return false
+        session.nativeHandle.sessionId !== source.nativeSessionId || session.pendingInteraction ||
+        (session.nativeSourceObservation?.state !== 'unknown' && nativeTargetSourceUnconfirmed(session))) return false
+    if (!atHead && item.messagePhase !== 'final' && item.turnOutcome?.status !== 'completed' &&
+        session.semanticStatus?.state !== 'done') return false
     const prompt = session.latestNativeUserPrompt
     const inputObservedAt = prompt && sameRun(prompt.run, session.run) && prompt.nativeSessionId === source.nativeSessionId ? prompt.observedAt : 0
     const continuity = session.continuity, runAdmittedAt = continuity?.newRun && sameRun(session.run, continuity.newRun)

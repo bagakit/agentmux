@@ -46,8 +46,6 @@ function structuredPermission(session: NonNullable<AgentCatalogEntry['structured
 
 const comparisons: ReadonlyArray<{ id: string; title: string; value(entry: AgentCatalogEntry): Fact }> = [
   { id: 'conversation', title: 'Conversation', value: entry => timeline[entry.capabilities.timeline] },
-  { id: 'follow-ups', title: 'Follow-ups', value: entry => entry.capabilities.followUpPrompts === 'assistant-reply'
-    ? { label: 'Supported', icon: 'status.selected', tone: 'positive' } : noneDeclared },
   { id: 'permissions', title: 'Permissions', value: entry => {
     const base = permissions[entry.capabilities.permission]
     return entry.structuredSession ? { ...base, label: `Base · ${base.label}` } : base

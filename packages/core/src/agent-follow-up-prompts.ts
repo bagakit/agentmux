@@ -5,6 +5,8 @@ import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem } from './
 const [header, footer] = /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'wire', { json: '' }).split('\n\n')
 const start = '\n\n' + header + '\n'
 const end = '\n' + footer
+const escapeTag = (value: string) => value.replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const suffixes = [{ start, end }, { start: escapeTag(start), end: escapeTag(end) }]
 const maxEnvelopeLength = 4096
 
 export function normalizeFollowUpPrompts(value: unknown): string[] | undefined {
@@ -26,6 +28,17 @@ export function isPublicReplyText(part: AgentSessionHistoryContentPart | undefin
     part.contentEligibility !== 'private' && part.contentEligibility !== 'unconfirmed'
 }
 
+function parseFollowUpBody(json: string): string[] | undefined {
+  try {
+    const rows = json.split('\n')
+    if (rows.length === 1) return normalizeFollowUpPrompts(JSON.parse(json))
+    if (rows.length > 3) return
+    const entries: unknown[] = rows.map(row => JSON.parse(row))
+    if (!entries.every(row => Array.isArray(row) && row.length === 1)) return
+    return normalizeFollowUpPrompts(entries.flat())
+  } catch { return undefined }
+}
+
 /** The original text stays available for copy and source inspection. */
 export function projectFollowUpPrompts(item: AgentSessionHistoryItem): AgentSessionHistoryItem {
   if (item.kind !== 'assistant-message' || item.messagePhase === 'progress' || item.questionRequest ||
@@ -34,19 +47,17 @@ export function projectFollowUpPrompts(item: AgentSessionHistoryItem): AgentSess
   const part = parts.at(-1)
   if (!isPublicReplyText(part)) return item
   const text = part.text
-  if (!text.endsWith(end)) return item
+  const suffix = suffixes.find(({ end }) => text.endsWith(end))
+  if (!suffix) return item
   const tailStart = Math.max(0, text.length - maxEnvelopeLength)
-  const relativeIndex = text.slice(tailStart).lastIndexOf(start)
+  const relativeIndex = text.slice(tailStart).lastIndexOf(suffix.start)
   if (relativeIndex < 0) return item
   const boundary = tailStart + relativeIndex
   const visibleStart = part.readingRange?.start ?? 0
   const visibleEnd = part.readingRange?.end ?? text.length
   if (boundary <= visibleStart || visibleEnd !== boundary && visibleEnd !== text.length) return item
-  const json = text.slice(boundary + start.length, -end.length)
-  if (json.includes('\n')) return item
-  let value: unknown
-  try { value = JSON.parse(json) } catch { return item }
-  const prompts = normalizeFollowUpPrompts(value)
+  const json = text.slice(boundary + suffix.start.length, -suffix.end.length)
+  const prompts = parseFollowUpBody(json)
   return prompts ? { ...item, followUpPrompts: prompts, contentParts: [
     ...parts.slice(0, -1), { ...part, readingRange: { start: visibleStart, end: boundary } }
   ] } : item
