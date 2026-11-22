@@ -211,6 +211,19 @@ describe('one durable mobile workface owner', () => {
     const exported = owner.parseBackup(owner.exportBackup())
     expect(exported).toEqual({ ...original(), panel: 'terminal' })
   })
+  it('retries the same confirmed workface after a transient read error while keeping its original input', async () => {
+    const disk = storage(JSON.stringify(original())), access = () => disk
+    const owner = getDeviceWorkface(access), drafts = createLocalDrafts(access)
+    disk.getItem.mockImplementationOnce(() => { throw new Error('storage temporarily unavailable') })
+    expect(owner.snapshot().issue).toBeTruthy()
+    expect(owner.snapshot().issue).toBeNull()
+    expect(owner.canRetrySave()).toBe(true)
+    drafts.drafts.set(key, '原草稿，继续编辑')
+    await drafts.saveText(key, '原草稿')
+    const reopened = createLocalDrafts(() => ({ getItem: disk.getItem, setItem: disk.setItem }))
+    expect(reopened.drafts.get(key)).toBe('原草稿，继续编辑')
+    expect(reopened.attempts.get(key)).toMatchObject({ operationId: 'intent-original', phase: 'unknown' })
+  })
   it('preserves unreadable original bytes and stages temporary drafts until the explicit full-record recovery', async () => {
     const disk = storage('{original-unreadable'), owner = getDeviceWorkface(() => disk), drafts = createLocalDrafts(() => disk)
     expect(owner.snapshot().issue).toContain('已存的记录尚未覆盖')
