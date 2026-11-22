@@ -187,6 +187,8 @@ app.whenReady().then(async () => {
       result.actions.push({action:'space-original-navigation',header})
       await read("moteQuick.contextScenario('normal')")
       await wait(active(discussionTab))
+      const tabs = await read(`Array.from(document.querySelectorAll('${panel} [aria-label="Mote 内容"] [role="tab"]'), button => [button.dataset.surfaceMode, button.textContent.trim()])`)
+      assert.deepEqual(tabs, [['discussion', '主对话'], ['calendar', '日程'], ['threads', '讨论串']], 'Floating page labels follow the language of the main dialogue')
       const original = (await facts()).source
       for (const compact of [false, true]) {
         const suffix = compact ? 'compact-light' : 'wide-dark'

@@ -93,7 +93,8 @@ if (calendarNavigation || rosterProof) {
     intervalMs: 60_000, everyMs: 7_200_000, prompt: 'Review project decisions', status: 'active', nextCheckAt: Date.now() + 60_000 }
   api.schedule.list = async params => {
     if (params.scope && (params.scope.hostId !== workspace.hostId || params.scope.workspacePath !== topic.directoryPath)) throw Error('Unexpected Mote schedule scope')
-    return validateScheduleRpcResult('schedule.list', { schedules: [followUp], executionScope: 'connected-host' }, params)
+    const moteScope = params.mote ? { status: 'confirmed' as const, moteId: topic.id, directoryPaths: [topic.directoryPath] } : undefined
+    return validateScheduleRpcResult('schedule.list', { schedules: [followUp], executionScope: 'connected-host', ...(moteScope && { moteScope }) }, params)
   }
   api.schedule.history = async params => validateScheduleRpcResult('schedule.history', { scheduleId: params.scheduleId, from: params.from, to: params.to, nextCursor: null,
     executionScope: 'connected-host', coverage: 'recorded-inputs', entries: [], ...(params.bucketStarts ? { buckets: [] } : {}) }, params)

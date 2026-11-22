@@ -99,7 +99,7 @@ it('opens Handson inside the single floating Threads tab and reads its list only
   await app.mount()
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
   await settleMoteApp()
-  const tab = button(app.panel(), 'Threads')
+  const tab = button(app.panel(), '讨论串')
   expect(tab.getAttribute('role')).toBe('tab')
   expect(tab.getAttribute('aria-selected')).toBe('false')
   await selectMoteThreadCategory(app.panel(), 'work')

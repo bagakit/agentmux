@@ -230,7 +230,7 @@ it('opens each requested settings destination for the original Mote without ente
   ] as const) {
     await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id, threadDestination }))
     await settleMoteApp()
-    expect(button(app!.panel(), 'Threads').getAttribute('aria-selected')).toBe('true')
+    expect(button(app!.panel(), '讨论串').getAttribute('aria-selected')).toBe('true')
     expect(app!.panel().querySelector(`[data-thread-category="${category}"]`)?.getAttribute('aria-current')).toBe('page')
   }
   expect(recover).not.toHaveBeenCalled()
