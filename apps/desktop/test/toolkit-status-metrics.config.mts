@@ -3,6 +3,11 @@ import { relative } from 'node:path'
 import base from '../scripts/fixtures/settings-overview/vitest.config.mts'
 
 const mutations: Record<string, { path: string; before: string; after: string }> = {
+  layout: {
+    path: 'apps/desktop/src/renderer/src/components/toolkit/ToolkitStatusBar.tsx',
+    before: '{measureStrip ? <div ref={measure}',
+    after: '{true ? <div ref={measure}'
+  },
   builtins: {
     path: 'apps/desktop/src/renderer/src/components/performance/PerformancePanel.tsx',
     before: 'metrics={showMetrics ? metrics : undefined}',

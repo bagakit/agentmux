@@ -26,15 +26,20 @@ vi.mock('electron', async () => ({ app: { getPath: (await import('node:os')).tmp
 const dom = composerDOM()
 let resize: () => void
 let width: number
+let footerReads: number
 beforeEach(() => {
   width = 1100
+  footerReads = 0
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: () => void) { resize = callback }
     observe() {}
     unobserve() {}
     disconnect() {}
   })
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('window-status-bar')) footerReads++
+    return width
+  })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const measured = this.hasAttribute('data-measure-metrics') ? 270 : this.hasAttribute('data-measure-tool') ? 22 : 0
     return new DOMRect(0, 0, measured, 22)
@@ -68,6 +73,31 @@ const performance = { enabled: true, statusBar: 'icon', networkInterface: 'en0',
 } } as const
 const metricIn = (id: string, field: string) => dom.container.querySelector(`button[data-toolkit-id="${id}"] .toolkit-status-metric[data-metric="${field}"]`)
 const footer = <footer className="window-status-bar"><div className="window-status-bar__toolkits"><ToolkitStatusBar /></div></footer>
+
+it('layout measures the original footer only while a tool needs the width budget', async () => {
+  const dispose = vi.fn()
+  const observe = vi.spyOn(api.toolkit, 'observe').mockImplementation((_id, read) => {
+    read(snapshot()); return { dispose }
+  })
+  useAppStore.setState({ config: composerConfig })
+  await dom.render(footer)
+  expect(dom.container.querySelector('button[data-toolkit-id="performance"]')).not.toBeNull()
+  expect(dom.container.querySelector('button[data-toolkit-id="builtin:mobile-connection"]')).not.toBeNull()
+  expect(footerReads).toBe(0)
+  expect(dom.container.querySelector('.toolkit-statusbar__measure')).toBeNull()
+  expect(observe).not.toHaveBeenCalled()
+
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, toolkit: { performance } } }))
+  expect(footerReads).toBeGreaterThan(0)
+  expect(metricIn('performance', 'cpu')?.textContent).toBe('CPU34%')
+  expect(observe).toHaveBeenCalledOnce()
+
+  const measured = footerReads
+  await act(async () => useAppStore.setState({ config: composerConfig }))
+  expect(footerReads).toBe(measured)
+  expect(dom.container.querySelector('.toolkit-statusbar__measure')).toBeNull()
+  expect(dispose).toHaveBeenCalledOnce()
+})
 
 it('builtins present owner readings in original triggers and release the lease as available width shrinks', async () => {
   const dispose = vi.fn()
