@@ -69,3 +69,5 @@ Session 元数据与历史贡献可以在一次提交中合并：
 原始初始输入在 Runtime Start 之前写入原创建准备记录，绑定实际 Run 后沿原 submission owner 提交；作者、上下文与正文保持原意图。公开 Session 只给出 `creation.initialInputKey`，既有输入 inspection 核对该 key。原始正文和 actor 凭据不进入公开投影，公开 RPC 拒绝私有字段。Native admitted、终端 confirmed、Runtime launch carried 和 unknown 分开保留；Core owner 重启不把 unknown 还原成待发送。
 
 Desktop 收到原 Core 结果才改变恢复呈现。Main 到 preload 传递可序列化的回复封套，Renderer 在本 realm 恢复本地传输来源；业务错误码不能伪造传输丢回复。丢回复后只以相同 Session／Run／operation／输入核对一次，最终决策仍归 Core。
+
+已接受创建的显示观测以回执给出的 Host、Session 和 Run 为目标。启动事件缓冲溢出和手动重查使用同一读法。运行投影核对原 Run，历史读取归原 Session，两项各自报告失败。原创建回执与已知显示内容继续保留，其他 Host 和 Session 的历史不参与。
