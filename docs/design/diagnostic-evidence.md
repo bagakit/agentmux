@@ -1,6 +1,6 @@
 # Diagnostic Evidence：统一观测与诊断机制
 
-本文独立持有 AgentMux 观测诊断系统的目标、接入边界、证据语义和错误码设计。机制覆盖 AgentMux 自身及以 AgentMux 为环境的实际执行，供模块 owner 接入、产品呈现和 Agent CLI 诊断使用。通用 SDK 与公共查询入口已在源码中实现；当前已组装的领域、准确目标与有界 recent 发现以[公共协议《AgentMux 公共入口》](../specs/diagnostic-evidence-protocol.md#agentmux-公共入口)为准，采样（capture）与大 artifact 读取尚无公共入口，其他领域按各自 owner 的实际能力接入。源码实现不代表当前安装已加载。
+Diagnostic Evidence 让产品和 CLI 向原 owner 查询已经取得的观察。本页定义证据的含义、接入边界和错误码设计，覆盖 AgentMux 自身及其中运行的 Agent、Browser 等对象。[公共协议](../specs/diagnostic-evidence-protocol.md#agentmux-公共入口)列出源码已接入的领域、查询目标及近期记录的发现方式。通用诊断查询没有启动采样或读取大型原件的接口。性能采集和原件读取已有各自的 [metrics 入口](../architecture/performance-diagnostics.md)，安装版本的实际能力以该版本为准。
 
 [文档导航](../README.md) · [交互专题索引](agentmux-desktop-interaction.md) · [系统职责地图](../architecture/system-ownership.md) · [公共能力来源](../specs/public-capabilities.md)
 
@@ -120,15 +120,15 @@ authenticated report 证明原上报者与接收时间，不能创作 Core 输�
 
 ### Terminal 呈现异常的自动留证
 
-终端附着故障、原恢复尝试及真实完成须保原尝试／occurrence 关联，机器错误分类与当前 Host／Session／Run／Region 同源。终端与连接的恢复性故障、保护和恢复事件在原报送队列与 Main 档案中有一致的有界保护，不能被无关高频读取观测耗尽；各类仍受真实在途、条数、字节和原生产者预算限制，不承诺任意故障风暴下无损。准入拒绝、传输未确认、合并与淘汰应能区分；累计缺口只说明原范围，不据此为某条缺失记录编造丢失原因。复用原 recent／exact 公共读取与认证，不另建事实库或重放未知报送。
+终端间歇空白、输出观察中断或刷新后才恢复时，用户应能事后回查。日常使用无需预开性能面板、记下 Session 链接、守候复现或补截图。[公共诊断入口](../specs/diagnostic-evidence-protocol.md#agentmux-公共入口)的 `client.incident` 可在已授权的 Host／档案范围内按 recent 找到留存记录，再按原引用读取详情，无需先知道易失的 Region 或 Renderer 身份。查询只覆盖原档案已收录的范围；缺少索引时说明缺口，不扫描全机。以下是留证的交付约束。
 
-Terminal 的间歇空白、输出观察中断及刷新后恢复，须能沿原 owner 的自动、有界留证回查，不以用户提供 Session 链接、守候复现、额外截图或事前打开性能面板为默认前提。自然发生的 attach／reconnect／replay／reveal、可见性与尺寸交接、renderer 选择／context loss，以及观察刷新开始、结果和未确认状态，应留下准确 Host／Session／Run／Region、App／Renderer 实例与原尝试关联、来源时间和必要的前后观察。刷新须先保留原有观察，再记录实际结果；新成功不能覆盖原失败、缺口或当时未知，也不能把标题栏观察刷新与对话页重读混作同一操作。此处是交付约束，不表示现有性能短环、服务窗或即时 inspect 已满足。
+**保留一次故障及其后续。** attach／replay 失败、reveal 逾期、context loss，以及刷新或重接发生时，原 owner 应从自己的短环保留有限前窗，再记录实际后续。每次尝试用原 occurrence 关联故障、恢复操作与真实完成，保留同源的机器错误分类、Host／Session／Run／Region、App／Renderer 实例和来源时间。先保全刷新前的失败和未知，再记刷新已开始、已完成或结果未确认。标题栏刷新和对话页重读分别记在原操作上。
 
-留证仅消费相关 owner 已持有的协议事实和当前投影：Runtime／Attachment 的实际字节边界与续接范围、parser 已应用边界与队列进度、实际网格与 buffer 类型／视口、揭示和 live 交接阶段，以及客户端取得的连接／隐藏／几何、renderer 和渲染回调观察。没有取得的字段保持未知，buffer 行数不等于占有文字，rAF、parser callback 或非空 buffer 都不代签 compositor 已呈现或用户已看到文字；空白画面也不证明 Agent 死亡、历史丢失或输入失效。诊断观察不能据展示文字、像素或缺帧授予和撤销业务能力。
+**各阶段只说自己观察到的事实。** Runtime／Attachment 给出实际字节边界和续接范围。终端 parser 给出已应用边界和队列进度。客户端记录 attach、reconnect、replay、reveal 与 live 交接阶段，也记录当时的连接、可见性、网格、尺寸交接、buffer 类型、视口、renderer 选择与实际渲染回调。缺项保持未知。buffer 行数不能证明其中有文字；rAF、parser 回调或非空 buffer 不能证明 compositor 已呈现或用户已看到。画面空白不能说明 Agent 已死、历史已丢或输入失效。展示文字、像素和缺帧均不授予或撤销业务能力。
 
-原性能／Terminal owner 复用自己的短环，在原协议报告的 attach／replay 失败、reveal 逾期、context loss 或原刷新／重接操作边界保留有限前窗和实际取得的后续结果，并按原预算发布可回查的触发证据。覆盖、覆盖淘汰、尚在内存、保存失败和 producer 中断分别表达；没有异常触发或未覆盖时不能声称画面正常。查询沿本页既有有界范围与索引发现能力，在原授权的 Host／App 范围内查找，不能要求调用者先知道易失 Region 或 Renderer 身份；尚未支持历史发现时明确报告缺口，不另开无索引全机扫描。
+**保全故障也限制成本。** 原报送队列和 Main 档案均须为终端与连接的故障、保护及恢复事件保留容量，避免无关高频读取挤掉这些记录。每类仍受原生产者的条数、字节和实际在途预算限制。报告实际覆盖，并区分准入拒绝、传输未确认、合并、覆盖淘汰、仅在内存、保存失败和 producer 中断。不得用累计缺口推断某条记录为何缺失，或用无触发、无覆盖证明画面正常。沿原查询认证读取，不重放未确认报送。
 
-热路径只留必要元数据和少量代表，不复制 ordered bytes、终端正文、Prompt 或截图，不另建输出／Session 事实 Store，不逐字节或逐帧持久化，不逐帧读像素、扫 buffer、轮询全部 Session 或自动启用 profile／trace／heap；普通诊断 reader 只读实际留存，不借查询启动重型采样。阶段观察和保存异步、有界且独立失败，不等待诊断写盘才恢复显示、刷新或输入；本次诊断失败保留健康 Run 和原工作面。冻结时的能力边界继续沿下一节，原始画面确需采集时沿原显式采集及权限合同。
+热路径只留必要元数据与少量代表，不复制 ordered bytes、终端正文、Prompt 或截图，不另设输出或 Session 存储。留证不逐字节或逐帧写盘，不逐帧读像素、扫 buffer 或轮询所有 Session。普通读取不启动 profile、trace 或 heap 采集。观察与写盘异步、有界，各自报告失败；显示、刷新和输入无需等候，原工作面及健康 Run 保留。冻结时见[独立 observer](#冻结与独立-observer)，确需原画面时沿原显式采集及权限合同。
 
 ### Agent 启动异常的自动留证
 
@@ -262,7 +262,7 @@ artifact 只指原 owner 实际保留的材料及其格式、范围、字节、c
 
 公共组合入口是只读的 `system.diagnostics.inspect` RPC 与 `amux system diagnostics inspect` CLI，经既有公共业务服务分派原 owner，保留原领域 inspect 的原件语义；不新增 CLI 直接扫盘。已组装领域、准确目标、`--list` 发现与 recent 范围只见[公共协议《AgentMux 公共入口》](../specs/diagnostic-evidence-protocol.md#agentmux-公共入口)；新增字段、命令与真实消费沿[公共能力贡献约定](../guides/public-capability-contributions.md)。源码中存在该入口不代表当前安装已加载。
 
-准确记录、领域有界 target/time-range、分页、采样和 artifact 能力分别按实际支持发现。历史发现只由领域自己的有界索引提供（如协议中列出的 recent 范围），采样与 artifact 读取尚无公共入口，不以已有领域宣称全领域历史或采样已支持。不做无索引的任意全历史、全 Host 或全文搜索；覆盖不足与不支持直接可见。
+准确记录、领域有界 target/time-range 和分页按实际能力发现。历史发现由领域自己的有界索引提供，例如公共协议中的 recent 范围。各领域独立表达覆盖不足或暂不支持，查询范围随原索引确定。
 
 组合结果保留各来源读取、关系、completeness 和已用预算。root 缺失仍返回其准确状态，related 失败不抹 root；被拒来源不泄露受限记录是否存在。原 owner 级解析失败变成子结果，不把坏 payload 直接塞进外层。外层断线时消费者保留原错误/引用和本次查询失败。取消只释放本 reader，慢 Host 和不可取消 IO 都有实际在途上限。
 
@@ -286,13 +286,13 @@ Settings 只持有[设置与观测入口的产品消费](behavior/settings-and-o
 
 投递领域是带 logId 的参考接入：Message Tool 的原失败 → Client 原记录 → Core 原记录 → 有界关联／缺证 → 产品详情、typed API 和 CLI。它复用[Client 捕获](../../packages/client-ui/src/lib/delivery-diagnostics.ts)、[Core 原存储](../../packages/core/src/delivery-attempt-store.ts)和[公共服务](../../packages/core/src/public-rpc-service.ts)，不修造 Native 内部 producer。原草稿和健康输入保留，查询不增加 Input 次数或触发重试。
 
-Toolkit Performance failure 是没有 logId 的参考接入：只读接入原 executionId、原阶段和原保留状态，复用原只读 get 与公开 API/CLI，不启动采样、运行或复制存储；latest-only 明确不是 archive。
+性能领域有两种不带 logId 的原引用。`toolkit.performance-failure` 按 executionId 查询工具留存的最近失败、阶段及保存状态。`performance.scene` 按 captureId 读取原 Scene 仍留存的安全摘要，原件由 metrics owner 提供。查询只读取已留存材料。[性能技术剖面](../architecture/performance-diagnostics.md)说明各层材料能回答的问题。
 
 截图领域尚未接入公共查询。接入时由原[截图 owner](../../apps/desktop/src/main/screen-capture.ts)记录 select/capture/save 的原阶段、primary/cleanup failure、有限原 cause 和准确 App/权限观察时刻，经 trusted IPC、产品、typed API/CLI 消费。截图不塞进投递 payload；不同 OS/协议触发检验通用边界，denied 不直接归因为用户未授权。
 
 截图的 create-directory、spawn、close、stat/save 和 cleanup 也沿实际来源保留阶段；child PID/出生、exit code/signal、errno/syscall、stderr 范围和裁切仅在确已取得时报告。运行 App 身份沿启动时已核材料及核验时刻，失败处理时读到的权限不是 selector 开始时快照。code=0 且没有输出不证明取消，cleanup 错误不替换 primary；截图失败保留草稿和健康 Agent，公开查询不能绕过原 trusted capture 或权限确认。
 
-采样与历史查询的公共接口确定前，用普通性能 reader 与可选 capture 示意验证正常区间、无 logId 查找、unsupported、原 artifact 读取与最小生命周期；性能实现仍由性能 owner 接入原 recorder/metrics/Toolkit。短环覆盖、窗口外查找、producer 冻结、阈值修改、旧 Host 子结果失败、collector 提前结束及重启空窗是可证伪反例，不要求已接入 reader 等待全部性能能力。
+本页的普通性能 reader 与可选 capture 示意用于验证接口设计：正常区间、无 logId 查找、unsupported、原件读取与采集生命周期。实现仍由性能 owner 接入原 recorder、metrics 或 Toolkit。短环覆盖、窗口外查找、producer 冻结、阈值修改、旧 Host 子结果失败、collector 提前结束和重启空窗分别检验覆盖边界。已接入的 reader 可独立验证。
 
 纯设计变更核来源、链接与语义保全；实现时按原计划和[测试策略](../testing/strategy.md#任务验收与假绿防护)验证变异与真实产品/API/CLI。仅有 logger、接口导出、模拟组合结果、help 或某个业务的专用查询不足以证明可插拔机制和文档完成，模块 owner 还应能依据 SSOT 文档完成接入。
 

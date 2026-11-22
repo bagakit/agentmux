@@ -1,24 +1,25 @@
 # 性能技术剖面
 
-本文说明当前性能证据由谁产生、怎样接到产品和公共入口，以及每层能回答什么。行为约束归[资源面板](../design/behavior/settings-and-observation.md#资源观察诊断与释放)，诊断引用与安全投影归 [Diagnostic Evidence](../design/diagnostic-evidence.md)；操作方法归 [Core system 指南](../../packages/core/guides/modules/system.md)，准确参数由该版本 CLI help 持有。
+底栏 Performance 展示[内置工具脚本](../../apps/desktop/resources/toolkit/performance.mjs)消费 `system metrics watch` 后发布的结果。`toolkit inspect performance` 可查这次工具执行；直接读取资源用 `system metrics get` 或 `watch`。排查工具执行失败和排查某个进程占用高，从这里进入不同的事实来源。资源面板的行为归[资源观察、诊断与释放](../design/behavior/settings-and-observation.md#资源观察诊断与释放)，操作与参数见 [Core system 指南](../../packages/core/guides/modules/system.md#resource-metrics-and-captures)和当前版本的 CLI help。
 
 ## 从进程到调用者
 
-性能定位先确认实际运行的构建、进程及创建身份，再核对同一来源的区间增量。Main、主 Renderer、Browser、GPU、Agent Run 和 Runtime 是不同成本主体。界面显示的脚本名称、Session 数量或某个累计计数不能代替成本归因。
+先确定症状出现在哪个构建、哪个进程、哪段时间。Main、主 Renderer、Browser、GPU、Agent Run 和 Runtime 各有自己的成本。核对同一来源、同一实例的读数后，再决定要看函数、渲染管线还是对象持有关系。
 
 | 层 | 当前 owner 与消费者 | 能回答的问题与边界 |
 | --- | --- | --- |
-| 进程资源 | [ProcessResourceSampler](../../apps/desktop/src/main/process-resource-sampler.ts) → [metrics port](../../apps/desktop/src/main/resource-usage-control.ts) → Performance／公共 metrics | 准确进程的区间 CPU、RSS 与身份；组的 reading peak 不是区间平均，RSS 不证明持有者或泄漏。 |
+| App 进程 | [ProcessResourceSampler](../../apps/desktop/src/main/process-resource-sampler.ts) → [metrics port](../../apps/desktop/src/main/resource-usage-control.ts) → 公共 metrics／Performance | 单进程 CPU 取同一 PID 和创建时间的累计 CPU 差分，以一个逻辑核为 100%，`intervalMs` 给出实际间隔。进程组先逐次合计，再取窗口内峰值。`rssKib` 是 Electron 最新工作集。 |
+| Run 子树 | 同一采样器读取本机进程表，按 Core 提供的 Run 根 PID [归并子树](../../apps/desktop/src/shared/process-usage.ts) | CPU 来自 `ps` 的 `pcpu` 读数。Run 总 CPU 先按同批 PID 去重合计，再取窗口内峰值；总 RSS 取最近一次合计。跟踪的根有缺失时，总量未知。 |
 | Host 环境 | [HostResourceObserver](../../apps/desktop/src/main/host-resource-observer.ts) → 原共享 sampler／diagnostics → metrics／Performance 总览 | 全 Host 容量口径的区间 CPU、物理内存、平台 Swap／压力与准确接口吞吐；不相加物理／VPN 流量，不归因给 App／Run，不从空闲内存猜压力。卷容量仍来自原 Main home 卷观察。 |
 | Renderer 业务活动 | [renderer-performance](../../apps/desktop/src/renderer/src/lib/renderer-performance.ts) → 原 metrics Renderer source | 状态检查、提交、写入、交互与观测成本；检查次数不是 CPU，parser callback wall time 不是纯解析成本。 |
 | V8 函数样本 | [RendererV8Profiler](../../apps/desktop/src/main/renderer-v8-profile.ts) → 原 metrics capture → [共享分析器](../../packages/core/src/v8-profile-analysis.ts) → [Performance](../../apps/desktop/src/renderer/src/components/performance/PerformanceCapture.tsx)／[本机分析](../../packages/core/src/v8-profile-analysis-cli.ts) | 原生成脚本的 self／inclusive 权重、行列和调用者；不保证原 TS 模块、全部 native 或 worker CPU。 |
 | 浏览器管线 | [RendererTimelineTracer](../../apps/desktop/src/main/renderer-trace.ts) → 原压缩 trace | 原线程上的脚本、Style／Layout、Paint 与合成事件。按实际 PID／线程和区间去重；没有调度 CPU 数据时，事件 wall time 不能代替线程 CPU。 |
-| 内存 | [RendererMemoryInspector](../../apps/desktop/src/main/renderer-memory.ts)、[allocation sampler](../../apps/desktop/src/main/renderer-allocations.ts) 与 [heap owner](../../apps/desktop/src/main/renderer-heap-snapshot.ts) | heap／backing 点读、采样窗口内存活分配或显式对象持有关系，各有范围；计数可能重叠，不能拼成全部 RSS 分账。 |
-| 现场组合 | [PerformanceSceneOwner](../../apps/desktop/src/main/performance-scene.ts) → [安全诊断投影](../../packages/core/src/performance-scene-evidence.ts) | 串行阶段的原身份、区间、原件与失败／unknown；不是同一时刻的全系统快照。 |
+| 内存 | [AppMemoryEvidenceOwner](../../apps/desktop/src/main/app-memory-evidence.ts)；Renderer 的 [memory inspector](../../apps/desktop/src/main/renderer-memory.ts)、[allocation sampler](../../apps/desktop/src/main/renderer-allocations.ts) 与 [heap owner](../../apps/desktop/src/main/renderer-heap-snapshot.ts) | Main 按自身进程生命周期留存 Electron 工作集的采样峰值，分别报告采样和写盘状态。Renderer 可显式读取 heap／backing 计数、窗口内存活的采样分配或对象持有链。这些口径会重叠，无法合计为 RSS。 |
+| 现场组合 | [PerformanceSceneOwner](../../apps/desktop/src/main/performance-scene.ts) → [安全诊断投影](../../packages/core/src/performance-scene-evidence.ts) | Scene 串行采集，各阶段分别保留目标、区间、原件和结果。`performance.scene` 按原 captureId 查阶段摘要。原件由 `system metrics scene inspect` 读取。 |
 
-原采样器以同一个消费时钟独立读取 App／Main，进程树扫描保持单笔在途。扫描完成只合入本来源结果和真实时间，随后由正常发布消费；不会重读 App 或额外制造一帧。公共首帧因而可含可用 App 和仍 pending 的进程树；任何一源的迟到、失败或换代都不刷新另一源的年龄。
+公共 metrics 共用订阅驱动的采样器。每个采样周期独立读取 App／Main，最多有一次进程表扫描在途。扫描完成只更新进程树结果及来源时间，留待正常发布。因此首帧可以同时含已有的 App 读数和仍 `pending` 的进程树。比较两帧时按来源观察时间去重。Renderer 读超时后，仍可返回原窗口的 `stale` 读数和失败原因，App 进程表可以继续更新。最后一个订阅者离开时结束这一轮观察，迟到结果不能写入下一轮。Main 留存的 App 内存峰值由内存证据 owner 独立采样。
 
-终端写入的累计计数与时段统计消费原回调时长和字节／字符长度。原归属与载荷尺寸详情只在达到慢样本门槛时组装，沿同一记录器和保留策略输出。
+Renderer 记录终端写入到回调的墙钟时间，字符串按 UTF-16 code units 计，二进制按字节计。累计量和时段统计共用一次记录，记录器仅为慢样本保留原归属和载荷大小。要定位停在接收、回放还是揭示，沿[终端字节与附着链路](terminal-runtime.md)核对原 Host、Session、Run 和视图，并从[终端异常留证](../design/diagnostic-evidence.md#terminal-呈现异常的自动留证)回查事发前后。回调完成只确认解析，屏幕呈现需要独立观察。
 
 显式 Renderer 时间线请求 Chromium 的 `devtools.timeline.stack`，在平台实际提供时保留脚本触发样式或布局的调用位置；它不是完整 CPU 采样，也不保证每个事件都有栈。节点级 invalidation tracking 不属于默认录制。回执的 `requestedCategories` 保存原 producer 当时请求的类别与顺序，不与当前 reader 的录制列表强制相等；读取旧原件不能补造当时没有的栈。调用栈中的名称和 URL 只随原显式材料导出，不写入普通安全诊断投影。
 
@@ -42,6 +43,6 @@ GUI 与离线分析共用上述解释及 `agentmux.v8-profile-analysis.v1` 技�
 
 ## 当前可观测边界
 
-当前内置函数采集针对 Renderer V8 主目标，尚无 Main 的对应函数采集入口；OS 原生栈中的匿名 JIT 地址也不能还原为准确 JS owner。Worker、GPU 和系统压力须各看自己的证据，不用 Renderer idle 或无长任务宣布它们没有成本。
+内置函数采集覆盖 Renderer V8 主目标。Main 尚无对应入口；原生栈里的匿名 JIT 地址不足以定位 JS 函数。Worker、GPU 和系统压力各查对应来源。一次 RSS 回落或对象计数稳定也不足以判断长期泄漏。
 
-Main 函数采集、构建绑定的源码映射和完整 RSS 对象归因仍是不同的能力缺口。现有采集和共享分析不代签这些能力已实现，也不因一次 RSS 回落或对象计数稳定宣布长期无泄漏。
+性能材料只覆盖当时实际发生的操作和负载。比较同机直接运行 CLI／TUI 与 AgentMux 的打字、输出和滚动，沿[活跃终端的 P0 基线](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史)；判断资源压力或重启后原身份与工作面能否恢复，沿[低资源下的 P00 合同](../design/behavior/shared-rules.md#低资源下的正确性与可恢复性)。采样器返回成功只证明本次取得了相应读数。
