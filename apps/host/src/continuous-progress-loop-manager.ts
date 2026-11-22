@@ -225,7 +225,7 @@ export class ContinuousProgressLoopManager {
     await Promise.allSettled(this.checks.values())
     this.maintenanceController?.abort()
     await Promise.allSettled(this.maintenanceChecks)
-    await this.store.save(this.scheduler.list())
+    await this.store.flush()
   }
   list(target?: Readonly<Partial<ContinuousProgressTarget>>): ContinuousProgressLoop[] { return this.scheduler.list(target) }
   listManaged(sourceId: string): ContinuousProgressLoop[] { return this.scheduler.listManaged(sourceId) }
@@ -1044,7 +1044,7 @@ export class ContinuousProgressLoopManager {
     else await this.stopLoop(loop.loopId, context)
     this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'settled' } })
     const settled = this.require(loop.loopId)
-    try { await this.saveLoops() }
+    try { await this.store.save([settled]) }
     catch (error) {
       this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'prepared' } })
       throw error
@@ -1122,7 +1122,7 @@ export class ContinuousProgressLoopManager {
   }
   private async confirmScheduleSnapshot(loopId: string): Promise<ContinuousProgressLoop> {
     const snapshot = this.require(loopId)
-    await this.saveLoops()
+    await this.store.save([snapshot])
     return snapshot
   }
   private async finishScheduleCreation(loopId: string, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
@@ -1133,7 +1133,7 @@ export class ContinuousProgressLoopManager {
     // A confirmed create only confirms a Host snapshot, even after later explicit controls.
     if (!preparing()) return await this.confirmScheduleSnapshot(loopId)
     // A restarted Host may have retained only the preparation, before Core was called.
-    await this.saveLoops()
+    await this.saveLoop(loopId)
     const original = preparing()
     if (!original) return await this.confirmScheduleSnapshot(loopId)
     if (!this.futureInputs) throw new AgentMuxError('Future-message admission durability is unconfirmed. Inspect the original schedule.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
@@ -1161,7 +1161,7 @@ export class ContinuousProgressLoopManager {
     } catch (error) {
       if (preparing() || activated && isDeepStrictEqual(this.require(loopId), activated)) {
         this.scheduler.replace(loopId, { ...original, lastOutcome: 'unknown', lastDecision: 'The original future-message preparation is unconfirmed. Inspect the same operation. ' + String(error) })
-        await this.saveLoops()
+        await this.saveLoop(loopId)
         await this.scheduleMutation(loopId, async () => {
           const prepared = preparing()
           if (prepared) await this.saveFutureIntent(prepared, false, context)
@@ -1221,7 +1221,7 @@ export class ContinuousProgressLoopManager {
         }
         // Preserve the original loop and any in-flight tick on an unconfirmed save.
         // A matching explicit retry only persists the same current record.
-        try { await this.store.save(this.scheduler.list()) }
+        try { await this.saveLoop(loop.loopId) }
         finally { for (const listener of this.listeners) listener(this.require(loop.loopId)) }
         return { loop: this.require(loop.loopId), diskDurability: 'confirmed' as const }
       }
@@ -1321,8 +1321,9 @@ export class ContinuousProgressLoopManager {
       this.patch(loopId, { nextCheckAt, lastDecision: reason })
       return loopId
     }))
-    if (!prepared.some(result => result.status === 'fulfilled' && result.value !== null)) return prepared
-    const [persistence] = await Promise.allSettled([this.saveLoops()])
+    const changed = prepared.flatMap(result => result.status === 'fulfilled' && result.value !== null ? [this.require(result.value)] : [])
+    if (!changed.length) return prepared
+    const [persistence] = await Promise.allSettled([this.store.save(changed)])
     return prepared.map(result => {
       if (result.status === 'rejected' || result.value === null) return result
       // The deferral already holds in memory; an unsaved write is reported, never turned into a pause.
@@ -1396,12 +1397,12 @@ export class ContinuousProgressLoopManager {
     ids.add(loop.loopId); this.goalLoops.set(loop.taskSource.goalId, ids)
   }
   private async persist(loopId: string): Promise<void> {
-    try { await this.saveLoops() }
+    try { await this.saveLoop(loopId) }
     catch (error) { this.persistenceFailed(loopId, error); throw error }
     for (const listener of this.listeners) listener(this.require(loopId))
   }
-  private saveLoops(): Promise<void> {
-    return this.store.save(this.scheduler.list())
+  private saveLoop(loopId: string): Promise<void> {
+    return this.store.save([this.require(loopId)])
   }
   private deferCheck(loopId: string, now: number): void {
     const waitMs = Math.min((this.deferredChecks.get(loopId)?.waitMs ?? MAINTENANCE_RETRY_MS / 2) * 2, MAINTENANCE_RETRY_LIMIT_MS)
@@ -1410,7 +1411,7 @@ export class ContinuousProgressLoopManager {
   /** No input crossed the boundary. Keep the due work eligible and retry its actual save. */
   private async saveBeforeDispatch(loopId: string, checkAt: number): Promise<void> {
     const saving = this.require(loopId)
-    try { await this.saveLoops() }
+    try { await this.store.save([saving]) }
     catch (error) {
       const current = this.require(loopId)
       if (current.status === 'active' && isDeepStrictEqual(current, saving)) {
@@ -1586,7 +1587,7 @@ export class ContinuousProgressLoopManager {
     // Claim and persist before invoking provider code. A crash or unknown callback result cannot replay a tick.
     if (isAgentSchedule(claim.loop) && !claim.loop.pendingCompletion) {
       await this.saveBeforeDispatch(loop.loopId, checkAt)
-    } else try { await this.saveLoops() } catch (error) {
+    } else try { await this.saveLoop(loopId) } catch (error) {
       const status = claim.loop.managedSource && !claim.loop.pendingCompletion ? this.require(claim.loop.loopId).status : 'paused'
       if (status === 'paused') this.pauseWithReason(claim.loop.loopId, 'persistence-unconfirmed')
       this.patch(claim.loop.loopId, { status, lastDecision: `Automatic claim persistence is unconfirmed. Manual input remains available. ${error instanceof Error ? error.message : String(error)}` })
@@ -1733,7 +1734,7 @@ export class ContinuousProgressLoopManager {
                 preparationSaveFailure = { error }
                 break delivery
               }
-            } else await this.saveLoops()
+            } else await this.saveLoop(loopId)
             try {
               if (!isCurrent()) break delivery
               this.deferredChecks.delete(loopId)
@@ -1814,7 +1815,7 @@ export class ContinuousProgressLoopManager {
       }
     } : undefined
     this.patch(loopId, { pendingCompletion: { id: operationId, operationId }, lastTickId: operationId, lastTickAt: checkAt })
-    await this.saveLoops()
+    await this.saveLoop(loopId)
     try {
       await assertCurrent()
       delivery.inputStarted = true
@@ -1905,7 +1906,7 @@ export class ContinuousProgressLoopManager {
       settled.nextCheckAt = this.now() + loop.intervalMs
     }
     this.scheduler.replace(loop.loopId, settled)
-    try { await this.saveLoops() }
+    try { await this.store.save([settled]) }
     catch (error) {
       if (isDeepStrictEqual(this.scheduler.get(loop.loopId), settled)) this.scheduler.replace(loop.loopId, loop)
       throw error
@@ -1961,7 +1962,7 @@ export class ContinuousProgressLoopManager {
       this.completeScheduledOccurrence(settled, occurrenceAt, Math.max(checkAt, this.now()))
     }
     this.scheduler.replace(loop.loopId, settled)
-    try { await this.saveLoops() }
+    try { await this.store.save([settled]) }
     catch (error) {
       // A failed settlement keeps the original reference. A later persisted
       // pause or cancellation wins over an older attempted settlement.
