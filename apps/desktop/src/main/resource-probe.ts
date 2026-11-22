@@ -371,15 +371,14 @@ async function rendererBoolean(window: BrowserWindow, source: string): Promise<b
   return await window.webContents.executeJavaScript(`Boolean(${source})`) as boolean
 }
 
-async function rendererProbeSummary(window: BrowserWindow): Promise<string> {
+async function traceRendererProbe(window: BrowserWindow, label: string): Promise<void> {
+  if (!RESOURCE_PROBE_DEBUG) return
   try {
     const summary = await window.webContents.executeJavaScript(`(() => ({
-      url: location.href,
       activeWorkspace: document.querySelector('.project-rail-row--active')?.getAttribute('data-workspace-id'),
       activeWorkspaceRows: [...document.querySelectorAll('.project-rail-row')].map((row) => ({
         id: row.getAttribute('data-workspace-id'),
-        active: row.classList.contains('project-rail-row--active'),
-        text: row.textContent
+        active: row.classList.contains('project-rail-row--active')
       })),
       slots: [...document.querySelectorAll('.workspace-workbench-slot[data-workspace-id]')].map((slot) => ({
         id: slot.getAttribute('data-workspace-id'),
@@ -388,22 +387,20 @@ async function rendererProbeSummary(window: BrowserWindow): Promise<string> {
         unavailable: slot.querySelectorAll('.pane-state--error').length,
         tabs: [...slot.querySelectorAll('[data-workbench-tab-id]')].map((tab) => ({
           id: tab.getAttribute('data-workbench-tab-id'),
-          active: tab.getAttribute('aria-selected'),
-          text: tab.textContent
+          active: tab.getAttribute('aria-selected')
         }))
       })),
       fileRows: [...document.querySelectorAll('[data-tree-path="resource-probe.ts"]')].map((row) => ({
-        text: row.textContent,
         connected: row.isConnected,
         selected: row.getAttribute('aria-selected'),
         tabIndex: row.getAttribute('tabindex')
       })),
-      errors: [...document.querySelectorAll('[role="alert"], .error-toast, .app-error')].map((node) => node.textContent),
-      body: document.body.innerText.slice(-1200)
+      errors: [...document.querySelectorAll('[role="alert"], .error-toast, .app-error')].slice(0, 8)
+        .map((node) => node.textContent?.slice(0, 240))
     }))()`)
-    return JSON.stringify(summary)
+    traceResourceProbe(`${label}: ${JSON.stringify(summary)}`)
   } catch (error) {
-    return `summary unavailable: ${error instanceof Error ? error.message : String(error)}`
+    traceResourceProbe(`${label}: summary unavailable: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -648,7 +645,7 @@ async function waitForReadyLauncherTerminal(options: {
     return true
   }).catch(async error => {
     traceResourceProbe(`${options.description}: ${JSON.stringify({ sessionId, running, owners: observedOwners })}`)
-    if (RESOURCE_PROBE_DEBUG) traceResourceProbe(await rendererProbeSummary(options.window))
+    await traceRendererProbe(options.window, options.description)
     throw error
   })
   if (!ready) throw new Error(`Desktop resource probe lost ${options.description}.`)
@@ -678,7 +675,7 @@ async function claimLauncherTerminal(
     return ownersEqual(observedOwners, expectedOwners)
   }).catch(async error => {
     traceResourceProbe(`${description}: ${JSON.stringify({ remainingLauncher, openedTerminal, observedOwners, expectedOwners })}`)
-    if (RESOURCE_PROBE_DEBUG) traceResourceProbe(await rendererProbeSummary(window))
+    await traceRendererProbe(window, description)
     throw error
   })
 }
@@ -925,7 +922,7 @@ export async function runDesktopResourceProbe(options: {
 
     const filePath = 'resource-probe.ts'
     const firstFile = await openProbeFile(options.window, workspaceC.id, filePath, 'initial')
-    traceResourceProbe(`after resource file click ${await rendererProbeSummary(options.window)}`)
+    await traceRendererProbe(options.window, 'after initial resource file click')
     await waitForProbeEditor(options.window, options.runtime, firstFile, terminalBaselineOwners, 'initial')
     const editorSample = await sample('monaco', options.window, options.runtime, identity)
     if (!hasEditorOwners(editorSample.owners, terminalBaselineOwners)) {
@@ -970,7 +967,7 @@ export async function runDesktopResourceProbe(options: {
         ((await runningTerminal(options.runtime, current.control.hostId, current.control.runId))?.latestOutputBytes ?? 0) >= 300_000
       ))
       const file = await openProbeFile(options.window, workspaceC.id, filePath, `cycle ${cycle}`)
-      traceResourceProbe(`cycle ${cycle} after resource file click ${await rendererProbeSummary(options.window)}`)
+      await traceRendererProbe(options.window, `cycle ${cycle} after resource file click`)
       await waitForProbeEditor(options.window, options.runtime, file, releaseBaselineOwners, `cycle ${cycle}`)
       await closeProbeFile(options.window, options.runtime, workspaceC.id, filePath, file, releaseBaselineOwners, `cycle ${cycle}`)
       await stopProbeTerminalTab(`cycle ${cycle} claimed Terminal`, options.window, options.runtime, workspaceC.id, current)
