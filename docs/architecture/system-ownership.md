@@ -14,6 +14,7 @@ AgentMux 的优先目标是可独立消费的本地 Agent Core；Desktop 是它�
 | AgentMux Core | 持有 AgentSession、语义恢复、输入准入与回执，以及与前端无关的持久空间身份、拓扑与绑定。定义 Provider 契约并装配内置适配器 | [Client](../../packages/core/src/client.ts)、[Session Store](../../packages/core/src/agent-session-store.ts)、[Provider 契约](../../packages/core/src/agent-provider.ts)、[空间 owner](../../packages/core/src/spatial-state.ts) |
 | Provider | 解释各 Agent CLI 的原生协议，贡献启动与恢复计划、输入协议、Hook 归一化与原生历史能力 | [`@agentmux/providers` 实现](../../packages/providers/src/)、[Core 内置 Provider 装配](../../packages/core/src/providers/index.ts) |
 | `@agentmux/conversation` | 将已接受的来源记录投影为统一对话事件、关系与缺口。Core 负责来源读取和窗口管理，并调用同一投影 | [对话模块边界](conversation.md#语义流的模块边界) |
+| `@agentmux/cadence` | Automation 的通用调度依赖 | [Cadence 包说明](../../packages/cadence/README.md) · [AgentMux 接入](#automation) |
 | 独立 Host | 在执行机器上准备和刷新 shell 环境，运行 Core 服务，并组合 Relay／设备、原文件／Note／Topic、Goal、后台安排及资源配置读取与观察 | [执行环境入口](../../apps/host/src/index.ts)、[Host 服务](../../apps/host/src/host.ts)、[人工输入与定时安排](conversation.md#人工输入与定时安排的交接)、[内容 owner](../../apps/host/src/content-owner.ts)、[平台服务](../../apps/host/src/macos-service.ts) |
 | Desktop Main | 宿主配置写入、原生文件适配／Git、Browser 与 Toolkit；连接原 Host 并通过 Core 公共 API 管理 Agent | [RuntimeController](../../apps/desktop/src/main/runtime-controller.ts)、[IPC 接线](../../apps/desktop/src/main/ipc.ts)、[ConfigOwner](../../apps/desktop/src/main/config-owner.ts) |
 | Desktop Renderer | 消费 Core 的拓扑与绑定；持有屏幕投影、焦点、草稿与客户端资源元数据 | [Store](../../apps/desktop/src/renderer/src/store.ts)、[空间状态机制](spatial-state.md) |
@@ -73,7 +74,12 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 ## Automation
 
-[Cadence](../../packages/cadence/README.md)（`@agentmux/cadence`）持有通用的到期选择、认领时序和冲突范围内的排队。Host 在[Automation owner](../../apps/host/src/automation-owner.ts)装配原持久安排和 Core 输入端口，Goal 与 Mote 提供自己的授权和稳定目标。Mote Schedule 的 Thread 与执行者流转归[原 Thread owner](../../apps/host/src/mote-schedule-threads.ts)。Core 保存单次输入的准确 Run 和回执。产品合同见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。
+AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/README.md)。包的[需求](../../packages/cadence/docs/requirements.md)和[技术设计](../../packages/cadence/docs/technical-design.md)定义通用合同。本节记录 AgentMux 的接入。
+
+- **Core** 的 `ContinuousProgressScheduler` 调用 Cadence 评估安排时序。`schedule-calendar` 使用 Cadence 的固定间隔计算，并持有 AgentMux 的日历和时区规则。单次输入的准确 Run、续接证据和回执归 Core。 [调度适配](../../packages/core/src/continuous-progress-scheduler.ts) · [日历适配](../../packages/core/src/schedule-calendar.ts) · [输入事务](../../packages/core/src/prompt-submission.ts)
+- **Host** 的 `createHostAutomation` 装配原持久安排与 Core 输入端口。`ContinuousProgressLoopManager` 从 AgentMux 目标映射 Cadence 的争用范围。Goal 核对原 Supervisor 和授权，Mote 分别接入 Thread 调度与驻留心跳。 [Host 装配](../../apps/host/src/automation-owner.ts) · [安排管理](../../apps/host/src/continuous-progress-loop-manager.ts) · [Goal 接入](../../apps/host/src/goal-loop-execution.ts) · [Mote Thread](../../apps/host/src/mote-schedule-threads.ts) · [Mote 驻留](../../apps/host/src/mote-presence.ts)
+
+用户可依赖的目标和投递语义见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。实际消费验证从 [Host 调度与恢复](../../apps/host/test/vitest.automation-targets.config.mts) 进入。
 
 ## Goal 工作流
 

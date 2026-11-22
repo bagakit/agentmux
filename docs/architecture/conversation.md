@@ -406,7 +406,7 @@ Mobile Surface 组合两个独立控制器：[`useMobilePromptController`](../..
 | --- | --- |
 | Desktop 与 Mobile | 客户端观察明确的编辑边沿，只向准确的 Host、Session 和 Run 通知。Desktop 复用 [输入观察](../../apps/desktop/src/renderer/src/lib/continuous-progress-input.ts)与 [主进程入口](../../apps/desktop/src/main/ipc.ts)，Mobile 经[对话输入控制器](../../apps/mobile/src/conversation/use-mobile-prompt-controller.ts)发送同一请求。草稿仍由客户端持有。 |
 | Host 输入保护 | [`goal-automation-pause`](../../apps/host/src/goal-automation-pause.ts)核对原 owner instance、Run 和操作回执，再委托原调度器。保护回执的未知只描述这个请求。 |
-| Host 调度 | [`ContinuousProgressLoopManager`](../../apps/host/src/continuous-progress-loop-manager.ts)持有原安排的时钟、操作和生命周期。编辑信号仅让未交接的当次定时检查让路，普通持续推进和驻留心跳沿各自规则处理。重复确认已完成的创建只涉及原 Host 保存。原创建的准备可以继续，以后发生的明确控制由同一安排保持。 |
+| Host 调度 | [`ContinuousProgressLoopManager`](../../apps/host/src/continuous-progress-loop-manager.ts)持有原安排的操作和生命周期，通过 [Automation 接入](system-ownership.md#automation)驱动检查。编辑信号仅让未交接的当次定时检查让路，普通持续推进和驻留心跳沿各自规则处理。重复确认已完成的创建只涉及原 Host 保存。原创建的准备可以继续，以后发生的明确控制由同一安排保持。 |
 | Core 输入与 Provider | [`deliverContinuousProgress`](../../apps/host/src/continuous-progress-delivery.ts)完成交接前观察，[Host 的 Core 适配](../../apps/host/src/goal-runtime.ts)在实际调用 Core 时标记交接。[Core 输入 owner](../../packages/core/src/prompt-submission.ts)核对原 Session、Run、输入字节、到期项与 Provider 条件，持有原认领与回执。交接后的未知结果沿原输入键核对。 |
 
 操作发现与参数见 [`agent` 模块](../../packages/core/guides/modules/agent.md)和 [`schedule` 模块](../../packages/core/guides/modules/schedule.md)。
