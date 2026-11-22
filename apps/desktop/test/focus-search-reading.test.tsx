@@ -23,7 +23,7 @@ import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 const dom = composerDOM()
-const result = (values: Partial<ReturnType<typeof focusSearch.searchFocus>> = {}): ReturnType<typeof focusSearch.searchFocus> => ({ contextKeys: new Set(), projectKeys: new Set(), locations: [], unplaced: [], sources: [], issue: null, ...values })
+const result = (values: Partial<ReturnType<typeof focusSearch.searchFocus>> = {}): ReturnType<typeof focusSearch.searchFocus> => ({ contextKeys: new Set(), sessionMatches: {}, projectKeys: new Set(), locations: [], unplaced: [], sources: [], issue: null, ...values })
 const source = (hostId: string): AgentSessionHistoryDescriptor => ({ hostId, agentSessionId: 'retained-shared', state: 'retired', history: {
  providerId: 'generic', executorId: 'generic', workspacePath: fixturePath('search/' + hostId), createdAt: 1,
  nativeHandle: { kind: 'provider', providerId: 'generic', sessionId: hostId + '-current' },
@@ -71,8 +71,12 @@ it('one result area retains every exact location and exposes full provenance onl
  expect(dom.container.querySelectorAll('.focus-search-results')).toHaveLength(1)
  expect(dom.container.querySelectorAll('.focus-search-locations')).toHaveLength(1)
  expect(dom.container.querySelectorAll('[data-focus-search-result]')).toHaveLength(5)
+ const groupHeader = dom.container.querySelector('.focus-search-location-group__header')!
+ expect(groupHeader).not.toBeNull()
+ expect(groupHeader.querySelector('.focus-search-location-group__title')?.textContent).toBe('Readable original task')
+ expect(groupHeader.querySelector('.focus-search-location-group__count')?.textContent).toBe('2 locations')
  const buttons = [...dom.container.querySelectorAll<HTMLButtonElement>('.focus-location-choice')]
- expect(buttons).toHaveLength(2); expect(buttons[1]!.querySelector('strong')!.textContent).toBe('Readable original task')
+ expect(buttons).toHaveLength(2); expect(buttons[1]!.querySelector('strong')!.textContent).toBe('Original project · second')
  expect(selected).not.toHaveBeenCalled(); expect(read).not.toHaveBeenCalled()
  await click(buttons[1]!); expect(selected.mock.calls).toEqual([[locations[1]]])
  for (const location of locations) {
@@ -130,8 +134,11 @@ it('actual Global search uses the exact current Region name and keeps retained n
  expect(search).not.toHaveBeenCalled()
  await query('live-original')
  expect(search).toHaveBeenCalled()
+ expect(dom.container.querySelector('[data-focus-search-segment="contexts"]')?.getAttribute('aria-selected')).toBe('true')
+ await click(dom.container.querySelector<HTMLButtonElement>('[data-focus-search-segment="locations"]')!)
  expect(dom.container.querySelector('.focus-location-choice strong')?.textContent).toBe('Readable live task')
  await query('retained-shared')
+ expect(dom.container.querySelector('[data-focus-search-segment="history"]')?.getAttribute('aria-selected')).toBe('true')
  expect([...dom.container.querySelectorAll('[data-focus-search-result="conversation"] strong')].map(node => node.textContent)).toEqual(['Remote first task', 'Remote second task'])
  expect(dom.container.querySelector('.focus-search-results')?.textContent).not.toContain('Wrong local same-ID name')
  await act(async () => useAppStore.setState(state => ({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history: state.agentFocus.execution.history.map((entry, index) => ({ ...entry, identity: { ...entry.identity!, name: index ? '' : entry.sessionId } })) } } })))
@@ -278,23 +285,109 @@ it('supports search clear button and Escape clearing, and displays confirmed Mot
  const clearButton = dom.container.querySelector<HTMLButtonElement>('.focus-search-clear')!
  expect(clearButton).not.toBeNull()
  expect(dom.container.querySelector('.focus-search-history-trigger__label')?.textContent).toBe('History')
+ expect(dom.container.querySelector('.focus-coordination-results__body')).not.toBeNull()
+ expect(dom.container.querySelector('.focus-coordination-results > header')?.textContent).not.toContain('Independent coordination focus')
+ expect(dom.container.querySelector('.focus-coordination-results [data-focus-mote-id]')?.textContent).toContain('PMO Partner')
+ await click(dom.container.querySelector<HTMLButtonElement>('[data-focus-search-segment="locations"]')!)
  const locationRows = [...dom.container.querySelectorAll<HTMLElement>('[data-focus-search-result="location"]')]
  const fileRow = locationRows.find(row => row.textContent?.includes('SOUL.md'))!
  expect(fileRow).toBeDefined()
  expect(fileRow.querySelector('.focus-location-choice strong')?.textContent).toBe('SOUL.md')
+ expect(fileRow.querySelector('.focus-search-match-cue')?.textContent).toBe('Mote: PMO Partner')
  expect(fileRow.querySelector('.focus-location-choice small')?.textContent).toContain('PMO Partner')
  expect(fileRow.querySelector('.focus-location-choice small')?.textContent).not.toContain('Scratch')
  expect(fileRow.querySelector('details')?.textContent).toContain(`${dirName}/SOUL.md`)
- expect(dom.container.querySelector('.focus-coordination-results__body')).not.toBeNull()
 
  await click(clearButton)
  expect(input.value).toBe('')
  expect(document.activeElement).toBe(input)
+ expect(dom.container.querySelector('.focus-search-segments')).toBeNull()
  expect(dom.container.querySelector('.focus-search-results')).toBeNull()
 
  await query('PMO Partner')
- expect(dom.container.querySelector('.focus-search-results')).not.toBeNull()
+ expect(dom.container.querySelector('.focus-search-segments')).not.toBeNull()
  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
  expect(input.value).toBe('')
+ expect(dom.container.querySelector('.focus-search-segments')).toBeNull()
  expect(dom.container.querySelector('.focus-search-results')).toBeNull()
+})
+
+it('caps Mote coordination to top 6 prioritized cards when project lanes also match, shows Mote footer tags, and supports collapse/expand + link copy', async () => {
+ const scratch = { ...scratchWorkspace, name: 'Scratch' }
+ const projectWorkspace = composerConfig.workspaces[0]!
+ const pmoTopic = moteTopic('launcher:pmo-alpha', 'Alpha Mote', true)
+ const opsTopic = moteTopic('launcher:ops-beta', 'Beta Mote', true)
+ const execSession = { ...composerSession('exec-shared'), workspacePath: projectWorkspace.path }
+ const now = Date.now()
+ const moteSessions = Array.from({ length: 8 }, (_, index) => {
+  const topic = index < 4 ? pmoTopic : opsTopic
+  const state = index === 7 ? 'waiting' as const : index === 6 ? 'working' as const : 'idle' as const
+  const status = { state, source: 'native-hook' as const, observedAt: now - (8 - index) * 1000 }
+  return { ...moteAgent(`mote-agent-${index}`, topic.id), status, semanticStatus: { ...status, stateEnteredAt: now - (8 - index) * 1000 } }
+ })
+ const execTab = createWorkbenchTab('exec-tab', { kind: 'agent', phase: 'attached', workspaceId: projectWorkspace.id, regionId: 'exec-region', sessionId: execSession.id })
+ const moteTabs = moteSessions.map((session, index) => {
+  const tab = createWorkbenchTab(`mote-tab-${index}`, { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, regionId: `mote-region-${index}`, sessionId: session.id })
+  tab.topicId = index < 4 ? pmoTopic.id : opsTopic.id
+  return tab
+ })
+ const agentNames: Record<string, string> = { [execSession.id]: 'Shared rollout task' }
+ for (let i = 0; i < moteSessions.length; i++) agentNames[moteSessions[i]!.id] = `Shared coordination ${i}`
+ useAppStore.setState({
+  loading: false, mainSurface: 'agents',
+  config: { ...composerConfig, workspaces: [...composerConfig.workspaces, scratch] },
+  sessions: [execSession, ...moteSessions], agentNames,
+  tabs: Object.fromEntries([execTab, ...moteTabs].map(tab => [tab.id, tab])),
+  layouts: {
+   [projectWorkspace.id]: createWorkspaceLayout('exec-group', [execTab.id]),
+   [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', moteTabs.map(t => t.id))
+  },
+  scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratch), revision: 0, topics: [pmoTopic, opsTopic], error: null, reading: false } },
+  timelines: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }
+ })
+ vi.spyOn(api.spatial, 'read').mockImplementation(async () => ({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), [pmoTopic, opsTopic]) }))
+ vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+ vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
+ vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: projectWorkspace.path })
+ const copySpy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+ await initializeSpatialControlFixture([pmoTopic, opsTopic])
+ await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
+
+ await query('Shared')
+ // Mote coordination is capped to 6 cards because execution project lane also matches; attention & working cards come first.
+ const moteCards = () => [...dom.container.querySelectorAll<HTMLElement>('.focus-coordination-results [data-session-id]')].map(node => node.dataset.sessionId)
+ expect(moteCards()).toHaveLength(6)
+ expect(moteCards()[0]).toBe('mote-agent-7') // waiting -> attention
+ expect(moteCards()[1]).toBe('mote-agent-6') // working -> working
+ expect(dom.container.querySelector('.focus-coordination-results__count')?.textContent).toBe('6 / 8')
+ // Card footer tags show confirmed Mote names.
+ const footerTags = [...dom.container.querySelectorAll('.focus-coordination-results [data-focus-mote-id]')].map(node => node.textContent)
+ expect(footerTags).toContain('Beta Mote')
+ expect(footerTags).toContain('Alpha Mote')
+ // Expand remaining 2 reveals all 8 cards.
+ const expandBtn = dom.container.querySelector<HTMLButtonElement>('[data-focus-mote-expand]')!
+ expect(expandBtn.textContent).toContain('Expand remaining 2')
+ await click(expandBtn)
+ expect(moteCards()).toHaveLength(8)
+ expect(dom.container.querySelector('.focus-coordination-results__count')?.textContent).toBe('8')
+ // Header toggle collapses and re-expands Mote coordination.
+ const headerToggle = dom.container.querySelector<HTMLButtonElement>('.focus-coordination-results__toggle')!
+ expect(headerToggle.getAttribute('aria-expanded')).toBe('true')
+ await click(headerToggle)
+ expect(headerToggle.getAttribute('aria-expanded')).toBe('false')
+ expect(dom.container.querySelector('.focus-coordination-results__body')).toBeNull()
+ await click(headerToggle)
+ expect(headerToggle.getAttribute('aria-expanded')).toBe('true')
+ expect(moteCards()).toHaveLength(8)
+
+ // Locations segment highlights title match with <mark> and copies amux:// link.
+ await click(dom.container.querySelector<HTMLButtonElement>('[data-focus-search-segment="locations"]')!)
+ const marks = [...dom.container.querySelectorAll('.focus-search-locations mark.focus-search-highlight')]
+ expect(marks.length).toBeGreaterThan(0)
+ expect(marks[0]!.textContent).toBe('Shared')
+ const copyBtn = dom.container.querySelector<HTMLButtonElement>('.focus-search-copy-link')!
+ expect(copyBtn.dataset.focusSearchCopy).toMatch(/^amux:\/\/agent\//)
+ await click(copyBtn)
+ expect(copySpy).toHaveBeenCalledWith(copyBtn.dataset.focusSearchCopy)
+ await vi.waitFor(() => expect(copyBtn.dataset.copied).toBe('true'))
 })

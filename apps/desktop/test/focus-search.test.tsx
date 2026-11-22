@@ -72,11 +72,20 @@ it('lists resource and repeated exact occurrences and selects only the explicitl
  const onSelectLocation = vi.fn(), state = useAppStore.getState()
  await act(async () => root.render(<GlobalFocusSurface workspaceOpen={false} onSelectLocation={onSelectLocation} />))
  await setQuery('amux://tab/ExactTab')
- const buttons = [...container.querySelectorAll<HTMLButtonElement>('.focus-search-locations button')]
+ expect(container.querySelector('[data-focus-search-segment="contexts"]')?.getAttribute('aria-selected')).toBe('true')
+ const locationsTab = container.querySelector<HTMLButtonElement>('[data-focus-search-segment="locations"]')!
+ expect(locationsTab.textContent).toContain('2')
+ await act(async () => locationsTab.click())
+ expect(locationsTab.getAttribute('aria-selected')).toBe('true')
+ const buttons = [...container.querySelectorAll<HTMLButtonElement>('.focus-search-locations .focus-location-choice')]
  expect(buttons).toHaveLength(2); expect(onSelectLocation).not.toHaveBeenCalled()
  await act(async () => buttons[1]!.click()); expect(onSelectLocation).toHaveBeenCalledOnce(); expect(onSelectLocation.mock.calls[0]![0]).toMatchObject({ displayWorkspaceId: 'other', groupId: 'OtherGroup', tabId: 'ExactTab', regionId: 'ExactRegion' })
- await setQuery('OtherGroup'); expect(container.querySelectorAll('.focus-search-locations button')).toHaveLength(1)
- await setQuery('amux://region/FileRegion'); expect(shown()).toEqual([]); expect(container.querySelector('.focus-search-locations')?.textContent).toContain('notes.md')
+ await setQuery('OtherGroup')
+ await act(async () => container.querySelector<HTMLButtonElement>('[data-focus-search-segment="locations"]')!.click())
+ expect(container.querySelectorAll('.focus-search-locations .focus-location-choice')).toHaveLength(1)
+ await setQuery('amux://region/FileRegion')
+ expect(container.querySelector('[data-focus-search-segment="locations"]')?.getAttribute('aria-selected')).toBe('true')
+ expect(shown()).toEqual([]); expect(container.querySelector('.focus-search-locations')?.textContent).toContain('notes.md')
  expect(useAppStore.getState().tabs).toBe(state.tabs)
 })
 it('searches every retained member and its native identity, preserving link kinds and missing positions', () => {
