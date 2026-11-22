@@ -43,7 +43,7 @@ export class RecoveryScheduler {
     if (prior?.operation === candidate.operation && prior.dependency === candidate.dependency &&
         prior.notBefore === candidate.notBefore) return
     if (prior) this.remove(prior.key)
-    const group = this.group(candidate.dependency, Date.now() + this.schedule.quietIntervalMs)
+    const group = this.group(candidate.dependency, candidate.notBefore ?? Date.now() + this.schedule.quietIntervalMs)
     this.candidates.set(candidate.key, candidate)
     group.waiting.set(candidate.key, candidate)
     if (!group.active && this.active < this.schedule.concurrency) {
