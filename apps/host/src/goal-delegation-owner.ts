@@ -73,8 +73,18 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       if (method === 'goal.plan.assignment' || method === 'goal.plan.claim') await changeGoalPlanAssignment(this.demands, this.runtime,
         input as GoalDelegationParamsMap['goal.plan.assignment' | 'goal.plan.claim'], context, authority, owner)
     }
-    if (method === 'goal.report' && (input as GoalDelegationParamsMap['goal.report']).sourceMessageId !== undefined)
-      return await submitGoalSourceReport(this.requireCore(), this.runtime, input as GoalDelegationParamsMap['goal.report'], context, authority) as GoalDelegationResultMap[M]
+    if (method === 'goal.report') {
+      const report = input as GoalDelegationParamsMap['goal.report']
+      if (report.sourceMessageId !== undefined) {
+        if (authority.actor.kind !== 'agent' || !authority.hostId) throw new AgentMuxError(
+          'A source report requires its authenticated original worker.', 'CONTROL_PERMISSION_DENIED')
+        const core = this.requireCore(), hostId = authority.hostId
+        const source = (await core.call(hostId, 'message.read', { hostId, messageId: report.sourceMessageId }, context)).message
+        if (!source) throw new AgentMuxError('The original report source is unavailable at this Host. Keep its original identity.', 'CONTROL_UNAVAILABLE')
+        if (source.provenance || source.envelope.senderRuntimeId !== undefined || source.envelope.recipientRuntimeId !== undefined)
+          return await submitGoalSourceReport(core, this.runtime, report, source, context, authority) as GoalDelegationResultMap[M]
+      }
+    }
     if (method === 'goal.patrol' || method === 'goal.patrol.continue' || method === 'goal.patrol.report') {
       if (!this.patrol) throw new AgentMuxError('The original Goal patrol owner is unavailable; retain original requests and native input.', 'CONTROL_UNAVAILABLE')
       if (method === 'goal.patrol') {
@@ -266,7 +276,9 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       const saved = await this.demands.inspectDelegation(input.goalId, request.operationId)
       if (!saved) throw new AgentMuxError('The original delegation is unavailable. Do not replace its identity.', 'CONTROL_UNAVAILABLE')
       if (method === 'goal.report') {
-        const report = (input as GoalDelegationParamsMap['goal.report']).report
+        const { report, sourceMessageId } = input as GoalDelegationParamsMap['goal.report']
+        if (sourceMessageId !== undefined && sourceMessageId !== saved.sourceMessageId) throw new AgentMuxError(
+          'The submitted report names a different source from this original delegation.', 'CONTROL_REQUEST_CONFLICT')
         let workerMatches = authority.actor.kind === 'agent' && this.participant(saved, authority, 'worker')
         if (workerMatches && authority.runId !== saved.workerRunId) {
           const worker = await this.runtime.agentCreation(delegationWorkerHostId(saved), saved.workerAgentSessionId)
@@ -295,15 +307,20 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
                 text: body, application: goalReportApplication(input.goalId, saved.operationId, report) }, context) ?? false
           }
           if (!existing.message && !retainedOnly) {
-            const owner = await this.runtime.agentCreation(saved.hostId, saved.ownerAgentSessionId)
-            if (owner.kind === 'retired-agent') throw new AgentMuxError(
-              'The original report recipient is closed. Keep the worker report and its original operation; explicitly recover the recipient before sending.', 'AGENT_SESSION_RETIRED')
-            if (owner.kind !== 'agent') throw new AgentMuxError('The original report recipient creation is unconfirmed. Keep its exact report and operation.', 'CONTROL_UNAVAILABLE')
-            if (!sessionSemanticResumeSourceRuns(owner).includes(saved.ownerRunId)) throw new AgentMuxError(
-              'The original report recipient has no confirmed semantic recovery to its current Run. Inspect that Session recovery; the report, operation and healthy input are retained.', 'CONTROL_REQUEST_CONFLICT')
-            await core.call(delegationWorkerHostId(saved), 'agent.send', { target: { kind: 'agent-session', agentSessionId: saved.ownerAgentSessionId, hostId: saved.hostId },
-              operationId: report.operationId, messageId: report.replyMessageId, threadId: saved.threadId, correlationId: saved.sourceMessageId,
-              replyTo: saved.sourceMessageId, text: body, application: goalReportApplication(input.goalId, saved.operationId, report), expectedRun: owner.run }, context)
+            const reply = { operationId: report.operationId, messageId: report.replyMessageId, text: body,
+              application: goalReportApplication(input.goalId, saved.operationId, report) }
+            if (saved.hostId === 'local' && delegationWorkerHostId(saved) === 'local') {
+              await core.call('local', 'agent.send', { ...reply, target: { kind: 'reply', sourceMessageId: saved.sourceMessageId } }, context)
+            } else {
+              const owner = await this.runtime.agentCreation(saved.hostId, saved.ownerAgentSessionId)
+              if (owner.kind === 'retired-agent') throw new AgentMuxError(
+                'The original report recipient is closed. Keep the worker report and its original operation; explicitly recover the recipient before sending.', 'AGENT_SESSION_RETIRED')
+              if (owner.kind !== 'agent') throw new AgentMuxError('The original report recipient creation is unconfirmed. Keep its exact report and operation.', 'CONTROL_UNAVAILABLE')
+              if (!sessionSemanticResumeSourceRuns(owner).includes(saved.ownerRunId)) throw new AgentMuxError(
+                'The original report recipient has no confirmed semantic recovery to its current Run. Inspect that Session recovery; the report, operation and healthy input are retained.', 'CONTROL_REQUEST_CONFLICT')
+              await core.call(delegationWorkerHostId(saved), 'agent.send', { ...reply, target: { kind: 'agent-session', agentSessionId: saved.ownerAgentSessionId, hostId: saved.hostId },
+                threadId: saved.threadId, correlationId: saved.sourceMessageId, replyTo: saved.sourceMessageId, expectedRun: owner.run }, context)
+            }
           }
           if (!retainedOnly) await core.call(saved.hostId, 'message.dispatch.report', { sourceMessageId: saved.sourceMessageId, replyMessageId: report.replyMessageId, kind: 'worker_done' }, context)
           const observed = await core.call(saved.hostId, 'message.dispatch.read', { hostId: saved.hostId, sourceMessageId: saved.sourceMessageId }, context)

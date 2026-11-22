@@ -1,17 +1,15 @@
 import { AgentMuxError, sessionSemanticResumeSourceRuns } from '@agentmux/core'
 import { assertGoalSourceReport, goalDelegationReportBody, goalReportApplication, readGoalDelegationSource,
   type GoalDelegationAuthority, type GoalDelegationParamsMap, type GoalReportSubmissionResult } from '@agentmux/core/goal-delegation'
-import type { AgentMuxRpcCallContext } from '@agentmux/core'
+import type { AgentMuxRpcCallContext, DurableAgentMuxMessage } from '@agentmux/core'
 import type { GoalDelegationCorePort } from './goal-delegation-owner.js'
 import type { GoalRuntimePort } from './goal-runtime.js'
 
 /** The worker's own inbox and outbox are sufficient. This path never reads or writes a Goal store. */
 export async function submitGoalSourceReport(core: GoalDelegationCorePort, runtime: Pick<GoalRuntimePort, 'agentCreation'>, request: GoalDelegationParamsMap['goal.report'],
-  context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority): Promise<GoalReportSubmissionResult> {
+  source: DurableAgentMuxMessage, context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority): Promise<GoalReportSubmissionResult> {
   if (authority.actor.kind !== 'agent' || !authority.hostId || !authority.runId || !request.sourceMessageId)
     throw new AgentMuxError('A source report requires its authenticated original worker and current Run.', 'CONTROL_PERMISSION_DENIED')
-  const source = (await core.call(authority.hostId, 'message.read', { hostId: authority.hostId, messageId: request.sourceMessageId }, context)).message
-  if (!source) throw new AgentMuxError('The original delegation source is unavailable in this worker inbox. Keep its identity and report.', 'CONTROL_UNAVAILABLE')
   const envelope = source.envelope, data = readGoalDelegationSource(source)
   const sourceRuns = envelope.recipientRunId === authority.runId ? [authority.runId] : await (async () => {
     const worker = await runtime.agentCreation(authority.hostId!, authority.actor.id)

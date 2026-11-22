@@ -195,15 +195,16 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
   }
   if (method === 'goal.plan.active') return parseGoalActivePlanResult(value, input as GoalActivePlanQuery) as GoalDelegationResultMap[M]
   const request = input as GoalDelegationParamsMap['goal.report']
-  if (method === 'goal.report' && request.sourceMessageId !== undefined) {
+  if (method === 'goal.report' && value && typeof value === 'object' && Reflect.get(value, 'kind') === 'report-submission') {
     const p = record(value, ['kind', 'goalId', 'delegationOperationId', 'sourceMessageId', 'submission'])
-    if (p.kind !== 'report-submission' || p.goalId !== request.goalId || p.delegationOperationId !== request.operationId || p.sourceMessageId !== request.sourceMessageId)
+    if (request.sourceMessageId === undefined || p.goalId !== request.goalId || p.delegationOperationId !== request.operationId || p.sourceMessageId !== request.sourceMessageId)
       throw new AgentMuxError('The report submission belongs to another original source.', 'CONTROL_PROTOCOL_ERROR')
     const submission = parseRpcNativeResult('agent.send', p.submission, { target: { kind: 'reply', sourceMessageId: request.sourceMessageId },
       operationId: request.report.operationId, messageId: request.report.replyMessageId, text: goalDelegationReportBody(request.goalId, request.operationId, request.report),
       application: goalReportApplication(request.goalId, request.operationId, request.report) }) as unknown as AgentMuxRpcResult<'agent.send'>
     const envelope = submission.envelope
-    if (envelope.messageId !== request.report.replyMessageId || envelope.operationId !== request.report.operationId || envelope.replyTo !== request.sourceMessageId ||
+    if (!submission.provenance || submission.transport?.state !== 'outbox' ||
+        envelope.messageId !== request.report.replyMessageId || envelope.operationId !== request.report.operationId || envelope.replyTo !== request.sourceMessageId ||
         envelope.correlationId !== request.sourceMessageId || envelope.sender.kind !== 'agent-session' || envelope.senderSessionId !== request.report.authorAgentSessionId ||
         envelope.body !== goalDelegationReportBody(request.goalId, request.operationId, request.report) ||
         goalDelegationReportBody(request.goalId, request.operationId, readGoalReportApplication(submission, request.goalId, request.operationId)) !== goalDelegationReportBody(request.goalId, request.operationId, request.report))
@@ -212,6 +213,12 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
       sourceMessageId: request.sourceMessageId, submission } as GoalDelegationResultMap[M]
   }
   const result = parseGoalDelegationResult(value, input as { goalId: string })
+  if (method === 'goal.report' && request.sourceMessageId !== undefined) {
+    const saved = result.delegations.find(entry => entry.operationId === request.operationId)
+    if (!saved?.report || saved.sourceMessageId !== request.sourceMessageId ||
+        goalDelegationReportBody(request.goalId, request.operationId, saved.report) !== goalDelegationReportBody(request.goalId, request.operationId, request.report))
+      throw new AgentMuxError('The saved report does not confirm this original delegation and source message.', 'CONTROL_PROTOCOL_ERROR')
+  }
   if (result.passRecorded) {
     const review = method === 'goal.plan.review' ? (input as GoalDelegationParamsMap['goal.plan.review']).review : undefined
     const saved = review && result.plan?.reviews.find(entry => entry.operationId === review.operationId)
