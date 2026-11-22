@@ -123,8 +123,8 @@ async function fixture(state: 'working' | 'done' | 'native-active' | 'native-idl
     createOperationId: 'original-create', workspacePath: root, prompt: 'ORIGINAL_PROMPT_DO_NOT_REPLAY', injectAgentMuxGuide: false })
   await client.statusAgent(original.agentSessionId)
   const store = new AgentMuxFileAgentSessionStore(storePath)
+  await until(() => client.readRunReplay(original.run), value => value.replay.some(chunk => chunk.data.includes('READY:original-native')))
   if (hookActivity) {
-    await until(() => client.readRunReplay(original.run), value => value.replay.some(chunk => chunk.data.includes('READY:original-native')))
     await client.writeAgent({ agentSessionId: original.agentSessionId, expectedRun: original.run, source: 'user', data: 'emit-native-activity' })
   }
   const readActivity = () => store.readMetadata(original.agentSessionId)
@@ -191,6 +191,7 @@ it.each(['recent', 'expired', 'changed source'] as const)('rechecks a completed 
   expect(previous.session.nativePromptPredecessor).toMatchObject({ run: previous.session.run, previousRun: f.original.run,
     sourceId: 'original-native-source', evidenceId: 'original-native-record' })
   expect((await f.store.readMetadata(f.original.agentSessionId))?.semanticStatus).toBeUndefined()
+  await until(() => f.restarted.readRunReplay(previous.session.run), value => value.replay.some(chunk => chunk.data.includes('READY:original-native')))
   const { client, sdk } = await f.rebootAgain(state === 'changed source')
   const ended = await sdk.statusAgent(f.original.agentSessionId)
   expect(ended.run).toMatchObject({ runId: previous.run.runId, state: 'interrupted', interruptionReason: 'daemon_restart' })
