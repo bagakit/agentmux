@@ -29,7 +29,7 @@ Provider 解释原生初始化、会话创建／恢复及前台连接协议，�
 
 每次动作绑定 Session、expected Run、原 operation、原生目标和准确前台代次。副作用前保留目标与意图；未知回复、观察取消、Core owner 退出不改变原业务身份。Provider 的初始化状态区分权威未创建、准确已确认对象和未知；原生创建尚在途时加入原请求和晚回执，不把请求 ID 当作原生未提供的幂等承诺。
 
-Supervisor 通过已经保存的当前启动回执，将原候选键和受阻依赖交给独立的 `@agentmux/recovery-scheduler`。该包持有单定时器、依赖轮转和观察速率，完成反馈仅改变同组节奏。Runtime 预检在 Session 串行区外执行，准确状态读取通过 ctxmux SDK 自己的可取消连接。进入原恢复事务后，在首次回执写入或 Start 准入时用原 Store 核对该回执与原生绑定。公共观察继续消费同一回执；调度包与 Cadence 无依赖。
+Supervisor 通过已经保存的当前启动回执，将原候选键和受阻依赖交给独立的 [Resurge](../../packages/resurge/README.md)（`@agentmux/resurge`）。Resurge 持有单定时器、依赖轮转和观察速率，完成反馈仅改变同组节奏。Runtime 预检在 Session 串行区外执行，准确状态读取通过 ctxmux SDK 自己的可取消连接。进入原恢复事务后，在首次回执写入或 Start 准入时用原 Store 核对该回执与原生绑定。公共观察继续消费同一回执；Resurge 与 Cadence 无依赖。
 
 自动冷启动在准确恢复判定后、持久写入 Start 准入前领取独立名额。等待由原 continuity 回执表达，监督重试在增加原 attempt 计数前取得名额。收到名额后仍执行原事务，不用调度结果代签身份、终局或 Start 回执。
 
