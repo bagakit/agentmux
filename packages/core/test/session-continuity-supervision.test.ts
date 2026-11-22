@@ -623,10 +623,14 @@ it('reports recovery activity from the exact original operation over read-only p
     expect(activity.events.map((event: { sequence: number }) => event.sequence)).toEqual(
       [...new Set(activity.events.map((event: { sequence: number }) => event.sequence))].sort((a, b) => Number(a) - Number(b)))
   })
+  await rootUpdate(f, (root, session) => ({ ...root, supervision: { ...root.supervision, contextEvidence: {
+    source: 'native-hook', hookReceiptId: 'context-complete', run: session.run, nativeTarget: session.nativeHandle, observedAt: Date.now()
+  } } }))
+  expect((await phase(f, 'settled')).supervision!.reason).toBe('context-observed')
   const compiled = await runCompiledObjectCli(['agent', 'recovery', 'activity', '--host', 'local'], objectCliEnvironment(f.root))
   expect(compiled.code, compiled.stderr).toBe(0)
   expect(JSON.parse(compiled.stdout).result.events).toEqual(expect.arrayContaining([
-    expect.objectContaining({ operationId: 'automatic-root', status: 'resumed', newRunId: running.run.runId })
+    expect.objectContaining({ operationId: 'automatic-root', status: 'resumed', newRunId: running.run.runId, contextConfirmed: true })
   ]))
   const starts = f.start.mock.calls.length
   const future = await reader.rpc.call('agent.recovery.activity', { ...request, since: Date.now() + 60_000 })
@@ -634,6 +638,22 @@ it('reports recovery activity from the exact original operation over read-only p
   expect(f.start).toHaveBeenCalledTimes(starts)
   expect(f.input).not.toHaveBeenCalled()
   expect(f.stop).not.toHaveBeenCalled()
+})
+
+it('reports recovery activity for an unknown Start without granting another Start', async () => {
+  const f = await fixture(), { client, rpc } = await f.hostedReader()
+  f.start.mockRejectedValueOnce(new core.AgentMuxError('Start response was lost.', 'CTXMUX_backend_unavailable'))
+  expect(await f.recover({ recheckIntervalMs: 20 }, { client })).toMatchObject({ kind: 'pending', reason: 'operation-unconfirmed' })
+  await phase(f, 'paused')
+  const activity = await rpc.call('agent.recovery.activity', { hostId: 'local' })
+  expect(activity.events).toEqual(expect.arrayContaining([
+    expect.objectContaining({ agentSessionId: f.previous.agentSessionId, operationId: 'automatic-root',
+      previousRunId: f.previous.run.runId, status: 'starting', contextConfirmed: false })
+  ]))
+  expect(activity.events.some((event: { contextConfirmed?: boolean }) => event.contextConfirmed)).toBe(false)
+  expect(f.start).toHaveBeenCalledOnce()
+  expect(f.stop).not.toHaveBeenCalled()
+  expect(f.input).not.toHaveBeenCalled()
 })
 
 it('existing Hosted ensure and actual inspect/refresh CLI expose original process and attempt facts', async () => {
