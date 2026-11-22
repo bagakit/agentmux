@@ -233,3 +233,31 @@ it('preserves the newer exact Host history when an older reconnect result return
   }
   expect(useAppStore.getState().timelines[original.id]).toEqual(timeline(original.control))
 })
+
+it.each(['failure', 'equal revision', 'higher revision', 'previous source'] as const)(
+  'keeps a newer independent read while publishing a late batch %s to its own aliases', async outcome => {
+    const first = agent('visible', 'local', 'original'), sibling = agent('second-slot', 'local', 'original')
+    const { histories } = harness([first, sibling])
+    const pending = deferred<SessionTimelineObservation[]>()
+    histories.mockReturnValueOnce(pending.promise)
+    restore(first.hostId)
+    await vi.waitFor(() => expect(histories).toHaveBeenCalledOnce())
+    const fresh = timeline(first.control, 'Foreground result')
+    vi.spyOn(api.sessions, 'timeline').mockResolvedValue(fresh)
+    const late = { ...timeline(first.control, 'Batch result'), revision: outcome === 'equal revision' ? 1 : 2,
+      ...(outcome === 'previous source' ? { sourceHostId: 'previous-owner' } : {}) }
+    try {
+      await useAppStore.getState().resyncTimeline(first.id, { observationOnly: true })
+    } finally {
+      pending.resolve([outcome === 'failure'
+        ? { source: first.control, issue: { code: 'HISTORY_UNAVAILABLE', message: 'Older read failed' } }
+        : { source: first.control, timeline: late }])
+      await pending.promise
+    }
+    const state = useAppStore.getState()
+    expect(state.timelines[first.id]).toEqual(outcome === 'higher revision' ? late : fresh)
+    expect(state.sessions.find(s => s.id === first.id)).not.toHaveProperty('timelineObservation')
+    if (outcome === 'failure') expect(state.sessions.find(s => s.id === sibling.id))
+      .toHaveProperty('timelineObservation.code', 'HISTORY_UNAVAILABLE')
+    else expect(state.timelines[sibling.id]).toEqual(late)
+  })
