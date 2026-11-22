@@ -17,9 +17,11 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'before-coverage-paint': ['frame = owner.requestAnimationFrame(() => {\n        const current = view.inspect()',
         'frame = ((advance: () => void) => { advance(); return 0 })(() => {\n        const current = view.inspect()'],
       'ignore-direction-priority': ['current.attempt.background = false', 'void current.attempt.background'],
+      'skip-exact-view-recovery': ["recovery = 'replay'; assembly = undefined; cursor = undefined", 'throw error'],
       'ignore-coverage-direction': ['readingWindow.cancelCoverage()', 'void 0'],
-      'stop-on-coverage-budget': ["receipt = await view.readDirection('older', original)", 'return null'],
-      'rely-on-rendered-coverage-budget': ["if (direction === 'earlier' && receipt?.snapshot === original &&", 'if (takingCoverage && receipt?.snapshot === original &&'],
+      'stop-on-coverage-budget': ["receipt = await view.readDirection('older', original, progress)", 'return null'],
+      'rely-on-rendered-coverage-budget': ["if (direction === 'earlier' && receipt?.snapshot === original &&", "if (coverageLoading && direction === 'earlier' && receipt?.snapshot === original &&"],
+      'discard-demand-before-paint': ['if (!read) return', 'if (!read) { demand.current = null; return }'],
       'linear-anchor-scan': ['if (visibleShells) {', 'if (false && visibleShells) {'],
       'unbounded-batch': ['    coverageDemand.current.remaining--', '    void 0'],
       'repaint-refill': ['const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })', 'const coverageDemand = { current: { key, duration: coverageDuration, remaining: 2 } }'],
@@ -37,9 +39,9 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     if (mutation && !edits[mutation]) throw new Error('Unknown coverage batch mutation')
     let code = source
     const edit = mutation ? edits[mutation] : undefined
-    const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand'].includes(mutation ?? '') ? ahead
+    const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
       : ['native-only-demand', 'ignore-coverage-direction'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
-      : ['ignore-request-limit', 'tiny-frozen-packets', 'ignore-direction-priority'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
+      : ['ignore-request-limit', 'tiny-frozen-packets', 'ignore-direction-priority', 'skip-exact-view-recovery'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
     if (edit && path === target) {
       if (source.split(edit[0]).length !== 2) throw new Error('Coverage batch mutation must match exactly once')
       code = source.replace(edit[0], edit[1])

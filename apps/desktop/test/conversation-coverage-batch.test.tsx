@@ -335,6 +335,101 @@ it.each(['coverage', 'user direction'] as const)('live invalidation respects who
   }
 })
 
+function captureOriginalWindow() {
+  const read = vi.mocked(api.conversation.readAgentConversation), original = read.getMockImplementation()!
+  const changes = vi.mocked(api.conversation.readConversationChanges), originalChanges = changes.getMockImplementation()!
+  let displayed: Awaited<ReturnType<typeof original>> | undefined
+  read.mockImplementation(async (...args) => {
+    const page = await original(...args)
+    if (page.window.complete) displayed = page
+    return page
+  })
+  changes.mockImplementation(async (...args) => {
+    const page = await originalChanges(...args)
+    if (page.window.complete) displayed = page
+    return page
+  })
+  return { read, originalChanges, displayed: () => displayed }
+}
+
+it('recovers the original view after an undisplayed revision and continues the upward demand', async () => {
+  const f = await fixture({ total: 320, timed: false })
+  const { read, originalChanges, displayed } = captureOriginalWindow()
+  const sample = () => inspectConversationConsumers(f.reference).consumers[0]!
+  await f.activity()
+  await wait(() => {
+    expect(sample()).toMatchObject({ accepted: { recordCount: 100 }, loading: false, dirty: false, watch: { bound: true } })
+    expect(displayed()?.window.id).toBe(sample().accepted?.id)
+    expect(displayed()?.window.revision).toBe(sample().accepted?.revision)
+  })
+  const accepted = displayed()!, originalTail = f.host.querySelector('[data-native-record-id="original-319"]')!
+  const originalView = accepted.window.view!
+  const nativeStart = f.calls.length
+  expect(originalView).toBeTruthy()
+  expect(originalTail).not.toBeNull()
+  const selectedBody = originalTail.querySelector('.log-turn__body')!
+  const range = document.createRange(), selection = window.getSelection()!
+  range.selectNodeContents(selectedBody); selection.addRange(range)
+
+  // Core commits a same-view update whose final receipt never reaches this consumer.
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.reference.agentSessionId, item: {
+    id: 'undisplayed-captured', agentSessionId: f.reference.agentSessionId, kind: 'user_message', source: 'user',
+    status: 'complete', title: 'Original input', content: 'Original input at the advanced cut', createdAt: 1, updatedAt: 1
+  } })
+  const update = { ...f.reference, view: originalView, checkpoint: accepted.window.checkpoint, limit: 100,
+    maxBytes: 4 * 1024 * 1024, ...(accepted.processDetails ? { processDetails: accepted.processDetails } : {}) }
+  let advanced = await originalChanges(update)
+  while (!advanced.window.complete) advanced = await originalChanges({ ...update, cursor: advanced.nextCursor! })
+  expect(advanced.window.id).toBe(accepted.window.id)
+  expect(advanced.window.revision).toBeGreaterThan(accepted.window.revision)
+  expect(sample().accepted?.revision).toBe(accepted.window.revision)
+
+  const transportStart = read.mock.calls.length
+  const feed = foldedReadingGeometry(f.host)
+  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
+  await wait(() => {
+    expect(sample()).toMatchObject({ accepted: { id: accepted.window.id }, loading: false, error: null })
+    expect(f.host.querySelector('[data-native-record-id="original-0"]')?.textContent ?? '').toContain('Original body 0.')
+  })
+  const reads = read.mock.calls.slice(transportStart).map(([query]) => query)
+  expect(reads[0]?.cursor).toBeTruthy()
+  expect(reads.filter(query => query.view && !query.cursor).map(query => query.view)).toEqual([originalView])
+  expect(reads.every(query => query.view || query.cursor)).toBe(true)
+  expect(f.host.querySelector('[data-native-record-id="original-319"]')).toBe(originalTail)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toContain('Original body 319.')
+  expect(f.calls.slice(nativeStart).map(({ cursor }) => cursor)).toEqual(['original-page:220', 'original-page:120', 'original-page:20'])
+})
+
+it('uses the original source when the latest button recovers a released reading window', async () => {
+  const f = await fixture({ total: 320, timed: false })
+  const { read, displayed } = captureOriginalWindow()
+  const sample = () => inspectConversationConsumers(f.reference).consumers[0]!
+  await f.activity()
+  await wait(() => {
+    expect(sample()).toMatchObject({ accepted: { recordCount: 100 }, loading: false, dirty: false, watch: { bound: true } })
+    expect(displayed()?.window.id).toBe(sample().accepted?.id)
+  })
+  const accepted = displayed()!, previous = f.host.querySelector('[data-native-record-id="original-319"]')
+  expect(previous?.textContent).toContain('Original body 319.')
+  await api.conversation.releaseConversationView({ ...f.reference, view: accepted.window.view! })
+  const feed = foldedReadingGeometry(f.host)
+  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
+  await wait(() => expect(sample()).toMatchObject({ error: { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' }, loading: false }))
+  expect(f.host.querySelector('[data-native-record-id="original-319"]')).toBe(previous)
+  const start = read.mock.calls.length
+  const current = f.host.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
+  expect(current.disabled).toBe(false)
+  await act(async () => current.click())
+  await wait(() => {
+    expect(sample().accepted?.id).toBeTruthy()
+    expect(sample().accepted?.id).not.toBe(accepted.window.id)
+    expect(sample()).toMatchObject({ error: null, loading: false })
+    expect(f.host.querySelector('[data-native-record-id="original-319"]')?.textContent).toContain('Original body 319.')
+  })
+  expect(read.mock.calls[start]?.[0].nativeSource).toEqual(f.source)
+})
+
 it('one upward demand passes three folded pages and stops at original EOF without renewing on repaint', async () => {
   const f = await fixture({ total: 1000, process: true })
   const read = vi.mocked(api.conversation.readAgentConversation), original = read.getMockImplementation()!
@@ -446,7 +541,7 @@ async function readAheadProbe(pages: number) {
   const root = createClientUiRoot(host)
   closes.push(async () => { await act(async () => root.unmount()) })
   let requested = 0, demand!: ReturnType<typeof useConversationReadAhead>
-  const read = vi.fn(async () => frames[++requested] ?? null)
+  const read = vi.fn<() => Promise<ConversationWindowSnapshot | null> | null>(async () => frames[++requested] ?? null)
   function Probe({ frame, active }: { frame: ConversationWindowSnapshot; active: boolean }) {
     demand = useConversationReadAhead({ identity: f.reference.agentSessionId, active, loading: false,
       frame, canRead: () => true, nearEdge: () => true, read })
@@ -456,6 +551,17 @@ async function readAheadProbe(pages: number) {
   await repaint(0)
   return { read, repaint, request: () => act(async () => demand.request('earlier')) }
 }
+
+it('keeps a direction requested between the Core receipt and its presentation', async () => {
+  const probe = await readAheadProbe(3)
+  probe.read.mockReturnValueOnce(null)
+  await probe.request()
+  expect(probe.read).toHaveBeenCalledTimes(1)
+  await probe.repaint(0)
+  expect(probe.read).toHaveBeenCalledTimes(2)
+  await probe.repaint(1)
+  expect(probe.read).toHaveBeenCalledTimes(3)
+})
 
 it('flat folded layout spends a finite demand and needs fresh reading before traversing another window', async () => {
   const probe = await readAheadProbe(14)

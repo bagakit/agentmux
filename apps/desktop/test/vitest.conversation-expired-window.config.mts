@@ -7,7 +7,7 @@ import { defineConfig } from 'vitest/config'
 const root = resolve(import.meta.dirname, '../../..'), hook = 'packages/client-ui/src/lib/use-conversation-view.ts'
 const edits: Record<string, [string, string]> = {
   'disable-current-reopen': ["if (reopenExpired) void read('reopen')", "if (false && reopenExpired) void read('reopen')"],
-  'forget-original-scope': ['complete.scope.sources.some(source => !prior.scope.sources.some(original => conversationSourceKey(source) === conversationSourceKey(original)))', 'false'],
+  'forget-original-scope': ["!continuesOriginalScope(base, complete, kind === 'changes' || recovery === 'replay')", 'false'],
   'discard-readable-source': ["if (kind === 'reopen') {\n            const failure = sourceReadError(complete)\n            if (failure) throw failure\n          }", '']
 }
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-expired-window',
