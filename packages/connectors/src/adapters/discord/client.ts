@@ -7,10 +7,11 @@ import { discordConfig, discordFailure, discordId } from './protocol.js'
 import type { DiscordEgress } from './egress.js'
 
 export type DiscordHttpOptions = Pick<RESTOptions, 'makeRequest'>
+type DiscordIdentity = { botId: string; name?: string; avatar?: string | null }
 /** The mature SDK owns rate limits; possibly applied requests are never automatically retried. */
 export class DiscordClients {
   private readonly clients = new Map<string, { credential: string; rest: REST; consumers: Set<string> }>()
-  private readonly identities = new WeakMap<REST, Promise<{ botId: string; name?: string; avatar?: string | null }>>()
+  private readonly identities = new WeakMap<REST, DiscordIdentity | Promise<DiscordIdentity>>()
   private readonly apiRequests = new AsyncLocalStorage<{ protect(value: string): void; response?: { status: number; body: ConnectionApiResponseBody } }>()
   private closed = false
   private clientRetention = (_connectionId: string) => true
@@ -40,13 +41,18 @@ export class DiscordClients {
     try { retain = !this.closed && (current?.consumers.has(config.connectionId) || this.clientRetention(config.connectionId)) } catch { /* Do not retain a new consumer without its original observation. */ }
     if (current?.credential === credential) {
       if (retain) current.consumers.add(config.connectionId)
-      return current.rest
+      // The SDK clears its token on 401. Each new operation uses the original Host credential.
+      return current.rest.setToken(credential)
     }
     const originalRequest = this.http?.makeRequest ?? DefaultRestOptions.makeRequest
     const makeRequest = this.egress?.request(originalRequest) ?? originalRequest
     const rest = new REST({ version: '10', retries: 0, makeRequest: async (url, init) => {
       const api = this.apiRequests.getStore()
-      if (!api) return await makeRequest(url, init)
+      if (!api) {
+        const response = await makeRequest(url, init)
+        if (response.status === 401) this.identities.delete(rest)
+        return response
+      }
       delete api.response
       const target = new URL(url)
       if (target.origin !== 'https://discord.com' || !target.pathname.startsWith('/api/v10/')) return discordFailure('CONNECTION_API_ENDPOINT_UNAVAILABLE')
@@ -90,15 +96,25 @@ export class DiscordClients {
       return scope.response ?? discordFailure('CONNECTION_API_REQUEST_UNCONFIRMED')
     })
   }
-  async identity(config: ConnectionConfig, credential: string, signal?: AbortSignal, refresh = false): Promise<{ botId: string; name?: string; avatar?: string | null }> {
+  async identity(config: ConnectionConfig, credential: string, signal?: AbortSignal, refresh = false): Promise<DiscordIdentity> {
     const rest = this.rest(config, credential), existing = this.identities.get(rest)
-    if (existing && !refresh) return await existing
+    signal?.throwIfAborted()
+    if (existing && !refresh && (!signal || !(existing instanceof Promise))) return await existing
     const reading = (async () => {
       const app = await rest.get('/oauth2/applications/@me', { signal }) as { id?: string; bot?: { id?: string; username?: string; avatar?: string | null } }
       if (app.id !== config.application.appId || !app.bot) return discordFailure('DISCORD_APPLICATION_MISMATCH')
       return { botId: discordId(app.bot.id), ...(app.bot.username ? { name: app.bot.username } : {}), ...(app.bot.avatar === undefined ? {} : { avatar: app.bot.avatar }) }
     })()
-    this.identities.set(rest, reading)
-    try { return await reading } catch (error) { this.identities.delete(rest); throw error }
+    // An independently cancellable read cannot become another consumer's pending lookup.
+    if (!signal) this.identities.set(rest, reading)
+    const stored = signal ? existing : reading
+    try {
+      const identity = await reading
+      if (this.identities.get(rest) === stored) this.identities.set(rest, identity)
+      return identity
+    } catch (error) {
+      if (!signal && this.identities.get(rest) === stored) this.identities.delete(rest)
+      throw error
+    }
   }
 }

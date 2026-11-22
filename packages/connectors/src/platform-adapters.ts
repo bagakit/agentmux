@@ -118,7 +118,9 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
   const discordProfiles = createDiscordMetadataCache({ readActor: readDiscordActor })
   const discordAdapter: ConnectionAdapter = {
     adapterId: DISCORD_PUBLICATION.adapterId,
-    api: { description: DISCORD_API_DESCRIPTION, validate: validateDiscordApiRequest, request: async (...input) => (await discord()).api.request(...input) },
+    api: { description: DISCORD_API_DESCRIPTION, validate: validateDiscordApiRequest,
+      authenticate: async (...input) => (await discord()).api.authenticate(...input),
+      request: async (...input) => (await discord()).api.request(...input) },
     setClientRetention: read => { discordRetention = read },
     releaseConnection: connectionId => discordAdapterOwner?.releaseConnection(connectionId),
     close: () => { discordClosed = true; discordRetention = () => false; discordAdapterOwner?.close() },

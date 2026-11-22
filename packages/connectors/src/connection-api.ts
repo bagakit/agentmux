@@ -76,10 +76,12 @@ export class ConnectionApiHost implements ConnectionApiPort {
     if (saved) return this.original(saved, actor, digest)
     const identity = this.exact(input, context), adapter = this.connections.apiAdapter(identity.adapterId)!
     adapter.validate(input.request)
+    const originalConfig = this.connections.readConfiguration(identity.connectionId)!.config
     let credential: string | null
     try { credential = await this.connections.resolveCredential(identity.connectionId) }
     catch { return fail('CONNECTION_API_CREDENTIAL_UNAVAILABLE', 'The original Host credential is unavailable. No native business request was admitted.') }
     if (!credential) return fail('CONNECTION_API_CREDENTIAL_UNAVAILABLE', 'The original Host credential is unavailable. No native business request was admitted.')
+    await adapter.authenticate?.(originalConfig, credential)
     await context.assertCurrent?.()
     const redaction = new ConnectionApiRedaction(); redaction.protect(credential)
     const admission = this.storage(() => {
