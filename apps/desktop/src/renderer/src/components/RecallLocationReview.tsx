@@ -78,7 +78,7 @@ export function RecallOpenLocation({ noteId, resource, active, automatic, onCont
     </details> : null}
     {visible?.location ? <>
       <div className="recall-location-actions">
-        <span role="status">File moved</span>
+        <span role="status">Reading from the new location</span>
         <Button variant="primary" disabled={busy} onClick={() => void confirm(visible.location!)}>{onContinue ? 'Update location and save' : 'Update location'}</Button>
       </div>
       <details><summary>File locations</summary><LocationDetails location={visible.location} /></details>

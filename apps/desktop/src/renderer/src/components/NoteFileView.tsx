@@ -173,6 +173,10 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
         {location ? `Edit Source at line ${location.line}` : 'Edit Source'}
       </button> : null}</div>{footer}</div>
   }
+  const recordedPage = catalog?.pages[read.note.noteId]
+  const location = document.recallLocation
+  const recoveryShown = resource && recordedPage && location?.noteId === read.note.noteId &&
+    sameNoteResource(location.from, recordedPage.resource) && sameNoteResource(location.to, resource)
   const identityIcon = <NoteFileIdentity key={sourceIdentity} scope={sourceIdentity} document={document} resource={resource} dirty={dirty} active={presentation.active} />
   return <NoteFileLinkContext.Provider value={openAttachment}><NoteFileContext.Provider value={resource ?? parentResource}><div className="note-file-view" data-recall-note-id={read.note.noteId}
     data-recall-resource={resource ? noteProvenanceResourceKey(resource) : undefined}
@@ -181,7 +185,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
     {resource && catalog?.pages[read.note.noteId] && sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <NotebookPageDetails key={read.note.noteId} page={catalog.pages[read.note.noteId]!} savedEditors={savedEditors}
       {...(read.note.title === undefined ? {} : { sourceTitle: read.note.title })} {...(dirty === undefined ? {} : { sourceDirty: dirty })} {...(onCheckOriginal ? { onCheckOriginal } : {})} /> : null}
     {!registered ? <header className="notebook-page-heading"><h1 title={document.path} aria-description={`Original file: ${document.path}`}>{identityIcon} {read.note.title ?? 'Untitled note'}</h1></header> : null}
-    {resource && catalog?.pages[read.note.noteId] && !sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <p className="note-knowledge-notice" role="status">This file has a different recorded Note location. Editing stays available; recover its Notebook history or inspect the original resource.</p> : null}
+    {resource && recordedPage && !registered && !recoveryShown ? <p className="note-knowledge-notice" role="status">This file has a different recorded Note location. Editing stays available; recover its Notebook history or inspect the original resource.</p> : null}
     {resource && registered && toolbar && toolbar.documentKey === documentKey(resource.workspaceId, document.path) ? createPortal(identityIcon, toolbar.element) : null}
     <div className="note-original-editor">
     <NoteBlockEditor note={read.note} knowledge={knowledge} onChange={onChange} onSave={onSave} onOpen={onOpen} onIssue={setIssue} handleRef={attachHandle} onOpenLink={links.openLink} active={presentation.active} showBacklinks={!hasLinkedReferences} sourceIdentity={sourceIdentity} onOpenRecall={recall.open} {...(onSelectedBlock ? { onSelectedBlock } : {})} {...(onCompositionChange ? { onCompositionChange } : {})}
