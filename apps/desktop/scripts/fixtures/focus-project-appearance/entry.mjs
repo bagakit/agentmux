@@ -13,6 +13,7 @@ import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spati
 import { createFocusContextIdentitySelector } from '../../../src/renderer/src/lib/focus-context-identity'
 import { createFocusProjectionSelector } from '../../../src/renderer/src/lib/focus-context'
 import { workbenchSelectionCatalog } from '../../../src/renderer/src/lib/desktop-focus-navigation'
+import { WORKBENCH_USER_STATE_KEY } from '../../../src/renderer/src/lib/workbench-user-storage'
 import { prepareTakeoverRecipients } from './takeover-recipients-data.mjs'
 import { spaceNewTabFixture } from '../../../test/fixtures/space-new-tab'
 import { spaceMountKey } from '../../../src/shared/space-mount'
@@ -115,17 +116,25 @@ dispose()
 api.sessions.snapshot = snapshot
 useAppStore.setState(arranged, true)
 const savedInputArchiveCalls = [], inputHistoryCalls = []
+let knownInputContext
 if (savedInputs) {
   const now = Date.now(), day = 86_400_000
-  const capturedHost = 'project-workstation', capturedSession = 'alpha-working'
-  const historyHit = (recordId, content, recordedAt, sourceKind = 'captured', status) => {
+  const capturedSession = 'alpha-working'
+  const originalMote = topics.find(topic => topic.kind === 'mote')
+  const moteTab = originalMote && Object.values(tabs).find(tab => tab.topicId === originalMote.id)
+  const moteRegion = moteTab && Object.values(moteTab.regions).find(region => region.kind === 'agent')
+  if (!originalMote || !moteTab?.space?.zoneId || !moteRegion) throw Error('The fixture requires an original Mote workface.')
+  const moteSource = { spaceId: moteTab.space.spaceId, zoneId: moteTab.space.zoneId, tabId: moteTab.id, regionId: moteRegion.regionId }
+  const recordedAt = now - 270_000
+  knownInputContext = { moteName: originalMote.title, recordedAt: new Date(recordedAt).toISOString() }
+  const historyHit = (recordId, content, recordedAt, sourceKind = 'captured', status, inputMoteSource) => {
     const route = sourceKind === 'captured' ? 'local' : 'team-host'
-    const sourceHostId = sourceKind === 'captured' ? capturedHost : 'team-workstation'
+    const sourceHostId = sourceKind === 'captured' ? 'local' : 'team-workstation'
     const agentSessionId = sourceKind === 'captured' ? capturedSession : 'retained-design'
     const nativeSource = { providerId: 'codex', nativeSessionId: 'original-design-thread' }
     const source = sourceKind === 'captured' ? { kind: 'captured', recordId } : { kind: 'native', recordId, ...nativeSource }
     const inputKey = { kind: 'prompt', agentSessionId, expectedRun: { runId: 'original-design-run' }, submissionId: recordId }
-    return { kind: 'history', reference: { hostId: route, sourceHostId, agentSessionId, source: sourceKind },
+    return { kind: 'history', reference: { hostId: route, sourceHostId, agentSessionId, source: sourceKind, providerId: 'codex' },
       page: { hostId: route, sourceHostId, agentSessionId, source: sourceKind, kind: 'user-message', order: 'newest-first',
         availability: 'available', revision: '1'.repeat(64), items: [], scan: { examined: 1, complete: true },
         nextCursor: null, budgetBytes: 1024 * 1024,
@@ -136,10 +145,15 @@ if (savedInputs) {
           author: { kind: sourceKind === 'captured' ? 'human' : 'unknown' },
           publicContent: sourceKind === 'captured' ? 'confirmed' : 'unknown',
           sourceRecord: { record: { hostId: sourceHostId, agentSessionId, source }, revision: '2'.repeat(64) },
+          ...(inputMoteSource ? { moteSource: inputMoteSource } : {}),
           ...(status ? { inputRef: inputKey, inputSubmission: { status, observation: status === 'waiting' ? 'owned' : 'closed' } } : {}) }] } }
   }
   const latest = [
-    historyHit('confirmed-layout', 'Compare the final layout with the reading flow. Prioritize the opening card and keep the source labels compact.\n\nKeep the original Message Tool exchange available when we connect the results to Recall.', now - 270_000, 'captured', 'admitted'),
+    historyHit('confirmed-layout', 'Compare the final layout with the reading flow. Prioritize the opening card and keep the source labels compact.\n\nKeep the original Message Tool exchange available when we connect the results to Recall.', recordedAt, 'captured', 'admitted', moteSource),
+    historyHit('confirmed-continue', '  继续  ', now - 300_000, 'captured', 'admitted'),
+    historyHit('recorded-continue', '继续', now - 347_000, 'native'),
+    historyHit('similar-continue', '继续这项审查。', now - 385_000, 'captured', 'admitted'),
+    historyHit('waiting-continue', '继续', now - 420_000, 'captured', 'waiting'),
     historyHit('queued-response', 'Ask for a second pass on the attachment previews once the current review finishes.', now - 720_000, 'captured', 'waiting'),
     historyHit('recorded-density', 'Check whether the narrow card grid keeps its visual hierarchy with longer prompts.', now - day, 'native'),
     historyHit('stopped-capture', 'Review the captured transition frame before requesting another run.', now - day - 370_000, 'captured', 'stopped'),
@@ -153,7 +167,10 @@ if (savedInputs) {
     const partial = earlier || refreshed
     const unavailable = partial ? [{ source: 'native', hostId: 'offline-team-host', code: 'NATIVE_READ_UNAVAILABLE',
       message: 'The original transcript is unavailable.', recovery: 'Retry the original history source.' }] : []
-    const hits = earlier ? [historyHit('earlier-layout', 'Retain the earlier design decision and keep the original project reference.', now - day * 4, 'native')]
+    const hits = earlier ? [
+      historyHit('earlier-layout', 'Retain the earlier design decision and keep the original project reference.', now - day * 4, 'native'),
+      historyHit('earlier-continue', '继续', now - day * 5, 'native'),
+    ]
       : refreshed ? latest.slice(0, 1) : latest
     return { mode: query.mode, query: query.query, scope: { kind: query.kind }, budgetBytes: 1024 * 1024,
       hits, nextCursor: partial ? null : 'earlier-input-history',
@@ -176,10 +193,11 @@ if (savedInputs) {
     return query.after ? { entries: [earlierArchive], nextCursor: null } : { entries: [firstArchive], nextCursor: 'earlier-saved-inputs' }
   }
   useAppStore.setState(state => ({
+    agentNames: { ...state.agentNames, [capturedSession]: 'Layout review Agent' },
     agentComposerDrafts: {
       'original-region': 'Refine the launch composition with a quieter brush and a clearer reading rhythm.\n\nKeep the final copy calm, spacious and precise.',
       'survey-region': '@/workspace/.agentmux/pasted/brush-reference.png\nCompare this reference with the latest saved direction and preserve the attachment.',
-      'orphan-saved-input': 'An unassociated draft remains available to copy. Its original location is unknown, so it must not offer navigation.'
+      'orphan-saved-input': '继续'
     },
     agentSteerQueues: { ...state.agentSteerQueues, 'retained-design': [{ operationId: 'queued-brush-review', text: 'Queue the brush review for an explicit later send; reading it here must not deliver anything.', status: 'deferred', archived: true, awaitingExplicitSend: true,
       directInputControl: { kind: 'agent', hostId: 'local', agentSessionId: 'retained-design', run: { runId: 'retained-original-run' } } }] }
@@ -187,6 +205,8 @@ if (savedInputs) {
 }
 let preserved
 window.appearanceProof = {
+  knownInputContext: () => knownInputContext,
+  savedInputHistoryPhrases: () => JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY) ?? 'null')?.state?.inputHistoryBlockedPhrases ?? null,
   inputHistoryCalls: () => inputHistoryCalls.slice(),
   savedInputArchiveCalls: () => savedInputArchiveCalls.slice(),
   settings: requestDesktopSettingsNavigation,
