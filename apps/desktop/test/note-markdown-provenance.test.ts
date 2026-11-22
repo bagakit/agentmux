@@ -18,6 +18,7 @@ import { parseNoteFile, noteKnowledge } from '@agentmux/client-ui/note/note-know
 import { parseNoteContentObservation } from '../../../packages/core/src/notebook-observation'
 import { reduceDocumentRead, type FileWorkbenchState } from '../src/renderer/src/lib/file-workbench-state'
 import { documentKey } from '../src/renderer/src/lib/workbench-tabs'
+import { parseMarkdownSource } from '../../../packages/client-ui/src/lib/markdown-source'
 import type { WorkspaceRecord } from '../src/shared/contracts'
 
 const cleanups: (() => Promise<unknown>)[] = []
@@ -49,6 +50,48 @@ it('keeps a malformed Recall card byte-for-byte through the original writer and 
   expect(fixed.status).toBe('written')
   expect(readNoteDocument(await readFile(join(f.root, f.path), 'utf8'))).toMatchObject({ status: 'valid',
     note: { content: { content: [{ type: 'noteCard', attrs: { blockId: 'first-card' } }] } } })
+})
+it('preserves CommonMark reference links across card boundaries through the original writer', async () => {
+  const f = await fixture()
+  const raw = '---\nschema: agentmux.note.md.v1\nnote-id: original-note\n---\n\n[Read outside][inside]\n\n' +
+    ':::card{#first-card}\n\nRead [the article][article], [article][] and [article].\n\n![Figure][image]\n\n' +
+    '```md\n[example][article]\n:::\n```\n\n[inside]: https://example.org/inside\n\n:::\n\n' +
+    '[article]: https://example.org/article "Original title"\n[image]: https://example.org/figure\n\nOutside the card. ^outside\n'
+  const result = await f.writer.write(f.workspace, { path: f.path, content: raw, expectedRevision: null }, { actor })
+  expect(result.status).toBe('written')
+  const body = await readFile(join(f.root, f.path), 'utf8')
+  const read = readNoteDocument(body)
+  expect(read).toMatchObject({ status: 'valid', note: { content: { content: expect.arrayContaining([
+    expect.objectContaining({ type: 'noteCard', attrs: { blockId: 'first-card' } }),
+    expect.objectContaining({ type: 'paragraph', attrs: { blockId: 'outside' } })
+  ]) } } })
+  const links: string[] = [], code: string[] = []
+  function visit(node: { type: string; children?: readonly unknown[]; url?: string; value?: string }) {
+    if ((node.type === 'link' || node.type === 'image') && node.url) links.push(node.url)
+    if (node.type === 'code' && node.value) code.push(node.value)
+    node.children?.forEach(child => visit(child as Parameters<typeof visit>[0]))
+  }
+  visit(parseMarkdownSource(body))
+  expect(links).toEqual(['https://example.org/inside', ...Array(3).fill('https://example.org/article'), 'https://example.org/figure'])
+  expect(code).toEqual(['[example][article]\n:::'])
+  expect(body).toContain('"Original title"')
+})
+
+it('preserves CommonMark reference definitions beside local Source and keeps their original block anchors', () => {
+  const raw = '---\nschema: agentmux.note.md.v1\nnote-id: original-note\n---\n\nFirst paragraph. ^existing\n\n' +
+    '[shared]: /original\n\n^definition\n\n<span class="custom">[read][shared]</span> and [open][shared].\n\n' +
+    '[shared]: /duplicate\n[unused]: /other\n'
+  const observed = readNoteDocument(raw)
+  if (observed.status !== 'valid') throw new Error(observed.message)
+  expect(observed.note.content.content?.slice(0, 2)).toMatchObject([
+    { type: 'paragraph', attrs: { blockId: 'existing' } },
+    { type: 'noteRawBlock', attrs: { format: 'definition', blockId: 'definition' } }
+  ])
+  const saved = serializeNoteDocument(observed.note)
+  expect(saved).toContain('[shared]: /original\n\n^definition')
+  expect(saved).toContain('[read][shared]')
+  expect(saved).toContain('[shared]: /duplicate')
+  expect(saved).toContain('[unused]: /other')
 })
 it('persists trusted authors outside Markdown, preserves creation and untouched blocks after a real edit', async () => {
   const f = await fixture()
