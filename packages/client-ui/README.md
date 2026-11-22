@@ -85,6 +85,8 @@ Use the named entry for the control or capability you need. The `components/` en
 
 For an original delivery record, use `MessageDeliveryDisclosure` from `components/MessageDeliveryFailure`. It uses native disclosure navigation and mounts the explanation when opened. A text summary gets the compact status treatment. A host can supply the summary content and its layout classes for a record with a message preview. Use `preserveOnClose` when the opened detail has ongoing work to keep. The disclosure leaves original actions and receipts with the caller.
 
+An original speech record shown in an existing reader can use `compact="body-first"` on `ConversationMessage`. The body leads the record in reading order and on screen. The secondary strip keeps the clock and existing actions together. When an author was unrecorded, that fact is available in Message details.
+
 Use `NoticeDetails` from `components/Notice` to disclose the original explanation in an operation notice. It takes a text or inline summary and uses native keyboard and touch activation. Place the original receipt and any copy action in the detail body. Keep check, continue and dismiss actions outside the summary.
 
 ## Platform adapter
