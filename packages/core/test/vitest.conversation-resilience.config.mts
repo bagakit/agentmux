@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import original from '../../../vitest.config.ts'
+import original, { conversationSourceAliases } from '../../../vitest.config.ts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, [string, string, string]> = {
   'restore-unit-record-cap': ['conversation-changes.ts', 'p.records.length > CONVERSATION_MAX_WINDOW_RECORDS', 'p.records.length > 200'],
@@ -10,8 +10,9 @@ const mutations: Record<string, [string, string, string]> = {
   'ignore-window-record-cap': ['conversation-changes.ts', 'recordIds.size > CONVERSATION_MAX_WINDOW_RECORDS || ', ''],
   'evict-owned-view': ['conversation-reader.ts', 'this.views.set(view.id, view); return view', 'this.views.set(view.id, view); if (this.views.size > 16) this.views.delete(this.views.keys().next().value!); return view'],
   'retain-failed-open': ['conversation-reader.ts', 'if (created && !delivered) port.state.release', 'if (false && created && !delivered) port.state.release'],
+  'ignore-frozen-upper-cut': ['conversation-reader.ts', 'state.checkpoint, state.through, state.recover,', 'state.checkpoint, state.recover,'],
 }
-export default defineConfig({ ...original, root, cacheDir: '.cache/conversation-resilience', plugins: [{
+export default defineConfig({ ...original, root, cacheDir: '.cache/conversation-resilience', resolve: { alias: { ...original.resolve.alias, ...conversationSourceAliases } }, plugins: [{
   name: 'conversation-resilience-actual-loaded', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     if (!path.startsWith('packages/core/src/') || !path.endsWith('.ts')) return

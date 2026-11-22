@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -47,6 +48,32 @@ async function resume(f: Fixture, view: string) {
   expect(result.error?.code ?? null, 'The exact response view must survive its active read handoff: ' + (result.error?.message ?? '')).toBeNull()
   expect(result.page).toBeDefined(); return result.page!
 }
+
+it('never reuses a changes page beyond the frozen upper checkpoint', async () => {
+  const f = await fixture()
+  const session = await f.store.readMetadata(f.ref.agentSessionId)
+  await f.store.compareAndSwap(session!, { ...session!, nativeHandle: undefined })
+  const append = (id: string) => f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.ref.agentSessionId, item: {
+    id, agentSessionId: f.ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content: id,
+    createdAt: fixtureEpoch(0, 0, 1), updatedAt: fixtureEpoch(0, 0, 1) } })
+  await append('base')
+  const base = await f.rpc.call('agent.conversation.inspect', f.ref)
+  await append('within-range')
+  const narrow = (await f.rpc.call('agent.conversation.checkpoint', f.ref)).checkpoint
+  await append('beyond-range')
+  const wide = (await f.rpc.call('agent.conversation.checkpoint', f.ref)).checkpoint
+  const request = { ...f.ref, view: base.window.view!, checkpoint: base.window.checkpoint }
+  const larger = await f.rpc.call('agent.conversation.changes', { ...request, through: wide })
+  expect(larger.checkpoint).toEqual(wide)
+  const replay = await f.rpc.call('agent.conversation.changes', { ...request, through: wide, cursor: larger.window.replay })
+  expect(replay).toEqual(larger)
+  await expect(f.rpc.call('agent.conversation.changes', { ...request, through: narrow })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  const replayedBound = await f.rpc.call('agent.conversation.changes', { ...f.ref, checkpoint: request.checkpoint, through: narrow })
+  expect(replayedBound.checkpoint).toEqual(narrow)
+  expect(replayedBound.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.original.item.id) : []))
+    .toEqual(['within-range'])
+  untouched(f)
+})
 
 it('a first public response remains resumable and observable while sixteen other original reads are still in flight', async () => {
   const f = await fixture(), hold = holdPages(f), requests: Promise<AgentConversationReadPage>[] = []
