@@ -113,7 +113,10 @@ export async function performAgentContinuity(
         evidence: { source: 'agentmux', run: input.expectedRun, observedAt: Date.now() } })
     }
   }
-  if (startupObservation && (reservation || reservationObservationFailure)) {
+  // A Stop is a control fact only for its named Run. The Store still enforces
+  // its lifecycle reservation when the qualified Start actually claims it.
+  const startupReservation = reservation?.kind === 'stop' && !sameRun(reservation.expectedRun, input.expectedRun) ? null : reservation
+  if (startupObservation && (startupReservation || reservationObservationFailure)) {
     const original = startupObservation.receipt
     return { kind: 'pending', agentSessionId: original.agentSessionId, previousRun: original.previousRun,
       reason: reservationObservationFailure ? 'lifecycle-unverified' : 'operation-unconfirmed',
