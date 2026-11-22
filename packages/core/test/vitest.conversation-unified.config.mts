@@ -6,7 +6,9 @@ import original, { conversationSourceAliases } from '../../../vitest.config.ts'
 const root = resolve(import.meta.dirname, '../../..')
 const changes: Record<string, [string, string, string]> = {
   'invert-tail-clock': ['packages/conversation/src/conversation-stream.ts', 'at > bt', 'at < bt'],
-  'merge-distinct-gap-targets': ['packages/conversation/src/conversation-stream.ts', 'JSON.stringify([source, code, target ? conversationRecordId(target) : null])', 'JSON.stringify([source, code])'],
+  'inline-derived-gaps-in-source-receipt': ['packages/core/src/conversation-reader.ts',
+    'coverage: timeline.coverage as ConversationSourceCoverage[]',
+    "coverage: timeline.coverage.map(source => source.source.kind === 'captured' && units.flatMap(unit => unit.event.diagnostics ?? []).length > 100 ? { ...source, gaps: [...source.gaps, ...units.flatMap(unit => (unit.event.diagnostics ?? []).map(({ recordId: _recordId, ...gap }) => gap))] } : source)"],
   'accept-future-captured-cut': ['packages/core/src/conversation-reader.ts', 'cut.sequence > stream.sequence || ', ''],
   'repeat-captured-changes-probe': ['packages/core/src/conversation-reader.ts', '        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,',
     '        await port.captured({ limit: 1 })\n        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,'],
@@ -48,7 +50,7 @@ export default defineConfig({ ...original, root, resolve: { alias: { ...original
   } }], test: { ...original.test, globalSetup: [], include: process.env.AGENTMUX_UNIFIED_ADJACENT === '1' ? [
     'packages/core/test/conversation-timeline.test.ts', 'packages/core/test/client-event-publisher.test.ts',
     'packages/connectors/test/room-binding.test.ts', 'packages/connectors/test/durable-publication.test.ts', 'packages/connectors/test/publication-worker-consumer.test.ts'
-  ] : ['packages/core/test/conversation-unified-public.test.ts',
+  ] : ['packages/core/test/conversation-unified-public.test.ts', 'packages/core/test/conversation-event-diagnostics.test.ts',
     ...(process.env.AGENTMUX_UNIFIED_QUESTION_READING === '1' ? ['packages/core/test/conversation-question-reference.test.ts'] : []),
     ...(process.env.AGENTMUX_UNIFIED_COMPILED === '1' ? ['packages/core/test/conversation-catch-up.test.ts', 'packages/core/test/conversation-facade.test.ts', 'packages/core/test/conversation-resource-anchor.test.ts'] : [])],
     passWithNoTests: false, fileParallelism: false } })

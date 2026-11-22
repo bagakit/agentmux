@@ -98,7 +98,7 @@ it('keeps a foreign Host contribution independent and exposes the original names
   expect(result.reference).toBeNull()
   expect(result.events).toHaveLength(2)
   expect(result.records.find(record => record.reference?.hostId === 'another-host')).toBe(foreign)
-  expect(result.coverage.flatMap(value => value.gaps).map(gap => gap.code)).toContain('CONVERSATION_SOURCE_HOST_CONFLICT')
+  expect(result.events.flatMap(event => event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_SOURCE_HOST_CONFLICT')
   expect(result.events.map(event => event.coalesces)).toEqual([undefined, undefined])
 })
 

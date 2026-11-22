@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
+import { conversationSourceAliases } from '../../../vitest.config.ts'
 import source from './vitest.publication-isolation.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..')
-export default defineConfig({ ...source, cacheDir: resolve(root, '.cache/question-gap-recovery'),
+export default defineConfig({ ...source, resolve: { alias: conversationSourceAliases }, cacheDir: resolve(root, '.cache/question-gap-recovery'),
   plugins: [...(source.plugins ?? []), { name: 'actual-question-gap-owner', enforce: 'pre', transform(code, id) {
     const path = relative(root, id.split('?')[0]!)
     if (!/^packages\/(?:core|connectors)\/(?:src|test)\/.+\.tsx?$/u.test(path)) return

@@ -164,7 +164,7 @@ it('keeps duplicate native consumers ambiguous rather than selecting one by orde
   const result = await f.read()
   expect(result.snapshot.units).toHaveLength(3)
   expect(result.snapshot.units.every(unit => unit.records.length === 1)).toBe(true)
-  expect(result.snapshot.coverage.flatMap(coverage => coverage.gaps).map(gap => gap.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
+  expect(result.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
 })
 
 it('preserves strict turn and queued target alternatives through provenance and wire identities', async () => {

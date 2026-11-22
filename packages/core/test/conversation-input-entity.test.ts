@@ -127,7 +127,7 @@ it('later ambiguous native witnesses withdraw adoption without using shared orig
   const changed = await f.changes(before), current = projectConversationWindow(changed).inputs
   expect(current, 'Conflicting accurate native originals must remain independent input entities').toHaveLength(3)
   expect(current.every(input => input.records.length === 1 && !input.event.coalesces?.length)).toBe(true)
-  expect(changed.coverage.flatMap(coverage => coverage.gaps).map(gap => gap.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
+  expect(changed.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
   const retained = retainConversationInputs(previous, current, 6)
   expect(retained, 'Shared raw contributions do not authorize entity coalescence after ambiguity').toHaveLength(3)
   expect(retained[0]).toBe(previous[0]); expect(previous[0]!.records).toHaveLength(2)

@@ -91,7 +91,7 @@ it('revokes a newest-page join when an older page reveals another original seman
   const third = await f.read(second.page.nextCursor!, 1)
   expect(third.snapshot.units).toHaveLength(4)
   expect(third.snapshot.units.every(unit => unit.records.length === 1)).toBe(true)
-  expect(third.snapshot.coverage.flatMap(c => c.gaps).map(g => g.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
+  expect(third.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
 })
 
 it.each([1, 2])('keeps already accepted unconfirmed canonical candidates when a later same-token item becomes qualified (count=%s)', async count => {
@@ -102,7 +102,7 @@ it.each([1, 2])('keeps already accepted unconfirmed canonical candidates when a 
   const candidate = before.snapshot.units.flatMap(unit => unit.records).find(record => record.original.kind === 'native')!
   expect(candidate.original.item.conversation?.adoptedInput).toBeUndefined()
   expect(candidate.original.item.conversationDiagnostic?.code).toBe('CONVERSATION_INPUT_ADOPTION_UNCONFIRMED')
-  expect(before.snapshot.coverage.flatMap(c => c.gaps).map(g => g.code)).toContain('CONVERSATION_INPUT_ADOPTION_UNCONFIRMED')
+  expect(before.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_UNCONFIRMED')
   await appendFile(f.transcriptPath, jsonl([f.native('later-qualified-original')]))
   const page = await f.client.readConversationChanges({ hostId: 'local', agentSessionId: f.key.agentSessionId,
     checkpoint: before.page.window.checkpoint, view: before.page.window.view!, limit: 100 })
@@ -110,7 +110,7 @@ it.each([1, 2])('keeps already accepted unconfirmed canonical candidates when a 
   expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw Error('Expected small complete window')
   expect(read.snapshot.units).toHaveLength(count + 2)
   expect(read.snapshot.units.every(unit => unit.records.length === 1)).toBe(true)
-  expect(read.snapshot.coverage.flatMap(c => c.gaps).map(g => g.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
+  expect(read.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
 })
 
 it.each([true, false])('retains known adoption counterevidence after the original bounded reading window trims native records (initially confirmed=%s)', async confirmed => {
@@ -135,7 +135,7 @@ it.each([true, false])('retains known adoption counterevidence after the origina
   expect(read.kind).toBe('complete'); if (read.kind !== 'complete') throw Error('Expected bounded complete window')
   const late = read.snapshot.units.find(unit => unit.records.some(record => record.original.item.id === 'late-original-capture'))!
   expect(late.records).toHaveLength(1); expect(late.event.inputAdoption?.witnesses).toHaveLength(2)
-  expect(read.snapshot.coverage.flatMap(c => c.gaps).map(g => g.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
+  expect(read.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
 })
 
 it('retains two genuine semantic items for one token as ambiguous originals and never picks a page-order winner', async () => {
@@ -145,7 +145,7 @@ it('retains two genuine semantic items for one token as ambiguous originals and 
   const result = await f.read()
   expect(result.snapshot.units).toHaveLength(3)
   expect(result.snapshot.units.map(unit => unit.records.length)).toEqual([1, 1, 1])
-  expect(result.snapshot.coverage.flatMap(source => source.gaps).map(gap => gap.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
+  expect(result.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
   for (const unit of result.snapshot.units) expect(parseConversationUnit(unit, { hostId: 'local', agentSessionId: f.key.agentSessionId }, result.page.scope)).toEqual(unit)
 })
 
@@ -182,7 +182,7 @@ it('replaces a late native/captured join with original utterances when a differe
   expect(separate.kind).toBe('complete'); if (separate.kind !== 'complete') throw Error('Expected the small ambiguous window')
   expect(separate.snapshot.units).toHaveLength(3)
   expect(separate.snapshot.units.every(unit => unit.records.length === 1)).toBe(true)
-  expect(separate.snapshot.coverage.flatMap(c => c.gaps).map(g => g.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
+  expect(separate.snapshot.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).toContain('CONVERSATION_INPUT_ADOPTION_AMBIGUOUS')
   // Each old joined unit still validates in isolation. Only the complete accepted
   // window can see the second original, so transport assembly must reject first-wins.
   const other = separate.snapshot.units.find(unit => unit.records.some(record => record.original.kind === 'native' && record.original.item.conversation?.nativeInput?.semanticItemId === 'second-native'))!
@@ -248,7 +248,7 @@ it('the original Reader preserves exact adoption through normal witness growth a
     page = await readOriginalWindow({ ...ref, limit: 100, maxBytes: 4 * 1024 * 1024, cursor: page.nextCursor }, port)
   }
   expect(page.nextCursor).toBeNull(); expect(last).toBeDefined(); expect(last!.units.length).toBeLessThanOrEqual(1200)
-  expect(last!.coverage.flatMap(c => c.gaps).map(g => g.code)).not.toContain('CONVERSATION_INPUT_ADOPTION_COVERAGE_UNKNOWN')
+  expect(last!.units.flatMap(unit => unit.event.diagnostics ?? []).map(diagnostic => diagnostic.code)).not.toContain('CONVERSATION_INPUT_ADOPTION_COVERAGE_UNKNOWN')
   const original = last!.units.find(unit => unit.records.some(record => record.original.kind === 'captured'))!
   expect(original.records).toHaveLength(2); expect(original.event.inputAdoption?.unconfirmed).toBeUndefined()
   expect(last!.units.flatMap(unit => unit.records).every(record => record.original.kind === 'captured' || record.original.item.contentParts.length > 0)).toBe(true)

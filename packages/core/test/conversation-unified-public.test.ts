@@ -14,7 +14,7 @@ import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
 import { AgentMuxError } from '../src/errors.js'
 import { forwardConversationPage, forwardConversationInput } from '../src/conversation-reader.js'
 import { parseConversationReadPage, consumeConversationWindowPage, type ConversationWindowAssembly } from '../src/conversation-changes.js'
-import { conversationRevision, conversationRecordId } from '../src/conversation-stream.js'
+import { conversationCoverageWithDiagnostics, conversationRevision, conversationRecordId } from '../src/conversation-stream.js'
 import { projectConversationReading, conversationItemRef, parseAgentSessionHistoryReadPage } from '../src/conversation.js'
 import { savedQuestionFixture, savedQuestionEvent, savedQuestionReply, savedQuestionId } from './helpers/codex-saved-question.js'
 import { unifiedConversationOriginals } from './helpers/conversation-unified-originals.js'
@@ -100,7 +100,7 @@ it('many observations of one unread target retain every original relation and on
   const read = await collect(input => service.call('agent.conversation.changes', {
     ...input, view: opening.window.view!, checkpoint: opening.window.checkpoint
   }), options)
-  expect(read.pages.at(-1)!.coverage.find(row => row.source.kind === 'captured')).toMatchObject({
+  expect(conversationCoverageWithDiagnostics(read.pages.at(-1)!.coverage, [...read.units].reverse()).find(row => row.source.kind === 'captured')).toMatchObject({
     current: 'partial', gaps: [first, second].map(record => ({ code: 'CONVERSATION_OBSERVED_TARGET_UNREAD', record }))
   })
   const observations = read.units.flatMap(unit => unit.event.relations.filter(relation => relation.kind === 'observes'))
@@ -465,7 +465,10 @@ it('canonical question and recorded answer stay complete through public units wi
   expect(request.records[0]!.original.item).toMatchObject({ questionRequest: { delivery: 'async', questions: [{ id: savedQuestionId }] } })
   const answer = all.units.find(unit => unit.records[0]!.original.kind === 'native' && unit.records[0]!.original.item.questionAnswers)!
   expect(answer.records[0]!.original.item).toMatchObject({ questionAnswers: [{ questionId: savedQuestionId, answer: 'Keep the original work' }] })
-  expect(all.pages.flatMap(page => page.coverage.flatMap(c => c.gaps)).some(gap => gap.code === 'CONVERSATION_QUESTION_TARGET_UNREAD' && gap.record?.source.recordId === answer.records[0]!.original.item.id)).toBe(true)
+  expect(answer.event.diagnostics).toContainEqual(expect.objectContaining({
+    recordId: answer.records[0]!.id, code: 'CONVERSATION_QUESTION_TARGET_UNREAD',
+    record: answer.records[0]!.reference
+  }))
   const loaded = projectConversationTimeline({ ...input, executionHostId: 'local', historyPage: await f.client.sessionHistoryPage(input.agentSessionId) })
   expect(loaded.events.flatMap(event => event.relations).filter(r => r.kind === 'answers')).toHaveLength(2)
   const byId = new Map(loaded.records.map(record => [record.id, record]))
