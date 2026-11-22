@@ -7,8 +7,8 @@ import type { MoteTaskPacket } from './mote-task-packet'
 export type FocusGroupTaskKind = 'organize' | 'analyze' | 'learn'
 export const FOCUS_GROUP_TASKS = [
   { id: 'organize', label: '整理任务', description: '按跟进收益和清理风险，提出有依据的整理建议' },
-  { id: 'analyze', label: '从旁分析', description: '找共性问题、知识主题与反复出现的错误' },
-  { id: 'learn', label: '从中学习', description: '从自己的职责视角提炼可复用经验' }
+  { id: 'analyze', label: '从旁分析', description: '判断哪里值得介入，给出依据和最小改动' },
+  { id: 'learn', label: '从中学习', description: '提炼下次可用的判断方法和适用条件' }
 ] as const satisfies readonly { id: FocusGroupTaskKind; label: string; description: string }[]
 export type FocusGroupRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
 export const focusGroupProjectKey = (project: Pick<WorkspaceRecord, 'hostId' | 'id' | 'path'>) => JSON.stringify([project.hostId, project.id, project.path])
