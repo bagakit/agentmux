@@ -144,7 +144,7 @@ console.log(session.agentSessionId, creation.initialPrompt)
 
 Hook 的稳定 binding identity 和随机 bearer 只保存在权限为 `0600` 的 Session 记录里；`createAgent`、`agentSessions`、Resolver、Status、事件和 View 投影都会去掉这两个字段。
 
-Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；Core 保留旧 Run 的退役记录和恢复身份。按恢复合同，退役 Run 仍归原 Agent。当前冷 Host 的裸终端入口依赖内存中的归属索引，详见「恢复机制」（仓库 `docs/architecture/agent-session-recovery.md`）。
+Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；Core 保留旧 Run 的退役记录和恢复身份。按恢复合同，退役 Run 仍归原 Agent。裸终端删除核对持久归属；冷 Host 的读取边界详见「恢复机制」（仓库 `docs/architecture/agent-session-recovery.md`）。
 
 空间命令从 `@agentmux/core/control` 使用类型化请求和报告。`agent open` 创建 Agent，或为已有 Session 增加一个投影；`space mv` 只移动指定的 Region。执行 cwd、AgentSession 与 Run 身份各自保持不变。
 

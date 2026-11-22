@@ -49,7 +49,9 @@ Core 通过[持久 Hook 运行时](../../packages/core/src/managed-hook-runtime.
 
 Core Session Store 在原 Session 路径使用 SQLite 保存身份与生命周期事实，物理事务和一次格式切换归 [Session database](../../packages/core/src/agent-session-database.ts)。原稳定 inode 的跨进程锁持续保护写入；旧完整文档先校验全部事实、按内容摘要保全原字节，再以已同步事务原子切换，完成身份标记防止后来替换文件被误当作旧事实重新导入。切换中断从原文件或已发布事务重开，不另建空 Session。损坏旧文档的局部救援保持只读，不把部分救回的事实发布为完整转换结果。
 
-退役 Run 的持久归属保存在 Session Store。当前 Hosted 的裸终端 attach、refresh 和 remove 可仅连接 Runtime，部分分支只读取内存 Registry。冷进程还未载入归属时，旧 Run 可进入裸终端路径。[Hosted 接入分类](../../packages/core/src/hosted-client-contract.ts) · [Core 终端入口](../../packages/core/src/client.ts)
+重连时，Core 按 Run 补读状态，并让已确认的 Session 继续恢复。单项读取失败会发布原 Run 的诊断；手动刷新和后台观察沿原 Session 与连接代次重试该项。
+
+退役 Run 的持久归属保存在 Session Store。裸终端 remove 在交给 Runtime 之前核对持久归属。Hosted 的 attach 和 refresh 可仅连接 Runtime，这两个入口的部分分支只读取内存 Registry；冷进程尚未载入归属时，旧 Run 仍可进入裸终端读取路径。[Hosted 接入分类](../../packages/core/src/hosted-client-contract.ts) · [Core 终端入口](../../packages/core/src/client.ts)
 
 Session 元数据与每条未来消息正文分行持久化。Registry 只保留元数据，目录读取不带累计未来正文；准确 Session 读取、元数据 CAS 与单条未来消息读写只访问目标事实。未来消息正文、原 Session／Run 与 occurrence 领取在同一事务内核对，元数据更新不会因未携带正文而删除它。显式 `Store.load()`／完整 CAS 保持完整业务事实合同；普通控制使用名称明确的 metadata／单条／有界分页接口。SQLite 提交及文件、目录同步分别确认；提交结果未知或同步未确认不冒充未发生，也不停止健康 Run，原绑定可重新读取并在同一 owner 确认保存。
 
