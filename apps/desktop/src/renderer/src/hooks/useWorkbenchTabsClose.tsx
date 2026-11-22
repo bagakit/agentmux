@@ -20,34 +20,40 @@ type Pending = { request: CloseRequest; remaining: string[]; record: SpaceCloseR
 export function useWorkbenchTabsClose() {
   const sourceClose = useSourceWorkbenchClose()
   const [pending, setPending] = useState<Pending | null>(null), [closing, setClosing] = useState(false), running = useRef(false)
-  async function advance(request: CloseRequest, ids: readonly string[]): Promise<void> {
+  async function advance(request: CloseRequest, ids: readonly string[], approved?: SpaceCloseReceipt): Promise<void> {
     const remaining = [...ids]
-    while (remaining.length) {
-      const tabId = remaining.shift()!, state = useAppStore.getState()
-      const { group, workspaceId, regionId } = request
-      if (!state.tabs[tabId] || group && !state.checkTabClose(workspaceId, group.id, tabId, regionId)) continue
-      if (group && requiresSourceWorkbenchClose(state, tabId, regionId)) {
-        const more = remaining.length > 0
-        const applied = await sourceClose.request({ displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId: regionId ?? state.tabs[tabId]!.layout.activeRegionId },
-          regionId ? 'region' : 'tab', request.subject, more)
-        if (more && !applied) return
-        continue
-      }
-      try {
-        const target = !group ? { kind: 'unplaced-tab' as const, workspaceId, tabId }
-          : regionId ? { kind: 'region' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId }
-            : { kind: 'tab-occurrence' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId }
-        const record = await state.prepareWorkbenchClose({ target, keepAgentSessions: request.keepAgentSessions === true })
-        const confirmation = preparedCloseConfirmation(record, useAppStore.getState())
-        if (confirmation) {
-          const keep = lastViewCloseStops(confirmation) ? await state.prepareWorkbenchClose({ target: record.plan.target, keepAgentSessions: true }) : null
-          // Preparing the alternate Keep decision cannot silently approve intervening draft input.
-          if (keep && !samePreparedCloseReview(record, keep)) throw new Error('The draft changed while preparing the close choices. Review the current workface and close it again.')
-          setPending({ request, remaining, record, keep, confirmation }); return
+    try {
+      while (approved || remaining.length) {
+        const state = useAppStore.getState()
+        let applied: Promise<boolean>
+        if (approved) {
+          applied = state.applyWorkbenchClose(approved)
+          approved = undefined
+        } else {
+          const tabId = remaining.shift()!, tab = state.tabs[tabId]
+          const { group, workspaceId, regionId } = request
+          if (!tab || group && !state.checkTabClose(workspaceId, group.id, tabId, regionId)) continue
+          if (group && requiresSourceWorkbenchClose(state, tabId, regionId)) {
+            applied = sourceClose.request({ displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId: regionId ?? tab.layout.activeRegionId },
+              regionId ? 'region' : 'tab', request.subject, remaining.length > 0)
+          } else {
+            const target = !group ? { kind: 'unplaced-tab' as const, workspaceId, tabId }
+              : regionId ? { kind: 'region' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId }
+                : { kind: 'tab-occurrence' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId }
+            const record = await state.prepareWorkbenchClose({ target, keepAgentSessions: request.keepAgentSessions === true })
+            const confirmation = preparedCloseConfirmation(record, useAppStore.getState())
+            if (confirmation) {
+              const keep = lastViewCloseStops(confirmation) ? await state.prepareWorkbenchClose({ target: record.plan.target, keepAgentSessions: true }) : null
+              // Preparing the alternate Keep decision cannot silently approve intervening draft input.
+              if (keep && !samePreparedCloseReview(record, keep)) throw new Error('The draft changed while preparing the close choices. Review the current workface and close it again.')
+              setPending({ request, remaining, record, keep, confirmation }); return
+            }
+            applied = state.applyWorkbenchClose(record)
+          }
         }
-        await state.applyWorkbenchClose(record)
-      } catch (error) { useAppStore.getState().reportError(error) }
-    }
+        if (!await applied) return
+      }
+    } catch (error) { useAppStore.getState().reportError(error) }
   }
   async function request(input: CloseRequest): Promise<void> {
     if (running.current || pending) return
@@ -77,8 +83,7 @@ export function useWorkbenchTabsClose() {
     const original = pending, record = keepAgentSessions ? original.keep : original.record
     if (!record) return
     setPending(null); running.current = true; setClosing(true)
-    try { await useAppStore.getState().applyWorkbenchClose(record); await advance(original.request, original.remaining) }
-    catch (error) { useAppStore.getState().reportError(error) }
+    try { await advance(original.request, original.remaining, record) }
     finally { running.current = false; setClosing(false) }
   }
   const copy = pending ? lastViewCloseCopy(pending.confirmation, pending.request.regionId ? 'split' : 'tab') : null

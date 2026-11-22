@@ -9887,11 +9887,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   async applyWorkbenchClose(record) {
     const request = { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: spaceCloseDecisions(record.plan) }
-    const result = parseSpaceCloseResult('space.close.apply', await api.workbenchClose.call('space.close.apply', request), request).operation!
+    const inspect = `Inspect with amux space close inspect --operation-id <ID>. Pass the exact operation ID as one argument; its JSON data value is ${JSON.stringify(request.operationId)}.`
+    let result: SpaceCloseReceipt
+    try { result = parseSpaceCloseResult('space.close.apply', await api.workbenchClose.call('space.close.apply', request), request).operation! }
+    catch (error) {
+      get().reportError(new Error(`No applied receipt was obtained for the original close. ${inspect} ${presentError(error)}`), { kind: 'indeterminate' })
+      return false
+    }
     if (result.outcome !== 'applied' || result.diskDurability !== 'confirmed') {
       const issues = [result.issue, result.spatialContribution.save?.reason,
         ...result.resources.flatMap(resource => [resource.issue, resource.inspectionIssue, resource.receipt && 'issue' in resource.receipt ? resource.receipt.issue : undefined])].filter(Boolean).join('\n')
-      get().reportError(new Error(`Original close is ${result.outcome}; retained Regions: ${result.clientProjection.retainedRegions.join(', ') || 'see original projection'}. Inspect with amux space close inspect --operation-id <ID>. Pass the exact operation ID as one argument; its JSON data value is ${JSON.stringify(result.operationId)}. ${issues}`), { kind: 'indeterminate' })
+      get().reportError(new Error(`Original close is ${result.outcome}${result.diskDurability === 'confirmed' ? '' : ' with unconfirmed disk durability'}; retained Regions: ${result.clientProjection.retainedRegions.join(', ') || 'see original projection'}. ${inspect} ${issues}`), { kind: 'indeterminate' })
       return false
     }
     return true
