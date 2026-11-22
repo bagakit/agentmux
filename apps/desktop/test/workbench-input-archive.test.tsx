@@ -406,8 +406,9 @@ it('Focus blocks the same submitted phrase across pages and persists an explicit
     await focusScanAction(dom.container, 'Input history')
     const findOriginal = () => historyCards().find(card => card.querySelector('[title="original-mote"]'))
     const original = findOriginal()!
-    expect(original.querySelector('.focus-input-history__agent')?.textContent).toBe('Execution ownerCodex')
-    expect(original.querySelector('.focus-input-history__mote')?.textContent).toBe('Mote original-mote')
+    expect(original.querySelector('.focus-input-history__agent strong')?.textContent).toBe('Execution owner')
+    expect(original.querySelector('.focus-input-history__agent strong + span')?.textContent).toBe('Codex')
+    expect(original.querySelector('.focus-input-history__mote [dir=auto]')?.textContent).toBe('Mote original-mote')
     expect(original.querySelector('time')?.dateTime).toBe(new Date(instant).toISOString())
     expect(historyCards().find(card => card.textContent?.includes('继续核对原对象'))?.textContent).not.toContain('Execution owner')
     expect(historyCards().find(card => card.textContent?.includes('Draft'))?.textContent).toContain('Time unknown')

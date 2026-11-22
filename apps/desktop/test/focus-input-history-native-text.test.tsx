@@ -46,7 +46,7 @@ function card(record: InputHistoryRecord, onTextRead: (record: InputHistoryRecor
   return <InputHistoryCard record={record} onTextRead={onTextRead} context={context} active={active} previouslyRead={false} onBlock={() => {}} />
 }
 
-it.each([false, true])('reads a complete native message on expansion and copies its exact original text (mixed=%s)', async mixed => {
+it.each([false, true])('native long input reads a complete native message on expansion and copies its exact original text (mixed=%s)', async mixed => {
   const record = fixture(mixed), onTextRead = vi.fn()
   const read = vi.spyOn(api.sessions, 'historyResource').mockImplementation(async (_route, request) => fragment(request))
   const write = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
@@ -67,7 +67,7 @@ it.each([false, true])('reads a complete native message on expansion and copies 
   expect(read).toHaveBeenCalledTimes(2)
 })
 
-it('preserves the record after a foreign Session receipt and retries only its exact original', async () => {
+it('native long input preserves the record after a foreign Session receipt and retries only its exact original', async () => {
   const record = fixture(true), onTextRead = vi.fn()
   let sourceSession = 'other-session'
   const read = vi.spyOn(api.sessions, 'historyResource').mockImplementation(async (_route, request) =>
@@ -84,7 +84,7 @@ it('preserves the record after a foreign Session receipt and retries only its ex
   expect(dom.container.querySelector('pre')?.textContent).toBe('prefix\n' + wire)
 })
 
-it.each(['hidden', 'collapsed', 'unmounted', 'changed-source'] as const)('discards late native bytes after %s', async boundary => {
+it.each(['hidden', 'collapsed', 'unmounted', 'changed-source'] as const)('native long input discards late native bytes after %s', async boundary => {
   const record = fixture(false), onTextRead = vi.fn()
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -104,7 +104,7 @@ it.each(['hidden', 'collapsed', 'unmounted', 'changed-source'] as const)('discar
   expect(dom.container.textContent).not.toContain(wire)
 })
 
-it('opens the Focus action, finds a hydrated native suffix and copies the same private Hosted Provider record', async () => {
+it('native long input opens the Focus action, finds a hydrated native suffix and copies the same private Hosted Provider record', async () => {
   const { mkdtemp, appendFile, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
