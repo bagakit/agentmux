@@ -43,12 +43,25 @@ async function fixture(options: { deferManagedInput?: boolean; managedDelivery?:
     return { ...result, appliedByteRange: { startByte: result.appliedByteRange.startByte + handshakeBytes, endByte: result.appliedByteRange.endByte + handshakeBytes },
       run: { ...result.run, acceptedInputBytes: result.run.acceptedInputBytes + handshakeBytes } }
   })
+  const openInput = inner.kernel.openInput.bind(inner.kernel)
+  inner.kernel.openInput = async (id: string) => {
+    const channel = await openInput(id)
+    return { ...channel, input: async (data: string | Uint8Array) => {
+      const receipt = await channel.input(data)
+      return { ...receipt, appliedByteRange: {
+        startByte: receipt.appliedByteRange.startByte + handshakeBytes, endByte: receipt.appliedByteRange.endByte + handshakeBytes } }
+    } }
+  }
   inner.hookServer.isRunning = () => true
   inner.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId,
     endpoint: { url: 'http://127.0.0.1:0', token: 'endpoint'.padEnd(43, 'C') }, bindRun: async () => {}, close: async () => {} })
   const managedDispatch = options.deferManagedInput ? vi.spyOn(inner, 'deliverPostLaunchPrompt').mockResolvedValue(false) : undefined
   inner.probePreparedAgent = async () => ({ providerId, executable: providerId, installed: true, capabilities: provider.catalog.capabilities })
   inner.ensureTerminalHandshakeOrDegrade = async (session: AgentMuxStoredAgentSession) => {
+    if (options.managedDelivery) return await inner.registry.update('recipient', session.run, (current: AgentMuxStoredAgentSession) => {
+      const observedAt = Math.max(current.updatedAt + 1, Date.now())
+      return { ...current, updatedAt: observedAt, nativeBinding: { source: 'process-witness', run: session.run, observedAt } }
+    })
     if (options.nativeObservation) await inner.registry.update('recipient', session.run, (current: AgentMuxStoredAgentSession) => {
       const observedAt = Math.max(current.updatedAt + 1, Date.now())
       return { ...current, updatedAt: observedAt,
@@ -191,7 +204,7 @@ describe('retained historical continuity combined input consumer', () => {
         observedNativeHandle: { sessionId: 'confirmed-foreign-native' }, nativeSourceObservation: { state: 'changed', run: { runId: 'recovered-run' } } })
       expect(await h.client.inspectAgentPromptSubmission(h.delivery().key)).toBeNull(); expect(h.input).not.toHaveBeenCalled()
       await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'user', data: 'ordinary input remains available' })
-      expect(h.input).toHaveBeenCalledTimes(1); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+      expect(h.rawInput).toHaveBeenCalledOnce(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
   })
 
@@ -204,7 +217,8 @@ describe('retained historical continuity combined input consumer', () => {
       expect(h.input).toHaveBeenCalledTimes(2)
       expect(h.client.agentSession('recipient').nativeSourceObservation?.state).toBe(nativeObservation)
       await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'user', data: 'ordinary input remains available' })
-      expect(h.input).toHaveBeenCalledTimes(3); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+      expect(h.rawInput).toHaveBeenCalledOnce()
+      expect(h.input).toHaveBeenCalledTimes(2); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
   })
 
@@ -253,10 +267,12 @@ describe('retained historical continuity combined input consumer', () => {
     const h = await fixture({ handshake: true, ready: false })
     try {
       await expect.poll(() => h.delivery().phase).toBe('waiting')
-      await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'terminal-protocol', data: '\x1b[0n' })
-      expect(h.delivery().protocolInput).toMatchObject({ operationId: h.input.mock.calls[0]![1].operationId, startByte: 5, endByte: 9 })
+      const protocol = await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'terminal-protocol', data: '\x1b[0n' })
+      expect(protocol.appliedByteRange).toEqual({ startByte: 5, endByte: 9 })
+      expect(h.delivery().protocolInput).toMatchObject({ operationId: expect.any(String), ...protocol.appliedByteRange })
+      expect(h.rawInput).toHaveBeenCalledOnce()
       h.setReady(true); await h.wake(); await h.settle()
-      expect(h.input).toHaveBeenCalledTimes(2)
+      expect(h.input).toHaveBeenCalledOnce()
       expect(h.delivery().initialInputByte).toBe(0)
     } finally { await h.close() }
   })
@@ -268,7 +284,8 @@ describe('retained historical continuity combined input consumer', () => {
       await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'terminal-protocol', data: '\x1b[0n' })
       h.setReady(true); await h.wake()
       await expect.poll(() => h.delivery().phase).toBe('superseded')
-      expect(h.delivery().protocolInput).toBeUndefined(); expect(h.input).toHaveBeenCalledTimes(2)
+      expect(h.delivery().protocolInput).toBeUndefined()
+      expect(h.rawInput).toHaveBeenCalledTimes(2); expect(h.input).not.toHaveBeenCalled()
       expect(h.delivery().reminder.text.length).toBeGreaterThan(0)
       expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
@@ -455,7 +472,7 @@ describe('retained historical continuity combined input consumer', () => {
       expect(h.delivery().phase).toBe('waiting'); expect(h.input).not.toHaveBeenCalled()
       expect(events).toContain('CONTINUITY_INPUT_UNCONFIRMED')
       await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'user', data: 'ordinary input remains usable' })
-      expect(h.input).toHaveBeenCalledTimes(1); expect(h.inner.kernel.stop).not.toHaveBeenCalled(); unsubscribe()
+      expect(h.rawInput).toHaveBeenCalledOnce(); expect(h.inner.kernel.stop).not.toHaveBeenCalled(); unsubscribe()
     } finally { await h.close() }
   })
 
@@ -498,7 +515,7 @@ describe('retained historical continuity combined input consumer', () => {
       await expect.poll(() => h.inner.recovery.continuityInputs.tails.size).toBe(0)
       expect(h.delivery().phase).toBe('waiting'); expect(h.input).not.toHaveBeenCalled()
       await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'user', data: 'ordinary working turn input' })
-      expect(h.input).toHaveBeenCalledTimes(1); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+      expect(h.rawInput).toHaveBeenCalledOnce(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
   })
 
@@ -511,7 +528,7 @@ describe('retained historical continuity combined input consumer', () => {
       await expect.poll(() => h.inner.recovery.continuityInputs.tails.size).toBe(0)
       expect(h.delivery().phase).toBe('waiting'); expect(h.input).not.toHaveBeenCalled()
       await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'recovered-run' }, source: 'user', data: 'ordinary input remains available' })
-      expect(h.input).toHaveBeenCalledTimes(1); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+      expect(h.rawInput).toHaveBeenCalledOnce(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
   })
 })
@@ -519,6 +536,7 @@ describe('retained historical continuity combined input consumer', () => {
 it('freezes a managed post-launch carrier before Start and confirms its original receipt rather than the old argv capability', async () => {
   const h = await fixture({ managedDelivery: true })
   try {
+    await expect.poll(() => h.operation().launchInput?.state).toBe('terminal-confirmed')
     const operation = h.operation(), launch = operation.launchInput!
     expect(launch).toMatchObject({ delivery: 'post-launch', state: 'terminal-confirmed',
       input: { submissionId: 'managed-original-input', prompt: 'The original managed resume task.' },
@@ -542,12 +560,19 @@ it('preserves prepared input with no claim and never turns an old unknown plan w
     expect(launch.state).toBe('prepared')
     expect(await h.client.inspectAgentPromptSubmission(launch.key!)).toBeNull()
     expect(h.input).not.toHaveBeenCalled()
+    const reconciler = h.inner.recovery.reconciler
+    await Promise.all(reconciler.initialInputContinuations.values())
+    const stale = h.inner.registry.get('recipient')
     await h.inner.registry.update('recipient', { runId: 'recovered-run' }, (value: AgentMuxStoredAgentSession) => {
       const operation = value.continuityOperations!['original-continuity']!
       const retained = { ...operation, launchInput: { ...operation.launchInput!, state: 'unknown' as const } }
-      return { ...value, continuity: retained, continuityOperations: { ...value.continuityOperations, [retained.operationId]: retained } }
+      return { ...value, continuity: retained, continuityOperations: { ...value.continuityOperations, [retained.operationId]: retained },
+        updatedAt: value.updatedAt + 1 }
     })
+    expect((await h.store.readMetadata('recipient'))?.continuity?.launchInput?.state).toBe('unknown')
     const attempts = h.managedDispatch!.mock.calls.length
+    const settled = await reconciler.settleContinuityPostLaunchInput(stale, 'original-continuity')
+    expect(settled.continuityOperations['original-continuity'].launchInput.state).toBe('unknown')
     await h.client.ensureAgentContinuity(h.original)
     expect(h.managedDispatch).toHaveBeenCalledTimes(attempts)
     expect(h.operation().launchInput?.state).toBe('unknown')

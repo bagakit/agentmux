@@ -8,7 +8,9 @@ const activity = 'packages/core/src/agent-session-recovery/continuity-activity.t
 const policy = 'packages/core/src/agent-session-recovery/continuity-policy.ts'
 const attempt = 'packages/core/src/agent-session-recovery/continuity-attempt.ts'
 const prompt = 'packages/core/src/prompt-submission.ts'
+const reconciliation = 'packages/core/src/agent-session-recovery/reconciliation.ts'
 const mutations: Record<string, Array<[string, string, string]>> = {
+  'stale-post-launch-receipt': [[reconciliation, 'const input = exact.continuityOperations?.[operationId]?.launchInput', 'const input = observedInput']],
   'skip-final-continuation-fence': [[prompt, 'control.recoveryInput?.assertSession(stored)', 'void stored']],
   'ignore-interrupted-turn': [[policy, "activity.state === 'working' || activity.state === 'interrupted'", "activity.state === 'working'"]],
   'renew-interrupted-turn': [[activity, "const at = interruption.nativeObservedAt", "const at = status.observedAt"]],
@@ -35,7 +37,7 @@ const mutations: Record<string, Array<[string, string, string]>> = {
 export default defineConfig({ root, cacheDir: resolve(root, '.local/cache/startup-recovery-activity'), plugins: [{
   name: 'startup-recovery-activity-proof', enforce: 'pre', transform(code, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (![activity, policy, attempt, prompt].includes(path)) return
+    if (![activity, policy, attempt, prompt, reconciliation].includes(path)) return
     const original = code, mutation = process.env.AMX_STARTUP_ACTIVITY_MUTATION
     if (mutation) {
       const edits = mutations[mutation]
@@ -51,5 +53,5 @@ export default defineConfig({ root, cacheDir: resolve(root, '.local/cache/startu
     if (code !== original) return { code, map: null }
   }
 }], test: { include: ['packages/core/test/startup-recovery-activity.test.ts', 'packages/core/test/agent-semantic-state-entry.test.ts',
-  'packages/core/test/agent-session-continuity.test.ts'], passWithNoTests: false, fileParallelism: false, maxWorkers: 1,
+  'packages/core/test/agent-session-continuity.test.ts', 'packages/core/test/session-continuity-input.test.ts'], passWithNoTests: false, fileParallelism: false, maxWorkers: 1,
   testTimeout: 20_000, hookTimeout: 15_000 } })
