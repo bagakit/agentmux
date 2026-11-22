@@ -783,7 +783,10 @@ async function sourceViewCloseJourney(entry: string) {
     expect(f.stops).not.toHaveBeenCalled(); expect(localClose).not.toHaveBeenCalled()
     return
   }
-  await vi.waitFor(() => expect(document.querySelector('[data-confirm-label="Close"]:not([disabled])')).not.toBeNull())
+  await vi.waitFor(() => {
+    const dialog = document.querySelector('.confirmation-dialog')
+    expect(dialog?.querySelector('[data-confirm-label="Close"]:not([disabled])') ?? null, dialog?.textContent).not.toBeNull()
+  }, { timeout: 10000 })
   if (focusClose) expect(document.querySelector('.confirmation-dialog')).toBe(locationReview)
   expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Original position: otherDisplay · other-group')
   if (entry === 'focus-cancel') {

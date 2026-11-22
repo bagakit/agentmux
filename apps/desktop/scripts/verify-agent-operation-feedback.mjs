@@ -82,7 +82,8 @@ if (task === 'focus-lifecycle') {
   await check('source-inspection-joins-write', [sourceCloseTest], 'source-inspection-joins-write', 'actual Source Focus reads')
   await check('source-inspection-waits-to-settle-batch', [sourceCloseTest], 'source-inspection-waits-to-settle-batch', 'actual Source Focus batch settles a saved applied')
   await check('source-close-interrupted', [sourceCloseTest], undefined, 'Focus discovers and checks the original Source close', { nativeSource: false })
-  await check('source-close-restored-green', [sourceCloseTest], undefined, sourceCases)
+  await check('source-close-restored-green', [sourceCloseTest], undefined,
+    'actual Source (focus-menu|lost-ack|tab-x|Focus reads|Focus batch settles a saved applied)')
 }
 if (task === 'T-004') {
   const candidateDirectory = resolve(root, process.argv.find(value => value.startsWith('--native-evidence='))?.slice('--native-evidence='.length) ?? '.local/agent-card-operations/product')
