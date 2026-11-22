@@ -74,12 +74,11 @@ A schedule can declare its own version and advance it independently when its tas
 scheduler. The Host accepts explicit HTTPS addresses and HTTPS redirects, with up to 4 MiB per
 resource. The release asset can be retrieved without a GitHub credential.
 
-The Host loads configured sources when it needs its first registry and refreshes them when you
-open the Schedule catalog or run `schedule catalog`. Discovery makes definitions available for
-subscription. On a failed refresh, the catalog reports the affected configuration entry and uses
-its last confirmed copy, including after a Host restart. To remove a resource, remove its entry
-from the configuration and refresh. Other configured sources and official definitions remain
-available.
+The Host loads configured sources for catalog discovery. Open the Schedule catalog or run
+`schedule catalog` to refresh them immediately. Before admitting a new subscription or input,
+the Host observes changes in the original configuration and refreshes external source facts
+when needed. A failed read reports the affected entry and retains its last confirmed catalog
+copy across a Host restart. Remove a resource by removing its entry from the configuration.
 
 A schedule may supply `preview: {calendar?, image?}`. The calendar is rendered from the
 effective saved recurring rule or the offered default. An image is an inline
@@ -93,9 +92,11 @@ The official package publishes the same JSON resource. A catalog entry with
 This system entry represents that Mote's standing arrangement and can be managed there.
 Its controls use the original Mote and schedule receipts.
 
-A subscription retains its complete original definition reference and input. A due subscription
-requires the exact definition. If a confirmed catalog change removes it, restore that version
-and resume the original schedule. The saved input and occurrence history remain inspectable.
+A subscription retains its complete original definition reference and input. Preparing a new
+Thread or handing a scheduled input to Core requires that exact definition. A confirmed
+removal stops new work for the original subscription. Already accepted input remains
+readable under its original Run, along with its occurrence history. Restore the exact
+definition and resume the original schedule to allow future work.
 
 ## Save and inspect an arrangement
 
