@@ -33,11 +33,13 @@ it('resolves a discarded mutation against current Host and Session bindings once
   expect([...gaps.drain(sessions)]).toEqual([])
 })
 
-it('leaves conflicting display slots alone', () => {
+it('repairs a quiet source once a later cut resolves its conflicting display slot', () => {
   const gaps = new SessionTimelineGaps()
   gaps.add('owner', 'first')
   const sessions = [presentation('slot', 'owner', 'first'), presentation('slot', 'neighbor', 'second')]
   expect([...gaps.drain(sessions)]).toEqual([])
+  expect([...gaps.drain([sessions[0]!])]).toEqual(['slot'])
+  expect([...gaps.drain([sessions[0]!])]).toEqual([])
 })
 
 it.each(['overflow', 'between cuts'])('repairs quiet original history after %s without reading its neighbor', async phase => {
