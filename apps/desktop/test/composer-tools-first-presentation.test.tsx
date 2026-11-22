@@ -152,12 +152,36 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
   const launcherTools = launcher.querySelector<HTMLElement>('.composer-tools')!
   expect(launcherTools).not.toBeNull()
   const launcherCommand = launcherTools.querySelector<HTMLButtonElement>('[aria-label="Choose a command"]')!
+  const launcherEditor = launcher.querySelector<HTMLElement>('[aria-label="Agent prompt"]')!
+  expect(launcherEditor).not.toBeNull()
+  await vi.waitFor(() => expect(document.activeElement).toBe(launcherEditor))
   await click(launcherCommand)
   const launcherQuery = document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')!
   expect(document.activeElement).toBe(launcherQuery)
+  await act(async () => {
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(launcherQuery, 'status')
+   launcherQuery.dispatchEvent(new Event('input', {bubbles: true}))
+  })
+  const launcherDraft = launcherEditor.textContent
   await activate('a')
   expect(document.querySelector('.search-choice'), 'Visited Launcher also releases its search portal').toBeNull()
   expect(document.activeElement).not.toBe(launcherQuery)
+  await activate('launcher')
+  // The editor schedules a focus request on the next frame when its tab returns.
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
+  const retained = document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')
+  expect(retained, 'Returning to the same Launcher restores the open command query').not.toBeNull()
+  expect(retained!.value).toBe('status')
+  expect(document.activeElement).not.toBe(retained)
+  expect(document.activeElement).not.toBe(launcherEditor)
+  expect(launcherEditor.textContent).toBe(launcherDraft)
+  await act(async () => {
+   retained!.focus()
+   retained!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))
+  })
+  await vi.waitFor(() => expect(document.activeElement).toBe(launcherCommand))
+  await activate('a'); await activate('launcher')
+  await vi.waitFor(() => expect(document.activeElement).toBe(launcherEditor))
   expect(useAppStore.getState().agentComposerDrafts.b).toBe(editedDraft)
   record({case:'actual-tools-only-dom',initialCosts,afterVisits:{tools:host.querySelectorAll('.composer-tools').length,svg:host.querySelectorAll('svg').length,dom:host.querySelectorAll('*').length},
    backgroundQuestionRejected:true,actualMailboxNotStubbed:true,allPaneAndComposerEditorsRemain:true,originalDOMAndDraftPreserved:true,contextFirstPresentationAndWarmDOM:true,
