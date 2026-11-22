@@ -633,17 +633,25 @@ it('reports recovery activity from the exact original operation over read-only p
   const independentRead = await reader.rpc.call('agent.recovery.activity', request)
   expect(independentRead.events).toContainEqual(admitted)
   expect(independentRead.events).toContainEqual(transition)
-  // The Session can point at newer work while the original startup is still being observed.
-  const pointer = { ...running.continuity!, operationId: 'later-manual-operation', trigger: 'manual', intentOperationId: undefined }
-  const updated = await f.inner.registry.update(running.agentSessionId, running.run, (session: AgentMuxAgentSession) => ({
-    ...session, continuity: pointer, continuityOperations: { ...session.continuityOperations, [pointer.operationId]: pointer }
-  }))
-  f.inner.publishSession(updated)
-  await rootUpdate(f, (root, session) => ({ ...root, supervision: { ...root.supervision, contextEvidence: {
-    source: 'native-hook', hookReceiptId: 'context-complete', run: session.run, nativeTarget: session.nativeHandle, observedAt: Date.now()
-  } } }))
+  // Publish the newer pointer and the exact Hook evidence in the same Store update.
+  const pointerId = 'later-manual-operation'
+  await vi.waitFor(async () => {
+    const updated = await f.inner.recovery.ports.sessions.updateExactAgentSession(running.agentSessionId, running.run, (session: AgentMuxAgentSession) => {
+      const { intentOperationId: _parent, ...pointed } = session.continuity!
+      const pointer = { ...pointed, operationId: pointerId, trigger: 'manual' as const }
+      const root = rootOf(session)
+      const observedAt = Date.now()
+      const observedRoot = { ...root, supervision: { ...root.supervision!, contextEvidence: {
+        source: 'native-hook' as const, hookReceiptId: 'context-complete', run: session.run, nativeTarget: root.nativeTarget!, observedAt
+      } } }
+      return { ...session, continuity: pointer,
+        continuityOperations: { ...session.continuityOperations, [pointerId]: pointer, [root.operationId]: observedRoot },
+        updatedAt: Math.max(session.updatedAt + 1, observedAt) }
+    })
+    f.inner.publishSession(updated)
+  })
   expect((await phase(f, 'settled')).supervision!.reason).toBe('context-observed')
-  expect((await f.store.readMetadata(running.agentSessionId))?.continuity?.operationId).toBe(pointer.operationId)
+  expect((await f.store.readMetadata(running.agentSessionId))?.continuity?.operationId).toBe(pointerId)
   const compiled = await runCompiledObjectCli(['agent', 'recovery', 'activity', '--host', 'local'], objectCliEnvironment(f.root))
   expect(compiled.code, compiled.stderr).toBe(0)
   expect(JSON.parse(compiled.stdout).result.events).toEqual(expect.arrayContaining([
