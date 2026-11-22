@@ -68,7 +68,7 @@ export function WorkspaceFilesFrame({ workspace, visible, presentation, title, s
       {/* Page visibility leaves the original panel and file instance in place.
           Only the existing explicit collapse preference controls tree mounting. */}
       {directoryFirst ? content : files}
-      {showExplorer && !collapsed ? <PanelResizeHandle className="workspace-tools-resize-handle" /> : null}
+      {showExplorer && !collapsed ? <PanelResizeHandle className="workspace-tools-resize-handle" disabled={!visible} /> : null}
       {directoryFirst ? files : content}
     </PanelGroup>
   </div>
