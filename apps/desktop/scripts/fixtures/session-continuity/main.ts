@@ -28,11 +28,15 @@ const executor = (mode: string) => ({ label: 'Private native continuity fixture'
   env: { AGENTMUX_FAKE_READY_MODE: mode, ...(managed ? { AGENTMUX_FIXTURE_ROOT: privateRoot } : {}), ...(frontendStartup ? { AGENTMUX_FIXTURE_FRONTEND_FAILURE: '1' } : {}), AGENTMUX_FAKE_NATIVE_RECORD: '1',
     AGENTMUX_FAKE_NATIVE_PRESERVE: '1', AGENTMUX_FAKE_NATIVE_LAUNCH_INPUT: '1', AGENTMUX_FAKE_NATIVE_CONTEXT: 'Original continuity task: retain decision sentinel continuity-body-7f41 and the independent unsent draft.',
     CODEX_HOME: path.join(privateRoot, 'codex'), AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: path.join(privateRoot, 'codex', 'sessions') }, injectAgentMuxGuide: false })
+const idleExecutor = executor('before')
+if (!managed && !capability && !supervision) Object.assign(idleExecutor.env, {
+  AGENTMUX_FAKE_NATIVE_ACTIVITY_AGE_MS: String(25 * 60 * 60 * 1000)
+})
 const supervisedExecutor = (mode: string, failure: string) => { const value = executor(mode); return { ...value, env: { ...value.env,
   AGENTMUX_FAKE_NATIVE_RESUME_FAILURE: failure, AGENTMUX_FAKE_NATIVE_RESUME_FAILURE_DIRECTORY: path.join(privateRoot, 'resume-failures') } } }
 const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private continuity proof' }],
   executors: { healthy: executor('before'), working: capability ? { ...executor('before'), env: { ...executor('before').env, AGENTMUX_FAKE_OMIT_HANDLE: '1' } }
-    : supervision ? supervisedExecutor('working-until-resume', 'once') : executor('working-until-resume'), idle: supervision ? supervisedExecutor('before', 'always') : executor('before') },
+    : supervision ? supervisedExecutor('working-until-resume', 'once') : executor('working-until-resume'), idle: supervision ? supervisedExecutor('before', 'always') : idleExecutor },
   ...(managed ? { continuity: { activeRecovery: 'manual', ...(frontendStartup ? { retryMaxAttempts: 0 } : {}) } } : capability ? { continuity: { activeRecovery: 'manual' } } : supervision ? { continuity: { ...(initialWaitSurface ? { activeRecoveryDelayMs: 300000 } : {}), retryMaxAttempts: 0, retryInitialDelayMs: 30000, retryMaxDelayMs: 30000 } } : {}),
   workspaces: [{ id: 'continuity-workspace', hostId: 'local', name: 'Private continuity proof', path: path.join(privateRoot, 'workspace'), kind: 'folder' }],
   appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
@@ -164,8 +168,12 @@ app.whenReady().then(async () => {
     }
     if (phase === 'restore') await wait('working same-session native recovery', async () => {
       const value = await state(), session = value.sessions.find((one: any) => one.id === ids.working.sessionId)
+      const startup = result.calls.find((call: any) => call.operation === 'recover' &&
+        call.args[0].agentSessionId === ids.working.sessionId && call.args[3]?.trigger === 'startup')
+      const resumed = startup && session?.continuityOperations?.[startup.args[2]]
       return session?.processState === 'running' && session.control.run.runId !== ids.working.run.runId &&
-        value.recoveryReceipts.some((one: any) => one.args[0].agentSessionId === ids.working.sessionId && one.result.kind === 'resumed')
+        resumed?.kind === 'resumed' && resumed.previousRun.runId === ids.working.run.runId &&
+        resumed.newRun.runId === session.control.run.runId
     }, 30000)
     step('workface-ready')
     result.initial = await state()
@@ -208,7 +216,9 @@ app.whenReady().then(async () => {
     if (phase === 'restore') {
       const auto = result.calls.filter((call: any) => call.operation === 'recover' && call.args[0].agentSessionId === ids.working.sessionId)
       assert.ok(auto.length > 0 && auto.some((call: any) => call.args[3]?.trigger === 'startup'), 'Actual initialize must submit Core startup intent')
-      assert.ok(auto.some((call: any) => call.result?.kind === 'resumed'), 'Actual Renderer consumes the same-session recovery receipt')
+      const workingProjection = result.initial.sessions.find((one: any) => one.id === ids.working.sessionId)
+      assert.ok(auto.some((call: any) => workingProjection.continuityOperations?.[call.args[2]]?.kind === 'resumed'),
+        'Actual Renderer consumes the retained result of the same startup operation')
       assert.equal(await win.webContents.executeJavaScript('window.continuitySendIdle()'), true, 'Actual Store accepts fresh explicit input for the retained idle Session')
       result.manualExecution = await wait('fresh input restores and submits', async () => {
         const value = await state(), session = value.sessions.find((one: any) => one.id === ids.idle.sessionId)

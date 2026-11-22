@@ -52,9 +52,10 @@ let nativeRecordPath
 let nativeRecordDescriptor
 let nativeOrdinal = 0
 let nativeTurnGeneration = 0
+const nativeActivityAge = isResume ? 0 : Number(process.env.AGENTMUX_FAKE_NATIVE_ACTIVITY_AGE_MS ?? 0)
 const writeNativeBoundary = (type) => {
   if (nativeRecordDescriptor === undefined) return
-  writeSync(nativeRecordDescriptor, `${JSON.stringify({ timestamp: new Date().toISOString(),
+  writeSync(nativeRecordDescriptor, `${JSON.stringify({ timestamp: new Date(Date.now() - nativeActivityAge).toISOString(),
     ordinal: ++nativeOrdinal, type: 'event_msg', payload: { type,
       turn_id: `fixture-turn-${nativeTurnGeneration}`, thread_id: `native-${agentSessionId}` }
   })}\n`)

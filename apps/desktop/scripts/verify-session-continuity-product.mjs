@@ -232,9 +232,11 @@ try {
       const store = new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json'))
       const idle = (await store.load()).find(one => one.agentSessionId === ids.idle.sessionId)
       assert.ok(idle?.semanticStatus?.state === 'done')
-      // This clock fixture represents a previously confirmed idle interval. It is
-      // saved before the next process starts and never edits a native identity.
-      await store.compareAndSwap(idle, { ...idle, semanticStatus: { ...idle.semanticStatus, stateEnteredAt: Date.now() - 25 * 3600000 } })
+      // The fixture's accepted native turn supplies the original idle interval.
+      const { agentContinuityActivity } = await import(pathToFileURL(path.join(coreSnapshot, 'dist/agent-session-recovery/continuity-activity.js')).href)
+      const idleActivity = agentContinuityActivity(idle)
+      assert.equal(idleActivity?.state, 'done')
+      assert.ok(idleActivity?.at !== undefined && Date.now() - idleActivity.at > 24 * 60 * 60 * 1000)
       receipt.originalNative = await fs.readFile(path.join(privateRoot, 'codex/sessions', `rollout-${ids.working.sessionId}.jsonl`), 'utf8')
       receipt.originalBodies = receipt.originalNative.split('\n').filter(Boolean).map(line => JSON.parse(line))
         .filter(one => one.type === 'response_item' && one.payload?.type === 'message')
