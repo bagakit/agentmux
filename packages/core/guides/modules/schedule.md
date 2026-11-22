@@ -8,16 +8,41 @@ when: "Inspect, create, update, pause, resume or cancel a scheduled task"
 
 <!-- amux:content -->
 The scheduler owns schedule identity, timing, lifecycle and original run references.
-Reading this module creates no schedule or periodic Loop. Begin with schedule list/inspect
-and retain the exact schedule ID, current revision and requested trigger.
-Use schedule list --data <FILE|-> with {"scope":{"hostId":"EXACT_HOST","workspacePath":"EXACT_WORKSPACE"}}
-to read saved calendar arrangements, one-shot countdowns and repeating messages across discussions at that exact Host and
-execution directory. scope and the complete target selector are mutually exclusive. A scope is a read
-filter; it does not change any arrangement target or grant control authority. Keep each original Session.
-The SDK schedule-calendar projection can show rule estimates in a finite visible window; those estimates
-are not saved inputs, delivery receipts or authority to send. Create within the
-user's authorization and original target. A finite own-task check may support already-authorized
-work; it does not authorize recurring greetings, external actions or a background reflection loop.
+Reading this module creates no schedule or periodic Loop.
+
+## Read your own schedule
+
+From an authenticated Agent, run `amux schedule list --self`. The JSON-RPC equivalent
+is `schedule.list` with `{"self":true}`. An ordinary Agent gets arrangements for its
+current Session. The confirmed Mote Main gets the original Mote's calendar, including
+subscriptions and official care, through the same schedule owner as Calendar.
+
+Read `selfScope.target` for the exact authenticated Session and `selfScope.mote`
+for the selected Mote, when present. `selfScope.issue` reports incomplete or ambiguous
+role discovery. With no selected Mote, the returned schedules still cover the exact Session.
+For a selected Mote, also check `moteScope.status`. Unconfirmed directories leave
+explicitly assigned Mote work readable. Treat an empty list with a scope issue as an
+incomplete observation and retry the same query.
+
+Active arrangements come first by `nextCheckAt` (Unix milliseconds). This is the original
+scheduler's next check. Read it with `status` and the last delivery when checking an
+upcoming input. Use `loopId` as `scheduleId` for `amux schedule inspect --data -`.
+Occurrence history has its own read and authority below.
+
+For an explicit scope, pass one selector to `amux schedule list --data -`:
+
+- `{target:{hostId,agentSessionId,providerId,workspacePath}}` for an execution Session
+- `{mote: target}` for an original Mote preference address
+- `{scope:{hostId,workspacePath}}` for an execution directory
+
+With no selector the command reads visible arrangements on the connected Host.
+`createdByAgent` records who saved an arrangement, independently of its destination.
+The field can be absent on historical or user-authored work. These reads change no
+schedule and grant no control authority. The SDK schedule-calendar projection
+estimates occurrences in a finite visible window. Original inputs and delivery receipts
+come from the scheduler and input owners.
+
+## Discover and subscribe
 
 Use `schedule catalog` to read official and configured external definitions on the connected Host. The
 `category` field describes purpose (`general`, `agentmux`, or `scenario`). The `source` field records origin.
@@ -25,11 +50,7 @@ Use `schedule subscribe --data FILE|-` with the complete returned definition ref
 and a new operationId. For Mote work supply `mote: {target, thread?}`, where target is the
 original Mote preference address. The default `reuse` keeps a dedicated Thread under the
 Mote and `per-occurrence` opens a fresh Thread each time. The original Host selects the
-Executor when due. The same Mote destination works with schedule create, and
-`schedule list` accepts `{mote: target}` to read arrangements owned by the original Mote. The Host
-includes explicitly assigned work, its own managed care, and ordinary Session arrangements from its
-confirmed execution directories. When `moteScope.status` is `unconfirmed`, the result still carries
-explicitly assigned work. Retry the same Mote query to confirm the directory scope.
+Executor when due. The same Mote destination works with schedule create.
 Direct Session scheduling accepts the complete Agent target and its original input epoch. Optional `timing` overrides the definition's
 default with a repeating `{calendar}` or `{everyMs}`. Save holds the definition version and
 digest. The schedule already contains its input and original identity. Inspect by the original
@@ -68,13 +89,15 @@ The official package publishes the same JSON resource. A catalog entry with
 This system entry represents that Mote's standing arrangement and can be managed there.
 Its controls use the original Mote and schedule receipts.
 
-A new schedule authored by an authenticated Agent records `createdByAgent: {hostId, agentSessionId}`
-in its receipt. The field records original authorship and is optional for historical or
-user-authored work. Read the original arrangement receipt for its execution target and controls.
-
 A subscription retains its complete original definition reference and input. A due subscription
 requires the exact definition. If a confirmed catalog change removes it, restore that version
 and resume the original schedule. The saved input and occurrence history remain inspectable.
+
+## Save and inspect an arrangement
+
+Create within the user's authorization and original target. A finite own-task check can
+support already-authorized work. Recurring greetings, external actions and a background
+reflection loop need their own authorization.
 
 Use schedule create --data <FILE|-> with the exact target {hostId,agentSessionId,providerId,
 workspacePath}, original prompt and operationId. Choose exactly one timing form:
@@ -98,8 +121,11 @@ Read list/inspect for the current positive revision. The returned `schedule.loop
 reports its operation and phase in `lastMutation`. Use original operation inspection
 when the available schedule fields do not confirm settlement.
 
-An authenticated user or device can use `amux schedule history --data <FILE|->` at the
-original schedule Host to read retained input receipts in one short window. Use
+## Read occurrences and results
+
+A user or device can use `amux schedule history --data <FILE|->` at the original
+schedule Host to read retained input receipts. The authorized Mote Main can also read
+occurrences of its own Mote work. Use
 `{scheduleId,from,to,limit?,cursor?}` with inclusive from and exclusive to in Unix
 milliseconds. Continue with the same window and returned nextCursor. Occurrence time,
 input delivery, and native outcome are distinct. A receipt includes its original Run
@@ -127,6 +153,8 @@ save. The original Run can retry the identical immutable body and confirm the sa
 even if input history is temporarily unavailable. A saved report preserves its
 attribution and source references. Native completion, candidate adoption and independent
 validation need their own evidence.
+
+## Manage future occurrences
 
 Read amux schedule create --help for the complete current schema. The first creation of the original
 operation fixes nextCheckAt as its absolute deadline. Repeating the same operationId, restarting the owner
