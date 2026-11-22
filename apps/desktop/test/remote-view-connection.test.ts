@@ -46,4 +46,5 @@ it('opens and restores the same reader when a successful subscription stalls bef
 it('confirms a single Host reader and retains a late original device window in a mixed opening', async () => {
   const { stdout } = await verifyRemoteView('hosted-opening')
   expect(stdout).toContain('Remote View confirmed the sole Host and adopted the late original device window')
+  expect(stdout).toContain('Remote View preserved the original Host and device link failure attribution')
 }, 220_000)

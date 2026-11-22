@@ -304,6 +304,21 @@ async function exercise() {
         await closed
         assert.equal(replacement.isDestroyed(), true, 'the losing provisional window is released')
         console.log('Remote View confirmed the sole Host and adopted the late original device window')
+
+        window.destroy()
+        partition.webRequest.onBeforeRequest({ urls: ['ws://' + directOffer.relay.endpoint + '/*'] },
+          (_request, respond) => respond({ cancel: true }))
+        try {
+          const receipt = await openRemoteViewForDevices(foreignHost, { expectedRuntimeId,
+            candidates: [{ hostId }, { deviceLinks: [directLink, url] }] }, directory)
+          assert.equal(receipt.candidate, 1)
+          assert.equal(receipt.link, url)
+          assert.deepEqual(receipt.failures?.filter(failure => failure.deviceLink !== undefined),
+            [{ candidate: 1, deviceLink: directLink, phase: 'transport', outcome: 'failed' }])
+          assert.ok(receipt.failures.some(failure => failure.candidate === 0 && failure.deviceLink === undefined),
+            'the unrelated Host keeps its own observed stage')
+          console.log('Remote View preserved the original Host and device link failure attribution')
+        } finally { partition.webRequest.onBeforeRequest(null) }
       } finally { ready.resolve(); await rpc.dispose() }
       return
     }

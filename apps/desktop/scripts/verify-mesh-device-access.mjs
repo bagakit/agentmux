@@ -78,6 +78,7 @@ try {
     'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
     'drop-late-device-window': [".then(original => {\n            if (!original || original.record.window.isDestroyed() || signal.aborted)",
       ".then(original => {\n            if (true || !original || original.record.window.isDestroyed() || signal.aborted)"],
+    'drop-device-link-attribution': ['{ ...failure, candidate, deviceLink })', '{ ...failure, candidate })'],
     'repeat-signed-route-discovery': ['(openRelay ??= runtime.openRemoteRelayViews(signal))', 'runtime.openRemoteRelayViews(signal)'],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
