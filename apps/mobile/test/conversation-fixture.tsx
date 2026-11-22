@@ -70,6 +70,7 @@ export function fixture() {
     signalAgent, inspectAgentPosture, setAgentPosture
   } as unknown as AgentMuxHostedClient
   const result = { client, sessions, submit, respond, readHistory, readTimeline, disposeHistory, unsubscribe, inspectInput, rejoinInput, stopInput, signalAgent, inspectAgentPosture, setAgentPosture,
+    activeSubscriptions: () => ({ events: listeners.size, status: statusListeners.size, history: observers.size }),
     setPage(value: AgentSessionHistoryPage) { page = value },
     setTimeline(value: AgentTimelineSnapshot) { timeline = value },
     emit(event: AgentMuxClientEvent) {

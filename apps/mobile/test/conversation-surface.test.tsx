@@ -27,6 +27,8 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
   it('preserves an editable draft and references without an authorized client', async () => {
     const f = fixture(), attach = vi.fn(), onStatusChange = vi.fn(), options = { ...props(f), onStatusChange }
     const view = await mount(<MobileConversationSurface {...options} onAttach={attach} />)
+    const owned = f.activeSubscriptions()
+    expect(owned.events).toBeGreaterThan(0)
     await paste(view.element, '待完成的草稿\n原生输入')
     expect(editor(view.element).textContent).toContain('待完成的草稿')
     expect(editor(view.element).textContent).toContain('原生输入')
@@ -43,9 +45,8 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     // The optional attachment port remains a local chooser operation owned by the shell.
     await click(button(view.element, 'Reference files for the Agent to read'))
     expect(attach).toHaveBeenCalledOnce()
-    // Reading and live input receipt observation each release their own subscription.
-    // Metadata/activity, input, and the pinned conversation view each release their owner subscription.
-    expect(f.unsubscribe).toHaveBeenCalledTimes(3)
+    expect(f.activeSubscriptions()).toEqual({ events: 0, status: 0, history: 0 })
+    expect(f.unsubscribe).toHaveBeenCalledTimes(owned.events + owned.status)
     expect(f.disposeHistory).toHaveBeenCalledOnce()
   })
 
@@ -364,7 +365,11 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(view.element.textContent).toContain('还没确认答复是否送达')
     expect(view.element.querySelector('[data-request-id="request-original"]')).not.toBeNull()
     expect([...view.element.querySelectorAll<HTMLButtonElement>('[data-request-id="request-original"] button:not(.mobile-notice__dismiss)')]
-      .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([{ label: '查询答复结果', disabled: false }])
+      .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([
+        { label: '查询答复结果', disabled: false }, { label: '取消', disabled: true },
+        { label: '原选项', disabled: true }, { label: '拒绝原请求', disabled: true }
+      ])
+    await click(button(view.element, '原选项'))
     expect(f.respond).toHaveBeenCalledOnce()
   })
 
@@ -441,7 +446,10 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(restored.element.querySelector('[data-request-id="request-original"]')).not.toBeNull()
     expect(restored.element.textContent).toContain('重启前的答复还没确认送达')
     expect([...restored.element.querySelectorAll<HTMLButtonElement>('[data-request-id="request-original"] button:not(.mobile-notice__dismiss)')]
-      .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([{ label: '查询答复结果', disabled: false }])
+      .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([
+        { label: '查询答复结果', disabled: false }, { label: '取消', disabled: true }, { label: '原答复', disabled: true }
+      ])
+    await click(button(restored.element, '原答复'))
     expect(f.respond).toHaveBeenCalledOnce()
     await refreshOriginal(restored.element)
     expect(f.respond).toHaveBeenCalledOnce()
@@ -501,12 +509,13 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
       setter.call(search, 'compact')
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const items = [...document.querySelectorAll<HTMLButtonElement>('.mobile-command-menu [role="menuitem"]')]
-    expect(items.length).toBeGreaterThan(0)
-    const chosen = items[0]!.querySelector('strong')!.textContent!
-    await click(items[0]!)
+    const options = [...document.querySelectorAll<HTMLButtonElement>('.mobile-command-menu [data-choice]')]
+    const chosen = options.find(item => item.querySelector('strong')?.textContent === '/compact')
+    expect(chosen).toBeDefined()
+    expect(options.every(item => item.textContent?.toLowerCase().includes('compact'))).toBe(true)
+    await click(chosen!)
     expect(editor(view.element).textContent).toContain('先保留这段草稿')
-    expect(editor(view.element).textContent).toContain(chosen)
+    expect(editor(view.element).textContent).toContain('/compact')
     expect(f.submit).not.toHaveBeenCalled()
   })
 
