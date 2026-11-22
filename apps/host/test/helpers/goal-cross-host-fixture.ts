@@ -78,9 +78,11 @@ export async function crossHostOwner(cleanup: CrossHostCleanup, name: string, id
     } finally { connect.mockRestore() }
     rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
     identity = (await rpc.call('runtime.owner.identity', {})).owner
-    reader = await core.connectHostedAgentMux({ rpc, expectedRuntimeId: identity.runtimeId, forwardRpc: async (method, params, context) => {
+    reader = await core.connectHostedAgentMux({ rpc, expectedRuntimeId: identity.runtimeId, forwardRpc: async (method, params, context = {}) => {
       const entry = { method, params: structuredClone(params) } as typeof forwarded[number]; forwarded.push(entry)
-      const result = await rpc.call(method, params, context); entry.result = result
+      const result = await rpc.call(method, params, { ...(context.signal ? { signal: context.signal } : {}),
+        ...(context.runtimeFence ? { runtimeFence: context.runtimeFence } : {}), ...(context.caller ? { credentials: context.caller } : {}),
+        ...(context.principal?.kind === 'device' && context.forwarding ? { forwarding: context.forwarding } : {}) }); entry.result = result
       if (method === 'message.federation.intake' && lostIntakeAck) { lostIntakeAck = false; throw Object.assign(Error('The private transport lost the original committed intake ACK.'), { code: 'CONTROL_UNAVAILABLE' }) }
       return result
     } })

@@ -4,6 +4,11 @@ import original from './vitest.goal-cross-host.config.mts'
 export default defineConfig({ ...original, plugins: [...(original.plugins ?? []), {
   name: 'a2a-settled-reference-mutation', enforce: 'pre', transform(source, id) {
     const mutation = process.env.AGENTMUX_TEST_A2A_SETTLEMENT_MUTATION
+    if (mutation === 'remote-collection-skips-original-inbox' && id.endsWith('/apps/host/src/goal-delegation-owner.ts')) {
+      const branch = 'if (!this.core?.settleAutomaticMessageReference)'
+      if (source.split(branch).length !== 2) throw new Error('The Goal settlement mutation anchor must be unique.')
+      return { code: source.replace(branch, "if (saved.hostId !== 'local' || !this.core?.settleAutomaticMessageReference)"), map: null }
+    }
     if (mutation === 'borrowed-reminder-accepts-callback' && id.endsWith('/apps/host/src/goal-runtime.ts')) {
       const branch = 'if (isLocalInputOwner(hostId, client))'
       if (source.split(branch).length !== 2) throw new Error('The reminder input owner mutation anchor must be unique.')

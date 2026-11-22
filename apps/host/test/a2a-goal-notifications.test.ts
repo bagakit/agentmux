@@ -78,6 +78,61 @@ it('reconsiders an unplanned delegation when the original Inbox notice is declin
   }), { timeout: 8_000, interval: 50 })
 })
 
+it('settles the original report in a separate hosted Inbox and recovers its lost acknowledgement', async () => {
+  const goals = await crossHostOwner(cleanup, 'goal-store', ['unrelated'])
+  const inbox = await crossHostOwner(cleanup, 'inbox-owner', ['supervisor', 'worker'])
+  const hostId = 'original-inbox'
+  const connect = () => goals.routes([{ hostId, client: inbox.reader }])
+  connect()
+  const agentCall = async (agent: string, args: string[], input?: unknown) => {
+    const reply = await goals.cli(agent, args, input, inbox.original.capability)
+    expect(reply.code, reply.stderr || reply.stdout).toBe(0)
+    return JSON.parse(reply.stdout).result
+  }
+  const { goal } = await goals.call(null, ['goal', 'create', '--title', 'Check the original remote report', '--session', 'supervisor',
+    '--assignees', '["supervisor","worker"]', '--supervisor', 'supervisor', '--risk', 'low', '--confirm', 'user', '--operation-id', 'create-goal'])
+  const aligned = await goals.call(null, ['goal', 'update', '--goal', goal.id, '--alignment', '{"summary":"Scope","criteria":[{"id":"criterion","text":"Deliver evidence"}],"openQuestions":[]}'])
+  const alignmentRevision = aligned.goal.alignment.revision
+  const intent = { operationId: 'delegation', sourceMessageId: 'source', hostId, ownerAgentSessionId: 'supervisor', workerAgentSessionId: 'worker',
+    ownerRunId: 'run-supervisor', workerRunId: 'run-worker', threadId: 'thread', text: 'Deliver evidence.', alignmentRevision, criterionIds: ['criterion'] }
+  await agentCall('supervisor', ['goal', 'delegate', '--input', '-'], { goalId: goal.id, intent })
+  await agentCall('worker', ['goal', 'report', '--input', '-'], { goalId: goal.id, operationId: intent.operationId, report: {
+    operationId: 'report', replyMessageId: 'reply', authorAgentSessionId: 'worker', grounding: { alignmentRevision, summary: 'Evidence delivered.',
+      checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['checks/result.log'], note: '' }] },
+  } })
+  await inbox.call('worker', ['agent', 'send', '--to-session', 'supervisor', '--operation-id', 'neighbor-op', '--message-id', 'neighbor', '--text', 'An independent request.'])
+  const journal = new DurableAgentMuxMessageQueue(inbox.client().agentMessageQueuePath())
+  const condition = agentPromptCondition((await inbox.original.store.readMetadata('supervisor'))!)
+  const automatic = { agentSessionId: 'supervisor', condition, idle: { completionId: 'completion', inputByte: 0 } }
+  expect((await journal.prepareNotification({ ...automatic, notificationId: 'first-idle' }))?.messageIds).toEqual(['reply', 'neighbor'])
+  const target = { expectedRuntimeId: inbox.identity.runtimeId, messageId: 'reply', recipientSessionId: 'supervisor', sourceMessageId: 'source', operationId: 'collect' }
+  await expect(inbox.reader.settleAutomaticMessageReference({ ...target, expectedRuntimeId: goals.identity.runtimeId })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  await expect(inbox.reader.settleAutomaticMessageReference({ ...target, messageId: 'neighbor' })).rejects.toMatchObject({ code: 'MESSAGE_RECIPIENT_MISMATCH' })
+  const { runtimeId, ownerInstanceId } = inbox.identity
+  await expect(inbox.rpc.call('runtime.invoke', { consumerId: 'managed-collector', fence: { runtimeId, ownerInstanceId },
+    invocation: { method: 'settleAutomaticMessageReference', args: [target] } }, { credentials: { agentSessionId: 'supervisor', capability: inbox.original.capability } }))
+    .rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+  expect(await journal.readNotification('first-idle')).toMatchObject({ state: 'pending' })
+
+  const settle = inbox.reader.settleAutomaticMessageReference.bind(inbox.reader)
+  vi.spyOn(inbox.reader, 'settleAutomaticMessageReference').mockImplementationOnce(async input => {
+    await settle(input)
+    throw Error('The isolated transport lost the reply after commit.')
+  })
+  const collection = { operationId: target.operationId, replyMessageId: target.messageId }
+  const collect = { goalId: goal.id, operationId: intent.operationId, collection }
+  const first = await agentCall('supervisor', ['goal', 'collect', '--input', '-'], collect)
+  expect(first.delegations[0].collection).toMatchObject({ ...collection, inboxRuntimeId: inbox.identity.runtimeId })
+  expect(first.notificationSettlement).toMatchObject({ messageId: 'reply', operationId: 'collect', state: 'unconfirmed' })
+  expect(await journal.readByMessageId('reply')).toMatchObject({ notification: { state: 'automatic-settled' } })
+  expect(await journal.readNotification('first-idle')).toMatchObject({ state: 'not-applied' })
+  expect((await journal.prepareNotification({ ...automatic, notificationId: 'remaining-idle' }))?.messageIds).toEqual(['neighbor'])
+  await inbox.stop(); await inbox.start(); connect()
+  const replay = await agentCall('supervisor', ['goal', 'collect', '--input', '-'], collect)
+  expect(replay.delegations[0].collection).toEqual(first.delegations[0].collection)
+  expect(replay.notificationSettlement).toEqual({ messageId: 'reply', operationId: 'collect', state: 'confirmed' })
+})
+
 it('keeps an already claimed automatic input and suppresses only a later automatic retry of the original reference', async () => {
   const h = await crossHostOwner(cleanup, 'claimed-mail', ['supervisor', 'worker'])
   await h.call('supervisor', ['agent', 'send', '--to-session', 'worker', '--operation-id', 'source-op', '--message-id', 'source', '--text', 'Question.'])
