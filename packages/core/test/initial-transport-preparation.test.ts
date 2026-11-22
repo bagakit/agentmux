@@ -227,7 +227,7 @@ describe('original immediate transport preparation', () => {
     try {
       const sent = f.submit().then(() => null, error => error)
       await f.entered; f.release()
-      expect(await inputAckWithin(sent)).toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED',
+      expect(await inputAckWithin(sent), 'cancelled qualification never started an input claim').toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED',
         controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
       expect(humanAttempts).toBe(1)
       expect(f.writes).toEqual([])
@@ -302,7 +302,8 @@ describe('original immediate transport preparation', () => {
       // This human input is queued while the original protocol input is still pending.
       const human = fault === 'human' ? f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' }, data: 'HUMAN_BEFORE_CLAIM', source: 'user' }) : undefined
       await protocol; await human
-      expect(await sent).toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
+      const code = fault === 'source' || fault === 'final' ? 'AGENT_PROMPT_PREPARATION_FAILED' : 'AGENT_PROMPT_INPUT_UNCONFIRMED'
+      expect(await sent).toMatchObject({ code, controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
       expect(f.writes.some(write => ['ORIGINAL_BODY', '\x1b[I', '\r'].includes(write.data))).toBe(false)
       expect(f.client.agentSession('prepare').promptCompletionAdmission).toBeUndefined()
     } finally { await f.close() }
@@ -499,7 +500,7 @@ describe('original immediate transport preparation', () => {
       if (position === 'between') await f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' }, data: '\x1b[1;1R', source: 'terminal-protocol' })
       f.release()
       const refusal = await submitted
-      expect(refusal).toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+      expect(refusal, 'an unrelated protocol receipt cannot mark the original prompt attempted').toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
       expect(JSON.parse(refusal.detail)).toMatchObject({ stage: 'preparation-receipt', requiresFrozenCursor: true,
         invalid: position === 'between', rangeMismatch: true, sameProcess: true })
       expect(f.writes.some(write => write.data === 'ORIGINAL_BODY' || write.data === '\x1b[I')).toBe(false)
@@ -509,21 +510,27 @@ describe('original immediate transport preparation', () => {
 
   it.each(['partial', 'wrong-run', 'wrong-pid', 'unacknowledged', 'unack-no-observed-bytes'])('does not use a %s protocol receipt as input authority', async fault => {
     const f = await fixture()
+    const open = f.owner.kernel.openInput as (id: string) => Promise<import('../src/ctxmux-run-adapter.js').CtxmuxAdapterInputChannel>
+    f.owner.kernel.openInput = async (id: string) => {
+      const channel = await open(id)
+      if (fault === 'wrong-run') return { ...channel, run: { ...channel.run, runId: 'foreign-run' } }
+      if (fault === 'wrong-pid') return { ...channel, run: { ...channel.run, pid: channel.run.pid! + 1 } }
+      return channel
+    }
     const input = f.owner.kernel.input as (id: string, op: { operationId: string; expectedByte: number; data: string }) => Promise<any>
     f.owner.kernel.input = async (id: string, op: { operationId: string; expectedByte: number; data: string }) => {
       if (fault === 'unack-no-observed-bytes') throw new AgentMuxError('Protocol receipt unknown before observed bytes.', 'CTXMUX_INPUT_UNCONFIRMED', 'unknown')
       const result = await input(id, op)
       if (fault === 'partial') return { ...result, appliedByteRange: { ...result.appliedByteRange, endByte: result.appliedByteRange.endByte - 1 } }
-      if (fault === 'wrong-run') return { ...result, run: { ...result.run, runId: 'foreign-run' } }
-      if (fault === 'wrong-pid') return { ...result, run: { ...result.run, pid: result.run.pid + 1 } }
+      if (fault === 'wrong-run' || fault === 'wrong-pid') return result
       throw new AgentMuxError('Protocol ACK lost.', 'CTXMUX_INPUT_UNCONFIRMED', 'unknown')
     }
     try {
       const submitted = f.submit().then(() => null, error => error); await f.entered
       await f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' }, data: '\x1b[?1;2c', source: 'terminal-protocol' }).catch(() => {})
       f.release()
-      expect(await submitted).toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
-      expect(f.writes.map(write => write.data)).toEqual(fault === 'unack-no-observed-bytes' ? [] : ['\x1b[?1;2c'])
+      expect(await submitted).toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
+      expect(f.writes.map(write => write.data)).toEqual(fault === 'wrong-run' || fault === 'unack-no-observed-bytes' ? [] : ['\x1b[?1;2c'])
       expect(f.client.agentSession('prepare').promptCompletionAdmission).toBeUndefined()
     } finally { await f.close() }
   })
