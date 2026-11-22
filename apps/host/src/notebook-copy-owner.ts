@@ -1,9 +1,9 @@
 import { AgentMuxError } from '@agentmux/core'
 import { notebookFingerprint, type NotebookActor, type NotebookCopy, type NotebookLibrarySnapshot, type NoteResource } from '@agentmux/core/notebook-catalog'
-import { isNoteMarkdownPath, readNoteMarkdownHeader, rewriteNoteMarkdownCopy } from '@agentmux/core/note-format'
+import { isNoteMarkdownPath, readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { noteHistoryRevision, type NoteHistoryWriteRecord } from '@agentmux/core/note-history'
 import type { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
-import { detachNoteForwardingDeclarations, readNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { prepareNoteCopy, readNoteDocument } from '@agentmux/client-ui/note/note-document'
 import type { WorkspaceFiles, WorkspaceRecord } from './content-types.js'
 import type { NotebookObservationOwner } from './notebook-observation-owner.js'
 
@@ -55,13 +55,14 @@ export class NotebookCopyOwner<W extends WorkspaceRecord = WorkspaceRecord> {
     if (original.status !== 'read' || original.document.path !== source.resource.path ||
         original.document.revision !== source.revision || readNoteMarkdownHeader(original.document.content).noteId !== source.noteId)
       throw unconfirmed('The selected Note changed before copying. Check the original files again.', 'NOTEBOOK_COPY_SOURCE_CHANGED')
-    const content = rewriteNoteMarkdownCopy(detachNoteForwardingDeclarations(original.document.content), noteId, change.title.trim())
+    const content = prepareNoteCopy(original.document.content, noteId, change.title.trim())
     if (readNoteDocument(content).status !== 'valid') throw unconfirmed('The selected file needs Markdown repair before it can become a new Recall Note.')
     const prepared: NoteHistoryWriteRecord = { eventId, batchId: eventId, sequence: 0, actor, at: Date.now(), operation: 'edit', status: 'prepared',
       noteId, resource, originalResource: resource, requestFingerprint, copy: { operationId, change }, parentEventId: null, baseRevision: null, beforeContent: null,
       revision: noteHistoryRevision(content), content }
     const record = await metadata.recordHistory(prepared)
-    const result = await files.write(owner(resource), { path: resource.path, content, expectedRevision: change.mode === 'adopt' ? source.revision : null },
+    const result = await files.write(owner(resource), { path: resource.path, content, expectedRevision: change.mode === 'adopt' ? source.revision : null,
+      recallCopy: { noteId, ...(change.mode === 'adopt' ? { fromNoteId: source.noteId } : {}) } },
       { actor, beforeWrite: async () => { owner(resource) } })
     if (result.status !== 'written' || result.revision !== record.revision) {
       const rejected = result.status === 'conflict' || result.status === 'error'

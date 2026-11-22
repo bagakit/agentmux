@@ -1,7 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { replacesEditedBlock } from '@agentmux/client-ui/note/note-merge-identity'
 import type { FileWriteContext } from '@agentmux/core'
-import { isNoteMarkdownPath, readNoteDocument, serializeNoteDocument, type NoteDocument } from '@agentmux/client-ui/note/note-document'
+import { isNoteMarkdownPath, prepareNoteCopy, readNoteDocument, serializeNoteDocument, type NoteDocument } from '@agentmux/client-ui/note/note-document'
 import { attributeNoteBlocks } from '@agentmux/client-ui/note/note-provenance'
 import { hydrateNoteProvenance } from '@agentmux/client-ui/note/note-metadata'
 import { noteBlockNeedsAddress, noteContentSchema } from '@agentmux/client-ui/note/note-content-schema'
@@ -100,6 +100,34 @@ export class NoteFileWriter {
   async write(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput, context?: FileWriteContext): Promise<WorkspaceFileWriteResult> { return this.writeOriginal(workspace, input, context) }
   private async writeOrdinaryFile(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput, context?: FileWriteContext): Promise<WorkspaceFileWriteResult> { const result = await this.files.write(workspace, input, context); if (result.status !== 'written') return result; const { fileWitness: _internal, ...receipt } = result; return receipt }
   private async writeOriginal(workspace: WorkspaceRecord, input: WorkspaceFileWriteInput, context?: FileWriteContext, action?: NoteHistoryWriteAction, transferredBlocks?: Record<string, NoteBlockProvenance>): Promise<WorkspaceFileWriteResult> {
+    const copy = input.recallCopy
+    if (copy) {
+      const proposed = readNoteDocument(input.content)
+      if (proposed.status !== 'valid' || proposed.note.noteId !== copy.noteId || !proposed.note.title ||
+          proposed.note.journalDay || proposed.note.kind)
+        return { status: 'error', code: 'NOTEBOOK_COPY_SOURCE_CHANGED', message: 'The proposed file does not confirm an independent Note identity.' }
+      const metadata = this.metadata, title = proposed.note.title
+      const readCatalog = metadata?.read?.bind(metadata)
+      if (!metadata?.runWithWriteLease || !readCatalog) return { status: 'unknown', code: 'NOTEBOOK_COPY_CATALOG_UNAVAILABLE', message: 'The original Files catalog could not be checked before the copy.' }
+      return metadata.runWithWriteLease<WorkspaceFileWriteResult>(async () => {
+        const catalog = await readCatalog()
+        const resource = noteProvenanceResourceKey(resourceOf(workspace, input.path))
+        const registered = copy.fromNoteId ? catalog.pages[copy.fromNoteId] : undefined
+        if (catalog.pages[copy.noteId] || registered && noteProvenanceResourceKey(registered.resource) === resource)
+          return { status: 'error', code: 'NOTEBOOK_COPY_IDENTITY_REGISTERED', message: 'The copy would change a Note identity registered by the original Files owner.' }
+        if (input.expectedRevision !== null) {
+          const current = await this.files.read(workspace, input.path)
+          if (current.status === 'error') return { ...current, status: 'unknown' }
+          if (current.status !== 'read' || current.document.revision !== input.expectedRevision)
+            return { status: 'conflict', observedRevision: current.status === 'read' ? current.document.revision : null }
+          const header = readNoteMarkdownHeader(current.document.content)
+          if (current.document.path !== input.path || header.status !== 'valid' || header.noteId !== copy.fromNoteId ||
+              prepareNoteCopy(current.document.content, copy.noteId, title) !== input.content)
+            return { status: 'error', code: 'NOTEBOOK_COPY_SOURCE_CHANGED', message: 'The original file does not reproduce the proposed copy.' }
+        }
+        return this.writeOrdinaryFile(workspace, input, context)
+      })
+    }
     const submitted = { ...input }, enhanced = input.baseContent !== undefined || input.operationId !== undefined
     // Only the shared-file owner submits an operation-tagged exclusive creation.
     const creating = input.expectedRevision === null && input.baseContent === undefined && typeof input.operationId === 'string'

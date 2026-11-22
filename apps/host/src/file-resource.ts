@@ -21,7 +21,7 @@ export type FileResourcePorts<W extends FileWorkspace> = {
     read(workspace: W, path: string, budget?: WorkspaceFileReadBudget): Promise<FileDocumentReadResult>
     listFiles(workspace: W, path: string, limit?: number, options?: { signal?: AbortSignal }): Promise<FileNameListing>
     readDirectory?(workspace: W, path: string): Promise<import('@agentmux/core/files').FileDirectoryEntry[]>
-    write(workspace: W, input: { path: string; content: string; expectedRevision: string | null; baseContent?: string; operationId?: string },
+    write(workspace: W, input: { path: string; content: string; expectedRevision: string | null; baseContent?: string; operationId?: string; recallCopy?: FileWriteParams['recallCopy'] },
       context?: FileWriteContext): Promise<FileWriteReceipt & { fileWitness?: unknown }>
   }
 }
@@ -77,7 +77,7 @@ export class FileResourceOwner<W extends FileWorkspace> {
     if (['hostId', 'workspaceId', 'workspacePath', 'zoneId', 'zonePath', 'path', 'logicalDirectory'].some(key => resource[key as keyof FileReadResource] !== params.expectedResource[key as keyof FileReadResource])) throw new AgentMuxError('The original File mapping changed. Read that exact file before deciding another save.', 'FILE_RESOURCE_MISMATCH')
     try {
       return { resource, result: publicWrite(await this.ports.files.write(workspace, { path: resource.path, content: params.content, expectedRevision: params.expectedRevision,
-        ...(params.baseContent === undefined ? {} : { baseContent: params.baseContent, operationId: params.operationId! }) }, context)) }
+        ...(params.baseContent === undefined ? {} : { baseContent: params.baseContent, operationId: params.operationId! }), ...(params.recallCopy ? { recallCopy: params.recallCopy } : {}) }, context)) }
     } catch (error) { return { resource, result: { status: 'unknown', code: 'FILE_WRITE_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) } } }
   }
   async create(input: FileCreateParams, context?: FileWriteContext): Promise<FileCreateResult> {
@@ -86,7 +86,7 @@ export class FileResourceOwner<W extends FileWorkspace> {
     const { resource, workspace } = resolved
     if (['hostId', 'workspaceId', 'workspacePath', 'zoneId', 'zonePath', 'path', 'logicalDirectory'].some(key => resource[key as keyof FileReadResource] !== params.expectedResource[key as keyof FileReadResource])) throw new AgentMuxError('The original File mapping changed. Read that exact target before deciding another create.', 'FILE_RESOURCE_MISMATCH')
     try {
-      const result = publicWrite(await this.ports.files.write(workspace, { path: resource.path, content: params.content, expectedRevision: null }, provenance))
+      const result = publicWrite(await this.ports.files.write(workspace, { path: resource.path, content: params.content, expectedRevision: null, ...(params.recallCopy ? { recallCopy: params.recallCopy } : {}) }, provenance))
       if (result.status === 'written') this.ports.effects?.publish({ type: 'created-file', resource, revision: result.revision }, provenance)
       return { resource, result }
     } catch (error) { return { resource, result: { status: 'unknown', code: 'FILE_CREATE_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) } } }

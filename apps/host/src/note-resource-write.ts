@@ -1,11 +1,12 @@
 import type { AgentMuxNotesStorage } from '@agentmux/core/notebook-store'
+import { isNoteMarkdownPath } from '@agentmux/core/note-format'
 import type { FileWorkspace } from './file-resource-model.js'
 import type { WorkspaceFileWriteInput } from './content-types.js'
 import { NOTES_WORKSPACE_ID } from './notes-library.js'
 
 /** Original relocation lease and resource checks, shared by every Note writer. */
 export async function writeOriginalNoteResource<T, W extends FileWorkspace>(storage: AgentMuxNotesStorage, workspace: W, input: Pick<WorkspaceFileWriteInput, 'path'>, save: (owner: W) => Promise<T>): Promise<T> {
-    if (workspace.id !== NOTES_WORKSPACE_ID && !/\.note\.(?:json|md)$/u.test(input.path)) return save(workspace)
+    if (workspace.id !== NOTES_WORKSPACE_ID && !isNoteMarkdownPath(input.path) && !input.path.endsWith('.note.json')) return save(workspace)
     return storage.withLock(async () => {
       const current = await storage.inspect()
       if (current.operation && (workspace.id === NOTES_WORKSPACE_ID || current.operation.resourceChanges.some(change => change.from.workspaceId === workspace.id && change.from.workspacePath === workspace.path && change.from.path === input.path))) throw Object.assign(new Error('The original Notes directory move needs recovery before another Note write. Your draft and existing pages are retained.'), { code: 'NOTEBOOK_BUSY' })

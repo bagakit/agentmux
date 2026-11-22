@@ -1,3 +1,4 @@
+import { isNotebookAddressId } from './notebook-catalog.js'
 import { parseNoteTitleProjection } from './note-title.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
@@ -41,9 +42,10 @@ export type FileDirectoryEntry = { name: string; path: string; isDirectory: bool
 export type FileDirectoryListing = { status: 'directory-listed'; entries: FileDirectoryEntry[]; complete: boolean; partialReason: 'limit' | null }
 export type FileListResult = { resource: FileReadResource | null; result: FileNameListing | FileDirectoryListing | FileReadUnknown }
 /** Save an existing original text file; null revisions/new-file creation are outside this method. */
+export type FileRecallCopy = { noteId: string; fromNoteId?: string }
 export type FileWriteParams = Omit<FileReadParams, 'maxBytes' | 'expectedResource'> & { expectedResource: FileReadResource; content: string; expectedRevision: string;
   /** Both fields are present for an original, durable Note edit; otherwise this remains ordinary CAS. */
-  baseContent?: string; operationId?: string }
+  baseContent?: string; operationId?: string; recallCopy?: FileRecallCopy }
 /** Create one absent file at the exact original read mapping; never overwrite existing bytes. */
 export type FileCreateParams = Omit<FileWriteParams, 'expectedRevision' | 'baseContent' | 'operationId'> & { expectedRevision: null }
 export type FileCreateResult = FileWriteResult
@@ -264,8 +266,8 @@ export function parseFileReadResult(value: unknown, params: FileReadParams): Fil
 }
 
 function parseFileMutationParams(value: unknown, enhanced = false): Record<string, unknown> {
-  const code = 'INVALID_CONTROL_REQUEST', p = rpcRecord(value, ['zoneId', 'spaceId', 'path', 'expectedResource', 'content', 'expectedRevision', ...(enhanced ? ['baseContent', 'operationId'] : [])], code)
-  const { content, expectedRevision, baseContent: _base, operationId: _operation, ...read } = p
+  const code = 'INVALID_CONTROL_REQUEST', p = rpcRecord(value, ['zoneId', 'spaceId', 'path', 'expectedResource', 'content', 'expectedRevision', 'recallCopy', ...(enhanced ? ['baseContent', 'operationId'] : [])], code)
+  const { content, expectedRevision, baseContent: _base, operationId: _operation, recallCopy, ...read } = p
   const original = resource(p.expectedResource, code, true) as FileReadResource
   parseFileReadParams({ ...read, expectedResource: { hostId: original.hostId, workspaceId: original.workspaceId, workspacePath: original.workspacePath } })
   try { parseFileReadResult({ resource: original, result: { status: 'directory' } }, read as FileReadParams) }
@@ -274,6 +276,15 @@ function parseFileMutationParams(value: unknown, enhanced = false): Record<strin
     throw error
   }
   if (typeof content !== 'string') invalid('File content must be text.', code)
+  if (recallCopy !== undefined) {
+    const copy = rpcRecord(recallCopy, ['noteId', 'fromNoteId'], code)
+    const header = readNoteMarkdownHeader(content as string)
+    if (p.baseContent !== undefined || p.operationId !== undefined || !isNoteMarkdownPath(original.path) ||
+        original.logicalDirectory !== undefined || header.status !== 'valid' || header.journalDay !== undefined || header.kind !== undefined ||
+        copy.noteId !== header.noteId || !isNotebookAddressId(copy.noteId) ||
+        (enhanced ? !isNotebookAddressId(copy.fromNoteId) || copy.noteId === copy.fromNoteId : copy.fromNoteId !== undefined))
+      invalid('Recall copy requires an exact original file and a new ordinary Note identity.', code)
+  }
   return p
 }
 export function parseFileWriteParams(value: unknown): FileWriteParams {

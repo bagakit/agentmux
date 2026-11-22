@@ -339,6 +339,7 @@ import { configWithRuntimeBindings, confirmRuntimeConfig, saveRuntimeConfig } fr
 import { originalNativeFileResource, sourceFileNativeHost, type FileActionLocation } from '../shared/source-files.js'
 import { WorkspaceFiles, workspaceFileObserverCount, LOCAL_WORKER_SOURCE } from './workspace-files.js'
 import { NoteFileWriter } from '@agentmux/host/note-file-writer'
+import { recallCopyFiles } from './recall-copy-source.js'
 import { NotebookCopyOwner } from '@agentmux/host/notebook-copy-owner'
 
 import { WorktreeService } from './worktree-service.js'
@@ -1405,9 +1406,10 @@ export async function registerIpc(args: {
   const notebookObservation = createNotebookObservationServices(notebookStore, { files, workspace: id => config.workspaces.find(item => item.id === id),
     recoveryRoots: libraryId => selectedNoteRecoveryRoots(libraryId, config.notes?.recoveryRoots)
   }, () => notesStorageReady)
+  const copyFiles = recallCopyFiles(args.runtime, id => config.hosts.find(host => host.id === id), files)
   const notebookCopy: NotebookCopyOwner<WorkspaceRecord> = new NotebookCopyOwner({
     workspace: id => config.workspaces.find(item => item.id === id), observation: notebookObservation.owner, metadata: notebookStore,
-    files: { read: files.read.bind(files), write: (owner, input, context) => notesStorageOwner.write(owner, input, async actual => { await context?.beforeWrite?.(); return files.write(actual, input) }) }
+    files: { read: copyFiles.read, write: (owner, input, context) => notesStorageOwner.write(owner, input, actual => copyFiles.write(actual, input, context)) }
   })
   const noteFileWriter = new NoteFileWriter(files, { state: async () => { await notesStorageReady; return notebookStore.read() }, readLibrary: async () => { await notesStorageReady; return notebookStore.readLibrary() }, owner: notebookObservation.owner }, notebookStore)
   let noteSharedBlocks: NoteSharedBlockOwner

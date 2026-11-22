@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { NOTE_SCHEMA } from './note-format.js'
 import { recallCardBlocks, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
-import type { NoteSharedMetadata } from '@agentmux/core/note-format'
+import { rewriteNoteMarkdownCopy, type NoteSharedMetadata } from '@agentmux/core/note-format'
 export type { NoteLinkTarget, NoteInlineLinkAttributes } from '@agentmux/core/note-links'
 export type { NoteBlockAuthorship, NoteBlockProvenance } from './note-provenance.js'
 export { detachNoteForwardingDeclarations } from './note-markdown.js'
@@ -14,7 +14,7 @@ export type NoteInclude = { referenceId: string; noteId: string; path: string; w
 export type NoteDocument = { schema: typeof NOTE_SCHEMA; noteId: string; title?: string; journalDay?: string; content: JSONContent } & NoteSharedMetadata
 export type NoteDocumentRead = { status: 'valid'; note: NoteDocument; unanchoredBlockCount: number } | { status: 'invalid'; raw: string; message: string; sourceRange?: NoteSourceRange }
 export { inspectNoteCardSource, noteBlocksFromMessageMarkdown, serializeNoteDocument } from './note-markdown.js'
-import { parseNoteMarkdown, type NoteCardSource } from './note-markdown.js'
+import { detachNoteForwardingDeclarations, parseNoteMarkdown, type NoteCardSource } from './note-markdown.js'
 import { NoteSourceError, validateNoteDocument, type NoteSourceRange } from './note-document-validation.js'
 
 /** Read original Markdown without repairing IDs or resolving a name to a target. */
@@ -27,6 +27,11 @@ export function readNoteDocument(raw: string, options?: { locateSource?: boolean
     return { status: 'invalid', raw, message: error instanceof Error ? error.message : String(error),
       ...(error instanceof NoteSourceError && error.sourceRange ? { sourceRange: error.sourceRange } : {}) }
   }
+}
+
+/** The same independent copy bytes are checked again by an original remote Files owner. */
+export function prepareNoteCopy(raw: string, noteId: string, title: string): string {
+  return rewriteNoteMarkdownCopy(detachNoteForwardingDeclarations(raw), noteId, title)
 }
 
 /** Collect confirmed saved addresses, including any existing shared-block forwarding. */

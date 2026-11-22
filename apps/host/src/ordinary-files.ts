@@ -19,7 +19,7 @@ export { runWorkspaceFileWorker, type WorkspaceFileWorkerRequest } from './works
 
 type LocalExistingPath = { root: string; target: string; identityWithinWorkspace?: boolean }
 type LocalMutablePath = { root: string; parent: string; name: string }
-export type OrdinaryFileWriteInput = { path: string; content: string; expectedRevision: string | null; baseContent?: string; operationId?: string }
+export type OrdinaryFileWriteInput = { path: string; content: string; expectedRevision: string | null; baseContent?: string; operationId?: string; recallCopy?: import('@agentmux/core/files').FileRecallCopy }
 export type OrdinaryFileWriteResult = FileWriteReceipt & { fileWitness?: NoteFileWitness }
 export type OrdinaryWorkspaceFilesOptions = {
   beforeRead?: () => Promise<void>

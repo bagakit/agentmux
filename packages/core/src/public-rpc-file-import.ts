@@ -1,11 +1,12 @@
 import { AgentMuxError } from './errors.js'
+import { isNoteMarkdownPath } from './note-format-metadata.js'
 import { rpcRecord } from './rpc-data.js'
 import { FILE_UPLOAD_MAX_BYTES, parseFileCreateParams, parseFileCreateResult, type FileCreateParams, type FileReadResource } from './public-rpc-files.js'
 
 // Reuse the existing Files transfer budget: bytes expand to base64 in RPC and
 // again in encrypted Relay framing, below its 8 MiB physical buffer budget.
 export { FILE_UPLOAD_MAX_BYTES as FILE_IMPORT_MAX_BYTES } from './public-rpc-files.js'
-export type FileImportParams = Omit<FileCreateParams, 'content'> & {
+export type FileImportParams = Omit<FileCreateParams, 'content' | 'recallCopy'> & {
   operationId: string; byteLength: number; revision: string; dataBase64: string
 }
 export type FileImportResult = { operationId: string; resource: FileReadResource | null; result:
@@ -21,7 +22,7 @@ export function parseFileImportParams(value: unknown): FileImportParams {
   const { operationId, byteLength, revision, dataBase64, ...target } = p
   parseFileCreateParams({ ...target, content: '' })
   if (typeof operationId !== 'string' || !operationId.length || operationId.length > 256 || /[\0\r\n]/u.test(operationId)) fail('Keep one original import operation ID.')
-  if (/\.note\.(?:md|json)$/iu.test(p.path as string)) fail('Create Note content through the original text file writer so its identity and attribution are retained.')
+  if (isNoteMarkdownPath(target.path as string) || /\.note\.json$/iu.test(target.path as string)) fail('Create Note content through the original text file writer so its identity and attribution are retained.')
   if (!Number.isSafeInteger(byteLength) || Number(byteLength) < 0 || Number(byteLength) > FILE_UPLOAD_MAX_BYTES) fail('File import exceeds the existing 4 MiB Files transfer budget.')
   if (typeof revision !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(revision)) fail('The original bytes require their SHA-256 revision.')
   const padding = (3 - Number(byteLength) % 3) % 3
