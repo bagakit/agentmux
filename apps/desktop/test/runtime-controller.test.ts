@@ -491,6 +491,22 @@ describe('RuntimeController configuration transaction', () => {
     } finally { await controller.dispose() }
   })
 
+  it('retains conflicting declarations under the exact Host in Provider observation', async () => {
+    const controller = await configuredController()
+    controller.commit(await controller.prepare({ ...localConfig, hosts: [...localConfig.hosts, remoteHost] }))
+    const [local, remote] = runtimeFixture.FakeClient.instances
+    const [original] = new AgentProviderRegistry().catalog()
+    const first = { ...original!, label: 'Local declaration', executable: 'local-wrapper' }
+    const second = { ...original!, label: 'Remote declaration', executable: 'remote-wrapper' }
+    local!.providers.catalog.mockReturnValue([first])
+    remote!.providers.catalog.mockReturnValue([second])
+    try {
+      await vi.waitFor(() => expect(remote!.connected).toBe(true))
+      const observation = await controller.providerCatalog({ observation: true })
+      expect(observation.catalogsByHost).toEqual({ local: [first], remote: [second] })
+    } finally { await controller.dispose() }
+  })
+
   it('retains each connection observation origin and clears only that boundary through the real Main event consumer', async () => {
     const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
     const renderer = webContentsFixture(), release = controller.attach(renderer)

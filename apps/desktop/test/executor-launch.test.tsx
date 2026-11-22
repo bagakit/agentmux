@@ -18,7 +18,7 @@ beforeEach(async () => {
   const providers = await api.providers.list()
   config = { ...config, executors: { wrapper: { label: 'Review wrapper', providerId: providers[0]!.id,
     command: _historyFixturePath("opt/Agent Tools/wrapper"), args: ['--model', 'literal model', '', 'quote"value', '$HOME'], env: {}, injectAgentMuxGuide: true } } }
-  useAppStore.setState({ config, providerCatalog: providers, executorDetections: {}, hostExecutorInventories: {},
+  useAppStore.setState({ config, providerCatalog: providers, providerCatalogsByHost: { local: providers }, executorDetections: {}, hostExecutorInventories: {},
     detectExecutors: vi.fn(async () => {}), discoverHostExecutors: vi.fn(async () => {}) })
 })
 async function fill(selector: string, value: string) {
@@ -31,6 +31,19 @@ async function fill(selector: string, value: string) {
   })
 }
 function preview() { return dom.container.querySelector('[aria-label="Configured launch preview"]')! }
+it('registration offers only the selected Host declaration for the same Provider ID', async () => {
+  const provider = useAppStore.getState().providerCatalog[0]!
+  const remote = { id: 'remote-project-host', label: 'Remote project', kind: 'ssh' as const, hostname: 'project.example' }
+  const localProvider = { ...provider, label: 'Local provider declaration' }
+  const remoteProvider = { ...provider, label: 'Remote provider declaration' }
+  config = { ...config, hosts: [...config.hosts, remote] }
+  useAppStore.setState({ config, providerCatalog: [localProvider], providerCatalogsByHost: { local: [localProvider], [remote.id]: [remoteProvider] } })
+  await dom.render(<HostExecutorSettings config={config} active destination={{ hostId: remote.id }} />)
+  const button = [...dom.container.querySelectorAll('button')].find(node => node.textContent?.trim() === 'Register command')!
+  await act(async () => button.click())
+  const options = dom.container.querySelectorAll('select[aria-label="Host Executor Provider"] option')
+  expect(Array.from(options, node => node.textContent)).toEqual([remoteProvider.label])
+})
 it('preview: editable executable and argv are adjacent and round-trip draft boundaries through save', async () => {
   const save = vi.fn(async (_next: Record<string, AgentExecutorConfig>) => {})
   await dom.render(<AgentSettingsPane config={config} onSave={save} />)
