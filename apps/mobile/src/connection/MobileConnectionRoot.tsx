@@ -171,6 +171,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         const savedSameOrigin = !native && !deviceAccess && !updating && !pin && !offer &&
           selectedOffer.relay.endpoint === location.host && selectedOffer.relay.useTls === (location.protocol === 'https:')
         let value: AgentMuxHostedClient
+        let currentRelay: (() => ConnectionOffer['relay'] | undefined) | undefined
         let readCurrentWorkface: ReadCurrentDesktopWorkface | undefined
         if (desktopOpening) {
           const prior = admittedDesktop.current
@@ -179,6 +180,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
             if (!prior) void desktopOpening.observeFailures(failures).catch(() => {})
           })
           value = admitted.client
+          currentRelay = admitted.currentRelay
           readCurrentWorkface = admitted.readCurrentWorkface
           try {
             controller.signal.throwIfAborted()
@@ -224,8 +226,10 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           setConnection({ ...observation, paired: true, ...(issue ? { issue } : {}) })
         }
         release = value.onEvent(event => {
-          if (desktopOpening && event.type === 'session-observation-state') {
+          if (deviceAccess && event.type === 'session-observation-state') {
             const diagnostic = event.observation.diagnostic
+            const relay = currentRelay?.()
+            if (relay && binding.current?.client === value) binding.current.relay = relay
             setDesktopReaderUnconfirmed(event.observation.state !== 'ready')
             observation = { state: 'connected', message: '已连接 Mac', ...(diagnostic ? { issue: diagnostic.message } : {}) }
             publish()
@@ -284,10 +288,10 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
     {moduleIssue && <LoadFailure active label="工作面" failure={moduleIssue} onReturn={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，原工作面仍保留。') }} />}
     {metadataPending && observationPanel}
   </main>
-  const gatewayEndpoint = (admittedDesktop.current?.offer ?? offer)?.relay.endpoint
+  const gatewayEndpoint = binding.current?.relay.endpoint ?? (admittedDesktop.current?.offer ?? offer)?.relay.endpoint
   function retryDeviceConnection() {
     const original = binding.current
-    if (!desktopOpening || !original) { retryConnection(value => value + 1); return }
+    if (!deviceAccess || !original) { retryConnection(value => value + 1); return }
     void original.client.connect().catch(cause => {
       if (binding.current !== original) return
       const issue = cause instanceof Error ? cause.message : String(cause)
@@ -297,7 +301,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
   return <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection} prepareReload={prepareReload} native={native}><MobileWebCatalogObservation.Provider value={mobileWeb.observeCatalog}>
     {updatePending ? recovery : App ? <App client={client} connection={connection} platform={platform} native={native} webObservation={mobileWeb.observation} restoreWorkface={restoreWorkface.current}
     {...(focusComposer ? { focusComposer } : {})} {...(deviceAccess && gatewayEndpoint ? { gatewayEndpoint } : {})} connectionPanel={deviceAccess ? deviceAccess(retryDeviceConnection,
-      connection.state === 'connected' && !desktopReaderUnconfirmed, admittedDesktop.current !== undefined) : metadataPending ? observationPanel : connection.paired === false ? undefined : connection.state === 'unavailable'
+      connection.state === 'connected' && !desktopReaderUnconfirmed, binding.current !== null) : metadataPending ? observationPanel : connection.paired === false ? undefined : connection.state === 'unavailable'
         ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button" onClick={() => retryConnection(value => value + 1)}>重新检查连接</button></>
         : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} /> : waiting}
   </MobileWebCatalogObservation.Provider></MobileWebUpdateSafetyProvider>

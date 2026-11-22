@@ -229,7 +229,7 @@ export async function openRelayHostedWorkface<P extends AgentMuxHostedSessionPro
   })
   const routes = createHostedRelayRoutes({ ...options, offer }, options.observeOpeningFailures, savedRelays)
   const opened = await openRelayHostedClient({ ...options, offer }, routes)
-  return { ...opened, failures: routes.takeOpeningFailures(), readCurrentWorkface: routes.readCurrentWorkface }
+  return { ...opened, failures: routes.takeOpeningFailures(), currentRelay: routes.workfaceRelay, readCurrentWorkface: routes.readCurrentWorkface }
 }
 
 async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(

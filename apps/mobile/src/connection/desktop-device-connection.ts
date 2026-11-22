@@ -28,7 +28,7 @@ export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, k
   }
   const originalFailures = (failures: ConnectionFailure<number>[]) =>
     failures.map(failure => ({ ...failure, candidate: originalPosition[failure.candidate]! }))
-  const { client, relay, failures, readCurrentWorkface } = await openRelayHostedWorkface({
+  const { client, relay, failures, currentRelay, readCurrentWorkface } = await openRelayHostedWorkface({
     offer: primary.offer, savedOffers,
     keyPair, signal, sessions: 'summary', ...(opening.expectedRuntimeId ? { expectedRuntimeId: opening.expectedRuntimeId } : {}),
     observeOpeningFailures: failures => observeOpeningFailures(originalFailures(failures)),
@@ -40,7 +40,7 @@ export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, k
     await client.dispose()
     throw new Error('The workface opened on an unrecognized device connection.')
   }
-  return { ...path, client, failures: originalFailures(failures), readCurrentWorkface }
+  return { ...path, client, failures: originalFailures(failures), currentRelay, readCurrentWorkface }
 }
 
 export type ReadCurrentDesktopWorkface = Awaited<ReturnType<typeof openDesktopDeviceWorkface>>['readCurrentWorkface']
