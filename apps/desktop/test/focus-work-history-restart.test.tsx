@@ -40,7 +40,7 @@ function session(id = SID, hostId = 'private-host', runId = `not-controlled-${id
 }
 
 type Harness = Awaited<ReturnType<typeof fixture>>
-async function durable(count = 1, native = false) {
+async function durable(count = 1, native = false, currentSessionId: string | null = null) {
   const h = await fixture(native ? [{ id: 'kept-native', body: 'Original native input', at: NOW - HOUR }] : [], count, { native, retire: false })
   // Project artwork is outside this reading contract. The fixture's Main config deliberately has
   // no workspace catalog; avoid its unrelated unknown-workspace error replacing the read notice.
@@ -61,7 +61,7 @@ async function durable(count = 1, native = false) {
     const contexts = useAppStore(state => selector(state).contexts)
     const config = useAppStore(state => state.config)
     const lanes = useMemo(() => deriveFocusProjectLanes(contexts, config), [contexts, config])
-    return createElement(RecentFocusTimeline, { visible, contexts, lanes, entries: [], currentSessionId: null, onSelect: h.onSelect })
+    return createElement(RecentFocusTimeline, { visible, contexts, lanes, entries: [], currentSessionId, onSelect: h.onSelect })
   }
   const render = async (visible = true, key?: string) => act(async () => h.root.render(createElement(Surface, { visible, ...(key ? { key } : {}) })))
   const global = async (visible = true) => act(async () => h.root.render(<GlobalFocusSurface visible={visible} workspaceOpen={false} onSelectContext={h.onSelect} />))
@@ -135,6 +135,51 @@ it('an existing canonical empty snapshot is known and does not trigger an automa
   const h = await durable()
   useAppStore.setState({ timelines: { [SID]: { agentSessionId: SID, revision: 1, items: [] } } })
   await h.render(); expect(h.calls.timeline).not.toHaveBeenCalled()
+})
+
+it('a mounted track observes a same-Host canonical rebind while its old history request is pending', async () => {
+  const h = await durable(2)
+  const replacement = { ...session('archived-1'), id: SID }
+  let resolveOld!: (snapshot: AgentTimelineSnapshot) => void
+  h.calls.timeline.mockImplementationOnce(() => new Promise(done => { resolveOld = done }))
+  await h.render()
+  expect(h.calls.timeline).toHaveBeenCalledExactlyOnceWith(session().control)
+
+  await act(async () => useAppStore.setState({ sessions: [replacement] }))
+  await h.wait(() => expect(h.intervals()).toEqual([[replacement.control.run.runId, NOW - HOUR, NOW - HOUR / 2, 'state-change']]))
+  expect(h.calls.timeline.mock.calls.map(([control]) => control)).toEqual([session().control, replacement.control])
+
+  await act(async () => resolveOld(h.raw))
+  expect(h.intervals()).toEqual([[replacement.control.run.runId, NOW - HOUR, NOW - HOUR / 2, 'state-change']])
+  expect(useAppStore.getState().agentComposerDrafts[SID]).toBe('Original unsent draft')
+  expect(h.onSelect).not.toHaveBeenCalled()
+})
+
+it('a mounted track keeps work history through unknown identity and rereads on a confirmed canonical rebind', async () => {
+  const h = await durable(2, false, SID)
+  const replacement = { ...session('archived-1'), id: SID }
+  useAppStore.setState({ timelines: { [SID]: { ...h.raw, revision: h.raw.revision + 100 } } })
+  await h.render()
+  expect(h.intervals()).toEqual([[RUN, NOW - HOUR, NOW - HOUR / 2, 'state-change']])
+  expect(h.calls.timeline).not.toHaveBeenCalled()
+
+  await act(async () => useAppStore.setState({ sessions: [] }))
+  expect(h.intervals()).toEqual([[RUN, NOW - HOUR, NOW - HOUR / 2, 'state-change']])
+  expect(h.calls.timeline).not.toHaveBeenCalled()
+
+  let unblock!: () => void
+  h.calls.timeline.mockImplementationOnce(async control => {
+    await new Promise<void>(resolve => { unblock = resolve })
+    return window.agentmux!.sessions.timeline(control)
+  })
+  await act(async () => useAppStore.setState({ sessions: [replacement] }))
+  expect(h.calls.timeline).toHaveBeenCalledExactlyOnceWith(replacement.control)
+  expect(h.intervals()).toEqual([])
+
+  await act(async () => unblock())
+  await h.wait(() => expect(h.intervals()).toEqual([[replacement.control.run.runId, NOW - HOUR, NOW - HOUR / 2, 'state-change']]))
+  expect(useAppStore.getState().agentComposerDrafts[SID]).toBe('Original unsent draft')
+  expect(h.onSelect).not.toHaveBeenCalled()
 })
 
 it('a top-level collapsed timeline postpones the first cold read until explicitly shown', async () => {

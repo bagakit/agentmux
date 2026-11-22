@@ -86,6 +86,22 @@ it('preserves current result content and explicitly labels later prompt/response
   expect(detail()).toBe('Reading the logs'); expect(row().dataset.bucket).toBe('working')
   expect(row().getAttribute('aria-label')).toContain('Last assistant message (timeline)')
 })
+it('does not attribute the old result to a canonical replacement in the same Focus card slot', async () => {
+  const agentSessionId = 'replacement-canonical-session'
+  vi.spyOn(api.sessions, 'timeline').mockResolvedValue(timeline(agentSessionId, []))
+  await updateAgent({ status: { ...base.status, state: 'done' } }); await mount()
+  expect(detail()).toBe('Checking the profile')
+
+  await updateAgent({ control: { ...base.control, agentSessionId } })
+  expect(row().textContent).not.toContain('Checking the profile')
+  expect(row().dataset.bucket).not.toBe('results')
+
+  await act(async () => useAppStore.setState({ timelines: { a: timeline(agentSessionId, [
+    { ...message('assistant_message', 'The replacement result'), agentSessionId }
+  ]) } }))
+  expect(detail()).toBe('The replacement result')
+  expect(row().dataset.bucket).toBe('results')
+})
 it('keeps missing work facts honest and makes the actual activity searchable', async () => {
   await mount(); expect(detail('b')).toBe('No activity details observed'); expect(row('b').dataset.bucket).toBe('working')
   const search = container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!; expect(search).not.toBeNull()
