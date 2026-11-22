@@ -19,7 +19,7 @@ const mutations = {
   ime: [choice, 'if (isImeOwnedKeyboardEvent(event)) { event.stopPropagation(); return }', 'if (false) { event.stopPropagation(); return }'],
   eager: [choiceFocus, "if (!vertical && (target === textInput || (key !== 'Home' && key !== 'End'))) return false\n  const choices = readChoices()",
     "const choices = readChoices()\n  if (!vertical && (target === textInput || (key !== 'Home' && key !== 'End'))) return false"],
-  reopen: [choice, "if (!open) setQuery('')", "if (false) setQuery('')"],
+  reopen: [choice, "setQuery(''); resumeWithoutFocus.current = false", "resumeWithoutFocus.current = false"],
   stale: [candidates, 'if (!isCurrent()) return []\n      setSkills({ scope, value', 'setSkills({ scope, value'],
   rejection: [candidates, 'if (!isCurrent()) return []\n      setSkills(previous', 'setSkills(previous'],
   duplicate: [tools, 'if (hasKnownSkills) void loadSkills().catch(() => {})', 'if (hasKnownSkills) void runAction(discoverSkills)'],
@@ -58,9 +58,9 @@ export default defineConfig({ ...original, esbuild: { jsx: 'automatic' },
       }
     }
     if (name === 'disabled' && path === choice) {
-      const guard = 'if (!current.current.open || trigger.props.disabled) return'
+      const guard = 'if (!current.current.presented || !current.current.open || trigger.props.disabled) return'
       assert.equal(code.split(guard).length - 1, 1, 'Remove disabled eligibility at the real dialog')
-      code = code.replace(guard, 'if (!current.current.open) return')
+      code = code.replace(guard, 'if (!current.current.presented || !current.current.open) return')
     }
     if (process.env.AGENTMUX_COMPOSER_CHOICE_LOADS) appendFileSync(process.env.AGENTMUX_COMPOSER_CHOICE_LOADS, JSON.stringify({ path, sourceSha256: createHash('sha256').update(source).digest('hex'), loadedSha256: createHash('sha256').update(code).digest('hex'), mutant: name ?? null, transformed: source !== code }) + '\n')
     if (code !== source) return { code, map: null }

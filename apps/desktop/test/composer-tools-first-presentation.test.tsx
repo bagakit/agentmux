@@ -79,7 +79,7 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
   expect(tools.dataset.mode).toBe('current')
   const skillTrigger=tools.querySelector<HTMLElement>('[aria-label="Choose a skill"]')!
   await act(async()=>skillTrigger.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse',buttons:0})))
-  await vi.waitFor(()=>expect(skills).toHaveBeenCalledExactlyOnceWith('b'))
+  await vi.waitFor(()=>expect(skills).toHaveBeenCalledExactlyOnceWith('local','b'))
   const query=document.querySelector<HTMLInputElement>('[aria-label="Find skills"]')!
   expect(query).not.toBeNull()
   await act(async()=>{
@@ -87,18 +87,40 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
    query.dispatchEvent(new Event('input',{bubbles:true}))
   })
   expect(document.querySelector('.search-choice__results')?.textContent).toContain('omega')
-  await activate('a');await activate('b')
+  async function leaveOpenSearch(trigger: HTMLElement, input: HTMLInputElement) {
+   await click(trigger)
+   expect(document.activeElement).toBe(input)
+   const before = {...useAppStore.getState().agentComposerDrafts}
+   await activate('a')
+   expect(trigger.closest('[inert]')).not.toBeNull()
+   expect(document.activeElement, 'Switching tabs releases the old query focus').not.toBe(input)
+   expect(document.querySelector('.search-choice'), 'An inactive chooser releases its window portal').toBeNull()
+   await act(async () => {
+    for (const key of ['ArrowDown', 'Enter']) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}))
+   })
+   const activeEditor = region('a').querySelector<HTMLElement>('[contenteditable="true"]')!
+   await act(async () => activeEditor.focus())
+   expect(document.activeElement).toBe(activeEditor)
+   expect(useAppStore.getState().agentComposerDrafts).toEqual(before)
+   await activate('b')
+   const resumed = document.querySelector<HTMLInputElement>('.search-choice input')!
+   expect(resumed).not.toBeNull()
+   expect(document.activeElement, 'Revealing a retained search does not request focus').not.toBe(resumed)
+   expect(useAppStore.getState().agentComposerDrafts).toEqual(before)
+   return resumed
+  }
+  const resumedQuery = await leaveOpenSearch(skillTrigger, query)
   expect(region('b').querySelector('.composer__context'),'Warm Composer retains its context chip').toBe(contextChip)
   expect(region('b').querySelector('.composer__context-card'),'Warm Composer retains its context reading DOM').toBe(contextCard)
   expect(region('b').querySelector('.composer-tools')).toBe(tools)
-  expect(document.querySelector('[aria-label="Find skills"]')).toBe(query)
-  expect(query.value).toBe('omega');expect(tools.dataset.mode).toBe('current')
+  expect(resumedQuery.value).toBe('omega');expect(tools.dataset.mode).toBe('current')
   expect({from:bInput!.editor.state.selection.from,to:bInput!.editor.state.selection.to},'Original rich-editor selection remains through menu and warm navigation').toEqual(selection)
   const omega=[...document.querySelectorAll<HTMLElement>('button[data-choice]')].find(item=>item.textContent?.includes('Original omega skill'))
   await click(omega??null)
   expect(expandSemanticReferences(useAppStore.getState().agentComposerDrafts.b!)).toContain('@/private/omega/SKILL.md')
   const commandTrigger=tools.querySelector<HTMLElement>('[aria-label="Choose a command"]')!
   await act(async()=>commandTrigger.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse',buttons:0})))
+  await leaveOpenSearch(commandTrigger, document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')!)
   const command=[...document.querySelectorAll<HTMLElement>('button[data-choice]')].find(item=>item.textContent?.includes('Read original status'))
   await click(command??null)
   expect(expandSemanticReferences(useAppStore.getState().agentComposerDrafts.b!)).toContain('Exact configured command body')
@@ -122,10 +144,24 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
   expect(region('b').querySelector('[data-native-port="b"]')?.getAttribute('data-run')).toBe(b.control.run.runId)
   expect(port.mounts.b).toBe(1);expect(send).not.toHaveBeenCalled()
   expect(port.retires).toEqual({})
-  expect(initialCosts.launcherTools,'The unchanged default Launcher caller remains eager').toBeGreaterThan(0)
+  expect(initialCosts.launcherTools,'The Workbench mounts the Launcher on its first presentation').toBe(0)
+  await activate('launcher')
+  const launcher = region('launcher')
+  const expandAgents = launcher.querySelector<HTMLButtonElement>('[aria-label="Expand Agents"]')
+  if (expandAgents) await click(expandAgents)
+  const launcherTools = launcher.querySelector<HTMLElement>('.composer-tools')!
+  expect(launcherTools).not.toBeNull()
+  const launcherCommand = launcherTools.querySelector<HTMLButtonElement>('[aria-label="Choose a command"]')!
+  await click(launcherCommand)
+  const launcherQuery = document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')!
+  expect(document.activeElement).toBe(launcherQuery)
+  await activate('a')
+  expect(document.querySelector('.search-choice'), 'Visited Launcher also releases its search portal').toBeNull()
+  expect(document.activeElement).not.toBe(launcherQuery)
+  expect(useAppStore.getState().agentComposerDrafts.b).toBe(editedDraft)
   record({case:'actual-tools-only-dom',initialCosts,afterVisits:{tools:host.querySelectorAll('.composer-tools').length,svg:host.querySelectorAll('svg').length,dom:host.querySelectorAll('*').length},
    backgroundQuestionRejected:true,actualMailboxNotStubbed:true,allPaneAndComposerEditorsRemain:true,originalDOMAndDraftPreserved:true,contextFirstPresentationAndWarmDOM:true,
-   skillLoadAndFilteredMenuQueryWarm:true,skillAndCommandInsertUsable:true,selectionWarm:true,nonemptyDeferredQueueAndCurrentSessionRunPreserved:true,noCoreSend:true,layoutPhaseWarm:true,capturePendingAndCompletionWhileHidden:true,defaultLauncherEager:true,
+   skillLoadAndFilteredMenuQueryWarm:true,skillAndCommandInsertUsable:true,selectionWarm:true,nonemptyDeferredQueueAndCurrentSessionRunPreserved:true,noCoreSend:true,layoutPhaseWarm:true,capturePendingAndCompletionWhileHidden:true,launcherFirstPresentationAndHiddenSearch:true,
    isolation:'Actual WorkspaceWorkbench/SessionPane/AgentSessionComposer/SessionMailbox/AgentComposerTools and maintained rich editor, no substitutes. Only native terminal port and skill/capture host calls controlled; no live App or allocation-byte claim.'})
   expect(initialCosts.agentTools,'Only never-presented agent Tools DOM should defer; real Pane/editor/mailbox stay mounted').toBe(1)
  }finally{captureDone();await act(async()=>root.unmount());host.remove();document.getElementById('agentmux-window-overlay-host')?.remove();useAppStore.setState(initial,true);vi.restoreAllMocks();vi.unstubAllGlobals()}
