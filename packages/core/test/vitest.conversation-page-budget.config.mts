@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import original from './vitest.conversation-resilience.config.mts'
+import { conversationSourceAliases } from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, [string, string]> = {
@@ -15,7 +16,8 @@ const mutations: Record<string, [string, string]> = {
     "entryBytes({ ...fragment, dataBase64: buffer.subarray(offset, offset + length).toString('base64') })"],
   'rehash-fragment-replay': ['wireDigests.get(unit) ?? hash(buffer)', 'hash(buffer)']
 }
-export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-budget', plugins: [...original.plugins ?? [], {
+export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-budget',
+  resolve: { ...original.resolve, alias: { ...original.resolve.alias, ...conversationSourceAliases } }, plugins: [...original.plugins ?? [], {
   name: 'original-reader-page-budget-work', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     if (path !== 'packages/core/src/conversation-reader.ts') return
