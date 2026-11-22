@@ -249,7 +249,9 @@
 .activity-feed__reading-header:not([data-has-ruler]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); }
 .activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__empty-reading { grid-column: 1; min-width: 0; padding: var(--sp-6) var(--sp-4); }
 .activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__reading { grid-column: 1; min-width: 0; }
-.activity-feed__reading-header:not([data-has-ruler]) > .reading-find__floating-trigger { position: static; grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: var(--sp-1); }
+.activity-feed__reading-header:not([data-has-ruler]) > .reading-find__floating-trigger { position: static; grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: var(--sp-1); }
+.activity-feed__reading-header:not([data-has-ruler])[data-reading-interrupted] { align-items: center; padding-block: var(--sp-1); }
+.activity-feed__reading-header[data-reading-interrupted] > .activity-feed__reading-service { grid-column: 1; grid-row: 1; padding-inline: 0; }
 
 /* The original read owns the shared Region surface. While it is pending the scene is a
    transparent field over the whole reading area; the original tools stay above it in
@@ -258,18 +260,16 @@
 .activity-feed[data-initial-reading] > :not([data-initial-reading]),
 .activity-feed__empty-reading[data-loading-phase='loading'] ~ * { z-index: 1; }
 .activity-feed__reading-header[data-initial-reading] { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr); align-items: stretch; }
-.activity-feed__reading-header[data-initial-reading] > .reading-find__floating-trigger { grid-row: 1; }
 .activity-feed__reading-header[data-initial-reading] > .activity-feed__reading { grid-row: 1; }
 .activity-feed__empty-reading.full-page-loading--region { color: var(--text-2); font: var(--fs-meta)/1.5 var(--font-sans); }
 .activity-feed__empty-reading.full-page-loading--region[data-loading-intro] { animation: none; }
 .activity-feed__empty-reading.full-page-loading--region .full-page-loading__stage { display: contents; }
-.activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__empty-reading[data-loading-phase='loading'] { grid-column: 1 / -1; grid-row: 2; min-height: 0; padding: 0; }
-.activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__empty-reading[data-loading-phase='loading'] { position: absolute; inset: 0; z-index: 0; background: none; pointer-events: none; }
+.activity-feed__reading-header:not([data-has-ruler]) > .activity-feed__empty-reading[data-loading-phase='loading'] { position: absolute; inset: 0; z-index: 0; min-height: 0; padding: 0; background: none; pointer-events: none; }
 .activity-feed__empty-reading[data-loading-phase='loading']::before { content: none; }
-.activity-feed__empty-reading[data-loading-phase='failed'] { height: auto; background: none; justify-items: start; }
-.activity-feed__empty-reading[data-loading-phase='failed']::before { content: none; }
-.activity-feed__reading-service { flex-wrap: wrap; padding: var(--sp-2) var(--sp-4); }
-.activity-feed__reading-header > .activity-feed__reading-service { grid-column: 1 / -1; }
+.activity-feed__reading-service { padding-inline: var(--sp-4); }
+.activity-feed__reading-service .service-disclosure__summary { color: var(--text-2); }
+.conversation-reading-retry { display: inline-flex; align-items: center; gap: var(--sp-1); white-space: nowrap; }
+.conversation-reading-retry[aria-busy='true'] { opacity: 1; }
 .conversation-read-issues { display: grid; gap: var(--sp-4); min-width: 0; }
 .conversation-read-issues__source { display: grid; justify-items: start; gap: var(--sp-2); min-width: 0; padding-top: var(--sp-3); border-top: 1px solid var(--line-soft); }
 .conversation-read-issues__source > strong { color: var(--text-2); font-weight: 500; }

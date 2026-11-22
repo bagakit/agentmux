@@ -1,4 +1,3 @@
-import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteActivityConversation } from './MoteActivityConversation'
 import { CapturedProcessRecord } from '@agentmux/client-ui/components/CapturedProcessRecord'
 import { conversationItemRef, conversationRecordId } from '@agentmux/core/conversation'
@@ -35,9 +34,7 @@ import { conversationQuote } from '../lib/conversation-quote'
 import { terminalLinkPreviewAnchor } from '../lib/terminal-link-gesture'
 import { type LinkClickModifiers, type OpenWorkspaceFile } from '@agentmux/client-ui/components/AgentMarkdown'
 import type { ReadPastedImage } from '@agentmux/client-ui/components/ConversationImage'
-import { FullPageLoadingSurface } from './FullPageLoadingSurface'
-import { ConversationLoadingFlow } from './ConversationLoadingFlow'
-import { ConversationReadFailure, type ConversationReadIssue } from './ConversationReadFailure'
+import { ConversationReadingFeedback, type ConversationReadIssue } from './ConversationReadingFeedback'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
 import { ConversationReadingRuler, type ConversationVisibleShells } from './ConversationReadingRuler'
@@ -830,7 +827,8 @@ export function ActivityView({
   const readPending = readingEnabled && readingWindow.loading
   const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
-  const hasReadContent = hasUserMessages || hasNativeRecords || hasItems || rulerRecords.length > 0
+  const hasRecords = hasUserMessages || hasNativeRecords || hasItems
+  const hasReadContent = hasRecords || rulerRecords.length > 0
   const readingIssues: ConversationReadIssue[] = []
   if (readingWindow.error || !hasReadContent && readingWindow.automaticReadError) readingIssues.push({
     id: 'conversation-records', label: 'Conversation records',
@@ -841,31 +839,24 @@ export function ActivityView({
     id: 'question-answers', label: 'Current question answers', reasons: [(answers.error ?? answers.observationError)!.message],
     loading: answers.loading, retryLabel: 'Retry current question answers', retry: answers.retry
   })
-  const emptyReadFailed = Boolean(readingWindow.error || readingWindow.automaticReadError)
-  const readingServiceScope = JSON.stringify(['conversation-reading', executionHostId, sessionId, conversationReading?.identity])
-  const fullReadFailure = Boolean(conversationReading && !hasReadContent && readingIssues.length)
-  const awaitingFirstFrame = !hasReadContent && !emptyReadFailed && !earlierReadPending && initialReadPending
-  const initialReading = awaitingFirstFrame && !fullReadFailure
+  const readFailure = conversationReading && readingIssues.length > 0 ? <ConversationReadingFeedback phase="interrupted"
+    scope={JSON.stringify(['conversation-reading', executionHostId, sessionId, conversationReading.identity])}
+    issues={readingIssues} hasContent={hasReadContent} visible={readingEnabled} /> : null
+  const emptyInterruption = Boolean(readFailure && !hasReadContent)
+  const initialReading = !hasReadContent && !readFailure && !earlierReadPending && initialReadPending
   const initialReadingInFeed = initialReading && (!moteConversation || !moteMainService)
-  const emptyReadStatus = fullReadFailure ? <ConversationReadFailure scope={readingServiceScope} issues={readingIssues}
-    hasContent={false} visible={readingEnabled} /> : !hasReadContent && !earlierReadPending && (initialReadPending || emptyReadFailed) ? (
-    <FullPageLoadingSurface className="activity-feed__empty-reading" scope="region"
-      phase={emptyReadFailed ? 'failed' : 'loading'} eyebrow="Conversation reading"
-      title={emptyReadFailed ? 'Reading interrupted' : 'Reading conversation…'} detail="">
-      {!emptyReadFailed ? <ConversationLoadingFlow visible={readingActive} /> : null}
-      <div className="activity-feed__reading-caption">
-        <strong>{emptyReadFailed ? 'Reading interrupted' : 'Reading conversation…'}</strong>
-        {emptyReadFailed ? <span>Retry the source above to continue reading.</span> : null}
-      </div>
-    </FullPageLoadingSurface>
-  ) : null
+  const emptyReadStatus = initialReading ? <ConversationReadingFeedback phase="opening" visible={readingActive} />
+    : emptyInterruption && !moteConversation ? readFailure : null
+  const hasEarlier = emptyInterruption ? !readingWindow.loading && readingWindow.canReadDirection('earlier')
+    : Boolean(readingWindow.hasMore || readingWindow.automaticReadError)
+  const hasNewer = emptyInterruption ? !readingWindow.loading && readingWindow.canReadDirection('newer') : readingWindow.hasNewer
   // Reading navigation belongs to the message flow; the ruler keeps temporal facts only.
-  const readingEntry = conversationReading && (readingWindow.hasMore || readingWindow.capturedHasMore || readingWindow.automaticReadError || readingWindow.hasNewer ||
+  const readingEntry = conversationReading && (hasEarlier || hasNewer ||
     conversationReading.opened && conversationReading.onClose || readingAction || conversationReading.nativeSourceFacts?.nativeConfirmation) ? (
     <div ref={earlierRef} className="activity-feed__reading" data-conversation-reading={readingWindow.historical ? 'earlier' : 'current'}>
       <div className="activity-feed__reading-entry">
-        <ConversationDirectionActions progress={directionProgress} hasEarlier={Boolean(readingWindow.hasMore || readingWindow.capturedHasMore || readingWindow.automaticReadError)}
-          hasNewer={readingWindow.hasNewer} disabled={readingWindow.loading && !readingWindow.coverageLoading || !conversationReading.enabled}
+        <ConversationDirectionActions progress={directionProgress} hasEarlier={hasEarlier}
+          hasNewer={hasNewer} disabled={readingWindow.loading && !readingWindow.coverageLoading || !conversationReading.enabled}
           pending={earlierReadPending} error={readingWindow.automaticReadError?.message ?? null}
           earlier={readingWindow.automaticReadError ? readingWindow.retry : readEarlierRecords} newer={readNewerRecords} />
         {conversationReading.nativeSourceFacts?.nativeConfirmation ? <>
@@ -884,9 +875,7 @@ export function ActivityView({
   ) : null
   const originalReadNotice = <>
     {readingNotice}
-    {conversationReading ? (!fullReadFailure || moteConversation) && readingIssues.length > 0 ? <ConversationReadFailure
-      scope={readingServiceScope} issues={readingIssues} visible={readingEnabled} /> : null : readingWindow.error ? <div role="status" className="activity-feed__read-notice"><span>{readingWindow.error}</span>
-      <Button type="button" disabled={readingWindow.loading} onClick={readingWindow.retry}>{readingWindow.retryLabel}</Button></div> : null}
+    {!emptyInterruption || moteConversation ? readFailure : null}
   </>
   const readNotice = moteMainService ? null : originalReadNotice
   const collapseTraces = (nativeHistoryPage?.items.some(item => item.contentParts.some(part =>
@@ -912,7 +901,8 @@ export function ActivityView({
 
   // A recent source update can lead the committed window for one render. It is
   // independent of the reader's position and must not flash a scroll affordance.
-  const needsReturnToLatest = showJump && (!atLoadedTail || readingWindow.currentOutside) || readingWindow.historical || readingWindow.held || Boolean(readingWindow.error)
+  const needsReturnToLatest = !emptyInterruption && (showJump && (!atLoadedTail || readingWindow.currentOutside)
+    || readingWindow.historical || readingWindow.held || Boolean(readingWindow.error))
   const currentActionLabel = readingWindow.error ? '读取当前记录' : '滚动到最新'
   const latestControl = needsReturnToLatest ? (
     <div className="activity-feed__latest-layer" data-conversation-current-entry>
@@ -924,9 +914,9 @@ export function ActivityView({
   ) : null
 
   const renderReadingHeader = (tools: ReactNode, rulerContent?: ReactNode): JSX.Element => {
-    const moteInitialReading = moteConversation && awaitingFirstFrame
+    const moteInitialReading = moteConversation && initialReading
     const header = <div key="reading-header" className="activity-feed__reading-header" data-has-ruler={rulerContent ? 'true' : undefined}
-      data-initial-reading={initialReading && !moteConversation || undefined}>
+      data-initial-reading={initialReading && !moteConversation || undefined} data-reading-interrupted={emptyInterruption || undefined}>
       {moteMainService ? originalReadNotice : null}
       {rulerContent ?? (moteInitialReading ? null : emptyReadStatus)}
       {readingEntry}
@@ -967,11 +957,17 @@ export function ActivityView({
     </div>
   )
 
-  if (compactUnavailable && fullReadFailure) {
-    return <div className="activity-feed--compact-unavailable">{emptyReadStatus}</div>
+  if (compactUnavailable && emptyInterruption) {
+    return <div className="activity-feed--compact-unavailable">{readFailure}</div>
   }
 
-  if (capability === 'unavailable' && !hasUserMessages && !hasItems && !hasNativeRecords) {
+  if (!hasRecords) {
+    let emptyBody: ReactNode = null
+    if (!initialReading && !emptyInterruption) {
+      if (capability === 'unavailable') emptyBody = <div className="activity-feed__empty">This executor does not provide structured activity. Terminal remains available.</div>
+      else if (!showEmptyState(displayState, items)) emptyBody = <WorkingIndicator active={activitySemantic === 'active'} />
+      else if ((!readPending || hasAcceptedFrame) && !readingWindow.error) emptyBody = <div className="activity-feed__empty">No structured activity yet. Terminal remains available.</div>
+    }
     return renderSurface(findTrigger => (
       <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
@@ -979,37 +975,7 @@ export function ActivityView({
         <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
         {fileReferenceNotice}
         {renderReadingHeader(findTrigger)}
-        {renderMoteBody(() => !emptyReadStatus ? <div className="activity-feed__empty">
-          This executor does not provide structured activity. Terminal remains available.
-        </div> : null, true)}
-      </div>
-    ))
-  }
-  if (!hasItems && !hasUserMessages && !hasNativeRecords && showEmptyState(displayState, items)) {
-    return renderSurface(findTrigger => (
-      <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
-        onWheel={handleReadingWheel}>
-        {readNotice}
-        <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
-        {fileReferenceNotice}
-        {renderReadingHeader(findTrigger)}
-        {renderMoteBody(() => !emptyReadStatus && (!readPending || hasAcceptedFrame) && !readingWindow.error ? <div className="activity-feed__empty">
-          No structured activity yet. Terminal remains available.
-        </div> : null, true)}
-      </div>
-    ))
-  }
-  // 正在想、但首行还没落地：显示"在进行"而不是空状态。一个正在工作的东西显示成空，
-  // 比慢更糟——用户会以为自己没发出去，然后再发一遍。
-  if (!hasUserMessages && !hasItems && !hasNativeRecords) {
-    return renderSurface(findTrigger => (
-      <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
-        onWheel={handleReadingWheel}>
-        {readNotice}
-        <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
-        {fileReferenceNotice}
-        {renderReadingHeader(findTrigger)}
-        {renderMoteBody(() => !emptyReadStatus ? <WorkingIndicator active={activitySemantic === 'active'} /> : null, true)}
+        {renderMoteBody(() => emptyBody, true)}
       </div>
     ))
   }

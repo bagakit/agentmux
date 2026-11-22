@@ -125,7 +125,7 @@ export function ServiceNoticeDisclosure({ scope, notices, available = true, comp
       popoverTarget={id} popoverTargetAction="toggle"
       onPointerDown={rememberFocus} onClick={positionDetails}>
       <ThemeStatusInfoIcon size={14} aria-hidden="true" />
-      {!compact && (inbox.unread.length || persistentTitle) ? <span className="service-disclosure__summary"
+      {persistentTitle || !compact && inbox.unread.length ? <span className="service-disclosure__summary"
         role={inbox.unread.length ? 'status' : undefined} aria-live={inbox.unread.length ? 'polite' : undefined}>{heading}</span> : null}
       {notices.length > 1 ? <span className="service-disclosure__count">{notices.length}</span> : null}
     </button>

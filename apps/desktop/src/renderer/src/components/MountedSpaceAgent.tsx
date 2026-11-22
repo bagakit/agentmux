@@ -18,7 +18,7 @@ import { usePendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { SourceComposerRecovery } from './SourceComposerRecovery'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
-import { ConversationReadFailure } from './ConversationReadFailure'
+import { ConversationReadingFeedback } from './ConversationReadingFeedback'
 import { sourceMemberProgress, sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
 
 /** One exact member reader. Full Session facts stay here, never in the observer's Session map. */
@@ -207,7 +207,7 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
           conversationReading={{ reference: { hostId: 'local', agentSessionId: target.target.agentSessionId }, identity: conversationIdentity, port: conversation,
             enabled: visible && mode === 'activity', readCaptured: true,
             consumer: { regionId: target.target.regionId, visible, activityShown: mode === 'activity', viewMode: mode } }} />
-          : conversationIssue ? <ConversationReadFailure scope={readingKey} hasContent={false} visible={visible && mode === 'activity'}
+          : conversationIssue ? <ConversationReadingFeedback phase="interrupted" scope={readingKey} hasContent={false} visible={visible && mode === 'activity'}
             issues={[{ id: 'original-conversation', label: 'Original conversation source', reasons: [conversationIssue], loading: false,
               retryLabel: 'Retry original reading', retry: () => retryReading(value => value + 1) }]} />
             : <FullPageLoadingSurface scope="region" visible={visible && mode === 'activity'} phase="loading"
