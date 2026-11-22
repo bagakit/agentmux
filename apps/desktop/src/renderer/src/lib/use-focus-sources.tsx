@@ -147,7 +147,8 @@ const MemberReader = memo(function MemberReader({ candidate, visible, publish, r
         if (pending) return pending
         if (attemptedEpoch === epoch) return Promise.resolve()
         const requested = epoch; attemptedEpoch = requested
-        pending = readSourceConversationRecap(port, candidate.sid, controller.signal).then(reading => emit({ reading, readingIssue: undefined }))
+        const publish = (reading: Awaited<ReturnType<typeof readSourceConversationRecap>>) => emit({ reading, readingIssue: undefined })
+        pending = readSourceConversationRecap(port, candidate.sid, controller.signal, publish).then(publish)
           .catch(cause => emit({ readingIssue: String(cause instanceof Error ? cause.message : cause) }))
           .finally(() => { pending = undefined; if (!controller.signal.aborted && requested !== epoch) void readConversation() })
         return pending

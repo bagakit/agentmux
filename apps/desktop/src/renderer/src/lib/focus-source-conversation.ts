@@ -68,7 +68,8 @@ export function sourceConversationPort(surface: SpaceMountReadingSurface, agentS
 }
 
 /** Reuse Core's original framed-window assembly and presentation adapter. */
-export async function readSourceConversationRecap(port: ConversationReadApi, agentSessionId: string, signal: AbortSignal) {
+export async function readSourceConversationRecap(port: ConversationReadApi, agentSessionId: string, signal: AbortSignal,
+  onOpening?: (reading: ReturnType<typeof projectConversationWindow>) => void) {
   let cursor: string | undefined, pending: ConversationWindowAssembly | undefined, view: string | null = null
   try {
     for (;;) {
@@ -77,7 +78,14 @@ export async function readSourceConversationRecap(port: ConversationReadApi, age
         ...(cursor ? { cursor } : {}) }, { signal })
       view = page.window.view ?? page.window.replay ?? view
       const consumed = consumeConversationWindowPage(page, pending)
-      if (consumed.kind === 'complete') return projectConversationWindow(consumed.snapshot)
+      if (consumed.kind === 'complete') {
+        const opening = consumed.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+        const reading = projectConversationWindow(consumed.snapshot)
+        if (!opening?.continuation) return reading
+        onOpening?.(reading)
+        pending = undefined; cursor = opening.continuation
+        continue
+      }
       pending = consumed.pending; cursor = page.nextCursor ?? undefined
     }
   } finally {

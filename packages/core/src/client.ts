@@ -3797,7 +3797,7 @@ export class AgentMuxClient {
     const source = selected ?? (descriptor.history?.nativeHandle?.kind === 'provider'
       ? { providerId: descriptor.history.nativeHandle.providerId, nativeSessionId: descriptor.history.nativeHandle.sessionId } : undefined)
     let captureInput: ReturnType<AgentMuxClient['readInputConversationCut']> | undefined
-    const readInputCut = () => captureInput ??= this.readInputConversationCut(input.agentSessionId, options.signal)
+    const readInputCut = (signal = options.signal) => captureInput ??= this.readInputConversationCut(input.agentSessionId, signal)
     const applyInputCut = (stream: AgentCapturedTimelineStream, cut: Awaited<ReturnType<typeof readInputCut>> | undefined) => {
       if (!cut) {
         const { inputJournal: _synchronizedJournal, ...committed } = stream
@@ -3817,13 +3817,15 @@ export class AgentMuxClient {
         const page = await this.store.readCapturedHistory(input.agentSessionId, query)
         return { ...page, stream: applyInputCut(page.stream, cut) }
       },
-      ...(openingStore ? { capturedOpening: async (limit: number) => {
-        const cut = committedInput ? undefined : await readInputCut()
+      ...(openingStore ? { capturedOpening: async (limit: number, signal = options.signal) => {
+        const cut = committedInput ? undefined : await readInputCut(signal)
+        signal?.throwIfAborted()
         const opening = await (held?.captured ? held.captured() : openingStore[readCapturedHistoryOpening](input.agentSessionId, limit))
+        signal?.throwIfAborted()
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
-      nativePage: (cursor, limit) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(options.signal ? { signal: options.signal } : {}) }, source, true,
+      nativePage: (cursor, limit, signal = options.signal) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(signal ? { signal } : {}) }, source, true,
         active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,
@@ -3927,9 +3929,10 @@ export class AgentMuxClient {
       else if (writerEnded) pendingNativeEnd = true
       else pendingCaptured = true
     }
+    let unbindOpening = () => {}
     const dispose = () => {
       if (disposed) return
-      disposed = true; unsubscribe(); native?.closed?.removeEventListener('abort', nativeEnded); native?.dispose()
+      disposed = true; unbindOpening(); unsubscribe(); native?.closed?.removeEventListener('abort', nativeEnded); native?.dispose()
       diagnostic?.recorder.record({ phase: 'source-watch-closed', reason: 'disposed', sourceHostId: ref.hostId })
       diagnostic?.recorder.record({ phase: 'consumer-ended', reason: 'disposed' })
       diagnostic?.recorder.flush('release'); diagnostic?.end()
@@ -3997,6 +4000,7 @@ export class AgentMuxClient {
           if (!observationFailureReported) unavailable(error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE', error instanceof Error ? error.message : 'Native observation is unavailable; explicit reading remains available.')
         }
       }
+      if (input.view) unbindOpening = this.conversationReadState.observeOpening(input.view, ref, invalidate)
       if (pendingCaptured) invalidate('captured')
       if (pendingNativeEnd) invalidate('native')
       controller.signal.throwIfAborted()

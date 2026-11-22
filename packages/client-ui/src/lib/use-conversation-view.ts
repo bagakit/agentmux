@@ -2,7 +2,7 @@ import { readConversationProcessDetail } from './read-conversation-process-detai
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { consumeConversationWindowPage, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly,
+import { conversationOpeningRefinesScope, consumeConversationWindowPage, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly,
   type ConversationVersionedAnchor, type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
   type ConversationObservationHandle, type ConversationReadOptions, type ConversationRef } from '@agentmux/core/conversation'
 import type { AgentMuxClient } from '@agentmux/core'
@@ -244,7 +244,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
     }
     const bind = async (snapshot: ConversationWindowSnapshot, isCurrent: () => boolean, recover: boolean, attemptId: string,
       requestSignal: AbortSignal, deferInstallation: boolean): Promise<PreparedObservation | undefined> => {
-      if (current.handle && !current.handle.closed.aborted && current.observed?.frame.windowId === snapshot.window.id && !(recover && current.failures.size)) return
+      if (current.handle && !current.handle.closed.aborted && current.observed?.frame.windowId === snapshot.window.id &&
+          current.handle.scope.sources.every(source => snapshot.scope.sources.some(next => conversationSourceKey(source) === conversationSourceKey(next))) && !(recover && current.failures.size)) return
       const failures = new Map<string, Error>()
       let handle: ConversationObservationHandle | null = null, opening = true, disposed = false
       const openingController = new AbortController()
@@ -357,7 +358,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (deferInstallation) return prepared
       prepared.install()
     }
-    const qualifyFirstSource = async (seed: Pick<ConversationWindowSnapshot, 'hostId' | 'sourceHostId' | 'agentSessionId' | 'scope'>,
+    const qualifyFirstSource = async (seed: Pick<ConversationWindowSnapshot, 'hostId' | 'sourceHostId' | 'agentSessionId' | 'scope'> & { view: string; frontier: ConversationWindowSnapshot['window']['checkpoint']['frontier'] },
       source: CurrentSourceObservation, watch: Promise<unknown>) => {
       let transferred = false
       try {
@@ -366,11 +367,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
         const next = observedNativeSource(discovered, seed)
         if (!next || !discovered || !alive() || !accepted || accepted.sourceHostId !== seed.sourceHostId ||
           accepted.scope.sources.length !== seed.scope.sources.length || !accepted.scope.sources.every(value =>
-            seed.scope.sources.some(original => conversationSourceKey(value) === conversationSourceKey(original)))) return
+            seed.scope.sources.some(original => conversationSourceKey(value) === conversationSourceKey(original))) &&
+            !(accepted.window.id === seed.view && conversationOpeningRefinesScope(seed.frontier, accepted.window.checkpoint.frontier))) return
         const original = seed.scope.sources.find(value => value.kind === 'native')
         const sameNative = Boolean(original && conversationSourceKey(original) === conversationSourceKey(next))
-        if (sameNative && accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return
-        const captured = seed.scope.sources.find(value => value.kind === 'captured')
+        if (sameNative && (accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native') ||
+            accepted.coverage.some(entry => entry.source.kind === 'native' && entry.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')))) return
+        const captured = accepted.scope.sources.find(value => value.kind === 'captured')
         const capturedKey = captured ? conversationSourceKey(captured) : null
         if ((!original || sameNative) && capturedKey && source.intent === current.intent && !current.historical && !current.held &&
           discovered.scope.sources.some(value => conversationSourceKey(value) === capturedKey)) {
@@ -402,7 +405,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         if (firstViewWatch === opening) firstViewWatch = null
         if (settle && current.dirty) schedule()
       })
-      return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope }, source, watch) : watch
+      return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope, view: snapshot.window.id, frontier: snapshot.window.checkpoint.frontier }, source, watch) : watch
     }
     const read = (kind: Operation, selection: Selection = {}, recoverObservation = false, readOptions: ViewReadOptions = {}): Promise<void> => {
       if (!alive() || readOptions.signal?.aborted) return Promise.resolve()
@@ -569,7 +572,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
             // Exact Host, source epoch and view identity precede revision arithmetic.
             if (complete.hostId !== prior.hostId || complete.sourceHostId !== prior.sourceHostId || complete.agentSessionId !== prior.agentSessionId ||
               (kind !== 'reopen' && complete.window.id !== prior.window.id) || complete.scope.sources.length !== prior.scope.sources.length ||
-              complete.scope.sources.some(source => !prior.scope.sources.some(original => conversationSourceKey(source) === conversationSourceKey(original))))
+              complete.scope.sources.some(source => !prior.scope.sources.some(original => conversationSourceKey(source) === conversationSourceKey(original))) &&
+              !(kind === 'changes' && complete.window.revision > prior.window.revision && conversationOpeningRefinesScope(prior.window.checkpoint.frontier, complete.window.checkpoint.frontier)))
               throw Object.assign(new Error('The original conversation scope changed. Its displayed frame and position are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
             if (kind !== 'reopen' && complete.window.revision < prior.window.revision) throw Object.assign(new Error('This response predates the accepted conversation frame. Its displayed originals are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           }
