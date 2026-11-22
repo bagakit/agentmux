@@ -390,9 +390,9 @@ function DesktopApp() {
   }, [moteFloating.open, moteFloating.preview, moteFloating.targetTopicId, moteFloating.targetTabId, moteFloating.reference, moteFloating.agentTarget, moteFloating.targetAgent, moteFloating.conversationIntent, moteFloating.conversationEntry,
     tabs, layouts, agentFocus.pmo.sessionId, moteProjection, selectMoteReference])
   const [focusWorkfaceView, setFocusWorkfaceView] = useState<'tab' | 'region' | 'closed' | 'unconfirmed'>('tab')
-  const selectFocusReference = useCallback<WorkbenchProjection['onSelect']>(reference => {
+  const selectFocusReference = useCallback((reference: WorkbenchProjectionSelection, level?: 'tab' | 'region') => {
     if (!useAppStore.getState().selectMainRegion(reference, workbenchSpaceSelection)) return false
-    setFocusWorkfaceView(value => value === 'region' ? 'region' : 'tab')
+    setFocusWorkfaceView(value => level ?? (value === 'region' ? 'region' : 'tab'))
     return true
   }, [workbenchSpaceSelection])
   const selectFocusContext = useCallback((id: string, reference?: WorkbenchProjectionSelection) => {
@@ -992,7 +992,7 @@ function DesktopApp() {
                     : recallVisible ? <SurfaceLoadNotice name="Recall" detached={recallDetached} failure={recallEntry?.status === 'failed' ? recallEntry : undefined} /> : null}
                 </WorkbenchSurfaceHost>
               </div>
-              {FocusSurface ? <FocusSurface visible={focusVisible} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
+              {FocusSurface ? <FocusSurface visible={focusVisible} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
                 : focusVisible ? <SurfaceLoadNotice name="Focus" failure={focusEntry?.status === 'failed' ? focusEntry : undefined} /> : null}
               {mainSurface === 'board' ? GoalsSurface ? <GoalsSurface />
                 : goalsVisible ? <SurfaceLoadNotice name="Goals" failure={goalsEntry?.status === 'failed' ? goalsEntry : undefined} /> : null : null}
