@@ -15,6 +15,9 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+import { moteAgent, moteTopic, scratchWorkspace } from './fixtures/mote-workface'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
+import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import * as focusSearch from '../src/renderer/src/lib/focus-search'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
@@ -94,9 +97,18 @@ it('missing friendly metadata keeps technical defaults in details instead of pro
  const location = { address: 'original-address', name: 'original-tab', kind: 'agent', sessionId: 'original-session', reference: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'original-tab', regionId: 'original-region' } }
  await dom.render(<FocusSearchLocations result={result({ locations: [location], sources: [source('host-a')] })} onSelect={() => {}} describeLocation={() => 'Original source'} nameLocation={() => ''} nameSource={() => 'retained-shared'} />)
  expect(dom.container.querySelector('.focus-location-choice strong')?.textContent).toBe('Agent')
+ expect(dom.container.querySelector('.focus-location-choice small')?.textContent).toBe('Original source')
  expect(dom.container.querySelector('[data-focus-search-result="conversation"] strong')?.textContent).toBe('Recorded conversation')
  expect(dom.container.querySelector('[data-focus-search-result="location"] details')?.textContent).toContain('original-tab')
  expect(dom.container.querySelector('[data-focus-search-result="conversation"] details')?.textContent).toContain('retained-shared')
+ const toggle = dom.container.querySelector<HTMLButtonElement>('.focus-search-results__toggle')!
+ expect(toggle.getAttribute('aria-expanded')).toBe('true')
+ await click(toggle)
+ expect(toggle.getAttribute('aria-expanded')).toBe('false')
+ expect(dom.container.querySelector('.focus-search-locations')).toBeNull()
+ await click(toggle)
+ expect(toggle.getAttribute('aria-expanded')).toBe('true')
+ expect(dom.container.querySelector('.focus-search-locations')).not.toBeNull()
 })
 
 it('actual Global search uses the exact current Region name and keeps retained names partitioned by Host', async () => {
@@ -233,4 +245,56 @@ it('an exactly scoped empty shelf keeps the all-inputs route and unknown associa
  expect(dom.container.querySelector('.local-input-record')).toBeNull()
  expect(dom.container.textContent).toContain('No exactly associated local inputs')
  expect(dom.container.textContent).toContain('Input history is available from Focus actions')
+})
+
+it('supports search clear button and Escape clearing, and displays confirmed Mote space and zone-relative file names', async () => {
+ const scratch = { ...scratchWorkspace, name: 'Scratch' }
+ const topicId = 'launcher:pmo-partner'
+ const topic = moteTopic(topicId, 'PMO Partner', true)
+ const dirName = scratchTopicDirectoryName(topicId)
+ const moteFileTab = createWorkbenchTab('mote-file-tab', { kind: 'file', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'mote-file-region', path: `${dirName}/SOUL.md` })
+ moteFileTab.topicId = topicId
+ const moteSession = moteAgent('mote-agent-1', topicId)
+ const moteAgentTab = createWorkbenchTab('mote-agent-tab', { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'mote-agent-region', sessionId: moteSession.id })
+ moteAgentTab.topicId = topicId
+ useAppStore.setState({
+  loading: false, mainSurface: 'agents',
+  config: { ...composerConfig, workspaces: [...composerConfig.workspaces, scratch] },
+  sessions: [moteSession], agentNames: { [moteSession.id]: 'Mote coordinator task' },
+  tabs: { [moteFileTab.id]: moteFileTab, [moteAgentTab.id]: moteAgentTab },
+  layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('scratch-group', [moteFileTab.id, moteAgentTab.id]) },
+  scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratch), revision: 0, topics: [topic], error: null, reading: false } },
+  timelines: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }
+ })
+ vi.spyOn(api.spatial, 'read').mockImplementation(async () => ({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), [topic]) }))
+ vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
+ vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
+ vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: scratch.path })
+ await initializeSpatialControlFixture([topic]); await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
+
+ const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+ expect(dom.container.querySelector('.focus-search-clear')).toBeNull()
+ await query('PMO Partner')
+ const clearButton = dom.container.querySelector<HTMLButtonElement>('.focus-search-clear')!
+ expect(clearButton).not.toBeNull()
+ expect(dom.container.querySelector('.focus-search-history-trigger__label')?.textContent).toBe('History')
+ const locationRows = [...dom.container.querySelectorAll<HTMLElement>('[data-focus-search-result="location"]')]
+ const fileRow = locationRows.find(row => row.textContent?.includes('SOUL.md'))!
+ expect(fileRow).toBeDefined()
+ expect(fileRow.querySelector('.focus-location-choice strong')?.textContent).toBe('SOUL.md')
+ expect(fileRow.querySelector('.focus-location-choice small')?.textContent).toContain('PMO Partner')
+ expect(fileRow.querySelector('.focus-location-choice small')?.textContent).not.toContain('Scratch')
+ expect(fileRow.querySelector('details')?.textContent).toContain(`${dirName}/SOUL.md`)
+ expect(dom.container.querySelector('.focus-coordination-results__body')).not.toBeNull()
+
+ await click(clearButton)
+ expect(input.value).toBe('')
+ expect(document.activeElement).toBe(input)
+ expect(dom.container.querySelector('.focus-search-results')).toBeNull()
+
+ await query('PMO Partner')
+ expect(dom.container.querySelector('.focus-search-results')).not.toBeNull()
+ await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+ expect(input.value).toBe('')
+ expect(dom.container.querySelector('.focus-search-results')).toBeNull()
 })
