@@ -430,7 +430,18 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   const editor = useEditor({
     immediatelyRender: false,
     extensions,
-    content: draftDocument(''),
+    // Tiptap creates the document after this callback, with the latest committed options.
+    // Keep `content` out of its changing React options so edits don't reapply the editor view options.
+    onBeforeCreate: ({ editor }) => {
+      if (props.historyNavigation !== 'browsing') editor.setOptions({ content: draftContent })
+    },
+    onMount: ({ editor }) => {
+      if (editor.isInitialized || editor.isEmpty) return
+      const { state } = editor
+      const end = TextSelection.create(state.doc, state.doc.content.size - 1)
+      // Initial caret belongs to the seeded document. Do not focus the detached view.
+      if (!end.eq(state.selection)) editor.view.updateState(state.apply(state.tr.setSelection(end)))
+    },
     editable: !props.disabled,
     onUpdate,
     onTransaction: ({ editor }) => reportSelection(editor),
