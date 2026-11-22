@@ -2,7 +2,7 @@ import { ApplicationFlags, type APIMessage } from 'discord-api-types/v10'
 import type { ChannelQuoteRecord, ChannelTranscriptQuote, ConnectionConfig } from '@agentmux/core/connections'
 import type { DiscordClients } from './client.js'
 import { observeRead, AgentMuxError } from '@agentmux/core'
-import { discordConfig, discordId } from './protocol.js'
+import { discordConfig, discordId, discordReplyTo } from './protocol.js'
 
 type Request = { externalConversationId: string; range: ChannelTranscriptQuote['range']; knownThreadIds?: string[]; assertCurrent?(): void; snapshot?(read: () => ChannelTranscriptQuote): void }
 const timestamp = (value: unknown): number | undefined => typeof value === 'string' && Number.isSafeInteger(Date.parse(value)) ? Date.parse(value) : undefined
@@ -59,14 +59,14 @@ export function createDiscordHistory(clients: DiscordClients) {
         // Interaction tokens, member permissions and transport metadata are not message content.
         const body = Object.fromEntries(['content', 'embeds', 'components', 'attachments', 'sticker_items', 'poll', 'message_snapshots', 'message_reference', 'mentions', 'mention_roles', 'mention_everyone'].filter(key => Object.hasOwn(message, key)).map(key => [key, (message as unknown as Record<string, unknown>)[key]]))
         const author = message.author
-        const createdAt = timestamp(message.timestamp), updatedAt = timestamp(message.edited_timestamp)
+        const createdAt = timestamp(message.timestamp), updatedAt = timestamp(message.edited_timestamp), replyTo = discordReplyTo(message)
         const resources = message.attachments?.map(attachment => ({ resourceId: discordId(attachment.id), kind: 'file' as const,
           ...(attachment.filename ? { name: attachment.filename } : {}), ...(attachment.content_type ? { mediaType: attachment.content_type } : {}),
           ...(Number.isSafeInteger(attachment.size) && attachment.size >= 0 ? { sizeBytes: attachment.size } : {}), ...(attachment.url ? { url: attachment.url } : {}) })) ?? []
         return { messageId: discordId(message.id), contentType: 'discord.message.' + message.type, content: JSON.stringify(body),
           author: author?.id ? { kind: author.bot || message.webhook_id ? 'bot' : 'user', actor: { application: { ...config.application }, idType: message.webhook_id ? 'webhook_id' : 'snowflake', userId: discordId(message.webhook_id ?? author.id) } } : { kind: 'unknown' },
           ...(createdAt === undefined ? {} : { createdAt }), ...(updatedAt === undefined ? {} : { updatedAt }),
-          ...(message.message_reference?.message_id ? { replyToMessageId: discordId(message.message_reference.message_id) } : {}), resources }
+          ...(replyTo ? { replyToMessageId: replyTo } : {}), resources }
       }
       let before = throughId, reached = false
       const ids = new Set<string>()

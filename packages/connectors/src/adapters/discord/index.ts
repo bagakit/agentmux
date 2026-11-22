@@ -11,7 +11,7 @@ import { observeDiscordConversation } from './metadata.js'
 import { createDiscordProfiles, observeDiscordActor } from './profile.js'
 import { createDiscordRooms } from './rooms.js'
 import { handleDiscordInteraction } from './actions.js'
-import { discordConfig, discordFailure, discordId, discordMessage } from './protocol.js'
+import { discordConfig, discordFailure, discordId, discordMessage, discordReplyTo } from './protocol.js'
 import { createDiscordHistory } from './history.js'
 import { createDiscordApi } from './api.js'
 
@@ -56,9 +56,12 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
     if (!witness || !this.witnesses.has(witness) || witness.raw !== raw || witness.receiver.closed || witness.receiver.signal.aborted || applicationKey(witness.receiver.config) !== applicationKey(config)) return discordFailure('DISCORD_TRANSPORT_PROOF_REQUIRED')
     return witness.event ?? discordMessage(JSON.parse(raw) as GatewayDispatchPayload, config, witness.receiver.botId)
   }
-  async qualifyReply(config: ConnectionConfig, event: Readonly<VerifiedIngressEvent>, _raw: string, credential: string, signal: AbortSignal): Promise<'reply' | 'message' | 'unknown'> {
+  async qualifyReply(config: ConnectionConfig, event: Readonly<VerifiedIngressEvent>, raw: string, credential: string, signal: AbortSignal): Promise<'reply' | 'message' | 'unknown'> {
     if (event.kind === 'action' || !event.replyToMessageId) return 'message'
     try {
+      const payload = JSON.parse(raw) as GatewayDispatchPayload
+      if (payload.t !== 'MESSAGE_CREATE' || payload.d.id !== event.messageId || payload.d.channel_id !== event.externalConversationId) return 'unknown'
+      if (discordReplyTo(payload.d) !== event.replyToMessageId) return 'message'
       const identity = await this.clients.identity(config, credential, signal)
       const message = await this.clients.rest(config, credential).get(`/channels/${discordId(event.externalConversationId)}/messages/${discordId(event.replyToMessageId)}`, { signal }) as APIMessage
       return message.id === event.replyToMessageId && message.channel_id === event.externalConversationId && message.author?.id ? message.author.id === identity.botId ? 'reply' : 'message' : 'unknown'

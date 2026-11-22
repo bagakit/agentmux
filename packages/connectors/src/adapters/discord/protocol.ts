@@ -1,6 +1,6 @@
 import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionConfig } from '@agentmux/core/connections'
-import type { GatewayDispatchPayload, APIMessage, APIUser } from 'discord-api-types/v10'
+import { MessageReferenceType, MessageType, type GatewayDispatchPayload, type APIMessage, type APIUser } from 'discord-api-types/v10'
 import type { VerifiedIngressEvent } from '../../durable-ingress.js'
 
 export const DISCORD_ADAPTER_ID = 'discord'
@@ -19,6 +19,12 @@ export function discordConfig(config: ConnectionConfig): void {
 export function discordAvatar(user: Pick<APIUser, 'id' | 'avatar'>): string | undefined {
   return typeof user.avatar === 'string' && /^[a-zA-Z0-9_]+$/u.test(user.avatar)
     ? `https://cdn.discordapp.com/avatars/${discordId(user.id)}/${user.avatar}.png?size=128` : undefined
+}
+/** Discord uses message references for forwards, pins and other non-reply events as well. */
+export function discordReplyTo(message: APIMessage): string | undefined {
+  const reference = message.message_reference
+  if (message.type === MessageType.Reply && reference && reference.channel_id === message.channel_id && reference.message_id &&
+    (reference.type === undefined || reference.type === MessageReferenceType.Default)) return discordId(reference.message_id)
 }
 /** Interpret only the original authenticated Gateway payload. Text never supplies addressing or identity. */
 export function discordMessage(payload: GatewayDispatchPayload, config: ConnectionConfig, botId: string): VerifiedIngressEvent {
