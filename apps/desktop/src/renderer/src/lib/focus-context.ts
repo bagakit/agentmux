@@ -359,9 +359,10 @@ function createFocusProjectionCache() {
         && previousMode === mode && previousCoordination === coordination) {
       const sameNames = previous.agentNames === input.agentNames
       const sameTimelines = previous.timelines === input.timelines
-      if (mode === undefined && sameNames && sameTimelines) return result
+      if (sameNames && sameTimelines) return result
       // Only accepted facts for held subjects can affect this projection. A
-      // published in-place Timeline revision still changes its copied stamp.
+      // Timeline published in a new Store slice still needs its copied stamp,
+      // even if its producer reused the individual Timeline object.
       let subjectsChanged = false
       for (const [id, row] of cache) {
         const timeline = input.timelines[id]
