@@ -13,7 +13,7 @@ import { TELEGRAM_PUBLICATION, prepareTelegramPublication, telegramRateLimitScop
 import { TELEGRAM_API_DESCRIPTION, validateTelegramApiRequest } from './adapters/telegram/api.js'
 
 /** Built-in leaves stay unloaded until an explicit adapter operation or receiver consumes them. */
-export function createBuiltinConnectionAdapters(): readonly ConnectionAdapter[] {
+export function createBuiltinConnectionAdapters(connectionProxy?: import('./adapters/discord/egress.js').ResolveConnectionProxy): readonly ConnectionAdapter[] {
   let feishuRetention = (_connectionId: string) => true
   let feishuClosed = false
   let feishuAdapter: import('./adapters/feishu/index.js').FeishuAdapter | undefined
@@ -108,7 +108,7 @@ export function createBuiltinConnectionAdapters(): readonly ConnectionAdapter[] 
   let discordAdapterOwner: import('./adapters/discord/index.js').DiscordAdapter | undefined
   let discordLoading: Promise<import('./adapters/discord/index.js').DiscordAdapter> | undefined
   const discord = () => discordLoading ??= import('./adapters/discord/index.js').then(({ DiscordAdapter }) => {
-    discordAdapterOwner = new DiscordAdapter()
+    discordAdapterOwner = new DiscordAdapter({ connectionProxy })
     discordAdapterOwner.setClientRetention(id => !discordClosed && discordRetention(id))
     return discordAdapterOwner
   }).catch(() => {

@@ -401,7 +401,9 @@ export class ConnectionHost implements ConnectionPort {
     const result = this.safe(() => this.read(input.connectionId))!
     // This explicit check reports its own credential result. Current receiver
     // transport/intake remain independent, and ordinary reads keep their native facts.
-    return parseConnectionRecord({ ...result, observation: { ...result.observation, authentication: observation.authentication } })
+    const transport = result.observation.transport
+    return parseConnectionRecord({ ...result, observation: { ...result.observation, authentication: observation.authentication,
+      transport: transport.state === 'unknown' && observation.transport.state === 'unavailable' ? observation.transport : transport } })
   }
   roomAdapter(connectionId: string): import('./room-provisioning-adapter.js').RoomProvisioningAdapter | null {
     const config = this.readConfiguration(connectionId)?.config

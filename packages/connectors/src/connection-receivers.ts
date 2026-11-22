@@ -9,6 +9,7 @@ import type { ChannelMetadataSubject } from '@agentmux/core/connections'
 /** Private transport proof is owned by the registered adapter, never accepted through public RPC. */
 export type ConnectionTransportEvent = { raw: string; transportProof?: unknown }
 export type ConnectionReceiverEnd = { automatic: boolean; reason: NonNullable<ConnectionReceiverObservation['reason']>; retryAt?: number }
+export type ConnectionReceiverStages = Pick<ConnectionObservation, 'authentication' | 'transport'>
 export type ConnectionIngressReceiver = {
   close(): void
   observation(): ConnectionObservation
@@ -21,15 +22,22 @@ export interface ConnectionIngressTransport {
     config: ConnectionConfig
     credential: string
     signal: AbortSignal
+    observeStages?(stages: ConnectionReceiverStages): void
     storage(): ChannelStoragePort
     metadataChanged?(subject: ChannelMetadataSubject): void
     questionForm?(input: import('./durable-ingress.js').ConnectionQuestionFormInput): import('./durable-ingress.js').ConnectionQuestionForm | null
     receive(input: ConnectionTransportEvent, acknowledge: () => void | Promise<void>): ReturnType<DurableIngressHost['receive']>
   }): Promise<ConnectionIngressReceiver>
 }
-type Lane = { record: ConnectionRecord; abort: AbortController; ref: string; receiver?: ConnectionIngressReceiver; opening: boolean; failed?: 'credential-missing' | 'credential-format-unsupported' | 'credential-unavailable' | 'check-failed'; recoveryFailed?: boolean; dispatchFailures: Set<string>; rechecks?: Iterator<string>; after?: string }
+type Lane = { record: ConnectionRecord; abort: AbortController; ref: string; receiver?: ConnectionIngressReceiver; opening: boolean; startup?: ConnectionReceiverStages; recoveryFailed?: boolean; dispatchFailures: Set<string>; rechecks?: Iterator<string>; after?: string }
 type ReceiverObservation = Pick<ConnectionObservation, 'authentication' | 'transport' | 'intake'> & { receiver?: ConnectionReceiverObservation }
 const RECOVERY_BATCH = 25
+const notTested = { state: 'unknown', reason: 'not-tested' } as const
+const notStarted = { state: 'unknown', reason: 'not-started' } as const
+const failedStartup = (reason: NonNullable<ConnectionObservation['transport']['reason']>): ConnectionReceiverStages => ({
+  authentication: reason === 'check-failed' ? notTested : { state: 'unavailable', reason },
+  transport: { state: 'unavailable', reason }
+})
 
 /** Own only registered transport lifetimes. Durable intake and original Core queues retain their facts. */
 export class ConnectionReceivers {
@@ -150,15 +158,21 @@ export class ConnectionReceivers {
   }
   private async start(lane: Lane, transport: ConnectionIngressTransport): Promise<void> {
     lane.ref = mintObjectId()
+    const ref = lane.ref
     lane.opening = true
+    let observed = false
     try {
       let credential: string | null
       try { credential = await this.connections.resolveCredential(lane.record.config.connectionId) }
-      catch (error) { lane.failed = credentialLookupFailure(error) ?? 'check-failed'; return }
-      if (!credential) { lane.failed = 'credential-missing'; return }
+      catch (error) { lane.startup = failedStartup(credentialLookupFailure(error) ?? 'check-failed'); return }
+      if (!credential) { lane.startup = failedStartup('credential-missing'); return }
       if (!this.current(lane)) return
       const receiver = await transport.start({ config: structuredClone(lane.record.config), credential,
         signal: lane.abort.signal,
+        observeStages: stages => {
+          if (!lane.opening || lane.abort.signal.aborted || ref !== lane.ref) return
+          observed = true; lane.startup = stages
+        },
         storage: () => this.connections.channelStorage(lane.record.config),
         questionForm: input => this.current(lane) ? this.ingress.questionForm(input) : null,
         metadataChanged: subject => {
@@ -181,11 +195,11 @@ export class ConnectionReceivers {
       })
       try {
         if (!this.current(lane)) return
-        lane.receiver = receiver; delete lane.failed
+        lane.receiver = receiver; delete lane.startup
       } finally {
         if (lane.receiver !== receiver) receiver.close()
       }
-    } catch { if (!lane.abort.signal.aborted) lane.failed = 'check-failed' }
+    } catch { if (!lane.abort.signal.aborted && !observed) lane.startup = failedStartup('check-failed') }
     finally { lane.opening = false }
   }
   private defer(lane: Lane, ingressId: string): void {
@@ -197,7 +211,7 @@ export class ConnectionReceivers {
   observation(connectionId: string, revision: number): ReceiverObservation | null {
     const lane = this.lanes.get(connectionId)
     if (!lane || lane.record.revision !== revision) return null
-    if (!lane.receiver) return { authentication: lane.failed && lane.failed !== 'check-failed' ? { state: 'unavailable', reason: lane.failed } : { state: 'unknown', reason: 'not-tested' }, transport: lane.failed ? { state: 'unavailable', reason: lane.failed } : { state: 'unknown', reason: 'not-started' }, intake: { state: 'unknown', reason: 'not-started' } }
+    if (!lane.receiver) return { ...(lane.startup ?? { authentication: notTested, transport: notStarted }), intake: notStarted }
     try {
       const { authentication, transport, intake } = parseConnectionObservation(lane.receiver.observation())
       const receiver = parseConnectionReceiverObservation({ ref: lane.ref, ...lane.receiver.lifecycle() })

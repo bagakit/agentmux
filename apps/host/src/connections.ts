@@ -6,6 +6,7 @@ import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { ConnectionPort } from '@agentmux/core/connections'
 import type { MoteChatPort, MoteChatTarget } from '@agentmux/core/mote-chat'
 import { createConnectionExternalInputAuthority } from './external-input-authority.js'
+import { connectionProxy } from './connection-egress.js'
 import { createHostMoteChat } from './mote-chat.js'
 import { createCredentialAdministration } from './credential-administration.js'
 import { createHostMoteConnections } from './mote-connections.js'
@@ -98,7 +99,7 @@ export function createHostConnectionOwner(options: HostConnectionOptions) {
   const services = async () => {
     if (closed || !runtime) throw new AgentMuxError('The original Host connection owner is not available. Original records and healthy Agents are retained.', 'CONTROL_UNAVAILABLE')
     const target = runtime.ownerIdentity()
-    return await (opened ??= createConnectionServices({ ...options, ...(moteChat ? { moteChat: { ...moteChat, replyAtOriginalOwner: hostId => { const exact = clients().filter(entry => entry.hostId === hostId); return !!runtime && !closed && exact.length === 1 && exact[0]!.client === runtime.client }, ...(creatorMain ? { main: creatorMain } : {}) } } : {}),
+    return await (opened ??= createConnectionServices({ ...options, connectionProxy, ...(moteChat ? { moteChat: { ...moteChat, replyAtOriginalOwner: hostId => { const exact = clients().filter(entry => entry.hostId === hostId); return !!runtime && !closed && exact.length === 1 && exact[0]!.client === runtime.client }, ...(creatorMain ? { main: creatorMain } : {}) } } : {}),
       bindings: {
         spatial,
         executionRuntimeId: hostId => authoritySource(hostId)?.executionRuntimeId,

@@ -14,7 +14,7 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin({ exclude: [
       '@agentmux/browser', '@agentmux/editor-extensions', 'tar-stream', '@agentmux/host', '@agentmux/connectors', '@agentmux/client-ui', '@agentmux/native-desktop', '@tiptap/core', '@tiptap/extension-unique-id', '@tiptap/starter-kit',
       'unified', 'remark-parse', 'remark-gfm', 'remark-directive', 'remark-stringify'
-    ], include: ['@larksuiteoapi/node-sdk', '@discordjs/ws', '@discordjs/rest', 'discord-api-types', '@resvg/resvg-js'] })],
+    ], include: ['@larksuiteoapi/node-sdk', '@discordjs/ws', '@discordjs/rest', 'discord-api-types', 'https-proxy-agent', 'undici', '@resvg/resvg-js'] })],
     resolve: {
       // Main consumes this pure module from the same source as Renderer, without a UI runtime dependency.
       alias: {

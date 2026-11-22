@@ -37,8 +37,10 @@ export type ConnectionServices = {
 }
 type LiveServices = { lease?: number; database: DatabaseSync; connections: ConnectionHost; secrets: ConnectionSecrets; bindings?: RoomBindingHost; rooms?: RoomProvisioningHost; publication?: PublicationHost; ingress?: DurableIngressHost; receivers?: ConnectionReceivers; moteChat?: MoteChatHost }
 /** Optional failure stays local. A later exact operation retries storage on the same Host and database. */
-export async function createConnectionServices(options: { directory: string | undefined; adapters?: readonly ConnectionAdapter[]; bindings?: Omit<RoomBindingHostOptions, 'connections'>; publication?: PublicationConversationPort; speaker?: PublicationSpeakerReader; ingress?: Pick<DurableIngressOptions, 'core' | 'authoritySource'>; moteChat?: Pick<MoteChatHostOptions, 'main' | 'replyAtOriginalOwner' | 'agents' | 'assertTarget' | 'assertReady' | 'member'> }): Promise<ConnectionServices> {
-  const adapters = options.adapters ?? createBuiltinConnectionAdapters()
+export async function createConnectionServices(options: { directory: string | undefined; adapters?: readonly ConnectionAdapter[];
+  connectionProxy?: import('./adapters/discord/egress.js').ResolveConnectionProxy;
+  bindings?: Omit<RoomBindingHostOptions, 'connections'>; publication?: PublicationConversationPort; speaker?: PublicationSpeakerReader; ingress?: Pick<DurableIngressOptions, 'core' | 'authoritySource'>; moteChat?: Pick<MoteChatHostOptions, 'main' | 'replyAtOriginalOwner' | 'agents' | 'assertTarget' | 'assertReady' | 'member'> }): Promise<ConnectionServices> {
+  const adapters = options.adapters ?? createBuiltinConnectionAdapters(options.connectionProxy)
   let live: LiveServices | undefined, opening: Promise<LiveServices> | undefined, closed = false
   let backingUp: Promise<ConnectionBackupReceipt> | undefined, closing: Promise<void> | undefined
   const metadataListeners = new Set<(change: ChannelMetadataChange) => void>()

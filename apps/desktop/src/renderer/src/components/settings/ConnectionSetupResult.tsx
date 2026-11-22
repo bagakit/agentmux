@@ -7,6 +7,13 @@ import type { ConnectionSettingsPort } from '../../lib/connection-settings-port'
 
 const labels = { authentication: 'Application credentials', transport: 'Live connection', intake: 'Receiving messages', delivery: 'Group delivery' } as const
 const stage = (value: ConnectionStage) => value.state === 'ready' ? 'Confirmed' : value.state === 'disabled' ? 'Paused' : value.state === 'unavailable' ? 'Needs attention' : 'Not confirmed'
+const networkGuidance = (observation: ConnectionObservation) => {
+  if (observation.transport.reason === 'proxy-unavailable') return 'The selected proxy could not be used by the device hosting this connection.'
+  if (observation.transport.reason === 'network-unavailable') return 'The device hosting this connection could not reach the platform. Check its network or proxy.'
+  if (observation.transport.reason === 'platform-rejected') return 'The platform rejected the live connection. Review the platform application’s connection permissions.'
+  if (observation.authentication.reason === 'platform-rejected') return 'The platform rejected the credentials for this application.'
+  return undefined
+}
 const scope = (record: ConnectionRecord) => JSON.stringify([record.config.connectionId, record.config.adapterId, record.config.application, record.revision])
 const sameApplication = (left: ConnectionRecord, right: ConnectionRecord) => left.config.connectionId === right.config.connectionId &&
   left.config.adapterId === right.config.adapterId && sameConnectionApplication(left.config.application, right.config.application)
@@ -17,6 +24,7 @@ export function connectionSummary(record: ConnectionRecord): string {
   // A failed probe cannot take away a live connection confirmed by its owner.
   if (transport.state === 'ready') return intake.state === 'ready' ? 'Connected · messages received' : 'Connected · receiving not yet confirmed'
   if (transport.state === 'disabled') return 'Automatic chat sync is paused'
+  if (transport.state === 'unavailable') return 'Live connection needs attention'
   if (authentication.state === 'unavailable') return 'Connection check needs attention'
   if (authentication.state === 'ready') return 'Credentials accepted · live connection not yet confirmed'
   return 'Saved · connection not yet confirmed'
@@ -63,7 +71,7 @@ export function ConnectionSetupResult({ record, active = true, connections = api
     ? 'The live connection is confirmed. Group access and delivery are checked separately for each Agent.'
     : current && (!current.config.enabled || current.observation.transport.state === 'disabled')
       ? 'Your bot and groups are kept. Review the application or automatic chat sync setting to resume.'
-      : 'Check this same bot here. This does not create another bot or send a message.'
+      : (current && networkGuidance(current.observation)) || 'Check this same bot here. This does not create another bot or send a message.'
   return <div className="settings-pane-stack" data-connection-setup-result={record.config.connectionId}>
     <div className="connector-connection-state" role="status"><strong>{visible?.issue && current ? 'Last confirmed: ' : ''}{title}</strong><span>{detail}</span></div>
     <div className="connector-editor-actions"><button data-connection-check className="primary-button" disabled={pending} onClick={() => void read(true)}>{pending ? 'Checking…' : 'Check connection'}</button></div>

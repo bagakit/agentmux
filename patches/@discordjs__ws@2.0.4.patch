@@ -1,0 +1,88 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -732,7 +732,8 @@
+     const url = `${session?.resumeURL ?? this.strategy.options.gatewayInformation.url}?${params.toString()}`;
+     this.debug([`Connecting to ${url}`]);
+     const connection = new WebSocketConstructor(url, [], {
+-      handshakeTimeout: this.strategy.options.handshakeTimeout ?? void 0
++      handshakeTimeout: this.strategy.options.handshakeTimeout ?? void 0,
++      agent: this.strategy.options.webSocketAgent?.(url)
+     });
+     connection.binaryType = "arraybuffer";
+     connection.onmessage = (event) => {
+@@ -1266,6 +1267,9 @@
+     const strategyOptions = await managerToFetchingStrategyOptions(this.manager);
+     for (const shardId of shardIds) {
+       const strategy = new SimpleContextFetchingStrategy(this.manager, strategyOptions);
++      if (this.manager.options.webSocketAgent) {
++        strategy.options.webSocketAgent = this.manager.options.webSocketAgent;
++      }
+       const shard = new WebSocketShard(strategy, shardId);
+       for (const event of Object.values(WebSocketShardEvents)) {
+         shard.on(event, (...args) => this.manager.emit(event, ...args, shardId));
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -693,7 +693,8 @@
+     const url = `${session?.resumeURL ?? this.strategy.options.gatewayInformation.url}?${params.toString()}`;
+     this.debug([`Connecting to ${url}`]);
+     const connection = new WebSocketConstructor(url, [], {
+-      handshakeTimeout: this.strategy.options.handshakeTimeout ?? void 0
++      handshakeTimeout: this.strategy.options.handshakeTimeout ?? void 0,
++      agent: this.strategy.options.webSocketAgent?.(url)
+     });
+     connection.binaryType = "arraybuffer";
+     connection.onmessage = (event) => {
+@@ -1227,6 +1228,9 @@
+     const strategyOptions = await managerToFetchingStrategyOptions(this.manager);
+     for (const shardId of shardIds) {
+       const strategy = new SimpleContextFetchingStrategy(this.manager, strategyOptions);
++      if (this.manager.options.webSocketAgent) {
++        strategy.options.webSocketAgent = this.manager.options.webSocketAgent;
++      }
+       const shard = new WebSocketShard(strategy, shardId);
+       for (const event of Object.values(WebSocketShardEvents)) {
+         shard.on(event, (...args) => this.manager.emit(event, ...args, shardId));
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -288,6 +288,8 @@
+  * Optional additional configuration for the WebSocketManager
+  */
+ interface OptionalWebSocketManagerOptions {
++    /** Selects a Node HTTP(S) Agent for the exact initial or resumed in-process WebSocket URL. */
++    webSocketAgent?: (url: string) => import('node:http').Agent | undefined;
+     /**
+      * Builds an identify throttler to use for this manager's shards
+      */
+@@ -485,7 +487,7 @@
+     [Symbol.asyncDispose](): Promise<void>;
+ }
+ 
+-interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version'> {
++interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version' | 'webSocketAgent'> {
+     readonly gatewayInformation: APIGatewayBotInfo;
+     readonly shardCount: number;
+ }
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -288,6 +288,8 @@
+  * Optional additional configuration for the WebSocketManager
+  */
+ interface OptionalWebSocketManagerOptions {
++    /** Selects a Node HTTP(S) Agent for the exact initial or resumed in-process WebSocket URL. */
++    webSocketAgent?: (url: string) => import('node:http').Agent | undefined;
+     /**
+      * Builds an identify throttler to use for this manager's shards
+      */
+@@ -485,7 +487,7 @@
+     [Symbol.asyncDispose](): Promise<void>;
+ }
+ 
+-interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version'> {
++interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version' | 'webSocketAgent'> {
+     readonly gatewayInformation: APIGatewayBotInfo;
+     readonly shardCount: number;
+ }

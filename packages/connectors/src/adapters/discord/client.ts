@@ -4,6 +4,7 @@ import { Readable } from 'node:stream'
 import type { ConnectionApiRequest, ConnectionApiResponseBody, ConnectionConfig } from '@agentmux/core/connections'
 import { readConnectionApiResponse } from '../../connection-api-response.js'
 import { discordConfig, discordFailure, discordId } from './protocol.js'
+import type { DiscordEgress } from './egress.js'
 
 export type DiscordHttpOptions = Pick<RESTOptions, 'makeRequest'>
 /** The mature SDK owns rate limits; possibly applied requests are never automatically retried. */
@@ -13,7 +14,7 @@ export class DiscordClients {
   private readonly apiRequests = new AsyncLocalStorage<{ protect(value: string): void; response?: { status: number; body: ConnectionApiResponseBody } }>()
   private closed = false
   private clientRetention = (_connectionId: string) => true
-  constructor(private readonly http?: Partial<DiscordHttpOptions>) {}
+  constructor(private readonly http?: Partial<DiscordHttpOptions>, private readonly egress?: DiscordEgress) {}
   setClientRetention(read: (connectionId: string) => boolean): void { this.clientRetention = read }
   private release(rest: REST): void {
     rest.clearHashSweeper(); rest.clearHandlerSweeper()
@@ -41,7 +42,8 @@ export class DiscordClients {
       if (retain) current.consumers.add(config.connectionId)
       return current.rest
     }
-    const makeRequest = this.http?.makeRequest ?? DefaultRestOptions.makeRequest
+    const originalRequest = this.http?.makeRequest ?? DefaultRestOptions.makeRequest
+    const makeRequest = this.egress?.request(originalRequest) ?? originalRequest
     const rest = new REST({ version: '10', retries: 0, makeRequest: async (url, init) => {
       const api = this.apiRequests.getStore()
       if (!api) return await makeRequest(url, init)
