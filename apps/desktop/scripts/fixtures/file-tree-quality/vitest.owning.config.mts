@@ -20,7 +20,10 @@ export default defineConfig({ ...original, root,
       const rules: Record<string, readonly [string, string]> = {
         'unbounded-dom': ['return [...indexes].sort((left, right) => left - right)', 'return Array.from({ length: range.count }, (_, index) => index)'],
         'lost-interaction': ['for (const index of retainedIndexes) indexes.add(index)', 'void retainedIndexes'],
-        'no-scroll': ["if (index !== null) virtualizer.scrollToIndex(index, { align: 'auto' })", 'void index']
+        'no-scroll': ["if (index !== null) virtualizer.scrollToIndex(index, { align: 'auto' })", 'void index'],
+        'measure-hidden-scrollport': ['getScrollElement: () => active ? scrollRef.current : null', 'getScrollElement: () => scrollRef.current'],
+        'observe-hidden-prefix': ['if (!active) return', 'void active'],
+        'reset-hidden-virtualizer': ['useCachedMeasurements: !active,', 'useCachedMeasurements: !active,\n    enabled: active,']
       }
       assert.ok(mutation in rules, 'Unknown loaded file-tree mutation')
       const [anchor, replacement] = rules[mutation]!

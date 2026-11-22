@@ -10,9 +10,11 @@ vi.mock('../src/renderer/src/lib/api', () => ({ api: { files: { readDirectory } 
 vi.mock('../src/renderer/src/hooks/useGitStatus', () => ({ useGitStatus: () => ({ status: null, refresh: refreshGit }) }))
 
 import { FileExplorer } from '../src/renderer/src/components/FileExplorer'
+import { WorkspaceFilesFrame } from '../src/renderer/src/components/WorkspaceFilesFrame'
 import { useAppStore } from '../src/renderer/src/store'
 import { CONFIG_VERSION, type AppConfig } from '../src/shared/contracts'
 import { createSingleFileExplorerSelection } from '../src/renderer/src/lib/file-explorer-selection'
+import { contentSlotPresentation } from '../src/renderer/src/lib/surface-tool-dock'
 
 const initialStore = useAppStore.getState()
 const workspace = { id: 'tree-quality', name: 'Project', hostId: 'local', path: _hygiene_fixturePath("repo"), kind: 'folder' as const }
@@ -51,17 +53,71 @@ afterEach(async () => {
 })
 async function mount() { await act(async () => root.render(<FileExplorer />)); await settle() }
 
+async function showExplorer(active: boolean) {
+  await act(async () => root.render(
+    <div hidden={!active}>
+      <WorkspaceFilesFrame workspace={workspace} visible={active} presentation={contentSlotPresentation(false)} title={workspace.name} explorer={{}}>
+        <div>Workspace content</div>
+      </WorkspaceFilesFrame>
+    </div>
+  ))
+  await settle()
+}
+
 describe('actual FileExplorer visible window', () => {
+  it('waits for a visible file tree before reading or observing its geometry', async () => {
+    const viewportWidth = vi.mocked(Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!.get!)
+    const readPrefix = vi.spyOn(HTMLElement.prototype, 'getClientRects')
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe')
+    const unobserve = vi.spyOn(ResizeObserver.prototype, 'unobserve')
+    const disconnect = vi.spyOn(ResizeObserver.prototype, 'disconnect')
+    await showExplorer(false)
+    const original = tree()
+    const prefix = original.querySelector('.file-tree__prefix')!
+    const rows = original.querySelector('.file-tree__rows')!
+    expect(viewportWidth.mock.contexts.includes(original), 'hidden scrollport width read').toBe(false)
+    expect(readPrefix.mock.contexts.includes(rows), 'hidden prefix geometry read').toBe(false)
+    expect(observe.mock.calls.map(([target]) => target)).not.toContain(original)
+    expect(observe.mock.calls.map(([target]) => target)).not.toContain(prefix)
+
+    await showExplorer(true)
+    expect(tree()).toBe(original)
+    expect(viewportWidth.mock.contexts).toContain(original)
+    expect(readPrefix.mock.contexts).toContain(rows)
+    const prefixObserver = observe.mock.contexts[observe.mock.calls.findIndex(([target]) => target === prefix)]
+    const scrollportObserver = observe.mock.contexts.find((observer, index) => observer !== prefixObserver && observe.mock.calls[index]?.[0] === original)
+    expect(scrollportObserver).toBeDefined()
+    expect(prefixObserver).toBeDefined()
+
+    await showExplorer(false)
+    expect(disconnect.mock.contexts.includes(scrollportObserver) || unobserve.mock.calls.some(([target], index) =>
+      target === original && unobserve.mock.contexts[index] === scrollportObserver)).toBe(true)
+    expect(disconnect.mock.contexts).toContain(prefixObserver)
+  })
+
   it('consumes an original file reveal once and preserves later reading when the tree becomes active again', async () => {
     useAppStore.setState({ lastActiveFileByWorkspace: { [workspace.id]: entries[100]!.path } })
-    await mount()
+    await showExplorer(true)
     expect(tree().scrollTop).toBeGreaterThan(0)
     await scroll(12000)
+    await act(async () => row(entries[504]!.path)!.focus())
+    await key(row(entries[504]!.path)!, 'ArrowDown')
+    const selectedPath = entries[505]!.path
+    const selectedRow = row(selectedPath)!
+    expect(selectedRow.getAttribute('aria-selected')).toBe('true')
     const original = tree(), top = original.scrollTop
-    await act(async () => root.render(<FileExplorer active={false} />)); await settle()
-    await act(async () => root.render(<FileExplorer />)); await settle()
+    const originalCount = original.querySelectorAll('[data-tree-path]').length
+    await showExplorer(false)
+    expect(tree()).toBe(original)
+    expect(row(selectedPath) === selectedRow, 'hide keeps the mounted selected row').toBe(true)
+    Object.defineProperty(original, 'offsetHeight', { configurable: true, value: 480 })
+    await showExplorer(true)
     expect(tree()).toBe(original)
     expect(tree().scrollTop).toBe(top)
+    expect(row(selectedPath)).toBe(selectedRow)
+    expect(selectedRow.getAttribute('aria-selected')).toBe('true')
+    expect(useAppStore.getState().fileExplorerStates[workspace.id]!.selection.activePath).toBe(selectedPath)
+    expect(original.querySelectorAll('[data-tree-path]').length).toBeGreaterThan(originalCount)
   })
 
   it('renders a bounded window of 1500 original paths and moves keyboard focus to an off-window item before opening its menu', async () => {
