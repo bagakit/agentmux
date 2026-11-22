@@ -19,6 +19,9 @@ import { savedQuestionEvent, savedQuestionJsonl, savedQuestionId } from '../../c
 import { codexQuestionAnswers } from '../../core/src/providers/app-server.js'
 import { request as httpRequest } from 'node:http'
 import { DiscordAdapter } from '../src/adapters/discord/index.js'
+import { DatabaseSync } from 'node:sqlite'
+import { createRequire } from 'node:module'
+import { ChannelStorage } from '../src/channel-storage.js'
 import { publicationEffectContext, publicationInteractionText } from '../src/publication-resource.js'
 import type { ConnectionQueryReactions } from '@agentmux/core/connections'
 import { parseAgentMuxMessagePrefix } from '../../core/src/agent-message-render.js'
@@ -93,7 +96,13 @@ async function fixture(providerId = 'claude', currentSource = false, queryReacti
     actor: { application: discordConfig.application, idType: 'snowflake', userId: '400' }, capabilities: ['input'], state: 'active' }, context)
   await until(() => expect(wire.sessions.length).toBeGreaterThan(0))
   return { ...f, wire, transcript, conversation, proxy, port, get services() { return services }, binding: result.state === 'applied' ? result.binding : (() => { throw Error('Original Binding required') })(),
-    async restart() { services.close(); services = await createConnectionServices(serviceOptions); await until(() => expect(wire.sessions.at(-1)?.op).toBe(6)); return services } }
+    async restart(timeout = 5_000) {
+      const previous = wire.sessions.length
+      await services.close()
+      services = await createConnectionServices(serviceOptions)
+      await until(() => expect(wire.sessions.slice(previous).map(session => session.op)).toEqual([6]), { timeout })
+      return services
+    } }
 }
 
 it('uses the Hosting Host route for both native REST and original Gateway resume through CONNECT', async () => {
@@ -130,6 +139,204 @@ it('retains a native Gateway rejection with successful REST identity and an expl
   await until(async () => expect((await inspect())?.receiver).toMatchObject({ state: 'ready' }))
   expect((await inspect())?.config.connectionId).toBe(discordConfig.connectionId)
   expect(f.wire.sessions).toHaveLength(2)
+})
+
+let gatewayApplication = 200
+async function originalGateway() {
+  const wire = await discordTransport(), database = new DatabaseSync(':memory:')
+  const config = { ...discordConfig, application: { ...discordConfig.application, appId: String(++gatewayApplication) } }
+  wire.changeApplication(config.application.appId)
+  const adapter = new DiscordAdapter({ http: wire.http }), storage = new ChannelStorage(database).namespace(config)
+  const received: string[] = [], shutdown = new AbortController()
+  cleanup.push(wire.close, () => database.close(), () => adapter.close(), () => shutdown.abort())
+  const start = (signal: AbortSignal, connectionId = discordConfig.connectionId,
+    available = () => storage, observeStages?: Parameters<typeof adapter.transport.start>[0]['observeStages'],
+    receive?: (raw: string) => Promise<void>,
+  ) => adapter.transport.start({ config: { ...config, connectionId }, credential: 'fixture-bot-token',
+    signal: AbortSignal.any([signal, shutdown.signal]), storage: available, ...(observeStages ? { observeStages } : {}),
+    receive: async ({ raw }) => {
+      await receive?.(raw)
+      received.push(JSON.parse(raw).d.id)
+      return {} as Awaited<ReturnType<Parameters<typeof adapter.transport.start>[0]['receive']>>
+    } })
+  return { wire, start, received, storage }
+}
+
+it('preserves the original Gateway cursor on a temporary read failure and replays the offline event once', async () => {
+  const f = await originalGateway(), first = new AbortController()
+  await f.start(first.signal)
+  await until(() => expect(f.storage.get('gateway-session:0')).not.toBeNull())
+  first.abort()
+  await until(() => expect(f.wire.openSockets).toBe(0))
+  f.wire.message('700', 'Message while original receiver is offline')
+  const second = new AbortController(), stages = vi.fn()
+  await expect(f.start(second.signal, discordConfig.connectionId, () => ({
+    ...f.storage, get() { throw new Error('Original cursor store temporarily unavailable') }
+  }), stages)).rejects.toThrow()
+  expect(stages).toHaveBeenLastCalledWith({ authentication: { state: 'ready' }, transport: { state: 'unknown', reason: 'cursor-unavailable' } })
+  expect(f.wire.sessions.map(session => session.op)).toEqual([2])
+  await f.start(second.signal)
+  await until(() => expect(f.received).toEqual(['700']))
+  expect(f.wire.sessions.map(session => session.op)).toEqual([2, 6])
+})
+
+it('reopens the original Gateway cursor through the hosted receiver after a temporary storage read failure', async () => {
+  const f = await fixture()
+  await until(async () => expect((await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection?.receiver?.state).toBe('ready'))
+  await f.services.close()
+  await until(() => expect(f.wire.openSockets).toBe(0))
+  const offline = f.wire.message('708')
+  const storage = ChannelStorage.prototype.namespace
+  let interrupted = false
+  vi.spyOn(ChannelStorage.prototype, 'namespace').mockImplementation(function (this: ChannelStorage, scope) {
+    const port = storage.call(this, scope)
+    return { ...port, get(key) {
+      if (!interrupted && key === 'gateway-session:0' && scope.application.appId === discordConfig.application.appId) {
+        interrupted = true
+        throw new Error('Original storage temporarily unavailable')
+      }
+      return port.get(key)
+    } }
+  })
+  const restarted = f.restart(12_000)
+  try {
+    await until(async () => expect((await f.services.connections.inspect({ connectionId: discordConfig.connectionId })).connection?.observation.transport)
+      .toEqual({ state: 'unknown', reason: 'cursor-unavailable' }))
+    expect(f.wire.sessions.map(session => session.op)).toEqual([2])
+  } finally { await restarted }
+  expect(f.wire.sessions.map(session => session.op)).toEqual([2, 6])
+  await until(async () => expect((await f.services.ingress!.list({ connectionId: discordConfig.connectionId })).ingresses)
+    .toMatchObject([{ externalMessageId: offline.id, state: 'claimed', input: { agentSessionId: 'original-agent' } }]))
+  await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it.each(['discovery', 'handshake'] as const)('stops a cancelled Gateway during %s before it can identify', async phase => {
+  const f = await originalGateway(), pending = new AbortController()
+  const releaseDiscovery = phase === 'discovery' ? f.wire.holdGatewayDiscovery() : undefined
+  if (phase === 'handshake') f.wire.disconnect()
+  try {
+    const finished = vi.fn()
+    void f.start(pending.signal).then(finished, finished)
+    if (phase === 'discovery') await until(() => expect(f.wire.calls.some(call => call.path === '/gateway/bot')).toBe(true))
+    else await until(() => expect(f.wire.pausedConnections).toBe(1))
+    pending.abort()
+    releaseDiscovery?.()
+    await until(() => expect(finished).toHaveBeenCalledWith(expect.any(Error)))
+    await until(() => expect(f.wire.openSockets).toBe(0))
+  } finally {
+    releaseDiscovery?.()
+    f.wire.resumeGateway()
+  }
+  const restored = new AbortController()
+  await until(async () => expect((await f.start(restored.signal)).lifecycle().state).toBe('ready'))
+  expect(f.wire.sessions.map(session => session.op)).toEqual([2])
+})
+
+it('opens one receiver when the same native Discord application starts under two connection IDs', async () => {
+  const f = await originalGateway(), active = new AbortController()
+  const two = await Promise.allSettled([f.start(active.signal), f.start(active.signal, 'second-local-connection')])
+  expect(two.map(result => result.status)).toEqual(['fulfilled', 'rejected'])
+  expect(f.wire.sessions.map(session => session.op)).toEqual([2])
+})
+
+it('keeps Gateway recovering while an old message finishes before the new socket receives HELLO', async () => {
+  const f = await originalGateway(), pending = Promise.withResolvers<void>(), active = new AbortController()
+  const received = vi.fn(() => pending.promise)
+  const receiver = await f.start(active.signal, discordConfig.connectionId, undefined, undefined, received)
+  f.wire.message()
+  await until(() => expect(received).toHaveBeenCalledOnce())
+  f.wire.disconnect()
+  try {
+    await until(() => expect(f.wire.pausedConnections).toBe(1))
+    pending.resolve()
+    await until(() => expect(f.received).toEqual(['700']))
+    expect(receiver.lifecycle().state).toBe('recovering')
+  } finally { pending.resolve(); f.wire.resumeGateway() }
+  await until(() => expect(receiver.lifecycle().state).toBe('ready'))
+})
+
+it('keeps native invalidation of the original Gateway cursor when an earlier message finishes later', async () => {
+  const f = await originalGateway(), pending = Promise.withResolvers<void>(), active = new AbortController()
+  const receiving = vi.fn(() => pending.promise)
+  await f.start(active.signal, discordConfig.connectionId, undefined, undefined, receiving)
+  f.wire.message()
+  await until(() => expect(receiving).toHaveBeenCalledOnce())
+  f.wire.disconnect(4007)
+  try {
+    await until(() => expect(f.wire.pausedConnections).toBe(1))
+    expect(f.storage.get('gateway-session:0')?.value).toEqual({ kind: 'json', value: null })
+    pending.resolve()
+    await until(() => expect(f.received).toEqual(['700']))
+    expect(f.storage.get('gateway-session:0')?.value).toEqual({ kind: 'json', value: null })
+  } finally { pending.resolve(); f.wire.resumeGateway() }
+  await until(() => expect(f.wire.sessions.map(session => session.op)).toEqual([2, 2]))
+})
+
+it('preserves a terminal HTTP refusal from Gateway discovery apart from successful bot identity', async () => {
+  const f = await originalGateway(), active = new AbortController()
+  f.wire.setGatewayHttpStatus(403)
+  const rejected = await f.start(active.signal)
+  expect(rejected.observation()).toMatchObject({ authentication: { state: 'ready' }, transport: { state: 'unavailable', reason: 'platform-rejected' } })
+  expect(rejected.closed.reason).toEqual({ automatic: false, reason: 'native-rejected' })
+  expect(f.wire.sessions).toHaveLength(0)
+  f.wire.setGatewayHttpStatus(200)
+  expect((await f.start(active.signal)).lifecycle().state).toBe('ready')
+})
+
+it('checks the same credential after a native 401 instead of reusing an unauthenticated REST client', async () => {
+  const wire = await discordTransport(), adapter = new DiscordAdapter({ http: wire.http })
+  cleanup.push(wire.close, () => adapter.close())
+  wire.setIdentityHttpStatus(401)
+  expect((await adapter.test(discordConfig, 'fixture-bot-token')).authentication).toEqual({ state: 'unavailable', reason: 'platform-rejected' })
+  wire.setIdentityHttpStatus(200)
+  expect((await adapter.test(discordConfig, 'fixture-bot-token')).authentication).toEqual({ state: 'ready' })
+  expect(wire.calls.filter(call => call.path === '/oauth2/applications/@me')).toHaveLength(2)
+})
+
+it('classifies CONNECT refusal on both Discord routes and keeps proxy credentials out of debug logs', async () => {
+  const tls = await loopbackCertificate(), wire = await discordTransport(fetch, tls)
+  cleanup.push(wire.close)
+  const port = new URL(wire.origin).port
+  const certificates = getCACertificates()
+  setDefaultCACertificates([...certificates, tls.cert]); cleanup.push(() => setDefaultCACertificates(certificates))
+  let blocked = 'localhost'
+  const tunnel = await discordConnectProxy(Number(port), target => target.startsWith(blocked + ':') ? 407 : 200)
+  cleanup.push(tunnel.close)
+  const proxy = new URL(tunnel.url)
+  proxy.username = 'fixture-proxy-user'
+  proxy.password = 'fixture-proxy-secret'
+  const database = new DatabaseSync(':memory:'), storage = new ChannelStorage(database).namespace(discordConfig)
+  cleanup.push(() => database.close())
+  const request = DefaultRestOptions.makeRequest
+  const adapter = new DiscordAdapter({
+    connectionProxy: () => proxy.href,
+    http: { makeRequest: (url, options) => request(new URL(url).href.replace('https://discord.com/', `https://localhost:${port}/`), options) }
+  })
+  cleanup.push(() => adapter.close())
+  const load = createRequire(import.meta.url), debug = createRequire(load.resolve('https-proxy-agent'))('debug') as { enable(names: string): void; disable(): string }
+  const prior = debug.disable()
+  const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  debug.enable('https-proxy-agent')
+  try {
+    expect((await adapter.test(discordConfig, 'fixture-token')).transport).toEqual({ state: 'unavailable', reason: 'proxy-unavailable' })
+    blocked = '127.0.0.1'
+    const stop = new AbortController(), stages = vi.fn()
+    const ready = adapter.transport.start({
+      config: discordConfig, credential: 'fixture-token', signal: stop.signal, observeStages: stages,
+      storage: () => storage,
+      receive: async () => { throw new Error('No intake in the proxy diagnostic fixture') },
+    }).catch(error => error)
+    try {
+      await until(() => expect(stages).toHaveBeenLastCalledWith({ authentication: { state: 'ready' }, transport: { state: 'unavailable', reason: 'proxy-unavailable' } }))
+    } finally { stop.abort(); await ready }
+    const auth = 'Basic ' + Buffer.from('fixture-proxy-user:fixture-proxy-secret').toString('base64')
+    expect(tunnel.authorization).toContain(auth)
+    const printed = log.mock.calls.map(call => String(call[0])).join('')
+    expect(printed).toContain('HttpsProxyAgent')
+    expect(printed).not.toMatch(/fixture-proxy-user|fixture-proxy-secret/u)
+    expect(printed).not.toContain(auth)
+  } finally { log.mockRestore(); debug.enable(prior) }
 })
 
 it('reports proxy selection, network failure and native application rejection independently', async () => {

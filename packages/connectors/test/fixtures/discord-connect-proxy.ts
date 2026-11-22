@@ -18,13 +18,19 @@ export async function loopbackCertificate() {
 }
 
 /** A real CONNECT tunnel with no route beyond the fixture's exact listen port. */
-export async function discordConnectProxy(port: number) {
-  const server = createServer(), tunnels: string[] = []
+export async function discordConnectProxy(port: number, status: (target: string) => number = () => 200) {
+  const server = createServer(), tunnels: string[] = [], authorization: string[] = []
   const open = new Set<import('node:stream').Duplex>()
   server.on('connect', (request, client, head) => {
     const authority = request.url
     if (authority !== `localhost:${port}` && authority !== `127.0.0.1:${port}`) {
       client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+      return
+    }
+    authorization.push(String(request.headers['proxy-authorization'] ?? ''))
+    const code = status(authority)
+    if (code !== 200) {
+      client.end(`HTTP/1.1 ${code} CONNECT rejected\r\nContent-Length: 0\r\n\r\n`)
       return
     }
     const destination = connect(port, '127.0.0.1', () => {
@@ -41,7 +47,7 @@ export async function discordConnectProxy(port: number) {
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address() as { port: number }
-  return { url: `http://127.0.0.1:${address.port}`, tunnels, close: async () => {
+  return { url: `http://127.0.0.1:${address.port}`, tunnels, authorization, close: async () => {
     for (const socket of open) socket.destroy()
     await new Promise<void>(resolve => server.close(() => resolve()))
   } }

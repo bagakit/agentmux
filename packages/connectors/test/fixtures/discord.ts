@@ -35,6 +35,7 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: 
   }
   let sequence = 0, nextMessage = 1000, dropNextResponse = false, suppressNextEcho = false, dropCallback = false, dropReaction: 'PUT' | 'DELETE' | undefined
   let gatewayRejection: number | undefined
+  let gatewayHttpStatus = 200, identityHttpStatus = 200, gatewayDiscovery: Promise<void> | undefined
   const dispatches: Array<{ sequence: number; raw: string }> = []
   const emit = (event: string, data: unknown) => { const payload = JSON.stringify({ op: 0, t: event, s: ++sequence, d: data }); dispatches.push({ sequence, raw: payload }); for (const socket of sockets) if (socket.readyState === 1) socket.send(payload); return sequence }
   const respond = async (request: IncomingMessage, response: ServerResponse) => {
@@ -54,9 +55,18 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: 
       response.writeHead(400, { 'content-type': 'application/json' }); response.end(JSON.stringify({ code: 50035, message: 'Invalid components: total display capacity exceeded' })); return
     }
     let status = 200, result: unknown
-    if (path === '/oauth2/applications/@me') result = { id: applicationId, name: 'Application', flags: 524288, bot: { id: discordBotId, username: 'Original bot', avatar: null } }
+    if (path === '/oauth2/applications/@me') {
+      status = identityHttpStatus
+      result = status === 200 ? { id: applicationId, name: 'Application', flags: 524288, bot: { id: discordBotId, username: 'Original bot', avatar: null } }
+        : { code: 0, message: 'Unauthorized' }
+    }
     else if (path.startsWith('/interactions/') && path.endsWith('/callback')) { if (dropCallback) { dropCallback = false; request.socket.destroy(); return } status = 204 }
-    else if (path === '/gateway/bot') result = { url: gateway, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 60000, max_concurrency: 1 } }
+    else if (path === '/gateway/bot') {
+      await gatewayDiscovery
+      status = gatewayHttpStatus
+      result = status === 200 ? { url: gateway, shards: 1, session_start_limit: { total: 1000, remaining: 1000, reset_after: 60000, max_concurrency: 1 } }
+        : { code: 50001, message: 'Missing Access' }
+    }
     else if (path === '/users/@me/guilds') result = url.searchParams.has('after') ? [] : [{ id: '500', name: 'Original guild' }]
     else if (path === '/guilds/500/channels') result = [{ id: '300', type: 0, name: channelName }, { id: '301', type: 0, name: 'Another channel' }]
     else if (path === '/channels/300/invites' && request.method === 'POST') result = { code: 'original-invite', created_at: new Date().toISOString(), max_age: 604800 }
@@ -126,10 +136,18 @@ export async function discordTransport(nativeFetch: typeof fetch = fetch, tls?: 
       arrayBuffer: async () => bytes, text: async () => Buffer.from(bytes).toString(), json: async () => JSON.parse(Buffer.from(bytes).toString()) }
   } }
   return { origin, http, calls, sessions, messages, emit, uploads, ownReactions,
+    get openSockets() { return sockets.size },
     get pausedConnections() { return paused.size },
-    disconnect() { pauseHello = true; for (const socket of sockets) if (socket.readyState === 1) socket.close(4000) },
+    disconnect(code = 4000) { pauseHello = true; for (const socket of sockets) if (socket.readyState === 1) socket.close(code) },
     resumeGateway() { pauseHello = false; for (const socket of paused) if (socket.readyState === 1) socket.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 60000 } })); paused.clear() },
     changeApplication(id: string) { applicationId = id },
+    setIdentityHttpStatus(status: number) { identityHttpStatus = status },
+    setGatewayHttpStatus(status: number) { gatewayHttpStatus = status },
+    holdGatewayDiscovery() {
+      const wait = Promise.withResolvers<void>()
+      gatewayDiscovery = wait.promise
+      return () => { gatewayDiscovery = undefined; wait.resolve() }
+    },
     rejectGateway(code: number | undefined) { gatewayRejection = code },
     interaction(id: string, type: 3 | 5, data: Record<string, unknown>, messageId?: string, userId = discordUserId) {
       const value = { id, application_id: discordConfig.application.appId, type, version: 1, token: 'fixture-interaction-token', channel_id: discordRoomId, guild_id: '500', member: { user: { id: userId, username: 'Original person' } }, data, ...(messageId ? { message: messages.get(messageId) } : {}) }

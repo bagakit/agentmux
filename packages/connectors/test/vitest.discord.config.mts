@@ -7,6 +7,10 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/discord-chan
   transform(code, id) {
     const mutant = process.env.DISCORD_MUTANT
     const changes = {
+      'gateway-cursor': ['adapters/discord/index.ts', "input.observeStages?.({ authentication, transport: { state: 'unknown', reason: 'cursor-unavailable' } })\n        throw error", 'void error'],
+      'gateway-owner': ['adapters/discord/index.ts', '    owners.set(key, { signal, ended: closed.signal, released })', '    void released'],
+      'gateway-shutdown': ['adapters/discord/index.ts', 'receiverSignal: failed.signal,', ''],
+      'gateway-retired': ['adapters/discord/index.ts', ' && sessions.get(shard)?.sessionId === originalSession.sessionId', ''],
       transport: ['adapters/discord/index.ts', 'await input.receive({ raw: witness.raw, transportProof: witness }, () => undefined)', 'await Promise.resolve()'],
       publication: ['adapters/discord/render.ts', ": '') + text", ": '') + 'Lost public reply'"],
       identity: ['adapters/discord/protocol.ts', 'userId: discordId(author.id)', 'userId: discordId(botId)'],
