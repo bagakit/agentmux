@@ -277,19 +277,31 @@ it('startup observation preserves exact pending identities through original cont
   assertRecovery()
   f.retained()
 })
-it('startup observation automatically re-reads the original Provider catalog and preserves another startup failure', async () => {
+it('settles original Runtime facts while a Provider retry is pending without another membership read', async () => {
   const catalog = new AgentProviderRegistry().catalog()
-  const providers = vi.mocked(api.providers.list).mockRejectedValueOnce(new Error('RPC ended before its response.')).mockImplementation(providerCatalogReader(catalog))
+  let finish!: () => void
+  const held = new Promise<void>(resolve => { finish = resolve })
+  const assertRecovery = observeOriginalStartupRecovery()
+  const providers = vi.mocked(api.providers.list).mockRejectedValueOnce(new Error('Original Provider lookup was unavailable'))
+    .mockImplementation((async () => { await held; return { catalog, warnings: [] } }) as typeof api.providers.list)
   vi.mocked(api.demands.list).mockRejectedValue(new Error('Independent Demand failure'))
-  const f = await fixture()
-  expect(f.warning).toContain('Provider catalog lookup did not complete')
-  await f.settle(complete())
-  expect(providers).toHaveBeenCalledTimes(2)
-  expect(useAppStore.getState().providerCatalog, 'The complete actual catalog and its capabilities must survive retry').toEqual(catalog)
-  expect(useAppStore.getState().error).toBeNull()
-  expect(useAppStore.getState().notificationEvents.map(record => record.message).join('\n')).toContain('Independent Demand failure')
-  expect(useAppStore.getState().errorNoticeContext?.startupSessionSnapshot).toBeUndefined()
-  f.retained()
+  try {
+    const f = await fixture()
+    expect(f.warning).toContain('Provider catalog lookup did not complete')
+    await vi.waitFor(() => expect(providers).toHaveBeenCalledTimes(2))
+    await f.settle(complete())
+    expect(useAppStore.getState().sessions.map(session => session.id), 'A held Provider retry must not hold original Runtime membership').toEqual(ids)
+    expect(useAppStore.getState().errorNoticeContext?.startupSessionSnapshot).toBeUndefined()
+    expect(useAppStore.getState().errorNoticeContext?.startupProviderCatalog).toBeDefined()
+    assertRecovery()
+    const reads = f.snapshot.mock.calls.length
+    await act(async () => finish())
+    await vi.waitFor(() => expect(useAppStore.getState().providerCatalog).toEqual(catalog))
+    expect(f.snapshot).toHaveBeenCalledTimes(reads)
+    expect(useAppStore.getState().errorNoticeContext).toBeNull()
+    expect(useAppStore.getState().notificationEvents.map(record => record.message).join('\n')).toContain('Independent Demand failure')
+    f.retained()
+  } finally { finish() }
 })
 it('startup observation settles an original rejected Runtime read on the later canonical cut', async () => {
   const f = await fixture(false, undefined, { initialSnapshot: new Error('RPC ended before its response.') })
@@ -325,10 +337,9 @@ it('startup observation retries Provider failures with a bounded yield and renew
   const f = await fixture()
   await f.settle(complete())
   await vi.waitFor(() => expect(providers).toHaveBeenCalledTimes(5))
-  const reads = f.snapshot.mock.calls.length
   await new Promise(done => setTimeout(done, 100))
   expect(providers).toHaveBeenCalledTimes(5)
-  expect(f.snapshot).toHaveBeenCalledTimes(reads)
+  expect(f.snapshot, 'Four retries must not add membership reads').toHaveBeenCalledTimes(2)
   expect(useAppStore.getState().error).toContain('Provider RPC is unavailable')
   expect(useAppStore.getState().errorNoticeContext?.startupProviderCatalog).toBeDefined()
   const catalog = new AgentProviderRegistry().catalog()
@@ -337,6 +348,29 @@ it('startup observation retries Provider failures with a bounded yield and renew
   expect(useAppStore.getState().error, 'Connection recovery must settle the original Provider producer without restarting').toBeNull()
   expect(useAppStore.getState().providerCatalog).toEqual(catalog)
   f.retained()
+})
+
+it('keeps an original Host restoration that arrives during the last Provider reply', async () => {
+  const catalog = new AgentProviderRegistry().catalog()
+  const providers = vi.mocked(api.providers.list)
+  const unavailable = new Error('Original Provider lookup was unavailable')
+  let finish!: () => void
+  const held = new Promise<void>(resolve => { finish = resolve })
+  for (let attempt = 0; attempt < 4; attempt++) providers.mockRejectedValueOnce(unavailable)
+  providers.mockImplementationOnce(async () => { await held; throw unavailable })
+  providers.mockImplementation(providerCatalogReader(catalog))
+  try {
+    const f = await fixture(false, undefined, { initialSnapshot: complete() })
+    await vi.waitFor(() => expect(providers).toHaveBeenCalledTimes(5), { timeout: 2000 })
+    const reads = f.snapshot.mock.calls.length
+    f.snapshot.mockResolvedValue(complete())
+    await act(async () => { f.restore(); finish() })
+    await vi.waitFor(() => expect(useAppStore.getState().providerCatalog, 'A restore arriving during the last attempt must not be dropped').toEqual(catalog))
+    expect(providers).toHaveBeenCalledTimes(6)
+    expect(f.snapshot).toHaveBeenCalledTimes(reads + 1)
+    expect(useAppStore.getState().errorNoticeContext).toBeNull()
+    f.retained()
+  } finally { finish() }
 })
 it('startup observation retains Provider retry after Runtime facts settle but preserves a later diagnostic', async () => {
   const providers = vi.mocked(api.providers.list).mockRejectedValue(new Error('Provider RPC is unavailable'))
@@ -471,19 +505,23 @@ it('startup observation metadata notice cannot hide a separate Session connectio
   expect(element.textContent).toContain('Reading Provider catalog')
   f.retained()
 })
-it('startup observation re-reads only a restored Host Provider producer then reads its current diagnostic cut', async () => {
+it('startup observation keeps a new Provider receipt through an older membership response after reconnect', async () => {
   const catalog = new AgentProviderRegistry().catalog(), providers = vi.mocked(api.providers.list).mockImplementation(providerCatalogReader(catalog))
   const assertRecovery = observeOriginalStartupRecovery()
   const f = await fixture(false, undefined, { initialSnapshot: complete() })
   const warning: RuntimeEndpointWarning = { hostId: 'local', scope: 'observation', availability: 'unverified',
     step: 'Reading Provider catalog', code: 'PROVIDER_READ_FAILED', message: 'Catalog did not complete', recovery: 'Read the catalog again' }
   await f.settle({ ...complete(), runtimeEndpointWarnings: [warning] })
-  let refreshed = false
-  providers.mockImplementation(providerCatalogReader(catalog, [], () => { refreshed = true }))
-  f.snapshot.mockImplementation(async () => ({ ...complete(), runtimeEndpointWarnings: refreshed ? [] : [warning] }))
-  await act(async () => { f.restore(); await new Promise(done => setTimeout(done, 80)) })
+  let finish!: (snapshot: RuntimeSnapshot) => void
+  const held = new Promise<RuntimeSnapshot>(resolve => { finish = resolve })
+  f.snapshot.mockReturnValue(held)
+  const reads = f.snapshot.mock.calls.length
+  await act(async () => { f.restore(); await new Promise(done => setTimeout(done, 0)) })
   expect(providers).toHaveBeenCalledTimes(2)
-  expect(useAppStore.getState().runtimeEndpointWarnings, 'A successful metadata re-read needs its later canonical diagnostic cut').toEqual([])
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([])
+  await act(async () => finish({ ...complete(), runtimeEndpointWarnings: [warning] }))
+  expect(useAppStore.getState().runtimeEndpointWarnings, 'An older membership response must not restore a settled Provider warning').toEqual([])
+  expect(f.snapshot).toHaveBeenCalledTimes(reads + 1)
   assertRecovery(2)
   f.retained()
 })
