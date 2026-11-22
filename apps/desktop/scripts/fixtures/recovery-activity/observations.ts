@@ -51,11 +51,15 @@ export function recoveryObservations(observedAt = Date.now()): RecoveryActivityS
 
 export function reviewedRecoveryObservations(): RecoveryActivitySnapshot {
   const activity = recoveryObservations()
-  return { ...activity, events: activity.events.map(event => {
+  const events = activity.events.map((event): RecoveryActivityEvent => {
     if (event.kind !== 'receipt') return event
     if (event.status === 'reattachable') return { ...event, phase: 'settled', supervisionReason: 'frontend-backend-ended', process: 'exited' }
     if (event.status === 'resumed') return { ...event, phase: 'observing', supervisionReason: 'runtime-unverified',
       contextConfirmed: false, hasError: true, nextActionAt: activity.observedAt + 20_000 }
     return { ...event, action: 'frontend', phase: 'cancelled', supervisionReason: 'explicit-control' }
-  }) }
+  })
+  events.push({ kind: 'continuation', sequence: events.length + 1, at: activity.observedAt - 1000,
+    agentSessionId: 'conversation-release', operationId: 'recovery-conversation-release', attemptOperationId: 'earlier-attempt',
+    runId: 'earlier-release-run', phase: 'accepted' })
+  return { ...activity, events }
 }

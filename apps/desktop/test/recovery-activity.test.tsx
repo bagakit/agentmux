@@ -82,6 +82,10 @@ it('keeps an ended Run, a pending verification and an unconfirmed frontend disti
   const verification = rows.find(row => row.textContent?.includes('Run verification pending'))!
   expect(verification.textContent).toContain('The last observed Run state was running.')
   expect(verification.textContent).toContain('Eligible to check again')
+  await act(async () => verification.click())
+  expect(pane().querySelector('.recovery-receipt h3')?.textContent).toBe('Run verification pending')
+  expect(pane().querySelector('.recovery-waterfall')?.textContent).toContain('Earlier Run continuation accepted')
+  expect(pane().querySelector('.recovery-waterfall')?.textContent).toContain('earlier-release-run')
   const cancelled = rows.find(row => row.textContent?.includes('Cancelled'))!
   expect(cancelled.textContent).toContain('The earlier frontend reconnection is unconfirmed.')
 })

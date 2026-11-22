@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as Source from '../src/index.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
-import { RecoveryActivity } from '../src/agent-session-recovery/activity.js'
+import { parseRecoveryActivitySnapshot, RecoveryActivity } from '../src/agent-session-recovery/activity.js'
 import { createContinuityInputDelivery } from '../src/agent-session-recovery/input.js'
 import type { AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentMuxAgentResumeInput } from '../src/agent-session-recovery.js'
@@ -713,16 +713,31 @@ it('reports recovery activity for the exact reconnect action and late child cont
 
   const resumed: AgentMuxContinuityOperation = { ...original, kind: 'resumed', newRun, reason: 'supervised-retry',
     interruptedWorking: true, recoveryInputs: { reminder: '', continuation: 'Continue the original work.' },
-    nativeTarget: f.previous.nativeHandle as AgentMuxContinuityOperation['nativeTarget'] & {} }
+    nativeTarget: { kind: 'provider', providerId: f.provider.id, sessionId: 'original-native' } }
   const packet = createContinuityInputDelivery(resumed)!
   const child: AgentMuxContinuityOperation = { ...resumed, operationId: 'active-attempt', intentOperationId: original.operationId,
-    recoveryDelivery: { ...packet, phase: 'accepted' } }
+    recoveryDelivery: packet }
   const root: AgentMuxContinuityOperation = { ...original, supervision: {
     phase: 'observing', reason: 'original-operation', observedAt: at, activeAttemptOperationId: child.operationId, attemptCount: 2, attemptLimit: 4
   } }
   activity.receipt({ ...f.previous, continuity: newer, continuityOperations: { [root.operationId]: root, [child.operationId]: child } }, child.operationId)
   expect(snapshot().events.at(-1)).toMatchObject({ operationId: root.operationId, attemptOperationId: child.operationId,
-    continuation: 'accepted', newRunId: newRun.runId })
+    continuation: 'waiting', newRunId: newRun.runId })
+
+  const next: AgentMuxContinuityOperation = { ...resumed, operationId: 'next-attempt', intentOperationId: root.operationId,
+    newRun: { runId: 'next-run' } }
+  const operations = { [root.operationId]: { ...root, supervision: { ...root.supervision!, activeAttemptOperationId: next.operationId } },
+    [next.operationId]: next, [child.operationId]: child }
+  const projected = { ...f.previous, continuity: newer, continuityOperations: operations }
+  activity.receipt(projected, root.operationId)
+  const current = snapshot().events.at(-1)
+  expect(current).toMatchObject({ kind: 'receipt', attemptOperationId: next.operationId, newRunId: next.newRun!.runId })
+  operations[child.operationId] = { ...child, recoveryDelivery: { ...packet, phase: 'accepted', observedAt: Date.now() } }
+  activity.receipt(projected, child.operationId)
+  const after = parseRecoveryActivitySnapshot(snapshot(), 'local')
+  expect(after.events.at(-1)).toMatchObject({ kind: 'continuation', phase: 'accepted', operationId: root.operationId,
+    attemptOperationId: child.operationId, runId: newRun.runId })
+  expect(after.events.filter(event => event.kind === 'receipt').at(-1)).toEqual(current)
 })
 
 it('existing Hosted ensure and actual inspect/refresh CLI expose original process and attempt facts', async () => {

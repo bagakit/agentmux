@@ -59,6 +59,10 @@ app.whenReady().then(async () => {
     await waitFor('document.body.textContent.includes("Run verification pending")')
     await evaluate('document.querySelector(".recovery-operations").scrollIntoView({block:"end"})')
     await capture('observed-outcomes')
+    await evaluate('[...document.querySelectorAll(".recovery-operation-row")].find(row => row.textContent.includes("Run verification pending")).click()')
+    await waitFor('document.body.textContent.includes("Earlier Run continuation accepted")')
+    await evaluate('document.querySelector(".recovery-receipt").scrollIntoView({block:"center"})')
+    await capture('historical-continuation')
     app.exit(0)
   } catch (error) {
     console.error(error)
