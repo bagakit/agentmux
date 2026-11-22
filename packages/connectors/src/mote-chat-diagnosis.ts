@@ -1,7 +1,7 @@
 import { AgentMuxError } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteChatDiagnosisCode, moteChatDiagnosisKey, moteChatDiagnosisGenerationKey, moteChatDiagnosisWindowLimit, moteChatInputFailureCode, moteChatInputWaitObservation, moteChatPreparationReason,
-  moteChatGroupsEnabled, type MoteChatDiagnosis, type MoteChatDiagnosisInput, type MoteChatDiagnosisPublication, type MoteChatTarget } from '@agentmux/core/mote-chat'
+  moteChatGroupsEnabled, type MoteChatDiagnosis, type MoteChatDiagnosisInput, type MoteChatDiagnosisPublication, type MoteChatDiagnosisReply, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import { connectionDiagnosisSourceCode, parseConnectionDeliveryResult } from '@agentmux/core/connections'
 import { isDeepStrictEqual } from 'node:util'
 import type { ConnectionHost } from './connection-host.js'
@@ -14,6 +14,7 @@ export type MoteChatDiagnosisOwner = {
   assertTarget(target: MoteChatTarget): Promise<void>
   inputNoticeCode?(ingressId: string): 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' | 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED' | undefined
   assertReady?(target: MoteChatTarget): Promise<void>
+  replyStatus?(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply | undefined
   ingress?(): Pick<DurableIngressHost, 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime'> | undefined
 }
 const safeCode = (error: unknown) => moteChatDiagnosisCode(error instanceof AgentMuxError ? error.code : undefined)
@@ -132,8 +133,14 @@ export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner
         } catch { /* The original saved input remains visible without claiming its Core outcome. */ }
       }
       const routeCode = preparation === 'other-route' ? undefined : owner.inputNoticeCode?.(record.ingressId)
+      let reply: MoteChatDiagnosisReply | undefined
+      if (conversationKind !== 'group' && admission?.kind === 'main' && preparation === 'ready' && record.state === 'claimed' && owner.replyStatus) {
+        try { reply = owner.replyStatus(target, record.ingressId) }
+        catch { reply = { state: 'unavailable' } }
+      }
       rows.push({ key: moteChatDiagnosisKey(target, record.ingressId), state: record.state,
-        code: moteChatDiagnosisCode(record.code), codeRecorded: record.code !== undefined, ...(routeCode ? { noticeCode: routeCode } : {}), preparation, input })
+        code: moteChatDiagnosisCode(record.code), codeRecorded: record.code !== undefined, ...(routeCode ? { noticeCode: routeCode } : {}),
+        preparation, input, ...(reply === undefined ? {} : { reply }) })
     }
     report.incoming = { rows, more: page.more }
     report.publications = await Promise.all([...generations.values()].map(generation => publication(target, generation.row, generation.intakeKeys, owner.connections)))

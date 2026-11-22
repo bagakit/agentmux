@@ -53,6 +53,9 @@ export type MoteChatInputWaitObservation = {
   phase: typeof inputObservationPhases[number] | null
   initialization: AgentProviderInputInitialization | null
 }
+/** A bounded observation of the most recently saved explicit reply for this intake. */
+export type MoteChatDiagnosisReply = { state: 'saved' | 'confirmed' | 'unconfirmed' | 'not-applied'; confirmed: number; total: number }
+  | { state: 'unavailable' }
 export type MoteChatDiagnosisIntake = {
   key: string
   state: 'received' | 'refused' | 'claimed'
@@ -61,6 +64,7 @@ export type MoteChatDiagnosisIntake = {
   /** Current owner-scoped guidance, never a retained intake failure or delivery receipt. */
   noticeCode?: 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' | 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED'
   preparation: 'not-admitted' | 'reserved' | 'prepared' | 'creation-dispatched' | 'ready' | 'other-route'
+  reply?: MoteChatDiagnosisReply
   input: { status: AgentInputSubmissionReceipt['status'] | null; observation: 'not-started' | 'observed' | 'unavailable'
     controlState: AgentInputSubmissionReceipt['control']['state'] | null
     receiptObservation: AgentInputSubmissionReceipt['observation'] | null
@@ -191,12 +195,25 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
   const incoming = nullable(p.incoming, value => {
     const page = fields(value, ['rows', 'more'])
     const rows = array(page.rows, value => {
-      const row = rpcRecord(value, ['key', 'state', 'code', 'codeRecorded', 'noticeCode', 'preparation', 'input'], 'CONTROL_PROTOCOL_ERROR');
+      const row = rpcRecord(value, ['key', 'state', 'code', 'codeRecorded', 'noticeCode', 'preparation', 'input', 'reply'], 'CONTROL_PROTOCOL_ERROR');
       if (['key', 'state', 'code', 'codeRecorded', 'preparation', 'input'].some(name => !Object.hasOwn(row, name))) fail()
       const noticeCode = row.noticeCode === undefined ? undefined : member(row.noticeCode, ['MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE', 'MOTE_CHAT_MAIN_UNCONFIRMED', 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED'] as const)
       const i = fields(row.input, ['status', 'observation', 'controlState', 'receiptObservation', 'waiting', 'waitObservation', 'preparationReason', 'failureCode', 'runtime'])
       const code = nullable(row.code, value => member(value, moteChatDiagnosisCodes)), codeRecorded = bool(row.codeRecorded)
       const preparation = member(row.preparation, ['not-admitted', 'reserved', 'prepared', 'creation-dispatched', 'ready', 'other-route'] as const)
+      let reply: MoteChatDiagnosisReply | undefined
+      if (row.reply !== undefined) {
+        if (input?.conversationKind === 'group' || preparation !== 'ready' || row.state !== 'claimed') fail()
+        const candidate = rpcRecord(row.reply, ['state', 'confirmed', 'total'], 'CONTROL_PROTOCOL_ERROR')
+        if (candidate.state === 'unavailable') {
+          fields(row.reply, ['state']); reply = { state: 'unavailable' }
+        } else {
+          const state = member(candidate.state, ['saved', 'confirmed', 'unconfirmed', 'not-applied'] as const)
+          const confirmed = count(candidate.confirmed, 0), total = count(candidate.total, 1)
+          if (confirmed > total || (state === 'confirmed') !== (confirmed === total)) fail()
+          reply = { state, confirmed, total }
+        }
+      }
       const observation = member(i.observation, ['not-started', 'observed', 'unavailable'] as const)
       const status = nullable(i.status, value => member(value, ['waiting', 'stopped', 'terminal-confirmed', 'admitted', 'launch-carried', 'not-applied', 'unknown'] as const))
       const controlState = nullable(i.controlState, value => member(value, ['enabled', 'stopped-before-dispatch', 'dispatch-authorized'] as const))
@@ -235,7 +252,7 @@ export function parseMoteChatDiagnosis(value: unknown, input?: MoteChatDiagnosis
       if ((preparationReason !== null || failureCode !== null || waitObservation !== null) && waiting === null) fail()
       if (preparationReason !== null && failureCode !== null) fail()
       return { key: key(row.key), state: member(row.state, ['received', 'refused', 'claimed'] as const), code, codeRecorded, ...(noticeCode === undefined ? {} : { noticeCode }),
-        preparation, input: { status, observation, controlState, receiptObservation, waiting, waitObservation, preparationReason, failureCode, runtime } }
+        preparation, ...(reply === undefined ? {} : { reply }), input: { status, observation, controlState, receiptObservation, waiting, waitObservation, preparationReason, failureCode, runtime } }
     }, moteChatDiagnosisWindowLimit)
     if (new Set(rows.map(row => row.key)).size !== rows.length) fail()
     return { rows, more: bool(page.more) }

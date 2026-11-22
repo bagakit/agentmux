@@ -13,7 +13,7 @@ const ChatIcon = semanticIconComponent('object.conversation')
 function intakeLabel(row: MoteChatDiagnosisIntake): { title: string; detail: string } {
   const input = row.input
   if (row.preparation === 'other-route') return { title: 'Another private-chat route', detail: 'This message belongs to a different saved Mote route.' }
-  if (input.status === 'admitted') return { title: 'Agent received the message', detail: 'Input accepted. A reply is a separate result.' }
+  if (input.status === 'admitted') return { title: 'Agent received the message', detail: '' }
   if (input.status === 'launch-carried') return { title: 'Message carried by recovery startup', detail: 'The Agent has not yet confirmed receiving it. This message will not be sent again.' }
   if (input.status === 'terminal-confirmed') return { title: 'Sent to the terminal', detail: 'The Agent has not yet confirmed receiving this input.' }
   if (input.status === 'stopped') return { title: 'Waiting stopped', detail: 'The original message is kept.' }
@@ -61,6 +61,18 @@ function groupPublicationLabel(effect: NonNullable<MoteChatDiagnosis['publicatio
   return action + ' pending'
 }
 
+function replyLabel(reply: MoteChatDiagnosisIntake['reply']): string | undefined {
+  if (!reply) return
+  if (reply.state === 'unavailable') return 'Reply could not be checked'
+  if (reply.confirmed > 0 && reply.confirmed < reply.total) {
+    const remaining = reply.state === 'saved' ? 'remaining delivery pending'
+      : reply.state === 'not-applied' ? 'remaining delivery failed' : 'remaining delivery unconfirmed'
+    return `Reply · ${reply.confirmed} of ${reply.total} parts delivered · ${remaining}`
+  }
+  return { confirmed: 'Reply delivered', saved: 'Reply saved · awaiting delivery',
+    unconfirmed: 'Reply delivery unconfirmed', 'not-applied': 'Reply could not be delivered' }[reply.state]
+}
+
 export function MoteChatActivity({ target, hostingTarget, active, revision, conversationKind }: {
   target: MoteChatTarget; hostingTarget: ConnectionHostingTarget; active: boolean; revision: number | null; conversationKind?: 'group'
 }) {
@@ -80,11 +92,11 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
   const rows = report?.incoming?.rows ?? [], latest = rows[0], status = latest ? intakeLabel(latest) : null
   return <section className="mote-chat-activity" aria-label={group ? 'Group chat message activity' : 'Private chat message activity'} aria-busy={reading}>
     <header><span><ChatIcon size={13} />{group ? 'Recent group requests' : 'Recent messages'}</span><IconButton type="button" aria-label={`Refresh ${kind} chat activity`} title={`Refresh ${kind} chat activity`} disabled={reading} onClick={() => void read()}><RefreshIcon size={13} animation={reading ? 'spin' : undefined} /></IconButton></header>
-    {status ? <div className="mote-chat-activity__latest" role="status"><strong>{status.title}</strong><p>{status.detail}</p>{latest && currentNotice(latest) ? <p><strong>Current route notice</strong> · {currentNotice(latest)}</p> : null}</div>
+    {status ? <div className="mote-chat-activity__latest" role="status"><strong>{status.title}</strong>{latest?.reply ? <p>{replyLabel(latest.reply)}</p> : null}{status.detail ? <p>{status.detail}</p> : null}{latest && currentNotice(latest) ? <p><strong>Current route notice</strong> · {currentNotice(latest)}</p> : null}</div>
       : <p role="status">{reading ? 'Checking recent messages…' : !report ? 'Recent messages could not be checked.' : report.incoming ? `No ${kind} messages in the current reading window.` : report.configuration?.connection ? 'Recent message records are unavailable.' : 'Choose a bot and save to start receiving messages.'}</p>}
     {issue ? <p className="mote-details__issue" role="status">{report ? 'Previously read status is kept. ' : ''}{issue}</p> : null}
     {report ? <details><summary>Message details{reading ? ' · refreshing' : ''}</summary>
-      {rows.length ? <ol>{rows.map((row, index) => { const view = intakeLabel(row); return <li key={row.key}><strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong><p>{view.detail}</p>{currentNotice(row) ? <p><strong>Current route notice</strong> · {currentNotice(row)}</p> : null}{row.input.failureCode || row.code ? <code>{row.input.failureCode ?? row.code}</code> : null}</li> })}</ol> : null}
+      {rows.length ? <ol>{rows.map((row, index) => { const view = intakeLabel(row); return <li key={row.key}><strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong>{row.reply ? <p>{replyLabel(row.reply)}</p> : null}{view.detail ? <p>{view.detail}</p> : null}{currentNotice(row) ? <p><strong>Current route notice</strong> · {currentNotice(row)}</p> : null}{row.input.failureCode || row.code ? <code>{row.input.failureCode ?? row.code}</code> : null}</li> })}</ol> : null}
       {group && report.publications.length ? <ul aria-label="Group publication activity">{report.publications.flatMap(source => (source.effects ?? []).filter(effect => effect.kind === 'conversation').map((effect, index) => <li key={`${source.generationKey}:${index}`}>{groupPublicationLabel(effect)}</li>))}</ul> : null}
       {report.readiness.state === 'unavailable' ? <p>New conversation preparation is unavailable{report.readiness.code ? <code> · {report.readiness.code}</code> : '.'}</p> : null}
       {report.issues.length ? <p>Some observations are unavailable: {report.issues.join(', ')}.</p> : null}

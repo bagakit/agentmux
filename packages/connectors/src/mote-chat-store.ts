@@ -74,6 +74,7 @@ export class MoteChatStore {
       CREATE UNIQUE INDEX IF NOT EXISTS mote_chat_main_binding ON mote_chat_admission(json_extract(snapshot_json,'$.binding.bindingId')) WHERE json_extract(snapshot_json,'$.kind')='main';
       CREATE UNIQUE INDEX IF NOT EXISTS mote_chat_main_grant ON mote_chat_admission(json_extract(snapshot_json,'$.grant.grantId')) WHERE json_extract(snapshot_json,'$.kind')='main';
       CREATE TABLE IF NOT EXISTS mote_chat_reply (operation_id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS mote_chat_reply_ingress ON mote_chat_reply(json_extract(snapshot_json,'$.source.ingressId'));
       CREATE TABLE IF NOT EXISTS mote_chat_review (space_id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS mote_chat_group_policy (lane_key TEXT NOT NULL, revision INTEGER NOT NULL, operation_id TEXT NOT NULL UNIQUE, intent_json TEXT NOT NULL, snapshot_json TEXT NOT NULL, PRIMARY KEY(lane_key,revision));
     `))
@@ -136,6 +137,19 @@ export class MoteChatStore {
   }
   reply(operationId: string): MoteChatReplyRecord | null {
     return this.safe(() => { const row = this.database.prepare('SELECT snapshot_json FROM mote_chat_reply WHERE operation_id=?').get(operationId); return row ? JSON.parse(String(row.snapshot_json)) : null })
+  }
+  latestReplyOperation(ingressId: string): Extract<MoteChatOperation, { action: 'reply' }> | null {
+    return this.safe(() => {
+      const row = this.database.prepare(`SELECT reply.operation_id, operation.result_json FROM mote_chat_reply AS reply
+        LEFT JOIN mote_chat_operation AS operation ON operation.operation_id=reply.operation_id
+        WHERE json_extract(reply.snapshot_json,'$.source.ingressId')=? ORDER BY reply.rowid DESC LIMIT 1`).get(ingressId)
+      if (!row) return null
+      const { operation } = parseMoteChatResult('space.mote.chat.inspect', {
+        configuration: null, operation: JSON.parse(String(row.result_json))
+      }, { operationId: String(row.operation_id) })
+      if (operation?.action !== 'reply' || operation.ingressId !== ingressId) throw Error('The original reply operation is unconfirmed.')
+      return operation
+    })
   }
   saveReply(operationId: string, record: MoteChatReplyRecord): void {
     this.database.prepare('INSERT INTO mote_chat_reply(operation_id,snapshot_json) VALUES(?,?)').run(operationId, json(record))

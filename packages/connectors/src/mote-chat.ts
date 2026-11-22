@@ -12,7 +12,7 @@ import type { AgentMuxAgentSession } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupLaneKey, moteChatGroupsEnabled, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
   type MoteChatReplyInput, type MoteChatReplyOperation, type MoteChatAllocate, type MoteChatAudienceInput, type MoteChatCallContext, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatEvent, type MoteChatEventsInput,
-  type MoteChatDiagnosisInput, type MoteChatGeneration, type MoteChatHistoryInput, type MoteChatInspect, type MoteChatOperation, type MoteChatPort, type MoteChatReviewInput, type MoteChatTarget } from '@agentmux/core/mote-chat'
+  type MoteChatDiagnosisInput, type MoteChatDiagnosisReply, type MoteChatGeneration, type MoteChatHistoryInput, type MoteChatInspect, type MoteChatOperation, type MoteChatPort, type MoteChatReviewInput, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type ConnectionActor, type ConnectionEffectiveGrant, type ConnectionIngressMessage,
   type RoomBinding, type RoomBindingListInput, type RoomBindingReadPort } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
@@ -175,6 +175,21 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     const outbox = this.options.publication?.()?.store
     return operation.deliveryOperationIds.flatMap(id => { const effect = outbox?.inspect(id); return effect ? [outbox!.delivery(effect)] : [] })
   }
+  private replyStatus(target: MoteChatTarget, ingressId: string): MoteChatDiagnosisReply | undefined {
+    const operation = this.store.latestReplyOperation(ingressId)
+    if (!operation) return
+    if (!sameMotePreferencesTarget(operation.target, target)) return { state: 'unavailable' }
+    const deliveries = parseMoteChatResult('space.mote.chat.inspect', {
+      configuration: null, operation, deliveries: this.replyDeliveries(operation)
+    }, { operationId: operation.operationId }).deliveries ?? []
+    const total = operation.deliveryOperationIds.length
+    const confirmed = deliveries.filter(item => item.receipt?.state === 'confirmed').length
+    const state = confirmed === total ? 'confirmed'
+      : deliveries.length !== total || deliveries.some(item => item.state === 'unknown' || item.state === 'confirmed' && item.receipt?.state !== 'confirmed') ? 'unconfirmed'
+        : deliveries.some(item => item.state === 'not-applied' || item.state === 'cancelled' || item.state === 'superseded') ? 'not-applied'
+          : 'saved'
+    return { state, confirmed, total }
+  }
   /** Synchronous exact provenance used at every original Outbox preparation/dispatch boundary. */
   readMoteReply(operationId: string): MoteReplyPublication | null {
     const operation = this.store.operation(operationId)?.operation, original = this.store.reply(operationId)
@@ -231,7 +246,8 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   async diagnose(value: MoteChatDiagnosisInput, context?: MoteChatCallContext) {
     const input = parseMoteChatParams('space.mote.chat.diagnose', value)
     await context?.assertCurrent?.()
-    const report = await readMoteChatDiagnosis(input, { ...this.options, store: this.store, inputNoticeCode: id => this.inputNoticeCode(id) })
+    const report = await readMoteChatDiagnosis(input, { ...this.options, store: this.store, inputNoticeCode: id => this.inputNoticeCode(id),
+      ...(context?.actor.kind === 'user' || context?.actor.kind === 'device' ? { replyStatus: (target, ingressId) => this.replyStatus(target, ingressId) } : {}) })
     await context?.assertCurrent?.()
     return parseMoteChatResult('space.mote.chat.diagnose', report, input)
   }
