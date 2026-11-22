@@ -199,7 +199,8 @@ flowchart LR
 
 - 首次读取同时取得同一页的 changes cut，关闭 read→watch 之间的空隙；短暂的通知合并只唤醒变化读取。
 - 隐藏时取消观察而保留 frame，重新可见时按同一个 view 恢复；卸载或身份切换时显式释放 view。观察断开时，在仍相关的消费者内重开同一个 view，不更换来源，也不重放输入。
-- 首次普通 latest 从已保存来源读取，完整帧经过 `beforeCommit` 接纳后才启动当前来源发现及同一 view 的实时观察。观察沿已接纳切点补齐间隙，独立于用户翻页；建立失败时保留正文并重连。显式 Current 仍先核对当前来源，Core 的 `activeNativeHistoryBinding` 可从准确观察资源借用尚未保存的 locator。固定 view、cursor 和记录定位各沿原来源，定位的 prepared／cancel／admission 事务保持，临时观察随原操作释放。
+- 相邻页或实时读取遇到版本冲突时，共同 Reader 先按原 view 完整重放一次。只有同一范围内的更新版本通过校验，才沿其中的新游标继续原方向。返回最新时，窗口版本冲突沿已接受的来源返回，真实来源变化仍走明确的来源选择。原 view 无法重放时保留已呈现的正文和原恢复入口。
+- 首次普通 latest 从已保存来源读取，完整帧经过 `beforeCommit` 接纳后才启动当前来源发现及同一 view 的实时观察。观察沿已接纳切点补齐间隙，独立于用户翻页；建立失败时保留正文并重连。显式切换至当前来源先核对来源，Core 的 `activeNativeHistoryBinding` 可从准确观察资源借用尚未保存的 locator。固定 view、cursor 和记录定位各沿原来源，定位的 prepared／cancel／admission 事务保持，临时观察随原操作释放。
 - 阅读来源身份与确认操作身份分开：前者使用完整的原生 locator（Provider／Adapter、原生 ID 与记录路径），后者保留确认操作，以隔离并发选择与 A→B→A 的旧资格。对同一 locator 的重新确认不会把阅读窗误标为来源改变，已接受另一来源的窗口仍需显式导航（[session-conversation-window.ts](../../apps/desktop/src/renderer/src/lib/session-conversation-window.ts) 的 `bindingKey`）。宿主只收窄自己的来源变化提示，不清除 Core 的 scope、过期、held、错误或未知事实。
 
 Renderer 桥使用 Core [`conversation-changes`](../../packages/core/src/conversation-changes.ts) 的 `parseConversationReadPageForWindow`／`parseConversationChangesPageForWindow`，严格解析后持有本次响应的不可变副本。窗口组装只复用这个对象已完成的 unit 校验，不重复规范化记录或计算 revision；拷贝或 raw 页仍走严格校验，fragment 收齐后仍校验其内容。这份私有持有权不跨响应缓存、不进入 wire，不改变普通 SDK parser 返回可变 DTO 的行为，也不授予作者、输入或恢复权限。
