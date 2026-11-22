@@ -12,7 +12,7 @@ import { AgentScreenEvidenceStore } from '../screen-evidence.js'
 import { CtxmuxRunAdapter, type CtxmuxAdapterRun, type CtxmuxAdapterStopOperation } from '../ctxmux-run-adapter.js'
 import { type AgentMuxAgentSessionStore } from '../agent-session-store.js'
 import { AgentMuxAgentSessionRegistry } from '../agent-session-registry.js'
-import { AgentHookServer, type AgentHookBinding } from '../hook-server.js'
+import { AgentHookServer, type AgentLifecycleHookBinding as AgentHookBinding } from '../hook-server.js'
 import type { AgentCapabilitySnapshot, AgentExecutorConfig, AgentExecutorId, AgentProviderId, AgentMuxAgentSession, AgentPromptMessageContent, AgentMuxRun, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentSessionHistoryPageOptions } from '../types.js'
 import type { AgentMuxHostExecutorOwner } from '../executor-owner.js'
 

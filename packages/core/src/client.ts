@@ -236,7 +236,7 @@ import { type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult }
 import { type AgentMuxContinuityControlInput, type AgentMuxContinuityControlResult } from './agent-session-recovery/control-contract.js'
 import type { AgentMuxContinuityLaunchInput, AgentMuxContinuityMessageInput } from './agent-session-recovery/continuity-contract.js'
 import { normalizePromptInputIntent } from './prompt-submission-record.js'
-import { AgentHookServer, type AgentHookBinding } from './hook-server.js'
+import { AgentHookServer, type AgentLifecycleHookBinding as AgentHookBinding } from './hook-server.js'
 import { AgentManagedHookInstaller, type AgentHostExecutorHookTarget, type AgentHostExecutorHookResult, type AgentManagedHookInspection, type AgentManagedHookPlan } from './managed-hook-installer.js'
 import { groupProviderHookScopes, managedHookHealth, managedHookInspectionFailure, managedHookObservation, unsupportedManagedHook,
   type AgentHostProviderHookList, type AgentHostProviderHookListInput, type AgentHostProviderHookResult, type AgentHostProviderHookScope,
@@ -7036,23 +7036,24 @@ export class AgentMuxClient {
       // Bind the original operation before preparing its carrier. Shared declarations contain no
       // binding credentials; the native process inherits this binding only through its Run env.
       await preparation(() => this.validateOwnedAgentCreation(input, agentSessionId))
-      await this.requireHookIngressOwner()
+      if (managedLaunch?.managedHooks !== false) await this.requireHookIngressOwner()
       hookBinding = this.hookServer.createBinding(
         agentSessionId,
         input.providerId,
-        hookBindingIdentity(lifecycleOperationId)
+        hookBindingIdentity(lifecycleOperationId), undefined, managedLaunch?.managedHooks !== false
       )
-      const launchHooksReady = managedLaunch?.managedHooks === false ? false : await this.ensureManagedHooks(
+      const launchHooksReady = !hookBinding.endpoint.url ? false : await this.ensureManagedHooks(
         provider,
         input.workspacePath,
         agentSessionId,
         input.env ?? {},
-        hookBinding.endpoint,
+        { url: hookBinding.endpoint.url, token: hookBinding.endpoint.token },
         plan.hookLaunchIssue,
         lifecycleOperationId
       )
       const workspaceTrust = await this.prepareOwnedWorkspaceTrust(provider, input.workspacePath, agentSessionId, input.env ?? {}, lifecycleOperationId, input.toolExecution)
       const launchOptions = normalizeLaunchOptionSelection(input.launchOptions)
+          ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}),
       let preparedCreation: AgentMuxPreparedCreation | undefined
       if (reservation.kind === 'create') {
         const preparedAt = Date.now()
@@ -7144,6 +7145,7 @@ export class AgentMuxClient {
         agentSessionId,
         providerId: input.providerId,
         executorId,
+        ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}),
         hostId: 'local',
         workspacePath: input.workspacePath,
         run: runRef(run.runId),
@@ -7412,9 +7414,9 @@ export class AgentMuxClient {
     }
     let ready = committed!
     try {
-      await this.requireHookIngressOwner()
+      if (seed.managedHooks !== false) await this.requireHookIngressOwner()
       const binding = this.pendingLifecycleBindings.get(reservation.operationId) ?? this.hookBindings.get(run.runId) ??
-        this.hookServer.createBinding(seed.agentSessionId, seed.providerId, seed.hookBindingId, seed.hookToken)
+        this.hookServer.createBinding(seed.agentSessionId, seed.providerId, seed.hookBindingId, seed.hookToken, seed.managedHooks !== false)
       this.pendingLifecycleBindings.set(reservation.operationId, binding)
       this.activateHookBinding(run.runId, binding)
       await binding.bindRun(run.runId)
@@ -11259,7 +11261,7 @@ export class AgentMuxClient {
 
   /** One in-flight binding restoration per exact Run; no independent reconnect or input owner. */
   private restoreHookBinding(session: AgentMuxStoredAgentSession): Promise<void> {
-    if (this.reopensDisposed) return Promise.resolve()
+    if (this.reopensDisposed || session.managedHooks === false) return Promise.resolve()
     const target = { session, epoch: this.connectionEpoch }
     const source = sessionObservationSource(session), previous = this.hookRestorations.get(session.run.runId)
     if (previous) return previous.epoch === target.epoch && previous.source === source ? previous.pending :
@@ -11379,7 +11381,6 @@ export class AgentMuxClient {
     const resolved: Record<string, string> = {
       ...terminalEnvironment({ ...environment, AGENTMUX_MESSAGE_QUEUE_PATH: this.messageQueue.path }, this.agentSessionStorePath()),
       AGENTMUX_RPC_ENDPOINT: `unix:${this.controlSocketPath}`,
-      AGENTMUX_HOOK_URL: binding.endpoint.url,
       AGENTMUX_HOOK_TOKEN: binding.endpoint.token,
       AGENTMUX_AGENT_SESSION_ID: agentSessionId,
       AGENTMUX_PROVIDER_ID: providerId,
@@ -11390,6 +11391,8 @@ export class AgentMuxClient {
       // AGENTMUX_AGENT_SESSION_ID 只是上下文提示，改一下就能冒充，故不能用于认证。
       AGENTMUX_AGENT_CAPABILITY: capability,
       ...(usage ? { AGENTMUX_USAGE_TRANSCRIPT_FORMAT: usage.transcriptFormat } : {}),
+    if (binding.endpoint.url) resolved.AGENTMUX_HOOK_URL = binding.endpoint.url
+    else delete resolved.AGENTMUX_HOOK_URL
       AGENTMUX_HOOK_USAGE_EVENTS: JSON.stringify(provider.hook.usageFinalizationEvents ?? []),
       ...(source?.kind === 'payload' ? { AGENTMUX_HOOK_PAYLOAD_KEY: source.payloadKey } : {}),
       ...retainedHookEnvironment(retainedRuntime === true, launchHooksReady, this.preparedHookRuntimes.get(lifecycleOperationId)?.runtime)

@@ -24,7 +24,7 @@ import { AgentMuxError } from '../errors.js'
 import { reopenedPriorRuns, type AgentMuxLifecycleReservation, type AgentMuxPreparedResumeDispatch } from '../agent-session-store.js';
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityRunEvidence, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
-import { type AgentHookBinding } from '../hook-server.js'
+import { type AgentLifecycleHookBinding as AgentHookBinding } from '../hook-server.js'
 import type { AgentCapabilitySnapshot, AgentLaunchPromptInputPlan, AgentMuxAgentSession, AgentPromptMessageContent, AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
 import { agentCreationIntentDigest } from '../agent-creation-authority.js'
 import type { AgentMuxAgentResumeInput, AgentMuxAgentReopenInput, AgentMuxAgentResumeOperationInput } from './resume-contract.js'
@@ -135,7 +135,6 @@ export class AgentSessionRunLifecycle {
         const capability = await this.ports.providers.probeAgent(canonical.providerId, plan.command, context)
         preparedCapability = { snapshot: capability, context }
         if (!capability.installed && !(capability.providerId === provider.id && unconfirmedExecutableObservation(capability, plan.command))) throw executorUnavailableError(provider.label, capability)
-        await this.ports.hooks.requireHookIngressOwner()
         const stopOperation = await this.ports.runtime.kernel.prepareStop(input.expectedRun.runId, operation + '-stop')
         reservation = await this.ports.sessions.registry.reserveRestart(input.agentSessionId, input.expectedRun, operation,
           { requestDigest: digest, request: frozen, nativeTarget: structuredClone(canonical.nativeHandle), stopOperation })
@@ -339,7 +338,7 @@ export class AgentSessionRunLifecycle {
 
   private async restoreReopenObservation(session: AgentMuxStoredAgentSession, run: CtxmuxAdapterRun, operationId: string): Promise<void> {
     try {
-      if (!this.ports.hooks.hasActiveBinding(run.runId)) {
+      if (session.managedHooks !== false && !this.ports.hooks.hasActiveBinding(run.runId)) {
         await this.ports.hooks.requireHookIngressOwner()
         const binding = this.ports.hooks.pendingBinding(operationId) ?? this.ports.hooks.hookServer.createBinding(
           session.agentSessionId, session.providerId, session.hookBindingId, session.hookToken)
@@ -545,8 +544,9 @@ export class AgentSessionRunLifecycle {
         'The original message launch cannot change to a different input transport.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       const withoutPreviousNativeActor = { ...current }
       delete (withoutPreviousNativeActor as Partial<AgentMuxStoredAgentSession>).nativeActor
-      const nativeSession = { ...withoutPreviousNativeActor, ...(managedLaunch?.nativeActor ? { nativeActor: managedLaunch.nativeActor } : {}) }
-      await this.ports.hooks.requireHookIngressOwner()
+      delete (withoutPreviousNativeActor as Partial<AgentMuxStoredAgentSession>).managedHooks
+      const nativeSession = { ...withoutPreviousNativeActor, ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}), ...(managedLaunch?.nativeActor ? { nativeActor: managedLaunch.nativeActor } : {}) }
+      if (managedLaunch?.managedHooks !== false) await this.ports.hooks.requireHookIngressOwner()
       if (restartReservation) {
         if (!matchesProviderNativeSessionTarget(restartReservation.restart?.nativeTarget, current.nativeHandle)) throw new AgentMuxError('The original restart native target changed.', 'AGENT_RESTART_CONFLICT')
         if (oldRun?.state.type === 'running') {
@@ -577,17 +577,17 @@ export class AgentSessionRunLifecycle {
       hookBinding = this.ports.hooks.hookServer.createBinding(
         current.agentSessionId,
         current.providerId,
-        hookBindingIdentity(lifecycleOperationId)
+        hookBindingIdentity(lifecycleOperationId), undefined, managedLaunch?.managedHooks !== false
       )
       // A resumed Run receives its own binding through the Run environment. Prepare its
       // executable carrier and idempotently repair declarations in this exact execution scope;
       // shared files contain no per-Run endpoint or token.
-      const launchHooksReady = managedLaunch?.managedHooks === false ? false : await this.ports.hooks.ensureManagedHooks(
+      const launchHooksReady = !hookBinding.endpoint.url ? false : await this.ports.hooks.ensureManagedHooks(
         provider,
         current.workspacePath,
         current.agentSessionId,
         input.env ?? {},
-        hookBinding.endpoint,
+        { url: hookBinding.endpoint.url, token: hookBinding.endpoint.token },
         plan.hookLaunchIssue,
         lifecycleOperationId
       )

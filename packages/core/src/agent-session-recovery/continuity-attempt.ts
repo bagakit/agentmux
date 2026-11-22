@@ -882,12 +882,6 @@ export async function performAgentContinuity(
   if (receipt.supervision?.phase === 'settled' && receipt.supervision.attemptCount === 0) throw new AgentMuxError(
     'The original attachment intent is complete. A new recovery needs its own explicit operation.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
     { disposition: 'not_applied', confirmedInputBytes: null })
-  try { await ports.hooks.requireHookIngressOwner() }
-  catch (error) {
-    if (error instanceof AgentMuxError && error.code === 'HOOK_INGRESS_BUSY') return record({ kind: 'conflict', agentSessionId: input.agentSessionId,
-      previousRun: { ...input.expectedRun }, reason: 'lifecycle-busy', evidence: { kind: 'hook-ingress-owner' } })
-    throw error
-  }
   const dependency = current && input.trigger === 'startup' && !input.input && !input.messageInputRef && isAutomaticStartupBackend(receipt)
     ? startupStartDependency(current) : undefined
   const start = async (): Promise<AgentMuxAgentContinuityResult> => {
@@ -975,6 +969,8 @@ export async function performAgentContinuity(
         evidence: { kind: 'provider-native', providerId: decision.nativeHandle.providerId,
           nativeSessionId: decision.nativeHandle.sessionId, previousRun: decision.evidence } }, receipt.reason)
     } catch (error) {
+      if (error instanceof AgentMuxError && error.code === 'HOOK_INGRESS_BUSY') return record({ kind: 'conflict', agentSessionId: input.agentSessionId,
+        previousRun: { ...input.expectedRun }, reason: 'lifecycle-busy', evidence: { kind: 'hook-ingress-owner' } })
       const known = await recordKnownSupervisedStart(error)
       if (known) return known
       try { current = ports.sessions.registry.get(input.agentSessionId) } catch {}

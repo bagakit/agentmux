@@ -262,7 +262,7 @@ export function parseHostedAgentSessionRead(value: unknown, agentSessionId: stri
     throw new AgentMuxError('The Host returned a protected creation input in Session metadata.', 'CONTROL_PROTOCOL_ERROR')
   }
   if (session.kind !== 'agent' || session.agentSessionId !== agentSessionId ||
-      ['initialInput', 'hookBindingId', 'hookToken', 'nativeTurnEnds', 'interactionOperations', 'continuityExecutors', 'activityCommit', 'futurePromptIntents'].some(key => Object.hasOwn(session, key))) throw new AgentMuxError(
+      ['initialInput', 'managedHooks', 'hookBindingId', 'hookToken', 'nativeTurnEnds', 'interactionOperations', 'continuityExecutors', 'activityCommit', 'futurePromptIntents'].some(key => Object.hasOwn(session, key))) throw new AgentMuxError(
     'The Session metadata reply does not match its original public identity.', 'CONTROL_PROTOCOL_ERROR')
   for (const key of ['hostId', 'providerId', 'executorId', 'workspacePath']) wireString(session[key])
   wireString(wireRecord(session.run, ['runId']).runId)

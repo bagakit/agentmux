@@ -106,9 +106,10 @@ export type HookServerEndpoint = {
   port: number
 }
 
-export type AgentHookBinding = {
+export type AgentHookBinding = AgentLifecycleHookBinding & { endpoint: HookServerEndpoint & { token: string } }
+export type AgentLifecycleHookBinding = {
   bindingId: string
-  endpoint: HookServerEndpoint & { token: string }
+  endpoint: Partial<HookServerEndpoint> & { token: string }
   bindRun(runId: string): Promise<void>
   close(): Promise<void>
 }
@@ -239,14 +240,17 @@ export class AgentHookServer {
     await serverClosed
   }
 
+  createBinding(agentSessionId: string, providerId: AgentProviderId, requestedBindingId?: string, requestedToken?: string): AgentHookBinding
+  createBinding(agentSessionId: string, providerId: AgentProviderId, requestedBindingId: string | undefined, requestedToken: string | undefined, useIngress: boolean): AgentLifecycleHookBinding
   createBinding(
     agentSessionId: string,
     providerId: AgentProviderId,
     requestedBindingId?: string,
-    requestedToken?: string
-  ): AgentHookBinding {
-    const endpoint = this.endpoint
-    if (!endpoint) throw new AgentMuxError('Hook server is not running.', 'HOOK_SERVER_NOT_RUNNING')
+    requestedToken?: string,
+    useIngress = true
+  ): AgentLifecycleHookBinding {
+    const endpoint = useIngress ? this.endpoint : null
+    if (useIngress && !endpoint) throw new AgentMuxError('Hook server is not running.', 'HOOK_SERVER_NOT_RUNNING')
     const bindingId = requestedBindingId ?? randomBytes(32).toString('base64url')
     const token = requestedToken ?? randomBytes(32).toString('base64url')
     if (!/^[A-Za-z0-9_-]{43}$/u.test(bindingId) || !/^[A-Za-z0-9_-]{43}$/u.test(token)) {
@@ -268,13 +272,13 @@ export class AgentHookServer {
       receipts: new Map(),
       admitted: 0
     }
-    this.bindings.set(token, binding)
+    if (useIngress) this.bindings.set(token, binding)
     let closed = false
     return {
       bindingId,
       endpoint: { ...endpoint, token },
       bindRun: async (runId) => {
-        if (closed || !binding.accepting || this.bindings.get(token) !== binding) {
+        if (closed || !binding.accepting || useIngress && this.bindings.get(token) !== binding) {
           throw new AgentMuxError('Hook binding is closed.', 'HOOK_BINDING_CLOSED')
         }
         if (binding.runId !== null && binding.runId !== runId) {
