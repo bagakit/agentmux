@@ -99,7 +99,7 @@ async function terminalRuntime(run: (client: AgentMuxClient, sdk: CtxmuxClient, 
       }
       await activation.dispose({ shutdown: true })
     }
-    await rm(directory, { recursive: true, force: true }); vi.unstubAllEnvs()
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); vi.unstubAllEnvs()
   }
 }
 type TerminalClient = {
@@ -125,6 +125,47 @@ async function assertHealthy(client: AgentMuxClient, sdk: CtxmuxClient, run: Awa
 }
 
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('pending terminal snapshots across actual Runtime removal', () => {
+  it('restores healthy Sessions while an original Run status is unavailable and retries only that Run', async () => {
+    await terminalRuntime(async (writer, _sdk, directory) => {
+      const store = new AgentMuxMemoryAgentSessionStore()
+      const [healthy, uncertain] = await Promise.all([healthyTerminal(writer, directory), healthyTerminal(writer, directory)])
+      for (const [id, run] of [['healthy', healthy!], ['uncertain', uncertain!]] as const) {
+        await store.compareAndSwap(null, { kind: 'agent', agentSessionId: id, hostId: 'local', executorId: 'original',
+          providerId: 'codex', workspacePath: directory, run: { runId: run.runId }, retiredRuns: [],
+          hookBindingId: id + '-binding', hookToken: id + '-token', createdAt: 1, updatedAt: 1 })
+      }
+      const reader = new AgentMuxClient({ store })
+      const inner = reader as unknown as { kernel: {client: CtxmuxClient}; recovery: { restore(sessions: AgentMuxStoredAgentSession[]): void };
+        ensureTerminalHandshakeOrDegrade(): Promise<void> }
+      const observations: AgentMuxClientEvent[] = []
+      reader.onEvent(event => observations.push(event))
+      try {
+        Object.defineProperty((reader as any).hookServer, 'port', { value: 0 })
+        await reader.connectRuntime()
+        const client = inner.kernel.client, status = client.status.bind(client)
+        let available = false
+        const pointReads = vi.spyOn(client, 'status').mockImplementation(async (id, options) => {
+          if (id === uncertain!.runId && !available) throw new Error('Original status unavailable')
+          return await status(id, options)
+        })
+        // Generic fixture processes do not implement a Provider terminal handshake.
+        vi.spyOn(inner, 'ensureTerminalHandshakeOrDegrade').mockResolvedValue(undefined)
+        const restore = vi.spyOn(inner.recovery, 'restore')
+        await reader.connect()
+        expect(restore.mock.calls.flatMap(([members]) => members.map(member => member.agentSessionId))).toEqual(['healthy'])
+        expect(reader.agentSession('uncertain').run.runId).toBe(uncertain!.runId)
+        expect(observations).toContainEqual(expect.objectContaining({ type: 'agent-error', agentSessionId: 'uncertain',
+          code: 'AGENT_RUN_OBSERVATION_UNCONFIRMED' }))
+        expect((await reader.statusAgent('healthy')).run.runId).toBe(healthy!.runId)
+        pointReads.mockClear()
+        available = true
+        await reader.refreshAgentSession('uncertain', { runId: uncertain!.runId })
+        expect(pointReads.mock.calls.some(([id]) => id === healthy!.runId)).toBe(false)
+        expect(restore.mock.calls.at(-1)?.[0].map(member => member.agentSessionId)).toEqual(['uncertain'])
+      } finally { await reader.dispose() }
+    })
+  })
+
   it('lists raw terminal pages without reading unrelated Agent history', async () => {
     await terminalRuntime(async (client, _sdk, directory) => {
       const { store } = client as unknown as { store: AgentMuxMemoryAgentSessionStore }
