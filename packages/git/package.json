@@ -23,7 +23,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.build.json --force",
+    "build": "node ../../scripts/package-build-identity.mjs tsc -b tsconfig.build.json --force",
     "prepack": "pnpm build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"

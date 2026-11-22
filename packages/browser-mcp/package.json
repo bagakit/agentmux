@@ -8,7 +8,7 @@
   "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
   "bin": { "agentmux-browser-mcp": "./dist/stdio.js" },
   "files": ["dist"],
-  "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc --noEmit -p tsconfig.json" },
+  "scripts": { "build": "node ../../scripts/package-build-identity.mjs tsc -p tsconfig.json", "typecheck": "tsc --noEmit -p tsconfig.json" },
   "dependencies": { "@agentmux/core": "workspace:*", "@modelcontextprotocol/server": "2.4.0", "zod": "^4.2.0" },
   "devDependencies": { "@modelcontextprotocol/client": "2.4.0", "typescript": "^5.9.0", "@types/node": "^24.0.0" }
 }

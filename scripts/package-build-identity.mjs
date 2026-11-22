@@ -31,7 +31,11 @@ export async function packageBuildInputs(root) {
   for (const path of ['../../tsconfig.base.json', '../../pnpm-lock.yaml']) {
     try { await stat(join(root, path)); inputs.push(path) } catch (error) { if (error.code !== 'ENOENT') throw error }
   }
-  if (basename(resolve(root)) === 'core' && entries.includes('vendor')) {
+  const name = basename(resolve(root))
+  if (name === 'identity' && entries.includes('scripts')) inputs.push('scripts/build.mjs', 'scripts/runtime-bundle.mjs')
+  if (name === 'client-ui' && entries.includes('scripts')) inputs.push('scripts/supported-entries.mjs',
+    'scripts/workspace-entries.mjs', 'scripts/copy-assets.mjs', 'scripts/generate-theme-defaults.mjs')
+  if (name === 'core' && entries.includes('vendor')) {
     inputs.push('guides', 'native', 'scripts/build.mjs', 'scripts/build-hook-worker.mjs', 'scripts/generate-guides.mjs',
       'scripts/check-guides.mjs', 'vendor/ctxmux/' + process.platform + '-' + process.arch, '../../patches/@ctxmux__sdk.patch',
       '../identity/src', '../providers/src')
@@ -56,7 +60,7 @@ export async function verifyPackageBuild(root, output = join(root, 'dist')) {
   if (!Object.keys(observed).length || JSON.stringify(observed) !== JSON.stringify(identity.artifacts)) throw new Error('The compiled package outputs differ from its original build.')
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+async function runBuild() {
   const [command, ...args] = process.argv.slice(2)
   if (!command) throw new Error('Expected a workspace build command.')
   const root = process.cwd()
@@ -65,4 +69,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
   await writePackageBuildIdentity(root, join(root, 'dist'), inputs)
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runBuild().catch(error => { console.error(error); process.exitCode = 1 })
 }

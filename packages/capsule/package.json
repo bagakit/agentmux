@@ -15,7 +15,7 @@
   "bin": { "capsule-runtime": "./dist/runtime-cli.js" },
   "files": ["dist"],
   "scripts": {
-    "build": "tsc -b tsconfig.build.json --force",
+    "build": "node ../../scripts/package-build-identity.mjs tsc -b tsconfig.build.json --force",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm build && node --test test/*.test.mjs",
     "test:mutation": "node scripts/mutation.mjs",

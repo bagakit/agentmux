@@ -1056,7 +1056,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
-    "build": "node scripts/supported-entries.mjs --check && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs && node scripts/generate-theme-defaults.mjs --check",
+    "build": "node ../../scripts/package-build-identity.mjs pnpm run build:artifacts",
+    "build:artifacts": "node scripts/supported-entries.mjs --check && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs && node scripts/generate-theme-defaults.mjs --check",
     "generate:entries": "node scripts/supported-entries.mjs --write",
     "generate:theme": "tsc -p tsconfig.build.json && node scripts/generate-theme-defaults.mjs"
   },

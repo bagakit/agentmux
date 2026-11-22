@@ -83,7 +83,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && chmod +x dist/bin/agentmux-demand.js",
+    "build": "node ../../scripts/package-build-identity.mjs pnpm run build:artifacts",
+    "build:artifacts": "tsc -p tsconfig.build.json && chmod +x dist/bin/agentmux-demand.js",
     "prepack": "pnpm build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
