@@ -434,35 +434,28 @@ describe('original immediate transport preparation', () => {
     } finally { await f.close() }
   })
 
-  it('releases a post-claim complete-frame observer for a protocol ACK without changing its frozen claim', async () => {
+  it('accepts the original native input without waiting for a complete terminal frame, then acknowledges protocol bytes', async () => {
     const f = await fixture()
-    let waiting!: () => void
-    const frameWait = new Promise<void>(resolve => { waiting = resolve })
     const originalWait = f.owner.screenEvidence.wait
+    const completeFrame = vi.fn()
     f.owner.screenEvidence.wait = async (...args: unknown[]) => {
-      const options = args[4] as { requireCompleteFrame?: boolean; signal?: AbortSignal }
-      if (!options.requireCompleteFrame) return await originalWait(...args)
-      waiting()
-      return await new Promise<number>((_resolve, reject) => {
-        const cancelled = () => reject(new AgentMuxError('frame observation cancelled', 'AGENT_PROMPT_READINESS_CANCELLED'))
-        options.signal?.addEventListener('abort', cancelled, { once: true })
-        if (options.signal?.aborted) cancelled()
-      })
+      if ((args[4] as { requireCompleteFrame?: boolean }).requireCompleteFrame) {
+        completeFrame()
+        throw new AgentMuxError('Complete frame unavailable', 'AGENT_PROMPT_READINESS_CANCELLED')
+      }
+      return await originalWait(...args)
     }
     try {
-      const submitted = f.submit().then(() => null, error => error)
-      await f.entered; f.release(); await frameWait
-      const frozen = structuredClone(f.client.agentSession('prepare').promptCompletionAdmission)
-      expect(frozen?.frameRefresh?.acknowledged).toBe(true)
-      expect(frozen?.frameRefresh?.inputByteRange).toEqual({ startByte: 0, endByte: 3 })
+      f.release(); await f.submit()
+      const original = f.client.agentSession('prepare').promptCompletionAdmission!
+      expect(original.frameRefresh).toMatchObject({ acknowledged: true, inputByteRange: { startByte: 0, endByte: 3 } })
+      const reply = '\x1b[?1;2c'
       const ack = await inputAckWithin(f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' },
-        data: '\x1b[?1;2c', source: 'terminal-protocol' }))
-      expect(ack.appliedByteRange).toEqual({ startByte: 3, endByte: 10 })
-      const error = await submitted
-      expect(error).toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
-      expect(error.controlFailure?.disposition).not.toBe('not_applied')
-      expect(f.client.agentSession('prepare').promptCompletionAdmission).toEqual(frozen)
-      expect(f.writes.map(write => write.data)).toEqual(['\x1b[I', '\x1b[?1;2c'])
+        data: reply, source: 'terminal-protocol' }))
+      expect(ack.appliedByteRange.startByte).toBe(original.endByte)
+      expect(f.client.agentSession('prepare').promptCompletionAdmission).toEqual(original)
+      expect(f.writes.map(write => write.data)).toEqual(['\x1b[I', 'ORIGINAL_BODY', '\r', reply])
+      expect(completeFrame).not.toHaveBeenCalled()
     } finally { await f.close() }
   })
 
