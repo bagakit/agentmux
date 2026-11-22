@@ -1,7 +1,7 @@
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { join } from 'node:path'
 import { appendFile, writeFile } from 'node:fs/promises'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { renderAmuxProtocol } from '../src/amux-protocol.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
 import { normalizeFollowUpPrompts, projectFollowUpPage } from '../src/agent-follow-up-prompts.js'
@@ -96,22 +96,39 @@ it('ships original suggestions through the existing public CLI history and Provi
   const results = await Promise.all([
     runCompiledObjectCli(['agent', 'history', '--host', 'local', '--session', sid, '--source', 'native'], env),
     runCompiledObjectCli(['agent', 'provider', 'ls', '--host', 'local', '--provider', 'claude'], env),
-    runCompiledObjectCli(['agent', 'conversation', 'inspect', '--host', 'local', '--session', sid, '--limit', '3'], env)
+    runCompiledObjectCli(['agent', 'conversation', 'inspect', '--input', '-'], env, JSON.stringify({
+      hostId: 'local', agentSessionId: sid, limit: 3,
+      nativeSource: { providerId: 'claude', nativeSessionId: sessionId }
+    }))
   ])
   for (const result of results) expect(result.code, result.stderr).toBe(0)
-  const [history, catalog, conversation] = results.map(result => JSON.parse(result.stdout).result)
+  const [history, catalog, rawConversation] = results.map(result => JSON.parse(result.stdout).result)
+  const conversation = rawConversation as AgentConversationReadPage
   expect(history.nativeSource).toEqual({ providerId: 'claude', nativeSessionId: sessionId })
   expect(history.items[0].item.followUpPrompts).toEqual(prompts)
   expect(catalog.catalog[0].capabilities.followUpPrompts).toBe('assistant-reply')
   const originals = (page: Pick<AgentConversationReadPage, 'items'>) => page.items.flatMap(entry => entry.kind === 'item'
     ? entry.item.records.flatMap(record => record.original.kind === 'native' ? [record.original.item] : []) : [])
   expect(originals(conversation).find(item => item.id === 'final')?.followUpPrompts).toEqual(prompts)
+  expect(conversation.window.checkpoint.frontier.cuts).toContainEqual(expect.objectContaining({ kind: 'native' }))
+  async function readChanges(page: Pick<AgentConversationReadPage, 'window'>) {
+    const changed = await runCompiledObjectCli(['agent', 'conversation', 'changes', '--input', '-'], env, JSON.stringify({
+      hostId: 'local', agentSessionId: sid, view: page.window.view, checkpoint: page.window.checkpoint
+    }))
+    expect(changed.code, changed.stderr).toBe(0)
+    return JSON.parse(changed.stdout).result as AgentConversationReadPage
+  }
+  let accepted = conversation
+  // Captured may join this view independently of the already-visible native reply.
+  // Finish opening both sources before asking for a native append on that accepted view.
+  await vi.waitFor(async () => {
+    if (!accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'captured')) {
+      accepted = await readChanges(accepted)
+    }
+    expect(accepted.window.checkpoint.frontier.cuts).toContainEqual(expect.objectContaining({ kind: 'captured' }))
+  }, { timeout: 3000 })
   await appendFile(fixture.path, jsonl([claudeMessage('later-final', output)]))
-  const changed = await runCompiledObjectCli(['agent', 'conversation', 'changes', '--input', '-'], env, JSON.stringify({
-    hostId: 'local', agentSessionId: sid, view: conversation.window.view, checkpoint: conversation.window.checkpoint
-  }))
-  expect(changed.code, changed.stderr).toBe(0)
-  expect(originals(JSON.parse(changed.stdout).result).find(item => item.id === 'later-final')?.followUpPrompts).toEqual(prompts)
+  expect(originals(await readChanges(accepted)).find(item => item.id === 'later-final')?.followUpPrompts).toEqual(prompts)
 })
 
 it('asks for optional same-turn suggestions only on guided launches with a reply source', () => {
