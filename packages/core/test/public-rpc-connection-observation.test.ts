@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CtxmuxClient, PROTOCOL_VERSION, type RunInfo, type RuntimeIdentity } from '@ctxmux/sdk'
+import { AgentMuxClientEventPublisher } from '../src/client-event-publisher.js'
 import { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import type { AgentMuxClientEvent } from '../src/types.js'
@@ -24,7 +25,7 @@ const nativeService: RunInfo['native_service'] = { revision: 1, owner: { type: '
   input: { phase: { type: 'open' }, unsettled_commands: 0, unsettled_request_bytes: 0, write_blocked: false,
     completed_input_bytes: 0, current_size: { cols: 80, rows: 24 }, active_confirmed_bytes: 0 }, terminal_fault: null }
 
-it('reports real Native attachment EOF through the original Core connection producer without inventing a Run exit', async () => {
+it('reports real Native attachment EOF on its original Run while the Runtime remains reachable', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amx-native-connection-'))
   const runtime: RuntimeIdentity = { daemonInstanceId: randomUUID(), runtimeId: randomUUID(), runtimeIdPersistence: 'state_dir',
     buildId: 'private-connection-fixture', protocolGeneration: PROTOCOL_VERSION, platform: 'macos', arch: 'aarch64', capabilities: {} }
@@ -67,8 +68,9 @@ it('reports real Native attachment EOF through the original Core connection prod
   const snapshot = await client.attachTerminal(runId)
   expect(snapshot.run).toMatchObject({ runId, state: 'running', nativeService: { revision: 1 } })
   expect(attached).toBeDefined(); attached!.end()
-  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'connection-state', state: 'lost',
-    observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' }, evidence: { source: 'run-process', observedAt: expect.any(Number) } })))
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'attachment-state', state: 'unavailable',
+    run: { runId }, afterByte: 0, evidence: { source: 'run-process', run: { runId }, observedAt: expect.any(Number) } })))
+  expect(events.filter(event => event.type === 'connection-state' && event.state === 'lost')).toEqual([])
   expect(events.filter(event => event.type === 'process-state' && event.state !== 'running')).toEqual([])
   // The listener remains responsive and the same Run can still be read independently:
   // EOF does not establish a daemon/child/storage death or a business receipt.
@@ -77,12 +79,12 @@ it('reports real Native attachment EOF through the original Core connection prod
 
 it('keeps a real Unix Hosted reader loss separate from Native facts and restores only that connection boundary', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amx-host-connection-'))
-  let publishCore: ((event: AgentMuxClientEvent) => void) | undefined
+  const publisher = new AgentMuxClientEventPublisher()
   const run = { nativeService: null, runId, kind: 'terminal' as const, providerId: null, executorId: null, agentSessionId: null,
     workspacePath: root, pid: process.pid, state: 'running' as const, cols: 80, rows: 24, observedAt: reshapeFixtureEpoch(0, 0, 1), latestOutputBytes: 0, acceptedInputBytes: 0 }
   const core = { connect: vi.fn(async () => {}), connectRuntime: vi.fn(async () => {}),
-    onEvent: (listener: typeof publishCore) => { publishCore = listener; return () => { publishCore = undefined } },
-    catalog: () => [], agentSessions: () => [], agentMessageQueuePath: () => join(root, 'messages'),
+    onEvent: publisher.onEvent.bind(publisher),
+    catalog: () => [], agentSessions: () => [], readAgentSessions: async () => [], metadata: { pendingIds: () => [] }, agentMessageQueuePath: () => join(root, 'messages'),
     runtimeIdentity: () => ({ hostId: 'local', instanceId: 'native-original', buildIdentity: 'private-fixture', protocolVersion: 22, processId: 42, ownership: 'unverified' as const }),
     runtimeProjection: vi.fn(async () => ({ hostId: 'local', subjects: [] })), listRuns: vi.fn(async () => [run]),
     stopTerminal: vi.fn(), createTerminal: vi.fn() }
@@ -93,18 +95,18 @@ it('keeps a real Unix Hosted reader loss separate from Native facts and restores
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   const client = await connectHostedAgentMux({ rpc }); cleanup.push(() => client.dispose())
   const events: AgentMuxClientEvent[] = []; client.onEvent(event => { events.push(event) })
-  expect(publishCore).toBeDefined()
-  publishCore!({ type: 'connection-state', state: 'lost', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+  publisher.publish({ type: 'connection-state', state: 'lost', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
     evidence: { source: 'run-process', observedAt: reshapeFixtureEpoch(0, 0, 111) } })
   await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ state: 'lost', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' } })))
   const sockets = (server as unknown as { sockets: Set<Socket> }).sockets
   expect(sockets.size).toBeGreaterThan(0)
   for (const socket of [...sockets]) socket.destroy()
-  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'connection-state', state: 'lost',
-    observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'agentmux', observedAt: expect.any(Number) } })))
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'session-observation-state',
+    observation: expect.objectContaining({ state: 'unavailable', hasSnapshot: true }) })))
   await client.connect()
   expect(await client.listRuns()).toEqual([run])
-  expect(events).toContainEqual(expect.objectContaining({ state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' } }))
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'session-observation-state',
+    observation: { state: 'ready', hasSnapshot: true } })))
   expect(events.filter(event => event.type === 'connection-state' && event.state === 'restored' && event.observationOrigin.boundary === 'core-ctxmux')).toEqual([])
   expect(core.createTerminal).not.toHaveBeenCalled(); expect(core.stopTerminal).not.toHaveBeenCalled()
 })
