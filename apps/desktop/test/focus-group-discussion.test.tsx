@@ -103,9 +103,10 @@ it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exac
   expect(prompt).toBe(preview)
   expect(prompt).toContain({
     organize: '误关会漏掉什么、能否恢复',
-    analyze: '找反复出现的问题',
+    analyze: '同一件事被多人转述只算一次',
     learn: '与你职责相关、下次还能用的方法'
   }[action.id])
+  if (action.id === 'learn') expect(prompt).toContain('对照已有知识')
   expect(prompt).not.toContain('本次用户点击')
   expect(prompt).not.toContain('Group reference data (JSON)')
   expect(prompt).not.toContain('<amux>')
@@ -163,6 +164,7 @@ it('keeps the reference while editing and detaches it when replacing the Launche
   const note = state.agentComposerNotes[region]
   expect(note).toContain('local/first、local/second')
   expect(state.agentComposerDrafts[region]).toContain('对本项目后续工作有用的方法')
+  expect(state.agentComposerDrafts[region]).toContain('由我决定是否写入')
   expect(state.agentComposerDrafts[region]).not.toContain('与你职责相关')
   await act(async () => state.setAgentComposerDraft(region, state.agentComposerDrafts[region] + '\n补充一个例子。'))
   expect(useAppStore.getState().agentComposerNotes[region]).toBe(note)
@@ -187,15 +189,16 @@ it('equal task bodies from different group scopes reopen their own original prep
   const first = lanes.find(lane => lane.projectId === project.id)!, second = lanes.find(lane => lane.projectId === other.id)!
   const host = document.createElement('div'); document.body.append(host)
   const render = async (lane: typeof first) => dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
-  await render(first); await chooseNewAgent(); await click('[data-mote-task-action-id="organize"]')
+  await render(first); await chooseNewAgent(); await click('[data-mote-task-action-id="analyze"]')
   const afterFirst = useAppStore.getState(), firstTab = Object.values(afterFirst.tabs).find(tab => !state.tabs[tab.id])!
   const firstPrompt = afterFirst.agentComposerDrafts[firstTab.layout.activeRegionId]
-  await render(second); await chooseNewAgent(); await click('[data-mote-task-action-id="organize"]')
+  expect(firstPrompt).toBe(getAmuxProtocolTemplate('focus-task', 'analyze'))
+  await render(second); await chooseNewAgent(); await click('[data-mote-task-action-id="analyze"]')
   const afterSecond = useAppStore.getState(), secondTab = Object.values(afterSecond.tabs).find(tab => !afterFirst.tabs[tab.id])!
   expect(afterSecond.agentComposerDrafts[secondTab.layout.activeRegionId]).toBe(firstPrompt)
   expect(firstTab.workspaceId).toBe(project.id); expect(secondTab.workspaceId).toBe(other.id)
   const tabs = afterSecond.tabs
-  await render(first); await chooseNewAgent(); await click('[data-mote-task-action-id="organize"]')
+  await render(first); await chooseNewAgent(); await click('[data-mote-task-action-id="analyze"]')
   const reopened = useAppStore.getState()
   expect(reopened.tabs).toEqual(tabs)
   expect(reopened.activeWorkspaceId).toBe(project.id)
