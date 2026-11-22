@@ -34,11 +34,16 @@ async function fixture(){
 describe('original Markdown corpus public consumer',()=>{
   it('rebuilds nonempty copied files through actual CLI without original index and keeps all bytes/catalog untouched',async()=>{
     const f=await fixture(),before=await f.store.read()
+    const recoveryDirectory = join(f.root, 'copied', '.agentmux-note-backups')
+    await mkdir(recoveryDirectory)
+    await writeFile(join(recoveryDirectory, 'target.recall.md'), f.originals['target.recall.md'])
+    await writeFile(join(f.root, 'copied', '.agentmux-reclaim-' + 'a'.repeat(64) + '.note.md'), f.originals['target.recall.md'])
     const server=new AgentMuxControlServer({socketPath:join(f.root,'rpc.sock'),coreClients:()=>[],notebookStore:f.store,notebookObservation:f.owner});servers.push(server);await server.start()
     const result=await runCompiledObjectCli(['notebook','scan','--workspace','notes','--path','copied','--query','needle'],objectCliEnvironment(f.root,{AGENTMUX_RPC_ENDPOINT:'unix:'+server.path}))
     expect(result.code,result.stderr).toBe(0)
     const corpus=JSON.parse(result.stdout).result
     expect(corpus.scope).toMatchObject({workspaceId:'notes',path:'copied',completeness:'complete',snapshot:'per-file'})
+    expect(corpus.coverage).toMatchObject({ directories: 1, files: 2, limited: false })
     expect(corpus.pages).toHaveLength(2)
     expect(corpus.pages.find((p:any)=>p.noteId==='target')).toMatchObject({title:'Shared title',blocks:[{blockId:'finding',headingLevel:2,text:'结论'},{blockId:'evidence',text:expect.stringContaining('needle')}]})
     expect(corpus.references).toEqual([expect.objectContaining({source:{noteId:'source',blockId:'source-text'},sourceResource:expect.objectContaining({path:'copied/source.recall.md'}),target:{kind:'block',noteId:'target',blockId:'finding'},occurrence:{kind:'stored',referenceId:'to-finding'},resolution:'resolved'})])

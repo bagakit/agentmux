@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
 const { build } = createRequire(resolve('packages/core/package.json'))('esbuild')
+const noteMetadataAlias = { '@agentmux/core/note-format-metadata': resolve('packages/core/src/note-format-metadata.ts') }
 import { afterEach, expect, it, vi } from 'vitest'
 import * as core from '@agentmux/core'
 import { AgentMuxNotesStorage, AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
@@ -101,6 +102,11 @@ async function fixture(legacy = false) {
 
 it('compiled CLI crosses actual Host/Desktop owners and reopens original Notes, surface identities and dirty draft in a new process', async () => {
   const f = await fixture(), before = await readFile(f.original.store.path)
+  const claimPath = '.agentmux-reclaim-' + 'a'.repeat(64) + '.note.md'
+  const backupPath = '.agentmux-note-backups/original.recall.md'
+  await mkdir(join(f.directory, '.agentmux-note-backups'))
+  await writeFile(join(f.directory, claimPath), f.bytes)
+  await writeFile(join(f.directory, backupPath), f.bytes)
   const request = { operationId: 'original-move', expectedDirectory: f.directory, directory: f.destination }
   const changed = await f.cli(['change', '--input', '-'], request)
   expect(changed.code, changed.stderr).toBe(0)
@@ -108,6 +114,11 @@ it('compiled CLI crosses actual Host/Desktop owners and reopens original Notes, 
   expect(value).toMatchObject({ directory: f.destination, operation: { ...request, kind: 'move', phase: 'committed' }, coverage: { resourceChanges: 'retained-committed-operations' } })
   expect(value.operation.catalog).toBeUndefined(); expect(value.operation.files).toBeUndefined(); expect(value.operation.database).toBeUndefined(); expect(value.operation.sourceCatalog).toBeUndefined()
   expect(await readFile(join(f.destination, f.notePath), 'utf8')).toBe(f.bytes)
+  expect(value.resourceChanges).toHaveLength(1)
+  for (const path of [claimPath, backupPath]) {
+    expect(await readFile(join(f.directory, path), 'utf8')).toBe(f.bytes)
+    await expect(readFile(join(f.destination, path))).rejects.toMatchObject({ code: 'ENOENT' })
+  }
   const mapped = reconcileNotesStorageResources(f.draft as never, value.resourceChanges, value.directoryChanges)
   expect(mapped.tabs['original-tab']?.regions['original-region']).toMatchObject({ regionId: 'original-region', kind: 'file' })
   expect(mapped.documents[f.key]?.content).toBe('UNSAVED ORIGINAL DRAFT'); expect(mapped.dirtyDocuments[f.key]).toBe(true)
@@ -124,7 +135,7 @@ import { WorkbenchUserStateStore } from ${JSON.stringify(resolve('apps/desktop/s
 const config=JSON.parse(await readFile(${JSON.stringify(f.configPath)},'utf8'));
 const owner=new NotesStorageOwner(new ConfigOwner({read:()=>config,save:async value=>value,publish:()=>{}}),new AgentMuxSpatialStateStore(${JSON.stringify(join(f.original.root, 'spatial.json'))}),()=>{},new AgentMuxNotesStorage(${JSON.stringify(f.storage.locatorPath)},${JSON.stringify(f.directory)}));
 console.log(JSON.stringify({storage:await owner.call('notebook.storage.inspect',{operationId:'original-move'}),surface:JSON.parse(await new WorkbenchUserStateStore(${JSON.stringify(statePath)}).read())}));`)
-  await build({ entryPoints: [input], outfile: output, platform: 'node', format: 'esm', target: 'node24', packages: 'external', bundle: true, logLevel: 'silent' })
+  await build({ entryPoints: [input], outfile: output, platform: 'node', format: 'esm', target: 'node24', packages: 'external', bundle: true, alias: noteMetadataAlias, logLevel: 'silent' })
   const reopened = JSON.parse((await promisify(execFile)(process.execPath, [output], { env: objectCliEnvironment(f.original.root) })).stdout)
   expect(reopened.storage.operation).toMatchObject({ ...request, phase: 'committed' })
   expect(reopened.surface.state.tabs['original-tab'].regions['original-region']).toMatchObject({ regionId: 'original-region', kind: 'file' })
@@ -171,7 +182,7 @@ storage.resume=(...args)=>{resumes++;return resume(...args)};storage.inspect=(..
 const owner=new NotesStorageOwner(new ConfigOwner({read:()=>config,save:async value=>value,publish:()=>{}}),new AgentMuxSpatialStateStore(${JSON.stringify(join(f.original.root,'spatial.json'))}),()=>{},storage);
 const results=[];for(const directory of ['', '.']){try{await owner.call('notebook.storage.change',{operationId:'original-conversion',expectedDirectory:directory,directory});results.push({accepted:true})}catch(error){results.push({code:error.code})}}
 console.log(JSON.stringify({results,resumes,inspections,cwd:process.cwd()}));`)
-  await build({ entryPoints: [childInput], outfile: childOutput, platform: 'node', format: 'esm', target: 'node24', packages: 'external', bundle: true, logLevel: 'silent' })
+  await build({ entryPoints: [childInput], outfile: childOutput, platform: 'node', format: 'esm', target: 'node24', packages: 'external', bundle: true, alias: noteMetadataAlias, logLevel: 'silent' })
   const relative = JSON.parse((await promisify(execFile)(process.execPath, [childOutput], { cwd: f.directory, env: objectCliEnvironment(f.original.root) })).stdout)
   expect(relative.cwd).toBe(f.directory)
   expect(relative.results).toEqual([{ code: 'NOTES_STORAGE_INPUT_INVALID' }, { code: 'NOTES_STORAGE_INPUT_INVALID' }])
@@ -251,6 +262,7 @@ it('resolves a saved include by identity after the shared Markdown filename chan
   const shared = serializeNoteDocument({ ...newNoteDocument('Shared evidence', sharedId, 'evidence-block', 'Evidence'), kind: 'shared-block' })
   await writeFile(join(f.directory, f.notePath), original)
   await writeFile(join(f.directory, previousPath), shared)
+  await writeFile(join(f.directory, '.agentmux-reclaim-' + 'b'.repeat(64) + '.note.md'), shared)
   const result = await f.cli(['change', '--input', '-'], { operationId: 'rename-shared-resource', expectedDirectory: f.directory, directory: f.directory })
   expect(result.code, result.stderr).toBe(0)
   expect(await readFile(join(f.directory, 'original.recall.md'), 'utf8')).toBe(original)
