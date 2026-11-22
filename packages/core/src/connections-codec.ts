@@ -18,9 +18,10 @@ import { ROOM_PROVISIONING_RPC_METHODS, isRoomProvisioningMethod, parseRoomProvi
 import { ROOM_DISCOVERY_RPC_METHODS, isRoomDiscoveryMethod, parseRoomDiscoveryParams, parseRoomDiscoveryResult } from './room-discovery-codec.js'
 import { AgentMuxError } from './errors.js'
 import { LINK_PREVIEW_METHOD, parseLinkPreviewInput, parseLinkPreviewResult } from './connection-link-preview.js'
+import { CONNECTION_REPLY_METHODS, isConnectionReplyMethod, parseConnectionReplyInput, parseConnectionReplyResult } from './connection-reply.js'
 import type { ConnectionMethod, ConnectionOperation, ConnectionParamsMap, ConnectionResultMap } from './connections-contract.js'
 
-export const CONNECTION_RPC_METHODS = { ...CONNECTION_RECEIVER_RPC_METHODS, ...CONNECTION_API_RPC_METHODS, ...CONNECTION_APPLICATION_ACCESS_RPC_METHODS, ...CONNECTION_CREDENTIAL_RPC_METHODS, ...CHANNEL_METADATA_RPC_METHODS, ...CONNECTION_DELETION_RPC_METHODS, ...CONNECTION_SETUP_RPC_METHODS, ...CONNECTION_SERVICE_RPC_METHODS, ...CONNECTION_PROFILE_RPC_METHODS, ...CONNECTION_ENROLLMENT_RPC_METHODS, ...ROOM_DISCOVERY_RPC_METHODS, ...ROOM_PROVISIONING_RPC_METHODS, ...ROOM_BINDING_RPC_METHODS, ...CONNECTION_DELIVERY_RPC_METHODS, ...INGRESS_RPC_METHODS, [LINK_PREVIEW_METHOD]: 'long', 'connection.owner.inspect': 'long', 'connection.diagnose': 'long', 'connection.ls': 'long', 'connection.inspect': 'long', 'connection.configure': 'long', 'connection.test': 'long' } as const
+export const CONNECTION_RPC_METHODS = { ...CONNECTION_RECEIVER_RPC_METHODS, ...CONNECTION_API_RPC_METHODS, ...CONNECTION_APPLICATION_ACCESS_RPC_METHODS, ...CONNECTION_CREDENTIAL_RPC_METHODS, ...CHANNEL_METADATA_RPC_METHODS, ...CONNECTION_DELETION_RPC_METHODS, ...CONNECTION_SETUP_RPC_METHODS, ...CONNECTION_SERVICE_RPC_METHODS, ...CONNECTION_PROFILE_RPC_METHODS, ...CONNECTION_ENROLLMENT_RPC_METHODS, ...ROOM_DISCOVERY_RPC_METHODS, ...ROOM_PROVISIONING_RPC_METHODS, ...ROOM_BINDING_RPC_METHODS, ...CONNECTION_DELIVERY_RPC_METHODS, ...CONNECTION_REPLY_METHODS, ...INGRESS_RPC_METHODS, [LINK_PREVIEW_METHOD]: 'long', 'connection.owner.inspect': 'long', 'connection.diagnose': 'long', 'connection.ls': 'long', 'connection.inspect': 'long', 'connection.configure': 'long', 'connection.test': 'long' } as const
 export const isConnectionMethod = (value: unknown): value is ConnectionMethod => typeof value === 'string' && Object.hasOwn(CONNECTION_RPC_METHODS, value)
 const fail = (): never => { throw new AgentMuxError('Connection data is malformed or belongs to another original object.', 'INVALID_CONNECTION_DATA') }
 function object(value: unknown, fields: string[]): Record<string, unknown> {
@@ -39,6 +40,7 @@ function operation(value: unknown): ConnectionOperation {
 }
 export function parseConnectionParams<M extends ConnectionMethod>(method: M, value: unknown): ConnectionParamsMap[M] {
   if (method === LINK_PREVIEW_METHOD) return parseLinkPreviewInput(value) as ConnectionParamsMap[M]
+  if (isConnectionReplyMethod(method)) return parseConnectionReplyInput(method, value) as ConnectionParamsMap[M]
   if (isConnectionReceiverMethod(method)) return parseConnectionReceiverParams(method, value) as ConnectionParamsMap[M]
   if (isConnectionApiMethod(method)) return parseConnectionApiParams(method, value) as ConnectionParamsMap[M]
   if (isConnectionApplicationAccessMethod(method)) return parseConnectionApplicationAccessParams(method, value) as ConnectionParamsMap[M]
@@ -67,6 +69,7 @@ export function parseConnectionParams<M extends ConnectionMethod>(method: M, val
 }
 export function parseConnectionResult<M extends ConnectionMethod>(method: M, value: unknown, input: ConnectionParamsMap[M]): ConnectionResultMap[M] {
   if (method === LINK_PREVIEW_METHOD) return parseLinkPreviewResult(value, input as ConnectionParamsMap[typeof LINK_PREVIEW_METHOD]) as ConnectionResultMap[M]
+  if (isConnectionReplyMethod(method)) return parseConnectionReplyResult(value, input as ConnectionParamsMap[typeof method]) as ConnectionResultMap[M]
   if (isConnectionReceiverMethod(method)) return parseConnectionReceiverResult(method, value, input as never) as ConnectionResultMap[M]
   if (isConnectionApiMethod(method)) return parseConnectionApiResult(method, value, input as never) as ConnectionResultMap[M]
   if (method === 'connection.owner.inspect') {

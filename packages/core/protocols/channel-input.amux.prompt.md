@@ -90,19 +90,7 @@ Original message MID: {{mid}}.
 ## private-reply
 
 ~~~text
-Reply through the original private chat. Ingress ID: {{ingress}}. Use amux space mote chat reply --help to send and keep one stable operation ID for amux space mote chat inspect --help. {{route}}
-~~~
-
-## private-unconfirmed
-
-~~~text
-Use the original MID as sourceMessageId to resolve this route.
-~~~
-
-## private-confirmed
-
-~~~text
-Use the confirmed private route.
+Use amux connection reply --source {{mid}} --operation-id ID --text TEXT to answer this private request. Keep the same MID and operation ID for amux connection reply inspect --help.
 ~~~
 
 ## reaction

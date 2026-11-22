@@ -138,6 +138,7 @@ import { createAgentMuxSearchReader, type AgentMuxSearchReadContext } from './se
 import { createAgentMuxSearchObservationOwner } from './search-observation.js'
 import { parseAgentMuxSearchInput } from './search-codec.js'
 import { isConnectionMethod, parseConnectionParams, parseConnectionResult } from './connections-codec.js'
+import { isConnectionReplyMethod, type ConnectionReplyInput, type ConnectionReplyMethod, type ConnectionReplyReference } from './connection-reply.js'
 import type { ConnectionMethod, ConnectionPort } from './connections-contract.js'
 import { isGoalDelegationMethod, parseGoalDelegationParams, parseGoalDelegationRpcResult, type GoalDelegationsOwner } from './goal-delegation.js'
 import { isMoteAvatarWriteMethod, parseMoteAvatarWriteParams, parseMoteAvatarWriteResult, type AgentMuxRpcMoteAvatarsOwner, type MoteAvatarWriteMethod } from './mote/avatar-write.js'
@@ -1071,12 +1072,10 @@ export class AgentMuxRpcService {
     const session = await owner.client.authorizeRetainedAgentCaller(capability, agentSessionId)
     return { ...owner, capability, session }
   }
-  private async routeMoteChatFromMessage(method: 'space.mote.chat.reply' | 'space.mote.chat.inspect',
-    input: MoteChatReplyInput | Extract<MoteChatInspect, { operationId: string }>,
-    context: AgentMuxRpcCallContext, authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>) {
+  private async originalConnectorReplySource(sourceMessageId: string | undefined, context: AgentMuxRpcCallContext,
+    authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>) {
     const unavailable = () => new AgentMuxError('The original Connector reply route is unconfirmed. Retain this message and reply operation to check the same owner.', 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED')
     const mismatch = () => new AgentMuxError('This reply does not refer to the authenticated recipient’s original Connector input.', 'CONTROL_PERMISSION_DENIED')
-    const { sourceMessageId, ...original } = input
     if (!sourceMessageId || !authenticated || authenticated.hostId !== 'local' || !context.caller) throw mismatch()
     const message = await authenticated.client.readMessage({ messageId: sourceMessageId, caller: context.caller })
     const envelope = message?.envelope, sender = envelope?.sender
@@ -1089,11 +1088,25 @@ export class AgentMuxRpcService {
     const observed = remote ? await remote.call('connection.ingress.authority', lookup) : await this.ports.connections?.ingress?.authority(lookup)
     if (!observed) throw unavailable()
     const ingress = observed.ingress
-    if (!ingress || ingress.kind === 'action' || ingress.conversationKind !== 'direct' || !ingress.input || ingress.input.operationId !== lookup.operationId ||
+    if (!ingress || ingress.kind === 'action' || !ingress.input || ingress.input.operationId !== lookup.operationId ||
         ingress.input.messageId !== envelope.messageId || ingress.input.agentSessionId !== authenticated.agentSessionId ||
         ingress.input.expectedRun.runId !== envelope.recipientRunId || !isDeepStrictEqual(ingress.input.author, sender)) throw mismatch()
     context.signal?.throwIfAborted(); await context.assertCurrent?.()
-    const remoteCaller = { caller: context.caller, ...(context.signal ? { signal: context.signal } : {}) }
+    return { ingress, remote, remoteCaller: { caller: context.caller, ...(context.signal ? { signal: context.signal } : {}) }, mismatch }
+  }
+
+  private async routeMoteChatFromMessage(method: 'space.mote.chat.reply' | 'space.mote.chat.inspect',
+    input: MoteChatReplyInput | Extract<MoteChatInspect, { operationId: string }>,
+    context: AgentMuxRpcCallContext, authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>) {
+    const { sourceMessageId, ...original } = input
+    const source = await this.originalConnectorReplySource(sourceMessageId, context, authenticated)
+    return this.callOriginalMoteReply(method, original, context, source)
+  }
+
+  private async callOriginalMoteReply(method: 'space.mote.chat.reply' | 'space.mote.chat.inspect',
+    original: Omit<MoteChatReplyInput, 'sourceMessageId'> | { operationId: string },
+    context: AgentMuxRpcCallContext, { ingress, remote, remoteCaller, mismatch }: Awaited<ReturnType<AgentMuxRpcService['originalConnectorReplySource']>>) {
+    if (ingress.conversationKind !== 'direct') throw mismatch()
     if ('ingressId' in original) {
       if (method !== 'space.mote.chat.reply' || original.ingressId !== ingress.ingressId) throw mismatch()
       return remote ? await remote.call(method, original, remoteCaller) : await this.call(method, original, context)
@@ -1102,6 +1115,20 @@ export class AgentMuxRpcService {
     const result = remote ? await remote.call(method, original, remoteCaller) : await this.call(method, original, context)
     if (result.operation && (result.operation.action !== 'reply' || result.operation.ingressId !== ingress.ingressId)) throw mismatch()
     return result
+  }
+
+  private async connectionReply(method: ConnectionReplyMethod, input: ConnectionReplyReference | ConnectionReplyInput,
+    context: AgentMuxRpcCallContext, authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>) {
+    const source = await this.originalConnectorReplySource(input.sourceMessageId, context, authenticated)
+    if (source.ingress.conversationKind !== 'direct') {
+      throw new AgentMuxError('This source has no explicit reply authorization. Use its original conversation publication path.', 'CONNECTION_REPLY_NOT_AUTHORIZED')
+    }
+    const result = await this.callOriginalMoteReply(method === 'connection.reply' ? 'space.mote.chat.reply' : 'space.mote.chat.inspect',
+      'body' in input ? { operationId: input.operationId, ingressId: source.ingress.ingressId, body: input.body } : { operationId: input.operationId },
+      context, source)
+    if (result.operation?.action !== 'reply') throw source.mismatch()
+    return { operationId: input.operationId, sourceMessageId: input.sourceMessageId,
+      deliveryOperationIds: result.operation.deliveryOperationIds, deliveries: result.deliveries ?? [] }
   }
 
   private async routeMoteGroupThread(request: MoteGroupThreadRequest, binding: MoteGroupThreadBinding,
@@ -1843,6 +1870,10 @@ export class AgentMuxRpcService {
       if (!caller && (!context.principal || !['user', 'device'].includes(context.principal.kind))) throw new AgentMuxError('Connection administration requires an authenticated original actor.', 'CONTROL_PERMISSION_DENIED')
       const input = parseConnectionParams(method, params)
       await this.assertRuntimeFence(context)
+      if (isConnectionReplyMethod(method)) {
+        const result = await this.connectionReply(method, input as ConnectionReplyInput | ConnectionReplyReference, context, caller)
+        return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+      }
       if (method === 'connection.owner.inspect') {
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
         return parseConnectionResult(method, { ownership: this.ports.connections ? 'local' : this.ports.forwardControl ? 'forwarded' : 'unavailable' }, input) as unknown as AgentMuxRpcResult<M>

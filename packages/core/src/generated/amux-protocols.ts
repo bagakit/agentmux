@@ -271,9 +271,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "quote-optional": "Read it when earlier context is relevant.",
     "read-entry": "Use amux message read --help to read the retained fields by original MID and follow the original cursor.",
     "mid": "Original message MID: {{mid}}.",
-    "private-reply": "Reply through the original private chat. Ingress ID: {{ingress}}. Use amux space mote chat reply --help to send and keep one stable operation ID for amux space mote chat inspect --help. {{route}}",
-    "private-unconfirmed": "Use the original MID as sourceMessageId to resolve this route.",
-    "private-confirmed": "Use the confirmed private route.",
+    "private-reply": "Use amux connection reply --source {{mid}} --operation-id ID --text TEXT to answer this private request. Keep the same MID and operation ID for amux connection reply inspect --help.",
     "reaction": "For reactions, use amux connection --skill with the original bound identity and platform message ID.",
     "reply": "To reply, use amux connection --skill with the original message and its confirmed audience."
   },
@@ -306,8 +304,8 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   },
   "focus-task": {
     "organize": "整理目标\n在保证交付质量和完整性的前提下，减少我需要分别跟进的工作。整理后，我能看出每条工作线负责什么、下一步找谁，以及已完成的成果在哪里。\n\n先判断值不值得整理\n对照原请求、实际产物和剩余承诺。维持现状，我下次跟进要找几个人、翻几处材料、协调什么？整理能省下哪一步，是一次还是每轮？再看评审、交接和清理要花多少工夫，误关会漏掉什么、能否恢复。优先做收益明确、风险可控的调整。收益接近时，先选容易撤回的做法。\n\n按实际情况选择做法\n- 有明确委派关系时，让父 Agent 评审子 Agent 的交付并统一汇报。仍需要独立复核的，保留评审人。\n- 工作重叠时，指出可合并的部分，以及各自独有的交付由谁承接。交接时核实接手方已接下剩余事项，并能找到原产物和验收依据。\n- 已完成的任务可集中收尾。逐项核实验收结果和原 Agent 的清理情况，注明仍须保留的工作面、资料或 worktree 在哪里、谁负责。\n- 确认原任务中途停下、原 Agent 在已有授权内能继续时，可给原会话发一条具体的下一步，再回看回复或新产物。仅见 Idle 时先核对。只确认发信时写「已发消息，进展待核」。\n- 名称含糊时，按实际职责建议一个简短、可区分的名字，尊重用户已有命名。\n\n给我的结果\n先说最值得做的调整、我会少操心什么、以后找谁。需要我决定的事项，用一个可直接回答的问题作标题，附上可回查的关键证据、备选做法的代价，以及什么情况会改变建议。能查的先查，仍缺的列为待核。合并、接手和关闭由我确认。其余进展简报，分清预期收益和已经发生的结果。",
-    "analyze": "从这组工作中找反复出现的问题。每项给出具体例子、可能原因和建议改法。涉及项目规则或知识库时，指出值得改的具体条目和适用范围。",
-    "learn": "从这组工作中提炼{{perspective}}。每条写清什么情况下适用、具体怎么做、依据是什么，以及什么时候会失效。交付可审阅的知识草稿，等用户决定是否写入。",
+    "analyze": "哪里值得我介入？\n从本次选中的工作里，找出最值得改善的环节。看返工、等待、反复向我确认分别付出了什么代价。一次失误如果已经影响交付，也值得单独说明。\n\n核对原因\n用原会话、产物或验收结果还原事件，给我能回查的位置。同一件事被多人转述只算一次。有类似工作顺利完成时，对照两边在哪一步出现差异。分清观察到的事实和推测的原因。有几种合理解释时，先做最能区分它们的一项核查。\n\n给我的判断\n先说哪件事值得动、为什么。对照维持现状的代价，给出最小可行改动，以及下次观察什么能判断它有效。若问题出在项目规则或知识缺口，指出具体条目、拟改文字和适用范围，由我决定是否修改。证据不足时说明还缺什么。若维持现状更合适，给出理由即可。",
+    "learn": "下次遇到类似情况，可以怎样判断？\n从本次选中的工作中提炼{{perspective}}。挑一个影响结果的决定，还原执行者当时看到的线索和采取的做法。后来哪份产物或哪次验收表明它奏效，或者暴露了误判？\n\n判断值不值得留下\n对照已有知识，指出这个案例新增了哪条判断条件、做法或例外。单个案例先写清适用边界和下次怎样复验。查不到原条目就说明还无法判断是否重复。已有内容足够时，简短说明即可。\n\n给我可审阅的草稿\n让下一位接手的人知道，看到什么信号可以采用、具体怎么做、怎样验证，以及遇到什么情况要换做法。附上可回查的原案例。能补进已有条目时给出具体改文，确有新内容时再建议新条目和保存位置。由我决定是否写入。",
     "mote-perspective": "与你职责相关、下次还能用的方法",
     "project-perspective": "对本项目后续工作有用的方法"
   },
@@ -599,11 +597,8 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "mid"
     ],
     "private-reply": [
-      "ingress",
-      "route"
+      "mid"
     ],
-    "private-unconfirmed": [],
-    "private-confirmed": [],
     "reaction": [],
     "reply": []
   },

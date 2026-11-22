@@ -57,6 +57,8 @@ export type ConnectionOwnerObservation = { ownership: 'local' | 'forwarded' | 'u
 export type ConnectionMethod = keyof ConnectionParamsMap
 export type ConnectionParamsMap = import('./connection-receiver-contract.js').ConnectionReceiverParamsMap & import('./connection-api-contract.js').ConnectionApiParamsMap & import('./connection-application-access-contract.js').ConnectionApplicationAccessParamsMap & import('./connection-credential-contract.js').ConnectionCredentialParamsMap & import('./channel-metadata-contract.js').ChannelMetadataParamsMap & import('./connection-deletion-contract.js').ConnectionDeletionParamsMap & import('./connection-setup-contract.js').ConnectionSetupParamsMap & import('./connection-service-contract.js').ConnectionServiceParamsMap & import('./connection-profile-contract.js').ConnectionProfileParamsMap & import('./connection-enrollment-contract.js').ConnectionEnrollmentParamsMap & import('./room-discovery-contract.js').RoomDiscoveryParamsMap & import('./room-provisioning-contract.js').RoomProvisioningParamsMap & import('./room-binding-contract.js').RoomBindingParamsMap & import('./connection-delivery-contract.js').ConnectionDeliveryParamsMap & import('./ingress-contract.js').ConnectionIngressParamsMap & import('./connection-diagnosis-contract.js').ConnectionDiagnosisParamsMap & {
   'connection.link-preview': import('./connection-link-preview.js').LinkPreviewInput
+  'connection.reply': import('./connection-reply.js').ConnectionReplyInput
+  'connection.reply.inspect': import('./connection-reply.js').ConnectionReplyReference
   'connection.owner.inspect': Record<string, never>
   'connection.ls': Record<string, never>
   'connection.inspect': ConnectionInspectInput
@@ -65,6 +67,8 @@ export type ConnectionParamsMap = import('./connection-receiver-contract.js').Co
 }
 export type ConnectionResultMap = import('./connection-receiver-contract.js').ConnectionReceiverResultMap & import('./connection-api-contract.js').ConnectionApiResultMap & import('./connection-application-access-contract.js').ConnectionApplicationAccessResultMap & import('./connection-credential-contract.js').ConnectionCredentialResultMap & import('./channel-metadata-contract.js').ChannelMetadataResultMap & import('./connection-deletion-contract.js').ConnectionDeletionResultMap & import('./connection-setup-contract.js').ConnectionSetupResultMap & import('./connection-service-contract.js').ConnectionServiceResultMap & import('./connection-profile-contract.js').ConnectionProfileResultMap & import('./connection-enrollment-contract.js').ConnectionEnrollmentResultMap & import('./room-discovery-contract.js').RoomDiscoveryResultMap & import('./room-provisioning-contract.js').RoomProvisioningResultMap & import('./room-binding-contract.js').RoomBindingResultMap & import('./connection-delivery-contract.js').ConnectionDeliveryResultMap & import('./ingress-contract.js').ConnectionIngressResultMap & import('./connection-diagnosis-contract.js').ConnectionDiagnosisResultMap & {
   'connection.link-preview': import('./connection-link-preview.js').LinkPreviewResult
+  'connection.reply': import('./connection-reply.js').ConnectionReplyReceipt
+  'connection.reply.inspect': import('./connection-reply.js').ConnectionReplyReceipt
   'connection.owner.inspect': ConnectionOwnerObservation
   'connection.ls': { connections: ConnectionRecord[] }
   'connection.inspect': ConnectionInspectResult
