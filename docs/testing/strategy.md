@@ -140,6 +140,8 @@ pnpm check           # typecheck + fast + native + all builds
 
 交付检查默认要求候选测量和原工作面重启回执对应当前工作树的 Git HEAD，并检查所有配对运行时段互不重叠。各轮配对与恢复使用相同的测量夹具文件，包含进程引导、来源生成和长任务采集。所有配对使用同一 Electron 版本。复算历史回执时追加 `--offline`，保留原记录、重启与性能判据。
 
+计时轮的事件标记只记录时间与事件详情。首读、追加和翻页从实际原正文的可见判据取得时点，截图由独立行为或图审场景采集。保留原全程指标，同时在时钟一致的样本内列出各交互阶段的帧间隔和阻塞量，供定位回归。
+
 跨设备执行有独立 Gate。本机入口 `node packages/core/scripts/verify-cross-host-execution.mjs --mutations` 编译 Core，运行变异、公开 CLI／RPC 与原生工具样例。双机入口 `node packages/core/scripts/verify-cross-host-execution-remote.mjs --receipt "$receipt"` 消费同一已安装候选和原目标授权，核对两种分端方向的 Reader Gap、性能及 Desktop 重启证据。项目侧 Native 更换可单独用 `--mode executor-recovery --direction remote-agent` 验证，核对原 Agent 和 frontend 的 Run、PID、旧工具效果及新连接的真实文件回包。该模式的结果只覆盖项目在协调器本机的方向，以及原 frontend 接受新 Provider 连接的能力。覆盖范围与原生证据见 [本机 Gate](../../packages/core/scripts/verify-cross-host-execution.mjs)、[双机 Gate](../../packages/core/scripts/verify-cross-host-execution-remote.mjs)和[验收汇合](../../packages/core/scripts/fixtures/cross-host-execution-complete.mjs)。
 
 Claude 原工具连接的项目恢复用 `node packages/core/scripts/verify-project-execution-recovery.mjs --mutations` 单独验证。对同一已编译候选加 `--native` 运行真实 Claude 和私有 Core／ctxmux，核对原 Run、原前端连接、待答写入的显式未确认回执及恢复后的真实文件结果。加 `--physical "$installation"` 重做实际双机故障，安装回执须绑定原测试目标授权。测试只从隔离项目触发故障。物理模式覆盖项目在协调器本机、Agent 在远端的方向。[专项 Gate](../../packages/core/scripts/verify-project-execution-recovery.mjs)
@@ -164,7 +166,7 @@ Fast 与 Native 分开是为了让失败归因清晰，不允许用 Mock 代替 
 
 轻载场景记录至少 300,000 字节的 xterm 输出、Monaco、Browser 和释放阶段的工作集增量。七轮包含两轮预热和五轮稳态观测。硬检查验证有限读数与 owner 收敛。实际 ready 的 reusable Terminal 建立 View、Addon、listener、Main Attachment 和 Renderer lease 基线。每个 View 须持有一个基础 Fit Addon，可选 WebGL 按实际 View 的持有情况独立核对。Browser 打开后，隐藏终端须释放 WebGL。每轮 claim 继续使用同一 Run。Stop 核对原 Native 回执后，新的 reusable Terminal 恢复同等 owner。Browser 关闭后再次核对资源恢复。Monaco 首次请求前以原加载入口和 registry 缺席确认冷态。实际编辑以准确 File Tab／Region、Editor、Model、Document 和 watcher 确认，关闭后须读到加载后的真实零计数。加载后缺测单独报告。
 
-代表工作面 Gate 沿同一资源入口，按[产品预算](../design/behavior/settings-and-observation.md#status-bar-cpumemory-资源面板)报告当前候选。用私有产品实例恢复持久 Tabs、Regions 和后台 Run，保持一个实际可交互的活跃终端。按实际主窗口文档绑定 Renderer PID，分别在暖态和有界输出、切换活动窗口采样。回执记录实现与运行身份、机器容量、实际恢复数量、采样区间、取到的主 Renderer 工作集及预算结果。验证负载成立后才判断性能；观测缺失或机器容量不符时保留缺测范围。原轻载资源循环继续核资源释放并记录多轮增长。真实 16 GiB 设备的结果用同样条件确认。
+代表工作面 Gate 沿同一资源入口，按[产品预算](../design/behavior/settings-and-observation.md#资源观察诊断与释放)报告当前候选。用私有产品实例恢复持久 Tabs、Regions 和后台 Run，保持一个实际可交互的活跃终端。按实际主窗口文档绑定 Renderer PID，分别在暖态和有界输出、切换活动窗口采样。回执记录实现与运行身份、机器容量、实际恢复数量、采样区间、取到的主 Renderer 工作集及预算结果。验证负载成立后才判断性能；观测缺失或机器容量不符时保留缺测范围。原轻载资源循环继续核资源释放并记录多轮增长。真实 16 GiB 设备的结果用同样条件确认。
 
 默认资源命令运行两个场景。复用当前已构建的 Desktop 单独复测代表场景时，使用 `node apps/desktop/scripts/measure-desktop-resources.mjs --representative-only`。回执标明选中的场景，代表预算和证据要求保持相同。
 
