@@ -1417,6 +1417,7 @@ export class AgentMuxClient {
   private readonly agentInputLanes = new Map<string, AgentInputLane>()
   private readonly rawInputAdmissions = new Map<string, Promise<void>>()
   private readonly providerReads = new Set<AbortController>()
+  private readonly providerReadWaiters = new Map<AbortController, () => void>()
   private readonly providerReadSubjects = new WeakMap<AbortController, string>()
   private readonly conversationReadState = new ConversationReaderState()
   private readingDiagnosticSource: CoreReadingDiagnosticSource | undefined
@@ -1812,7 +1813,7 @@ export class AgentMuxClient {
       events: { publisher: this.publisher, publishSession: (...args) => this.publishSession(...args), publishCurrentRunState: (...args) => this.publishCurrentRunState(...args), projectSession: (...args) => this.projectSession(...args), projectRun: (...args) => this.projectRun(...args), publishExecutableCheckFailure: (...args) => this.publishExecutableCheckFailure(...args) },
       observations: { registerProviderRead: controller => {
         this.providerReads.add(controller)
-        return () => { this.providerReads.delete(controller) }
+        return () => this.releaseProviderRead(controller)
       } },
       connection: { get connectionEpoch() { return owner.connectionEpoch }, requireConnected: (...args) => this.requireConnected(...args), assertConnectionEpoch: (...args) => this.assertConnectionEpoch(...args) }
     })
@@ -3614,6 +3615,7 @@ export class AgentMuxClient {
     for (const id of this.inputWaitingByRecipient.get(agentSessionId) ?? []) this.inputWaitingContexts.get(id)?.controller.abort()
     for (const resource of this.historyObservationControllers.get(agentSessionId) ?? []) resource.controller.abort(new AgentMuxError('The original AgentMux record was deleted.', 'AGENT_SESSION_RECORD_DELETED'))
     for (const controller of this.providerReads) if (this.providerReadSubjects.get(controller) === agentSessionId) controller.abort(new AgentMuxError('The original AgentMux record was deleted.', 'AGENT_SESSION_RECORD_DELETED'))
+    for (const controller of this.providerReadWaiters.keys()) if (this.providerReadSubjects.get(controller) === agentSessionId) controller.abort(new AgentMuxError('The original AgentMux record was deleted.', 'AGENT_SESSION_RECORD_DELETED'))
   }
 
   private async assertSessionRecordReadable(agentSessionId: string): Promise<void> {
@@ -3827,7 +3829,7 @@ export class AgentMuxClient {
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
-      nativePage: (cursor, limit, signal = options.signal) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(signal ? { signal } : {}) }, source, true,
+      nativePage: (cursor, limit, signal = options.signal) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(signal ? { signal } : {}) }, source, 'conversation',
         active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,
@@ -4683,7 +4685,7 @@ export class AgentMuxClient {
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
-    originalSource?: AgentSessionHistorySource, trackSupplementalRecords?: true,
+    originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' = 'history',
     conversationRead?: ConversationNativeRead): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
@@ -4700,15 +4702,20 @@ export class AgentMuxClient {
       (options.refreshNativeSource === true && options.cursor !== undefined)) {
       throw new AgentMuxError('History page requires a finite limit from 1 to 100 and an opaque cursor.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
     }
-    if (this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) {
+    const continuation = purpose === 'conversation' && options.cursor !== undefined
+    if (!continuation && this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) {
       throw new AgentMuxError('History reading is busy; retry after the current page finishes.', 'AGENT_SESSION_HISTORY_BUSY')
     }
     options.signal?.throwIfAborted()
-    const lifetime = this.providerReadLifetime('history', agentSessionId)
+    const lifetime = continuation && this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT
+      ? await this.awaitProviderHistorySlot(agentSessionId, options.signal)
+      : this.providerReadLifetime('history', agentSessionId)
     const { controller, read } = lifetime
     const cancelled = () => controller.abort(options.signal?.reason)
     options.signal?.addEventListener('abort', cancelled, { once: true })
     try {
+      options.signal?.throwIfAborted()
+      controller.signal.throwIfAborted()
       const binding = await read(this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'read', originalSource, conversationRead))
       const { session, provider, handle } = binding
       options = { ...options, ...binding.executorOptions }
@@ -4720,7 +4727,7 @@ export class AgentMuxClient {
       const contentSigningSecret = metadata?.hookToken
       const page = await read(provider.readSessionHistoryPage({
         agentSessionId, ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), source, limit, signal: controller.signal,
-        ...(trackSupplementalRecords ? { trackSupplementalRecords } : {}),
+        ...(purpose === 'conversation' ? { trackSupplementalRecords: true } : {}),
         ...this.nativeWriterEvidence(binding, metadata),
         command: resolveAgentExecutable(options.commandOverride, provider.executable),
         args: options.args ?? [], env: options.env ?? {}, workspacePath: session.workspacePath,
@@ -4739,7 +4746,7 @@ export class AgentMuxClient {
       if (nativeInputCoverage && options.cursor === undefined && normalized.nextCursor === null && normalized.changesCursor)
         await this.observeQueuedPromptResults(agentSessionId, source, items, controller.signal, () => binding.assertCurrent())
       const accepted = normalizeSessionHistoryPage(source, { ...normalized, items }, limit)
-      const revisioned = trackSupplementalRecords && Array.isArray(page.revisionedIds) ? new Set(page.revisionedIds) : undefined
+      const revisioned = purpose === 'conversation' && Array.isArray(page.revisionedIds) ? new Set(page.revisionedIds) : undefined
       return { agentSessionId, sourceHostId: binding.sourceHostId, ...accepted,
         ...(revisioned ? { revisionedIds: accepted.items.filter(item => revisioned.has(item.id)).map(item => item.id) } : {}) }
     } finally {
@@ -5105,6 +5112,33 @@ export class AgentMuxClient {
     }
   }
 
+  /** A continuation already has an original cursor. Admit it on physical release without reissuing it. */
+  private awaitProviderHistorySlot(agentSessionId: string, signal?: AbortSignal): Promise<ReturnType<AgentMuxClient['providerReadLifetime']>> {
+    return new Promise((resolve, reject) => {
+      const waiter = new AbortController()
+      const deadline = setTimeout(() => waiter.abort(new AgentMuxError(
+        'The original history page is still waiting for an active read to finish. Retry this page.', 'AGENT_SESSION_HISTORY_BUSY')), SESSION_HISTORY_TIMEOUT_MS)
+      const callerCancelled = () => waiter.abort(signal?.reason)
+      const cleanup = () => {
+        this.providerReadWaiters.delete(waiter)
+        clearTimeout(deadline)
+        signal?.removeEventListener('abort', callerCancelled)
+      }
+      waiter.signal.addEventListener('abort', () => { cleanup(); reject(waiter.signal.reason) }, { once: true })
+      this.providerReadSubjects.set(waiter, agentSessionId)
+      this.providerReadWaiters.set(waiter, () => {
+        cleanup()
+        try { resolve(this.providerReadLifetime('history', agentSessionId)) } catch (error) { reject(error) }
+      })
+      signal?.addEventListener('abort', callerCancelled, { once: true })
+    })
+  }
+
+  private releaseProviderRead(controller: AbortController): void {
+    if (this.providerReads.delete(controller) && this.providerReads.size < PROVIDER_READ_MAX_CONCURRENT)
+      this.providerReadWaiters.values().next().value?.()
+  }
+
   private providerReadLifetime(purpose: 'history' | 'hooks', agentSessionId?: string) {
     const prefix = purpose === 'history' ? 'AGENT_SESSION_HISTORY' : 'AGENT_HOOK_READ'
     if (this.providerReadsDisposed) throw new AgentMuxError('Provider reading client was disposed.', `${prefix}_CANCELLED`)
@@ -5127,6 +5161,8 @@ export class AgentMuxClient {
       abort = () => reject(controller.signal.reason)
       controller.signal.addEventListener('abort', abort, { once: true })
     })
+    // A reserved slot can be cancelled before the request starts its first physical read.
+    void cancelled.catch(() => {})
     let currentRead: Promise<unknown> | undefined
     return {
       controller,
@@ -5137,7 +5173,7 @@ export class AgentMuxClient {
       close: (): void => {
         clearTimeout(timer); unwatch()
         controller.signal.removeEventListener('abort', abort)
-        const release = (): void => { this.providerReads.delete(controller) }
+        const release = (): void => this.releaseProviderRead(controller)
         if (currentRead) void currentRead.then(release, release)
         else release()
       }
@@ -5145,6 +5181,9 @@ export class AgentMuxClient {
   }
 
   private cancelProviderReads(): void {
+    for (const controller of this.providerReadWaiters.keys()) {
+      controller.abort(new AgentMuxError('History reading was cancelled when the client disconnected.', 'AGENT_SESSION_HISTORY_CANCELLED'))
+    }
     for (const controller of this.providerReads) {
       controller.abort(new AgentMuxError('History reading was cancelled when the client disconnected.', 'AGENT_SESSION_HISTORY_CANCELLED'))
     }
