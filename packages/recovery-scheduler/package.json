@@ -1,0 +1,17 @@
+{
+  "name": "@agentmux/recovery-scheduler",
+  "version": "0.1.0",
+  "description": "Bounded, dependency-scoped recovery scheduling",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "devDependencies": { "@types/node": "^24.0.0", "typescript": "^5.9.0" }
+}

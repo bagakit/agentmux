@@ -609,6 +609,7 @@
     "@agentmux/identity": "workspace:*",
     "@agentmux/official-schedules": "workspace:*",
     "@agentmux/providers": "workspace:*",
+    "@agentmux/recovery-scheduler": "workspace:*",
     "@agentmux/relay": "workspace:*",
     "@noble/hashes": "2.4.0",
     "@scure/base": "2.2.0",

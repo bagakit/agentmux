@@ -51,7 +51,7 @@ export class AgentSessionRecoveryService {
   constructor(private readonly ports: AgentSessionRecoveryPorts) {
     this.continuityInputs = new AgentSessionContinuityInputs({ providers: this.ports.providers.providers,
       read: id => this.ports.sessions.registry.get(id),
-      status: async session => { const run = await this.ports.runtime.kernel.status(session.run.runId); this.ports.runtime.assertAgentRun(session, run); return run },
+      status: async (session, signal) => { const run = await this.ports.runtime.kernel.status(session.run.runId, signal); this.ports.runtime.assertAgentRun(session, run); return run },
       updateOperation: async (id, operationId, update) => {
         const current = this.ports.sessions.registry.get(id)
         const next = await this.ports.sessions.updateExactAgentSession(id, current.run, value => {
@@ -86,9 +86,10 @@ export class AgentSessionRecoveryService {
     this.reconciler = new AgentSessionRecoveryReconciler(this.ports, this.continuityInputs, this.lifetime.signal)
     this.continuitySupervisor = new AgentSessionContinuitySupervisor({
       read: async id => { const session = await this.ports.sessions.store.readMetadata(id); return session ? await this.reconciler.observeResumedInterruption(session) : null },
+      readStartup: id => this.ports.sessions.store.readMetadata(id),
       lifecycle: id => this.ports.sessions.store.readLifecycleReservation(id),
       // This Session came from the original Store's unique Run binding, not this observer's cache.
-      status: async session => { const run = await this.ports.runtime.kernel.status(session.run.runId); this.ports.runtime.assertAgentRun(session, run, [session]); return run },
+      status: async (session, signal) => { const run = await this.ports.runtime.kernel.status(session.run.runId, signal); this.ports.runtime.assertAgentRun(session, run, [session]); return run },
       watch: (run, changed) => this.ports.runtime.kernel.observeLifecycle(run, changed),
       frontend: async session => {
         await this.ports.terminal.ensureTerminalFrontendObservation(session)

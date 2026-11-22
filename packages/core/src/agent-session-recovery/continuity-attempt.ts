@@ -55,6 +55,9 @@ export async function performAgentContinuity(
   const { ports, supervisor, lifecycle, reconciler, signal } = context
   let startupObservation = context.startupObservation
   let retainedIdleBasis: ReturnType<typeof startupIdlePredecessor>
+  const status = (runId: string) => input.trigger === 'startup'
+    ? ports.runtime.kernel.status(runId, supervisor.startupStatusSignal())
+    : ports.runtime.kernel.status(runId)
   const assertStartupObservation = (session: AgentMuxStoredAgentSession | null): void => {
     if (retainedIdleBasis && (!session || !isDeepStrictEqual(retainedIdleBasis, startupIdlePredecessor(session)))) throw new AgentMuxError(
       'The original native turn cut changed during startup. This observation admitted no Start.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
@@ -130,7 +133,7 @@ export async function performAgentContinuity(
   let runningObserver = false
   if (current && restart?.action === 'restart' && requested?.action !== 'restart' && sameRun(current.run, input.expectedRun)) {
     try {
-      const observed = await ports.runtime.kernel.status(current.run.runId)
+      const observed = await status(current.run.runId)
       ports.runtime.assertAgentRun(current, observed)
       runningObserver = observed.state.type === 'running'
     } catch (error) {
@@ -176,7 +179,7 @@ export async function performAgentContinuity(
   if (current && retained?.kind === 'resumed' && retained.newRun && sameRun(retained.newRun, current.run) &&
     input.trigger === 'startup' && lifecycleConfirmedClear) {
     try {
-      retainedRun = await ports.runtime.kernel.status(current.run.runId)
+      retainedRun = await status(current.run.runId)
       ports.runtime.assertAgentRun(current, retainedRun)
       const original = retained
       retained = supervisor.retainedAutomaticIntent(current, input, retainedRun, lifecycleConfirmedClear)
@@ -218,7 +221,7 @@ export async function performAgentContinuity(
     let run: AgentMuxRun | null = null
     let evidence: import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence = { kind: 'run-unknown', observedAt: Date.now(), message: 'Original recovery observation is pending.' }
     try {
-      const observed = retainedRun ?? await ports.runtime.kernel.status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current)
+      const observed = retainedRun ?? await status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current)
       evidence = run.state === 'running' ? { kind: 'run-running', observedAt: run.observedAt }
         : { kind: 'run-ended', state: run.state as 'exited' | 'interrupted', observedAt: run.observedAt }
     } catch (error) {
@@ -540,7 +543,7 @@ export async function performAgentContinuity(
   }
   let run: AgentMuxRun | null = null
   if (current) {
-    try { const observed = await ports.runtime.kernel.status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current) }
+    try { const observed = await status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current) }
     catch (error) {
       if (error instanceof AgentMuxError && error.code === 'AGENT_SESSION_RUN_MISMATCH') return record({
         kind: 'conflict', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun },
