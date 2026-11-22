@@ -82,6 +82,15 @@ function continuesOriginalScope(prior: ConversationWindowSnapshot, next: Convers
       conversationOpeningRefinesScope(prior.window.checkpoint.frontier, next.window.checkpoint.frontier))
 }
 
+function reopenedEpochCursor(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): string | undefined {
+  if (prior.hostId !== next.hostId || prior.sourceHostId !== next.sourceHostId || prior.agentSessionId !== next.agentSessionId) return
+  const originalNative = prior.scope.sources.find(source => source.kind === 'native')
+  if (!originalNative || !next.scope.sources.some(source => conversationSourceKey(source) === conversationSourceKey(originalNative)) ||
+      !prior.scope.sources.some(source => source.kind === 'captured' && source.epoch)) return
+  const saved = next.coverage.find(row => row.source.kind === 'captured' && row.source.epoch === undefined && row.current === 'partial')
+  return saved?.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+}
+
 function observedNativeSource(opening: ConversationObservationHandle | undefined, ref: ConversationRef & { sourceHostId: string }) {
   if (!opening || opening.closed.aborted || opening.hostId !== ref.hostId || opening.sourceHostId !== ref.sourceHostId || opening.agentSessionId !== ref.agentSessionId) return
   const source = opening.scope.sources.find(value => value.kind === 'native')
@@ -605,12 +614,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
                   continue
                 }
               }
-              // On return, keep readable history until the original source supplies
-              // content. Its empty opening has an exact continuation independent of the watch.
+              // On return, read to the original content or the saved epoch
+              // needed to verify the reopened window against the displayed one.
+              let openingCursor = kind === 'reopen' && prior ? reopenedEpochCursor(prior, result.snapshot) : undefined
               if (readOptions.sourceSupplement || latestOfAcceptedSource && conversationAwaitingFirstContent(result.snapshot)) {
-                const opening = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
-                if (opening?.continuation) { assembly = undefined; cursor = opening.continuation; continue }
+                openingCursor = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
               }
+              if (openingCursor) { assembly = undefined; cursor = openingCursor; continue }
               complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
               more = recovery === 'replay' && kind === 'changes' || 'more' in page && Boolean(page.more); break
             }
