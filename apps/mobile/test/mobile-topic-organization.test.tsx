@@ -422,12 +422,37 @@ it.each(['success', 'failure'] as const)('keeps a delayed clipboard %s with the 
     const deviceCalls = device.mock.calls.length
     await choose(editor, '复制管理内容')
     expect(JSON.parse(writeText.mock.calls[1]![0])).toEqual({ ...a, title: 'Current B' })
-    expect(editor.textContent).toContain('已复制本页管理内容。')
+    const action = editor.querySelector('.mobile-topic-copy-action')!
+    expect(action.firstElementChild?.textContent).toBe('复制管理内容')
+    expect(action.firstElementChild?.nextElementSibling?.querySelector('[role="status"]')?.textContent).toBe('已复制本页管理内容。')
+    expect(action.querySelector('[data-notice-tone]')?.getAttribute('data-notice-tone')).toBe('success')
+    expect(action.querySelector('details')).toBeNull()
+    expect(editor.querySelector('.mobile-topics-issue')?.textContent).toContain('设备还没确认')
     expect(device).toHaveBeenCalledTimes(deviceCalls)
     await fill(field, 'Current C')
     expect(editor.textContent).not.toContain('已复制本页管理内容。')
     expect(f.writes()).toEqual([])
   } finally { device.mockRestore() }
+})
+
+it('shows a pending management copy receipt after the same draft is retained', async () => {
+  const receipt = deferred<void>()
+  const writeText = vi.fn(async (_text: string) => receipt.promise)
+  const f = await app(true, { clipboard: { writeText } })
+  await choose(await menu(f.topics), '重命名分类')
+  const editor = form(f.topics)!, field = editor.querySelector('input')!
+  vi.spyOn(getDeviceWorkface(), 'editTopicOrganizationDraft').mockRejectedValueOnce(new Error('Device save unavailable'))
+  await fill(field, '同一分类草稿等待设备保全')
+  await wait(() => expect(editor.textContent).toContain('重试设备保存'))
+  await choose(editor, '复制管理内容')
+  expect(JSON.parse(writeText.mock.calls[0]![0]).title).toBe(field.value)
+  await choose(editor, '重试设备保存')
+  await wait(() => expect(editor.querySelector('.mobile-topic-copy-action')).toBeNull())
+  await act(async () => receipt.resolve())
+  expect(editor.querySelector('.mobile-topic-copy-action [role="status"]')?.textContent).toBe('已复制本页管理内容。')
+  expect(editor.querySelector('input')).toBe(field)
+  expect(writeText).toHaveBeenCalledTimes(1)
+  expect(f.writes()).toEqual([])
 })
 
 it('never dispatches an unretained management request and a later lost reply stays pending across another reload', async () => {
