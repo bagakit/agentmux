@@ -2940,10 +2940,6 @@ export class AgentMuxClient {
       if (canonical) {
         if (canonical.agentSessionId !== agentSessionId) throw new AgentMuxError(
           'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
-        if (await this.acp.refreshPendingInteraction(agentSessionId, canonical.run)) {
-          await this.registry.readMetadata(agentSessionId, session => { canonical = session })
-          if (!canonical) return null
-        }
         return this.projectSession(await this.registry.readStartedResume(canonical))
       }
       const started = this.registry.has(agentSessionId) ? this.registry.get(agentSessionId) : undefined
@@ -3235,7 +3231,10 @@ export class AgentMuxClient {
   async refreshAgentSession(agentSessionId: string, expectedRun?: AgentMuxRunRef): Promise<AgentMuxAgentSession> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
-    const session = await this.registry.refresh(agentSessionId, expectedRun)
+    let session = await this.registry.refresh(agentSessionId, expectedRun)
+    if (await this.acp.refreshPendingInteraction(agentSessionId, session.run)) {
+      session = await this.registry.refresh(agentSessionId, session.run)
+    }
     const observationTarget = { session, epoch: this.connectionEpoch }
     this.sessionObservationRetries.prune(observationTarget)
     this.hookNativeWitnesses.delete(session.run.runId)
@@ -5437,9 +5436,13 @@ export class AgentMuxClient {
     if (run.state.type === 'running') {
       // Exact physical facts are already confirmed. The existing native observer owns
       // its cancellation, transcript receipts and scoped unavailable diagnostic.
-      await this.ensureTerminalFrontendObservation(session)
       void this.ensureNativeStatusObservation(session).catch(error => this.publishNativeStatusFailure(session, error))
-      session = this.projectSession(this.requireAgentSession(agentSessionId))
+      const stored = this.requireAgentSession(agentSessionId)
+      session = this.projectSession(stored)
+      if (!session.terminalFrontend && stored.nativeActor?.frontendControl && this.providers.get(session.providerId).observeTerminalFrontend) {
+        session.terminalFrontend = { run: { ...session.run }, frontendId: stored.nativeActor.actorId, source: 'managed-process',
+          state: 'unknown', backendState: 'unknown', observedAt: Date.now(), message: 'The original frontend observation is pending.' }
+      }
     }
     const projectedRun = this.projectRun(run, session)
     const provider = this.providers.get(session.providerId)

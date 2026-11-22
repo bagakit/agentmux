@@ -256,7 +256,7 @@ export class AgentMuxAcpBridge {
     return this.interactionTarget(request) !== undefined
   }
 
-  /** Retry only publication of this original unanswered request on an explicit exact read. */
+  /** Retry only publication of this original unanswered request when refreshing its original Session. */
   async refreshPendingInteraction(agentSessionId: string, run: Readonly<AgentMuxRunRef>): Promise<boolean> {
     const bound = this.bindings.get(agentSessionId)
     if (!bound || bound.run?.runId !== run.runId) return false
