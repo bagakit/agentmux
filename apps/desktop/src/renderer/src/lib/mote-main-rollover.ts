@@ -1,6 +1,14 @@
 import { parseMoteMainRolloverDecision, type MoteMainRolloverDecision } from '@agentmux/core/mote-dialogue'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { AgentSteerQueueEntry } from '../store'
+import type { MoteRolloverStart } from './mote-workface'
+
+export function moteRolloverStart(sessionId: string, entry: AgentSteerQueueEntry): MoteRolloverStart | undefined {
+  if (!entry.mainRollover || entry.archived) return
+  return { sessionId, decision: entry.mainRollover, query: { operationId: entry.operationId, prompt: entry.text,
+    ...(entry.sourceChannel ? { sourceChannel: entry.sourceChannel } : {}), ...(entry.inputImages ? { inputImages: [...entry.inputImages] } : {}),
+    ...(entry.focusTask ? { focusTask: entry.focusTask } : {}) } }
+}
 
 /** Only the original typed Core reply crosses this IPC boundary. Display text is irrelevant. */
 export function originalMoteRollover(error: unknown, entry: AgentSteerQueueEntry, control: { hostId: string | null; agentSessionId: string }): MoteMainRolloverDecision | null {

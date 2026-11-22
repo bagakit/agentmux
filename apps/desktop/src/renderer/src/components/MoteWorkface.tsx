@@ -5,10 +5,11 @@ import { MoteDialogueViewProvider, useMoteDialogueView } from '../lib/mote-dialo
 import { useMoteDefaultConversation } from '../lib/mote-quick-preferences'
 import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ContextType } from 'react'
-import { useAppStore } from '../store'
+import { useAppStore, type AgentSteerQueueEntry } from '../store'
 import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
 import { MoteWorkfaceContext, useMoteWorkfaceScope, type MoteWorkfaceScope, type MoteRolloverStart } from '../lib/mote-workface'
 import { moteMainServicePresentation } from '../lib/mote-main-service'
+import { moteRolloverStart } from '../lib/mote-main-rollover'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { showMoteConversation } from '../lib/mote-conversation-mode'
 import { confirmedMoteReference } from '../lib/mote-materials-actions'
@@ -29,6 +30,7 @@ import { MoteStartupStatus } from './MoteStartupStatus'
 import { moteEntryDraftKey, useMoteHeldEntryInput } from '../lib/mote-entry-hold'
 import { MotePeriodConversation, MoteOriginalConversation } from '@agentmux/client-ui/components/MoteConversationThreads'
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
+import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { api } from '../lib/api'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { motePresentationContextKey, usePublishMotePresentation } from '../lib/mote-presentation-context'
@@ -260,12 +262,39 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     : roleOwned && !main?.current ? 'welcome' as const : currentMain ? 'current' as const : !dialogue?.page && !dialogue?.issue ? 'reading' as const : 'unconfirmed' as const
   const composerActive = visible && section === 'discussion' && presentation === 'conversation' && !memberIntent && !currentLocal.period
   const entryHold = useMoteHeldEntryInput(scope ? moteEntryDraftKey(scope) : null, composerActive)
+  const selectedCurrentMain = composerActive && showOriginal && readingMain === currentMain ? currentMain : null
   // The open that saved the message hands it to the exact confirmed Main once its Composer is ready.
-  const heldOperationId = composerActive && showOriginal && currentMain && readingMain === currentMain ? entryHold.held?.operationId : undefined
+  const heldOperationId = selectedCurrentMain ? entryHold.held?.operationId : undefined
   const submitHeldInput = entryHold.submit
   const consumeSelectedSubmit = useCallback((submit: SubmitFrozenComposerInput) => {
     if (heldOperationId) submitHeldInput(heldOperationId, submit)
   }, [heldOperationId, submitHeldInput])
+  // Only the open that supplied a fresh Main input may continue its local navigation.
+  const inputScopeKey = selectedCurrentMain
+    ? JSON.stringify([owner, conversationEntry, entryToken, selectedRegionId, selectedCurrentMain, main?.roleRevision, mainOccurrence?.session?.control]) : null
+  const inputScope = useMemo(() => inputScopeKey ? {} : null, [inputScopeKey])
+  const [rolloverInput, setRolloverInput] = useState<{ scope: object; sessionId: string; operationId: string } | null>(null)
+  const rolloverTarget = dialogue?.target, roleRevision = main?.roleRevision
+  const ownsInput = useCallback((entry: AgentSteerQueueEntry) => !entry.archived && entry.moteMain && rolloverTarget &&
+    entry.moteMain.expectedRoleRevision === roleRevision && sameMotePreferencesTarget(entry.moteMain.target, rolloverTarget), [rolloverTarget, roleRevision])
+  const noteInputAdmission = useCallback((sessionId: string, operationId: string) => {
+    if (!inputScope) return
+    const overlappingInput = useAppStore.getState().agentSteerQueues[sessionId]?.some(entry => entry.operationId !== operationId &&
+      ownsInput(entry) && !entry.inputReceipt && !entry.resumeInputReceipt && !entry.awaitingExplicitSend)
+    setRolloverInput(overlappingInput ? null : { scope: inputScope, sessionId, operationId })
+  }, [inputScope, ownsInput])
+  const rolloverQueue = useAppStore(state => rolloverInput && rolloverInput.scope === inputScope
+    ? state.agentSteerQueues[rolloverInput.sessionId] : undefined)
+  useEffect(() => {
+    if (!rolloverInput) return
+    const entry = rolloverQueue?.find(item => item.operationId === rolloverInput.operationId && ownsInput(item))
+    if (entry && !entry.mainRollover && !entry.inputReceipt && !entry.resumeInputReceipt) return
+    setRolloverInput(current => current === rolloverInput ? null : current)
+    if (entry && !rolloverQueue?.some(item => item !== entry && ownsInput(item) && item.mainRollover)) {
+      const rollover = moteRolloverStart(rolloverInput.sessionId, entry)
+      if (rollover) startRollover(rollover)
+    }
+  }, [rolloverInput, rolloverQueue, ownsInput, startRollover])
   // An unconfirmed role source sends nothing; the held text returns to the editable draft.
   useEffect(() => { if (entry === 'unconfirmed' && entryHold.held) entryHold.release() }, [entry, entryHold.held, entryHold.release])
   const composerSource = readingMain && showOriginal ? moteComposerSessionKey(readingMain, main?.roleRevision) : entry === 'welcome' ? 'welcome' : 'reading'
@@ -287,9 +316,9 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const context = useMemo(() => scope ? { ...scope, floating, defaultConversation: defaults.conversation, presentation, section, memberIntent, entryToken, bodyVisible: showOriginal && !calendarOpen, mainService,
     composer: { draftKey: moteEntryDraftKey(scope), active: composerActive, reference: readingMain ?? null },
     showOriginalWorkface: () => setLocal(previous => ({ ...previous, owner, original: true })),
-    showConversation: showDiscussion, startRollover, showThreads, showThread, selectReference,
+    showConversation: showDiscussion, startRollover, noteInputAdmission, showThreads, showThread, selectReference,
     selectTab: (tabId: string, groupId: string) => onTabSelect ? onTabSelect(tabId, groupId) : useAppStore.getState().activateTab(workspaceId, groupId, tabId, 'local')
-  } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, startRollover,
+  } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, startRollover, noteInputAdmission,
     composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
   const issue = scope?.issue ?? defaults.issue
   const selectedReference = selected?.groupId && selected.tabId && selected.regionId ? {

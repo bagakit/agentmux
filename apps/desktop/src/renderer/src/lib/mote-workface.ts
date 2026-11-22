@@ -32,6 +32,8 @@ export const MoteWorkfaceContext = createContext<(MoteWorkfaceScope & {
   showConversation?(): void
   /** Accepts this surface's navigation only; creation and input keep their original receipts. */
   startRollover?(input: MoteRolloverStart): boolean
+  /** The exact Main input producer reports local queue custody to this open. */
+  noteInputAdmission?(sessionId: string, operationId: string): void
   selectTab(tabId: string, groupId: string): void
   selectReference(reference: WorkbenchProjectionSelection): boolean
 }) | null>(null)

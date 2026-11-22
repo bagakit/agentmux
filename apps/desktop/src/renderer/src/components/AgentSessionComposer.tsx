@@ -42,6 +42,7 @@ import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { AgentComposer, type AgentComposerProps } from '@agentmux/client-ui/components/AgentComposer'
 import { ComposerSource, type ComposerConnection, type SubmitFrozenComposerInput } from '@agentmux/client-ui/components/ComposerHost'
 import { moteComposerSessionKey } from './MoteComposer'
+import { moteRolloverStart } from '../lib/mote-main-rollover'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
 import { ComposerFollowUps, type ComposerFollowUpSource } from './ComposerFollowUps'
@@ -276,25 +277,17 @@ export function AgentSessionComposer({
   const sendingId = useObservedAppStore('composer', visible, consumerScope, (state) => state.agentSteerInFlight?.[ownerKey])
   const sendingPhase = useObservedAppStore('composer', visible, consumerScope, (state) => state.agentSteerInFlightPhase?.[ownerKey])
   const queuedEntries = useObservedAppStore('composer', visible, consumerScope, (state) => state.agentSteerQueues?.[ownerKey] ?? EMPTY_QUEUE)
-  const rolloverHandled = useRef<string | null>(null), rolloverChoiceRequired = useRef(false)
   const rollovers = queuedEntries.filter(entry => !entry.archived && entry.mainRollover)
   const rolloverSurface = useRef<HTMLDetailsElement>(null)
   // The existing pending popup must clear the original continuation controls,
   // just as it already clears an interaction card in this workface.
   const deliveryLayout = useMemo(() => rolloverDeliveryLayout(pendingLayout, rolloverSurface), [pendingLayout, rollovers.length > 0])
   const openRollover = (entry: AgentSteerQueueEntry) => {
-    if (!entry.mainRollover || !moteWorkface?.startRollover) return
-    const accepted = moteWorkface.startRollover({ sessionId, decision: entry.mainRollover, query: { operationId: entry.operationId, prompt: entry.text,
-      ...(entry.sourceChannel ? { sourceChannel: entry.sourceChannel } : {}), ...(entry.inputImages ? { inputImages: [...entry.inputImages] } : {}),
-      ...(entry.focusTask ? { focusTask: entry.focusTask } : {}) } })
-    if (accepted) { rolloverHandled.current = entry.operationId; feedback.dismiss() }
+    const rollover = moteRolloverStart(ownerKey, entry)
+    if (!rollover || !moteWorkface?.startRollover) return
+    if (moteWorkface.startRollover(rollover)) feedback.dismiss()
     else feedback.report('这条输入属于原 Mote，当前页面未接纳。原问题和操作已保留；返回所属 Mote 后继续。')
   }
-  useEffect(() => {
-    if (rollovers.length > 1) rolloverChoiceRequired.current = true
-    else if (!rollovers.length) rolloverChoiceRequired.current = false
-    if (visible && !memberInput && !rolloverChoiceRequired.current && rollovers.length === 1 && rolloverHandled.current !== rollovers[0]!.operationId) openRollover(rollovers[0]!)
-  }, [visible, queuedEntries, memberInput, moteWorkface?.startRollover])
   const executors = useObservedAppStore('composer', visible, consumerScope, (state) => state.config?.executors)
   const readSession = useMemo(() => createComposerSessionReader(sessionId, paneSession), [sessionId, paneSession])
   const includeRecoveryFacts = queuedEntries.some(entry => entry.resumeInputIntent && entry.errorCode === 'AGENT_NATIVE_IDENTITY_UNCONFIRMED')
@@ -364,8 +357,10 @@ export function AgentSessionComposer({
   const composerOptions = session?.kind === 'agent' ? originalProviderCatalogEntry?.composer : undefined
   const sendDirect = useAppStore.getState().send
   function send(value: string, options?: Parameters<typeof sendDirect>[5]): boolean {
+    const noteAdmission = moteMain && moteComposer?.active ? moteWorkface?.noteInputAdmission : undefined
     return sendDirect(ownerKey, value, feedback.report, 'manual', undefined, {
       ...options, moteSource: moteInputSource(sessionId, mailboxOrigin), moteMain,
+      ...(noteAdmission ? { onAdmitted: (operationId: string) => { options?.onAdmitted?.(operationId); noteAdmission(ownerKey, operationId) } } : {}),
       ...(session?.kind === 'agent' ? { originalSession: session } : {}), ...(source ? { originalMember: source.target } : {})
     })
   }
