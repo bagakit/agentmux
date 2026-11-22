@@ -10,6 +10,7 @@ const mutants = {
   'advance-past-pending': [provider, "if (projection.pending && !('through' in context))\n                    return undefined;", "if (projection.pending && !('through' in context))\n                    return null;"],
   'drop-paginated-final': [provider, 'const canonical = paginated ? completedFinal(record, nativeSessionId) : undefined;', 'const canonical = undefined;'],
   'drop-legacy-part': [provider, 'body.push(part);', 'void part;'],
+  'read-unrelated-predecessor': [provider, 'structuredFinal(next.value, following) && sameResponse(following)', 'false'],
   'borrow-previous-run': ['packages/core/dist/native-jsonl-history-reader.js', 'return await this.context.confirmNativeWriterEnded();', 'return true;'],
   'drop-sealed-writer-end': ['packages/core/dist/native-source-snapshot.js', '...(writerEnded ? { writerEnded: true } : {})', '...(void writerEnded, {})']
 } as const

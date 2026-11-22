@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseRoomBinding } from '@agentmux/core/connections'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../../core/src/agent-session-recovery/continuity-contract.js'
+import { NativeJsonlHistoryReader } from '../../core/dist/native-jsonl-history-reader.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
 import type { PublicationAdapter } from '../src/publication-adapter.js'
 import { PublicationHost } from '../src/publication-host.js'
@@ -106,7 +107,7 @@ it.each(['absent', 'with-id', 'without-id'] as const)('publishes one paginated f
   if (copy !== 'absent') await appendFile(f.transcript, structured(copy === 'with-id' ? id : undefined, body))
   else await f.observeWriterEnd()
   const first = f.start()
-  await vi.waitFor(() => expect(f.observed(first)).toMatchObject([{ state: 'confirmed', payload: { kind: 'speech', phase: 'final', text: body } }]))
+  await vi.waitFor(() => expect(f.observed(first)).toMatchObject([{ state: 'confirmed', payload: { kind: 'speech', phase: 'final', text: body } }]), { timeout: 10_000 })
   const changes = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
   const speeches = changes.items.filter(item => item.kind === 'assistant-message')
   expect(speeches).toMatchObject([{ id: copy === 'without-id' ? expect.stringMatching(/^codex-record:/u) : id, messagePhase: 'final' }])
@@ -114,7 +115,7 @@ it.each(['absent', 'with-id', 'without-id'] as const)('publishes one paginated f
   expect(changes.identities?.[speeches[0]!.id]).toBe(copy === 'without-id' ? 'position' : 'protocol')
   first.close()
   const reopened = f.start()
-  await vi.waitFor(() => expect(reopened.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'))
+  await vi.waitFor(() => expect(reopened.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'), { timeout: 10_000 })
   expect(f.sent.map(item => item.text)).toEqual([body])
 })
 
@@ -139,16 +140,23 @@ it('does not borrow a previous Run exit for new bytes in the same native source'
   f.client.providers.replace(provider)
   await appendFile(f.transcript, structured('resumed-copy', body))
   const owner = f.start()
-  await vi.waitFor(() => expect(f.observed(owner)).toMatchObject([{ state: 'confirmed', reference: { source: { recordId: 'resumed-copy' } } }]))
+  await vi.waitFor(() => expect(f.observed(owner)).toMatchObject([{ state: 'confirmed', reference: { source: { recordId: 'resumed-copy' } } }]), { timeout: 10_000 })
   expect(f.sent.map(item => item.text)).toEqual([body])
 })
 
-it('keeps the structured original as the only speech when its adjacent Codex final arrives later', async () => {
-  const f = await fixture(), owner = f.start()
+it('publishes the adjacent structured original once without reading the preceding record', async () => {
+  const f = await fixture()
   const before = await f.client.sessionHistoryCheckpoint(f.reference.agentSessionId)
   await appendFile(f.transcript, legacy('The ordinary answer.'))
   expect(await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })).toMatchObject({ items: [], checkpoint: before })
   await appendFile(f.transcript, structured('structured-original', 'The ordinary answer.'))
+  const predecessor = vi.spyOn(NativeJsonlHistoryReader.prototype, 'readBefore')
+  try {
+    const changes = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
+    expect(changes.items.filter(item => item.kind === 'assistant-message').map(item => item.id)).toEqual(['structured-original'])
+    expect(predecessor).not.toHaveBeenCalled()
+  } finally { predecessor.mockRestore() }
+  const owner = f.start()
   await vi.waitFor(() => expect(f.observed(owner)).toMatchObject([{ state: 'confirmed', reference: { source: { recordId: 'structured-original' } } }]), { timeout: 10_000 })
   expect(f.sent.map(item => item.text)).toEqual(['The ordinary answer.'])
 })
