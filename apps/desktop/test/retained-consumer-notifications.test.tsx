@@ -89,12 +89,15 @@ for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/
   await act(async () => useAppStore.getState().setAgentComposerDraft(ids[0]!, 'Fresh hidden draft'))
   expect(dom.container.querySelector('.ProseMirror')).toBe(editors[0])
   expect(editors[0]!.textContent).toBe('Fresh hidden draft')
-  expect(checks().composer).toBeGreaterThan(before.composer)
+  const afterDraft = checks()
+  expect(afterDraft.composer).toBeGreaterThan(before.composer)
+  expect(afterDraft.pane - before.pane, 'Composer draft must not wake the hidden Pane selectors').toBe(0)
   // Hidden capability changes remain live; visibility is never a blanket state freeze.
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
     type: 'agent-status', agentSessionId: ids[0]!, state: 'working', evidence: { source: 'native-hook', observedAt: Date.now() + 100 }
   } }))
   expect(dom.container.querySelector('button[aria-label="Interrupt the current turn"]')).not.toBeNull()
+  expect(checks().pane).toBeGreaterThan(afterDraft.pane)
   await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [ids[0]!]: 'Fresh identity' } })))
   expect(dom.container.textContent).toContain('Fresh identity')
   await dom.render(scene(true))

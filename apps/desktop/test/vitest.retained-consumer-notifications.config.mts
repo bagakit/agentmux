@@ -9,6 +9,13 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
   name: 'retained-consumer-source-qualification', enforce: 'pre', transform(original, id) {
     const path = relative(base.root!, id.split('?')[0]!), hash = (value: string) => createHash('sha256').update(value).digest('hex')
     let code = original
+    const paneInverse = process.env.AGENTMUX_PANE_NOTIFICATION_INVERSE
+    if (path === 'apps/desktop/src/renderer/src/lib/use-observed-app-store.ts' && paneInverse) {
+      assert.equal(paneInverse, 'admit-composer-drafts')
+      const anchor = 'sessionPane: paneSessionFacts'
+      assert.equal(code.split(anchor).length - 1, 1)
+      code = code.replace(anchor, 'sessionPane: sessionFacts')
+    }
     const speakerInverse = process.env.AGENTMUX_PANE_SPEAKER_INVERSE
     if (speakerInverse) assert.ok(['restore-imperative-metadata', 'forget-project-membership'].includes(speakerInverse))
     let speakerMutated = false
