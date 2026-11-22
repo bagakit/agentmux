@@ -11,6 +11,9 @@ const mutations: Record<string, [string, string, string]> = {
   'evict-owned-view': ['conversation-reader.ts', 'this.views.set(view.id, view); return view', 'this.views.set(view.id, view); if (this.views.size > 16) this.views.delete(this.views.keys().next().value!); return view'],
   'retain-failed-open': ['conversation-reader.ts', 'if (created && !delivered) port.state.release', 'if (false && created && !delivered) port.state.release'],
   'ignore-frozen-upper-cut': ['conversation-reader.ts', 'state.checkpoint, state.through, state.recover,', 'state.checkpoint, state.recover,'],
+  'evict-accepted-frame': ['conversation-reader.ts', 'if (id === view.accepted?.id) continue', 'if (false && id === view.accepted?.id) continue'],
+  'reject-changes-release': ['conversation-reader.ts', "const cursor = decode(token, ref)\n    if (!cursor.viewId) return fail('The release", "const cursor = decode(token, ref, 'inspect')\n    if (!cursor.viewId) return fail('The release"],
+  'retain-unreturned-route': ['conversation-reader.ts', 'if (unreturnedView && releaseOriginal)', 'if (false && unreturnedView && releaseOriginal)'],
 }
 export default defineConfig({ ...original, root, cacheDir: '.cache/conversation-resilience', resolve: { alias: { ...original.resolve.alias, ...conversationSourceAliases } }, plugins: [{
   name: 'conversation-resilience-actual-loaded', enforce: 'pre', transform(source, id) {

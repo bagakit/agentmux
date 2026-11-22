@@ -1,3 +1,4 @@
+import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -11,8 +12,9 @@ import type { AgentMuxClient } from '../src/client.js'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks() })
-async function fixture(body = 'Original complete body') {
-  const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'original', sessionId: 'native-main', message: { role: 'user', content: body } }]))
+const native = (id: string, body: string) => ({ type: 'user', uuid: id, sessionId: 'native-main', message: { role: 'user', content: body } })
+async function fixture(body = 'Original complete body', earlier?: string) {
+  const f = await nativeHistoryFixture('claude', jsonl([...(earlier ? [native('earlier', earlier)] : []), native('original', body)]))
   closes.push(f.close)
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
   await server.start(); closes.push(() => server.stop())
@@ -72,6 +74,57 @@ it('never reuses a changes page beyond the frozen upper checkpoint', async () =>
   expect(replayedBound.checkpoint).toEqual(narrow)
   expect(replayedBound.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.original.item.id) : []))
     .toEqual(['within-range'])
+  untouched(f)
+})
+
+it('keeps the accepted view frame, replay and watch across multiple unfinished candidates', async () => {
+  const body = 'Original Unicode 中🙂. '.repeat(1800), f = await fixture(body, 'Earlier ' + body)
+  const first = await f.rpc.call('agent.conversation.inspect', { ...f.ref, limit: 1, maxBytes: 256 * 1024 })
+  expect(first.window.complete).toBe(true)
+  expect(first.window.navigation.older).toBeTruthy()
+  const input = { ...f.ref, limit: 1, maxBytes: 16 * 1024 }, older = { ...input, cursor: first.window.navigation.older! }
+  const preserved = await f.rpc.call('agent.conversation.inspect', { ...older, preserveCurrent: true })
+  const ordinary = await f.rpc.call('agent.conversation.inspect', older)
+  await appendFile(f.path, jsonl([native('appended', body)]))
+  const changed = await f.rpc.call('agent.conversation.changes', { ...input, view: first.window.view!, checkpoint: first.window.checkpoint })
+  const pending = [preserved, ordinary, changed]
+  expect(pending.map(page => [page.window.id, page.window.complete, page.window.revision]))
+    .toEqual(Array.from({ length: 3 }, () => [first.window.id, false, first.window.revision + 1]))
+  expect(new Set(pending.map(page => page.window.replay)).size).toBe(3)
+  const current = await f.rpc.call('agent.conversation.inspect', { ...f.ref, view: first.window.view!, maxBytes: 256 * 1024 })
+  expect(current.window.revision).toBe(first.window.revision)
+  expect(current.items).toEqual(first.items)
+  const replay = await f.rpc.call('agent.conversation.inspect', { ...f.ref, cursor: first.window.replay, limit: 1, maxBytes: 256 * 1024 })
+  expect(replay).toEqual(first)
+  const observation = await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: first.window.view! }, { onEvent() {} })
+  await observation.dispose()
+  untouched(f)
+})
+
+it('releases an independent changes fragment through its replay token', async () => {
+  const f = await fixture(), checkpoint = (await f.rpc.call('agent.conversation.checkpoint', f.ref)).checkpoint
+  await appendFile(f.path, jsonl([native('later', 'Original content 中🙂. '.repeat(2000))]))
+  const input = { ...f.ref, checkpoint, limit: 1, maxBytes: 16 * 1024 }
+  const page = await f.rpc.call('agent.conversation.changes', input)
+  expect(page.window).toMatchObject({ view: null, complete: false })
+  expect(page.items[0]?.kind).toBe('fragment')
+  const release = { ...f.ref, view: page.window.replay }
+  await expect(f.rpc.call('agent.conversation.release', release)).resolves.toMatchObject({ viewId: page.window.id, released: true })
+  await expect(f.rpc.call('agent.conversation.release', release)).resolves.toMatchObject({ viewId: page.window.id, released: false })
+  await expect(f.rpc.call('agent.conversation.changes', { ...input, cursor: page.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  untouched(f)
+})
+
+it('releases an unreturned routed response without releasing a borrowed view', async () => {
+  const f = await fixture('Original body '.repeat(2200)), release = vi.spyOn(f.client, 'releaseConversationView')
+  const input = { ...f.ref, maxBytes: 4096, limit: 1 }
+  await expect(f.rpc.call('agent.conversation.inspect', input)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUDGET' })
+  expect(release).toHaveBeenCalledOnce()
+  await expect(release.mock.results[0]?.value).resolves.toMatchObject({ released: true })
+  const owned = await f.rpc.call('agent.conversation.inspect', { ...f.ref, maxBytes: 256 * 1024 })
+  await expect(f.rpc.call('agent.conversation.inspect', { ...input, view: owned.window.view! })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUDGET' })
+  expect(release).toHaveBeenCalledOnce()
+  expect((await resume(f, owned.window.view!)).window).toMatchObject({ id: owned.window.id, revision: owned.window.revision })
   untouched(f)
 })
 
