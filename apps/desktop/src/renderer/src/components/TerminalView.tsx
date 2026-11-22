@@ -982,7 +982,7 @@ function TerminalViewOwner({
     })
 
     const resourceOwners = acquireTerminalResourceOwners({
-      addons: imagesActive ? 2 : 1,
+      hasImageAddon: imagesActive,
       listeners: 10
     })
     let search: {

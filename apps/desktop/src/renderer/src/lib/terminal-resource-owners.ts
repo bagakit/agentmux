@@ -1,18 +1,21 @@
 let terminalViews = 0
 let terminalBaseAddons = 0
+let terminalImageAddons = 0
 let terminalWebglAddons = 0
 let terminalWebglAddonViews = 0
 let terminalListeners = 0
 
 export function acquireTerminalResourceOwners(input: {
-  addons: number
+  hasImageAddon: boolean
   listeners: number
 }): { acquireAddon(kind?: 'webgl'): () => void; acquireListeners(listeners: number): () => void; release(): void } {
   terminalViews += 1
-  terminalBaseAddons += input.addons
+  const imageAddons = Number(input.hasImageAddon)
+  let baseAddons = 1 + imageAddons
+  terminalBaseAddons += baseAddons
+  terminalImageAddons += imageAddons
   terminalListeners += input.listeners
   let listeners = input.listeners
-  let baseAddons = input.addons
   let webglAddons = 0
   let released = false
   return {
@@ -57,6 +60,7 @@ export function acquireTerminalResourceOwners(input: {
       released = true
       terminalViews -= 1
       terminalBaseAddons -= baseAddons
+      terminalImageAddons -= imageAddons
       terminalWebglAddons -= webglAddons
       if (webglAddons > 0) terminalWebglAddonViews--
       terminalListeners -= listeners
@@ -69,5 +73,5 @@ export function terminalResourceOwnerCounts() {
 }
 
 export function terminalAddonOwnerCounts() {
-  return { terminalBaseAddons, terminalWebglAddons, terminalWebglAddonViews }
+  return { terminalBaseAddons, terminalImageAddons, terminalWebglAddons, terminalWebglAddonViews }
 }

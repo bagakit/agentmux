@@ -69,6 +69,7 @@ type ResourceOwners = {
   terminalViews: number
   terminalAddons: number
   terminalBaseAddons: number
+  terminalImageAddons: number
   terminalWebglAddons: number
   terminalWebglAddonViews: number
   terminalListeners: number
@@ -76,7 +77,8 @@ type ResourceOwners = {
   sessionAttachmentLeases: number
 }
 
-type StableResourceOwners = Omit<ResourceOwners, 'terminalAddons' | 'terminalWebglAddons' | 'terminalWebglAddonViews'>
+type StableResourceOwners = Omit<ResourceOwners,
+  'terminalAddons' | 'terminalBaseAddons' | 'terminalImageAddons' | 'terminalWebglAddons' | 'terminalWebglAddonViews'>
 
 type ResourceIdentity = {
   agentmuxCommit: string | null
@@ -114,6 +116,7 @@ type ResourceAttribution = {
     terminalViews: number
     terminalAddons: number
     terminalBaseAddons: number
+    terminalImageAddons: number
     terminalWebglAddons: number
     terminalWebglAddonViews: number
     terminalListeners: number
@@ -218,6 +221,7 @@ async function ownerCounts(
     terminalViews: number
     terminalAddons: number
     terminalBaseAddons: number
+    terminalImageAddons: number
     terminalWebglAddons: number
     terminalWebglAddonViews: number
     terminalListeners: number
@@ -237,8 +241,13 @@ async function ownerCounts(
   }
   if (owners.terminalAddons !== owners.terminalBaseAddons + owners.terminalWebglAddons ||
       owners.terminalWebglAddons !== owners.terminalWebglAddonViews ||
-      owners.terminalWebglAddonViews > owners.terminalViews) {
+      owners.terminalWebglAddonViews > owners.terminalViews ||
+      owners.terminalImageAddons > owners.terminalViews) {
     throw new Error(`Invalid Terminal addon ownership: ${JSON.stringify(owners)}.`)
+  }
+  // This workload opens no Search. Each mounted View owns one Fit and may own one image addon.
+  if (owners.terminalBaseAddons !== owners.terminalViews + owners.terminalImageAddons) {
+    throw new Error(`Unexpected base Terminal addon ownership: ${JSON.stringify(owners)}.`)
   }
   const monacoState = monacoRegistryPresent === true && observed(monacoEditors) && observed(monacoModels)
     ? 'observed'
@@ -296,10 +305,6 @@ async function sample(
     privateKiB: metric.memory.privateBytes ?? 0
   }))
   const owners = await ownerCounts(window, runtime)
-  // This workload mounts one FitAddon per Terminal View and never opens Terminal Search.
-  if (owners.terminalBaseAddons !== owners.terminalViews) {
-    throw new Error(`Desktop ${label} has unexpected base Terminal addon ownership: ${JSON.stringify(owners)}.`)
-  }
   const projections = await Promise.all(runtime.rpcClients().map(({ client }) => client.runtimeProjection()))
   const subjects = projections.flatMap(projection => projection.subjects)
   const processWorkingSetKiB: ResourceAttribution['rendererMainSurface']['processWorkingSetKiB'] = {
@@ -343,6 +348,7 @@ async function sample(
         terminalViews: owners.terminalViews,
         terminalAddons: owners.terminalAddons,
         terminalBaseAddons: owners.terminalBaseAddons,
+        terminalImageAddons: owners.terminalImageAddons,
         terminalWebglAddons: owners.terminalWebglAddons,
         terminalWebglAddonViews: owners.terminalWebglAddonViews,
         terminalListeners: owners.terminalListeners,
@@ -520,7 +526,8 @@ async function stopProbeTerminalTab(description: string, window: BrowserWindow, 
 }
 
 function stableOwners(owners: ResourceOwners): StableResourceOwners {
-  const { terminalAddons: _total, terminalWebglAddons: _webgl, terminalWebglAddonViews: _webglViews, ...stable } = owners
+  const { terminalAddons: _total, terminalBaseAddons: _base, terminalImageAddons: _images,
+    terminalWebglAddons: _webgl, terminalWebglAddonViews: _webglViews, ...stable } = owners
   return stable
 }
 
@@ -537,7 +544,6 @@ function isReadyLauncherOwnerBaseline(owners: ResourceOwners): boolean {
     owners.fileWatchers === 0 &&
     owners.runtimeSubscriptions === 4 &&
     owners.terminalViews === 1 &&
-    owners.terminalBaseAddons === 1 &&
     owners.terminalListeners >= 1 &&
     owners.sessionAttachmentOwners === 1 &&
     owners.sessionAttachmentLeases === 1
@@ -698,7 +704,6 @@ function launcherOwnerPredicate(
     owners.fileWatchers === previous.fileWatchers &&
     owners.runtimeSubscriptions === previous.runtimeSubscriptions &&
     owners.terminalViews === previous.terminalViews + expectedAdditionalTerminalViews &&
-    owners.terminalBaseAddons === previous.terminalBaseAddons + expectedAdditionalTerminalViews &&
     owners.terminalListeners >= previous.terminalListeners &&
     owners.sessionAttachmentOwners === previous.sessionAttachmentOwners + expectedAdditionalTerminalViews &&
     owners.sessionAttachmentLeases === previous.sessionAttachmentLeases + expectedAdditionalTerminalViews
@@ -989,7 +994,6 @@ export async function runDesktopResourceProbe(options: {
       ...stableOwners(releaseBaselineOwners),
       browserWebContents: browserOwnerBefore + 1,
       terminalViews: releaseBaselineOwners.terminalViews - 1,
-      terminalBaseAddons: releaseBaselineOwners.terminalBaseAddons - readyLauncherOwners.terminalBaseAddons,
       terminalListeners: releaseBaselineOwners.terminalListeners - readyLauncherOwners.terminalListeners,
       sessionAttachmentOwners: releaseBaselineOwners.sessionAttachmentOwners - 1,
       sessionAttachmentLeases: releaseBaselineOwners.sessionAttachmentLeases - 1
