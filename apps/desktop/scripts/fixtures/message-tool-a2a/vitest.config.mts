@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { defineConfig } from 'vitest/config'
-import base from '../settings-overview/vitest.config.mts'
+import base from '../../lib/vitest-desktop-source.mts'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const mutation = process.env.AGENTMUX_A2A_SOURCE_MUTATION ? JSON.parse(readFileSync(process.env.AGENTMUX_A2A_SOURCE_MUTATION, 'utf8')) : null

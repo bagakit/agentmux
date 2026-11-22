@@ -10,7 +10,7 @@ const sha = value => createHash('sha256').update(value).digest('hex')
 const names = { main: 'apps/desktop/src/main/runtime-controller.ts', mainCases: 'apps/desktop/test/session-continuity-control-main.test.ts' }
 const sourceFiles = [...Object.values(names), 'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts',
   'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/renderer/src/lib/api.ts', 'apps/desktop/src/shared/session-observation-result.ts',
-  'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts', 'apps/desktop/scripts/verify-session-continuity-control-wire.mjs',
+  'apps/desktop/scripts/lib/vitest-desktop-source.mts', 'apps/desktop/scripts/verify-session-continuity-control-wire.mjs',
   'packages/core/src/agent-session-recovery/control-contract.ts', 'packages/core/src/agent-session-recovery/continuity-contract.ts', 'packages/core/src/agent-session-recovery/continuity-policy.ts', 'packages/core/src/client.ts',
   'packages/core/src/hosted-runtime-service.ts', 'packages/core/src/hosted-client.ts', 'packages/core/src/public-rpc-server.ts', 'packages/core/package.json']
 const pins = async () => Object.fromEntries(await Promise.all(sourceFiles.map(async file => [file, sha(await fs.readFile(path.join(root, file)))])))
@@ -29,7 +29,7 @@ for (const variant of [{ id: 'baseline' }, ...variants]) {
   const report = path.join(output, variant.id + '.json'), loaded = path.join(output, variant.id + '.loaded.json'), config = path.join(output, variant.id + '.config.mts')
   await fs.rm(report, { force: true }); await fs.rm(loaded, { force: true })
   const plugin = file ? `plugins:[{name:'actual-supervision-mutation',enforce:'pre',load(id){if(id.split('?')[0]!==${JSON.stringify(path.join(root, file))})return;const current=readFileSync(id.split('?')[0],'utf8');if(current!==${JSON.stringify(original)})throw Error('Candidate drift');const code=${JSON.stringify(changed)};writeFileSync(${JSON.stringify(loaded)},JSON.stringify({original:${JSON.stringify(sha(original))},loaded:${JSON.stringify(sha(changed))}}));return code}}],` : ''
-  await fs.writeFile(config, `import {readFileSync,writeFileSync} from 'node:fs';import base from ${JSON.stringify(path.join(root, 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts'))};export default {...base,${plugin}test:{...base.test,include:${JSON.stringify([names.mainCases])}}}\n`)
+  await fs.writeFile(config, `import {readFileSync,writeFileSync} from 'node:fs';import base from ${JSON.stringify(path.join(root, 'apps/desktop/scripts/lib/vitest-desktop-source.mts'))};export default {...base,${plugin}test:{...base.test,include:${JSON.stringify([names.mainCases])}}}\n`)
   let log = ''
   const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', config, '--reporter=json', '--outputFile=' + report], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', chunk => { log += chunk }); child.stderr.on('data', chunk => { log += chunk })

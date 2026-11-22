@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import sourceConfig from '../settings-overview/vitest.config.mts'
+import sourceConfig from '../../lib/vitest-desktop-source.mts'
 
 // This Renderer slice consumes actual Core sources; it does not certify compiled Native assets.
 export default defineConfig({

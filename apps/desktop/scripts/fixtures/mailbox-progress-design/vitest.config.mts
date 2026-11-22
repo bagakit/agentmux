@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import sourceConfig from '../settings-overview/vitest.config.mts'
+import sourceConfig from '../../lib/vitest-desktop-source.mts'
 
 // Renderer tests use the existing source exports and normal fixture setup, without building shared dist.
 export default defineConfig({ ...sourceConfig, test: { ...sourceConfig.test, include: [

@@ -32,7 +32,7 @@ try {
   for (const directory of ['apps/desktop/src', 'apps/desktop/test', 'apps/desktop/resources', 'packages/core/src', 'packages/demand/src', 'packages/layout/src'])
     await cp(join(root, directory), join(temporary, directory), { recursive: true, preserveTimestamps: true })
   for (const path of ['package.json', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'vitest.setup.ts', 'apps/desktop/package.json', 'apps/desktop/tsconfig.json', 'packages/core/package.json',
-    'apps/desktop/scripts/fixtures/mailbox-progress-design/vitest.config.mts', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts'])
+    'apps/desktop/scripts/fixtures/mailbox-progress-design/vitest.config.mts', 'apps/desktop/scripts/lib/vitest-desktop-source.mts'])
     await cp(join(root, path), join(temporary, path), { preserveTimestamps: true })
   for (const path of ['node_modules', 'apps/desktop/node_modules', 'packages/core/node_modules', 'packages/demand/node_modules', 'packages/layout/node_modules'])
     await symlink(join(root, path), join(temporary, path), 'dir')

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import sourceConfig from '../settings-overview/vitest.config.mts'
+import sourceConfig from '../../lib/vitest-desktop-source.mts'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..')
 const requested = process.argv.filter(argument => /^(apps\/desktop\/test|packages\/client-ui\/test)\/.+\.test\.tsx$/.test(argument))
 function countTests(task: Task): number { return task.type === 'test' ? task.result?.state === 'pass' || task.result?.state === 'fail' ? 1 : 0 : task.tasks.reduce((sum, child) => sum + countTests(child), 0) }

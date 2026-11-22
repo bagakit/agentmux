@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import source from '../settings-overview/vitest.config.mts'
+import source from '../../lib/vitest-desktop-source.mts'
 import { readFileSync } from 'node:fs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..')
 export default defineConfig({ ...source, esbuild: { jsx: 'automatic' }, plugins: process.env.AGENTMUX_DIAGNOSTIC_BASELINE ? [{ name: 'original-feedback-control', enforce: 'pre', transform(_source, id) {

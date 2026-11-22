@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import type { Reporter } from 'vitest/reporters'
 import type { Task } from '@vitest/runner'
-import sourceConfig from '../settings-overview/vitest.config.mts'
+import sourceConfig from '../../lib/vitest-desktop-source.mts'
 import { mutations } from './mutations.mjs'
 import { noteLinkBoundaryFile, noteLinkStructure } from './proof-boundary.mjs'
 

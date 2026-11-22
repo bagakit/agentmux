@@ -49,7 +49,7 @@ async function mutations() {
   for (const file of ['package.json', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'vitest.setup.ts', 'apps/desktop/package.json',
     'apps/desktop/tsconfig.json', 'packages/core/package.json', 'packages/client-ui/package.json', 'packages/client-ui/tsconfig.json',
     'packages/demand/package.json', 'packages/layout/package.json', 'apps/desktop/test/mailbox-location-context.integration.test.tsx',
-    'apps/desktop/scripts/fixtures/mailbox-location-context/vitest.config.mts', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts'])
+    'apps/desktop/scripts/fixtures/mailbox-location-context/vitest.config.mts', 'apps/desktop/scripts/lib/vitest-desktop-source.mts'])
     await cp(join(root, file), join(privateRoot, file))
   for (const path of ['node_modules', 'apps/desktop/node_modules', 'packages/core/node_modules', 'packages/demand/node_modules', 'packages/layout/node_modules', 'packages/client-ui/node_modules'])
     await symlink(join(root, path), join(privateRoot, path), 'dir')

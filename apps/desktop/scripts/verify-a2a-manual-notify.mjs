@@ -91,7 +91,7 @@ if (!reused) {
   const inventories = {}
   const fixture = 'apps/desktop/scripts/fixtures/message-tool-workspace'
   const fixed = ['package.json', 'pnpm-lock.yaml', 'packages/core/package.json', 'packages/client-ui/package.json', 'apps/desktop/package.json', 'vitest.setup.ts',
-    'apps/desktop/scripts/verify-a2a-manual-notify.mjs', 'apps/desktop/scripts/verify-message-tool-workspace.mjs', 'apps/desktop/test/vitest.a2a-message-data.config.mts', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+    'apps/desktop/scripts/verify-a2a-manual-notify.mjs', 'apps/desktop/scripts/verify-message-tool-workspace.mjs', 'apps/desktop/test/vitest.a2a-message-data.config.mts', 'apps/desktop/scripts/lib/vitest-desktop-source.mts',
     ...await readdir(join(root, fixture)).then(files => files.map(file => `${fixture}/${file}`))]
   try {
     for (const file of fixed) receipt.sourceHashes[file] = hash(await readFile(join(root, file)))

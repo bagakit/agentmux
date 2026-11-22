@@ -63,7 +63,7 @@ try {
   }
   for (const file of ['package.json', 'pnpm-workspace.yaml', 'tsconfig.base.json', 'vitest.setup.ts',
     'apps/desktop/package.json', 'apps/desktop/tsconfig.json', 'apps/desktop/tsconfig.test.json', 'packages/core/package.json',
-    'apps/desktop/scripts/fixtures/status-prompt-actions/vitest.config.mts', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts']) {
+    'apps/desktop/scripts/fixtures/status-prompt-actions/vitest.config.mts', 'apps/desktop/scripts/lib/vitest-desktop-source.mts']) {
     await cp(join(root, file), join(privateRoot, file), { preserveTimestamps: true })
   }
   // Use the same explicit Renderer/Core-source slice config as the baseline gate.
