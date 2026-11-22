@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const mutations = {
+  'handoff-launcher-art': ['components/SessionTakeoverSurface.tsx', "src={resolveBrandHero('banner',", "src={resolveBrandHero('launch',"],
   'ignore-saved-result': ['lib/session-takeover.ts', "const historyReceipt = source.kind === 'saved'", "const historyReceipt = false && source.kind === 'saved'"],
   'resume-default-missing': ['components/SessionTakeoverSurface.tsx', 'return exact.length === 1 ? exact[0]!.destination : undefined', 'return undefined'],
   'cartesian-destinations': ['components/SessionTakeoverSurface.tsx', 'agentNewTabDestinations(catalog, facts.layouts, undefined, placement)', 'agentNewTabDestinations(catalog, facts.layouts)'],
@@ -31,7 +32,7 @@ const mutations = {
   'promotion-art-dropped': ['components/SessionTakeoverSurface.tsx', '{promotion && !promotionReview ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}', '{null}'],
   'promotion-target-called-club': ['components/SessionTakeoverSurface.tsx', "'Continue in a Mote.'", "'Continue in a Club.'"],
   'promotion-celebration-without-receipt': ['components/SessionTakeoverSurface.tsx', "report.agent.initialPrompt === 'confirmed'", "report.agent.initialPrompt !== 'confirmed'"],
-  'promotion-thread-outcome-hidden': ['components/SessionTakeoverSurface.tsx', 'Choose an Agent to start the Thread.', 'Choose an Agent.'],
+  'promotion-thread-outcome-hidden': ['components/SessionTakeoverSurface.tsx', 'Choose an Executor to start the Thread’s new Agent.', 'Choose an Executor.'],
   'promotion-card-stays-visible': ['lib/agent-operation.ts', 'operation.takeoverSource.clubPreparation?.operationId === operation.operationId', 'false'],
   'promotion-eager-main-dispatch': ['mote/main-setup.ts', 'if (!record.takeover) await beforeWrite()', 'await beforeWrite()'],
   'promotion-repeat-unknown-main': ['components/SessionTakeoverSurface.tsx', "(!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE')", 'true'],

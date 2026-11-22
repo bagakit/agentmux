@@ -28,6 +28,7 @@ import * as storeModule from '../src/renderer/src/store'
 import { beginAgentOperation } from '../src/renderer/src/lib/agent-operation-feedback'
 import { persistedAgentOperations, restoredAgentOperations } from '../src/renderer/src/lib/agent-operation'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
+import { resolveBrandHero } from '../src/renderer/src/lib/brand-hero'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
 import { continueTakeoverOperation, inspectTakeoverOperation, takeOverSession, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
@@ -337,6 +338,10 @@ it.each(['confirmed', 'executor-override', 'interrupted', 'before-writer', 'unkn
 
 it('the actual shared picker sends typed Takeover through SDK/Core/Host, with the destination directory independent of its source', async () => {
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  const page = document.querySelector('[aria-label="Take over this work"]')!
+  expect(page.querySelector('h2')?.textContent).toBe('Take over this work')
+  expect(page.querySelector('.session-takeover__origin')?.textContent).toContain(source.label)
+  expect(page.querySelector('img.session-takeover__banner')?.getAttribute('src')).toBe(resolveBrandHero('banner', undefined).art)
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await chooseDestination(f.b.spaceId)
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
@@ -372,7 +377,7 @@ it('takes over a saved source without a Region and follows the exact Core result
   const saved: TakeoverSource = { kind: 'saved', agentSessionId: f.source.agentSessionId, hostId: 'local',
     cwd: f.source.workspacePath, executorId: 'codex', label: 'Saved original work', diagnostic: '', origin: {} }
   await dom.render(<SessionTakeoverSurface source={saved} active onClose={() => {}} />)
-  expect(document.querySelector('[aria-label="Take over this work"] header p')?.textContent).toBe('Choose where the next Agent takes over.')
+  expect(document.querySelector('[aria-label="Take over this work"] .session-takeover__notice')?.textContent).toBe('Choose where to show the new Agent.')
   expect(document.querySelector('[aria-label="Takeover destination"]')).toBeNull()
   const display = document.querySelector<HTMLButtonElement>('[aria-label="Takeover display location"]')!
   await act(async () => display.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
@@ -486,7 +491,7 @@ it('Promotion uses the same stage, never picks the first Mote, and the original 
   expect(document.querySelector('[aria-label="New Mote Executor"]')?.getAttribute('data-value')).toBe('codex')
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await chooseDestination(f.b.spaceId)
-  expect(promotion.textContent).toContain('Choose an Agent to start the Thread.')
+  expect(promotion.textContent).toContain('Choose an Executor to start the Thread’s new Agent.')
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 10000 })
@@ -875,7 +880,7 @@ it('a closed receiving Agent is shown before an explicit successor starts with t
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(document.body.textContent).toContain('Takeover Agent was closed'))
   expect(f.started).toHaveLength(1)
-  await stageButton('Choose another Agent')
+  await stageButton('Choose another Executor')
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(f.started).toHaveLength(2))
   const requests = vi.mocked(api.spatial.openAgent).mock.calls.map(args => args[0])
