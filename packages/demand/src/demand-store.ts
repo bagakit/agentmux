@@ -1378,7 +1378,7 @@ export class DemandStore {
   }
 
   /** Explicit collection proposes results; it never supplies human acceptance. */
-  async collectDelegationReport(id: string, delegationOperationId: string, input: DemandDelegationCollectionInput, admittedCollector: DemandDelegationCollector, workflowReviewer?: GoalWorkflowReviewer): Promise<DemandReceipt> {
+  async collectDelegationReport(id: string, delegationOperationId: string, input: DemandDelegationCollectionInput, admittedCollector: DemandDelegationCollector, workflowReviewer?: GoalWorkflowReviewer, inboxRuntimeId?: string): Promise<DemandReceipt> {
     const request = parseDemandDelegationCollectionInput(input), collector = parseDemandDelegationCollector(admittedCollector)
     const reviewer = workflowReviewer && parseGoalWorkflowReviewer(workflowReviewer)
     return this.mutate('delegation.collect', snapshot => {
@@ -1394,7 +1394,7 @@ export class DemandStore {
           this.rejectDelegation('The report was already collected by its original operation and actor. Inspect that receipt.')
         return { unchanged: demand }
       }
-      entry.collection = { ...request, collector, collectedAt: Date.now() }
+      entry.collection = { ...request, collector, collectedAt: Date.now(), ...(inboxRuntimeId === undefined ? {} : { inboxRuntimeId }) }
       const delivery = entry.report.delivery
       if (reviewer && delivery && currentGoalWorkflowDelivery(demand, entry) &&
           (reviewer.runtimeId !== delivery.authorRuntimeId || reviewer.agentSessionId !== entry.workerAgentSessionId)) {

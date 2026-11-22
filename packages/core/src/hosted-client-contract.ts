@@ -26,7 +26,7 @@ export const AGENTMUX_HOSTED_METHODS = [
   'restartAgent', 'inspectAgentRestart', 'inspectAgentStop', 'resumeAgent', 'reopenAgent', 'reconcileAgentReopen', 'respawnAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt', 'supersededScheduledInputWasUnclaimed', 'submitAgentMessage', 'notifyMessages', 'submitFutureMessageReminder', 'inspectMessageNotification', 'saveAgentFuturePromptIntent', 'replySessionQuestion',
   'respondAgentInteraction', 'inspectAgentInteractionOperation', 'inspectAgentPosture', 'setAgentPosture', 'resizeAgent', 'signalAgent', 'stopAgent',
   'authorizeAgentCaller', 'authorizeRetainedAgentCaller', 'authorizeAgentMessage', 'checkDeliveries', 'ackDeliveryBatch',
-  'answerAsk', 'cancelAsk', 'startDiscussion', 'handOff', 'openDispatch', 'recordDispatchEvent', 'showDispatch', 'readMessage', 'readMessageReminderCoverage', 'listMessages', 'listMessageEvents', 'broadcastMessages', 'inspectMessageBroadcast', 'readDispatch', 'listDispatches'
+  'answerAsk', 'cancelAsk', 'startDiscussion', 'handOff', 'openDispatch', 'recordDispatchEvent', 'showDispatch', 'readMessage', 'readMessageReminderCoverage', 'settleAutomaticMessageReference', 'listMessages', 'listMessageEvents', 'broadcastMessages', 'inspectMessageBroadcast', 'readDispatch', 'listDispatches'
 ] as const satisfies readonly (keyof AgentMuxClient)[]
 
 export type AgentMuxHostedMethod = typeof AGENTMUX_HOSTED_METHODS[number]
@@ -185,6 +185,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   showDispatch: 'session-observation',
   readMessage: 'owner',
   readMessageReminderCoverage: 'owner',
+  settleAutomaticMessageReference: 'owner',
   listMessages: 'owner',
   listMessageEvents: 'owner',
   broadcastMessages: 'owner',

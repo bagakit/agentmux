@@ -132,9 +132,13 @@ export function createHostGoals(options: HostAutomationOptions & {
     } else loopSummaries.delete(loop.loopId)
     changed([source.goalId])
   })
-  const core: GoalDelegationCorePort = { call: options.coreCall, observeRun: (hostId, runId) => runtime.observeOriginalRun(hostId, runId),
+  const core: GoalDelegationCorePort = {
+    // Once an owner route is selected its journal address is local to that Core.
+    call: (hostId, method, params, context) => options.coreCall(hostId, method,
+      method === 'message.read' || method === 'message.dispatch.read' ? { ...params, hostId: 'local' } : params, context),
+    observeRun: (hostId, runId) => runtime.observeOriginalRun(hostId, runId),
     retainRetiredLocalReply: (input, context) => options.runtime().client.retainRetiredLocalReply(input, context),
-    settleAutomaticMessageReference: input => options.runtime().client.settleAutomaticMessageReference(input),
+    settleAutomaticMessageReference: (hostId, input) => exact(hostId).settleAutomaticMessageReference(input),
     // coreCall selects the original Core. Its own message journal is local to that Core.
     readDispatch: (hostId, sourceMessageId) => options.coreCall(hostId, 'message.dispatch.read', { hostId: 'local', sourceMessageId }, { principal: person }),
     syncDispatch: (ownerHostId, sourceMessageId, workerHostId) => options.coreCall(ownerHostId, 'message.dispatch.sync', { sourceMessageId, hostId: workerHostId }, { principal: person }) }

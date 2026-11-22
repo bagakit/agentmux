@@ -77,6 +77,7 @@ export type DemandDelegationCollectionInput = { operationId: string; replyMessag
 export type DemandDelegationCollection = DemandDelegationCollectionInput & {
   collector: DemandDelegationCollector
   collectedAt: number
+  inboxRuntimeId?: string
   groundingSubmissionId?: string
   workflowReview?: GoalWorkflowReviewRequest
 }
@@ -323,10 +324,11 @@ export function parseDemandDelegation(value: unknown): DemandDelegation {
   }
   let collection: DemandDelegationCollection | undefined
   if (data.collection !== undefined) {
-    const item = record(data.collection, 'delegation.collection', ['operationId', 'replyMessageId', 'collector', 'collectedAt', 'groundingSubmissionId', 'workflowReview'], ['groundingSubmissionId', 'workflowReview'])
+    const item = record(data.collection, 'delegation.collection', ['operationId', 'replyMessageId', 'collector', 'collectedAt', 'groundingSubmissionId', 'workflowReview', 'inboxRuntimeId'], ['groundingSubmissionId', 'workflowReview', 'inboxRuntimeId'])
     const workflowReview = item.workflowReview === undefined ? undefined : parseGoalWorkflowReviewRequest(item.workflowReview)
     collection = { ...parseDemandDelegationCollectionInput({ operationId: item.operationId, replyMessageId: item.replyMessageId }),
       collector: parseDemandDelegationCollector(item.collector), collectedAt: positive(item.collectedAt, 'collection.collectedAt'),
+      ...(item.inboxRuntimeId === undefined ? {} : { inboxRuntimeId: identity(item.inboxRuntimeId, 'collection.inboxRuntimeId') }),
       ...(item.groundingSubmissionId === undefined ? {} : { groundingSubmissionId: identity(item.groundingSubmissionId, 'collection.groundingSubmissionId') }),
       ...(workflowReview ? { workflowReview } : {}) }
     if (!report || collection.replyMessageId !== report.replyMessageId) throw new Error('delegation collection lacks its original report')

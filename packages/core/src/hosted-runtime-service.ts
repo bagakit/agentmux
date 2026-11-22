@@ -359,10 +359,19 @@ export class AgentMuxHostedRuntimeService {
     const continuityControl = invocation.method === 'controlAgentContinuity'
     if (invocation.method === 'ensureAgentContinuity' && invocation.args.length !== 1) throw new AgentMuxError('Capture producer context is supplied only by the original Host, never by recovery wire arguments.', 'INVALID_CONTROL_REQUEST')
     if (continuityControl && invocation.args.length !== 1) throw new AgentMuxError('Recovery control accepts one exact packet; authority is supplied by the original Host.', 'INVALID_CONTROL_REQUEST')
-    if (invocation.method === 'readMessageReminderCoverage' || invocation.method === 'submitFutureMessageReminder') {
+    if (invocation.method === 'readMessageReminderCoverage' || invocation.method === 'submitFutureMessageReminder' || invocation.method === 'settleAutomaticMessageReference') {
       if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))
-        throw new AgentMuxError('The original Host must observe notification coverage.', 'CONTROL_PERMISSION_DENIED')
-      if (invocation.args.length !== 1) throw new AgentMuxError('Observe one original Inbox reply.', 'INVALID_CONTROL_REQUEST')
+        throw new AgentMuxError('The original Host control connection is required for this Inbox operation.', 'CONTROL_PERMISSION_DENIED')
+      if (invocation.args.length !== 1) throw new AgentMuxError('Select one original Inbox reply.', 'INVALID_CONTROL_REQUEST')
+    }
+    if (invocation.method === 'settleAutomaticMessageReference') {
+      const target = record(invocation.args[0], ['expectedRuntimeId', 'messageId', 'recipientSessionId', 'sourceMessageId', 'operationId'])
+      const expectedRuntimeId = rpcString(target.expectedRuntimeId, 'Original Inbox Runtime ID')
+      invocation.args[0] = { expectedRuntimeId, messageId: rpcString(target.messageId, 'Original report message ID'),
+        recipientSessionId: rpcString(target.recipientSessionId, 'Original recipient Session ID'),
+        sourceMessageId: rpcString(target.sourceMessageId, 'Original source message ID'), operationId: rpcString(target.operationId, 'Original collection operation ID') }
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted(); this.assertFence(p.fence)
     }
     if ((invocation.method === 'notifyMessages' || invocation.method === 'inspectMessageNotification') && (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))) throw new AgentMuxError(
       'Notification operations require a trusted user/device.', 'CONTROL_PERMISSION_DENIED')

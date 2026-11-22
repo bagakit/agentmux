@@ -13,7 +13,7 @@ import { submitGoalSourceReport } from './goal-source-report.js'
 import { assertPlanWorkRole, changeGoalPlanAssignment } from './goal-plan-assignment.js'
 import { isGoalSupervisor } from './goal-supervisor-identity.js'
 import type { DurableAgentMuxMessage } from '@agentmux/core'
-import type { DemandStore, Demand, DemandDispatch, GoalStartObservation } from '@agentmux/demand'
+import type { DemandStore, Demand, DemandReceipt, DemandDispatch, GoalStartObservation } from '@agentmux/demand'
 import { goalPlanWorkRoles } from '@agentmux/demand/relations'
 import { goalPlanClaimToken, type GoalPlanProposalReceipt } from '@agentmux/demand/goal-plan'
 import { formatAmuxObjectLink, formatGoalTicketLink, hasOriginalGoalBinding, parseAmuxObjectLink } from '@agentmux/core/sharing'
@@ -29,7 +29,7 @@ export interface GoalDelegationCorePort {
   readDispatch?(hostId: string, sourceMessageId: string): Promise<AgentMuxRpcResult<'message.dispatch.read'>>
   syncDispatch?(ownerHostId: string, sourceMessageId: string, workerHostId: string): Promise<AgentMuxRpcResult<'message.dispatch.sync'>>
   retainRetiredLocalReply?: import('@agentmux/core').AgentMuxClient['retainRetiredLocalReply']
-  settleAutomaticMessageReference?: import('@agentmux/core').AgentMuxClient['settleAutomaticMessageReference']
+  settleAutomaticMessageReference?(hostId: string, input: Parameters<import('@agentmux/core').AgentMuxClient['settleAutomaticMessageReference']>[0]): Promise<void>
   observeRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
 }
 /** Original Demand owner and original Host clients; no private journal or second queue. */
@@ -243,7 +243,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           const application = existing.message?.envelope.application ?? goalDelegationApplication(input.goalId, saved, ticketLink)
           // Only an explicit delegate retries this original outbox operation. A local save
           // cannot attest receipt; Core reconciles the exact target without renotifying it.
-          const received = await core.call(saved.hostId, 'agent.send', { target: { kind: 'agent-session', agentSessionId: saved.workerAgentSessionId, hostId: delegationWorkerHostId(saved) },
+          const received = await core.call(saved.hostId, 'agent.send', { target: { kind: 'agent-session', agentSessionId: saved.workerAgentSessionId, hostId: remote ? delegationWorkerHostId(saved) : 'local' },
             operationId: saved.operationId, messageId: saved.sourceMessageId, threadId: saved.threadId,
             correlationId: saved.sourceMessageId, text: saved.text, application, expectedRun: { runId: saved.workerRunId },
             ...(submission?.workerRuntimeId ? { expectedRecipientRuntimeId: submission.workerRuntimeId } : {}) }, context)
@@ -304,8 +304,8 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
                 sourceMessageId: saved.sourceMessageId, sourceAuthor: { agentSessionId: saved.ownerAgentSessionId, runId: saved.ownerRunId },
                 threadId: saved.threadId, ...reply }, context) ?? false
             if (!retainedOnly) {
-              if (saved.hostId === 'local' && delegationWorkerHostId(saved) === 'local') {
-                await core.call('local', 'agent.send', { ...reply, target: { kind: 'reply', sourceMessageId: saved.sourceMessageId } }, context)
+              if (saved.hostId === delegationWorkerHostId(saved)) {
+                await core.call(saved.hostId, 'agent.send', { ...reply, target: { kind: 'reply', sourceMessageId: saved.sourceMessageId } }, context)
               } else {
                 const owner = await this.runtime.agentCreation(saved.hostId, saved.ownerAgentSessionId)
                 if (owner.kind === 'retired-agent') throw new AgentMuxError(
@@ -333,8 +333,9 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
         const originalOwner = this.participant(saved, authority, 'owner')
         if (authority.actor.kind === 'agent' && !originalOwner && (!goal || !await isGoalSupervisor(goal, authority, this.runtime)))
           throw new AgentMuxError('Only the original responsibility owner or current Supervisor can collect this report.', 'CONTROL_PERMISSION_DENIED')
+        let receipt: DemandReceipt
         if (saved.collection) {
-          await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor)
+          receipt = await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor)
         } else {
           const { communication: observed, syncIssue } = await this.readDispatch(saved, context, authority, goal)
           this.assertSource(saved, observed.source, input.goalId)
@@ -349,15 +350,20 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
             console.warn('Original Goal workflow configuration could not be read. Independent manual review remains available.', error)
             return undefined
           }) : undefined
-          await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor, reviewer)
+          receipt = await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor, reviewer,
+            originalOwner && saved.hostId !== 'local' ? authority.runtimeId : undefined)
         }
         if (authority.actor.kind === 'agent' && originalOwner) {
           const { operationId, replyMessageId: messageId } = collection
           try {
-            if (saved.hostId !== 'local' || !this.core?.settleAutomaticMessageReference) throw new AgentMuxError(
+            if (!this.core?.settleAutomaticMessageReference) throw new AgentMuxError(
               'The original Inbox notification owner is unavailable at this Goal owner.', 'CONTROL_UNAVAILABLE')
-            await this.core.settleAutomaticMessageReference({ messageId, operationId, recipientSessionId: saved.ownerAgentSessionId,
-              sourceMessageId: saved.sourceMessageId })
+            const recorded = receipt.demand.delegations?.find(item => item.operationId === saved.operationId)?.collection
+            const expectedRuntimeId = saved.runtimeIdentity?.ownerRuntimeId ?? recorded?.inboxRuntimeId
+            if (saved.hostId !== 'local' && !expectedRuntimeId) throw new AgentMuxError(
+              'The original Inbox Runtime for this saved collection is unconfirmed. Its collection and original reply are retained.', 'CONTROL_UNAVAILABLE')
+            await this.core.settleAutomaticMessageReference(saved.hostId, { messageId, operationId, recipientSessionId: saved.ownerAgentSessionId,
+              sourceMessageId: saved.sourceMessageId, ...(expectedRuntimeId ? { expectedRuntimeId } : {}) })
             notificationSettlement = { messageId, operationId, state: 'confirmed' }
           } catch (error) {
             notificationSettlement = { messageId, operationId, state: 'unconfirmed', issue: error instanceof Error ? error.message : String(error) }
@@ -514,7 +520,10 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     if (communication.status === 'fulfilled') {
       const observed = communication.value.communication
       if (communication.value.syncIssue) issues.push(communication.value.syncIssue)
-      try { this.assertSource(saved, observed.source, goalId); observation.communication = observed
+      try {
+        this.assertSource(saved, observed.source, goalId)
+        // The Core returned its local journal; the Goal exposes that journal's original route.
+        observation.communication = { ...observed, hostId: saved.hostId }
         if (!saved.report) {
           const reports: DemandDelegationReportInput[] = []
           for (const reply of observed.replies) {

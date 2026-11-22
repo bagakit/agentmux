@@ -9693,7 +9693,10 @@ export class AgentMuxClient {
   }
 
   /** Original Host workflow only. The caller has already saved its exact business action. */
-  async settleAutomaticMessageReference(input: Parameters<DurableAgentMuxMessageQueue['settleAutomaticReference']>[0]): Promise<void> {
+  async settleAutomaticMessageReference({ expectedRuntimeId, ...input }:
+    Parameters<DurableAgentMuxMessageQueue['settleAutomaticReference']>[0] & { expectedRuntimeId?: string }): Promise<void> {
+    if (expectedRuntimeId !== undefined && expectedRuntimeId !== (await this.agentMessageAuthority()).runtimeId)
+      throw new AgentMuxError('The original Inbox is owned by another Runtime.', 'RUNTIME_OWNER_MISMATCH')
     if (await this.messageQueue.settleAutomaticReference(input, async key => Boolean(await this.inspectAgentPromptSubmission(key))))
       this.messageNotifications.referencesChanged(input.recipientSessionId)
   }
