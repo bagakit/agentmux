@@ -414,6 +414,104 @@ it.runIf(business).each(['applied', 'partial'] as const)('actual Source Focus ba
   await sourceViewCloseJourney(`focus-batch-verify-${outcome}`)
 }, 90000)
 
+it.runIf(business).each([
+  ['automatic', 'applied'], ['automatic', 'unconfirmed'], ['automatic', 'lost reply'],
+  ['reviewed', 'applied'], ['reviewed', 'partial'],
+] as const)('actual Workbench Close Others (%s) follows the original %s result', async (entry, outcome) => {
+  const f = await fixture()
+  // Keep Native Runs and owners real while isolating xterm's canvas from happy-dom.
+  vi.doMock('../src/renderer/src/components/TerminalView.js', () => ({ TerminalView: () => null }))
+  cleanup.push(async () => { vi.doUnmock('../src/renderer/src/components/TerminalView.js') })
+  const { WorkspaceWorkbench } = await import('../src/renderer/src/components/WorkspaceWorkbench.js')
+  const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const { createClientUiRoot } = await import('./helpers/client-ui-render.js')
+  const { installNativePopover } = await import('./fixtures/mote-workface.js')
+  const restorePopover = installNativePopover(); cleanup.push(async () => restorePopover())
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const reviewed = entry === 'reviewed'
+  const anchor = createWorkbenchTab('anchor-tab', { kind: 'launcher', regionId: 'anchor-region', workspaceId: 'W' })
+  const next = createWorkbenchTab('next-tab', { kind: 'launcher', regionId: 'next-region', workspaceId: 'W' })
+  const first = reviewed ? f.store.getState().tabs['healthy-tab']! : createWorkbenchTab('first-tab', { kind: 'launcher', regionId: 'first-region', workspaceId: 'W' })
+  f.store.setState(state => ({ mainSurface: 'workbench', tabs: { ...state.tabs, [anchor.id]: anchor, [first.id]: first, [next.id]: next },
+    layouts: { W: createWorkspaceLayout('G', [anchor.id, first.id, next.id]) } }))
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store.js')
+  await prepareRendererUpdate('quit')
+
+  if (outcome === 'partial') f.stops.mockRejectedValueOnce(Error('Private original Stop unavailable'))
+  const applied: Core.SpaceCloseReceipt[] = []
+  let release!: () => void
+  const replyGate = new Promise<void>(done => { release = done })
+  const calls = vi.spyOn(f.api.workbenchClose, 'call').mockImplementation(async (method, input) => {
+    const result = await f.rpc.call(method, input)
+    if (method === 'space.close.apply' && 'operation' in result) {
+      const original = result.operation!
+      applied.push(original)
+      if (applied.length === 1) {
+        await replyGate
+        if (outcome === 'lost reply') throw Error('Private original close reply unavailable')
+        if (outcome === 'unconfirmed') return { operation: { ...original, diskDurability: 'unconfirmed' as const } } as typeof result
+      }
+    }
+    return result
+  })
+  const preparedNext = () => calls.mock.calls.filter(([method, input]) => method === 'space.close.prepare' && 'target' in input && input.target.tabId === next.id)
+  const appliedRequests = () => calls.mock.calls.filter(([method]) => method === 'space.close.apply')
+  const node = document.createElement('div'); document.body.append(node); const root = createClientUiRoot(node)
+  cleanup.push(async () => { release(); await act(async () => root.unmount()); node.remove() })
+  await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: 'W', visible: true })))
+  const tab = node.querySelector(`[data-workbench-tab-id="${anchor.id}"]`)
+  expect(tab).not.toBeNull()
+  await act(async () => tab!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 80, clientY: 20 })))
+  const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Close Others')
+  expect(menu).toBeDefined()
+  await act(async () => menu!.click())
+  if (reviewed) {
+    const label = outcome === 'partial' ? 'Stop & Close' : 'Keep Session & Close'
+    const confirm = () => [...document.querySelectorAll('button')].find(button => button.textContent === label)
+    await vi.waitFor(() => expect(confirm()).toBeDefined())
+    expect(applied).toHaveLength(0)
+    await act(async () => confirm()!.click())
+  }
+
+  await vi.waitFor(() => expect(applied).toHaveLength(1))
+  const original = applied[0]!
+  expect(original.plan.target.tabId).toBe(first.id)
+  expect(original.outcome).toBe(outcome === 'partial' ? 'partial' : 'applied')
+  expect(original.diskDurability).toBe('confirmed')
+  expect(preparedNext()).toHaveLength(0)
+  expect(appliedRequests()).toHaveLength(1)
+  expect(f.store.getState().tabs[next.id]).toMatchObject(next)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+  await act(async () => release())
+  if (outcome === 'applied') {
+    await vi.waitFor(() => expect(applied.map(record => record.plan.target.tabId)).toEqual([first.id, next.id]))
+    expect(applied.every(record => record.outcome === 'applied' && record.diskDurability === 'confirmed')).toBe(true)
+    expect(f.store.getState().tabs[next.id]).toBeUndefined()
+  } else {
+    await vi.waitFor(() => expect(String(f.store.getState().error ?? '')).toContain(original.operationId))
+    if (outcome === 'lost reply') expect(f.store.getState().error).toContain('Private original close reply unavailable')
+    expect(preparedNext()).toHaveLength(0)
+    expect(appliedRequests()).toHaveLength(1)
+    expect(f.store.getState().tabs[next.id]).toMatchObject(next)
+    expect((await f.rpc.call('space.close.inspect', { operationId: original.operationId })).operation).toMatchObject({ operationId: original.operationId })
+    const closeNext = node.querySelector<HTMLElement>(`[data-workbench-tab-id="${next.id}"] .workbench-tab__close`)
+    expect(closeNext).not.toBeNull()
+    await act(async () => closeNext!.click())
+    await vi.waitFor(() => expect(f.store.getState().tabs[next.id]).toBeUndefined())
+    expect(preparedNext()).toHaveLength(1)
+    expect(appliedRequests()).toHaveLength(2)
+  }
+  expect(f.store.getState().tabs[anchor.id]).toBeDefined()
+  if (outcome === 'partial') {
+    expect(f.store.getState().tabs[first.id]?.regions['healthy-region']).toEqual(first.regions['healthy-region'])
+    expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
+  }
+  expect(f.store.getState().documents[f.key]?.content).toBe('Original unsaved content')
+  await f.host.client.writeAgent({ agentSessionId: f.agent.agentSessionId, expectedRun: f.agent.run, data: 'next-independent-input', source: 'user' })
+  expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+})
+
 it.runIf(business)('Source close retains the old plan on document replacement and applies only a newly reviewed plan', async () => {
   const f = await fixture({ originalSource: true }), { bridge, destination, member } = await originalCloseBridge(f)
   const target = { kind: 'tab-occurrence' as const, displayWorkspaceId: 'W', groupId: 'G', tabId: member.tabId }
