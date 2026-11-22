@@ -9,6 +9,7 @@ import { activateRuntime, type CtxmuxClient, type RuntimeActivation, type RunId 
 import { AgentMuxError } from '../src/errors.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { AgentMuxClient } from '../src/client.js'
+import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import type { AgentMuxClientEvent, AgentMuxStoredAgentSession } from '../src/types.js'
 
@@ -124,6 +125,28 @@ async function assertHealthy(client: AgentMuxClient, sdk: CtxmuxClient, run: Awa
 }
 
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('pending terminal snapshots across actual Runtime removal', () => {
+  it('lists raw terminal pages without reading unrelated Agent history', async () => {
+    await terminalRuntime(async (client, _sdk, directory) => {
+      const { store } = client as unknown as { store: AgentMuxMemoryAgentSessionStore }
+      const ids = [(await healthyTerminal(client, directory)).runId, (await healthyTerminal(client, directory)).runId].sort()
+      await store.compareAndSwap(null, { kind: 'agent', agentSessionId: 'original-agent', providerId: 'codex', executorId: 'codex',
+        hostId: 'local', workspacePath: directory, run: { runId: ids[0]! }, retiredRuns: [], hookBindingId: 'binding', hookToken: 'token',
+        createdAt: 1, updatedAt: 1 })
+      const read = vi.spyOn(store, 'hasAgentRun')
+      const directoryRead = vi.spyOn(store, 'loadRetiredAgentSessions').mockRejectedValue(new Error('Unrelated archive is unreadable'))
+      const rpc = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client }] })
+      const context = { transport: 'unix' as const, principal: { kind: 'user' as const, id: 'original-user' } }
+      try {
+        const first = await rpc.call('terminal.ls', { hostId: 'local', limit: 1 }, context)
+        expect(first.items).toEqual([])
+        expect(first.nextCursor?.afterRunId).toBe(ids[0])
+        const second = await rpc.call('terminal.ls', { hostId: 'local', limit: 1, cursor: first.nextCursor! }, context)
+        expect(second.items.map(item => item.run.runId)).toEqual([ids[1]])
+        expect(read.mock.calls.map(([run]) => run.runId)).toEqual(ids)
+        expect(directoryRead).not.toHaveBeenCalled()
+      } finally { await rpc.dispose(); directoryRead.mockRestore() }
+    })
+  })
   it.each(['list', 'reconnect', 'replay', 'attach'] as const)('does not republish a removed Run from an earlier actual %s snapshot', async method => {
     await terminalRuntime(async (client, sdk, directory) => {
       const healthy = await healthyTerminal(client, directory), baseline = metadata(client)
