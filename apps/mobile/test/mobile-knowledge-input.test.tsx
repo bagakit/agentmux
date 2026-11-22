@@ -37,6 +37,27 @@ it('keeps composition in the original Knowledge edit when a later target prop ar
   expect(saved).toHaveBeenCalledOnce()
 })
 
+it('keeps unrelated recovery data out of the Knowledge typing render', async () => {
+  const owner = getDeviceWorkface(), rpc = vi.fn() as unknown as TopicsRpc
+  await owner.editConversation([{ bucket: 'drafts', key: 'another-conversation', expected: undefined, next: '独立草稿'.repeat(2048) }], owner.recordIdentity())
+  const client = { forwardRpc: rpc, runtimeOwnerIdentity: () => ({ runtimeId: 'original-input-runtime',
+    ownerInstanceId: 'original-input-process', availability: 'connected' }) } as unknown as AgentMuxHostedClient
+  await act(async () => root.render(<MobileTopicKnowledgeEditor rpc={rpc} client={client} connected
+    target={{ topicId: 'view:original', expectedResource }} onClose={() => {}} onSaved={() => {}} />))
+  const body = host.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!
+  const readEntireWorkface = vi.spyOn(owner, 'snapshot')
+  try {
+    await act(async () => {
+      setDom(body, '只修改当前知识草稿')
+      body.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(body.value).toBe('只修改当前知识草稿')
+    expect(readEntireWorkface).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
+  } finally { readEntireWorkface.mockRestore() }
+  expect(owner.snapshot().record.conversation.drafts).toEqual([['another-conversation', '独立草稿'.repeat(2048)]])
+})
+
 it('forwards the search field through the original explicit search RPC without write or implicit submission', async () => {
   const rpc = vi.fn(async () => ({ entries: [], unavailable: [] })) as unknown as TopicsRpc
   await act(async () => root.render(<KnowledgeTestSurface rpc={rpc} title="All Topics" openSource={() => {}} />))
