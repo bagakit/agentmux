@@ -494,7 +494,13 @@ async function sourceViewCloseJourney(entry: string) {
   }
   const { createClientUiRoot } = await import('./helpers/client-ui-render.js')
   const node = document.createElement('div'); document.body.append(node); const root = createClientUiRoot(node)
-  cleanup.push(async () => { await act(async () => root.unmount()); node.remove() })
+  cleanup.push(async () => {
+    await act(async () => root.unmount())
+    node.remove()
+    // Drain the original fixture's user-state work and auxiliary file writer before removing its directory.
+    await prepareRendererUpdate('quit')
+    await f.user.flushDiagnostics()
+  })
   await act(async () => root.render(createElement(Consumer)))
   const held = observer.getState()
   if (batch) {
