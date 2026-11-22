@@ -1565,6 +1565,15 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError(source.reason, 'CONTROL_REQUEST_CONFLICT')
       }
     } } : undefined
+    let subscriptionDecision: Exclude<MaintenanceSourceDecision, { action: 'continue' }> | undefined
+    const subscriptionAuthority = claim.loop.subscription ? { assertCurrent: async () => {
+      const source = await this.subscriptionSource(claim.loop)
+      if (!isCurrent()) throw new AgentMuxError('The original subscription occurrence changed.', 'CONTROL_REQUEST_CONFLICT')
+      if (source.action !== 'continue') {
+        subscriptionDecision = source
+        throw new AgentMuxError(source.reason, 'SCHEDULE_DEFINITION_UNAVAILABLE')
+      }
+    } } : undefined
     let pending = claim.loop.pendingCompletion
     let outcome: LoopTickOutcome = pending && claim.loop.lastOutcome === 'unknown' ? 'unknown' : 'skipped'
     let goalContinuation: string | undefined
@@ -1693,15 +1702,20 @@ export class ContinuousProgressLoopManager {
               outcome = await this.onTick(this.require(loopId), pending.operationId, isCurrent, controller.signal, () => {
                 markDispatched()
                 if (discardPreparation) controller.signal.removeEventListener('abort', discardPreparation)
-              }, goalAuthority)
+              }, goalAuthority ?? subscriptionAuthority)
             } finally {
+              if (subscriptionDecision && !deliveryState.inputStarted) discardPreparation?.()
               if (discardPreparation) controller.signal.removeEventListener('abort', discardPreparation)
             }
           }
         }
       }
     } catch (error) {
-      outcome = dispatched && !(error instanceof AutomaticInputNotDispatchedError && claim.loop.lastOutcome !== 'unknown') ? 'unknown' : 'skipped'
+      if (subscriptionDecision && !deliveryState.inputStarted && isCurrent()) {
+        if (subscriptionDecision.action === 'pause') this.pauseWithReason(loopId, 'source-changed')
+        else this.deferCheck(loopId, Math.max(checkAt, this.now()))
+        outcome = 'skipped'
+      } else outcome = dispatched && !(error instanceof AutomaticInputNotDispatchedError && claim.loop.lastOutcome !== 'unknown') ? 'unknown' : 'skipped'
       this.patch(claim.loop.loopId, { lastDecision: error instanceof Error ? error.message : String(error) })
     } }
     if (preparationSaveFailure) throw preparationSaveFailure.error
