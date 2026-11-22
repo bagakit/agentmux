@@ -1,3 +1,5 @@
+import { dequal } from 'dequal'
+import { hostedPromptAdmissionSummary } from './hosted-session-summary.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { base64urlnopad } from '@scure/base'
 import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-state.js'
@@ -50,6 +52,11 @@ export function agentNativeInteractionEnd(session: Parameters<typeof nativeInter
 
 export function cloneSession(session: AgentMuxStoredAgentSession): AgentMuxAgentSession {
   const { nativeCreationKeys: _privateCreationKeys, initialInput: _initialInput, nativeActor: _nativeActor, continuityExecutors: _executors, executorInvocation: _invocation, nativeTurnEnds: _nativeTurnEnds, nativeInteractionEnds: _nativeInteractionEnds, recoveryActivity: _recoveryActivity, recoveryInformation: _recoveryInformation, interactionOperations: _interactionOperations, hookBindingId: _bindingId, hookToken: _token, activityCommit: _activityCommit, futurePromptIntents: _retainedBodies, ...publicSession } = session
+  const admission = publicSession.promptCompletionAdmission
+  const initialKey = session.creation?.initialInputKey ?? _initialInput?.key
+  if (admission && initialKey && dequal(admission.inputKey, initialKey)) {
+    publicSession.promptCompletionAdmission = hostedPromptAdmissionSummary(admission)
+  }
   return structuredClone(publicSession)
 }
 

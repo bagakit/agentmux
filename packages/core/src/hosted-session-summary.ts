@@ -1,3 +1,4 @@
+import { rpcRecord } from './rpc-data.js'
 import { AgentMuxError } from './errors.js'
 import type { AgentMuxAgentSession, AgentMuxClientEvent } from './types.js'
 
@@ -9,6 +10,19 @@ export type AgentMuxHostedPromptIntentSummary = Pick<Intent, 'run' | 'ownerInsta
   /** UTF-8 bytes of the frozen prompt; the original body remains at its Core owner. */
   promptBytes: number
 }
+export function parseHostedPromptIntentSummary(value: unknown): AgentMuxHostedPromptIntentSummary {
+  const code = 'CONTROL_PROTOCOL_ERROR'
+  const intent = rpcRecord(value, ['run', 'ownerInstanceId', 'planKind', 'execution', 'promptBytes'], code)
+  const { runId } = rpcRecord(intent.run, ['runId'], code)
+  if (typeof runId !== 'string' || !runId || typeof intent.ownerInstanceId !== 'string' || !intent.ownerInstanceId ||
+      !Number.isSafeInteger(intent.promptBytes) || Number(intent.promptBytes) < 0 ||
+      !['single-phase', 'render-then-submit', 'payload-then-submit', 'native-rpc', 'runtime-launch'].includes(String(intent.planKind)) ||
+      intent.execution !== undefined && intent.execution !== 'default' && intent.execution !== 'immediate') {
+    throw new AgentMuxError('The Session prompt intent summary is malformed.', code)
+  }
+  return intent as AgentMuxHostedPromptIntentSummary
+}
+
 export type AgentMuxHostedPromptAdmissionSummary<T = Admission> = T extends Admission ? Omit<T, 'intent'> & {
   intent?: never
   intentSummary?: AgentMuxHostedPromptIntentSummary
@@ -28,7 +42,7 @@ export function isHostedAgentSessionSummary(session: AgentMuxAgentSession): sess
   return 'sessionProjection' in session && session.sessionProjection === 'summary'
 }
 
-/** Display-only admission facts; exact input and Session reads retain the frozen intent. */
+/** Admission progress for metadata readers. The original submission owns the frozen intent. */
 export function hostedPromptAdmissionSummary(original: Admission): AgentMuxHostedPromptAdmissionSummary {
   const { intent, ...admission } = original
   return { ...admission,

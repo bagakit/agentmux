@@ -1,4 +1,5 @@
-import { hostedSessionIds } from './hosted-session-summary.js'
+import { dequal } from 'dequal'
+import { hostedSessionIds, parseHostedPromptIntentSummary } from './hosted-session-summary.js'
 import { parseTerminalFrontend } from './agent-terminal-frontend.js'
 import { parseRuntimeIdentity } from './runtime-observation-codec.js'
 import { hostedCarrierPerformance } from './performance-diagnostics.js'
@@ -251,15 +252,17 @@ export function parseHostedAgentSessionRead(value: unknown, agentSessionId: stri
       const admission = session.promptCompletionAdmission as Record<string, unknown>
       if (admission.intent !== undefined) throw new AgentMuxError('Session summaries cannot carry frozen prompt bodies.', 'CONTROL_PROTOCOL_ERROR')
       if (admission.intentSummary !== undefined) {
-        const intent = wireRecord(admission.intentSummary, ['run', 'ownerInstanceId', 'planKind', 'execution', 'promptBytes'])
-        wireString(wireRecord(intent.run, ['runId']).runId); wireString(intent.ownerInstanceId); wireCount(intent.promptBytes)
-        if (!['single-phase', 'render-then-submit', 'payload-then-submit', 'native-rpc', 'runtime-launch'].includes(String(intent.planKind))) throw new AgentMuxError('The Session prompt plan summary is malformed.', 'CONTROL_PROTOCOL_ERROR')
-        if (intent.execution !== undefined && intent.execution !== 'default' && intent.execution !== 'immediate') throw new AgentMuxError('The Session prompt execution summary is malformed.', 'CONTROL_PROTOCOL_ERROR')
+        parseHostedPromptIntentSummary(admission.intentSummary)
       }
     }
   } else if (session.sessionProjection !== undefined) throw new AgentMuxError('An exact Session read must retain its full projection.', 'CONTROL_PROTOCOL_ERROR')
+  const admission = session.promptCompletionAdmission as Record<string, unknown> | undefined
+  const creation = session.creation as Record<string, unknown> | undefined
+  if (admission?.intent !== undefined && creation?.initialInputKey && dequal(admission.inputKey, creation.initialInputKey)) {
+    throw new AgentMuxError('The Host returned a protected creation input in Session metadata.', 'CONTROL_PROTOCOL_ERROR')
+  }
   if (session.kind !== 'agent' || session.agentSessionId !== agentSessionId ||
-      ['hookBindingId', 'hookToken', 'nativeTurnEnds', 'interactionOperations', 'continuityExecutors', 'activityCommit', 'futurePromptIntents'].some(key => Object.hasOwn(session, key))) throw new AgentMuxError(
+      ['initialInput', 'hookBindingId', 'hookToken', 'nativeTurnEnds', 'interactionOperations', 'continuityExecutors', 'activityCommit', 'futurePromptIntents'].some(key => Object.hasOwn(session, key))) throw new AgentMuxError(
     'The Session metadata reply does not match its original public identity.', 'CONTROL_PROTOCOL_ERROR')
   for (const key of ['hostId', 'providerId', 'executorId', 'workspacePath']) wireString(session[key])
   wireString(wireRecord(session.run, ['runId']).runId)

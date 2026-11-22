@@ -1259,6 +1259,8 @@ export type AgentMuxAgentSession = {
       /** Producer facts frozen with the first wire; tags in user text never establish these. */
       message?: AgentPromptMessageContent
     }
+    /** Public metadata for a protected creation input. Its original intent remains at the submission owner. */
+    intentSummary?: import('./hosted-session-summary.js').AgentMuxHostedPromptIntentSummary
     /** Authorized non-submitting native redraw, independent of prompt delivery. */
     frameRefresh?: AgentTerminalInputPhaseState & { outputCursorBytes: number; resizeRevision: number; nativeSourceId: string }
     acknowledged?: boolean

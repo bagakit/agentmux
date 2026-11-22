@@ -1,3 +1,4 @@
+import { parseHostedPromptIntentSummary } from './hosted-session-summary.js'
 import { preparedAuthorProfileFields } from './author-profile.js'
 import { parseAgentInputImages } from './agent-input-resource.js'
 import { agentInputContextCaptureProofFields } from './agent-input-context-capture.js'
@@ -451,8 +452,13 @@ export function terminalPromptSubmission(
   }
 }
 
-export function normalizePromptCompletionAdmission(value: unknown): NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']> {
+export function normalizePromptCompletionAdmission(value: unknown, projection: 'stored' | 'public' = 'stored'): NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']> {
   const admission = record(value, 'promptCompletionAdmission')
+  const summary = admission.intentSummary === undefined ? undefined : parseHostedPromptIntentSummary(admission.intentSummary)
+  if (summary && (projection !== 'public' || admission.intent !== undefined)) throw new AgentMuxError(
+    'A projected prompt summary cannot replace a stored input.', 'INVALID_AGENT_SESSION_STORE')
+  const intent = admission.intent === undefined ? undefined : normalizePromptInputIntent(admission.intent)
+  const planKind = intent?.plan.kind ?? summary?.planKind
   if (admission.restoredFrom !== undefined && (admission.completionId !== undefined || admission.futureIntent !== undefined || admission.transport === 'launch')) {
     throw new AgentMuxError('A restored idle input must retain its own admission boundary.', 'INVALID_AGENT_SESSION_STORE')
   }
@@ -461,12 +467,12 @@ export function normalizePromptCompletionAdmission(value: unknown): NonNullable<
       if (['startByte', 'endByte', 'chunks', 'native', 'frameRefresh', 'uncertainTurn', 'outputCursorBytes', 'completionId', 'futureIntent'].some(key => admission[key] !== undefined)) throw new AgentMuxError(
         'Runtime launch admission cannot contain PTY, turn or native acceptance facts.', 'INVALID_AGENT_SESSION_STORE')
       const launch = record(admission.launch, 'Runtime launch input admission'), plan = validateAgentLaunchPromptInputPlan(launch.plan)
-      const intent = normalizePromptInputIntent(admission.intent), key = validateAgentPromptInputKey(admission.inputKey)
+      const key = validateAgentPromptInputKey(admission.inputKey)
       if (Object.keys(launch).some(key => !['plan', 'outcome', 'receipt'].includes(key)) || key.kind !== 'message' ||
           admission.submissionId !== agentPromptInputId(key) || admission.operationId !== admission.submissionId || !admission.inputDispatch ||
-          intent.message === undefined || intent.run.runId !== key.expectedRun.runId || intent.execution !== 'immediate' ||
-          !intent.admissionIntent || !['manual-actor', 'session-conversation'].includes(intent.admissionIntent.kind) ||
-          !dequal(intent.plan, plan) || !['claimed', 'launch-carried', 'not-applied', 'unknown'].includes(String(launch.outcome)) ||
+          (intent ?? summary)?.run.runId !== key.expectedRun.runId || (intent ?? summary)?.execution !== 'immediate' ||
+          planKind !== plan.kind || (!summary && (!intent?.message || !intent.admissionIntent ||
+            !['manual-actor', 'session-conversation'].includes(intent.admissionIntent.kind) || !dequal(intent.plan, plan))) || !['claimed', 'launch-carried', 'not-applied', 'unknown'].includes(String(launch.outcome)) ||
           (launch.outcome === 'launch-carried') !== (admission.acknowledged === true) ||
           (launch.outcome === 'not-applied') !== (admission.notApplied === true)) throw new AgentMuxError(
         'Invalid Runtime launch admission outcome or original input.', 'INVALID_AGENT_SESSION_STORE')
@@ -487,9 +493,9 @@ export function normalizePromptCompletionAdmission(value: unknown): NonNullable<
         throw new AgentMuxError('Native admission cannot contain PTY input facts.', 'INVALID_AGENT_SESSION_STORE')
       }
       const native = record(admission.native, 'native input admission'), plan = nativePromptPlan(native.plan)
-      const intent = normalizePromptInputIntent(admission.intent)
-      if (admission.submissionId === undefined || admission.operationId !== admission.submissionId || intent.message === undefined ||
-          !['claimed', 'admitted', 'not-applied', 'unknown'].includes(String(native.outcome)) || JSON.stringify(intent.plan) !== JSON.stringify(plan) ||
+      if (admission.submissionId === undefined || admission.operationId !== admission.submissionId || planKind !== plan.kind ||
+          !summary && (!intent?.message || !dequal(intent.plan, plan)) ||
+          !['claimed', 'admitted', 'not-applied', 'unknown'].includes(String(native.outcome)) ||
           (plan.operation === 'submit' && native.outcome === 'admitted'
             ? typeof native.requestId !== 'string' || !native.requestId || native.turnId !== undefined || native.queuedSubmissionId !== undefined
             : native.requestId !== undefined) ||
@@ -505,7 +511,7 @@ export function normalizePromptCompletionAdmission(value: unknown): NonNullable<
         ...(native.errorCode === undefined ? {} : { errorCode: (() => { if (!Number.isSafeInteger(native.errorCode)) throw new AgentMuxError('Invalid native error code.', 'INVALID_AGENT_SESSION_STORE'); return Number(native.errorCode) })() }) } }
     }
     if (admission.transport !== undefined && admission.transport !== 'pty' || admission.native !== undefined || admission.launch !== undefined ||
-        admission.intent !== undefined && ['native-rpc', 'runtime-launch'].includes(normalizePromptInputIntent(admission.intent).plan.kind)) throw new AgentMuxError('Invalid prompt transport.', 'INVALID_AGENT_SESSION_STORE')
+        planKind === 'native-rpc' || planKind === 'runtime-launch') throw new AgentMuxError('Invalid prompt transport.', 'INVALID_AGENT_SESSION_STORE')
     const startByte = timestamp(admission.startByte, 'promptCompletionAdmission.startByte')
     const endByte = positiveInteger(admission.endByte, 'promptCompletionAdmission.endByte')
     if (endByte <= startByte) throw new AgentMuxError('Invalid prompt input range.', 'INVALID_AGENT_SESSION_STORE')
@@ -513,7 +519,7 @@ export function normalizePromptCompletionAdmission(value: unknown): NonNullable<
       operationId: admission.operationId, inputByteRange: { startByte, endByte }, acknowledged: admission.acknowledged ?? false,
       ...(admission.notApplied === true ? { notApplied: true } : {}), chunks: admission.chunks
     }, 'promptCompletionAdmission').chunks
-    if (chunks && normalizePromptInputIntent(admission.intent).plan.kind !== 'single-phase') throw new AgentMuxError(
+    if (chunks && planKind !== 'single-phase') throw new AgentMuxError(
       'Only a single-phase admission owns direct input chunks.', 'INVALID_AGENT_SESSION_STORE')
     return { ...(admission.transport === 'pty' ? { transport: 'pty' as const } : {}), startByte, endByte, ...(chunks ? { chunks } : {}) }
   })()
@@ -540,7 +546,8 @@ export function normalizePromptCompletionAdmission(value: unknown): NonNullable<
       const future = record(admission.futureIntent, 'future prompt occurrence')
       return { intentId: string(future.intentId, 'future intent id'), occurrenceAt: timestamp(future.occurrenceAt, 'future occurrence') }
     })() }),
-    ...(admission.intent === undefined ? {} : { intent: normalizePromptInputIntent(admission.intent) }),
+    ...(intent ? { intent } : {}),
+    ...(summary ? { intentSummary: summary } : {}),
     ...(admission.frameRefresh === undefined ? {} : { frameRefresh: (() => {
       const refresh = record(admission.frameRefresh, 'prompt native frame refresh')
       return { ...terminalInputPhase(refresh, 'prompt native frame refresh'),

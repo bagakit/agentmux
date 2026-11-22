@@ -842,7 +842,7 @@ export function parseAgentCreationFact(value: unknown): NonNullable<AgentMuxAgen
     ...(creation.persistence === undefined ? {} : { persistence: 'unconfirmed' as const }), ...(failure ? { failure } : {}) }
 }
 
-export function normalizeAgentSession(value: unknown): AgentMuxAgentSession {
+export function normalizeAgentSession(value: unknown, projection: 'stored' | 'public' = 'stored'): AgentMuxAgentSession {
   const source = record(value, 'Agent Session')
   if (source.kind !== 'agent') {
     throw new AgentMuxError('Only Agent Sessions may be persisted.', 'INVALID_AGENT_SESSION_STORE')
@@ -896,7 +896,7 @@ export function normalizeAgentSession(value: unknown): AgentMuxAgentSession {
             currentRun
           )
         }),
-    ...(source.promptCompletionAdmission === undefined ? {} : { promptCompletionAdmission: normalizePromptCompletionAdmission(source.promptCompletionAdmission) }),
+    ...(source.promptCompletionAdmission === undefined ? {} : { promptCompletionAdmission: normalizePromptCompletionAdmission(source.promptCompletionAdmission, projection) }),
     ...(source.futurePromptIntents === undefined ? {} : { futurePromptIntents: (() => {
       const intents = record(source.futurePromptIntents, 'future prompt intents')
       return Object.fromEntries(Object.entries(intents).map(([id, value]) => {
@@ -989,9 +989,14 @@ export function normalizeAgentSession(value: unknown): AgentMuxAgentSession {
   const initialKey = session.creation?.initialInputKey
   if (initialKey && (initialKey.agentSessionId !== session.agentSessionId ||
     ![currentRun, ...priorRuns].some(run => run.runId === initialKey.expectedRun.runId))) throw new AgentMuxError('Creation input key names another original Session or Run.', 'INVALID_AGENT_SESSION_STORE')
+  const admission = session.promptCompletionAdmission
+  if (projection === 'public' && admission &&
+      (initialKey && dequal(initialKey, inputKey) ? admission.intent !== undefined : admission.intentSummary !== undefined)) {
+    throw new AgentMuxError('Creation input bodies belong to the original submission.', 'CONTROL_PROTOCOL_ERROR')
+  }
   if (inputKey && (inputKey.agentSessionId !== session.agentSessionId ||
       agentPromptInputId(inputKey) !== session.promptCompletionAdmission!.submissionId ||
-      inputKey.expectedRun.runId !== session.promptCompletionAdmission!.intent?.run.runId)) {
+      inputKey.expectedRun.runId !== (admission!.intent ?? admission!.intentSummary)?.run.runId)) {
     throw new AgentMuxError('Stored input identity changed its original claim.', 'INVALID_AGENT_SESSION_STORE')
   }
   if (session.terminalPromptReadiness?.source === 'native-stop' &&
@@ -1122,7 +1127,7 @@ export function parseRpcAgentSession(value: unknown): ReturnType<typeof normaliz
   const source = record(value)
   if (Object.hasOwn(source, 'hookBindingId') || Object.hasOwn(source, 'hookToken') || Object.hasOwn(source, 'nativeActor') || Object.hasOwn(source, 'recoveryInformation') || Object.hasOwn(source, 'initialInput') || Object.hasOwn(source, 'executorInvocation')) fail()
   try {
-    const session = normalizeAgentSession(source)
+    const session = normalizeAgentSession(source, 'public')
     if (source.nativeConfiguration !== undefined) session.nativeConfiguration = parseAgentConfigurationSnapshot(source.nativeConfiguration)
     if (source.nativeInformation !== undefined) {
       const information = parseAgentInformationSnapshot(source.nativeInformation)
