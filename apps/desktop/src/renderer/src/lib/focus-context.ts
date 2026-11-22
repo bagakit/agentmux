@@ -177,16 +177,26 @@ function sameConversationFacts(facts: FocusTimelineStamp, timeline: AgentTimelin
 // Session state; weak keys do not retain a retired Timeline or another reader.
 const conversationFactsByTimeline = new WeakMap<AgentTimelineSnapshot, FocusConversationFacts>()
 function focusConversationFacts(timeline: AgentTimelineSnapshot | undefined, previous?: { timeline: AgentTimelineSnapshot | undefined; conversation: FocusConversationFacts | undefined }): FocusConversationFacts {
+  const items = timeline?.items
   const held = timeline && conversationFactsByTimeline.get(timeline) || previous?.conversation
-  if (held && held.items === timeline?.items && held.stream === timeline?.stream && sameConversationFacts(held, timeline)) {
+  if (held && held.items === items && held.stream === timeline?.stream && sameConversationFacts(held, timeline)) {
     if (timeline) conversationFactsByTimeline.set(timeline, held)
     return held
   }
-  const items = timeline?.items ?? []
-  const latest = [...items].reverse().find(item => item.kind !== 'lifecycle')
+  let latestId: string | undefined
+  if (items) {
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index]!
+      if (item.kind === 'lifecycle') continue
+      latestId = item.id
+      break
+    }
+  }
   const records = timeline ? projectConversationSummary({ agentSessionId: timeline.agentSessionId, timeline }) : []
-  const facts: FocusConversationFacts = { items: timeline?.items, stream: timeline?.stream, revision: timeline?.revision, sourceHostId: timeline?.sourceHostId, agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch,
-    ...focusRecordFacts(records, latest?.id) }
+  const summary = focusRecordFacts(records, latestId)
+  const firstPrompt = summary.firstPrompt ?? firstPromptFromTimeline(timeline)
+  const facts: FocusConversationFacts = { items, stream: timeline?.stream, revision: timeline?.revision, sourceHostId: timeline?.sourceHostId, agentSessionId: timeline?.agentSessionId, streamEpoch: timeline?.stream?.epoch,
+    ...summary, ...(firstPrompt === null ? {} : { firstPrompt }) }
   if (timeline) conversationFactsByTimeline.set(timeline, facts)
   return facts
 }
@@ -222,7 +232,7 @@ export function agentContextForSession(session: SessionSnapshot, timeline: Agent
   return agentContextWithConversation(session, ownTimeline, userName, workspace, topicId, focusConversationFacts(ownTimeline))
 }
 function agentContextWithConversation(session: SessionSnapshot, timeline: AgentTimelineSnapshot | undefined, userName: string | undefined, workspace: WorkspaceRecord | undefined, topicId: string | null, conversation: FocusConversationFacts | undefined): FocusContext {
-  const state = session.status.state, items = timeline?.items ?? [], recap = conversation?.recap, latest = conversation?.latest
+  const state = session.status.state, items = (conversation ? conversation.items : timeline?.items) ?? [], recap = conversation?.recap, latest = conversation?.latest
   const result = latest?.currentResult
   const pending = session.kind === 'agent' && Boolean(session.pendingInteraction)
   const now = Date.now()
@@ -232,7 +242,7 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const presentation = agentPresentationState(session, observation, Boolean(result))
   const { bucket, stateLabel } = presentation
   const nativeSubagents = session.kind === 'agent' ? focusNativeSubagents(session, now) : undefined
-  const name = session.kind === 'agent' ? agentDisplayName({ userName, firstPrompt: conversation?.firstPrompt ?? firstPromptFromTimeline(timeline), fallbackLabel: session.label, providerLabel: session.providerId }) : userName ?? session.label
+  const name = session.kind === 'agent' ? agentDisplayName({ userName, firstPrompt: conversation ? conversation.firstPrompt : firstPromptFromTimeline(timeline), fallbackLabel: session.label, providerLabel: session.providerId }) : userName ?? session.label
   const { lastActivityAt, lastHumanInputAt } = session.kind === 'agent'
     ? projectAgentTimelineTimes(session.control, timeline, session.semanticStatus, now)
     : { lastActivityAt: null, lastHumanInputAt: undefined }
