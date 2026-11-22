@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 const mutation = process.env.AGENTMUX_SOURCE_ROLES_MUTATION
 const mutations: Record<string, [string, string, string]> = {
-  'snapshot-as-speech': ['CapturedConversationMessage.tsx', "observation={record?.role === 'observation' || Boolean(replyObservation)}", 'observation={false}'],
+  'snapshot-as-speech': ['CapturedConversationMessage.tsx', 'return observation && record.event', 'return false'],
   'fragment-process': ['conversation-record-sequence.ts', "if (record.role === 'process') {", "if (record.role === 'process') { flush()"],
   'lose-internal-slot': ['conversation-record-sequence.ts', 'insert(key)', 'if (!process.length) insert(key)'],
   'forget-selected-parent': ['use-conversation-record-layout.ts', 'prior.parent === next.parent', 'true'],

@@ -9,24 +9,27 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-valu
 
 const sid = 'collected-reply-session', source = { providerId: 'codex', nativeSessionId: 'collected-native' }
 const ref = { hostId: 'local', agentSessionId: sid, source: { kind: 'native' as const, ...source, recordId: 'original' } }
-const page = (read: boolean): AgentSessionHistoryPage => ({ agentSessionId: sid, sourceHostId: 'local', source,
-  items: read ? [{ id: 'original', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Original native reply' }] }] : [], nextCursor: null })
+const page = (read: boolean, text = 'Original native reply'): AgentSessionHistoryPage => ({ agentSessionId: sid, sourceHostId: 'local', source,
+  items: read ? [{ id: 'original', kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }] : [], nextCursor: null })
 const hook = (conversation?: AgentTimelineItem['conversation']): AgentTimelineItem => ({ id: 'hook', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 1), title: 'Observed original', eventName: 'Stop', content: 'Complete Hook reply', ...(conversation ? { conversation } : {}) })
 let root: Root, host: HTMLDivElement
 const copyText = vi.fn<ClientUiPlatform['copyText']>(async () => true)
 const platform: ClientUiPlatform = { copyText, overlayContainer: () => document.body, bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); copyText.mockClear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
-async function render(item: AgentTimelineItem, read: boolean, nativeSource = true) {
-  await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationView sessionId={sid} executionHostId="remote-route" page={nativeSource ? page(read) : null} timeline={{ agentSessionId: sid, sourceHostId: 'local', revision: 1, items: [item] }} /></ClientUiProvider>))
+async function render(item: AgentTimelineItem, read: boolean, nativeSource = true, nativeText?: string) {
+  await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationView sessionId={sid} executionHostId="remote-route" page={nativeSource ? page(read, nativeText) : null} timeline={{ agentSessionId: sid, sourceHostId: 'local', revision: 1, items: [item] }} /></ClientUiProvider>))
   const expand = host.querySelector<HTMLButtonElement>('[data-captured-reply-observation] button[aria-expanded="false"]')
   if (expand) await act(async () => expand.click())
 }
-it('explains an independent Hook collection in ordinary language and preserves its complete Copy', async () => {
-  await render(hook(), true)
+it('opens an independent reply snapshot as original evidence without a second speech card', async () => {
+  const item = hook()
+  await render(item, true, true, item.content)
   const row = host.querySelector('[data-captured-reply-observation]')!
   expect(row.textContent).toContain('回复快照')
-  expect(row.querySelector('.log-turn__who')?.textContent).toBe('作者未记录')
+  expect(row.querySelector('.log-turn__body')?.textContent).toBe(item.content)
+  expect(row.querySelector('.log-turn__sender, .log-turn__avatar')).toBeNull()
+  expect(host.querySelectorAll('.log-turn__sender')).toHaveLength(1)
   expect(row.querySelector('.log-turn')?.getAttribute('data-conversation-author')).toBe('{"kind":"unknown"}')
   const provenance = row.querySelector('[data-conversation-source="native-hook"]')!
   expect(provenance.textContent).toBe('CLI 事件回报')
@@ -60,6 +63,16 @@ it('a sole directly readable Hook collection does not invent an unconfirmed nati
   await render(hook(), false, false)
   expect(host.querySelector('[data-conversation-source-role]')?.getAttribute('title')).toBe('事件回报附带的回复文本快照；不单独代表一次新发言。')
   expect(host.textContent).toContain('Complete Hook reply')
+})
+
+it('uses the linked original disclosure itself to read the captured reply', async () => {
+  await render(hook({ sameEvent: ref }), true)
+  const original = host.querySelector<HTMLDetailsElement>('[data-original-contribution]')!
+  expect(original.querySelector('.log-turn__body')).toBeNull()
+  await act(async () => { original.open = true; original.dispatchEvent(new Event('toggle')) })
+  expect(original.querySelector('[data-conversation-role="observation"] .log-turn__body')?.textContent).toBe('Complete Hook reply')
+  expect(original.querySelector('[data-captured-reply-observation], .log-turn__sender')).toBeNull()
+  expect(host.querySelectorAll('.log-turn__sender')).toHaveLength(1)
 })
 
 it('preserves explicit Agent authors without promoting an unrecorded snapshot author', async () => {
