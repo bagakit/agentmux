@@ -111,6 +111,10 @@ function nativeEventFacts(event: VerifiedIngressEvent) {
   return facts
 }
 
+function needsReplyAddress(binding: RoomBinding, event: VerifiedIngressMessage, record: ConnectionIngressMessage): boolean {
+  return binding.scope.input === 'mentions-and-replies' && event.selection === 'message' && !record.group?.mote?.guidance
+}
+
 /** Durable transport admission only. The original Core queue owns all Agent input and delivery facts. */
 export class DurableIngressHost implements ConnectionIngressPort {
   readonly permissions: ConversationActions
@@ -347,7 +351,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     if (!grant || grant.state !== 'active' || !grant.capabilities.includes('input') || !equal(grant.actor, record.actor)) fail('INGRESS_ACTOR_NOT_AUTHORIZED')
     const event = JSON.parse(String(this.database.prepare('SELECT event_json FROM connection_ingress_message WHERE ingress_id=?').get(record.ingressId)!.event_json)) as VerifiedIngressMessage
     const qualifiedReply = record.addressing?.state === 'confirmed' && record.addressing.selection === 'reply' && record.addressing.replyToMessageId === event.replyToMessageId
-    if (binding.scope.input === 'mentions-and-replies' && event.selection === 'message' && !qualifiedReply && !record.group?.mote?.guidance) {
+    if (needsReplyAddress(binding, event, record) && !qualifiedReply) {
       if (!event.replyToMessageId || record.addressing?.state === 'confirmed') fail('INGRESS_INPUT_OUTSIDE_SCOPE')
       if (!allowPendingReply) fail('INGRESS_ADDRESSING_UNCONFIRMED')
     }
@@ -652,7 +656,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
         return await this.inspect({ ingressId })
       }
       original = this.safe(() => this.authorize(record!, undefined, true))
-      if (original.binding.scope.input === 'mentions-and-replies' && original.event.selection === 'message' && original.event.replyToMessageId) {
+      if (needsReplyAddress(original.binding, original.event, record) && original.event.replyToMessageId) {
         record = await this.qualifyReply(record, original.event)
         if (record.state !== 'received' || record.addressing?.state !== 'confirmed') return await this.inspect({ ingressId })
         original = this.safe(() => this.authorize(record!))
@@ -1188,8 +1192,10 @@ export class DurableIngressHost implements ConnectionIngressPort {
         .all(connectionApplicationScope(application), application.appId, bound, limit + 1)
       return { more: rows.length > limit, rows: rows.slice(0, limit).map(row => {
         const event = JSON.parse(String(row.event_json)) as Partial<VerifiedIngressMessage>
-        return { sequence: Number(row.sequence), record: parseConnectionIngressRecord(JSON.parse(String(row.record_json))) as ConnectionIngressMessage,
-          selection: event.selection === 'mention' || event.selection === 'reply' ? event.selection : 'message', replyToMessageId: typeof event.replyToMessageId === 'string' ? event.replyToMessageId : null }
+        const record = parseConnectionIngressRecord(JSON.parse(String(row.record_json))) as ConnectionIngressMessage
+        const selection = event.selection === 'mention' ? 'mention'
+          : event.selection === 'reply' || record.addressing?.state === 'confirmed' && record.addressing.selection === 'reply' ? 'reply' : 'message'
+        return { sequence: Number(row.sequence), record, selection, replyToMessageId: typeof event.replyToMessageId === 'string' ? event.replyToMessageId : null }
       }) }
     })
   }
