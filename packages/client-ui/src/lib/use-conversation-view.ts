@@ -566,8 +566,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
             note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: page.items.length })
             const result = consumeConversationWindowPage(page, assembly, prior ?? undefined)
             if (result.kind === 'complete') {
-              if (readOptions.sourceSupplement) {
-                // Replacing a captured view must prove the original epoch and the newly selected native source.
+              // On return, keep readable history until the original source supplies
+              // content. Its empty opening has an exact continuation independent of the watch.
+              if (readOptions.sourceSupplement || latestOfAcceptedSource && conversationAwaitingFirstContent(result.snapshot)) {
                 const opening = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
                 if (opening?.continuation) { assembly = undefined; cursor = opening.continuation; continue }
               }
