@@ -431,6 +431,26 @@ describe('Goal plan graph', () => {
     expect(graph()!.querySelector('[data-goal-time-span]')?.textContent).toBe('2d 5h span')
   })
 
+  it('renders aligned interior axis ticks and vertical gridlines for three-minute Gantt spans', async () => {
+    const startAt = 60_000
+    const apiAttempt = attempt('api', { preparedAt: startAt, linkedAt: startAt + 180_000 })
+    seed(goal({
+      alignment: { ...alignment, confirmedAt: startAt },
+      plan: plan(nodes, []),
+      delegations: [apiAttempt],
+    }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const ticks = [...timeline.querySelectorAll<HTMLElement>('.goal-execution-time__ticks > time')]
+    expect(ticks).toHaveLength(4)
+    expect(ticks[0]!.dataset.goalTickEdge).toBe('start')
+    expect(ticks[3]!.dataset.goalTickEdge).toBe('end')
+    const interiorPositions = ticks.slice(1, -1).map(el => el.style.left)
+    const rowGuides = [...timeline.querySelectorAll<HTMLElement>('[data-goal-time-row="d-api"] .goal-execution-time__guide')].map(el => el.style.left)
+    expect(interiorPositions).toHaveLength(2)
+    expect(rowGuides).toEqual(interiorPositions)
+  })
+
   it('takes the reader to the original Supervisor rail with keyboard focus and keeps one original discussion action', async () => {
     seed(goal({}))
     await dom.render(<GlobalBoardSurface />)
