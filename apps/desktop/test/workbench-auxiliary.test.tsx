@@ -20,11 +20,19 @@ async function host() {
   const path = join(root, 'workbench-user-state.json'), user = new WorkbenchUserStateStore(path)
   return { root, path, user, saved: async () => JSON.parse((await user.read())!) }
 }
-async function fixture(importOld = false) {
+async function fixture(importOld = false, patrolRead?: { enter: () => void; release: Promise<void> }) {
   const f = await host(), values = auxiliaryUserValues()
   const { api } = await import('../src/renderer/src/lib/api')
   const { useAppStore: store, prepareRendererUpdate } = await import('../src/renderer/src/store')
-  const { desktopUserDocument: document } = await import('../src/renderer/src/lib/desktop-user-state')
+  const { desktopUserDocument: document, desktopUserFragments } = await import('../src/renderer/src/lib/desktop-user-state')
+  if (patrolRead) {
+    const load = desktopUserFragments.load
+    const gated: typeof load = async (name, validate) => {
+      if (name === 'globalGoalPatrolOperation') { patrolRead.enter(); await patrolRead.release }
+      return load(name, validate)
+    }
+    vi.spyOn(desktopUserFragments, 'load').mockImplementation(gated)
+  }
   const launcher = await import('../src/renderer/src/lib/launcher-state')
   const bookmarks = await import('../src/renderer/src/lib/agent-bookmarks')
   const floating = await import('../src/renderer/src/lib/pmo-teams-topic-floating')
@@ -94,15 +102,42 @@ async function coldLauncher() {
 
 it('actual root and all five consumers import exact original bytes into the same native document', async () => {
   const f = await fixture(true)
+  const { GlobalGoalPatrolControl } = await import('../src/renderer/src/components/GlobalGoalPatrolControl')
+  await render(h(GlobalGoalPatrolControl))
+  await vi.waitFor(() => expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation'))
   expect((await f.saved()).desktopFragments).toEqual(f.values.fragments)
   for (const key of Object.keys(f.values.legacy)) expect(localStorage.getItem(key)).toBeNull()
   expect(f.launcher.useLauncherState.getState().drafts['original-launcher']?.prompt).toBe('Original unsent prompt')
   expect(f.bookmarks.agentBookmarks.get().bookmarks[0]?.excerpt).toBe('Original protected excerpt')
   expect(f.floating.readPmoTeamsTopicFloatingState()?.size).toEqual({ width: 680, height: 460 })
   expect(f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
-  expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation')
   const native = new WorkbenchUserStateStore(f.path)
   expect(JSON.parse((await native.read())!).desktopFragments).toEqual(f.values.fragments)
+})
+
+it('opens the original workbench while the original patrol reader waits for demand', async () => {
+  const entered = barrier(), release = barrier()
+  const startup = fixture(false, { enter: entered.resolve, release: release.promise })
+  try {
+    const phase = await Promise.race([startup.then(() => 'workbench'), entered.promise.then(() => 'patrol')])
+    expect(phase, 'patrol must not block original workbench startup').toBe('workbench')
+    const f = await startup
+    expect(f.store.getState().loading).toBe(false)
+    expect(f.store.getState().activeWorkspaceId).toBe(f.config.workspaces[0].id)
+    expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBeUndefined()
+    const execute = vi.fn()
+    f.store.setState({ executeControl: execute })
+    const { GlobalGoalPatrolControl } = await import('../src/renderer/src/components/GlobalGoalPatrolControl')
+    const control = await render(h(GlobalGoalPatrolControl))
+    await entered.promise
+    await act(async () => release.resolve())
+    await vi.waitFor(() => expect(control.textContent).toContain('Check this review'))
+    expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe(f.values.fragments.globalGoalPatrolOperation)
+    expect(execute).not.toHaveBeenCalled()
+  } finally {
+    release.resolve()
+    await startup
+  }
 })
 
 it('main projection writes preserve all private fragments and a late ACK keeps newer fragment input', async () => {

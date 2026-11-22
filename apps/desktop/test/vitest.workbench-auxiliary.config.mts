@@ -10,6 +10,8 @@ const mutations = {
   'omit-action-ack': ['apps/desktop/src/renderer/src/lib/launcher-state.ts', "await desktopUserFragments.checkpoint('launcher')", 'await Promise.resolve()'],
   'omit-avatar-ack': ['apps/desktop/src/renderer/src/lib/mote-avatar-save-draft.ts', "await desktopUserFragments.checkpoint('moteAvatarSaveDrafts')", 'await Promise.resolve()'],
   'omit-patrol-ack': ['apps/desktop/src/renderer/src/lib/global-goal-patrol-state.ts', "await desktopUserFragments.checkpoint('globalGoalPatrolOperation')", 'await Promise.resolve()'],
+  'wait-for-patrol': ['apps/desktop/src/renderer/src/store.ts', 'initializeMoteFloatingPreferences(), initializeMoteAvatarDrafts()])',
+    "initializeMoteFloatingPreferences(), initializeMoteAvatarDrafts(), import('./lib/desktop-user-state').then(owner => owner.desktopUserFragments.load('globalGoalPatrolOperation', () => {}))])"],
   'omit-note-read': ['apps/desktop/src/renderer/src/store.ts', 'try { await initializeLauncherState() }', 'try { await Promise.resolve() }'],
   'omit-schedule-read': ['apps/desktop/src/renderer/src/lib/schedule-controller.ts', 'try { await initializeLauncherState() }', 'try { await Promise.resolve() }'],
   'omit-progress-read': ['apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx', 'try { await initializeLauncherState() }', 'try { await Promise.resolve() }'],
