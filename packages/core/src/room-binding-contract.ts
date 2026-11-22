@@ -70,9 +70,9 @@ export type RoomBindingRecordedBindInput = RoomBindingTarget & {
 export type RoomBindingBindInput = Omit<RoomBindingRecordedBindInput, 'scope'> & {
   scope: { input: RoomBindingScope['input']; publication: 'future-shared-conversation' }
 }
-export type RoomBindingRecordedRelinkInput = RoomBindingRecordedBindInput & { expectedRevision: number }
+export type RoomBindingRecordedRelinkInput = RoomBindingRecordedBindInput & { expectedRevision: number; retainPublication?: true }
 /** An active unchanged full publication relationship retains its cut; changed or paused relationships take a new cut. */
-export type RoomBindingRelinkInput = RoomBindingBindInput & { expectedRevision: number }
+export type RoomBindingRelinkInput = RoomBindingBindInput & Pick<RoomBindingRecordedRelinkInput, 'expectedRevision' | 'retainPublication'>
 export type RoomBindingNoticeEvent = 'connected' | 'disconnected' | 'paused' | 'resumed' | 'updated'
 export type RoomBindingNotice = { event: RoomBindingNoticeEvent; deliveryOperationId: string }
 export type RoomBindingPauseInput = { operationId: string; bindingId: string; expectedRevision: number }

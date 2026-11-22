@@ -346,6 +346,7 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
         agentSessionId: input.agentSessionId, scope: input.scope, ...(input.inputTarget ? { inputTarget: input.inputTarget } : {}) } as RoomBinding : null
       const continuous = !!before && before.state === 'active' && !before.publicationOrigin && before.scope.publication === 'future-shared-conversation' &&
         sameRoomPublication(before, candidate!) && before.sourceCheckpoints.every(c => equal(c.source, input.expectedSource))
+      if (input.retainPublication && !continuous) refuse('ROOM_BINDING_TARGET_CHANGED')
       const original = continuous ? this.publication(before!) : null
       if (continuous && !original) refuse('ROOM_BINDING_PUBLICATION_UNCONFIRMED')
       const observedCut = await this.cut(input)

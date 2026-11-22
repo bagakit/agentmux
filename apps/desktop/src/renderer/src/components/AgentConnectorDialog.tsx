@@ -403,7 +403,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
   }
   function bind(completeOriginal = false) {
     const native = session.nativeHandle
-    if (!connection || !confirmed && !completeOriginal || native?.kind !== 'provider' || !audience.trim()) return
+    if (!connection || !confirmed && !retainingPublication && !completeOriginal || native?.kind !== 'provider' || !audience.trim()) return
     if (completeOriginal && (!binding || binding.scope.publication !== 'future-native-user-facing' || changingGroup || audience !== binding.externalConversationId)) return
     const previous = relevant.find(intent => (intent.method === 'connection.bind' || intent.method === 'connection.binding.relink') && !recordedRepliesOnly(intent))
     if (previous) { void work(async () => { await inspect(previous) }); return }
@@ -412,7 +412,8 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
       scope: { input: completeOriginal ? binding!.scope.input : scope, publication: 'future-shared-conversation' as const },
       ...(binding && audience === binding.externalConversationId && binding.inputTarget ? { inputTarget: binding.inputTarget } : {}),
       expectedSource: { providerId: native.providerId, nativeSessionId: native.sessionId } }
-    void work(() => execute(binding ? { method: 'connection.binding.relink', input: { ...input, expectedRevision: binding.revision }, target, phase: 'not-dispatched' } : { method: 'connection.bind', input, target, phase: 'not-dispatched' }))
+    void work(() => execute(binding ? { method: 'connection.binding.relink', input: { ...input, expectedRevision: binding.revision,
+      ...(retainingPublication ? { retainPublication: true } : {}) }, target, phase: 'not-dispatched' } : { method: 'connection.bind', input, target, phase: 'not-dispatched' }))
   }
   async function reviewBindingChoice() {
     if (!bindingIntent || (bindingIntent.method !== 'connection.bind' && bindingIntent.method !== 'connection.binding.relink')) return
@@ -491,6 +492,11 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     node?.scrollIntoView({ block: 'nearest' }); node?.focus({ preventScroll: true })
   }, [section, sectionRequest])
   const sameFilters = !!binding && audience === binding.externalConversationId && scope === binding.scope.input
+  const native = session.nativeHandle
+  const retainingPublication = !changingGroup && binding?.state === 'active' && binding.scope.publication === 'future-shared-conversation' &&
+    binding.connectionId === connectionId && !!connection && sameConnectionApplication(binding.application, connection.config.application) &&
+    binding.externalConversationId === audience && binding.executionHostId === target.executionHostId && binding.agentSessionId === target.agentSessionId &&
+    native?.kind === 'provider' && binding.sourceCheckpoints.every(checkpoint => checkpoint.source.providerId === native.providerId && checkpoint.source.nativeSessionId === native.sessionId)
   const connectedAudiences = bindings.filter(item => item.state !== 'detached')
   const audienceReview = <ConnectorSharingMap name={original.name}
     avatar={original.identity ? <ResolvedAgentAvatar {...original.identity} label={original.name} size={32} /> : <AgentIcon size={28} aria-hidden="true" />}
@@ -511,7 +517,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
       <p>Private history stays local. Replies may use the Agent’s existing context.</p>
       <details className="agent-connector-disclosure" aria-label="Context and sharing boundaries"><summary>Context and sharing boundaries</summary>{contextBoundaries}</details>
     </div>
-    {!binding || changingGroup || !sameFilters ? <label className="agent-connector-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />Share the complete new conversation with this group.</label> : null}
+    {!retainingPublication && (!binding || changingGroup || !sameFilters) ? <label className="agent-connector-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />Share the complete new conversation with this group.</label> : null}
     {session.nativeHandle?.kind !== 'provider' ? <p role="status" className="agent-connector-note">The Agent’s conversation source is not confirmed yet. You can keep working locally.</p> : null}
   </section>
   const applicationPeers = (record: ConnectionRecord) => connections.filter(item => sameConnectionApplication(item.config.application, record.config.application))
@@ -720,7 +726,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
         </div><footer className="agent-connector-dialog__footer">
           {!bindingReview && (issue || relevant.length) ? <button className="agent-connector-text-action" disabled={busy} onClick={() => void work(refresh)}>Refresh</button> : null}
           <button className="small-button" onClick={onClose}>{!binding && !detached && !relevant.length ? 'Cancel' : 'Close'}</button>
-          {canCreate ? <button className="primary-button" disabled={busy || creationUnsupported || !connection || !availableForNewGroup(connection) || awaitingCreator || !name.trim() || !!members && !memberType.trim()} onClick={createRoom}>{busy ? 'Creating…' : 'Create group'}</button> : canConnect ? <button className="primary-button" disabled={busy || !connection?.config.enabled || !confirmed || !audience.trim() || session.nativeHandle?.kind !== 'provider'} onClick={() => bind()}>{binding ? audience === binding.externalConversationId ? sameFilters ? 'Reconnect group' : 'Save sharing' : 'Change group' : 'Connect group'}</button> : null}
+          {canCreate ? <button className="primary-button" disabled={busy || creationUnsupported || !connection || !availableForNewGroup(connection) || awaitingCreator || !name.trim() || !!members && !memberType.trim()} onClick={createRoom}>{busy ? 'Creating…' : 'Create group'}</button> : canConnect ? <button className="primary-button" disabled={busy || !connection?.config.enabled || !confirmed && !retainingPublication || !audience.trim() || session.nativeHandle?.kind !== 'provider'} onClick={() => bind()}>{binding ? audience === binding.externalConversationId ? sameFilters ? 'Reconnect group' : 'Save sharing' : 'Change group' : 'Connect group'}</button> : null}
         </footer>
       </Dialog.Content></DocumentOverlayPortal>
   </Dialog.Root>

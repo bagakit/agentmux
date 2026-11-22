@@ -106,8 +106,9 @@ export function parseRoomBindingNotices(value: unknown): import('./room-binding-
 }
 /** Read an original recorded correlation without granting new dispatch eligibility. */
 export function parseRecordedRoomBindingInput<M extends 'connection.bind' | 'connection.binding.relink'>(method: M, value: unknown): M extends 'connection.bind' ? RoomBindingRecordedBindInput : RoomBindingRecordedRelinkInput {
-  const p = object(value, ['operationId', 'bindingId', 'connectionId', 'expectedConnectionRevision', 'externalConversationId', 'scope', 'inputTarget', 'expectedSource', 'executionHostId', 'agentSessionId', 'regionAnchor', ...(method === 'connection.binding.relink' ? ['expectedRevision'] : [])])
-  return { ...target(p), operationId: id(p.operationId), bindingId: id(p.bindingId), connectionId: id(p.connectionId), expectedConnectionRevision: revision(p.expectedConnectionRevision), externalConversationId: text(p.externalConversationId), scope: scope(p.scope), ...(p.inputTarget === undefined ? {} : { inputTarget: inputTarget(p.inputTarget) }), expectedSource: source(p.expectedSource), ...(method === 'connection.binding.relink' ? { expectedRevision: revision(p.expectedRevision) } : {}) } as M extends 'connection.bind' ? RoomBindingRecordedBindInput : RoomBindingRecordedRelinkInput
+  const p = object(value, ['operationId', 'bindingId', 'connectionId', 'expectedConnectionRevision', 'externalConversationId', 'scope', 'inputTarget', 'expectedSource', 'executionHostId', 'agentSessionId', 'regionAnchor', ...(method === 'connection.binding.relink' ? ['expectedRevision', 'retainPublication'] : [])])
+  if (p.retainPublication !== undefined && p.retainPublication !== true) fail()
+  return { ...target(p), operationId: id(p.operationId), bindingId: id(p.bindingId), connectionId: id(p.connectionId), expectedConnectionRevision: revision(p.expectedConnectionRevision), externalConversationId: text(p.externalConversationId), scope: scope(p.scope), ...(p.inputTarget === undefined ? {} : { inputTarget: inputTarget(p.inputTarget) }), expectedSource: source(p.expectedSource), ...(method === 'connection.binding.relink' ? { expectedRevision: revision(p.expectedRevision), ...(p.retainPublication ? { retainPublication: true } : {}) } : {}) } as M extends 'connection.bind' ? RoomBindingRecordedBindInput : RoomBindingRecordedRelinkInput
 }
 export function parseRoomBindingParams<M extends RoomBindingMethod>(method: M, value: unknown): RoomBindingParamsMap[M] {
   if (method === 'connection.binding.inspect') {
@@ -168,6 +169,7 @@ export function parseRoomBindingResult<M extends RoomBindingMethod>(method: M, v
     const b = op.binding
     if (b.bindingId !== expected.bindingId && !op.reused || action !== 'bind' && op.reused) fail()
     if (action === 'bind' || action === 'relink') {
+      if (action === 'relink' && expected.retainPublication && !b.publicationBoundary) fail()
       if (b.publicationOrigin !== undefined || b.connectionId !== expected.connectionId || b.executionHostId !== expected.executionHostId || b.agentSessionId !== expected.agentSessionId || b.externalConversationId !== expected.externalConversationId || JSON.stringify(b.scope) !== JSON.stringify(expected.scope) || !dequal(b.inputTarget, expected.inputTarget) || b.sourceCheckpoints.some(c => JSON.stringify(c.source) !== JSON.stringify(expected.expectedSource)) || action === 'relink' && b.revision !== expected.expectedRevision + 1) fail()
     } else if (['pause', 'resume', 'detach'].includes(action) && (b.state !== ({ pause: 'paused', resume: 'active', detach: 'detached' } as Record<string, string>)[action] || b.revision !== expected.expectedRevision + 1)) fail()
     else if (action === 'inherit') { const i = input as RoomBindingParamsMap['connection.binding.member.inherit']; if (b.revision !== i.expectedBindingRevision || !op.inherited || !dequal(op.inherited.actor, i.actor) || !op.inherited.grants.some(g => dequal(g, i.expectedGrant))) fail() }
