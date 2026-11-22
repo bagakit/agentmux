@@ -205,29 +205,37 @@ export class AgentSessionRecoveryReconciler {
   }
 
   async settleContinuityPostLaunchInput(session: AgentMuxStoredAgentSession, operationId: string): Promise<AgentMuxStoredAgentSession> {
-    const input = session.continuityOperations?.[operationId]?.launchInput
-    if (!input?.key || input.delivery !== 'post-launch' || ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(input.state)) return session
+    const observedInput = session.continuityOperations?.[operationId]?.launchInput
+    if (!observedInput?.key || observedInput.delivery !== 'post-launch' ||
+        ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(observedInput.state)) return session
     const run = await this.ports.runtime.requireCurrentAgentRun(session)
     let nativeSource: { providerId: string; nativeSessionId: string } | undefined
     if (session.nativeActor?.initializationControl) {
       await this.ports.terminal.ensureTerminalFrontendObservation(session)
       const frontend = this.ports.terminal.readFrontendObservation(session.agentSessionId), initialization = frontend?.initialization
       if (!frontend || !sameRun(frontend.run, session.run) || initialization?.phase !== 'ready' || initialization.native.state !== 'confirmed' ||
-        initialization.lifecycleOperationId !== input.lifecycleOperationId || session.nativeHandle?.kind !== 'provider' ||
+        initialization.lifecycleOperationId !== observedInput.lifecycleOperationId || session.nativeHandle?.kind !== 'provider' ||
         session.nativeHandle.providerId !== session.providerId || session.nativeHandle.sessionId !== initialization.native.sessionId) return session
       nativeSource = { providerId: session.providerId, nativeSessionId: initialization.native.sessionId }
     }
     const exact = await this.exactRecoverySession(session, operationId)
     if (!exact) return session
+    const input = exact.continuityOperations?.[operationId]?.launchInput
+    if (!input?.key || input.delivery !== 'post-launch' || ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(input.state)) return exact
     let original = await this.ports.input.inspectAgentPromptSubmission(input.key)
     if (!original && input.state === 'prepared' && run.state.type === 'running') {
       await this.ports.input.deliverPostLaunchPrompt(this.ports.providers.providers.get(session.providerId),
         exact, run, input.lifecycleOperationId, input.prompt, input.message, input.input.submissionId, nativeSource,
-        () => this.assertRecoveryInputCurrent(exact, operationId), input.inputEpoch)
+        { ...optionalInputEpoch(input.inputEpoch), assertCurrent: () => this.assertRecoveryInputCurrent(exact, operationId),
+          assertSession: current => {
+            if (!isDeepStrictEqual(current.continuityOperations?.[operationId]?.launchInput, input)) throw new AgentMuxError(
+              'The original post-launch input is no longer prepared. Inspect its original receipt.', 'AGENT_CONTINUITY_SUPERSEDED')
+          }
+        })
       original = await this.ports.input.inspectAgentPromptSubmission(input.key)
     }
     // No claim is no dispatch evidence. An old unknown plan never creates one.
-    if (!original) return session
+    if (!original) return exact
     let state: 'terminal-confirmed' | 'native-admitted' | 'not-applied' | 'unknown' = 'unknown'
     const claim = original.admission
     if (claim?.intent && isDeepStrictEqual(claim.inputKey, input.key) &&

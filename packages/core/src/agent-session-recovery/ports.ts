@@ -111,8 +111,7 @@ export type AgentSessionRecoveryPorts = {
     message: AgentPromptMessageContent,
     originalSubmissionId?: string,
     requiredNativeSource?: { providerId: string; nativeSessionId: string },
-    assertCurrent?: () => Promise<void>,
-    inputEpoch?: string
+    control?: import('../prompt-submission.js').AgentPostLaunchInputControl
   ): Promise<boolean>;
     recordAcceptedInput(key: AgentPromptInputKey, at: number): Promise<void>;
     recordPromptMessageAfterSideEffect(

@@ -12035,7 +12035,10 @@ export class AgentMuxClient {
         nativeSource = { providerId: handle.providerId, nativeSessionId: handle.sessionId }
       }
       await this.deliverPostLaunchPrompt(provider, current, run, input.lifecycleOperationId,
-        input.prompt, input.message, input.key.submissionId, nativeSource, async () => { await assertCurrent?.(); await this.assertCreationInputCurrent(session, run) }, input.inputEpoch)
+        input.prompt, input.message, input.key.submissionId, nativeSource, {
+          ...optionalInputEpoch(input.inputEpoch),
+          assertCurrent: async () => { await assertCurrent?.(); await this.assertCreationInputCurrent(session, run) }
+        })
       record = await this.inspectAgentPromptSubmission(input.key)
     }
     // Absence of a receipt is absence of knowledge, never a possibly-applied claim.
@@ -12068,8 +12071,7 @@ export class AgentMuxClient {
     message: AgentPromptMessageContent,
     originalSubmissionId?: string,
     nativeSource?: { providerId: string; nativeSessionId: string },
-    assertCurrent?: () => Promise<void>,
-    inputEpoch?: string
+    control?: import('./prompt-submission.js').AgentPostLaunchInputControl
   ): Promise<boolean> {
     if (!text.trim()) return true
     const originalKey = originalSubmissionId ? { kind: 'prompt' as const, agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: originalSubmissionId } : undefined
@@ -12079,7 +12081,7 @@ export class AgentMuxClient {
         if (record) return this.postLaunchPromptConfirmed(record, text, message)
       }
       // Only carrier qualification and submission hold the ordered input lane.
-      const startup = { kind: 'session-conversation', expectedRun: session.run, ...optionalInputEpoch(inputEpoch) } as const
+      const startup = { kind: 'session-conversation', expectedRun: session.run, ...optionalInputEpoch(control?.inputEpoch) } as const
       for (;;) {
         const renderObservation = new AbortController()
         try {
@@ -12091,13 +12093,13 @@ export class AgentMuxClient {
               originalSubmissionId ?? `launch-prompt:${lifecycleOperationId}`,
               text,
               managedPlan ?? provider.planPromptInput(text),
-              originalKey ? { expectedRun: session.run, afterSubmissionId: null, ...optionalInputEpoch(inputEpoch) } : agentPromptCondition(session),
+              originalKey ? { expectedRun: session.run, afterSubmissionId: null, ...optionalInputEpoch(control?.inputEpoch) } : agentPromptCondition(session),
               undefined, undefined, false, renderObservation.signal, undefined, message,
               undefined, undefined, undefined, undefined, originalKey,
               {
                 ...(originalKey ? { onlyIfUnclaimed: true } : {}),
                 ...(nativeSource ? { requiredNativeSource: nativeSource } : {}),
-                ...(assertCurrent ? { authority: { assertCurrent } } : {}),
+                ...(control ? { authority: control } : {}),
                 assertTerminalStartup: selected => {
                   if (this.nativeSessionStarting(selected, startup)) throw new TerminalStartupPending()
                 }

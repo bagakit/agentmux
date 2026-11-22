@@ -245,9 +245,13 @@ export type AgentPromptInputAuthority = Readonly<{
   /** Structured attribution from the trusted Host context; never supplied by prompt text. */
   externalAuthor?: import('./external-author.js').AgentExternalMessageAuthor
   assertCurrent(): Promise<void>
+  /** Recheck an exact producer restriction against the Store's current Session. */
+  assertSession?(current: AgentMuxStoredAgentSession): void
   /** Original input ownership, separate from a completed unary observation. */
   retainForAcceptedInput?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority']
 }>
+
+export type AgentPostLaunchInputControl = Pick<AgentPromptInputAuthority, 'assertCurrent' | 'assertSession'> & { inputEpoch?: string }
 
 /** Private producer restrictions, never a public prompt option or reusable grant. */
 export type AgentPromptInputControl = {
@@ -638,6 +642,7 @@ export class AgentPromptSubmissionCoordinator {
         let next: AgentMuxStoredAgentSession
         try {
           control?.recoveryInput?.assertSession(stored)
+          control?.authority?.assertSession?.(stored)
           next = update(stored)
         }
         catch (error) {
@@ -753,6 +758,7 @@ export class AgentPromptSubmissionCoordinator {
         await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
           assertInteraction(stored)
           control.recoveryInput?.assertSession(stored)
+          control.authority?.assertSession?.(stored)
           if (!inputAttempted) assertRestoredClaimCurrent(stored)
           const admission = stored.promptCompletionAdmission
           if (admission?.transport === 'native' || admission?.transport === 'launch' || admission?.submissionId !== submissionId ||
@@ -1009,10 +1015,11 @@ export class AgentPromptSubmissionCoordinator {
             'The original input fence changed before automatic admission. Ordinary input remains available.', 'AGENT_COMPLETION_CHANGED')
           // Provider/Runtime reads can yield to an accepted recovery cancellation.
           await observeInput(diagnostic, 'input-authority', async () => { await control?.authority?.assertCurrent() })
-          if (futureInitialIdle || control?.recoveryInput) await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
+          if (futureInitialIdle || control?.recoveryInput || control?.authority?.assertSession) await this.deps.updateExactAgentSession(session.agentSessionId, session.run, stored => {
             assertInteraction(stored)
             assertRestoredClaimCurrent(stored)
             control?.recoveryInput?.assertSession(stored)
+            control?.authority?.assertSession?.(stored)
             if (!isDeepStrictEqual(stored.promptCompletionAdmission, record.admission)) throw new AgentMuxError('The original native input claim changed.', 'STALE_AGENT_SESSION')
             return stored
           }, expectedFutureIntent?.intentId, control?.authority?.binding)
