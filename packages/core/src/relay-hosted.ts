@@ -215,11 +215,19 @@ export async function connectRelayHostedClient<P extends AgentMuxHostedSessionPr
 /** Open one new Hosted workface using an already paired key and saved offers. */
 export async function openRelayHostedWorkface<P extends AgentMuxHostedSessionProjection = 'full'>(
   options: Omit<RelayHostedConnection<P>, 'readSameOriginDescription'> & {
-    keyPair: KeyPair; observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void
+    keyPair: KeyPair; savedOffers?: readonly import('@agentmux/relay/offer').ConnectionOffer[]
+    observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void
   }
 ) {
   const offer = parseConnectionOffer(options.offer)
-  const routes = createHostedRelayRoutes({ ...options, offer }, options.observeOpeningFailures)
+  const savedRelays = options.savedOffers?.map(value => {
+    const saved = parseConnectionOffer(value)
+    if (saved.serverId !== offer.serverId || saved.daemonPublicKeyB64 !== offer.daemonPublicKeyB64) {
+      throw new AgentMuxError('The saved offers belong to different original devices.', 'RUNTIME_OWNER_MISMATCH')
+    }
+    return saved.relay
+  })
+  const routes = createHostedRelayRoutes({ ...options, offer }, options.observeOpeningFailures, savedRelays)
   const opened = await openRelayHostedClient({ ...options, offer }, routes)
   return { ...opened, failures: routes.takeOpeningFailures(), readCurrentWorkface: routes.readCurrentWorkface }
 }

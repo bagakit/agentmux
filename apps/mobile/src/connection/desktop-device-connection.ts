@@ -1,5 +1,5 @@
 import { openRelayHostedWorkface } from '@agentmux/core/relay-hosted'
-import { MAX_ALTERNATE_RELAYS, parseConnectionOfferUrl, type ConnectionOffer } from '@agentmux/relay/offer'
+import { parseConnectionOfferUrl, type ConnectionOffer } from '@agentmux/relay/offer'
 import type { KeyPair } from '@agentmux/relay/e2ee'
 import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 
@@ -15,18 +15,21 @@ export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, k
   observeOpeningFailures: (failures: ConnectionFailure<number>[]) => void) {
   const [primary, ...backups] = opening.paths
   if (!primary) throw new Error('Choose a saved device connection.')
-  const alternateRelays: ConnectionOffer['relay'][] = []
+  const savedOffers: ConnectionOffer[] = []
   const originalPosition = [0]
-  for (const [index, { offer: { relay } }] of backups.entries()) {
-    if (alternateRelays.length === MAX_ALTERNATE_RELAYS) break
-    if ([primary.offer.relay, ...alternateRelays].some(saved => saved.endpoint === relay.endpoint && saved.useTls === relay.useTls)) continue
-    alternateRelays.push(relay)
+  const address = ({ relay }: ConnectionOffer) => JSON.stringify([relay.useTls, relay.endpoint])
+  const seen = new Set([address(primary.offer)])
+  for (const [index, { offer }] of backups.entries()) {
+    const key = address(offer)
+    if (seen.has(key)) continue
+    seen.add(key)
+    savedOffers.push(offer)
     originalPosition.push(index + 1)
   }
   const originalFailures = (failures: ConnectionFailure<number>[]) =>
     failures.map(failure => ({ ...failure, candidate: originalPosition[failure.candidate]! }))
   const { client, relay, failures, readCurrentWorkface } = await openRelayHostedWorkface({
-    offer: { ...primary.offer, alternateRelays },
+    offer: primary.offer, savedOffers,
     keyPair, signal, sessions: 'summary', ...(opening.expectedRuntimeId ? { expectedRuntimeId: opening.expectedRuntimeId } : {}),
     observeOpeningFailures: failures => observeOpeningFailures(originalFailures(failures)),
   })

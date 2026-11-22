@@ -65,6 +65,7 @@ const unavailable = () => new AgentMuxError('No known Relay address currently co
 const WORKFACE_PROGRESS_WAIT_MS = 2_000
 const CARRIER_CHECK_MS = 2_000
 const MAX_STANDBY_RECHECK_WAIT_MS = 8_000
+const CONCURRENT_WORKFACE_CHECKS = 4
 type RelayAddress = ConnectionOffer['relay']
 const sameAddress = (left: RelayAddress, right: RelayAddress) => left.endpoint === right.endpoint && left.useTls === right.useTls
 const addressKey = (relay: RelayAddress) => JSON.stringify([relay.useTls, relay.endpoint])
@@ -78,6 +79,23 @@ async function waitForCarrierCheck(delay: number, signal: AbortSignal) {
   finally { clearTimeout(timer) }
 }
 
+async function firstWorkfaceRelay<T>(addresses: readonly RelayAddress[], limit: number, signal: AbortSignal,
+  check: (address: RelayAddress, signal: AbortSignal) => Promise<T>): Promise<T> {
+  const errors: unknown[] = []
+  let next = 0
+  async function probe() {
+    while (next < addresses.length) {
+      signal.throwIfAborted()
+      const index = next++
+      try { return await check(addresses[index]!, AbortSignal.any([signal, AbortSignal.timeout(CARRIER_CHECK_MS)])) }
+      catch (error) { errors[index] = error }
+    }
+    throw unavailable()
+  }
+  try { return await Promise.any(Array.from({ length: Math.min(limit, addresses.length) }, probe)) }
+  catch { signal.throwIfAborted(); throw new AggregateError(errors) }
+}
+
 export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
   readSameOriginDescription?: (signal: AbortSignal) => Promise<ConnectionOffer>
 }
@@ -85,7 +103,7 @@ export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
 /** Selects only a carrier. The Hosted client retains the consumer, leases and reconnect policy. */
 export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...offer }, readSameOriginDescription,
   keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions,
-  observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void): Omit<AgentMuxRpcRelayClient, 'open'> & {
+  observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void, savedRelays?: RelayAddress[]): Omit<AgentMuxRpcRelayClient, 'open'> & {
     open(request: JSONRPCRequest, onFrame: (frame: unknown) => Error | void,
       onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean): Promise<HostedRelayReader>
     pinRuntime(runtimeId: string): void
@@ -112,7 +130,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   const refusedWorkfaceReaders = new Set<string>()
   const recentlyDisconnected = new Map<string, number>()
   let checking: Promise<typeof current> | undefined
-  let alternates = offered ?? []
+  let alternates = savedRelays ?? offered ?? []
   let reading: Promise<void> | undefined
   let qualifyCarrier = readRuntime
   const approved = [offer.relay, ...alternates]
@@ -196,17 +214,17 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const eligible = candidates.filter(canReadWorkface)
     if (eligible.length === 0) return undefined
     const checking = new AbortController()
-    const lifetime = AbortSignal.any([signal, checking.signal, AbortSignal.timeout(CARRIER_CHECK_MS)])
+    const lifetime = AbortSignal.any([signal, checking.signal])
     try {
-      return await Promise.any(eligible.map(async address => {
+      return await firstWorkfaceRelay(eligible, CONCURRENT_WORKFACE_CHECKS, lifetime, async (address, probeSignal) => {
         // A scoped read on the original device and exact Runtime fence never opens a second directory.
-        try { await readWorkface(relayFor(address), fence, lifetime) }
+        try { await readWorkface(relayFor(address), fence, probeSignal) }
         catch (error) {
-          if (!signal.aborted && !checking.signal.aborted) recordReadFailure(address, 'workface-access', lifetime.aborted ? lifetime.reason : error)
+          if (!lifetime.aborted) recordReadFailure(address, 'workface-access', probeSignal.aborted ? probeSignal.reason : error)
           throw error
         }
         return address
-      }))
+      })
     } catch (error) {
       if (!(error instanceof AggregateError)) throw error
       return undefined
@@ -310,18 +328,19 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       const readSignal = AbortSignal.any([lifetime, probing.signal])
       let selected: RelayAddress | undefined
       try {
-        const { address, runtimeId: original } = await Promise.any([offer.relay, ...alternates].map(async (address, index) => {
-          if (index !== 0) await readyForAlternates
+        const qualify = async (address: RelayAddress, probeSignal: AbortSignal) => {
           try {
-            readSignal.throwIfAborted()
-            const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal,
-              (phase, error) => { if (!readSignal.aborted) recordReadFailure(address, phase, error) })
+            probeSignal.throwIfAborted()
+            const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, probeSignal,
+              (phase, error) => { if (!readSignal.aborted) recordReadFailure(address, phase, probeSignal.aborted ? probeSignal.reason : error) })
             return { address, runtimeId }
           } catch (error) {
-            if (index === 0) startAlternates()
             throw new Error(address.endpoint + ' · ' + (error instanceof Error ? error.message : String(error)))
           }
-        }))
+        }
+        const primary = qualify(offer.relay, readSignal).catch(error => { startAlternates(); throw error })
+        const standby = readyForAlternates.then(() => firstWorkfaceRelay(alternates, CONCURRENT_WORKFACE_CHECKS - 1, readSignal, qualify))
+        const { address, runtimeId: original } = await Promise.any([primary, standby])
         lifetime.throwIfAborted()
         selected = address
         current = { address }
@@ -330,7 +349,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
         return original
       } catch (error) {
         lifetime.throwIfAborted()
-        if (error instanceof AggregateError) throw new AgentMuxError(error.errors.map((cause: Error) => cause.message).join('\n'), 'CONTROL_UNAVAILABLE')
+        if (error instanceof AggregateError) throw new AgentMuxError(error.errors.flatMap(cause => cause instanceof AggregateError ? cause.errors : [cause])
+          .map((cause: Error) => cause.message).join('\n'), 'CONTROL_UNAVAILABLE')
         throw error
       } finally {
         clearTimeout(grace)
