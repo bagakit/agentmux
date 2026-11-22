@@ -13,6 +13,8 @@ export type { AgentMuxScheduleDefinition, RecurringScheduleTiming, SavedSchedule
 
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const BUILT_IN_PLUGIN_ID = 'agentmux.builtins'
+// Bind the public, mutable SDK declaration to the schedules loaded from the bundled resource.
+const bundledScheduleDigests = new WeakMap<AgentMuxPlugin, string>()
 
 /** A Skill contributed by a plugin. The host decides how its content is surfaced. */
 export type AgentMuxPluginSkill = {
@@ -154,7 +156,12 @@ export class AgentMuxPluginRegistry {
       throw new AgentMuxError(`AgentMux plugin already registered: ${plugin.id}`, 'DUPLICATE_PLUGIN')
     }
     const schedules = (plugin.schedules ?? []).map(schedule => parseScheduleDefinition(schedule))
-    if (plugin.id !== BUILT_IN_PLUGIN_ID && schedules.some(schedule => schedule.management))
+    const bundledDigest = bundledScheduleDigests.get(plugin)
+    const official = plugin.id === BUILT_IN_PLUGIN_ID && bundledDigest !== undefined &&
+      bundledDigest === continuousProgressRequestDigest([plugin.version, schedules])
+    if (plugin.id === BUILT_IN_PLUGIN_ID && !official)
+      throw new AgentMuxError('This plugin ID is reserved for the bundled catalog. Use a unique ID for an external plugin.', 'INVALID_PLUGIN_MANIFEST')
+    if (!official && schedules.some(schedule => schedule.management))
       throw new AgentMuxError('Managed schedules require the official catalog source.', 'INVALID_PLUGIN_MANIFEST')
     if (schedules.length && plugin.version.length > 128) throw new AgentMuxError('Schedule plugin version is too long.', 'INVALID_PLUGIN_MANIFEST')
     for (const skill of plugin.skills ?? []) {
@@ -175,8 +182,8 @@ export class AgentMuxPluginRegistry {
       const { id, title, description, defaultTiming, prompt } = definition
       const entry: ScheduleCatalogEntry = { title, description, defaultTiming,
         reference: { pluginId: plugin.id, version: version ?? plugin.version, scheduleId: id, digest: continuousProgressRequestDigest(definition) },
-        source: plugin.id === BUILT_IN_PLUGIN_ID ? 'official' : 'third-party',
-        category: category ?? (plugin.id === BUILT_IN_PLUGIN_ID ? 'general' : 'scenario'),
+        source: official ? 'official' : 'third-party',
+        category: category ?? (official ? 'general' : 'scenario'),
         ...(management ? { management } : {}), ...(preview ? { preview } : {}) }
       return [id, { entry, prompt }]
     })))
@@ -237,7 +244,9 @@ export function createBuiltInAgentMuxPlugin(): AgentMuxPlugin {
   const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution)
   if (officialScheduleCatalog.length !== 1 || official?.id !== BUILT_IN_PLUGIN_ID)
     throw new AgentMuxError('The bundled Schedule catalog has an invalid identity.', 'INVALID_PLUGIN_MANIFEST')
-  return { ...official, providers: BUILT_IN_AGENT_PROVIDERS }
+  const plugin = { ...official, providers: BUILT_IN_AGENT_PROVIDERS }
+  bundledScheduleDigests.set(plugin, continuousProgressRequestDigest([official.version, official.schedules]))
+  return plugin
 }
 
 export function createDefaultAgentMuxPluginRegistry(
