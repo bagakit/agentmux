@@ -34,8 +34,7 @@ const rendererPid = 18
 function samples(durationMs, rss = 870_000) {
   return Array.from({ length: durationMs / 200 + 1 }, (_, index) => ({
     elapsedMs: index * 200, documentPid: rendererPid, documentGeneration: 0,
-    metrics: [{ pid: 71, type: 'Tab', workingSetKiB: 3_500_000 }, { pid: rendererPid, type: 'Tab', workingSetKiB: rss },
-      { pid: 80, type: 'Browser', workingSetKiB: 6_000_000 }]
+    workingSetKiB: rss
   }))
 }
 const evidence = {
@@ -50,13 +49,13 @@ const evidence = {
 
 function check(evaluate) {
   const result = evaluate(evidence)
-  assert.equal(result.status, 'passed', 'A larger unrelated Renderer and Browser must not determine the scoped result')
+  assert.equal(result.status, 'passed')
   assert.equal(result.capacity.status, 'matched')
   assert.equal(evaluate({ ...evidence, hostMemoryBytes: 48 * 1024 ** 3 }).capacity.status, 'unmatched')
   assert.equal(evaluate({ ...evidence, warm: samples(warmMs, 1024 ** 2), activity: samples(activityMs, 1536 * 1024) }).status, 'passed')
   assert.equal(evaluate({ ...evidence, warm: samples(warmMs, 1024 ** 2 + 1) }).status, 'budget-exceeded', 'Warm excess must fail')
   const peak = samples(activityMs)
-  peak[5].metrics[1].workingSetKiB = 1536 * 1024 + 1
+  peak[5].workingSetKiB = 1536 * 1024 + 1
   assert.equal(evaluate({ ...evidence, activity: peak }).status, 'budget-exceeded', 'A single real activity peak must fail')
   assert.equal(evaluate({ ...evidence, restoredTabs: 4 }).status, 'coverage-missing', 'A lightweight workface must not pass')
   const inactive = structuredClone(evidence)
@@ -66,6 +65,11 @@ function check(evaluate) {
   assert.equal(evaluate({ ...evidence, activityFinishedMs: activityMs + 500 }).status, 'coverage-missing', 'Actions beyond the measured window must not pass')
   assert.equal(evaluate({ ...evidence, warm: [] }).status, 'coverage-missing')
   assert.equal(evaluate({ ...evidence, warm: samples(warmMs - 800) }).status, 'coverage-missing')
+  const missingWorkingSet = samples(warmMs)
+  missingWorkingSet[6].workingSetKiB = null
+  assert.equal(evaluate({ ...evidence, warm: missingWorkingSet }).status, 'coverage-missing')
+  missingWorkingSet[6].workingSetKiB = 900_000.5
+  assert.equal(evaluate({ ...evidence, warm: missingWorkingSet }).status, 'coverage-missing')
   const changedDocument = samples(warmMs)
   changedDocument[6].documentPid++
   assert.equal(evaluate({ ...evidence, warm: changedDocument }).status, 'coverage-missing', 'A missing original document PID cut must not pass')
@@ -77,7 +81,6 @@ function check(evaluate) {
 
 check(original.evaluateRepresentativeResourceBudget)
 const mutants = [
-  ['process rollup', 'metrics.filter((metric) => metric.pid === rendererPid)', 'metrics.filter((metric) => metric.type === "Tab").slice(0, 1)', 'larger unrelated Renderer'],
   ['diagnostic-only budget', 'maxWorkingSetKiB > limitKiB', 'false', 'Warm excess'],
   ['small topology', 'restoredTabs === REPRESENTATIVE_TAB_COUNT', 'restoredTabs > 0', 'lightweight workface'],
   ['idle originals', 'run.warmOutputBytes > run.warmStartOutputBytes', 'run.warmOutputBytes >= run.warmStartOutputBytes', 'Idle background Runs'],
@@ -91,16 +94,46 @@ for (const [name, before, after, assertion] of mutants) {
   assert.throws(() => check(mutated.evaluateRepresentativeResourceBudget), { name: 'AssertionError', message: new RegExp(assertion) }, name)
 }
 
-const sampleSource = declaration(measure, 'sampleWindow')
-let clock = 0, pid = rendererPid
-const sampleWindow = new AsyncFunction('app', 'delay', 'performance', 'REPRESENTATIVE_SAMPLE_INTERVAL_MS',
-  transpile(sampleSource) + '\nreturn sampleWindow')
-const collector = await sampleWindow({ getAppMetrics: () => [{ pid, type: 'Tab', memory: { workingSetSize: 900_000 } }] },
-  async millis => { clock += millis; pid++ }, { now: () => clock }, 200)
-const collected = []
-await collector({ webContents: { getOSProcessId: () => pid } }, collected, 400, () => Number(clock >= 400))
-assert.deepEqual(collected.map(item => [item.elapsedMs, item.documentPid, item.documentGeneration, item.metrics[0].workingSetKiB]),
-  [[0, rendererPid, 0, 900_000], [200, rendererPid + 1, 0, 900_000], [400, rendererPid + 2, 1, 900_000]])
+const sampleSource = [declaration(measure, 'rendererWorkingSetKiB'), declaration(measure, 'sampleWindow')].join('\n')
+async function checkSampler(source) {
+  const sampleWindow = new AsyncFunction('app', 'delay', 'performance', 'REPRESENTATIVE_SAMPLE_INTERVAL_MS',
+    transpile(source) + '\nreturn sampleWindow')
+  const metric = (pid, type, workingSetSize) => ({ pid, type, memory: { workingSetSize } })
+  const unrelated = Array.from({ length: 250 }, (_, index) => metric(1000 + index, index % 2 ? 'Tab' : 'Browser', 3_500_000))
+  let clock = 0
+  const app = { getAppMetrics: () => [...unrelated, ...observed[clock / 200]] }
+  const observed = [
+    [metric(rendererPid, 'Tab', 900_000)],
+    [metric(rendererPid + 1, 'Renderer', 1_000_000)],
+    [metric(rendererPid + 2, 'Tab', 900_000), metric(rendererPid + 2, 'Tab', 900_000)],
+    [metric(rendererPid + 3, 'Browser', 900_000)],
+    []
+  ]
+  const collector = await sampleWindow(app, async millis => { clock += millis }, { now: () => clock }, 200)
+  const collected = []
+  await collector({ webContents: { getOSProcessId: () => rendererPid + clock / 200 } }, collected, 800, () => Number(clock >= 400))
+  assert.deepEqual(collected.slice(0, 2), [
+    { elapsedMs: 0, documentPid: rendererPid, documentGeneration: 0, workingSetKiB: 900_000 },
+    { elapsedMs: 200, documentPid: rendererPid + 1, documentGeneration: 0, workingSetKiB: 1_000_000 }
+  ], 'Keep only the exact Renderer sample')
+  assert.deepEqual(collected.slice(2), [
+    { elapsedMs: 400, documentPid: rendererPid + 2, documentGeneration: 1, workingSetKiB: null },
+    { elapsedMs: 600, documentPid: rendererPid + 3, documentGeneration: 1, workingSetKiB: null },
+    { elapsedMs: 800, documentPid: rendererPid + 4, documentGeneration: 1, workingSetKiB: null }
+  ], 'Reject duplicate, wrong-role and missing Renderer rows')
+}
+
+await checkSampler(sampleSource)
+const samplerMutants = [
+  ['candidate.pid !== documentPid', 'candidate.type === "Browser"', 'Keep only the exact Renderer sample'],
+  ['if (renderer) return null', 'if (renderer) break', 'Reject duplicate, wrong-role and missing Renderer rows'],
+  ['renderer && /^(?:Tab|Renderer)$/i.test(renderer.type)', 'renderer', 'Reject duplicate, wrong-role and missing Renderer rows'],
+  ['workingSetKiB: rendererWorkingSetKiB(documentPid)', 'workingSetKiB: rendererWorkingSetKiB(documentPid), metrics: app.getAppMetrics()', 'Keep only the exact Renderer sample']
+]
+for (const [before, after, assertion] of samplerMutants) {
+  assert.equal(sampleSource.split(before).length, 2, 'Expected one Renderer sampler mutation target')
+  await assert.rejects(() => checkSampler(sampleSource.replace(before, after)), { name: 'AssertionError', message: new RegExp(assertion) })
+}
 
 const fixture = 'private-fixture.json'
 const reportPath = 'private-report.json'
@@ -202,4 +235,4 @@ const root = JSON.parse(await read('../../../package.json'))
 const desktop = JSON.parse(await read('../package.json'))
 assert.match(root.scripts['test:resources'], /measure:desktop/u)
 assert.match(desktop.scripts['measure:desktop'], /measure-desktop-resources\.mjs/u)
-console.log(`Representative resource budget and product wiring passed. ${mutants.length + 1} source mutants were rejected.`)
+console.log(`Representative resource budget and product wiring passed. ${mutants.length + samplerMutants.length + 1} source mutants were rejected.`)
