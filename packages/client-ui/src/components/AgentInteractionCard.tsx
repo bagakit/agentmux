@@ -27,6 +27,7 @@ const defaultLabels = {
   permission: 'Agent permission request', native: 'Agent interaction needs native confirmation'
 }
 const defaultRecoveryLabels = {
+  retryAnswers: 'Use “Send answers” to retry.',
   receiptUnconfirmed: 'Response receipt association is unconfirmed. Check the original operation before retrying.',
   inspectionUnavailable: 'Original-operation inspection is unavailable here. Delivery remains unconfirmed.',
   writeAlongsideOptions: 'Or write an answer', writeAnswer: 'Your answer', sendAnswers: 'Send answers', decline: 'Decline'
@@ -153,6 +154,11 @@ export function AgentInteractionCard({
   const completed = activeReceipt !== null && receiptPhase === 'completed' && agentInteractionRequestsMatch(request, activeReceipt.expectedRequest)
   const awaitingReceipt = phase === 'awaiting' || retainedReceipt !== null
   const reason = responseUnavailableReason ?? (request.kind === 'question' ? request.responseUnavailableReason : undefined)
+  const hasQuestionForm = request.kind === 'question' &&
+    (request.canDecline || request.questions.length > 1 || request.questions.some(question => question.acceptsText))
+  const retryHint = !hasQuestionForm ? labels.retry
+    : originalResponse.current?.kind === 'question' && originalResponse.current.outcome === 'answered'
+      ? labels.retryAnswers ?? defaultRecoveryLabels.retryAnswers : null
   const status = readOnly ? labels.readOnly
     : phase === 'sending' ? labels.sending
     : awaitingReceipt ? completed ? labels.completed
@@ -170,7 +176,9 @@ export function AgentInteractionCard({
       {activeReceipt && renderReceipt ? renderReceipt(activeReceipt) : null}
     </div>}
     {retainedReceipt === null && receiptUnconfirmed ? <p className="agent-interaction__error" role="status" aria-live="polite">{labels.receiptUnconfirmed ?? defaultRecoveryLabels.receiptUnconfirmed}</p> : null}
-    {failure ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure} {phase === 'idle' ? labels.retry : null}</p> : null}
+    {failure ? <p className="agent-interaction__error" role="status" aria-live="polite">{failure}
+      {phase === 'idle' && retryHint ? <><br />{retryHint}</> : null}
+    </p> : null}
     {needsInspection ? <div className="agent-interaction__actions">
       {onInspect ? <button type="button" onClick={() => void inspect(operation.current!)}>{labels.inspect}</button>
         : <p className="agent-interaction__source-notice" role="status">{labels.inspectionUnavailable ?? defaultRecoveryLabels.inspectionUnavailable}</p>}
@@ -288,7 +296,7 @@ export function AgentInteractionCard({
     </>)
   }
 
-  if (request.canDecline || request.questions.length > 1 || request.questions.some(question => question.acceptsText)) {
+  if (hasQuestionForm) {
     return card(<NativeQuestionForm key={questionForm.revision} request={request} disabled={unavailable}
       answers={questionForm.answers} onAnswer={answer => setQuestionForm(current => ({
         ...current, answers: new Map(current.answers).set(answer.questionId, answer)
