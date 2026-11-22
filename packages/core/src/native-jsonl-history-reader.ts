@@ -103,6 +103,7 @@ export class NativeJsonlHistoryReader {
   private readonly identity: { dev: number; ino: number }
   private position: number
   private cut: number
+  private discardedTailSize: number | undefined
   private lastRecordEnd: number | undefined
   private forwardPosition = 0
   private lastForwardStart: number | undefined
@@ -231,7 +232,7 @@ export class NativeJsonlHistoryReader {
     }
   }
 
-  async prepareRecovery(convert: (row: Record<string, unknown>, start: number) => NativeHistoryItem | null | Promise<NativeHistoryItem | null>,
+  async prepareRecovery(convert: (row: Record<string, unknown>, start: number, end: number) => NativeHistoryItem | null | undefined | Promise<NativeHistoryItem | null | undefined>,
     stable: ((row: Record<string, unknown>) => boolean) | undefined, original: string): Promise<void> {
     if (this.snapshotCursor?.recovery) { await this.openRecoveryIndex(); return }
     if (!this.snapshotLease || !this.snapshotCursor || !stable) return failure('SOURCE_REPAIR_REQUIRED', 'This original source lacks qualified stable recovery identities.')
@@ -284,7 +285,9 @@ export class NativeJsonlHistoryReader {
       this.forwardPosition = 0
       for (;;) {
         const entry = await this.readNext(); if (!entry) break
-        const item = await convert(entry.value, entry.start); if (!item) continue
+        const item = await convert(entry.value, entry.start, entry.end)
+        if (item === undefined) return failure('SOURCE_REPAIR_REQUIRED', 'The frozen range ends before this original record can be classified for publication.')
+        if (!item) continue
         // A positional ID or open semantic relation cannot be silently reinterpreted
         // after a rewrite. This does not block ordinary source reads or input.
         const publicCandidate = ['assistant-message', 'user-message'].includes(item.kind) && item.contentParts.some(part => part.contentEligibility === 'public') || !!item.questionRequest || !!item.questionAnswers || item.turnOutcome?.status === 'failed' || item.contentParts.some(part => part.kind === 'resource' && part.contentEligibility === 'public')
@@ -472,6 +475,7 @@ export class NativeJsonlHistoryReader {
       if (recordEnd === start) continue
       const value = await this.parseRange(start, recordEnd, !terminated && end === this.cut && this.permitsPartialTail)
       if (value === null) {
+        this.discardedTailSize = end
         this.cut = start
         this.head = ''; this.tail = ''
         continue
@@ -513,6 +517,11 @@ export class NativeJsonlHistoryReader {
       const record = await this.readNext()
       return record?.start === start ? record : null
     } finally { this.forwardPosition = original; this.lastForwardStart = originalLastStart }
+  }
+
+  /** A bounded read or retained image can end before the original writer's last record. */
+  async atOriginalEnd(): Promise<boolean> {
+    return !this.snapshotLease && (await this.file.stat()).size === (this.discardedTailSize ?? this.cut)
   }
 
   /** Inspect the original record immediately before the validated changes cut.
@@ -613,6 +622,7 @@ export class NativeJsonlHistoryReader {
     const upper = this.forwardPosition
     if (lower > upper) return failure('INVALID_CURSOR', 'The original upper cut precedes the lower cut.')
     this.cut = upper; this.position = Math.min(this.position, upper); this.forwardPosition = lower
+    this.discardedTailSize = undefined
     this.head = ''; this.tail = ''; this.cache = Buffer.alloc(0); this.forwardCache = Buffer.alloc(0)
     await this.verifyUnchanged()
   }
@@ -703,7 +713,7 @@ const RECORD_DIGEST_READ_BYTES = 1024 * 1024
 
 /** Physical append iteration is shared; the original Provider alone interprets each row. */
 export async function readNativeConversationChanges(reader: NativeJsonlHistoryReader, context: ProviderConversationChangesContext,
-  convert: (row: Record<string, unknown>, start: number) => NativeHistoryItem | null | Promise<NativeHistoryItem | null>,
+  convert: (row: Record<string, unknown>, start: number, end: number) => NativeHistoryItem | null | undefined | Promise<NativeHistoryItem | null | undefined>,
   /** The Provider supplies record identity so returned original bytes can carry digests. */
   identify?: (row: Record<string, unknown>, start: number) => string | null,
   stable?: (row: Record<string, unknown>) => boolean): Promise<ProviderConversationChangesPage> {
@@ -715,11 +725,14 @@ export async function readNativeConversationChanges(reader: NativeJsonlHistoryRe
   else await reader.seekChanges(context.after, context.tail === true)
   if (context.through !== undefined) await reader.limitChanges(context.through)
   const items: AgentSessionHistoryItem[] = [], digests: Record<string, string> = {}, identities: Record<string, 'protocol' | 'position'> = {}
-  let bytes = 0
+  let bytes = 0, awaitingAppend = false
   if (!context.tail && !context.head) for (let scanned = 0; scanned < context.limit; scanned++) {
     const entry = await reader.readNext()
     if (!entry) break
-    const original = await convert(entry.value, entry.start)
+    const original = await convert(entry.value, entry.start, entry.end)
+    // A Provider recognized the original row but needs its next saved record.
+    // Keep this physical position and wait for a source notification.
+    if (original === undefined) { reader.repeatNext(); awaitingAppend = true; break }
     if (!original) continue
     if (!await reader.recoveredItemAccepted(original.id, entry.start)) continue
     const item = await reader.materializeItem(original), size = Buffer.byteLength(JSON.stringify(item))
@@ -734,5 +747,5 @@ export async function readNativeConversationChanges(reader: NativeJsonlHistoryRe
     if (identify) digests[item.id] = await reader.recordDigest(entry)
   }
   const recoveryRange = await reader.recoveryRange()
-  return { source: context.source, items, ...(recoveryRange ? { recoveryRange } : {}), ...(identify ? { digests } : {}), ...(stable ? { identities } : {}), cursor: await reader.changesCursor(), more: context.tail || context.head ? false : await reader.hasMoreChanges() }
+  return { source: context.source, items, ...(recoveryRange ? { recoveryRange } : {}), ...(identify ? { digests } : {}), ...(stable ? { identities } : {}), cursor: await reader.changesCursor(), more: context.tail || context.head || awaitingAppend ? false : await reader.hasMoreChanges() }
 }

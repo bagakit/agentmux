@@ -3743,11 +3743,13 @@ export class AgentMuxClient {
       const { session, provider, handle, executorOptions: options } = binding
       if (source.providerId !== session.providerId || source.nativeSessionId !== handle.sessionId) throw new AgentMuxError('The exact native record belongs to another original source.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
       if (!provider.readSessionHistoryRecord) throw new AgentMuxError('This Provider cannot locate the exact recorded version. The original source remains readable.', 'AGENT_SESSION_HISTORY_RECORD_UNSUPPORTED')
-      const contentSigningSecret = (await read(this.store.readMetadata(agentSessionId)))?.hookToken
+      const metadata = await read(this.store.readMetadata(agentSessionId))
+      const contentSigningSecret = metadata?.hookToken
       const nativeSnapshotSecret = invocation.nativeSnapshotCursor?.startsWith('nsc1.') ? await read(this.nativeSnapshotSecret(false)) : undefined
       const originalSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
       const item = await read(provider.readSessionHistoryRecord({ agentSessionId, source: originalSource, recordId, ...(nativeSnapshotSecret ? { nativeSnapshotSecret, nativeSnapshotDirectory: join(this.agentSessionStorePath() ? dirname(this.agentSessionStorePath()!) : this.kernel.stateDirectory, 'native-source-snapshots'), nativeSnapshotCursor: invocation.nativeSnapshotCursor! } : {}), ...(invocation.turnId === undefined ? {} : { turnId: invocation.turnId }), signal: controller.signal,
         command: resolveAgentExecutable(options.commandOverride, provider.executable), args: options.args ?? [], env: options.env ?? {}, workspacePath: session.workspacePath,
+        ...this.nativeWriterEvidence(binding, metadata),
         ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), ...(handle.transcriptPath === undefined ? {} : { transcriptPath: handle.transcriptPath }) }))
       await read(binding.assertCurrent())
       const record = normalizeSessionHistoryPage(source, { source, items: [item], nextCursor: null }, 1).items[0]!
@@ -3800,7 +3802,7 @@ export class AgentMuxClient {
     const resource: NativeHistoryObservationResource = { controller, binding: null }
     resources.add(resource); this.historyObservationControllers.set(input.agentSessionId, resources)
     let native: AgentSessionHistoryObservationHandle | undefined, opening: import('./conversation-changes.js').ConversationWatchOpening | undefined
-    let pendingCaptured = false, pendingNative: AgentSessionHistoryObservation | undefined
+    let pendingCaptured = false, pendingNativeEnd = false, pendingNative: AgentSessionHistoryObservation | undefined
     let nativeFailure: { error: unknown } | undefined, unsubscribe = () => {}, nativeEnded = () => {}, disposed = false
     let onNative = (value: AgentSessionHistoryObservation): void => { pendingNative = value }
     const emit = (value: ConversationObservation): void => {
@@ -3811,10 +3813,15 @@ export class AgentMuxClient {
       diagnostic?.recorder.flush(value.kind === 'unavailable' ? 'failure' : 'progress')
       try { listener(parseConversationObservation({ ...value, hostId: input.hostId }, opening)) } catch { /* Read callbacks cannot gate the original Agent. */ }
     }
-    const captured = () => {
-      if (!opening) { pendingCaptured = true; return }
-      const source = opening.scope.sources.find(s => s.kind === 'captured')
+    const invalidate = (kind: 'native' | 'captured') => {
+      const source = opening?.scope.sources.find(value => value.kind === kind)
       if (source) emit({ ...ref, sourceHostId: ref.hostId, source, kind: 'invalidated' })
+    }
+    const sourceChanged = (event: AgentMuxClientEvent) => {
+      const writerEnded = event.type === 'process-state' || event.type === 'agent-session'
+      if (opening) invalidate(writerEnded ? 'native' : 'captured')
+      else if (writerEnded) pendingNativeEnd = true
+      else pendingCaptured = true
     }
     const dispose = () => {
       if (disposed) return
@@ -3827,7 +3834,7 @@ export class AgentMuxClient {
       if (!controller.signal.aborted) controller.abort(new AgentMuxError('This conversation reader was released.', 'AGENT_SESSION_HISTORY_CANCELLED'))
     }
     controller.signal.addEventListener('abort', dispose, { once: true }); options.signal?.addEventListener('abort', dispose, { once: true })
-    unsubscribe = this.publisher.onConversationSourceEvent(input.agentSessionId, captured)
+    unsubscribe = this.publisher.onConversationSourceEvent(input.agentSessionId, sourceChanged)
     try {
       options.signal?.throwIfAborted()
       // A fresh observation establishes current-source intent before freezing its
@@ -3886,7 +3893,8 @@ export class AgentMuxClient {
           if (!observationFailureReported) unavailable(error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE', error instanceof Error ? error.message : 'Native observation is unavailable; explicit reading remains available.')
         }
       }
-      if (pendingCaptured) captured()
+      if (pendingCaptured) invalidate('captured')
+      if (pendingNativeEnd) invalidate('native')
       controller.signal.throwIfAborted()
       if (original?.inputProjection) {
         const source = scope.sources.find(value => value.kind === 'captured')
@@ -4534,6 +4542,19 @@ export class AgentMuxClient {
     return this.readSessionHistoryPage(agentSessionId, options)
   }
 
+  private nativeWriterEvidence(binding: NativeHistoryBinding, metadata: AgentMuxStoredAgentSession | null): { nativeWriterEnded?: true } {
+    if (!metadata || !sameNativeHandle(binding.handle, metadata.nativeHandle)) return {}
+    const result = metadata.continuity?.supervision, frontend = this.terminalFrontendWatches.get(metadata.agentSessionId)?.frontend
+    const ended = frontend?.run.runId === metadata.run.runId && frontend.backendState === 'exited' ||
+      result?.reason === 'frontend-backend-ended' && result.process?.run.runId === metadata.run.runId &&
+        (result.process.state === 'exited' || result.process.state === 'interrupted')
+    const activity = metadata.activityCommit?.latest.activityState
+    const terminalExited = !metadata.nativeActor?.frontendControl &&
+      (this.endedRuns.get(metadata.run.runId)?.exitReason !== undefined ||
+        activity?.run.runId === metadata.run.runId && 'boundary' in activity && activity.boundary === 'exited')
+    return ended || terminalExited ? { nativeWriterEnded: true } : {}
+  }
+
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
     originalSource?: AgentSessionHistorySource): Promise<AgentSessionHistoryPage> {
     if (this.providerReadsDisposed) {
@@ -4567,9 +4588,10 @@ export class AgentMuxClient {
         throw new AgentMuxError('This Provider does not expose native conversation history.', 'AGENT_SESSION_HISTORY_UNSUPPORTED')
       }
       const source = { providerId: session.providerId, nativeSessionId: handle.sessionId }
-      const contentSigningSecret = (await read(this.store.readMetadata(agentSessionId)))?.hookToken
+      const metadata = await read(this.store.readMetadata(agentSessionId)), contentSigningSecret = metadata?.hookToken
       const page = await read(provider.readSessionHistoryPage({
         agentSessionId, ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), source, limit, signal: controller.signal,
+        ...this.nativeWriterEvidence(binding, metadata),
         command: resolveAgentExecutable(options.commandOverride, provider.executable),
         args: options.args ?? [], env: options.env ?? {}, workspacePath: session.workspacePath,
         ...(handle.transcriptPath === undefined ? {} : { transcriptPath: handle.transcriptPath }),
@@ -4623,9 +4645,10 @@ export class AgentMuxClient {
       if (!provider.readConversationChanges) throw new AgentMuxError('This Provider cannot resume durable changes. Existing history and Agent input remain available.', 'AGENT_CONVERSATION_CHANGES_UNSUPPORTED')
       if (options.checkpoint && (options.checkpoint.source.providerId !== source.providerId || options.checkpoint.source.nativeSessionId !== source.nativeSessionId))
         throw new AgentMuxError('The original native conversation source changed. Keep its checkpoint and inspect the new sharing boundary.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
-      const executor = binding.executorOptions, contentSigningSecret = (await read(this.store.readMetadata(agentSessionId)))?.hookToken
+      const executor = binding.executorOptions, metadata = await read(this.store.readMetadata(agentSessionId)), contentSigningSecret = metadata?.hookToken
       const nativeSnapshotSecret = options.snapshot || options.recover || options.checkpoint?.cursor.startsWith('nsc1.') || options.through?.cursor.startsWith('nsc1.') ? await read(this.nativeSnapshotSecret(!!options.snapshot)) : undefined
       const page = await read(provider.readConversationChanges({ agentSessionId, source, limit, signal: controller.signal,
+        ...this.nativeWriterEvidence(binding, metadata),
         nativeSnapshotDirectory: join(this.agentSessionStorePath() ? dirname(this.agentSessionStorePath()!) : this.kernel.stateDirectory, 'native-source-snapshots'), ...(nativeSnapshotSecret ? { nativeSnapshotSecret } : {}), ...(options.snapshot ? { snapshot: options.snapshot } : {}),
         command: resolveAgentExecutable(executor.commandOverride, provider.executable), args: executor.args ?? [], env: executor.env ?? {}, workspacePath: session.workspacePath,
         ...(contentSigningSecret === undefined ? {} : { contentSigningSecret }), ...(handle.transcriptPath === undefined ? {} : { transcriptPath: handle.transcriptPath }),

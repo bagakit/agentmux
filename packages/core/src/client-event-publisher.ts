@@ -36,6 +36,8 @@ function reportConsole(error: unknown): void {
 function conversationSourceSession(event: AgentMuxClientEvent): string | undefined {
   if (event.type === 'agent-input') return event.receipt.key.agentSessionId
   if (event.type === 'agent-timeline' || event.type === 'agent-error' && event.code === 'AGENT_INPUT_CONVERSATION_UNCONFIRMED') return event.agentSessionId
+  if (event.type === 'process-state' && event.state === 'exited') return event.agentSessionId
+  if (event.type === 'agent-session' && event.session.continuity?.supervision?.reason === 'frontend-backend-ended') return event.session.agentSessionId
   return undefined
 }
 

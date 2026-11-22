@@ -4,7 +4,7 @@ import type { AgentSessionHistoryQuestionAnswer, AgentSessionHistoryQuestionRequ
 import type { NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
 
-type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number }
+type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number; nativeWriterEnded?: true }
 type Diagnosis = { code: string; message: string }
 type SavedQuestionFields = {
   questionRequest?: AgentSessionHistoryQuestionRequest
@@ -18,7 +18,8 @@ type SavedNativeItem<Text> = NativeHistoryItem<Text> & SavedQuestionFields & {
 type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
 type SavedHistoryReader<Text> = NativeJsonlHistoryReader<Text, MaterializedItem> & {
   sourceSizeBytes: number
-  readAt(offset: number): Promise<{ value: Record<string, unknown>; start: number } | null>
+  readAt(offset: number): Promise<{ value: Record<string, unknown>; start: number; end: number } | null>
+  atOriginalEnd(): Promise<boolean>
   historyChangesCursor(): Promise<string>
   historyReplayCursor(): Promise<string>
 }
@@ -34,7 +35,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       SESSION_HISTORY_MAX_PAGE_BYTES: number
       NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES: number
       readNativeConversationChanges(reader: Reader, context: Changes,
-        convert: (record: Record<string, unknown>, start: number) => Promise<MaterializedItem | null>,
+        convert: (record: Record<string, unknown>, start: number, end: number) => Promise<MaterializedItem | null | undefined>,
         identify: (record: Record<string, unknown>, start: number) => string | null,
         stable: (record: Record<string, unknown>) => boolean): Promise<ChangesPage>
     }
@@ -48,6 +49,28 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : {}
   const text = (value: unknown) => isNativeText(value) ? value : value === undefined ? '' : nativeJsonStringify(value)
+
+  function isFinalFrame(record: Record<string, unknown>, nativeSessionId: string): boolean {
+    const payload = object(record.payload)
+    return record.type === 'event_msg' && payload.type === 'agent_message' && payload.phase === 'final_answer' &&
+      payload.delivery === undefined && isNativeText(payload.message) && payload.message.length > 0 &&
+      (payload.thread_id === undefined || payload.thread_id === nativeSessionId) &&
+      (payload.session_id === undefined || payload.session_id === nativeSessionId)
+  }
+
+  /** Codex persists the final speech event before its structured ResponseItem. */
+  async function finalFrame(reader: Reader, context: NativeHistoryReaderContext<Context>, record: Record<string, unknown>, end: number) {
+    if (!isFinalFrame(record, context.source.nativeSessionId)) return 'ordinary'
+    const next = await reader.readAt(end)
+    if (next) {
+      const payload = object(next.value.payload)
+      const boundary = next.value.type === 'turn_context' || next.value.type === 'event_msg' &&
+        ['task_started', 'task_complete', 'turn_aborted'].includes(String(payload.type))
+      return boundary && (payload.thread_id === undefined || payload.thread_id === context.source.nativeSessionId) &&
+        (payload.session_id === undefined || payload.session_id === context.source.nativeSessionId) ? 'final' : 'ordinary'
+    }
+    return context.nativeWriterEnded && await reader.atOriginalEnd() ? 'final' : 'waiting'
+  }
 
   function metrics(record: Record<string, unknown>, payload: Record<string, unknown>, nativeSessionId: string): object {
     if (record.type === 'event_msg' && (payload.type === 'task_complete' || payload.type === 'turn_aborted')) return payload.duration_ms === undefined ? {} : normalizeSessionHistoryMetrics({
@@ -144,7 +167,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return parts
   }
 
-  function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true): SavedNativeItem<Text> | null {
+  function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true, savedFinal = false): SavedNativeItem<Text> | null {
     const payload = object(record.payload), type = payload.type
     if (record.type === 'session_meta' || record.type === 'turn_context') return null
     const nativeItem = object(payload.item)
@@ -226,7 +249,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       parts = [{ kind: 'tool-result', output: text(payload.output), ...(typeof payload.call_id === 'string' ? { callId: payload.call_id } : {}) }]
     } else if (record.type === 'event_msg' && (type === 'user_message' || type === 'agent_message')) {
       contentEligibility = type === 'user_message' ? 'unconfirmed' : 'public'
-      // Native event copies are activity, so the corresponding original response_item is not duplicated as speech.
+      // The structured response owns speech when present. A confirmed standalone final owns its original body.
+      if (savedFinal) kind = 'assistant-message'
       parts = [{ kind: 'text', text: text(payload.message) }]
     } else if (record.type === 'event_msg' && type === 'token_count') return null
     else if (record.type === 'compacted' && isNativeText(payload.message)) { parts = [{ kind: 'text', text: payload.message }]; contentEligibility = 'private' }
@@ -360,7 +384,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       while (items.length < context.limit) {
         const entry = await reader.readPrevious()
         if (!entry) break
-        const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated)
+        const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated, true,
+          await finalFrame(reader, context, entry.value, entry.end) === 'final')
         if (converted) items.push({ record: entry.value, start: entry.start, converted })
       }
       const nextCursor = await reader.nextCursor()
@@ -377,14 +402,16 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       const byteIdentity = /^codex-record:(0|[1-9]\d*)$/u.exec(context.recordId)
       if (byteIdentity) {
         const entry = await reader.readAt(Number(byteIdentity[1]))
-        const converted = entry && item(entry.value, entry.start, context.source.nativeSessionId, paginated)
+        const converted = entry && item(entry.value, entry.start, context.source.nativeSessionId, paginated, true,
+          await finalFrame(reader, { ...context, limit: 1 }, entry.value, entry.end) === 'final')
         if (!entry || !converted || converted.id !== context.recordId || context.turnId !== undefined && converted.turnId !== context.turnId) throw new AgentMuxError(
           'The original saved Codex record is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')
         await reader.verifyUnchanged()
         return fitQuestionAnswerProjection({ ...context, limit: 1 }, [await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated)], null)[0]!
       }
       for (let entry = await reader.readPrevious(); entry; entry = await reader.readPrevious()) {
-        const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated)
+        const converted = item(entry.value, entry.start, context.source.nativeSessionId, paginated, true,
+          await finalFrame(reader, { ...context, limit: 1 }, entry.value, entry.end) === 'final')
         if (converted?.id === context.recordId && (context.turnId === undefined || converted.turnId === context.turnId)) {
           await reader.verifyUnchanged()
           return fitQuestionAnswerProjection({ ...context, limit: 1 }, [await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated)], null)[0]!
@@ -397,8 +424,10 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   /** Resume the same saved rollout and original record converter after a durable cut. */
   async function readCodexSavedConversationChanges(context: Changes): Promise<ChangesPage> {
     const { reader, paginated } = await open(context)
-    try { return await readNativeConversationChanges(reader, context, async (record, start) => {
-      const converted = item(record, start, context.source.nativeSessionId, paginated)
+    try { return await readNativeConversationChanges(reader, context, async (record, start, end) => {
+      const frame = await finalFrame(reader, context, record, end)
+      if (frame === 'waiting' && !('through' in context)) return undefined
+      const converted = item(record, start, context.source.nativeSessionId, paginated, true, frame === 'final')
       return converted ? await materializeSavedItem(reader, context, record, start, converted, paginated) : null
     }, (record, start) => item(record, start, context.source.nativeSessionId, paginated, false)?.id ?? null, record => record.type === 'response_item' && object(record.payload).type === 'message' && typeof object(record.payload).id === 'string' && !!object(record.payload).id) }
     finally { await reader.close() }

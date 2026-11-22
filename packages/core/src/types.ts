@@ -993,6 +993,8 @@ export type AgentProviderNativeResumeContext = AgentProviderNativeSessionListCon
 export type AgentProviderSessionHistoryContext = {
   /** Core identity of the original reader, when invoked through a Core Session. */
   agentSessionId?: string
+  /** Exact retained native writer has ended. A content phase alone cannot supply this fact. */
+  nativeWriterEnded?: true
   /** Existing private Session credential for domain-separated content signatures; never a public locator. */
   contentSigningSecret?: string
   /** Private durable Core custody root. Never accepted from a public caller. */
