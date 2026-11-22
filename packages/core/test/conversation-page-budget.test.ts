@@ -92,6 +92,7 @@ it('public inspect and changes preserve Unicode fragments after an already accep
   expectLinearPages('inspect-fragments', first.pages, firstCost)
   expect(first.pages.flatMap(page => page.items).filter(entry => entry.kind === 'fragment').length).toBeGreaterThan(1)
   expect(firstCost.fragmentDigests, 'One original fragment unit must use just one digest over all pages').toBe(1)
+  expect(firstCost.fragmentBuffers, 'A fragmented original must be encoded once over all pages').toBe(1)
   await appendFile(f.path, jsonl([row('large-change', 5, body), row('near-change', 6), row('latest-change', 7)]))
   const nextCost = observe()
   const next = await collect(cursor => f.rpc.call('agent.conversation.changes', { ...f.ref, view: first.snapshot.window.view!,
@@ -103,6 +104,7 @@ it('public inspect and changes preserve Unicode fragments after an already accep
   expect(next.snapshot.window.revision).toBeGreaterThan(first.snapshot.window.revision)
   expectLinearPages('changes-fragments', next.pages, nextCost)
   expect(nextCost.fragmentDigests, 'The same accepted original fragment must retain its verified digest in another wire frame').toBe(1)
+  expect(nextCost.fragmentBuffers, 'Each fragmented original in the new frame must be encoded once').toBe(2)
   expect(f.controls.every(control => !control.mock.calls.length)).toBe(true)
 })
 
@@ -132,4 +134,5 @@ it('a compiled CLI replay with a smaller budget retains the original fragment by
   expect(replayBytes.length).toBeLessThan(originalBytes.length)
   expect(replayBytes).toEqual(originalBytes.subarray(0, replayBytes.length))
   expect(cost.fragmentDigests).toBe(1)
+  expect(cost.fragmentBuffers).toBe(1)
 })

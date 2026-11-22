@@ -14,7 +14,8 @@ const mutations: Record<string, [string, string]> = {
     'for (const unit of units) observedFragmentHash(observedFragmentBuffer(unit));\n    const budgetBytes = input.maxBytes'],
   'reserialize-fragment-trials': ['headerBytes + 4 * Math.ceil(length / 3)',
     "entryBytes({ ...fragment, dataBase64: buffer.subarray(offset, offset + length).toString('base64') })"],
-  'rehash-fragment-replay': ['wireDigests.get(unit) ?? hash(buffer)', 'hash(buffer)']
+  'rehash-fragment-replay': ['wireDigests.get(unit) ?? hash(buffer)', 'hash(buffer)'],
+  'reencode-each-fragment': ['pending?.bytes ?? Buffer.from(JSON.stringify(unit))', 'Buffer.from(JSON.stringify(unit))']
 }
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-budget',
   resolve: { ...original.resolve, alias: { ...original.resolve.alias, ...conversationSourceAliases } }, plugins: [...original.plugins ?? [], {
