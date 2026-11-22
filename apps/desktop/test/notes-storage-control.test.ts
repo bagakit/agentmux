@@ -1,4 +1,4 @@
-import { serializeNoteDocument, readNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { newNoteDocument, serializeNoteDocument, readNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { NOTEBOOK_ROOT_NAME } from '../../../packages/core/src/notebook-files.js'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
@@ -11,13 +11,14 @@ import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 const { build } = createRequire(resolve('packages/core/package.json'))('esbuild')
 import { AgentMuxNotebookStore, AgentMuxNotesStorage } from '../../../packages/core/src/notebook-store.js'
+import { applyNotebookChange, emptyNotebookState } from '@agentmux/core/notebook-catalog'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state.js'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { ConfigOwner } from '../src/main/config-owner.js'
 import { NotesStorageOwner } from '../src/main/notes-storage-owner.js'
 import { executeSettingsControl } from '../src/main/settings-control.js'
-import { reconcileNotesStorageResources, reconcileNotesCreationReceipt, reobserveNotesStorageResources } from '../src/renderer/src/lib/notes-storage-reconciliation'
+import { confirmedExternalNoteMoves, reconcileNotesStorageResources, reconcileNotesCreationReceipt, reobserveNotesStorageResources } from '../src/renderer/src/lib/notes-storage-reconciliation'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab, initialWorkbenchRegionId } from '../src/renderer/src/lib/workbench-tabs'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
@@ -41,6 +42,25 @@ describe('Notes storage original production consumers', () => {
     expect(result.layouts).toBe(state.layouts); expect(result.documents[nextKey]?.content).toBe('UNSAVED DRAFT'); expect(result.dirtyDocuments[nextKey]).toBe(true); expect(result.documentGenerations[nextKey]).toBe(9)
     const graph = { zones: [], regions: [{ kind: 'file', regionId: 'originalRegion', tabId: 'originalTab', execution: null }, { kind: 'agent', regionId: 'agent', execution: { cwd: _hygiene_fixturePath("old"), hostId: 'local' } }], resources: { 'region:originalRegion': { workspaceId: '__scratch__', path: 'one.recall.md' }, 'region:agent': { sessionId: 'healthy', cwd: _hygiene_fixturePath("old") } } } as unknown as AgentMuxSpatialGraph
     const nextGraph = reconcileNotesSpatialResources(graph, [change]); expect(nextGraph.regions).toBe(graph.regions); expect(nextGraph.resources['region:agent']).toBe(graph.resources['region:agent']); expect(nextGraph.resources['region:originalRegion']).toMatchObject({ workspaceId: '__notes__' })
+  })
+  it('reopens the durable external location only for the original Note drafts', () => {
+    const key = '__scratch__\0one.recall.md', nextKey = '__notes__\0one.recall.md'
+    const state = { tabs: {}, documents: {}, dirtyDocuments: { [key]: true }, documentGenerations: {}, documentObservationGenerations: {},
+      documentIssues: {}, savingDocuments: {} } as unknown as FileWorkbenchState
+    const workspaces = [change.from, change.to].map(resource => ({ id: resource.workspaceId, hostId: resource.hostId, path: resource.workspacePath }))
+    const actor = { kind: 'user' as const, id: 'fixture' }
+    const initial = applyNotebookChange(emptyNotebookState(), { expectedRevision: 0, operationId: 'create',
+      change: { kind: 'register', noteId: change.noteId, title: 'Original', resource: change.from } }, actor, 1)
+    const persisted = JSON.parse(JSON.stringify(applyNotebookChange(initial, { expectedRevision: 1, operationId: 'relocate',
+      change: { kind: 'relocate-many', libraryId: 'library', moves: [{ noteId: change.noteId, from: change.from, resource: change.to, revision: 'sha256:' + 'a'.repeat(64) }] }
+    }, actor, 2))) as typeof initial
+    const draft = serializeNoteDocument(newNoteDocument('My unsaved edits', change.noteId, 'my-block'))
+    state.documents[key] = { path: change.from.path, revision: 'original', content: draft }
+    const reconciled = reconcileNotesStorageResources(state, confirmedExternalNoteMoves(state, persisted, workspaces))
+    expect(reconciled.documents[nextKey]?.content).toBe(draft)
+    expect(reconciled.dirtyDocuments[nextKey]).toBe(true)
+    state.documents[key]!.content = serializeNoteDocument(newNoteDocument('A different file took this path.', 'different', 'their-block'))
+    expect(confirmedExternalNoteMoves(state, persisted, workspaces)).toEqual([])
   })
   it('rebinds the dedicated Notes Zone birth resource and creates a new page under the current root without moving execution cwd', () => {
     const spaceId = directoryIdentity('local', _hygiene_fixturePath("old")), zoneId = workspaceZoneId(spaceId, '__notes__')

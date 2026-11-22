@@ -6,7 +6,7 @@ import { AgentMuxControlServer, AgentMuxRpcService, fileUploadRevision, parseNot
 import { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
 import { noteContentInCatalogScope, parseNoteContentObservation } from '@agentmux/core/notebook-observation'
-import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { detachNoteForwardingDeclarations, newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteInlineLinkContent } from '@agentmux/client-ui/note/note-wikilinks'
 import { NotebookObservationOwner } from '@agentmux/host/notebook-observation-owner'
 import { NotebookCopyOwner } from '@agentmux/host/notebook-copy-owner'
@@ -36,6 +36,21 @@ async function fixture(){
 }
 
 describe('original Markdown corpus public consumer',()=>{
+  it('detaches actual forwarding declarations, preserving authored examples and original embed targets', () => {
+    const example = '::note-include{forwarded="literal-example"}'
+    const include = { type: 'noteInclude', attrs: { blockId: 'include', referenceId: 'shared', noteId: 'shared-note',
+      path: 'field-notes.recall.md', forwardedBlockIds: ['moved-block'] } }
+    const source = serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'original', content: { type: 'doc', content: [
+      { type: 'codeBlock', attrs: { blockId: 'sample', language: 'markdown' }, content: [{ type: 'text', text: example }] }, include
+    ] } })
+    const copied = detachNoteForwardingDeclarations(source)
+    expect(copied).toContain(example)
+    expect(copied).toBe(source.replace(/ forwarded="moved%2Dblock"(?=[}])/u, ''))
+    const note = readNoteDocument(copied)
+    if (note.status !== 'valid') throw new Error(note.message)
+    expect(note.note.content.content?.[1]).toMatchObject({ type: 'noteInclude', attrs: { noteId: 'shared-note', path: 'field-notes.recall.md' } })
+    expect(note.note.content.content?.[1]?.attrs?.forwardedBlockIds).toBeFalsy()
+  })
   it('confirms only an unchanged external move into a selected Host directory through the real catalog CLI', async () => {
     const f = await fixture(), actor = { kind: 'user' as const, id: 'fixture' }
     const remoteDirectory = await realpath(await mkdtemp(join(tmpdir(), 'amx-note-destination-')))
@@ -43,8 +58,8 @@ describe('original Markdown corpus public consumer',()=>{
     const remote = { id: 'remote-notes', name: 'Remote', hostId: 'remote', kind: 'folder' as const, path: remoteDirectory }
     const from = { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/target.recall.md' }
     const to = { hostId: remote.hostId, workspaceId: remote.id, workspacePath: remote.path, path: 'moved.recall.md' }
-    let selected: string | null = null, available = true
-    const owner = new NotebookObservationOwner({ files: f.files, workspace: id => id === remote.id ? available ? remote : undefined : id === f.workspace.id ? f.workspace : undefined,
+    let selected: string | null = null, remoteBinding: WorkspaceRecord | undefined = remote
+    const owner = new NotebookObservationOwner({ files: f.files, workspace: id => id === remote.id ? remoteBinding : id === f.workspace.id ? f.workspace : undefined,
       recoveryRoots: libraryId => selected === libraryId ? [{ ...to, path: '.' }] : [] })
     const store = new AgentMuxNotebookStore(join(f.root, 'confirm-index.json'), undefined, { verifyExternalRelocation: owner.verifyExternalRelocation.bind(owner) })
     const registered = await store.apply({ expectedRevision: 0, operationId: 'register-original', change: { kind: 'register', title: 'Shared title', noteId: 'target', resource: from } }, actor)
@@ -65,9 +80,13 @@ describe('original Markdown corpus public consumer',()=>{
     const recovered = await read()
     expect(recovered).toMatchObject({ status: 'read', resource: to, relocatedFrom: from, relocationRoot: { ...to, path: '.' } })
     expect(await store.read()).toEqual(registered)
-    available = false
+    remoteBinding = undefined
     expect(await read()).toMatchObject({ status: 'unknown', resource: from })
-    available = true
+    const scans = vi.spyOn(f.files, 'readDirectory')
+    remoteBinding = { ...remote, hostId: 'another-host' }
+    expect(await read()).toMatchObject({ status: 'unknown', resource: from })
+    expect(scans.mock.calls.some(([scope]) => scope.id === remote.id)).toBe(false)
+    remoteBinding = remote
     const change = { kind: 'relocate', noteId: 'target', from, resource: to, external: { libraryId, revision: recovered.revision } }
     const apply = () => run('notebook', 'apply', '--revision', String(registered.revision), '--operation-id', 'confirm-checked-location', '--change-json', JSON.stringify(change))
     await writeFile(join(remoteDirectory, to.path), body('target', 'Modified title', 'New saved bytes'))
@@ -89,7 +108,8 @@ describe('original Markdown corpus public consumer',()=>{
     const f = await fixture(), actor = { kind: 'user' as const, id: 'fixture' }
     const resource = (name: string) => ({ hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/' + name + '.recall.md' })
     const original = resource('target'), externalCopy = resource('outside'), duplicate = resource('duplicate')
-    const stored = f.originals['target.recall.md']
+    const stored = f.originals['target.recall.md'], header = readNoteMarkdownHeader(stored)
+    if (header.status !== 'valid') throw new Error(header.message)
     await writeFile(join(f.root, externalCopy.path), stored)
     let copy: NotebookCopyOwner
     const store: AgentMuxNotebookStore = new AgentMuxNotebookStore(join(f.root, 'copy-index.json'), undefined, { copyNote: (...args) => copy.apply(...args) })
@@ -137,12 +157,54 @@ describe('original Markdown corpus public consumer',()=>{
     expect(adopted.state.pages['new-copy'].resource).toEqual(externalCopy)
     for (const [where, noteId] of [[externalCopy, 'new-copy'], [duplicate, 'new-duplicate']] as const) {
       const content = readNoteMarkdownHeader(await readFile(join(f.root, where.path), 'utf8'))
-      expect(content).toMatchObject({ status: 'valid', noteId, body: readNoteMarkdownHeader(stored).status === 'valid' ? stored.slice(stored.indexOf('---', 3) + 4) : '' })
+      expect(content).toMatchObject({ status: 'valid', noteId, body: header.body })
       expect((await store.readHistory({ noteId, resource: where, limit: 2 })).entries).toMatchObject([{ noteId, status: 'committed', parentEventId: null }])
     }
     expect(await readFile(join(f.root, original.path), 'utf8')).toBe(stored)
     expect((await cli('notebook', 'inspect', '--note', 'target', '--content')).content.resource).toEqual(original)
     expect((await cli('notebook', 'graph', '--all', '--review-file-identities')).fileIdentities.conflicts).toEqual([])
+  }, 20_000)
+
+  it('confirms two selected external moves through one CLI operation and scans each root once', async () => {
+    const f = await fixture(), actor = { kind: 'user' as const, id: 'fixture' }
+    const store = new AgentMuxNotebookStore(join(f.root, 'batch-index.json'), undefined, {
+      verifyExternalRelocation: f.owner.verifyExternalRelocation.bind(f.owner)
+    })
+    const moves = await Promise.all(['target', 'source'].map(async noteId => {
+      const from = { hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/' + noteId + '.recall.md' }
+      const resource = { ...from, path: 'copied/new-' + noteId + '.recall.md' }
+      const revision = fileUploadRevision(await readFile(join(f.root, from.path)))
+      return { noteId, from, resource, revision }
+    }))
+    let catalog = await store.read()
+    for (const move of moves) {
+      catalog = await store.apply({ expectedRevision: catalog.revision, operationId: 'register-' + move.noteId,
+        change: { kind: 'register', title: move.noteId, noteId: move.noteId, resource: move.from } }, actor)
+      await rename(join(f.root, move.from.path), join(f.root, move.resource.path))
+    }
+    const { libraryId } = await store.readLibrary()
+    const server = new AgentMuxControlServer({ socketPath: join(f.root, 'batch.sock'), coreClients: () => [], notebookStore: store, notebookObservation: f.owner })
+    servers.push(server)
+    await server.start()
+    const directory = vi.spyOn(f.files, 'readDirectory')
+    const apply = () => runCompiledObjectCli(['notebook', 'apply', '--revision', String(catalog.revision), '--operation-id', 'batch-moves',
+      '--change-json', JSON.stringify({ kind: 'relocate-many', libraryId, moves })], objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }))
+    const changed = moves[1]!
+    const sourcePath = join(f.root, changed.resource.path)
+    const bytes = await readFile(sourcePath)
+    await writeFile(sourcePath, Buffer.concat([bytes, Buffer.from('\nExternal edit.\n')]))
+    expect((await apply()).code).not.toBe(0)
+    expect(await store.read()).toEqual(catalog)
+    await writeFile(sourcePath, bytes)
+    directory.mockClear()
+    const applied = await apply()
+    expect(applied.code, applied.stderr).toBe(0)
+    const saved = await store.read()
+    for (const move of moves) expect(saved.pages[move.noteId]?.resource).toEqual(move.resource)
+    expect(saved.trail.filter(event => event.operationId === 'batch-moves')).toMatchObject(moves.map(move => ({ noteId: move.noteId, locationSource: 'external' })))
+    expect(directory.mock.calls.filter(([, path]) => path === '.')).toHaveLength(1)
+    expect((await apply()).code).toBe(0)
+    expect(directory.mock.calls.filter(([, path]) => path === '.')).toHaveLength(1)
   }, 20_000)
 
   it('uses one relocation scan for cross-Notebook links through the real CLI and Desktop snapshot', async () => {
@@ -206,6 +268,11 @@ describe('original Markdown corpus public consumer',()=>{
     expect(await f.store.read()).toEqual(before)
     expect(await readFile(join(f.root, moved.path), 'utf8')).toBe(f.originals['target.recall.md'])
     expect(await inspect('--max-bytes', '12')).toMatchObject({ status: 'unknown', resource: old })
+    await writeFile(join(f.root, moved.path), initial.content + '\n:::card{#unfinished}\n')
+    const invalid = await inspect()
+    expect(invalid).toMatchObject({ status: 'invalid', resource: moved, relocatedFrom: old, actualNoteId: 'target', message: expect.any(String) })
+    expect(invalid.blockIds).toBeUndefined()
+    await writeFile(join(f.root, moved.path), initial.content)
 
     const outside = { ...moved, workspaceId: 'another-workspace' }
     expect(() => parseNoteContentObservation({ ...recovered, resource: outside })).toThrow('same original Note and Workspace')

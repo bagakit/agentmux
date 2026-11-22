@@ -28,7 +28,9 @@ function settings(f: Awaited<ReturnType<typeof configOwnerFixture>>) {
 const defaults = [
   { key: 'notes.fontSize', kind: 'number', value: 13, default: 13, enum: Array.from({ length: 15 }, (_, index) => index + 10) },
   { key: 'notes.contentWidth', kind: 'string', value: 'standard', default: 'standard', enum: ['standard', 'wide'] },
+  { key: 'notes.autoConfirmMoves', kind: 'boolean', value: false, default: false },
   { key: 'goals.freshness', kind: 'string', value: '{"agingDays":7,"staleDays":30,"historyDays":30,"daysPerDoubling":0}', default: '{"agingDays":7,"staleDays":30,"historyDays":30,"daysPerDoubling":0}' },
+  { key: 'goals.loop', kind: 'string', value: '{"intervalMs":1800000,"instruction":""}', default: '{"intervalMs":1800000,"instruction":""}' },
   { key: 'goals.defaultView', kind: 'string', value: 'list', default: 'list', enum: ['list', 'board'] },
   { key: 'goals.showFinished', kind: 'boolean', value: false, default: false },
   { key: 'goals.requesterAsSupervisor', kind: 'boolean', value: true, default: true },
@@ -58,7 +60,7 @@ it('CLI/RPC discover each actual Work field and its two domain prefixes without 
   }
   for (const entry of defaults) {
     expect((await call(['inspect', entry.key])).entries).toEqual([entry])
-    expect((await call(['set', entry.key, String(entry.value)])).entry).toEqual(entry)
+    if (entry.key !== 'goals.loop') expect((await call(['set', entry.key, String(entry.value)])).entry).toEqual(entry)
   }
   expect(f.owner.current.notes).toBeUndefined(); expect(f.owner.current.goals).toBeUndefined()
   expect(await f.bytes()).toBe(bytes)
@@ -69,13 +71,15 @@ it('real Store validation accepts each bounded font integer and supported choice
   const f = await configOwnerFixture({ goalsCommonActions: { items: [], collapsed: true } }), call = settings(f)
   const original = structuredClone(f.owner.current)
   for (const [key, values] of [
-    ['notes.fontSize', ['10', '24', '16']], ['notes.contentWidth', ['wide', 'standard']],
+    ['notes.fontSize', ['10', '24', '16']], ['notes.contentWidth', ['wide', 'standard']], ['notes.autoConfirmMoves', ['true', 'false']],
     ['goals.defaultView', ['board', 'list']], ['goals.showFinished', ['true', 'false']]
   ] as const) {
     for (const value of values) {
       const receipt = await call(['set', key, value])
       expect(receipt.entry.key).toBe(key)
-      expect(receipt.entry.value).toBe(key === 'notes.fontSize' ? Number(value) : key === 'goals.showFinished' ? value === 'true' : value)
+      const expected = key === 'notes.fontSize' ? Number(value)
+        : key === 'goals.showFinished' || key === 'notes.autoConfirmMoves' ? value === 'true' : value
+      expect(receipt.entry.value).toBe(expected)
       const reopened = await new ConfigStore(f.store.filePath).readSaved()
       expect(reopened.notes).toEqual(f.owner.current.notes); expect(reopened.goals).toEqual(f.owner.current.goals)
       expect(f.runtime.commit.mock.invocationCallOrder.at(-1)).toBeLessThan(f.publish.mock.invocationCallOrder.at(-1)!)
