@@ -45,7 +45,16 @@ async function foreignStatus(index: number) {
   } }))
 }
 it('keeps original confirmation and Calendar rendering out of unrelated accepted Session updates', async () => {
+  let foreignIdentityReads = 0
+  const foreign = Array.from({ length: 64 }, (_, index) => {
+    const id = `unrelated-${index}`
+    return { ...executionAgent, id, control: { ...executionAgent.control, agentSessionId: id,
+      get kind() { foreignIdentityReads++; return 'agent' as const } } }
+  })
+  useAppStore.setState(state => ({ sessions: [...state.sessions, ...foreign] }))
   const h = await mounted(), commits = h.commits(), reads = vi.mocked(api.schedule.list).mock.calls.length
+  expect(foreignIdentityReads).toBeGreaterThanOrEqual(foreign.length)
+  foreignIdentityReads = 0
   const calendar = dom.container.querySelector('[aria-label="Mote calendar"]')!
   const row = dom.container.querySelector('[data-schedule-id="own-arrangement"]')!, range = document.createRange()
   range.selectNodeContents(row.querySelector('p') ?? row); const selection = document.getSelection()!
@@ -53,6 +62,7 @@ it('keeps original confirmation and Calendar rendering out of unrelated accepted
   expect(selected.length).toBeGreaterThan(0)
   for (let index = 0; index < 40; index++) await foreignStatus(index)
   expect(useAppStore.getState().sessions.find(session => session.id === executionAgent.id)!.status.state).toBe('working')
+  expect(foreignIdentityReads).toBe(0)
   expect(vi.mocked(api.schedule.list).mock.calls).toHaveLength(reads)
   expect.soft(h.commits() - commits).toBe(0)
   expect(dom.container.querySelector('[aria-label="Mote calendar"]')).toBe(calendar)
@@ -64,7 +74,13 @@ it('updates exact discussion labels and ambiguity without rebuilding spatial con
   await mounted()
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === defaultAgent.id ? { ...session, label: 'Changed original discussion' } : session) })))
   expect(dom.container.textContent).toContain('Changed original discussion')
-  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, { ...defaultAgent, id: 'other-presentation', label: 'Ambiguous original discussion' }] })))
+  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, {
+    ...defaultAgent, id: 'other-presentation', hostId: 'other-host', label: 'Discussion on another Host',
+    control: { ...defaultAgent.control, hostId: 'other-host' },
+  }] })))
+  expect(dom.container.textContent).toContain('Changed original discussion')
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'other-presentation'
+    ? { ...defaultAgent, id: session.id, label: 'Ambiguous original discussion' } : session) })))
   expect(dom.container.textContent).toContain('Original discussion unconfirmed')
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== 'other-presentation') })))
   expect(dom.container.textContent).toContain('Changed original discussion')
