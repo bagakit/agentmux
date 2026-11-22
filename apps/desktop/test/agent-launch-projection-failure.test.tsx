@@ -27,22 +27,27 @@ const bridge = vi.hoisted(() => ({ directory: '', api: null as AgentMuxPreloadAp
   listeners: new Map<string, Set<(...args: any[]) => void>>() }))
 // Electron transport and unrelated startup services are isolated. The target's Renderer, Store,
 // preload, registered IPC, RuntimeController and public Core submission all execute below.
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
+vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   contextBridge: { exposeInMainWorld: (name: string, api: AgentMuxPreloadApi) => {
     bridge.api = api; Object.assign(window, { [name]: api })
   } },
   ipcRenderer: { invoke: bridge.invoke, on: (channel: string, listener: (...args: any[]) => void) => {
     const callbacks = bridge.listeners.get(channel) ?? new Set(); callbacks.add(listener); bridge.listeners.set(channel, callbacks)
-  }, off: (channel: string, listener: (...args: any[]) => void) => bridge.listeners.get(channel)?.delete(listener), send: vi.fn() },
-  webFrame: { getZoomFactor: () => 1 }, app: { getPath: () => bridge.directory || _hygiene_fixturePath('isolated-launch'), getAppPath: () => resolve('apps/desktop') },
+  }, off: (channel: string, listener: (...args: any[]) => void) => bridge.listeners.get(channel)?.delete(listener),
+  removeListener: (channel: string, listener: (...args: any[]) => void) => bridge.listeners.get(channel)?.delete(listener), send: vi.fn() },
+  webFrame: { getZoomFactor: () => 1 }, app: { getPath: () => bridge.directory || _hygiene_fixturePath('isolated-launch'),
+    getAppPath: () => resolve('apps/desktop'), isPackaged: false, once: vi.fn(), on: vi.fn(), off: vi.fn() },
   ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => bridge.handlers.set(channel, handler),
-    removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
-  safeStorage: { isAsyncEncryptionAvailable: async () => false }, clipboard: {}, dialog: {}, nativeImage: {}, shell: {}
+    removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+  safeStorage: { isAsyncEncryptionAvailable: async () => false, isEncryptionAvailable: () => false },
+  globalShortcut: { register: () => true, unregister() {} }, clipboard: {}, dialog: {}, nativeImage: {}, shell: {}
 }))
 vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typeof import('@agentmux/core')>(),
   AgentMuxControlServer: class { async start() {} async stop() {} }
 }))
-vi.mock('@agentmux/connectors', async actual => ({ ...await actual<typeof import('@agentmux/connectors')>(), createConnectionServices: async () => ({ connections: {}, secrets: {}, close() {} }) }))
+vi.mock('@agentmux/connectors', async actual => ({ ...await actual<typeof import('@agentmux/connectors')>(),
+  createConnectionServices: async () => ({ connections: { list: async () => [] }, secrets: {},
+    onChannelMetadataChanged: () => () => {}, async close() {} }) }))
 vi.mock('@agentmux/core/notebook-store', async importOriginal => {
   const actual = await importOriginal<typeof import('@agentmux/core/notebook-store')>()
   return { ...actual, AgentMuxNotesStorage: class extends actual.AgentMuxNotesStorage {
@@ -50,11 +55,24 @@ vi.mock('@agentmux/core/notebook-store', async importOriginal => {
   } }
 })
 vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ list: async () => [], subscribe: () => () => {} }) }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
+vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class {
+  storage = { setConfirmationHandler() {} }
+  cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }
+  extensions = { setConfirmationHandler() {} }
+  onChange() { return () => {} }
+  onEnvironmentApplicationChange() { return () => {} }
+  async initialize() {}
+  async dispose() {}
+} }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private.json',
   BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} } }))
+vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
+  setPresentationWindowOwner() {}
+  release() {}
+  async flushProfileActivity() {}
+  dispose() {}
+} }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import { RuntimeController } from '../src/main/runtime-controller'
 import { ScratchTopics } from '../src/main/scratch-topics'
@@ -75,7 +93,6 @@ let dir: string, core: AgentMuxClient, runtime: RuntimeController, topics: Scrat
 let config: AppConfig, disposeIpc: (() => Promise<void>) | undefined, disposeStore: (() => void) | undefined, root: Root, container: HTMLDivElement
 let starts: any[], runs: Map<string, any>, writes: string[], topicId: string, destroyed: boolean
 let kernel: any
-const failures: unknown[] = []
 const launcherId = 'projection-launcher', regionId = initialWorkbenchRegionId(launcherId)
 
 beforeEach(async () => {
@@ -89,9 +106,10 @@ beforeEach(async () => {
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(dir, 'messages.ndjson'))
   starts = []; runs = new Map(); writes = []; destroyed = false
   const template = new AgentProviderRegistry().get('codex')
-  const { providerFork: _nativeFork, ...capabilities } = template.catalog.capabilities
   const provider = defineAgentProvider({
-    catalog: { ...template.catalog, capabilities, id: 'projection-fixture', label: 'Projection fixture',
+    catalog: { ...template.catalog,
+      capabilities: { terminal: true, timeline: 'streaming', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
+      id: 'projection-fixture', label: 'Projection fixture',
       executable: 'projection-fixture', expectedProcess: 'projection-fixture', hookStrategy: { kind: 'none' },
       readySignal: { kind: 'foreground-process', expectedProcess: 'projection-fixture' } },
     hook: { rules: [], eventNameSource: { kind: 'payload', payloadKey: 'hook_event_name' } },
@@ -109,23 +127,34 @@ beforeEach(async () => {
   vi.spyOn(core as unknown as { probePreparedAgent: typeof core.probeAgent }, 'probePreparedAgent').mockResolvedValue({ providerId: provider.id, installed: true,
     executable: provider.executable, capabilities: provider.catalog.capabilities })
   kernel = inner.kernel
+  kernel.connect = async () => {}
   kernel.isConnected = () => true
   kernel.identity = () => ({ daemonInstanceId: 'private-projection', buildIdentity: 'fixture', protocolVersion: 18 })
+  kernel.creationRuntimeIdentity = () => ({ runtimeId: 'private-projection-runtime', instanceId: 'private-projection',
+    buildIdentity: 'fixture', protocolVersion: 18 })
   kernel.start = async (input: any) => {
     starts.push(input)
     const run = { runId: `projection-run-${starts.length}`, lifecycleOperationId: input.operationKey,
       program: input.program, args: input.args, workspacePath: input.cwd, pid: 12345,
       state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0,
-      firstAvailableByte: 0, acceptedInputBytes: 0 }
+      firstAvailableByte: 0, acceptedInputBytes: 0, nativeService: null }
     runs.set(run.runId, run); return run
   }
   kernel.list = async () => [...runs.values()]
   kernel.status = async (id: string) => { const run = runs.get(id); if (!run) throw new Error('Private Run absent'); return run }
+  kernel.startPrepared = async (spec: object, operationKey: string) => await kernel.start({ ...spec, operationKey })
+  kernel.inspectPreparedStart = async (_spec: object, operationKey: string) =>
+    [...runs.values()].find(run => run.lifecycleOperationId === operationKey) ?? null
   kernel.input = async (id: string, input: any) => {
     const run = runs.get(id); writes.push(input.data)
     run.acceptedInputBytes = input.expectedByte + Buffer.byteLength(input.data)
     return { run, appliedByteRange: { startByte: input.expectedByte, endByte: run.acceptedInputBytes } }
   }
+  kernel.openInput = async (id: string) => ({
+    run: { ...await kernel.status(id) },
+    waitWritable: async () => {},
+    input: async (data: string | Uint8Array) => await kernel.input(id, { data, expectedByte: runs.get(id).acceptedInputBytes })
+  })
   kernel.prepareStop = async (runId: string) => ({ daemonInstance: 'private-projection', operationKey: `stop-${runId}`, runId })
   kernel.stop = async (op: any) => { runs.delete(op.runId) }
   topics = new ScratchTopics()
@@ -134,16 +163,20 @@ beforeEach(async () => {
     command: provider.executable, args: [], env: { CODEX_HOME: join(dir, 'home') }, injectAgentMuxGuide: false } }, workspaces: [workspace] }
   topicId = (await topics.ensureMote(workspace, 'launcher:projection')).id
   runtime = new RuntimeController(durable, localRuntimeConnector, topics)
-  runtime.commit({ hosts: [{ id: 'local', client: core, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
+  runtime.commit({ hosts: [{ id: 'local', config: config.hosts.find(host => host.id === 'local')!, client: core,
+    executionHost: { kind: 'local', dispose: vi.fn() } as never }],
     removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   vi.spyOn(runtime, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   const sender = Object.assign(new EventEmitter(), { id: 9981, isDestroyed: () => destroyed,
     send: vi.fn((channel: string, ...args: any[]) => { for (const listener of bridge.listeners.get(channel) ?? []) listener({}, ...args) }),
     session: { flushStorageData: vi.fn() } })
   disposeIpc = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { isDestroyed: () => destroyed, setBackgroundColor: vi.fn(), webContents: sender } as unknown as BrowserWindow, runtime,
+    workbenchWindows: { setNativeOwner: () => () => {} } as never,
+    applicationAccess: {} as never,
     configStore: { validate: (next: AppConfig) => next, save: async (next: AppConfig) => (config = next), get: async () => config } as unknown as ConfigStore,
     progressLoops: { subscribe: () => () => {}, pauseTarget: async () => {} } as never,
-    scratchTopics: topics, workspaceFiles: { dispose: async () => {}, read: vi.fn(), listFiles: vi.fn(), observe: async () => () => {} } as unknown as WorkspaceFiles })
+    scratchTopics: topics, workspaceFiles: { dispose: async () => {}, read: vi.fn(), listFiles: vi.fn(),
+      readDirectory: vi.fn(), observe: async () => () => {} } as unknown as WorkspaceFiles })
   bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => {
     const handler = bridge.handlers.get(channel); expect(handler).toBeTypeOf('function')
     return handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...values)
@@ -159,12 +192,11 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root?.unmount()); container?.remove()
   disposeStore?.(); disposeStore = undefined
-  const results = await Promise.allSettled([disposeIpc?.(), runtime.dispose()])
+  const results = await Promise.allSettled([disposeIpc?.(), runtime?.dispose()])
   disposeIpc = undefined
   useAppStore.setState(initial, true); bridge.invoke.mockReset(); vi.restoreAllMocks(); vi.unstubAllEnvs()
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
-  for (const result of results) if (result.status === 'rejected') failures.push(result.reason)
-  expect(failures).toEqual([])
+  expect(results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])).toEqual([])
 })
 async function launch() {
   await act(async () => useAppStore.getState().launchAgent('fixture', '', 'projection-group', { tabId: launcherId, regionId }))
@@ -241,7 +273,7 @@ it('session observation failure is unknown rather than a perpetual launch and Ch
   expect(useAppStore.getState().pendingAgentLaunches[id]).toBeUndefined()
   expect(stop).not.toHaveBeenCalled(); expect(starts).toHaveLength(1)
 })
-it('a Renderer overflow snapshot rejection never rolls back the accepted healthy Run', async () => {
+it('an exact display read failure after Renderer overflow never rolls back the accepted healthy Run', async () => {
   const create = core.createAgentWithDelivery.bind(core)
   vi.spyOn(core, 'createAgentWithDelivery').mockImplementation(async input => {
     const result = await create(input)
@@ -250,15 +282,17 @@ it('a Renderer overflow snapshot rejection never rolls back the accepted healthy
       [id]: { ...state.pendingAgentLaunches[id]!, overflowed: true } } }))
     return result
   })
-  vi.spyOn(api.sessions, 'snapshot').mockRejectedValue(new Error('canonical display unavailable'))
+  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockRejectedValue(new Error('Unexpected full snapshot'))
+  vi.spyOn(runtime, 'refresh').mockRejectedValue(new Error('canonical display unavailable'))
   const stop = vi.spyOn(core, 'stopAgent'), id = await launch()
   await pane(id)
   expect(container.textContent).toContain('canonical display unavailable')
-  expect(container.querySelector('[data-live-terminal]')).not.toBeNull()
+  expect(container.querySelector('[data-live-terminal]'), JSON.stringify(useAppStore.getState().pendingAgentLaunches[id]?.projectionFailures)).not.toBeNull()
   expect([...runs.keys()]).toEqual(['projection-run-1']); expect(stop).not.toHaveBeenCalled()
   await api.sessions.write(useAppStore.getState().sessions[0]!.control, 'after canonical failure', 'user')
   expect(writes).toEqual(['after canonical failure']); expect([...runs.keys()]).toEqual(['projection-run-1'])
   expect(stop).not.toHaveBeenCalled()
+  expect(snapshot).not.toHaveBeenCalled()
 })
 it('true creation rejection cleans only its prepared identity and keeps the launcher draft', async () => {
   kernel.start = async () => { throw new Error('actual start rejected') }
@@ -402,7 +436,8 @@ it('Control opening retains its exact new Region when canonical re-reading fails
       [id]: { ...state.pendingAgentLaunches[id]!, overflowed: true } } }))
     return result
   })
-  vi.spyOn(api.sessions, 'snapshot').mockRejectedValue(new Error('Control display re-read unavailable'))
+  const snapshot = vi.spyOn(api.sessions, 'snapshot').mockRejectedValue(new Error('Unexpected full snapshot'))
+  vi.spyOn(runtime, 'refresh').mockRejectedValue(new Error('Control display re-read unavailable'))
   const stop = vi.spyOn(core, 'stopAgent')
   const result = await useAppStore.getState().executeControl({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION,
     requestId: 'private-open-projection', operation: 'agent.open', content: { kind: 'new-agent', executorId: 'fixture' },
@@ -414,12 +449,14 @@ it('Control opening retains its exact new Region when canonical re-reading fails
   expect(useAppStore.getState().tabs[result.to!.tabId]?.regions[result.to!.regionId]).toMatchObject({
     kind: 'agent', phase: 'attached', sessionId: id })
   expect(useAppStore.getState().pendingAgentLaunches[id]?.projectionFailures).toEqual([
-    { step: 'session', message: 'Launch display re-read failed: Control display re-read unavailable' } ])
+    { step: 'session', message: 'Control display re-read unavailable' } ])
+  expect(snapshot).not.toHaveBeenCalled()
   expect([...runs.keys()]).toEqual(['projection-run-1']); expect(stop).not.toHaveBeenCalled()
 })
 it('an old creation receipt cannot replace a later canonical Run while display refresh is pending', async () => {
   const timeline = vi.spyOn(core, 'sessionTimeline').mockRejectedValue(new Error('reader offline'))
   const id = await launch(), old = useAppStore.getState().sessions[0]!
+  expect(old, JSON.stringify(useAppStore.getState().pendingAgentLaunches[id]?.projectionFailures)).toBeDefined()
   if (old.kind !== 'agent') throw new Error('Expected actual Agent projection')
   const subject = core.runtimeSubject.bind(core)
   let release!: () => void
