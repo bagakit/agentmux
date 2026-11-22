@@ -253,7 +253,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
   return (
   <Editor
     key={modelPath}
-    className={recallSource ? 'recall-source-editor' : undefined}
+    {...(recallSource ? { className: 'recall-source-editor' } : {})}
     path={modelPath}
     saveViewState={false}
     language={detectLanguage(document.path)}
