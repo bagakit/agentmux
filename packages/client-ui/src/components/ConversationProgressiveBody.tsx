@@ -35,7 +35,6 @@ export function ConversationProgressiveBody({ heavy, reveal = false, reading, ch
     if (!mounted && reveal && active) show()
     if (mounted && !committed.current && node.current) {
       committed.current = true
-      work?.committed(observed.current ?? node.current)
       if (focusBody.current) {
         const focusable = node.current.querySelector<HTMLElement>('[tabindex], summary, button, a[href]')
         const target = focusable ?? node.current.firstElementChild as HTMLElement | null
@@ -55,5 +54,10 @@ export function ConversationProgressiveBody({ heavy, reveal = false, reading, ch
   const body = <div ref={node} className="conversation-progressive-body" data-conversation-body-presented={mounted}>
     {mounted ? children : <div className="log-turn__body conversation-progressive-body__placeholder"><button type="button" onClick={show}>显示正文</button></div>}
   </div>
-  return work ? <ConversationReadingCommit work={work} preserve={active && mounted && !committed.current}>{body}</ConversationReadingCommit> : body
+  const firstMount = mounted && !committed.current
+  return <ConversationReadingCommit work={work} preserve={active && firstMount}
+    {...(firstMount ? { bodyCommitted: (captured: boolean) => {
+      const target = observed.current ?? node.current
+      if (target) work.committed(target, captured)
+    } } : {})}>{body}</ConversationReadingCommit>
 }

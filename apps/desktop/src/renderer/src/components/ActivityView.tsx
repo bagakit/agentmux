@@ -19,7 +19,6 @@ import type { AgentTimelineItem } from '../../../shared/contracts'
 import {
   initFollowState,
   FOLLOW_THRESHOLD_PX,
-  onContentChange,
   onScroll,
   shouldShowJumpToLatest,
   isNearBottom,
@@ -281,7 +280,8 @@ export function ActivityView({
   }, [traceDisclosure.expandedTraces, feedEl])
   const historyBoundary = readingWindow.historyBoundary
   const boundaryTime = historyBoundary?.recordedAt
-  const items = readingWindow.captured ?? []
+  const capturedItems = readingWindow.captured
+  const items = capturedItems ?? []
   const readingEnabled = conversationReading?.enabled !== false
   const consumerDocument = useWorkbenchDocument()
   const documentVisible = useWorkbenchDocumentVisibility(consumerDocument)
@@ -365,22 +365,25 @@ export function ActivityView({
     if (!conversationReading) return
     return registerConversationConsumer(consumerId, query => inspectConsumer.current?.(query) ?? null)
   }, [consumerId, Boolean(conversationReading)])
+  const positionedFrame = useRef<{ page: typeof nativeHistoryPage; items: typeof capturedItems; feed: HTMLElement; enabled: boolean } | null>(null)
   useLayoutEffect(() => {
     if (earlierCommitPending.current) {
       earlierCommitPending.current = false
       earlierSpaceAllowed.current = true
     }
-    if (conversationReading?.enabled && feedEl && anchorRef.current) restoreReadingPosition(feedEl, anchorRef.current)
-    else if (conversationReading?.enabled && feedEl && followRef.current.following) pinToBottom()
-    if (conversationReading?.enabled && feedEl) markProgrammaticReadingScroll(feedEl)
-  }, [nativeHistoryPage, items, feedEl, conversationReading?.enabled])
-  useLayoutEffect(() => {
-    // Error and transient newer notices can move a retained body before a page commits.
-    if (conversationReading?.enabled && feedEl && anchorRef.current) {
+    const previous = positionedFrame.current, enabled = conversationReading?.enabled === true
+    positionedFrame.current = feedEl ? { page: nativeHistoryPage, items: capturedItems, feed: feedEl, enabled } : null
+    if (!enabled || !feedEl) return
+    const frameChanged = !previous?.enabled || previous.feed !== feedEl || previous.page !== nativeHistoryPage || previous.items !== capturedItems
+    // A notice alone can move a retained anchor; the same commit may also contain a new frame.
+    if (anchorRef.current) {
       restoreReadingPosition(feedEl, anchorRef.current)
       markProgrammaticReadingScroll(feedEl)
+    } else if (frameChanged) {
+      if (followRef.current.following) pinToBottom()
+      else markProgrammaticReadingScroll(feedEl)
     }
-  }, [readingWindow.error, readingWindow.newerOutside, feedEl, conversationReading?.enabled])
+  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, conversationReading?.enabled])
   useEffect(() => {
     if (!conversationReading?.enabled || !conversationReading.opened || !conversationReading.onClose) return
     returnRef.current?.focus({ preventScroll: true })
@@ -467,35 +470,43 @@ export function ActivityView({
     const geometry = feedGeometry()
     if (geometry) setAtLoadedTail(isNearBottom(geometry))
   }
-  function syncTailAfterLayout(cause?: 'resize'): void {
+  function syncTailAfterLayout(cause?: 'resize', pinned = false): void {
+    // Only a pin in this same layout already sampled the tail. Historical restore can still have follow intent.
+    if (pinned) return
+    if (followRef.current.following || atLoadedTail) { syncTailPosition(); return }
     const resized = cause === 'resize' ? feedEl : null
     const physicalTail = resized && isNearBottom({ scrollTop: resized.scrollTop, scrollHeight: resized.scrollHeight, clientHeight: resized.clientHeight })
-    if (followRef.current.following || atLoadedTail || physicalTail) syncTailPosition()
+    if (physicalTail) syncTailPosition()
   }
 
   function clearEarlierSpace(): void {
     earlierSpaceAllowed.current = false
     earlierCommitPending.current = false
-    if (readingSpaceRef.current) readingSpaceRef.current.style.height = ''
+    if (readingSpaceRef.current?.style.height) readingSpaceRef.current.style.height = ''
   }
   function restoreReadingPosition(viewport: HTMLElement, anchor: NonNullable<typeof anchorRef.current>): void {
     restoreConversationAnchor(viewport, anchor, earlierSpaceAllowed.current ? readingSpaceRef.current : null)
   }
 
-  const pinToBottom = (): void => {
+  const pinToBottom = (): ScrollGeometry | null => {
     clearEarlierSpace()
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
-    if (el instanceof HTMLElement) { el.scrollTop = Math.max(0, readingHeight(el) - el.clientHeight); markProgrammaticReadingScroll(el) }
+    if (!(el instanceof HTMLElement)) return null
+    const clientHeight = el.clientHeight, scrollHeight = readingHeight(el)
+    const target = Math.max(0, scrollHeight - clientHeight)
+    if (el.scrollTop !== target) el.scrollTop = target
+    markProgrammaticReadingScroll(el)
+    const geometry = { scrollTop: el.scrollTop, scrollHeight, clientHeight }
+    setAtLoadedTail(isNearBottom(geometry))
+    return geometry
   }
 
   const jumpToLatest = (): void => {
     readAhead.cancel()
     anchorRef.current = null
-    pinToBottom()
-    const geometry = feedGeometry()
+    const geometry = pinToBottom()
     if (geometry) followRef.current = onScroll(followRef.current, geometry)
     followRef.current = { ...followRef.current, following: true }
-    syncTailPosition()
     setShowJump(shouldShowJumpToLatest(followRef.current))
   }
 
@@ -565,8 +576,8 @@ export function ActivityView({
         clearEarlierSpace()
         followRef.current = { ...followRef.current, lastScrollTop: el.scrollTop }
         markProgrammaticReadingScroll(el)
-      }
-      syncTailPosition()
+        syncTailPosition()
+      } else setAtLoadedTail(isNearBottom(geometry))
       setShowJump(shouldShowJumpToLatest(followRef.current))
       if (!programmatic && !layoutClamp && direction) requestReadingEdge(direction, el)
     }
@@ -574,27 +585,12 @@ export function ActivityView({
     return () => el.removeEventListener('scroll', handle)
   }, [feedEl, readingWindow.historical, readingWindow.loading, readingWindow.hasMore, readingWindow.hasNewer, readingWindow.error, readingWindow.coverageLoading, conversationReading?.enabled, readingEnabled])
 
-  // 新内容到达时贴底。追加与原地变长都算"新内容"——流式回答最常见的形态正是后者（尾项没换，
-  // 只是变长了）。只有仍在跟随时才贴，否则会把已经滚上去的读者拽回来。
+  // The frame's layout effect owns its pin. The shared BodyWork handles later mounted or resized bodies.
   useEffect(() => {
     if (!readingEnabled || readingWindow.historical) return
-    const page = nativeHistoryPage?.agentSessionId === sessionId ? nativeHistoryPage : null
-    const nativeTail = page?.items.at(-1)
-    const observedTail = unifiedItems.at(-1)
-    // Each independent source keeps its own tail. Both can change in place while displayed;
-    // this signature is display change detection, never an association or adoption claim.
-    const nativeLength = nativeTail?.contentParts.reduce((length, part) => length +
-      Object.values(part).reduce<number>((size, value) => size + (typeof value === 'string' ? value.length : 0), 0), 0) ?? 0
-    const decision = onContentChange(followRef.current, {
-      itemCount: unifiedItems.length + (page?.items.length ?? 0),
-      lastItemId: JSON.stringify([nativeTail ? [page!.source.providerId, page!.source.nativeSessionId, nativeTail.id] : null, observedTail?.id ?? null]),
-      lastItemLength: nativeLength + (observedTail?.content?.length ?? 0)
-    })
-    followRef.current = decision.state
-    if (decision.scrollToBottom) pinToBottom()
-    syncTailAfterLayout()
+    if (!followRef.current.following || !conversationReading?.enabled) syncTailAfterLayout()
     setShowJump(shouldShowJumpToLatest(followRef.current))
-  }, [unifiedItems, nativeHistoryPage, sessionId, feedEl, readingWindow.historical, readingEnabled])
+  }, [unifiedItems, nativeHistoryPage, sessionId, feedEl, readingWindow.historical, readingEnabled, conversationReading?.enabled])
 
   // Current readers should not repeatedly click Current after the shared source
   // advances beyond this local window. Historical reading and selection own their position.
@@ -910,7 +906,7 @@ export function ActivityView({
     <div ref={logRef}>
       <MoteActivityConversation sessionId={sessionId} executionHostId={executionHostId} enabled={moteConversation} visible={readingEnabled && documentVisible}
         records={conversationRecords} {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, originalConversationRecords.filter(record => record.source.kind === 'captured').at(-1)?.id])}
-        geometry={{ viewport: () => feedEl, content: () => logRef.current, following: () => false, pinToBottom,
+        geometry={{ viewport: () => feedEl, content: () => logRef.current, following: () => false, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
           restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreReadingPosition(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}
         renderCurrent={unlocated ? insertions => <>
@@ -1050,7 +1046,7 @@ export function ActivityView({
       {renderMoteBody(moteInsertions => (
       <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary="阅读范围与来源"
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
-          following: () => !readingWindow.historical && followRef.current.following, pinToBottom,
+          following: () => !readingWindow.historical && followRef.current.following, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
           restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreReadingPosition(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } },
           onLayout: syncTailAfterLayout }}

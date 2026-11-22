@@ -115,7 +115,7 @@ export function useConversationReadingPosition(identity: string, active: boolean
     if (selected()) detach()
     else if (decision.scrollToBottom) pin()
     else if (!state.current.following) restore()
-    syncPosition()
+    else syncPosition()
   }, [active, selected, detach, pin, restore, syncPosition])
   const layoutChanged = useCallback(() => {
     if (state.current.following && !selected()) pin()

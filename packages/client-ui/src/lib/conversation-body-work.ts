@@ -7,13 +7,14 @@ export type ConversationReadingGeometry = {
   viewport(): HTMLElement | null
   content?(): HTMLElement | null
   following(): boolean
-  pinToBottom(): void
+  /** Return false if the current viewport no longer accepts a pin. */
+  pinToBottom(): boolean | void
   /** An explicit local reading action can pause the host’s follow intent. */
   pauseFollowing?(): void
   /** Desktop can retain a terminal segment outside the shared record sequence. */
   captureAnchor?(): void
   restoreAnchor?(): void
-  onLayout?(cause?: 'resize'): void
+  onLayout?(cause: 'resize' | undefined, pinned: boolean): void
 }
 type Body = { node: HTMLElement; mount(): void }
 type Anchor = { node: HTMLElement; viewport: HTMLElement; offset: number }
@@ -150,19 +151,20 @@ export class ConversationBodyWork {
     if (first) { this.anchor = first; this.anchorCaptured = true }
     return Boolean(first)
   }
-  restore(cause?: 'resize'): void {
+  restore(cause?: 'resize', preserveAnchor = true): void {
     if (!this.available()) return
-    if (this.geometry?.following()) this.geometry.pinToBottom()
-    else if (this.geometry?.restoreAnchor) this.geometry.restoreAnchor()
-    else if (this.anchor?.node.isConnected && this.root?.contains(this.anchor.node)) {
+    let pinned = false
+    if (this.geometry?.following()) pinned = this.geometry.pinToBottom() !== false
+    else if (preserveAnchor && this.geometry?.restoreAnchor) this.geometry.restoreAnchor()
+    else if (preserveAnchor && this.anchor?.node.isConnected && this.root?.contains(this.anchor.node)) {
       const { node, viewport, offset } = this.anchor
       const delta = node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset
       if (delta) { viewport.scrollTop += delta; markProgrammaticReadingScroll(viewport) }
     }
-    this.geometry?.onLayout?.(cause)
+    this.geometry?.onLayout?.(cause, pinned)
   }
-  committed(node: HTMLElement): void {
-    this.restore()
+  committed(node: HTMLElement, captured: boolean): void {
+    this.restore(undefined, captured)
     if (this.mounting === node) { this.mounting = null; this.schedule() }
   }
   private available(): boolean {
