@@ -123,7 +123,8 @@ async function exercise() {
         'runtime.attachment-watch', 'runtime.replay-watch', 'space.ls', 'space.inspect', 'space.snapshot', 'space.watch', 'space.sessions.watch',
         ...['readAgentSession', 'runtimeSubject', 'statusAgent', 'attachTerminal', 'refreshRunAttachment',
           'readRunReplay', 'releaseRunAttachment', 'readAgentConversation'].map(method => 'runtime.invoke/' + method)]
-      await grant('grant-original-read-only-workface', readScopes)
+      const eventReadScopes = readScopes.filter(method => method !== 'runtime.bootstrap')
+      await grant('grant-workface-events-without-input-observation', eventReadScopes)
       await openSigned()
       window = BrowserWindow.getAllWindows().find(candidate => candidate !== deviceWindow)
       assert.ok(window?.isVisible())
@@ -147,6 +148,12 @@ async function exercise() {
       await ev("document.querySelector('[aria-label=\"查看终端\"]').click()")
       await waitFor(`document.querySelector('.xterm')?.readContinuityBuffer?.().includes(${JSON.stringify(qualifications.marker)})`,
         'old bytes of the original live PTY through the signed reader')
+      const originalWindows = ids()
+      await openSigned()
+      assert.deepEqual(ids(), originalWindows, 'an unavailable input scope observation must not displace the admitted reader')
+      assert.equal(await ev(hasDraft), true)
+      console.log('Signed Relay reused the original workface without the separate input scope observation')
+      await grant('grant-original-read-only-workface', readScopes)
       const owner = await ev("window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.owner.identity', {})")
       assert.equal(owner.ok, true)
       const fence = { runtimeId: owner.value.owner.runtimeId, ownerInstanceId: owner.value.owner.ownerInstanceId }
@@ -214,7 +221,17 @@ async function exercise() {
       assert.deepEqual(ids(), windows, 'input access checks retain the original windows')
       console.log('Signed Relay input channels reported and enforced each individual grant and revocation')
 
+      await ev(`(() => {
+        const release = window.amuxRemoteHostView.onFrame((_token, kind, value) => {
+          if (kind === 'event' && value?.type === 'error' && value.error?.code === 'HOST_ROUTE_NOT_DELEGATED') {
+            window.fixtureObservedEventRevocation = true
+            release()
+          }
+        })
+        return true
+      })()`)
       await grant('revoke-events-only', readScopes.filter(method => method !== 'runtime.events'))
+      await waitFor('window.fixtureObservedEventRevocation', 'original reader reports revoked events')
       await assert.rejects(openSigned(), { code: 'HOST_ROUTE_NOT_DELEGATED' })
       assert.deepEqual(ids(), windows, 'revocation must retain both workfaces')
       window = deviceWindow

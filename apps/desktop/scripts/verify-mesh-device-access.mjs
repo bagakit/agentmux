@@ -78,7 +78,8 @@ try {
     'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
-    'ignore-signed-reader-scope': ['if (!observed.events) throw new AgentMuxError(', 'if (false) throw new AgentMuxError('],
+    'require-input-observation-before-signed-view': ['const key = createHash(',
+      'await readAccess({ runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }, signal); const key = createHash('],
     'merge-signed-input-scopes': ['return { promptInput, terminalInput }', 'return { promptInput, terminalInput: promptInput || terminalInput }'],
     'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
     'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
@@ -89,7 +90,7 @@ try {
   await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/mesh-device-node.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
     external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
     plugins: mutant && !ignoreExplicitFirstState ? [{ name: 'remote-view-main-mutation', setup(builder) {
-      const filter = mutant === 'ignore-signed-reader-scope' || mutant === 'merge-signed-input-scopes'
+      const filter = mutant === 'require-input-observation-before-signed-view' || mutant === 'merge-signed-input-scopes'
         ? /\/remote-host-view\.ts$/ : mutant === 'skip-paired-device-read' ? /\/mesh-device-node\.ts$/ : /\/mesh-device-window\.ts$/
       builder.onLoad({ filter }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
