@@ -5,6 +5,7 @@ import { relative } from 'node:path'
 import original from './agent-promotion-ui.config.mts'
 const mutation = process.env.PROMOTION_MENU_MUTANT
 const changes = {
+  'membership-needs-current-run': ['/lib/use-agent-promotion.tsx', 'const original = desktopAgentPresentationFromSpatial(graph, region)', 'const original = null'],
   language: ['/components/AgentMenuContent.tsx', '<span>Promotion…</span>', '<span>晋升为 Mote…</span>'],
   'topic-icon': ['/components/TopicContextMenu.tsx', "const PromotionIcon = semanticIconComponent('object.promotion')", "const PromotionIcon = semanticIconComponent('object.mote')"],
   'shared-drawing': ['/theme/icon-catalog.ts', "'object.promotion': { label: 'Promotion', glyph: 'promotion-rise' }", "'object.promotion': { label: 'Promotion', glyph: 'arrow-up-right' }"]

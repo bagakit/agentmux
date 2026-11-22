@@ -62,7 +62,7 @@ it('the actual Agent menu hands Promotion to the exact original Region and share
   expect(old).not.toHaveBeenCalled(); expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(dom.draft(original.id)).toBe('Keep the original draft')
 })
-it.each(['mote', 'incoming', 'foreign', 'project', 'unknown'] as const)('the shared Agent menus qualify Promotion using original %s facts', async facts => {
+it.each(['mote', 'mote-after-restart', 'foreign-after-restart', 'incoming', 'foreign', 'project', 'unknown'] as const)('the shared Agent menus qualify Promotion using original %s facts', async facts => {
   const org = { reference: { runtimeId: 'runtime', spaceId: 'mote' }, kind: 'mote' as const, organizationId: 'topic', title: 'Research Mote' }
   const coordinator = { ...original, creation: { createOperationId: 'incoming-operation', takeover: {
     source: { hostId: 'local', runtimeId: 'runtime', agentSessionId: 'another-agent', run: null, organization: null },
@@ -70,7 +70,8 @@ it.each(['mote', 'incoming', 'foreign', 'project', 'unknown'] as const)('the sha
     nature: null,
   } } }
   const session = facts === 'incoming' ? coordinator : original
-  const showPromotion = facts !== 'mote' && facts !== 'incoming'
+  const showPromotion = facts !== 'mote' && facts !== 'mote-after-restart' && facts !== 'incoming'
+  const priorRun = facts === 'mote-after-restart' || facts === 'foreign-after-restart'
   useAppStore.setState({ sessions: [session] })
   const graph: AgentMuxSpatialGraph | null = facts === 'incoming' || facts === 'unknown' ? null : {
     spaces: [{ spaceId: 'mote', kind: 'mote', topicId: 'topic', name: 'Research Mote', hostId: 'local', directoryPath: original.workspacePath, projectId: null }],
@@ -82,8 +83,11 @@ it.each(['mote', 'incoming', 'foreign', 'project', 'unknown'] as const)('the sha
     tabs: [{ tabId: 'saved-tab', workspaceId: facts === 'project' ? 'workspace' : 'scratch',
       zoneId: facts === 'project' ? 'project-zone' : 'zone', name: null, regionIds: ['saved-region'] }],
     regions: [{ tabId: 'saved-tab', regionId: 'saved-region', kind: 'agent', agentSessionId: original.control.agentSessionId,
-      runId: original.control.run.runId, execution: { hostId: facts === 'foreign' ? 'other-host' : 'local', cwd: original.workspacePath } }],
-    layouts: {}, tabLayouts: {}, resources: {},
+      runId: priorRun ? 'prior-run' : original.control.run.runId,
+      execution: { hostId: facts === 'foreign' || facts === 'foreign-after-restart' ? 'other-host' : 'local', cwd: original.workspacePath } }],
+    layouts: {}, tabLayouts: {}, resources: priorRun ? { 'region:saved-region': { agentPresentation: {
+      sessionId: original.id, agentSessionId: original.control.agentSessionId, hostId: facts === 'foreign-after-restart' ? 'other-host' : 'local',
+    } } } : {},
   }
   const spatial = vi.spyOn(store, 'currentCoreSpatialGraph').mockReturnValue(graph)
   const takeOver = vi.fn()

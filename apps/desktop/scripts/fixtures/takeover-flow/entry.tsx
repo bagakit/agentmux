@@ -270,6 +270,7 @@ Object.assign(window, { takeoverFlowProbe: { ready: true,
   unknownMain() {
     if (!held) throw Error('No original request')
     const { operationId, resolve } = held
+    if (!records.get(operationId)?.input.moteMain) throw Error('The original request did not include Main setup')
     const value = { ...report(operationId, 'partial'), issues: [{ step: 'mote-main', code: 'MOTE_PROMOTION_MAIN_INSPECT_ONLY',
       message: 'The Agent was created. The original Main write may have been dispatched.', recovery: 'Check the original Main write.' }] }
     records.get(operationId)!.report = value; held = null; resolve(value)

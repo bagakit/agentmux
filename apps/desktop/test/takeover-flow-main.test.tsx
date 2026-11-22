@@ -13,6 +13,7 @@ import { topicContentSpaceId } from '../../../apps/host/src/topic-categories'
 import { spatialAgentOpenRecord } from '../../../packages/core/src/spatial-state'
 import { createTakeoverOwnerFixture } from '../../../packages/core/test/helpers/takeover-owner'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
+import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
@@ -136,6 +137,7 @@ it('the actual shared Stage creates one new Agent through api, complete preload/
   const sent = bridge.invoke.mock.calls.filter(call => call[0] === 'spatial:openAgent')
   expect(sent).toHaveLength(1)
   expect(sent[0]![1]).toEqual(retained().takeoverSource.coreRequest)
+  expect(sent[0]![2]).toBe(f.owner.runtimeId)
   expect(sent[0]![1]).toMatchObject({ content: { kind: 'takeover-agent', source: {
     agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, expectedRuntimeId: f.owner.runtimeId
   } } })
@@ -155,6 +157,7 @@ it('lost Main transport receipts keep Check read-only and Continue on the same c
         operation.operationId === (values[0] as { operationId: string }).operationId)
       expect(frozen?.kind).toBe('takeover')
       expect(frozen?.kind === 'takeover' && frozen.takeoverSource.coreRequest).toEqual(values[0])
+      expect(frozen?.kind === 'takeover' && frozen.takeoverSource.coreRuntimeId).toBe(f.owner.runtimeId)
       checkpointBeforeCore = true
     }
     const result = await invoke(channel, ...values)
@@ -198,13 +201,57 @@ it('lost Main transport receipts keep Check read-only and Continue on the same c
   expect(bridge.invoke.mock.calls.filter(call => call[0] === 'spatial:openAgent')).toHaveLength(1)
   expect(f.started).toHaveLength(starts + 1)
   const inspections = bridge.invoke.mock.calls.filter(call => call[0] === 'spatial:inspectOperation')
-  expect(inspections.at(-1)?.[1]).toEqual({ target: { operationId: frozen.operationId } })
+  expect(inspections.at(-1)?.slice(1)).toEqual([{ target: { operationId: frozen.operationId } }, f.owner.runtimeId])
   await press('Continue original Takeover')
   await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 10000 })
   const creations = bridge.invoke.mock.calls.filter(call => call[0] === 'spatial:openAgent')
-  expect(creations.map(call => call[1])).toEqual([frozen, frozen])
+  expect(creations.map(call => call.slice(1))).toEqual([[frozen, f.owner.runtimeId], [frozen, f.owner.runtimeId]])
   expect(f.started).toHaveLength(starts + 1)
   expect(retained().report?.requestId).toBe(frozen.operationId)
+  await originalPreserved()
+})
+
+it('pins the original admission Runtime and fences open and inspection across a Host restart', async () => {
+  const runtimeId = f.owner.runtimeId
+  const request = { operationId: 'takeover-main-owner-fence', focus: false,
+    destination: { zoneId: f.b.zoneId, spaceId: f.b.spaceId, newTab: true as const, displayWorkspaceId: 'project-a', groupId: 'original-group' },
+    content: { kind: 'takeover-agent' as const, executorId: 'codex', source: { agentSessionId: f.source.agentSessionId,
+      hostId: 'local', expectedRun: f.source.run, organization: { runtimeId, spaceId: f.a.spaceId } } } }
+  const inspection = { target: { operationId: request.operationId } }
+  const starts = f.started.length
+  await expect(api.spatial.owner('another-admission-runtime')).rejects.toThrow()
+  await expect(api.spatial.openAgent(request, 'another-admission-runtime')).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  await expect(api.spatial.inspectOperation(inspection, 'another-admission-runtime')).rejects.toThrow()
+
+  // Change the Host incarnation after it answers the qualification read, before the Unix business RPC arrives.
+  let restart = true
+  const original = AgentMuxHostedRuntimeService.prototype.call
+  const server = vi.spyOn(AgentMuxHostedRuntimeService.prototype, 'call').mockImplementation(async function (method, params, context) {
+    const result = await original.call(this, method, params, context)
+    if (restart && method === 'runtime.owner.identity' && params && typeof params === 'object' &&
+      'expectedRuntimeId' in params && params.expectedRuntimeId === runtimeId) {
+      const observed = structuredClone(result)
+      restart = false
+      f.owner.ownerInstanceId = mintObjectId()
+      return observed
+    }
+    return result
+  })
+  try {
+    await expect(api.spatial.openAgent(request, runtimeId)).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
+    expect(restart).toBe(false)
+    expect(spatialAgentOpenRecord((await f.spatial.read())!.graph, request.operationId)).toBeNull()
+    expect(f.started).toHaveLength(starts)
+    const admitted = await api.spatial.openAgent(request, runtimeId)
+    expect(admitted).toMatchObject({ operationId: request.operationId, outcome: 'opened' })
+    restart = true
+    await expect(api.spatial.inspectOperation(inspection, runtimeId)).rejects.toThrow()
+    expect(restart).toBe(false)
+    expect((await api.spatial.inspectOperation(inspection, runtimeId)).request?.report).toMatchObject({
+      operationId: request.operationId, outcome: 'opened', agent: { agentSessionId: admitted.agent?.agentSessionId }
+    })
+    expect(f.started).toHaveLength(starts + 1)
+  } finally { server.mockRestore() }
   await originalPreserved()
 })
 
