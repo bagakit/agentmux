@@ -863,6 +863,33 @@ it('reports a saved recipient inbox from its own signed receipt without inventin
   expect(status?.querySelector('time')).toBeNull()
 })
 
+it('opens approval from the original sent message and refreshes its signed Inbox receipt', async () => {
+  const queued = journalMessage({ id: 'approval-original', sender: session.id, recipient: 'peer-agent', delivery: { state: 'queued', at: 3 } })
+  const original = { ...queued, deliveryMode: 'outbox' as const, provenance: {
+    schema: 'agentmux.agent-message-admission.v1' as const, purpose: 'agent-message' as const,
+    source: { runtimeId: 'local-runtime', agentSessionId: session.id, runId: 'source-run' },
+    target: { runtimeId: 'peer-runtime', agentSessionId: 'peer-agent', runId: 'target-run' },
+    sourceKeyFingerprint: 'source-key', targetKeyFingerprint: 'target-key', intentDigest: 'original-intent', signature: 'original-signature'
+  } }
+  const saved = { ...original, peerInbox: {
+    kind: 'recipient-inbox' as const, runtimeId: 'peer-runtime', keyFingerprint: 'target-key', messageId: original.envelope.messageId,
+    operationId: original.envelope.operationId, intentDigest: 'original-intent', sequence: 34, deliveryMode: 'reference' as const,
+    diskDurability: 'confirmed' as const, publicKey: 'target-public-key', signature: 'target-signed'
+  } }
+  const approval = vi.spyOn(api.sessions, 'approveOutboxMessage').mockImplementation(async () => {
+    journal.read.mockResolvedValue({ hostId: 'local', message: { ...saved, inputOrigin: null } })
+    return { status: 'saved' }
+  })
+  await sent([original])
+  await click(panel().querySelector('[data-record-key="a2a:approval-original"]'))
+  const action = () => [...panel().querySelectorAll('button')].find(button => button.textContent === 'Review one-time delivery')
+  await click(action() ?? null)
+  expect(approval).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', agentSessionId: session.id },
+    { messageId: original.envelope.messageId, operationId: original.envelope.operationId, provenance: original.provenance })
+  expect(panel().querySelector('.composer-mailbox__record-status')?.textContent).toContain('Saved to recipient inbox')
+  expect(action()).toBeUndefined()
+})
+
 it('updates an open Sent detail when the original direct delivery receipt changes', async () => {
   const outgoing = journalMessage({ id: 'sent-live-delivery', sender: session.id, recipient: 'peer-agent', delivery: { state: 'queued', at: 3 } })
   await sent([outgoing])

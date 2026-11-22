@@ -1,4 +1,8 @@
 export const mutations = [
+  { name: 'outbox-approval-loses-operation', file: 'apps/desktop/src/renderer/src/components/MailboxA2A.tsx',
+    testName: 'opens approval from the original sent message',
+    before: 'const result = await approve(reference, original)',
+    after: "const result = await approve(reference, { ...original, operationId: 'replacement-operation' })" },
   { name: 'original-input-id-hidden', file: 'packages/client-ui/src/components/InputMailboxRecords.tsx',
     testName: 'keeps unconfirmed records readable', before: '<dt>Record</dt><dd><code>{recordId}</code></dd>', after: '{null}' },
   { name: 'draft-link-open-disconnected', file: 'apps/desktop/src/renderer/src/components/DesktopClientUiProvider.tsx',
