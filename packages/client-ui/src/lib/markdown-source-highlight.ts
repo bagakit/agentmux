@@ -24,10 +24,13 @@ const highlights: Partial<Record<MarkdownNode['type'], HighlightKind>> = {
 const MAX_SOURCE_LENGTH = 4096
 const MAX_BLOCK_MARKS_PER_LINE = 64
 const MAX_BLOCK_MARKS_PER_DRAFT = 512
+// Possible spellings of the ranges above, including GFM autolinks and indented code.
+const highlightMarker = /[*_~`\[<@&\\]|www\.|:\/\/|^\uFEFF?(?: {4}| {0,3}(?:[#>+=\t-]|\d+[.)]))/im
 
 /** Bound both deep containers and the cumulative work of parsing and painting many dense lines. */
 function canHighlightSynchronously(source: string): boolean {
   if (source.length > MAX_SOURCE_LENGTH) return false
+  if (!highlightMarker.test(source)) return false
   let lineMarks = 0
   let remainingMarks = MAX_BLOCK_MARKS_PER_DRAFT
   for (const character of source) {
