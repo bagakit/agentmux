@@ -75,7 +75,13 @@ it('mobile reading navigation retries its failed cursor and returns to its accep
       source.kind === 'native' ? { ...source, nativeSessionId: 'replacement-native-session' } : source) } }
     return handle
   })
-  await click(button(view.element, '回到最新'))
+  const latest = button(view.element, '滚动到最新')!
+  expect(latest.getAttribute('aria-label')).toBe('滚动到最新')
+  expect(latest.parentElement).toBe(view.element.querySelector('.mobile-conversation__reading')?.parentElement)
+  await act(async () => originalEditor.focus())
+  expect(latest.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))).toBe(false)
+  expect(document.activeElement).toBe(originalEditor)
+  await click(latest)
   await wait(() => expect(read.mock.calls[0]?.[0]).toMatchObject({
     agentSessionId: 'session-original', hostId: 'local', nativeSource: history().source
   }))
@@ -233,12 +239,12 @@ it('parks original Main and member Readers through round trips, retaining each w
   expect(read.mock.calls.slice(beforeMainReturn).filter(([input]) => input.agentSessionId === sid).every(([input]) => Boolean(input.view))).toBe(true)
   expect(editor(view.element).textContent).toBe('Main 原草稿')
   expect(feed.scrollTop).toBe(350)
-  expect(button(view.element, '回到最新')).toBeDefined()
+  expect(button(view.element, '滚动到最新')).toBeDefined()
   await view.render(<MobileConversationSurface {...options} agentSessionId={member} moteDirectAgent />)
   await wait(() => expect(view.element.textContent).toContain('Thread 原最新窗口'))
   expect(editor(view.element).textContent).toBe('Thread 原草稿')
   expect(feed.scrollTop).toBe(780)
-  expect(button(view.element, '回到最新')).toBeDefined()
+  expect(button(view.element, '滚动到最新')).toBeDefined()
   expect(f.submit).not.toHaveBeenCalled(); expect(f.respond).not.toHaveBeenCalled()
   expect(release).not.toHaveBeenCalled()
   await view.render(<MobileConversationSurface {...options} moteTarget={{ ...target, spaceId: 'another-mote' }} />)
