@@ -30,6 +30,7 @@ it('shows live queue evidence, links a dependency to the original receipt and na
   expect(pane().textContent).toContain('Earlier in this window is outside this Core’s observation.')
   expect(pane().textContent).toContain('Runtime investigation')
   expect(pane().textContent).toContain('Result unconfirmed')
+  expect(pane().textContent).toContain('Automatic checks are paused.')
   expect(pane().textContent).toContain('Original conversation restored')
   const wait = '[aria-label="Recovery dependency wait heatmap"] button[aria-label^="Provider"][aria-label*="54 seconds"]'
   await dom.click(wait)

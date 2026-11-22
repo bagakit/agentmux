@@ -648,7 +648,7 @@ it('reports recovery activity for an unknown Start without granting another Star
   const activity = await rpc.call('agent.recovery.activity', { hostId: 'local' })
   expect(activity.events).toEqual(expect.arrayContaining([
     expect.objectContaining({ agentSessionId: f.previous.agentSessionId, operationId: 'automatic-root',
-      previousRunId: f.previous.run.runId, status: 'starting', contextConfirmed: false })
+      previousRunId: f.previous.run.runId, status: 'pending', reason: 'original-operation-unconfirmed', phase: 'paused', contextConfirmed: false })
   ]))
   expect(activity.events.some((event: { contextConfirmed?: boolean }) => event.contextConfirmed)).toBe(false)
   expect(f.start).toHaveBeenCalledOnce()

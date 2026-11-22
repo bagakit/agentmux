@@ -20,10 +20,10 @@ export function recoveryObservations(observedAt = Date.now()): RecoveryActivityS
     events.push({ kind: 'queue', sequence: events.length + 1, at: coveredFrom + sec * 1000, agentSessionId: id, operationId: 'recovery-' + id,
       lane, stage, dependency: dependency[group], sample: { ...queues[lane], waiting, inFlight },
       ...(waitedMs === undefined ? {} : { waitedMs }) })
-  const receipt = (sec: number, id: keyof typeof recoveryNames, status: 'starting' | 'resumed' | 'reattachable') =>
+  const receipt = (sec: number, id: keyof typeof recoveryNames, status: 'pending' | 'resumed' | 'reattachable') =>
     events.push({ kind: 'receipt', sequence: events.length + 1, at: coveredFrom + sec * 1000, agentSessionId: id, operationId: 'recovery-' + id,
       attemptOperationId: 'recovery-' + id, previousRunId: 'run-existing-' + id, status,
-      reason: status === 'starting' ? 'operation-unconfirmed' : 'recent-activity', phase: 'observing',
+      reason: status === 'pending' ? 'original-operation-unconfirmed' : 'recent-activity', phase: status === 'pending' ? 'paused' : 'observing',
       attemptCount: 1, attemptLimit: 4, contextConfirmed: status === 'resumed', hasError: false,
       ...(status === 'resumed' ? { newRunId: 'run-recovered-' + id, process: 'running' as const } : {}) })
 
@@ -42,7 +42,7 @@ export function recoveryObservations(observedAt = Date.now()): RecoveryActivityS
   queue(84, 'conversation-tests', 'observation', 'began', 'provider', 4, 1, 54_000)
   queue(88, 'conversation-runtime', 'start', 'queued', 'runtime', 3, 0)
   queue(91, 'conversation-runtime', 'start', 'began', 'runtime', 2, 1, 3000)
-  receipt(105, 'conversation-runtime', 'starting')
+  receipt(105, 'conversation-runtime', 'pending')
   queue(108, 'conversation-runtime', 'start', 'released', 'runtime', 2, 0)
   return { hostId: 'local', startedAt: coveredFrom, coveredFrom, observedAt, truncated: false, queues, events }
 }
