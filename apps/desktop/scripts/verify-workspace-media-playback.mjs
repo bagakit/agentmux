@@ -26,6 +26,7 @@ const evidence = arg('--output') ? resolve(repository, arg('--output'))
 const review = arg('--review') ? resolve(repository, arg('--review')) : join(evidence, 'visual-review.json')
 // Every file whose change can alter playback or a captured frame, so a review is never reused across them.
 const sourceFiles = ['apps/desktop/src/main/workspace-media-streams.ts', 'apps/desktop/src/main/workspace-files.ts', 'apps/desktop/src/main/preview-paths.ts',
+  'apps/desktop/src/main/local-file-write-observation.ts',
   'apps/desktop/src/preload/index.ts', 'apps/desktop/src/renderer/index.html',
   'packages/editor-extensions/src/ui/MediaPlayer.tsx', 'packages/editor-extensions/src/ui/MediaTimeline.tsx', 'apps/desktop/src/renderer/src/components/FilePreviewPane.tsx', 'apps/desktop/src/renderer/src/components/FileSurfaceView.tsx',
   'apps/desktop/src/renderer/src/components/file-preview/PlaylistFilePreview.tsx', 'packages/editor-extensions/src/engines/media-player.ts',

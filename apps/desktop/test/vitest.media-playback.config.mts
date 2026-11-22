@@ -7,6 +7,7 @@ import original from '../../../vitest.config'
 
 const root = resolve(import.meta.dirname, '../../..')
 const changes = {
+  'media-ignore-descriptor-write': ['apps/desktop/src/main/local-file-write-observation.ts', 'const count = events.event(queue, null, 0, event, 1, 0, IMMEDIATE)', 'const count = 0'],
   'unknown-live': ['packages/editor-extensions/src/engines/media-player.ts', "if (!window) return 'unknown'", "if (!window) return 'at-live'"],
   'pointer-speed': ['packages/editor-extensions/src/ui/MediaPlayer.tsx', 'direction: 1, wrap: true', 'direction: 1, wrap: false'],
   'touch-toggles-picture': ['packages/editor-extensions/src/ui/MediaPlayer.tsx', "if (!pictureTouch.current) run({ kind: 'toggle-play' }, 'pointer')",
