@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import {act,useEffect,useLayoutEffect}from'react'
 import{expect,it,vi}from'vitest'
-import{appendFileSync}from'node:fs'
+import{appendFileSync, readFileSync}from'node:fs'
 import{createWorkspaceLayout}from'@agentmux/layout'
 import{questionReplyKey}from'@agentmux/client-ui/conversation-question-reply'
 import{useAppStore,type AgentSteerQueueEntry}from'../src/renderer/src/store'
@@ -175,9 +175,23 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
   expect(document.activeElement).not.toBe(retained)
   expect(document.activeElement).not.toBe(launcherEditor)
   expect(launcherEditor.textContent).toBe(launcherDraft)
+  const style = document.head.appendChild(document.createElement('style'))
+  style.textContent = ['surface-state', 'launcher'].map(name =>
+   readFileSync(new URL('../src/renderer/src/styles/' + name + '.css', import.meta.url), 'utf8')
+  ).join('\n')
+  try {
+   const scrollport = launcher.querySelector<HTMLElement>('.launch-surface')!
+   expect(getComputedStyle(scrollport).overflow).toBe('auto')
+   await activate('a')
+   expect(getComputedStyle(scrollport).overflow, 'Native scrolling cannot consume Agent-tab keys in a retained Launcher').toBe('hidden')
+   await activate('launcher')
+   expect(getComputedStyle(scrollport).overflow).toBe('auto')
+  } finally { style.remove() }
+
   await act(async () => {
-   retained!.focus()
-   retained!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))
+   const resumedSearch = document.querySelector<HTMLInputElement>('[aria-label="Find commands"]')!
+   resumedSearch.focus()
+   resumedSearch.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))
   })
   await vi.waitFor(() => expect(document.activeElement).toBe(launcherCommand))
   await activate('a'); await activate('launcher')
