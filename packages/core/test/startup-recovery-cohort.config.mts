@@ -16,14 +16,16 @@ export default { ...base, plugins: [{
       if (code.split(guard).length !== 2) throw new Error('Missing unique startup write fence')
       return code.replace(guard, '    if (standing)')
     }
-    if (!id.endsWith('/agent-session-recovery/supervisor.ts')) return
     const edits = {
-      'drop-observation': ['if (startup) this.startupObservations.set(id, startup.operationId)', 'if (false) this.startupObservations.set(id, startup!.operationId)'],
-      'no-progress-acceleration': ['progressed ? startupRecoveryProgressMs : startupRecoverySampleMs', 'startupRecoverySampleMs'],
-      'unbounded-failure-rate': ['const startupRecoverySampleMs = 5000', 'const startupRecoverySampleMs = 25']
+      'drop-start-capacity': ['/agent-session-recovery/continuity-attempt.ts', "if (needsPermit && !release) return pending('start-capacity', evidence)", "if (false) return pending('start-capacity', evidence)"],
+      'drop-observation': ['/agent-session-recovery/supervisor.ts', 'if (startup) this.startupObservations.offer(', 'if (false) this.startupObservations.offer('],
+      'merge-observation-groups': ['/agent-session-recovery/supervisor.ts', "if (reason === 'lifecycle-unverified') return JSON.stringify(['store', session.hostId])", "if (reason === 'lifecycle-unverified') return JSON.stringify(['runtime', session.hostId])"],
+      'no-progress-acceleration': ['/recovery-scheduler/src/index.ts', 'Math.max(this.schedule.progressIntervalMs, Math.ceil(group.interval / 2))', 'this.schedule.quietIntervalMs'],
+      'unbounded-failure-rate': ['/agent-session-recovery/supervisor.ts', 'quietIntervalMs: 5000', 'quietIntervalMs: 25']
     } as const
     const edit = edits[mutation as keyof typeof edits]
-    if (!edit || code.split(edit[0]).length !== 2) throw new Error('Missing unique startup recovery mutation: ' + mutation)
-    return code.replace(edit[0], edit[1])
+    if (!edit || !id.endsWith(edit[0])) return
+    if (code.split(edit[1]).length !== 2) throw new Error('Missing unique startup recovery mutation: ' + mutation)
+    return code.replace(edit[1], edit[2])
   }
-}], test: { ...base.test, include: ['packages/core/test/startup-recovery-cohort.test.ts'], testTimeout: 35_000 } }
+}], test: { ...base.test, include: ['packages/core/test/startup-recovery-cohort.test.ts', 'packages/core/test/startup-recovery-start-capacity.test.ts'], testTimeout: 35_000 } }

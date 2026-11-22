@@ -32,7 +32,7 @@ function fixture(overrides: Partial<AgentTerminalFrontend> = {}) {
   const readers: Array<{ changed: () => void; close: ReturnType<typeof vi.fn> }> = []
   const update = vi.fn(async (_session: any, change: any) => { current = change(current); return current })
   const status = vi.fn(async () => ({ runId: current.run.runId, workspacePath: current.workspacePath, state: processState }) as any)
-  const supervisor = new AgentSessionContinuitySupervisor({ read: async () => current, lifecycle: async () => lifecycle, status,
+  const supervisor = new AgentSessionContinuitySupervisor({ read: async () => current, readStartup: async () => current, lifecycle: async () => lifecycle, status,
     frontend: async () => frontend, watch: async (_run, changed) => {
       const close = vi.fn(async () => {}); readers.push({ changed, close }); return close
     }, update, perform, failed: (_id, error) => { throw error } })

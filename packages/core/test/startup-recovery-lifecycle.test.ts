@@ -18,7 +18,7 @@ async function fixture() {
   await f.store.compareAndSwap(before, session)
   await f.inner.registry.load('local')
   const unexpected = async (): Promise<never> => { throw Error('Unexpected supervisor side effect') }
-  const supervisor = new AgentSessionContinuitySupervisor({ read: unexpected, lifecycle: unexpected, status: unexpected,
+  const supervisor = new AgentSessionContinuitySupervisor({ read: unexpected, readStartup: unexpected, lifecycle: unexpected, status: unexpected,
     watch: unexpected, update: unexpected, perform: unexpected, failed: unexpected })
   cleanup.push(() => supervisor.dispose())
   const request = { agentSessionId: 'original', expectedRun: before.run, operationId: 'this-boot', trigger: 'startup' }

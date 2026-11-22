@@ -96,7 +96,7 @@ it.each(['active-manual', 'frontend-retry-budget-exhausted'])('grants the %s res
   }
   const session = { ...before, continuity: operation, continuityOperations: { [operation.operationId]: operation } }
   const unexpected = async (): Promise<never> => { throw new Error('No execution is needed to select the retained intent') }
-  const supervisor = new AgentSessionContinuitySupervisor({ read: unexpected, lifecycle: unexpected, status: unexpected,
+  const supervisor = new AgentSessionContinuitySupervisor({ read: unexpected, readStartup: unexpected, lifecycle: unexpected, status: unexpected,
     watch: unexpected, update: unexpected, perform: unexpected, failed: () => { throw new Error('Unexpected supervisor action') } })
   cleanups.push(() => supervisor.dispose())
   const request = { agentSessionId: before.agentSessionId, expectedRun: before.run, operationId: 'fresh-observer', policy: { activeRecovery: 'automatic' as const } }

@@ -2,7 +2,10 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { createServer, type Socket } from 'node:net'
 import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import { CtxmuxClient, PROTOCOL_VERSION } from '@ctxmux/sdk'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, defineAgentProvider } from '../src/index.js'
@@ -18,6 +21,84 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) try { await close() } catch (error) { errors.push(error) }
   vi.unstubAllEnvs()
   if (errors.length) throw new AggregateError(errors, 'Private recovery cohort cleanup failed: ' + errors.map(String).join(', '))
+})
+
+it('cancels only the stalled ctxmux status connection', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'amx-status-'))
+  const path = join(directory, 'r.sock'), sockets = new Set<Socket>()
+  const runtime = {
+    daemonInstanceId: '11111111-1111-4111-8111-111111111111', runtimeId: '22222222-2222-4222-8222-222222222222',
+    runtimeIdPersistence: 'state_dir', buildId: 'ctxmuxd/status-test', protocolGeneration: PROTOCOL_VERSION,
+    platform: 'macos', arch: 'aarch64', capabilities: {}
+  }
+  let statusSocket: Socket | undefined
+  const server = createServer(socket => {
+    sockets.add(socket)
+    socket.on('error', () => {})
+    socket.on('close', () => sockets.delete(socket))
+    createInterface({ input: socket }).on('line', line => {
+      const message = JSON.parse(line)
+      if (message.type === 'hello') socket.write(JSON.stringify({ type: 'hello', runtime }) + '\n')
+      if (message.type === 'request' && message.request.type === 'status') statusSocket = socket
+    })
+  })
+  cleanup.push(async () => {
+    for (const socket of sockets) socket.destroy()
+    await new Promise<void>(done => server.close(() => done()))
+    await rm(directory, { recursive: true, force: true })
+  })
+  await new Promise<void>(done => server.listen(path, done))
+  const sdk = new CtxmuxClient({ socketPath: path })
+  const controller = new AbortController()
+  const status = sdk.status('33333333-3333-4333-8333-333333333333', { signal: controller.signal })
+  void status.catch(() => {})
+  await vi.waitFor(() => expect(statusSocket).toBeDefined())
+  const closed = once(statusSocket!, 'close')
+  controller.abort()
+  await expect(status).rejects.toThrow()
+  await closed
+  await expect(sdk.runtimeInfo()).resolves.toMatchObject({ runtimeId: runtime.runtimeId })
+}, 4000)
+
+it('allows another dependency group to reattach while a startup status observation is pending', async () => {
+  const f = await rpcOwnerFixture(['blocked', 'available'])
+  cleanup.push(f.close)
+  const core = f.client as any, blocked = 'run-blocked', available = 'run-available'
+  await core.registry.update('available', { runId: available }, (session: AgentMuxStoredAgentSession) => ({
+    ...session, updatedAt: Date.now(),
+    nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'native-available' },
+    semanticStatus: { state: 'working', source: 'native-hook', observedAt: Date.now() }
+  }))
+  let blockedReads = 0, lifecycleReads = 0, sampled: AbortSignal | undefined
+  core.kernel.status = vi.fn(async (runId: string, signal?: AbortSignal) => {
+    if (runId === available && lifecycleReads <= 2) return { ...f.run(runId), state: { type: 'interrupted', reason: 'daemon_restart' } }
+    if (runId !== blocked) return f.run(runId)
+    if (++blockedReads <= 2) throw new AgentMuxError('Original Runtime status temporarily unavailable', 'CTXMUX_DISCONNECTED')
+    sampled = signal
+    return await new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+  })
+  const readReservation = f.store.readLifecycleReservation.bind(f.store)
+  vi.spyOn(f.store, 'readLifecycleReservation').mockImplementation(async id => {
+    if (id === 'available' && ++lifecycleReads <= 2) throw new AgentMuxError('Original lifecycle observation temporarily unavailable', 'CONTROL_UNAVAILABLE')
+    return await readReservation(id)
+  })
+  const host = await hostedTestClient(f.client)
+  cleanup.push(host.dispose)
+  const request = (id: string, runId: string) => host.sdk.ensureAgentContinuity({ agentSessionId: id,
+    expectedRun: { runId }, operationId: id + '-startup', trigger: 'startup',
+    policy: { recheckMaxAttempts: 1, recheckIntervalMs: 20 } })
+  await expect(request('blocked', blocked)).resolves.toMatchObject({ kind: 'pending', reason: 'runtime-unverified' })
+  await expect(request('available', available)).resolves.toMatchObject({ kind: 'pending', reason: 'lifecycle-unverified' })
+  await vi.waitFor(async () => {
+    expect(sampled).toBeDefined()
+    expect((await f.store.readMetadata('available'))?.continuity).toMatchObject({ kind: 'reattachable',
+      operationId: 'available-startup', supervision: { attemptCount: 0 } })
+  }, { timeout: 7500 })
+  expect(sampled?.aborted).toBe(false)
+  expect((await f.store.readMetadata('blocked'))?.continuity).toMatchObject({ kind: 'pending', reason: 'runtime-unverified',
+    supervision: { attemptCount: 0 } })
 })
 
 it('rechecks a failed pre-Start lifecycle read on the original Hosted recovery operation', async () => {
