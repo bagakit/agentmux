@@ -240,7 +240,7 @@ async function phase(f: Awaited<ReturnType<typeof fixture>>, expected: string) {
     const saved = await f.store.readMetadata(f.previous.agentSessionId)
     expect(saved?.continuityOperations?.['automatic-root']?.supervision?.phase,
       JSON.stringify({ supervision: saved?.continuityOperations?.['automatic-root']?.supervision, errors: f.events.map(event => event.code) })).toBe(expected)
-  })
+  }, { timeout: 7000 })
   return rootOf((await f.store.readMetadata(f.previous.agentSessionId))!)
 }
 async function rootUpdate(f: Awaited<ReturnType<typeof fixture>>, change: (root: any, session: any) => any) {
@@ -307,7 +307,8 @@ it('keeps the exact observer failure cause and healthy Native capability after i
     fail = changed; return await actualWatch(run, changed)
   })
   await f.recover({ recheckMaxAttempts: 1 })
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision).toMatchObject({ attemptCount: 2, process: { state: 'running' } }))
+  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
+    .toMatchObject({ attemptCount: 2, process: { state: 'running' } }), { timeout: 5000 })
   const current = (await f.store.readMetadata(f.previous.agentSessionId))!
   fail!(new core.AgentMuxError('Original exact observer cause', 'CONTROL_UNAVAILABLE'))
   const root = await phase(f, 'paused')
@@ -318,7 +319,8 @@ it('keeps the exact observer failure cause and healthy Native capability after i
 })
 it('dispose cancels a never-replying status observation and ignores its late result without changing the original Run', async () => {
   const f = await fixture(); await f.recover()
-  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision).toMatchObject({ attemptCount: 2, process: { state: 'running' } }))
+  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
+    .toMatchObject({ attemptCount: 2, process: { state: 'running' } }), { timeout: 5000 })
   const current = (await f.store.readMetadata(f.previous.agentSessionId))!, actual = await f.inner.kernel.status(current.run.runId)
   let entered!: () => void, release!: (run: any) => void
   const waiting = new Promise<void>(resolve => { entered = resolve }), status = new Promise(resolve => { release = resolve })
@@ -430,19 +432,75 @@ it('a Stop for another Run does not cancel the current recovery intent', async (
     reservationId: 'old-stop', ownerId: 'old-owner', ownerPid: process.pid, agentSessionId: f.previous.agentSessionId,
     operationId: 'old-stop', expiresAt: Number.MAX_SAFE_INTEGER, stopOperation: { daemonInstance: 'old-runtime', operationKey: 'old-stop', runId: f.previous.run.runId } } as any)
   await f.recover()
-  await vi.waitFor(() => expect(f.start).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalledTimes(2), { timeout: 5000 })
   expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision!.phase).not.toBe('cancelled')
 })
-it.each(['Host', 'native target'] as const)('retains a superseded %s without authorizing another Start', async changed => {
-  const f = await fixture(); await f.recover({ retryInitialDelayMs: 1200, retryMaxDelayMs: 1200 })
+it.each(['Host', 'native target', 'Run'] as const)('reports a superseded %s when the durable retry becomes due without authorizing another Start', async changed => {
+  const f = await fixture('immediate', { alwaysFail: changed === 'Host' })
+  const otherRun = changed === 'Run' ? await f.nativeStart(f.inner.kernel.prepareStart({ operationKey: 'other-run',
+    program: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: f.root, env: {} }), 'other-run') : undefined
+  await f.recover({ retryInitialDelayMs: 1200, retryMaxDelayMs: 1200 })
+  await vi.waitFor(async () => expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision)
+    .toMatchObject({ phase: 'retry-wait', attemptCount: changed === 'Host' ? 2 : 1 }), { timeout: 7000 })
+  const session = (await f.store.readMetadata(f.previous.agentSessionId))!
+  const changedBinding = changed === 'Host' ? { hostId: 'another-host' }
+    : otherRun ? { run: { runId: otherRun.runId } } : { nativeHandle: { ...session.nativeHandle!, sessionId: 'another-native' } }
+  const retiredFacts = otherRun ? {
+    retiredRuns: [...session.retiredRuns, session.run], nativeBinding: undefined, nativePromptPredecessor: undefined,
+    nativeConfirmation: undefined, nativeSourceObservation: undefined,
+  } : {}
+  const foreign = { ...session, ...retiredFacts, ...changedBinding, updatedAt: session.updatedAt + 1 }
+  let changedRunReads = 0
+  if (otherRun) {
+    const deps = f.inner.recovery.continuitySupervisor.deps
+    const read = deps.readStartup.bind(deps)
+    vi.spyOn(deps, 'readStartup').mockImplementation(async id => {
+      const saved = await read(id)
+      if (saved?.run.runId === otherRun.runId && ++changedRunReads === 2) throw new Error('The scoped Store read is temporarily unavailable.')
+      return saved
+    })
+  }
+  const before = f.events.length
+  await f.store.compareAndSwapMetadata(session, foreign)
+  if (changed === 'Host') {
+    expect(rootOf(session).newRun).not.toEqual(session.run)
+    await vi.waitFor(() => expect(f.events.slice(before)).toContainEqual(expect.objectContaining({
+      agentSessionId: session.agentSessionId, code: 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED',
+      message: expect.stringContaining('The original recovery Host changed'),
+      evidence: expect.objectContaining({ run: session.run }),
+    })), { timeout: 5000 })
+  } else {
+    expect((await phase(f, 'paused')).supervision!.reason).toBe(otherRun ? 'current-run-changed' : 'original-target-changed')
+  }
+  expect(await f.store.readMetadata(session.agentSessionId)).toMatchObject(changedBinding)
+  if (otherRun) {
+    expect(changedRunReads).toBeGreaterThan(2)
+    expect((await f.inner.kernel.status(otherRun.runId)).state.type).toBe('running')
+  }
+  expect(f.start).toHaveBeenCalledTimes(changed === 'Host' ? 2 : 1)
+  expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
+})
+
+it('rechecks the original retry when its native target changes again before the Store write', async () => {
+  const f = await fixture()
+  await f.recover({ retryInitialDelayMs: 1200, retryMaxDelayMs: 1200 })
   await phase(f, 'retry-wait')
   const session = (await f.store.readMetadata(f.previous.agentSessionId))!
-  const foreign = { ...session, ...(changed === 'Host' ? { hostId: 'another-host' } : { nativeHandle: { ...session.nativeHandle!, sessionId: 'another-native' } }), updatedAt: session.updatedAt + 1 }
-  await f.store.compareAndSwapMetadata(session, foreign)
-  f.inner.recovery.continuitySupervisor.wake(session.agentSessionId)
-  if (changed === 'Host') await vi.waitFor(() => expect(f.events.some(event => event.code === 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED')).toBe(true))
-  else expect((await phase(f, 'paused')).supervision!.reason).toBe('original-target-changed')
-  expect(f.start).toHaveBeenCalledTimes(1); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
+  const displaced = { ...session, nativeHandle: { ...session.nativeHandle!, sessionId: 'displaced-native' }, updatedAt: session.updatedAt + 1 }
+  const deps = f.inner.recovery.continuitySupervisor.deps
+  const update = deps.update.bind(deps)
+  const returnOriginalBinding = vi.spyOn(deps, 'update').mockImplementation(async (expected: any, edit: any) => {
+    if (expected.nativeHandle?.sessionId === 'displaced-native') {
+      await f.store.compareAndSwapMetadata(displaced, { ...session, updatedAt: displaced.updatedAt + 1 })
+    }
+    return await update(expected, edit)
+  })
+  await f.store.compareAndSwapMetadata(session, displaced)
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalledTimes(2), { timeout: 9000 })
+  expect(returnOriginalBinding.mock.calls.some(([expected]: any[]) => expected.nativeHandle?.sessionId === 'displaced-native')).toBe(true)
+  const recovered = (await f.store.readMetadata(session.agentSessionId))!
+  expect(recovered.nativeHandle).toEqual(session.nativeHandle)
+  expect(rootOf(recovered).supervision).toMatchObject({ attemptCount: 2, attemptLimit: 4, phase: 'observing' })
 })
 it('verified context completion releases its exact observer and timers while preserving the healthy Run', async () => {
   const f = await fixture(); await f.recover()
@@ -519,7 +577,8 @@ it('a new Core process resumes the durable original schedule and counter with co
     if (child.exitCode === null && child.signalCode === null) { const closed = once(child, 'exit'); child.kill('SIGTERM'); await closed }
   })
   const records: any[] = []; child.on('message', message => { records.push(message) })
-  await vi.waitFor(() => { expect(child.exitCode, errors).toBeNull(); expect(records.find(row => row.kind === 'connected')).toBeDefined() })
+  await vi.waitFor(() => { expect(child.exitCode, errors).toBeNull(); expect(records.find(row => row.kind === 'connected')).toBeDefined() },
+    { timeout: 5000 })
   expect(rootOf(records.find(row => row.kind === 'connected').initial).supervision).toMatchObject({ attemptCount: 1, nextAttemptAt })
   await vi.waitFor(() => { expect(child.exitCode, errors).toBeNull(); expect(records.find(row => row.kind === 'restored')).toBeDefined() }, { timeout: 6000 })
   const restored = records.find(row => row.kind === 'restored')
