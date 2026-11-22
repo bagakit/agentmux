@@ -7,6 +7,7 @@ import { join, resolve, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { runProbeProcess, listProbeProcesses, signalOwnedProbeProcess } from './probe-process.mjs'
 import { validateLauncherMotionCssReceipt } from './verify-launcher-interaction-motion-css.mjs'
+import { launcherAliasBindings, launcherDesignSection } from './lib/launcher-receipt-scope.mjs'
 import { sourceAliases } from './fixtures/launcher-launchpad/vitest.owning.config.mts'
 const require=createRequire(import.meta.url),{build,loadConfigFromFile}=await import('vite'),ts=require('typescript')
 const desktop=resolve(import.meta.dirname,'..'), repository=resolve(desktop,'../..'), sourceRoot=join(desktop,'src/renderer/src'),fixture=join(desktop,'scripts/fixtures/launcher-launchpad')
@@ -21,7 +22,6 @@ const sourceConfig=sourceConfigPath?(await loadConfigFromFile({command:'build',m
 const captureAliases=sourceConfig?[{find:/^@agentmux\/client-ui\/styles\/(.+)$/,replacement:join(repository,'packages/client-ui/src/styles/$1')},{find:/^@agentmux\/client-ui\/input\/styles.css$/,replacement:join(repository,'packages/client-ui/src/input/input.css')},...sourceConfig.resolve.alias.filter(alias=>!alias.customResolver&&alias.find!=='react'&&alias.find!=='react-dom')]:sourceAliases
 const sha=value=>createHash('sha256').update(value).digest('hex')
 const modules=['components/NewTabSurface.tsx','components/LauncherEnvironment.tsx','components/LaunchOptionControls.tsx','components/LauncherSecondarySurfaces.tsx','components/LauncherMoteAction.tsx','components/LauncherResumePicker.tsx','components/StableWorkbenchView.tsx','components/WorkspaceWorkbench.tsx','components/MoteWorkface.tsx','components/GlobalSurveySurface.tsx','components/PmoTeamsTopicFloatingPanel.tsx','lib/pmo-teams-topic-floating.ts','store.ts','lib/workbench-presentation.ts','lib/mote-workface.ts','components/LiquidSelectionSurface.tsx','lib/launcher-state.ts','lib/launcher-resume.ts','lib/workbench-persistence.ts','lib/copy-path-display.ts','styles/launcher.css','styles/resume.css','styles/liquid-selection.css','styles/settings-materials.css','styles/tokens.css','styles/surfaces.css','styles/base.css','styles/survey.css','styles/pmo-teams-topic.css','styles/mote-workface.css']
-const section=(bytes,start,end)=>{const a=bytes.indexOf(start),b=end?bytes.indexOf(end,a+start.length):bytes.length;assert.ok(a>=0&&b>a,'Source binding has a nonempty exact scope: '+start);return bytes.slice(a,b)}
 async function bindings(){
  const facts={}
  if(sourceConfigPath)facts['fixture:explicit-source-config']=sha(await readFile(sourceConfigPath))
@@ -33,12 +33,13 @@ async function bindings(){
  const index=await readFile(join(sourceRoot,'styles/index.css'),'utf8');facts['style-entry']=sha(index.split('\n').filter(line=>/launcher\.css|resume\.css/.test(line)).join('\n'));assert.ok(index.includes("@import './launcher.css';")&&index.includes("@import './resume.css';"))
  for(const name of ['entry.tsx','main.cjs','motion.cjs','terminal-host.cjs','preload.cjs','index.html','vitest.owning.config.mts'])facts['fixture:'+name]=sha(await readFile(join(fixture,name)))
  facts['fixture:values']=sha(await readFile(join(desktop,'scripts/lib/fixture-values.mjs')))
- facts['fixture:source-alias-owner']=sha(await readFile(join(desktop,'scripts/fixtures/bookmark-local-link/vitest.owning.config.mts')))
+ facts['fixture:capture-aliases']=sha(JSON.stringify(launcherAliasBindings(captureAliases,repository)))
+ facts['fixture:binding-scope']=sha(await readFile(join(desktop,'scripts/lib/launcher-receipt-scope.mjs')))
  facts['oracle']=sha(await readFile(import.meta.filename))
  facts['css-qualification-producer']=sha(await readFile(join(desktop,'scripts/verify-launcher-interaction-motion-css.mjs')))
  for(const name of ['behavior/workface-launcher.md','presentation/spaces-and-layout.md']){
   const bytes=await readFile(join(designRoot,'docs/design',name),'utf8');
-  facts['SSOT:'+name]=sha(name.startsWith('presentation/')?section(bytes,'### 初始 Launcher 的现代工作台密度','## Agent 头像簇的可见判别'):bytes)
+  facts['SSOT:'+name]=sha(name.startsWith('presentation/')?launcherDesignSection(bytes,'### 初始 Launcher 的现代工作台密度'):bytes)
  }
  return {sources:facts,digest:sha(JSON.stringify(facts))}
 }
