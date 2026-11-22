@@ -3,7 +3,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
-import { parseTopicKnowledgeResource, sameTopicKnowledgeResource, type TopicKnowledge, type TopicKnowledgeItem,
+import { parseTopicKnowledgeResource, sameTopicKnowledgeResource, type TopicKnowledge, type TopicKnowledgeDocument, type TopicKnowledgeItem,
   type TopicKnowledgeResource, type TopicKnowledgeSource } from '@agentmux/core/control'
 import { AgentMarkdown, type OpenHttpLink } from '@agentmux/client-ui/components/AgentMarkdown'
 import { useMarkdownCopyText } from '@agentmux/client-ui/platform'
@@ -18,7 +18,7 @@ import './knowledge-actions.css'
 
 export type MobileTopicKnowledgeProps = { rpc: TopicsRpc; navigation: TopicsNavigationController; scopeTopicId: string | null; title: string; visible?: boolean;
   wide?: boolean; client?: AgentMuxHostedClient | null; connected?: boolean;
-  openSource(source: TopicKnowledgeSource): void | Promise<void>; openHttpLink?: OpenHttpLink }
+  openSource(source: TopicKnowledgeSource): void | Promise<void>; openHttpLink?: OpenHttpLink; sourceTopicTitle?(hostId: string, zoneId: string, topicId: string): string | undefined }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 const certaintyLabels = { fact: '事实', inference: '推断', proposal: '提案', decision: '决定' }
 type BodyResult = KnowledgeTarget & (
@@ -34,7 +34,7 @@ function sourceLabel(source: TopicKnowledgeSource): string {
     : ({ topic: '讨论', note: '笔记 / 块', notebook: '笔记本', survey: '研究', space: '工作面' } as const)[source.kind]
 }
 /** Retained data/editor owners consume one canonical navigation position. */
-export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, openSource, openHttpLink, client = null, connected,
+export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, openSource, openHttpLink, sourceTopicTitle, client = null, connected,
   visible = true, wide = false }: MobileTopicKnowledgeProps) {
   const { state, send, observe } = navigation
   const position = knowledgePosition(state, scopeTopicId)
@@ -51,10 +51,12 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
   const connectionSource = connected === false ? null : readTopicsSource(client, device)
   const runtimeId = connectionSource?.scope.runtimeId, origin = connectionSource?.scope.origin
   const deviceHostId = connectionSource?.scope.deviceHostId, ownerInstanceId = connectionSource?.ownerInstanceId
-  const [listing, setListing] = useState<{ rpc: TopicsRpc; topicId: string | undefined; entries: TopicKnowledgeItem[]; resources: Map<string, TopicKnowledgeResource>; sourceScope?: MobileKnowledgeDraftScope } | null>(null)
-  const currentListing = listing?.rpc === rpc && listing.topicId === topicId
+  const [listing, setListing] = useState<{ rpc: TopicsRpc; topicId: string | undefined; search: string; documents: TopicKnowledgeDocument[]; entries: TopicKnowledgeItem[]; resources: Map<string, TopicKnowledgeResource>; sourceScope?: MobileKnowledgeDraftScope } | null>(null)
+  const currentListing = (topicId || search) && listing?.rpc === rpc && listing.topicId === topicId
     && (!listing.sourceScope || connectionSource && sameMobileKnowledgeDraftScope(listing.sourceScope, connectionSource.scope)) ? listing : null
   const entries = currentListing?.entries ?? []
+  const documents = currentListing?.documents ?? []
+  const previousSearch = currentListing && currentListing.search !== search
   const listingResources = currentListing?.resources
   const [body, setBody] = useState<BodyResult | null>(null)
   const readResult = sameKnowledgeTarget(body, selection) ? body : null
@@ -69,7 +71,7 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
       : selected && !connectionSource ? `还没确认原 Mac 的连接。保留已读正文，请连回原来源（${selectedScope.origin}）。` : ''
   const explicitListing = useRef(false)
   const refreshDirectory = () => { explicitListing.current = true; setRefresh(value => value + 1) }
-  const [directoryIssue, setDirectoryIssue] = useState(''), [loading, setLoading] = useState(false), [refresh, setRefresh] = useState(0)
+  const [directoryIssue, setDirectoryIssue] = useState<{ rpc: TopicsRpc; search: string; message: string } | null>(null), [loading, setLoading] = useState(false), [refresh, setRefresh] = useState(0)
   const [readAttempt, setReadAttempt] = useState(0), [sourceIssue, setSourceIssue] = useState(''), [editIssue, setEditIssue] = useState('')
   const editorControl = useRef<KnowledgeEditorControl>(null)
   const retainedDraft = editor ? editorControl.current?.retainedDraft() : null
@@ -122,7 +124,8 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
   const backToReading = useCallback(() => send({ type: 'knowledge-back', scope: scopeTopicId, to: 'read' }), [send, scopeTopicId])
   const backToList = useCallback(() => { readIntent.current += 1; send({ type: 'knowledge-back', scope: scopeTopicId, to: 'list' }) }, [send, scopeTopicId])
   useEffect(() => {
-    if (!directoryVisible || editorVisible && !explicitListing.current || connected === false || !topicId && !search) return
+    if (!topicId && !search) { setListing(null); setDirectoryIssue(null); setLoading(false); return }
+    if (!directoryVisible || editorVisible && !explicitListing.current || connected === false) return
     explicitListing.current = false
     let live = true; setLoading(true)
     const recordId = device.recordIdentity(), source = readTopicsSource(client, device)
@@ -133,10 +136,10 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
       if (!live || latestConnection.current === false || latestClient.current !== client || device.recordIdentity() !== recordId) return
       const current = readTopicsSource(client, device)
       if (source && (!current || current.ownerInstanceId !== source.ownerInstanceId || !sameMobileKnowledgeDraftScope(current.scope, source.scope))) return
-      setListing({ rpc, topicId, entries: result.entries, resources: new Map(result.entryResources?.map(value => [value.topicId, value.resource])),
+      setListing({ rpc, topicId, search, documents: result.documents, entries: result.entries, resources: new Map(result.entryResources?.map(value => [value.topicId, value.resource])),
         ...(source ? { sourceScope: source.scope } : {}) })
-      setDirectoryIssue(result.unavailable.map(value => `${value.message} ${value.recovery}`).join('\n'))
-    }).catch(error => { if (live && latestConnection.current !== false) setDirectoryIssue(`知识目录读取失败：${errorText(error)}。可以刷新。`) })
+      setDirectoryIssue({ rpc, search, message: result.unavailable.map(value => `${value.message} ${value.recovery}`).join('\n') })
+    }).catch(error => { if (live && latestConnection.current !== false) setDirectoryIssue({ rpc, search, message: `知识目录读取失败：${errorText(error)}。可以刷新。` }) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
   }, [rpc, topicId, search, refresh, directoryVisible, editorVisible, connected, client, device, runtimeId, origin, deviceHostId, ownerInstanceId])
@@ -177,6 +180,40 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
     const expectedResource = listingResources?.get(entry.topicId), sourceScope = currentListing?.sourceScope
     return { topicId: entry.topicId, entryId: entry.entryId,
       ...(expectedResource ? { expectedResource } : {}), ...(sourceScope ? { sourceScope } : {}) }
+  }
+  const latestListing = useRef(currentListing); latestListing.current = currentListing
+  const [documentStatus, setDocumentStatus] = useState<{ document: TopicKnowledgeDocument; position: typeof position; message: string } | null>(null)
+  async function openDocument(original: TopicKnowledgeDocument) {
+    const listing = currentListing, position = currentPosition.current, view = viewFence.current
+    const token = ++readIntent.current, source = readTopicsSource(client, device)
+    if (!source || !listing?.sourceScope || !sameMobileKnowledgeDraftScope(source.scope, listing.sourceScope)) {
+      setDocumentStatus({ document: original, position, message: '请连回原 Mac，再打开这份文件。' })
+      return
+    }
+    const current = () => token === readIntent.current && latestListing.current === listing &&
+      viewFence.current === view && currentPosition.current === position && latestClient.current === client
+    setDocumentStatus({ document: original, position, message: '正在打开原文件…' })
+    try {
+      const { zoneId, path, expectedResource } = original.target
+      const target = { zoneId, path, expectedResource }
+      const result = await rpc('file.read', original.target, undefined, { runtimeId: source.scope.runtimeId, ownerInstanceId: source.ownerInstanceId })
+      if (!current()) return
+      const now = readTopicsSource(client, device)
+      if (!now || now.ownerInstanceId !== source.ownerInstanceId || !sameMobileKnowledgeDraftScope(source.scope, now.scope)) {
+        setDocumentStatus({ document: original, position, message: '原连接已变化，请连回原 Mac 重试。' }); return
+      }
+      const resource = result.resource
+      if (result.result.status !== 'read' || !resource) {
+        const reason = result.result.status === 'error' || result.result.status === 'unknown' ? result.result.message
+          : result.result.status === 'deleted' ? '文件已不存在。' : '还没读到原文件。'
+        setDocumentStatus({ document: original, position, message: reason }); return
+      }
+      setDocumentStatus(null)
+      send({ type: 'source-open', source: { kind: 'file', hostId: resource.hostId, path: resource.zonePath.replace(/[/]+$/u, '') + '/' + path },
+        content: { kind: 'file', trail: [{ target, resource }] } })
+    } catch (error) {
+      if (current()) setDocumentStatus({ document: original, position, message: '打开文件失败：' + errorText(error) + '。可以重试。' })
+    }
   }
   function read(entry: TopicKnowledgeItem) {
     readIntent.current += 1; setBody(null); setSourceIssue(''); setEditIssue('')
@@ -222,7 +259,8 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
   const draftKeyChanged = useCallback((draftKey: string) => {
     if (editor) observe({ type: 'draft-key', scope: scopeTopicId, editorToken: editor.token, target: editor, draftKey })
   }, [observe, scopeTopicId, editor])
-  const readIssue = connected === false ? '连接中断，知识目录还没重新读取。' : directoryIssue
+  const readIssue = connected === false ? '连接中断，知识目录还没重新读取。'
+    : directoryIssue?.rpc === rpc && directoryIssue.search === search ? directoryIssue.message : ''
   const listedEntry = selection && entries.find(entry => sameKnowledgeTarget(listedTarget(entry), selection))
   const readingTitle = selected?.title ?? (listedEntry && !('readError' in listedEntry) ? listedEntry.title : '知识正文')
   return <MobileWorkfaceFrame className="mobile-topic-knowledge" presentation={panes} role="region" aria-label={`${title}知识`}>
@@ -237,11 +275,16 @@ export function MobileTopicKnowledge({ rpc, navigation, scopeTopicId, title, ope
         : <button className="mobile-knowledge-primary" onClick={() => void startEdit()}>新建知识</button>)}
     </div>
     {readIssue && directoryVisible && <MobileNotice identity={[readIssue]} className="mobile-topics-issue" role="status">{readIssue}</MobileNotice>}
+    {previousSearch && <p className="mobile-topics-empty" role="status">{currentListing.search ? `上次已确认的搜索结果 · ${currentListing.search}` : '上次已确认的目录'}</p>}
     <ul className="mobile-topics-list">{entries.map(entry => <li key={`${entry.topicId}:${entry.entryId}`}>
       <button aria-current={sameKnowledgeTarget(selection, listedTarget(entry)) ? 'page' : undefined} onClick={() => read(entry)}><strong>{'readError' in entry ? '条目读取未确认' : entry.title}</strong>
         <small>{'readError' in entry ? entry.readError : certaintyLabels[entry.certainty]}{!topicId ? ` · ${entry.topicId}` : ''}</small></button>
+    </li>)}{documents.map(original => <li key={JSON.stringify([original.topicId, original.target])}>
+      <button type="button" onClick={() => void openDocument(original)}><strong>{original.title}</strong>
+        <small>原文件 · {!topicId && <>{sourceTopicTitle?.(original.target.expectedResource.hostId, original.target.zoneId, original.topicId) ?? original.topicId} · </>}{original.target.path}</small>{original.snippet && <small>{original.snippet}</small>}</button>
+      {documentStatus?.document === original && documentStatus.position === position && <p role="status">{documentStatus.message}</p>}
     </li>)}</ul>
-    {connected !== false && !entries.length && !loading && <p className="mobile-topics-empty">{!topicId && !search ? '输入关键词，搜索所有 Topic 的已保存知识。' : search ? '当前已确认结果没有匹配项。' : '此 Topic 暂无已确认知识条目。'}</p>}
+    {connected !== false && !readIssue && !previousSearch && !entries.length && !documents.length && !loading && <p className="mobile-topics-empty">{!topicId && !search ? '输入关键词，搜索所有 Topic 的知识和原文件。' : search ? '当前已确认结果没有匹配项。' : '此 Topic 暂无已确认的知识或原文件。'}</p>}
     </MobileWorkfacePane>
     <MobileWorkfacePane className="mobile-knowledge-content" pane="content" presentation={panes.content}>
     {selection && <article className="mobile-topic-reading" hidden={editorVisible}>

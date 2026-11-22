@@ -34,7 +34,7 @@ function mergeTopicScope(previous: KnowledgeTopic[], observed: KnowledgeTopic[],
   return [...known.values()]
 }
 
-function topicOriginKey(value: KnowledgeTopic): string {
+function topicOriginKey(value: Pick<KnowledgeTopic, 'hostId' | 'zoneId' | 'topicId'>): string {
   return JSON.stringify([value.hostId, value.zoneId, value.topicId])
 }
 
@@ -364,7 +364,7 @@ export function MobileTopicsSurface({ rpc, navigation, client, connected, render
       {!searching && !loading && !categoryIssue && !hasResults && <p className="mobile-topics-empty">暂无已确认分类。</p>}
       {categoryId && !category && !loading && <MobileNotice identity={[categoryId]} className="mobile-topics-issue" role="status">还没确认这个分类。可刷新目录或返回所有分类。</MobileNotice>}
     </MobileWorkfacePane>
-    <div className="mobile-topics-knowledge-scope" hidden={mode !== 'knowledge' || inTopic || sourceActive && !wide}><MobileTopicKnowledge navigation={navigation} scopeTopicId={null} wide={wide} client={client ?? null} {...(connected !== undefined ? { connected } : {})}
+    <div className="mobile-topics-knowledge-scope" hidden={mode !== 'knowledge' || inTopic || sourceActive && !wide}><MobileTopicKnowledge navigation={navigation} scopeTopicId={null} sourceTopicTitle={(hostId, zoneId, topicId) => confirmedCopies?.get(topicOriginKey({ hostId, zoneId, topicId }))?.title} wide={wide} client={client ?? null} {...(connected !== undefined ? { connected } : {})}
       visible={visible && !organizationBack && mode === 'knowledge' && !inTopic} rpc={rpc} title="All Topics" openSource={openSource} {...(openHttpLink ? { openHttpLink } : {})} /></div>
     {workfaceTopics.filter(value => state.positions.has(value.topicId)).map(value => <div key={value.topicId} className="mobile-topics-knowledge-scope" hidden={mode !== 'knowledge' || selectedTopicId !== value.topicId || sourceActive && !wide}><MobileTopicKnowledge navigation={navigation} scopeTopicId={value.topicId} wide={wide} client={client ?? null} {...(connected !== undefined ? { connected } : {})}
       visible={visible && !organizationBack && mode === 'knowledge' && selectedTopicId === value.topicId} rpc={rpc} title={value.title} openSource={openSource} {...(openHttpLink ? { openHttpLink } : {})} /></div>)}

@@ -25,7 +25,7 @@ export type TopicsNavigationIntent = KnowledgeNavigationIntent
   | { type: 'topic'; topicId: string; categoryId?: string | null }
   | { type: 'mode'; scope: string | null; mode: MobileTopicsContext['mode'] }
   | { type: 'topic-back' }
-  | { type: 'source-open'; source: Exclude<TopicKnowledgeSource, { kind: 'url' }> }
+  | { type: 'source-open'; source: Exclude<TopicKnowledgeSource, { kind: 'url' }>; content?: MobileTopicSourceContentReference }
   | { type: 'source-leave' }
 export type TopicsNavigationObservation =
   | { type: 'draft-key'; scope: string | null; editorToken: number; target: KnowledgeTarget; draftKey: string }
@@ -108,7 +108,7 @@ export function reduceTopicsNavigation(state: TopicsNavigationState, intent: Top
       : { ...state, sources: [], context: { ...state.context, topicId: null, mode: 'discussion' } }
     case 'source-open': {
       const route = projectTopicsRoute(state), source = intent.source
-      const frame = { token: state.nextToken, value: { source, origin: state.context, ...(route.knowledge ? { originKnowledge: route.knowledge } : {}) } }
+      const frame = { token: state.nextToken, value: { source, origin: state.context, ...(intent.content ? { content: intent.content } : {}), ...(route.knowledge ? { originKnowledge: route.knowledge } : {}) } }
       return visit({ ...state, sources: [...state.sources, frame], nextToken: state.nextToken + 1,
         context: source.kind === 'topic' ? { ...state.context, topicId: source.topicId, mode: 'discussion' } : state.context }, source.kind === 'topic' ? source.topicId : state.context.topicId)
     }
