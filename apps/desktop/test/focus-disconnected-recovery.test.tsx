@@ -7,7 +7,7 @@ import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
-vi.mock('../src/renderer/src/components/AgentAvatar', () => ({ AgentAvatar: () => <span /> }))
+vi.mock('../src/renderer/src/components/AgentAvatar', async importOriginal => ({ ...await importOriginal<typeof import('../src/renderer/src/components/AgentAvatar')>(), AgentAvatar: () => <span /> }))
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
@@ -123,9 +123,9 @@ it('the actual placeless Focus surface preserves history access while the cached
     root.render(<GlobalFocusSurface presentation={{ projection: null, issue: 'No confirmed occurrence', references: [] }} />)
   })
   const notice = container.querySelector('.focus-location-recovery')
-  expect(notice?.textContent).toContain('current Run state is unknown')
-  expect(notice?.textContent).not.toContain('Its Run is exited')
-  expect(notice?.textContent).toContain('Open the original conversation in a new Tab')
+  expect(notice?.textContent).toContain('Run state unknown')
+  expect(notice?.textContent).not.toContain('Run exited')
+  expect(notice?.textContent).toContain('Open original conversation')
   expect(notice?.querySelector('[data-focus-open-placeless]')).not.toBeNull()
 })
 

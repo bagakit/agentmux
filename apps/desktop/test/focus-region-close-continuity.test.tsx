@@ -86,7 +86,7 @@ async function fixture(single = false, persisted = false) {
     useAppStore.getState().focusRegion(reference.displayWorkspaceId, reference.tabId, reference.regionId, 'pointer', reference.groupId)
     useAppStore.getState().setMainSurface('agents')
   })
-  expect(container.querySelector('.focused-tab-workspace')?.getAttribute('data-focus-tab-id')).toBe(exact.id)
+  await vi.waitFor(() => expect(container.querySelector('.focused-tab-workspace')?.getAttribute('data-focus-tab-id')).toBe(exact.id))
   const file = { ...reference, regionId: 'exact-r1' }
   return { container, reference, file, resource, display, session, other, exact,
     async chooseFile() {
@@ -172,13 +172,18 @@ it('a missing exact Group is still unknown and never borrows another display occ
  } finally { await f.close() }
 })
 
-it.each([false, true])('opens an Agent Session with no confirmed Region and keeps its new Focus location (old reference: %s)', async (staleReference) => {
+it.each([['running', false], ['running', true], ['interrupted', false]] as const)('opens the original %s Agent and reuses its Focus location (old reference: %s)', async (processState, staleReference) => {
  const f = await fixture()
  try {
   // The fixture's second Agent belongs to the resource Workspace's Host, so its only missing fact is a Region.
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === f.other.id
-   ? { ...session, hostId: f.resource.hostId, control: { ...session.control, hostId: f.resource.hostId } } as typeof session : session) })))
+   ? { ...session, processState, hostId: f.resource.hostId, control: { ...session.control, hostId: f.resource.hostId } } as typeof session : session) })))
   const placeless = f.other.id
+  const unplaced = useAppStore.getState()
+  const recover = vi.spyOn(api.sessions, 'recover'), write = vi.spyOn(api.sessions, 'write')
+  await act(async () => { unplaced.focusExecutionSession(placeless, undefined, { navigate: false }) })
+  expect(useAppStore.getState().tabs).toBe(unplaced.tabs)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(unplaced.workbenchSpaceSelection)
   if (staleReference) await act(async () => useAppStore.setState(state => ({ agentFocus: {
    ...state.agentFocus, execution: { ...state.agentFocus.execution, sessionId: placeless,
     reference: { displayWorkspaceId: f.resource.id, groupId: 'removed-group', tabId: 'removed-tab', regionId: 'removed-region' } }
@@ -187,17 +192,20 @@ it.each([false, true])('opens an Agent Session with no confirmed Region and keep
    (region.kind === 'agent' || region.kind === 'terminal') && region.sessionId === placeless))).toBe(false)
   const card = f.container.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${placeless}"]`)
   expect(card).not.toBeNull()
+  const before = useAppStore.getState()
   await act(async () => card!.click())
   const notice = f.container.querySelector('.focus-location-recovery')
-  expect(notice?.textContent).toContain(staleReference
-   ? 'The selected Tab or Region occurrence is no longer confirmed'
-   : 'No work surface occurrence is currently confirmed for this Session')
-  expect(notice?.textContent).not.toContain('Choose a confirmed location')
-  expect(notice?.textContent).toContain('Its Run is interrupted')
-  const before = useAppStore.getState()
-  const open = notice!.querySelector<HTMLButtonElement>('button[data-focus-open-placeless]')
-  expect(open?.textContent).toContain('Open in a new Tab')
-  await act(async () => open!.click())
+  if (staleReference || processState !== 'running') {
+    expect(notice?.querySelector('details')?.textContent).toContain(staleReference
+      ? 'The selected Tab or Region occurrence is no longer confirmed'
+      : 'No work surface occurrence is currently confirmed for this Session')
+    expect(notice?.querySelector('.focus-unplaced-agent__state')?.textContent).toBe(processState)
+    const open = notice!.querySelector<HTMLButtonElement>('button[data-focus-open-placeless]')
+    expect(open?.textContent).toBe(processState === 'running' ? 'Open original terminal' : 'Open original conversation')
+    await act(async () => open!.click())
+  } else {
+    expect(notice).toBeNull()
+  }
   const after = useAppStore.getState()
   const placed = Object.values(after.tabs).flatMap(tab => Object.values(tab.regions).flatMap(region =>
    region.kind === 'agent' && region.sessionId === placeless ? [{ tab, region }] : []))
@@ -214,6 +222,8 @@ it.each([false, true])('opens an Agent Session with no confirmed Region and keep
   await act(async () => f.container.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${placeless}"]`)!.click())
   expect(f.container.querySelector('.focus-location-recovery')).toBeNull()
   expect(f.container.querySelector('.focused-tab-workspace')?.getAttribute('data-focus-tab-id')).toBe(placed[0]!.tab.id)
+  expect(recover).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
  } finally { await f.close() }
 })
 
@@ -225,8 +235,8 @@ it('explains an unavailable resource Workspace and keeps the unplaced Agent and 
   expect(card).not.toBeNull()
   await act(async () => card!.click())
   const before = useAppStore.getState()
-  const open = f.container.querySelector<HTMLButtonElement>('button[data-focus-open-placeless]')
-  expect(open).not.toBeNull()
+  const open = [...f.container.querySelectorAll<HTMLButtonElement>('.focus-location-recovery button')].find(button => button.textContent === 'Open device settings')
+  expect(open).toBeDefined()
   await act(async () => open!.click())
   const after = useAppStore.getState()
   expect(after.tabs).toBe(before.tabs)
@@ -234,9 +244,8 @@ it('explains an unavailable resource Workspace and keeps the unplaced Agent and 
   expect(after.sessions).toBe(before.sessions)
   expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(after.mainSurface).toBe('agents')
-  expect(after.notificationEvents.some(event => event.message.includes('resource Workspace is not available'))).toBe(true)
-  expect(f.container.querySelector('.focus-location-recovery')?.textContent).toContain('Open in a new Tab')
-  expect(f.container.textContent).toContain('resource Workspace is not available')
+  expect(f.container.textContent).toContain('Reconnect the resource workspace')
+  expect(f.container.querySelector('[role="dialog"]')).not.toBeNull()
  } finally { await f.close() }
 })
 
@@ -244,13 +253,13 @@ it('an unobserved retained Agent keeps a readable-work-surface action without cl
  const f = await fixture()
  try {
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === f.other.id
-   ? { ...session, processState: 'exited', runUnobserved: true } as typeof session : session) })))
+   ? { ...session, hostId: f.resource.hostId, control: { ...session.control, hostId: f.resource.hostId }, processState: 'exited', runUnobserved: true } as typeof session : session) })))
   await act(async () => f.container.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${f.other.id}"]`)!.click())
   const notice = f.container.querySelector('.focus-location-recovery')
-  expect(notice?.textContent).toContain('current Run state is unknown')
-  expect(notice?.textContent).not.toContain('Its Run is exited')
-  expect(notice?.textContent).toContain('Open the original conversation in a new Tab')
+  expect(notice?.textContent).toContain('Run state unknown')
+  expect(notice?.textContent).not.toContain('Run exited')
+  expect(notice?.textContent).toContain('Open original conversation')
   expect(notice?.querySelector('[data-focus-open-placeless]')).not.toBeNull()
-  expect(useAppStore.getState().sessions.find(session => session.id === f.other.id)?.control).toEqual(f.other.control)
+  expect(useAppStore.getState().sessions.find(session => session.id === f.other.id)?.control).toMatchObject({ ...f.other.control, hostId: f.resource.hostId })
  } finally { await f.close() }
 })
