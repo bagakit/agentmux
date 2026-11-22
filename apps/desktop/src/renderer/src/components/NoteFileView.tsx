@@ -154,7 +154,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
       state.setRecallNotebook(page.notebookId, page.noteId)
       void presentKnowledgeSurface('recall', state.setMainSurface, { inputPolicy: 'target', sourceDocument })
       await openNotebookPage(page, presentation.projection?.onSelect, presentation.reference,
-        blockId ? { noteId: page.noteId, blockId } : undefined, { signal })
+        blockId ? { noteId: page.noteId, blockId } : undefined, signal ? { signal } : undefined)
     } catch (error) { setIssue(presentError(error)); useAppStore.getState().reportError(error) }
   }
   const links = useNoteLinkNavigation(openLinkedPage, catalog, presentation.active,
