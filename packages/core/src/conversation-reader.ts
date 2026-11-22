@@ -382,18 +382,20 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
       const cut = cuts.find(c => c.kind === 'captured' && c.epoch === source.epoch)
       if (!cut || cut.kind !== 'captured') { coverage[at] = unavailable(source, new AgentMuxError('This frontier has no committed captured cut; retain it and establish a new explicit scope.', 'AGENT_CONVERSATION_SOURCE_UNAVAILABLE')); continue }
       try {
-        const currentRead = await port.captured({ limit: 1 })
         const upper = state.through?.frontier.cuts.find(c => c.kind === 'captured')
         if (state.through && (upper?.kind !== 'captured' || upper.epoch !== cut.epoch || upper.sequence < cut.sequence)) throw new AgentMuxError('The original captured upper frontier is unavailable or precedes its lower cut.', 'AGENT_CONVERSATION_SOURCE_UNAVAILABLE')
-        const current = upper?.kind === 'captured' ? {...currentRead,stream:{...currentRead.stream,sequence:upper.sequence,...(upper.inputJournal ? {inputJournal:upper.inputJournal} : {})}} : currentRead
+        const throughSequence = upper?.sequence
+        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,
+          ...(throughSequence === undefined ? {} : { throughSequence }) })
+        const { stream } = page
         // afterSequence is a query lower bound, not proof the caller's old cut exists.
-        if (current.agentSessionId !== ref.agentSessionId || current.stream.epoch !== cut.epoch || !Number.isSafeInteger(current.stream.sequence) || cut.sequence > current.stream.sequence) return fail('Captured checkpoint is from another epoch or the future. The original frontier is retained.')
-        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, throughSequence: current.stream.sequence, limit })
+        if (page.agentSessionId !== ref.agentSessionId || stream.epoch !== cut.epoch || !Number.isSafeInteger(stream.sequence) ||
+          cut.sequence > stream.sequence || (throughSequence !== undefined && stream.sequence !== throughSequence))
+          return fail('The captured primitive returned another original stream or cut. Its prior cut is retained.')
         const record = page.records.at(-1)
-        if (!record && current.stream.sequence !== cut.sequence) return fail('The captured committed range is unavailable; an empty query cannot advance it.', 'AGENT_CONVERSATION_CAPTURED_GAP')
-        if (page.agentSessionId !== ref.agentSessionId || page.stream.epoch !== cut.epoch ||
-          page.records.some((record, index) => (record.item === null ? typeof record.recordId !== 'string' || !record.recordId : record.item.agentSessionId !== ref.agentSessionId) || !Number.isSafeInteger(record.sequence) ||
-            record.sequence <= cut.sequence || record.sequence > current.stream.sequence || !Number.isSafeInteger(record.firstSequence) || record.firstSequence < 1 || record.firstSequence > record.sequence ||
+        if (!record && stream.sequence !== cut.sequence) return fail('The captured committed range is unavailable; an empty query cannot advance it.', 'AGENT_CONVERSATION_CAPTURED_GAP')
+        if (page.records.some((record, index) => (record.item === null ? typeof record.recordId !== 'string' || !record.recordId : record.item.agentSessionId !== ref.agentSessionId) || !Number.isSafeInteger(record.sequence) ||
+            record.sequence <= cut.sequence || record.sequence > stream.sequence || !Number.isSafeInteger(record.firstSequence) || record.firstSequence < 1 || record.firstSequence > record.sequence ||
             index > 0 && record.sequence <= page.records[index - 1]!.sequence))
           return fail('The captured primitive returned records outside its accepted original ordered range. Its prior cut is retained.')
         // A retired body still witnesses the original position of its record.
@@ -430,9 +432,10 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
         const sequence = record?.sequence ?? cut.sequence
         const bodyUnavailable=page.records.some(record=>record.item===null)
         const gaps=inputGap?[...(bodyUnavailable?page.stream.gaps.slice(0,-1):page.stream.gaps),{code:'AGENT_CONVERSATION_INPUT_SOURCE_UNCONFIRMED',message:'Original input journal membership is outside or unconfirmed for this frozen range. Retain the original Session.'},...(bodyUnavailable?page.stream.gaps.slice(-1):[])]:page.stream.gaps
-        const nextCoverage: ConversationSourceCoverage = { source, origin: page.stream.origin, readExtent: { from: String(cut.sequence), through: String(sequence) }, earlier: page.stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: sequence < current.stream.sequence || bodyUnavailable ? 'partial' : 'complete-through-cut', gaps }
-        rows.push(...sourceRows); cuts[cuts.indexOf(cut)] = { kind: 'captured', epoch: cut.epoch, sequence, ...(current.stream.inputJournal ? { inputJournal: current.stream.inputJournal } : {}) }
-        more ||= sequence < current.stream.sequence; coverage[at] = nextCoverage
+        const nextCoverage: ConversationSourceCoverage = { source, origin: stream.origin, readExtent: { from: String(cut.sequence), through: String(sequence) }, earlier: stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: sequence < stream.sequence || bodyUnavailable ? 'partial' : 'complete-through-cut', gaps }
+        const inputJournal = upper?.inputJournal ?? stream.inputJournal
+        rows.push(...sourceRows); cuts[cuts.indexOf(cut)] = { kind: 'captured', epoch: cut.epoch, sequence, ...(inputJournal ? { inputJournal } : {}) }
+        more ||= sequence < stream.sequence; coverage[at] = nextCoverage
       } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, String(cut.sequence)) }
     } else coverage[at] = unresolvedSourceCoverage(source)
   }
