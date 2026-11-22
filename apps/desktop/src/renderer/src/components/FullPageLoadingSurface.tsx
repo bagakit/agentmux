@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { useClientUiOwnerDocument } from '@agentmux/client-ui/overlay-host'
 import { SurfaceState } from './SurfaceState'
 import { api } from '../lib/api'
 import { resolveBrandHero } from '../lib/brand-hero'
@@ -16,48 +17,60 @@ function WaitingActivity({ surface, visible }: { surface: RefObject<HTMLElement 
   const [shown, setShown] = useState(visible)
   const startedAt = useRef(Date.now()).current
   const activity = useRef<SVGSVGElement>(null)
+  const placedDocument = useClientUiOwnerDocument()
   useEffect(() => {
-    let inView = true
+    if (!visible) { setShown(false); return }
+    const owner = surface.current?.ownerDocument ?? placedDocument ?? document
+    const view = owner.defaultView
+    if (!view) return
+    // Native intersection is delivered after layout. An early computed-style
+    // read would force the just-mounted Workbench through layout synchronously.
+    let inView: boolean | null = view.IntersectionObserver ? null : true
     let timer: ReturnType<typeof setInterval> | undefined
     const tick = () => setSeconds(Math.floor((Date.now() - startedAt) / 1000))
-    function syncVisibility() {
-      if (timer !== undefined) clearInterval(timer)
-      timer = undefined
-      const node = surface.current
-      if (!visible || !inView || document.hidden || node?.isConnected !== true) { setShown(false); return }
-      const style = window.getComputedStyle(node)
-      // Retained hosts keep their geometry. Their existing parking CSS pauses
-      // motion even when IntersectionObserver still reports an intersection.
-      const parked = activity.current && window.getComputedStyle(activity.current).animationPlayState === 'paused'
-      const showing = style.display !== 'none' && style.visibility !== 'hidden' && !parked
-      setShown(showing)
-      if (showing) { tick(); timer = setInterval(tick, 1000) }
+    const visiblePlacement = (node: HTMLElement): boolean => {
+      const style = view.getComputedStyle(node)
+      // CSS parking can pause the waiting icon without changing its intersection.
+      const parked = activity.current && view.getComputedStyle(activity.current).animationPlayState === 'paused'
+      return style.display !== 'none' && style.visibility !== 'hidden' && !parked
     }
-    const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+    function syncVisibility() {
+      const node = surface.current
+      const connected = !owner.hidden && node?.isConnected === true && node.ownerDocument === owner
+      if (connected && inView === null) return
+      const showing = connected && inView === true && visiblePlacement(node)
+      setShown(showing)
+      if (showing && timer === undefined) { tick(); timer = setInterval(tick, 1000) }
+      else if (!showing && timer !== undefined) { clearInterval(timer); timer = undefined }
+    }
+    const observer = typeof view.IntersectionObserver === 'undefined' ? undefined : new view.IntersectionObserver(entries => {
       inView = entries.some(entry => entry.isIntersecting)
       syncVisibility()
     })
-    const ancestors = new MutationObserver(() => { observeAncestors(); syncVisibility() })
+    const ancestors = new view.MutationObserver(entries => {
+      if (entries.some(entry => entry.type === 'childList')) observeAncestors()
+      syncVisibility()
+    })
     function observeAncestors() {
       ancestors.disconnect()
       // Only the current ancestor chain: no subtree scan or unrelated Session
       // facts. A retained host move rebinds this same presentation consumer.
       for (let node: HTMLElement | null = surface.current; node; node = node.parentElement) {
         ancestors.observe(node, { attributes: true, childList: true,
-          attributeFilter: ['class', 'style', 'hidden', 'data-active', 'data-workbench-layout-state'] })
+          attributeFilter: ['class', 'style', 'hidden', 'inert', 'data-active', 'data-workbench-layout-state'] })
       }
     }
     observeAncestors()
     if (surface.current) observer?.observe(surface.current)
-    document.addEventListener('visibilitychange', syncVisibility)
+    owner.addEventListener('visibilitychange', syncVisibility)
     syncVisibility()
     return () => {
       if (timer !== undefined) clearInterval(timer)
       observer?.disconnect()
       ancestors.disconnect()
-      document.removeEventListener('visibilitychange', syncVisibility)
+      owner.removeEventListener('visibilitychange', syncVisibility)
     }
-  }, [surface, visible, startedAt])
+  }, [surface, visible, startedAt, placedDocument])
   return <span className="full-page-loading__waiting" data-waiting-visible={shown} aria-live="off">
     <ThemeStatusWaitingIcon ref={activity} animation={shown ? 'wait' : 'none'} className="full-page-loading__activity" size={18} aria-hidden="true" />
     <span>{seconds >= 15 ? 'Still waiting' : 'Waiting'}</span>
