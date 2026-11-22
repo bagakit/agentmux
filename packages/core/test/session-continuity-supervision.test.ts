@@ -135,7 +135,7 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     await server.start(); cleanups.push(() => server.stop())
     const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }); cleanups.push(() => rpc.dispose())
     const client = await core.connectHostedAgentMux({ rpc }); cleanups.push(() => client.dispose())
-    return { client }
+    return { client, rpc }
   }
   return { ...original, root, previous, request, provider, reader, resume, replay, write, noReplacement, correlation, recover, hostedReader, program, storePath, clients }
 }
@@ -601,6 +601,41 @@ it('a new Core process resumes the durable original schedule and counter with co
   const closed = once(child, 'exit'); child.send({ kind: 'dispose' }); await closed
   expect(child.exitCode, errors).toBe(0)
 })
+it('reports recovery activity from the exact original operation over read-only public RPC', async () => {
+  const f = await fixture(), reader = await f.hostedReader()
+  const request = { hostId: 'local' }
+  const before = await reader.rpc.call('agent.recovery.activity', request)
+  expect(before).toMatchObject({ hostId: 'local', events: [] })
+  await expect(reader.rpc.call('agent.recovery.activity', { hostId: 'unrecognized-host' }))
+    .rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+
+  await f.recover({}, reader)
+  const running = await runningRetry(f)
+  await vi.waitFor(async () => {
+    const activity = await reader.rpc.call('agent.recovery.activity', request)
+    const subject = { agentSessionId: f.previous.agentSessionId, operationId: 'automatic-root' }
+    expect(activity.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...subject, kind: 'queue', lane: 'observation', stage: 'began' }),
+      expect.objectContaining({ ...subject, kind: 'queue', lane: 'start', stage: 'began' }),
+      expect.objectContaining({ ...subject, kind: 'receipt', status: 'resumed', contextConfirmed: false,
+        previousRunId: f.previous.run.runId, newRunId: running.run.runId, attemptCount: 2 })
+    ]))
+    expect(activity.events.map((event: { sequence: number }) => event.sequence)).toEqual(
+      [...new Set(activity.events.map((event: { sequence: number }) => event.sequence))].sort((a, b) => Number(a) - Number(b)))
+  })
+  const compiled = await runCompiledObjectCli(['agent', 'recovery', 'activity', '--host', 'local'], objectCliEnvironment(f.root))
+  expect(compiled.code, compiled.stderr).toBe(0)
+  expect(JSON.parse(compiled.stdout).result.events).toEqual(expect.arrayContaining([
+    expect.objectContaining({ operationId: 'automatic-root', status: 'resumed', newRunId: running.run.runId })
+  ]))
+  const starts = f.start.mock.calls.length
+  const future = await reader.rpc.call('agent.recovery.activity', { ...request, since: Date.now() + 60_000 })
+  expect(future.events).toEqual([])
+  expect(f.start).toHaveBeenCalledTimes(starts)
+  expect(f.input).not.toHaveBeenCalled()
+  expect(f.stop).not.toHaveBeenCalled()
+})
+
 it('existing Hosted ensure and actual inspect/refresh CLI expose original process and attempt facts', async () => {
   if (!process.env.AGENTMUX_TEST_OBJECT_CLI) throw new Error('This public proof requires the source-bound compiled CLI gate entry.')
   const f = await fixture(), reader = await f.hostedReader()
