@@ -55,8 +55,16 @@ const verificationBinding = { path: 'apps/desktop/scripts/verify-agent-schedules
 const privateOnly = process.env.AGENT_SCHEDULE_PROBE_ONLY === '1'
 let typecheck
 if (!privateOnly) {
-  const corePackage=JSON.parse(await readFile(join(root,'packages/core/package.json'),'utf8'))
-  const paths=Object.fromEntries(Object.entries(corePackage.exports).map(([key,value])=>[key==='.'?'@agentmux/core':'@agentmux/core/'+key.slice(2),[resolve(root,'packages/core',value.types.replace('./dist/','./src/').replace('.d.ts','.ts'))]]))
+  const paths = {}
+  for (const directory of ['packages/core', 'apps/host']) {
+    const manifest = JSON.parse(await readFile(join(root, directory, 'package.json'), 'utf8'))
+    for (const [key, entry] of Object.entries(manifest.exports)) {
+      if (!entry.types || key.includes('*')) continue
+      paths[manifest.name + (key === '.' ? '' : '/' + key.slice(2))] = [
+        resolve(root, directory, entry.types.replace('./dist/', './src/').replace('.d.ts', '.ts'))
+      ]
+    }
+  }
   const path=join(evidence,'tsconfig.owner-source.json'), configuration=JSON.stringify({extends:join(root,'apps/desktop/tsconfig.json'),compilerOptions:{paths,incremental:false,types:['node'],typeRoots:[resolve(require.resolve('@types/node/package.json'),'../..')]},include:[join(fixture,'owner.ts'),join(root,'packages/core/test/client-submit-prompt-run-binding.test.ts'),join(root,'apps/desktop/test/agent-schedules.test.ts')]},null,2)
   await writeFile(path,configuration)
   const result=await run(process.execPath,[require.resolve('typescript/bin/tsc'),'--noEmit','-p',path],{cwd:root,timeout:60000,maxBuffer:4*1024*1024})
