@@ -1035,10 +1035,15 @@ export class DeviceWorkfaceStore {
   }
   private async readCommitted<T>(read: () => T): Promise<T> {
     if (typeof Storage === 'undefined' || !(this.storage() instanceof Storage)) return read()
-    return withDeviceStorageLock(committed => {
-      this.lockedRaw = committed
-      try { return read() } finally { this.lockedRaw = undefined }
-    })
+    // A missing IDB callback must leave the explicit copy/recovery action available.
+    const observation = new AbortController()
+    const deadline = setTimeout(() => observation.abort(), 1000)
+    try {
+      return await withDeviceStorageLock(committed => {
+        this.lockedRaw = committed
+        try { return read() } finally { this.lockedRaw = undefined }
+      }, observation.signal)
+    } finally { clearTimeout(deadline) }
   }
   /** A user-initiated backup reads the confirmed head even when another renderer's storage event is late. */
   async exportCommittedBackup(read = () => this.exportBackup()): Promise<string> {
