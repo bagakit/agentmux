@@ -7,11 +7,20 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/co
 import { configuredRouteEdge, configuredRouteEdges } from '../src/host-route-edges.js'
 import { startAgentMuxHost } from '../src/host.js'
 
+const optionalOpening = vi.hoisted(() => ({ hold: undefined as (() => Promise<void>) | undefined }))
+vi.mock('@agentmux/connectors', async importOriginal => {
+  const actual = await importOriginal<typeof import('@agentmux/connectors')>()
+  return { ...actual, createConnectionServices: async (...args: Parameters<typeof actual.createConnectionServices>) => {
+    await optionalOpening.hold?.()
+    return actual.createConnectionServices(...args)
+  } }
+})
+
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { try { for (const close of cleanup.splice(0).reverse()) await close() } finally { vi.restoreAllMocks(); vi.unstubAllEnvs() } })
 const principal = { kind: 'user' as const, id: `local-user:${process.getuid?.() ?? 'current'}` }
 const failureCode = (request: Promise<unknown>) => request.then(() => null, error => ({ code: error.code }))
-async function fixture() {
+async function fixture(withConnector = false) {
   const original = await rpcOwnerFixture(['managed'], core, undefined, undefined, async (store, root) => {
     const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockResolvedValueOnce(undefined)
     try {
@@ -49,7 +58,8 @@ async function fixture() {
   })
   let host: Awaited<ReturnType<typeof startAgentMuxHost>>
   try { host = await startAgentMuxHost({ store: original.store, configurationPath: path, socketPath: join(original.root, 'B.sock'), desktopSocketPath: join(original.root, 'absent-desktop.sock'), mobileBuildDirectory: join(original.root, 'absent-mobile'),
-    connections: { directory: join(original.root, 'connections'), adapters: [], clients: selected => selected === 'next' || selected === undefined ? [{ hostId: 'next', client: {
+    ...(withConnector ? { connections: { directory: join(original.root, 'connections'), adapters: [] } } : {}),
+    executionHosts: { clients: selected => selected === 'next' || selected === undefined ? [{ hostId: 'next', client: {
       forwardRpc: (async (...args: Parameters<core.AgentMuxRpcClient['call']>) => { if (args[0] === 'route.identity') { identityReads.push('B/next'); await pausedIdentity } return await nodes.get('C')!.rpc.call(...args) }) as core.AgentMuxHostedClient['forwardRpc'],
       subscribeRpc: nodes.get('C')!.rpc.subscribe.bind(nodes.get('C')!.rpc),
     } as core.AgentMuxHostedClient }] : [] } }) }
@@ -64,6 +74,20 @@ async function fixture() {
   }
   return { original, nodes, a, b, c, d, configure, identityReads, edgeReads, pauseIdentity: (pending: Promise<void>) => { pausedIdentity = pending } }
 }
+
+test('serves the original remote route while optional connector initialization is pending', async () => {
+  const release = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+  optionalOpening.hold = () => { entered.resolve(); return release.promise }
+  const starting = fixture(true)
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    await entered.promise
+    const limit = new Promise<never>((_, reject) => { timeout = setTimeout(() => reject(new Error('Host readiness waited for connector initialization')), 2000) })
+    const f = await Promise.race([starting, limit])
+    const result = await f.b.rpc.call('route.edge.inspect', { edgeId: 'next' })
+    expect(result.target).toEqual(f.c.identity)
+  } finally { clearTimeout(timeout); optionalOpening.hold = undefined; release.resolve(); await starting }
+})
 
 test('actual default Host exposes only saved safe edges and inspects exactly one configured peer without writing', async () => {
   const f = await fixture(), before = await readFile(f.b.path, 'utf8'), policy = await f.b.rpc.call('route.inspect', {})

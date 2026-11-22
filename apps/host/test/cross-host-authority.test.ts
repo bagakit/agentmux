@@ -43,7 +43,7 @@ async function owner(name: string, agentSessionId = 'same-agent') {
     try {
       host = await startAgentMuxHost({ store: original.store, socketPath,
         desktopSocketPath: join(original.root, 'absent-desktop.sock'), mobileBuildDirectory: join(original.root, 'absent-mobile'),
-        connections: { directory, clients: () => clients } })
+        connections: { directory }, executionHosts: { clients: () => clients } })
       await vi.waitFor(() => expect((host!.client as unknown as typeof original.inner).connected).toBe(true))
     } finally { connect.mockRestore() }
   }

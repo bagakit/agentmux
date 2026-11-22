@@ -167,7 +167,7 @@ registerHooks({
     ) {
       const anchor =
         "        if (hostId !== undefined && hostId !== 'local') {\n" +
-        "          await observeRead(Promise.resolve().then(() => options.connections!.clientsReady?.()), read?.signal)\n" +
+        "          await observeRead(Promise.resolve().then(() => executionHosts.ready?.()), read?.signal)\n" +
         "          read?.signal?.throwIfAborted()\n" +
         "        }";
       if (served.split(anchor).length !== 2)
@@ -182,7 +182,7 @@ registerHooks({
     ) {
       const anchor =
         "if (hostId !== undefined && hostId !== 'local') {\n" +
-        "          await observeRead(Promise.resolve().then(() => options.connections!.clientsReady?.()), read?.signal)\n" +
+        "          await observeRead(Promise.resolve().then(() => executionHosts.ready?.()), read?.signal)\n" +
         "          read?.signal?.throwIfAborted()\n" +
         "        }";
       if (served.split(anchor).length !== 2)
@@ -191,7 +191,7 @@ registerHooks({
         );
       served = served.replace(
         anchor,
-        "await observeRead(Promise.resolve().then(() => options.connections!.clientsReady?.()), read?.signal)\n        read?.signal?.throwIfAborted()",
+        "await observeRead(Promise.resolve().then(() => executionHosts.ready?.()), read?.signal)\n        read?.signal?.throwIfAborted()",
       );
     }
     if (

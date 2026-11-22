@@ -19,7 +19,7 @@ async function runEntry(mode: 'rpc' | 'signal', mutation?: 'signal') {
       expect(source.split(signalHandler)).toHaveLength(2)
       source = source.replace(signalHandler, '').replace('host = await startup', 'host = await startup\n' + signalHandler)
     }
-    const original = { AGENTMUX_AGENT_SESSION_STORE: join(root, 'sessions.json'), AGENTMUX_RUNTIME_DIRECTORY: join(root, 'runtime'),
+    const original = { AGENTMUX_HOST_CONFIGURATION_PATH: join(root, 'hosts.json'), AGENTMUX_AGENT_SESSION_STORE: join(root, 'sessions.json'), AGENTMUX_RUNTIME_DIRECTORY: join(root, 'runtime'),
       AGENTMUX_STATE_DIRECTORY: join(root, 'state'), CTXMUX_ORIGINAL_CONTEXT: 'original-context' }
     const virtual: Record<string, string> = {
       '@agentmux/core': `
@@ -37,6 +37,7 @@ async function runEntry(mode: 'rpc' | 'signal', mutation?: 'signal') {
       './host.js': `
         export const agentMuxHostStore = path => ({ path });
         export async function startAgentMuxHost(options) {
+          if (options.connections || options.executionHosts?.clients('remote')[0]?.hostId !== 'remote') throw Error('Standalone entry lost its configured remote route');
           const observed = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('AGENTMUX_') || key.startsWith('CTXMUX_')));
           if (JSON.stringify(Object.entries(observed).sort()) !== JSON.stringify(Object.entries(JSON.parse(process.env.PRIVATE_ENTRY_CONTEXT)).sort()))
             throw Error('The entry replaced original launch context');
@@ -56,7 +57,7 @@ async function runEntry(mode: 'rpc' | 'signal', mutation?: 'signal') {
             mobileAccessState: () => ({ state: 'available' }) };
         }`,
       './configured-host-clients.js': `
-        export const configuredHostClients = () => ({ clients: () => [], start() {},
+        export const configuredHostClients = () => ({ clients: id => [{hostId:id}], start() { console.log(JSON.stringify({event:'configured-start'})) },
           async close() { console.log(JSON.stringify({ event: 'configured-close' })); } });`
     }
     const executable = join(root, 'entry.mjs')
@@ -79,6 +80,7 @@ it.each(['rpc', 'signal'] as const)('the production entry preserves launch conte
   expect(events.filter(value => value.event === 'available-before-environment')).toHaveLength(1)
   expect(events.filter(value => value.event === 'context')).toEqual([{ event: 'context', path: 'provider-search-path', provider: 'shell-provider' }])
   expect(events.filter(value => value.event === 'disposed')).toHaveLength(1)
+  expect(events.filter(value => value.event === 'configured-start')).toHaveLength(1)
   expect(events.filter(value => value.event === 'configured-close')).toHaveLength(1)
 })
 

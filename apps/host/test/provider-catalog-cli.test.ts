@@ -40,7 +40,7 @@ async function fixture() {
   try {
     host = await startAgentMuxHost({ store: original.store, socketPath: path,
       desktopSocketPath: join(original.root, 'desktop.sock'), mobileBuildDirectory: join(original.root, 'absent-mobile'),
-      connections: { directory: join(original.root, 'connections'), adapters: [], clients: () => sources as Array<{ hostId: string; client: core.AgentMuxClient }> } })
+      executionHosts: { clients: () => sources as Array<{ hostId: string; client: core.AgentMuxClient }> } })
     cleanup.push(() => host.dispose())
     await vi.waitFor(() => expect((host.client as unknown as typeof original.inner).connected).toBe(true))
   } finally { connect.mockRestore() }

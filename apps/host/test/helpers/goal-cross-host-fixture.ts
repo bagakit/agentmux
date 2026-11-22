@@ -73,7 +73,7 @@ export async function crossHostOwner(cleanup: CrossHostCleanup, name: string, id
     try {
       host = await startAgentMuxHost({ store: original.store, socketPath, configurationPath,
         desktopSocketPath: join(original.root, 'absent-desktop.sock'), mobileBuildDirectory: join(original.root, 'absent-mobile'),
-        connections: { directory, clients: () => clients } })
+        connections: { directory }, executionHosts: { clients: () => clients } })
       await vi.waitFor(() => expect((host!.client as unknown as typeof original.inner).connected).toBe(true))
     } finally { connect.mockRestore() }
     rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
