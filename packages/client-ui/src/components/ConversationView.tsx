@@ -3,6 +3,7 @@ import { NativeProcessObservation, NativeProcessStep } from './NativeProcessObse
 import { DeferredConversationProcess } from './DeferredConversationProcess.js'
 import type { ConversationProcessDetailReader } from '../lib/use-conversation-view.js'
 import { projectConversationWindow } from '../lib/conversation-records.js'
+import { conversationPresentationKey } from '../lib/conversation-record-sequence.js'
 import { ConversationBodyWorkContext } from './ConversationProgressiveBody.js'
 import { ConversationReadingCommit } from './ConversationReadingCommit.js'
 import { ConversationDetailRecord, protectedConversationDetailRecords } from './ConversationDetailRecord.js'
@@ -102,6 +103,8 @@ export const ConversationView = memo(function ConversationView({
     ...(acceptedInsertions ? { anchors: acceptedInsertions } : {}), active: reading.active !== false, ...(readingGeometry ? { geometry: readingGeometry } : {}), ...(presentation ? { presentation, intent: presentation.intent } : {}) })
   const bodyScope = useMemo(() => ({ work: layout.bodyWork, active: reading.active !== false }), [layout.bodyWork, reading.active])
   const { records: describedRecords, page, recordBoundary, insertions } = layout
+  const additionalKeys = useMemo(() => new Set(describedRecords
+    .filter(record => !conversationRecordVisibleAtLevel(record, detailLevel)).map(conversationPresentationKey)), [describedRecords, detailLevel])
   const projection = layout
   // Preserve explicit original-source reading choices, never a second message history.
   const [originalChoices, setOriginalChoices] = useState<{ scope: string; values: ReadonlyMap<string, boolean> }>({ scope: sourceKey, values: new Map() })
@@ -143,12 +146,15 @@ export const ConversationView = memo(function ConversationView({
   const locatedRecord = locatedMessageKey ? describedRecords.find(record => conversationMessageSourceKey(sessionId, record.source) === locatedMessageKey
     || record.deferred?.records.some(source => conversationMessageSourceKey(sessionId, source.reference!.source) === locatedMessageKey)
     || record.records?.some(source => originals.has(source.id) && conversationMessageSourceKey(sessionId, originals.get(source.id)!.source) === locatedMessageKey)) : undefined
-  const recordKey = (record: ConversationRecord) => record.presentationKey ?? record.id
-  const protectedRecords = protectedConversationDetailRecords(layout.root.current, new Set(describedRecords.map(recordKey)))
-  if (locatedRecord) protectedRecords.add(recordKey(locatedRecord))
-  const additional = describedRecords.filter(record => !conversationRecordVisibleAtLevel(record, detailLevel) && !protectedRecords.has(recordKey(record)))
+  const protectedRecords = protectedConversationDetailRecords(layout.root.current, additionalKeys)
+  const locatedKey = locatedRecord ? conversationPresentationKey(locatedRecord) : undefined
+  if (locatedKey && additionalKeys.has(locatedKey)) protectedRecords.add(locatedKey)
+  const additionalCount = additionalKeys.size - protectedRecords.size
   const showAdditional = extraDetails.scope === detailScope && extraDetails.expanded
-  const isRecordVisible = (record: ConversationRecord) => showAdditional || conversationRecordVisibleAtLevel(record, detailLevel) || protectedRecords.has(recordKey(record))
+  const isRecordVisible = (record: ConversationRecord) => {
+    const key = conversationPresentationKey(record)
+    return showAdditional || !additionalKeys.has(key) || protectedRecords.has(key)
+  }
   const readingSource = reading.active !== false && readActivity?.loading && readActivity.sourceRead ? conversationReadSourceKey(readActivity.sourceRead) : undefined
   function renderCaptured(record: ConversationRecord, canonicalDisclosure?: ConversationProcessProps['disclosure'], feed = false): ReactNode {
     // Process disclosures keep the original record's source-qualified key.
@@ -311,10 +317,10 @@ export const ConversationView = memo(function ConversationView({
     }}
     data-native-provider={page?.source.providerId} data-native-source={describedRecords.some(record => record.original.kind === 'captured') || insertions?.length || !page ? undefined : JSON.stringify([page.source.providerId, page.source.nativeSessionId])}>
     <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})} />
-    {additional.length > 0 ? <div className="conversation-detail-summary">
+    {additionalCount > 0 ? <div className="conversation-detail-summary">
       <button type="button" aria-expanded={showAdditional} title="仅当前已加载窗口，不改变保存的详情档位"
         onClick={() => setExtraDetails({ scope: detailScope, expanded: !showAdditional })}>
-        {showAdditional ? '收起附加内容' : `显示 ${additional.length} 条已加载附加内容`}
+        {showAdditional ? '收起附加内容' : `显示 ${additionalCount} 条已加载附加内容`}
       </button>
     </div> : null}
     {layout.held ? <p className="conversation-metrics__notice" role="status">{layout.reason === 'anchor' ? '保留当前阅读位置，移开后更新消息。' : layout.reason === 'focus' ? '保留当前焦点，移开后更新消息。' : '保留选区，取消选择后更新已确认的消息关系。'}</p> : null}

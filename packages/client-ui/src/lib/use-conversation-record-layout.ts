@@ -5,7 +5,7 @@ import { ConversationBodyWork, conversationReadingNode, conversationScrollParent
 import { conversationRecordId, conversationRevision } from '@agentmux/core/conversation'
 import type { ConversationRecord } from './conversation-records.js'
 import { conversationPresentationKey, projectConversationRecordSequence, type ConversationSequence, type ConversationSequenceInsertion } from './conversation-record-sequence.js'
-import { useConversationReadingSelection } from './use-conversation-reading-selection.js'
+import { conversationRangeIntersects, useConversationReadingSelection } from './use-conversation-reading-selection.js'
 
 export type ConversationPresentationFrame = { records: readonly ConversationRecord[]; originalRecords: readonly ConversationRecord[] }
 /** Exact detail state remounts with its original versions; rendering and focus protection share this identity. */
@@ -64,7 +64,8 @@ function readingNode(node: HTMLElement): HTMLElement | null {
 }
 function protection(root: HTMLElement | null, previous: ReadonlyMap<string, Placement>, incoming: ReadonlyMap<string, Placement>, preserveAnchor: boolean): Protection {
   const document = root?.ownerDocument, selection = document?.defaultView?.getSelection()
-  const range = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
+  const candidate = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
+  const range = root && candidate && conversationRangeIntersects(root, candidate) ? candidate : null
   const focused = document?.activeElement
   if (range || focused && focused !== document?.body && root?.contains(focused)) {
     for (const node of root?.querySelectorAll<HTMLElement>('[data-conversation-layout-key]') ?? []) {

@@ -7,6 +7,11 @@ const emptySelection: ReadingSelection = { rangeCount: 0, isCollapsed: true, ran
 const serverSnapshot = () => emptySelection
 const sameEndpoints = (a: Endpoints, b: Endpoints) => a.start === b.start && a.startOffset === b.startOffset && a.end === b.end && a.endOffset === b.endOffset
 
+export function conversationRangeIntersects(root: HTMLElement, range: Range): boolean {
+  if (root.contains(range.startContainer) || root.contains(range.endContainer)) return true
+  try { return range.intersectsNode(root) } catch { return true }
+}
+
 /** DOM facts only. React rechecks them before committing each candidate frame. */
 export function useConversationReadingSelection(root: RefObject<HTMLElement | null>, candidate: unknown, active: boolean, onChange: () => void): void {
   const platformDocument = useClientUiOwnerDocument()
@@ -26,8 +31,7 @@ export function useConversationReadingSelection(root: RefObject<HTMLElement | nu
     for (let index = 0; index < (selection?.rangeCount ?? 0); index++) {
       const range = selection!.getRangeAt(index)
       ranges.push({ start: range.startContainer, startOffset: range.startOffset, end: range.endContainer, endOffset: range.endOffset })
-      if (node.contains(range.startContainer) || node.contains(range.endContainer)) intersects = true
-      else try { intersects ||= range.intersectsNode(node) } catch { intersects = true }
+      intersects ||= conversationRangeIntersects(node, range)
     }
     if (!intersects) ranges.length = 0
     if (!intersects && !focused) return cached.current = emptySelection
