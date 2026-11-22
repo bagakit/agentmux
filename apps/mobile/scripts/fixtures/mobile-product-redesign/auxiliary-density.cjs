@@ -38,6 +38,35 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     assert.equal(geometry.sameEditor,true);assert.equal(geometry.sameReader,true);assert.equal(geometry.draft,draft);assert.equal(geometry.editorFont,'16px')
     result.auxiliaryDensity.cases.push({width,height,appearance,...geometry})
     await capture(`auxiliary-${width}-${height}-${appearance}-mixed`)
+    const process = await read(`(() => {
+      const toggle = document.querySelector('.native-process-observation .wf-head[aria-expanded="false"]')
+      const label = toggle.querySelector('.wf-observation__label'), count = toggle.querySelector('.log-fold__steps')
+      const rgba = document.createElement('canvas').getContext('2d')
+      function pixel(css) {
+        rgba.clearRect(0, 0, 1, 1); rgba.fillStyle = css; rgba.fillRect(0, 0, 1, 1)
+        return Array.from(rgba.getImageData(0, 0, 1, 1).data)
+      }
+      let bg = null
+      for (let node = label; node; node = node.parentElement) {
+        const paint = pixel(getComputedStyle(node).backgroundColor)
+        if (paint[3] === 255) { bg = paint; break }
+      }
+      return { bg, text: [label, count].map(node => ({ rgba: pixel(getComputedStyle(node).color), opacity: Number(getComputedStyle(node).opacity) })),
+        height: toggle.getBoundingClientRect().height }
+    })()`)
+    const luminance = rgb => rgb.slice(0, 3).reduce((sum, channel, i) => {
+      const s = channel / 255
+      return sum + [0.2126, 0.7152, 0.0722][i] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4)
+    }, 0)
+    assert.ok(process.bg && process.height >= 44, 'Recorded process has a painted background and a touch target')
+    const contrast = process.text.map(({rgba,opacity}) => {
+      const alpha = rgba[3] / 255 * opacity
+      const foreground = luminance(rgba.map((channel,i) => channel * alpha + process.bg[i] * (1-alpha)))
+      const background = luminance(process.bg)
+      return (Math.max(foreground,background)+0.05)/(Math.min(foreground,background)+0.05)
+    })
+    result.operations.push({action:'folded-process-contrast',width,height,appearance,process,contrast})
+    assert.ok(contrast.every(value => value >= 4.5), 'Folded process label and count remain readable on their original surface')
     await tap(firstSnapshot+' .conversation-reply-observation__toggle','Expand the exact original captured reply')
     await until(`document.querySelector(${JSON.stringify(firstSnapshot+' .conversation-reply-observation__body')})?.innerText.includes('完整原文段落 1')`)
     const originalBody=await read(`(()=>{const n=document.querySelector(${JSON.stringify(firstSnapshot+' .conversation-reply-observation__body')}),p=n.querySelector('.md');return{text:n.innerText,font:p?getComputedStyle(p).fontSize:null,id:n.id,hidden:n.hidden}})()`)
@@ -61,6 +90,45 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await until('document.querySelector(".native-process-observation").innerText.includes("第 1 组原工具输出，完整依据未删。")')
   assert.ok(await read(`document.querySelector('.native-process-observation').innerText.includes('original/group-1-1.md')`),'The original process expands without replacing its records')
   await capture('auxiliary-process-original-390-short-light')
+  await tap(process, 'Close the original process after reading it')
+  for (const appearance of ['dark','light']) {
+    const width = 390, height = 540
+    await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+    await read("window.originalAuxiliaryReader.scrollTop = window.originalAuxiliaryReader.scrollHeight")
+    await settle()
+    await read("window.originalAuxiliaryReader.scrollTop = 0")
+    await settle()
+    const latest = '.mobile-reading-latest'
+    await until(`document.querySelector(${JSON.stringify(latest)})?.getAttribute('aria-label')==='滚动到最新'`)
+    const geometry = await read(`(() => {
+      const feed = window.originalAuxiliaryReader, action = document.querySelector('.mobile-reading-latest')
+      const hit = action.getBoundingClientRect(), reader = feed.getBoundingClientRect()
+      return { ownerHeight: feed.parentElement.clientHeight, feedHeight: feed.clientHeight, target: hit.toJSON(),
+        inside: hit.bottom <= reader.bottom && hit.top >= reader.top && hit.right <= reader.right && hit.left >= reader.left,
+        hit: action.contains(document.elementFromPoint(hit.x+hit.width/2,hit.y+hit.height/2)) }
+    })()`)
+    assert.equal(geometry.feedHeight,geometry.ownerHeight,'The visible return action takes no height from the original reading surface')
+    assert.ok(geometry.inside && geometry.hit && geometry.target.height >= 44 && geometry.target.width >= 44)
+    if (appearance === 'dark') {
+      await tap(latest, 'Return inside the same original reading surface')
+    } else {
+      await read("document.querySelector('.mobile-reading-latest').focus()")
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13})
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+    }
+    await until("!document.querySelector('.mobile-reading-latest') && Math.abs(originalAuxiliaryReader.scrollHeight-originalAuxiliaryReader.clientHeight-originalAuxiliaryReader.scrollTop)<=1")
+    await settle()
+    const tail = await read(`(() => {
+      const feed = window.originalAuxiliaryReader
+      const action = [...feed.querySelectorAll('.conversation-send-receipt > .message-disclosure > summary')].at(-1)
+      const glyph = action.querySelector('.message-disclosure__action svg') ?? action.querySelector('.message-disclosure__action')
+      const rect = glyph.getBoundingClientRect(), hit = document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)
+      return { height: feed.clientHeight, target: action.textContent.trim(), rect:rect.toJSON(), hit:hit?.tagName, hitClass:hit?.className, reachable: action.contains(hit) }
+    })()`)
+    result.operations.push({action:'return-to-original-tail',width,height,appearance,geometry,tail})
+    assert.equal(tail.height,geometry.feedHeight)
+    assert.ok(tail.reachable,'The trailing edge of the last action is clickable at the actual tail')
+  }
   const final=await read(`(()=>{const f=mobileProductScene.facts();return{...f,sameEditor:document.querySelector(${JSON.stringify(editor)})===window.originalCaptureEditor,sameReader:document.querySelector('.mobile-conversation__reading')===window.originalAuxiliaryReader,preferences:Object.fromEntries(Object.entries(localStorage).filter(([key])=>/conversation|detail|reading/i.test(key)))}})()`)
   assert.equal(final.record.selectedSessionId,original.sid);assert.deepEqual(final.record.presentation.identity,original.identity)
   assert.deepEqual(final.sessionIds.find(value=>value.sessionId===original.sid),original.run)
