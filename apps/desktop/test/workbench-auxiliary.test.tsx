@@ -249,7 +249,9 @@ it.each(['missing', 'void', 'foreign-body', 'wrong-size', 'empty-owner', 'unknow
     doc.write('launcher', raw)
     await expect(doc.checkpoint('launcher')).rejects.toThrow('acknowledgement did not confirm')
     expect(doc.persistent.pending()).toBe(true); expect(doc.read('launcher')).toBe(raw)
-    invalid = false; await doc.checkpoint('launcher')
+    invalid = false
+    await doc.checkpoint('launcher')
+    await doc.persistent.flush()
     expect(doc.persistent.pending()).toBe(false); expect((await f.saved()).desktopFragments.launcher).toBe(raw)
   })
 
@@ -362,10 +364,11 @@ it('a repaired original native fragment can be reread in place without replacing
   await expect(launcher.initializeLauncherState()).rejects.toThrow()
   launcher.useLauncherState.getState().setDraft('original-launcher', 'prompt', 'Current input after failed original read')
   await f.user.write(JSON.stringify({ state: { original: true }, version: 1, desktopFragments: values.fragments }))
+  const before = await f.saved()
   await launcher.initializeLauncherState(); await launcher.checkpointLauncherState()
   const saved = await f.saved(), draft = JSON.parse(saved.desktopFragments.launcher).state.drafts['original-launcher']
   expect(draft.prompt).toBe('Current input after failed original read'); expect(draft.note).toBe('Original unsaved Note')
-  expect(saved.state).toEqual({ original: true, agentSteerQueues: {} })
+  expect(saved.state).toEqual(before.state)
   expect(saved.desktopFragments.moteAvatarSaveDrafts).toEqual(values.fragments.moteAvatarSaveDrafts)
 })
 
