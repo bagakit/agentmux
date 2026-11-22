@@ -10,7 +10,7 @@ import { AgentMuxError, spatialCatalog, selectSpatialCatalog, type AgentMuxHeadl
 import { isBackgroundLocalAgentOpen, isHeadlessSpatialAgentOpen, isSpatialAgentAssociation, originalAgentOpenRegion, spatialAgentAssociationRecord, spatialAgentOpenRecord, spatialAgentOpenDigest, spatialAgentFact, type AgentMuxSpatialAgentAssociationRecord, type AgentMuxSpatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRequest } from '@agentmux/core/spatial-state'
 import { openSpatialAgentTarget } from './spatial-agent-target.js'
 import { parseAgentOpenLaunchFields } from '@agentmux/core/agent-open-contract'
-import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { readOriginalMoteConfiguration, ScratchTopics } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { configuredProfileAgentContext } from './mote-user-profile.js'
@@ -262,7 +262,7 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
     const candidate = takeover ? { ...request, destination: { ...request.destination, displayWorkspaceId: undefined, groupId: undefined } } : handsonBackgroundCandidate(request, context.handsonPlacement)
     // A Takeover's explicit display IDs are Core topology, never native focus or an execution override.
     const takeoverZone = takeover && state?.graph.zones.find(zone => zone.zoneId === request.destination.zoneId)
-    const takeoverBackground = takeover && request.focus === false && takeoverZone?.hostId === 'local' && !request.destination.newZone && !request.destination.split &&
+    const takeoverBackground = takeover && request.focus === false && isLocalTakeoverResource(takeoverZone || null) && !request.destination.newZone && !request.destination.split &&
       (request.destination.newTab === true || request.destination.tabId && request.destination.regionId)
     if (!takeoverBackground && !isBackgroundLocalAgentOpen(candidate, state?.graph)) {
       if (takeover) throw new AgentMuxError('This Takeover requires its original background local Zone owner. The exact source and destination are kept.', 'CONTROL_UNAVAILABLE')

@@ -3,7 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
-import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -133,7 +133,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     setPlacementKey(JSON.stringify([next.displayWorkspaceId, next.groupId]))
     setChosenResource(resourceKey(next))
   }
-  const targetHostId = source.derived ? source.hostId : destination ? catalog.zones.find(zone => zone.zoneId === destination.zoneId)?.hostId ?? undefined : undefined
+  const targetZone = destination ? catalog.zones.find(zone => zone.zoneId === destination.zoneId) : undefined
+  const targetHostId = source.derived ? source.hostId : targetZone?.hostId ?? undefined
+  const remotePromotion = promotion && Boolean(targetZone?.hostId && !isLocalTakeoverResource(targetZone))
   const detections = useAppStore(state => state.executorDetections)
   const inventory = useAppStore(state => targetHostId ? state.hostExecutorInventories[targetHostId] : undefined)
   const detect = useAppStore(state => state.detectExecutors)
@@ -142,6 +144,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const preferred = source.derived ? (useAppStore.getState().config?.agentDerivedActions?.actions ?? []).find(action => action.id === source.derived!.id)?.executorId : undefined
   const executors = useMemo(() => targetHostId ? executorsForHost(config, targetHostId, detections, inventory) : [], [config?.executors, detections, inventory, host, targetHostId])
   const scratch = source.destinationKind === 'club' ? config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID) : undefined
+  const remoteNewMote = promotion && Boolean(scratch?.hostId && !isLocalTakeoverResource(scratch))
   const clubInventory = useAppStore(state => scratch ? state.hostExecutorInventories[scratch.hostId] : undefined)
   const clubExecutors = useMemo(() => scratch ? executorsForHost(config, scratch.hostId, detections, clubInventory)
     .filter(executor => executor.detection?.state !== 'missing') : [], [config, scratch, detections, clubInventory])
@@ -175,8 +178,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const earlierRetirement = useRef<Promise<string | undefined> | null>(null)
   const [closing, setClosing] = useState(false)
   const [creatingClub, setCreatingClub] = useState(false)
-  const [completion, setCompletion] = useState<AgentMuxSpaceMutationReport | null>(null)
-  const [reviewedResult, setReviewedResult] = useState<AgentMuxSpaceMutationReport | null>(null)
+  const [result, setResult] = useState<{ report: AgentMuxSpaceMutationReport; presentation: 'celebration' | 'review' } | null>(null)
+  const completion = result?.presentation === 'celebration' ? result.report : null
+  const reviewedResult = result?.presentation === 'review' ? result.report : null
   const [openIssue, setOpenIssue] = useState<string | null>(null)
   const completionHeading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
@@ -221,8 +225,8 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     void read.then(requestId => { if (requestId && mounted.current && !admitted.current) setPreviousRequest(current => current ?? requestId) })
   }, [active, source])
   useEffect(() => {
-    if (active && targetHostId && (host?.kind === 'ssh' ? !hostExecutorInventoryMatches(inventory, host) : executors.some(item => !item.detection))) void detect(targetHostId)
-  }, [active, targetHostId, host, inventory, executors, detect])
+    if (active && targetHostId && !remotePromotion && (host?.kind === 'ssh' ? !hostExecutorInventoryMatches(inventory, host) : executors.some(item => !item.detection))) void detect(targetHostId)
+  }, [active, targetHostId, remotePromotion, host, inventory, executors, detect])
   function originalInvoker(node: HTMLElement) {
     const document = node.ownerDocument
     const originalHeader = [...document.querySelectorAll<HTMLElement>('.agent-region-header')].find(item =>
@@ -262,7 +266,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       if (promotion && current && submittedHere && report.to && report.agent?.takeover?.nature === 'promotion' &&
         report.agent.initialPrompt === 'confirmed' && !report.agent.retirement && !report.agent.creationPersistence &&
         !report.agent.creationFailure && report.save.diskDurability === 'confirmed' && report.issues.length === 0) {
-        setCompletion(report)
+        setResult({ report, presentation: 'celebration' })
         return
       }
       if (!current) { close(false); return }
@@ -271,7 +275,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         onOpened?.()
         return
       }
-      setIssue(null); setUnconfirmed(false); setReviewedResult(report)
+      setIssue(null); setUnconfirmed(false); setResult({ report, presentation: 'review' })
       return
     }
     if (report.outcome === 'retired') {
@@ -417,7 +421,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   async function resume(operation: Extract<AgentOperationFeedback, { kind: 'takeover' }>) {
     if (busy || !activeRef.current) return
     const held = operation.takeoverSource
-    setWorkingSource(held); setNotice(null); setIssue(null); setOpenIssue(null); setReviewedResult(null); setPreviousRequest(undefined)
+    setWorkingSource(held); setNotice(null); setIssue(null); setOpenIssue(null); setResult(null); setPreviousRequest(undefined)
     admitted.current = false
     if (held.coreRequest) {
       setDestinationKey(JSON.stringify(held.coreRequest.destination))
@@ -498,7 +502,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
       options={chooseDisplayFirst ? [{ value: '', label: 'Choose a display location' }, ...placements] : placements} />
   </details>
-  const executorPicker = source.derived || destination || workingSource.coreRequest
+  const executorPicker = source.derived || destination && !remotePromotion || workingSource.coreRequest
     ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || !source.derived && !destination || newPromotionDisabled && !workingSource.coreRequest}
       onSelect={id => { void choose(id) }} /> : null
   return <section ref={surface} className={promotion ? 'session-takeover session-takeover--promotion' : 'session-takeover'} aria-label={source.derived ? `${source.derived.label}: choose an Agent` : promotion ? 'Agent Promotion' : 'Take over this work'} data-derived-action={source.derived?.id} hidden={!active} inert={closing || !active}
@@ -553,7 +557,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           <div className="session-takeover__promotion-paths">
             <section className="session-takeover__promotion-path">
               <h3>Join an existing Mote</h3>
-              <p>Continue this work in a new Thread.</p>
+              {!remotePromotion ? <p>Continue this work in a new Thread.</p> : null}
               {destinationField}
               {moteDirectoryIssue && !topics ? <p className="session-takeover__notice" role="status">
                 Mote directory unavailable. <Button type="button" disabled={readingMotes}
@@ -562,7 +566,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
               {selectedMoteArchived && !workingSource.coreRequest ? <p className="session-takeover__notice" role="status">
                 The selected Mote was archived. Choose another Mote or restore it from the Mote directory.
               </p> : null}
-              {destination && !workingSource.coreRequest && !busy && !creatingClub && !unconfirmed && !closedRequest
+              {remotePromotion ? <p className="session-takeover__notice" role="status">
+                This Mote is on another device. Choose a Mote on this device to continue this work.
+              </p> : null}
+              {destination && !remotePromotion && !workingSource.coreRequest && !busy && !creatingClub && !unconfirmed && !closedRequest
                 ? <p className="session-takeover__notice">Choose an Agent to start the Thread.</p> : null}
               {selectedResource && !workingSource.clubPreparation && !destinationDisabled ? <Button type="button"
                 onClick={event => {
@@ -583,11 +590,12 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
                   <AgentExecutorPicker presentation="field" id={clubExecutorFieldId} label="New Mote Executor"
                     appearance="identity" menuBoundary={takeoverBoundary} placeholder="Choose an Executor"
                     selected={clubExecutor} preferred={sourceClubExecutor} executors={clubExecutors} describedBy={clubExecutorDescriptionId}
-                    disabled={busy || creatingClub || unconfirmed} onSelect={setClubExecutorChoice} />
+                    disabled={busy || creatingClub || unconfirmed || remoteNewMote} onSelect={setClubExecutorChoice} />
                 </div>
                 <Button type="button" variant="primary" disabled={!placement || !clubExecutors.some(executor => executor.id === clubExecutor) || busy || creatingClub || unconfirmed ||
-                  hasUnfinishedClub || closedRequest !== null || newPromotionDisabled} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Mote and take over</Button>
+                  hasUnfinishedClub || closedRequest !== null || newPromotionDisabled || remoteNewMote} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Mote and take over</Button>
               </div>
+              {remoteNewMote ? <p className="session-takeover__notice" role="status">This Mote directory is on another device. Choose an existing Mote on this device to continue this work.</p> : null}
               {!creatingClub && !busy && hasUnfinishedClub ? <p className="session-takeover__club-blocked">
                 Review the unfinished Mote preparation below to continue.
               </p> : null}

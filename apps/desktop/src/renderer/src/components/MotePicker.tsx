@@ -29,7 +29,8 @@ export function MotePicker({ id, label = 'Mote', choices, value, disabled, menuB
     missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers."
     options={choices.map(({ value, label, topic, location, device, icon }) => ({
       value, label, icon, description: [
-        moteArchiveIssue(topic) ? 'Archive status unconfirmed' : undefined, device, location ?? topic?.summary?.trim(),
+        moteArchiveIssue(topic) ? 'Archive status unconfirmed' : (topic?.motePersonalityIssue || topic?.readError) ? 'Some Mote details unavailable' : undefined,
+        device, location ?? topic?.summary?.trim(),
       ].filter(Boolean).join(' · '),
     }))} />
 }

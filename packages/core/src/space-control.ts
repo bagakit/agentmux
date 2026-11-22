@@ -12,6 +12,11 @@ export type AgentMuxSpaceSelector = {
   displayWorkspaceId?: string
   groupId?: string
 }
+/** The ordinary spatial Takeover path uses a confirmed local resource Zone. */
+export function isLocalTakeoverResource(resource: { hostId: string | null } | null | undefined): boolean {
+  return resource?.hostId === 'local'
+}
+
 export type AgentMuxSpaceDestination = AgentMuxSpaceSelector & {
   newTab?: boolean
   split?: import('./split-direction-ssot.js').SplitDirection

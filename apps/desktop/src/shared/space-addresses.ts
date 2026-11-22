@@ -214,11 +214,13 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
       const knownKind = bindings[zoneId]?.contentKind
       const kind = knownKind ?? (!isKnowledgeTopic(topic) ? 'mote' : topic.readError ? 'container' : 'topic')
       const address = topicSpatialAddress(config, topic, bindings, categories)
+      // The Host has confirmed the original Mote directory even if a document within it could not be read.
+      const originalMoteDirectory = kind === 'mote' && topic.identityDirectoryPath && topic.physicalDirectoryPath
       if (kind === 'topic' && categories.length && address?.spaceId !== spaceId) {
         categoryByContent.set(spaceId, address?.spaceId ?? null)
       } else spaces.set(spaceId, { spaceId, kind,
         name: topic.id === PMO_TEAMS_TOPIC_ID ? 'Mote' : topic.title, hostId: scratch.hostId,
-        directoryPath: path, projectId: null, topicId: topic.id, ...(topic.readError ? { issue: topic.readError } : {}) })
+        directoryPath: path, projectId: null, topicId: topic.id, ...(topic.readError && !originalMoteDirectory ? { issue: topic.readError } : {}) })
       addZone(zoneId, scratch.id, spaceId, path)
     }
   }
