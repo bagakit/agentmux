@@ -11,20 +11,26 @@ export type NoteBlockTarget = { noteId: string; blockId: string }
 export type NoteBlockReference = { referenceId: string; target: NoteBlockTarget; mode: 'reference' | 'embed' }
 export type NoteInclude = { referenceId: string; noteId: string; path: string; workspaceId?: string; forwardedBlockIds?: string[] }
 export type NoteDocument = { schema: typeof NOTE_SCHEMA; noteId: string; title?: string; journalDay?: string; content: JSONContent } & NoteSharedMetadata
-export type NoteDocumentRead = { status: 'valid'; note: NoteDocument; unanchoredBlockCount: number } | { status: 'invalid'; raw: string; message: string }
+export type NoteDocumentRead = { status: 'valid'; note: NoteDocument; unanchoredBlockCount: number } | { status: 'invalid'; raw: string; message: string; sourceRange?: NoteSourceRange }
 export { inspectNoteCardSource, noteBlocksFromMessageMarkdown, serializeNoteDocument } from './note-markdown.js'
 import { parseNoteMarkdown } from './note-markdown.js'
-import { validateNoteDocument } from './note-document-validation.js'
+import { NoteSourceError, validateNoteDocument, type NoteSourceRange } from './note-document-validation.js'
 
 /** Read original Markdown without repairing IDs or resolving a name to a target. */
-export function readNoteDocument(raw: string): NoteDocumentRead {
-  try { const note = parseNoteMarkdown(raw); const unanchoredBlockCount = validateNoteDocument(note, true); return { status: 'valid', note, unanchoredBlockCount } }
-  catch (error) { return { status: 'invalid', raw, message: error instanceof Error ? error.message : String(error) } }
+export function readNoteDocument(raw: string, options?: { locateSource: boolean }): NoteDocumentRead {
+  try {
+    const locations = options?.locateSource ? new WeakMap<object, NoteSourceRange>() : undefined
+    const note = parseNoteMarkdown(raw, locations)
+    return { status: 'valid', note, unanchoredBlockCount: validateNoteDocument(note, true, locations) }
+  } catch (error) {
+    return { status: 'invalid', raw, message: error instanceof Error ? error.message : String(error),
+      ...(error instanceof NoteSourceError && error.sourceRange ? { sourceRange: error.sourceRange } : {}) }
+  }
 }
 
 /** Collect confirmed saved addresses, including any existing shared-block forwarding. */
-export function noteCardAddresses(raw: string) {
-  const read = readNoteDocument(raw)
+export function noteCardAddresses(source: string | NoteDocument) {
+  const read = typeof source === 'string' ? readNoteDocument(source) : { status: 'valid' as const, note: source }
   if (read.status !== 'valid') return null
   const addresses = new Set<string>(), cards = new Map<string, readonly string[]>()
   function collect(node: JSONContent, children?: string[]) {

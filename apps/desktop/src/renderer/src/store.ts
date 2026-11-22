@@ -1382,7 +1382,7 @@ export type AppState = GitReadingActions & {
   // One-shot reveal targets keyed by documentKey. Set when a file is opened with a :line location
   // (e.g. a terminal path link), consumed once by EditorPane on Monaco mount, then cleared. Never
   // persisted — a reveal is a navigation, not document state.
-  documentRevealTargets: Record<string, { line: number; column?: number; noteBlock?: NoteBlockTarget } | undefined>
+  documentRevealTargets: Record<string, { line: number; column?: number; noteBlock?: NoteBlockTarget; regionId?: string } | undefined>
   noteBlockSelections: Record<string, NoteBlockTarget>
   noteCanvasLayouts: Record<string, NoteCanvasLayout>
   noteCanvasSaveIssues: Record<string, string>

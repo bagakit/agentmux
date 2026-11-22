@@ -56,6 +56,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
   const clearComposition = useRef<(() => void) | null>(null)
   const unregisterFormatter = useRef<(() => void) | null>(null)
   const recallMarkers = useRef<ReturnType<typeof attachRecallSourceMarkers>>(null)
+  const recallSource = isNoteMarkdownPath(surface.path)
   const editorDocument = useRef(hostDocument)
   useLayoutEffect(() => {
     if (editorDocument.current === hostDocument) return
@@ -87,7 +88,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
   // handles a fresh target arriving for an already-mounted editor (re-clicking a link).
   function consumeRevealTarget(editor: MonacoStandaloneEditor): void {
     const target = useAppStore.getState().documentRevealTargets[key]
-    if (!visibleRef.current || !target || target.noteBlock) return
+    if (!visibleRef.current || !target || target.noteBlock || (target.regionId && target.regionId !== surface.regionId)) return
     editor.revealLineInCenter(target.line)
     editor.setPosition({ lineNumber: target.line, column: target.column ?? 1 })
     editor.focus()
@@ -252,6 +253,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
   return (
   <Editor
     key={modelPath}
+    className={recallSource ? 'recall-source-editor' : undefined}
     path={modelPath}
     saveViewState={false}
     language={detectLanguage(document.path)}
@@ -269,7 +271,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
       recallMarkers.current?.dispose()
       const initial = useAppStore.getState()
       const admittedBaseline = initial.dirtyDocuments[key] ? undefined : initial.documents[key]?.content
-      const markers = isNoteMarkdownPath(surface.path) ? attachRecallSourceMarkers(editor, monaco, () => {
+      const markers = recallSource ? attachRecallSourceMarkers(editor, monaco, () => {
         const state = useAppStore.getState()
         const original = state.documents[key]
         return original?.noteEditing?.baseline?.content ?? (state.dirtyDocuments[key] ? admittedBaseline : original?.content)

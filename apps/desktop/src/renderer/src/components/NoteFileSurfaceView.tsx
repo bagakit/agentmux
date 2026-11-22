@@ -237,6 +237,12 @@ export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId:
         {directoryFacts?.unconfirmedPaths.length ? <div className="note-scope"><strong>Unconfirmed sources</strong>{directoryFacts.unconfirmedPaths.map(path => <div key={path}>{path}</div>)}</div> : null}
       </details>
     } {...(originalResource ? { resource: { hostId: originalResource.hostId, workspaceId: originalResource.id, workspacePath: originalResource.path, path: surface.path } } : {})} document={document} dirty={dirty} knowledge={knowledge} onCheckOriginal={() => void useAppStore.getState().refreshDocument(fileDocumentWorkspace(surface), surface.path)} onChange={(raw, before) => update(tabId, raw, before ?? document.content, surface.regionId)} onSave={onSave} onOpen={onOpen} onOpenPage={openPage} onOpenOriginal={openOriginal} onCompositionChange={compositionChanged}
+      onEditSource={location => {
+        const state = useAppStore.getState()
+        if (state.documents[key] !== document) return
+        if (location) useAppStore.setState(current => ({ documentRevealTargets: { ...current.documentRevealTargets, [key]: { ...location, regionId: surface.regionId } } }))
+        void state.setEditorRegionMode(surface.regionId, surface.workspaceId, surface.path, 'edit')
+      }}
       onSnapshotIssue={(displayed, incoming) => { if (originalResource) useAppStore.getState().retainNoteEditorDraft(tabId, surface.regionId, displayed, incoming, { hostId: originalResource.hostId, path: originalResource.path }, 'retain') }}
       onKeepDisplayedDraft={(displayed, incoming) => { if (originalResource) useAppStore.getState().retainNoteEditorDraft(tabId, surface.regionId, displayed, incoming, { hostId: originalResource.hostId, path: originalResource.path }, 'keep-displayed') }}
       {...(blockPresentation ? { onSelectedBlock } : {})} {...(restoredBlock ? { restoredBlock } : {})}

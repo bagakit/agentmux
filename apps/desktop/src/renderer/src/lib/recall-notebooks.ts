@@ -8,7 +8,8 @@ import { scratchTopicsForConfig, scratchTopicsForWorkspace } from './scratch-top
 import { noteResourceReadParams } from './note-history-target'
 import { surveyInitialZoneSelection, surveySelectReference } from './survey-workface'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { readNoteDocument, type NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
+import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
+import type { NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
 import type { WorkbenchProjection, WorkbenchProjectionSelection } from './workbench-projection'
 import { sameWorkbenchProjectionSelection } from './workbench-projection'
 import type { WorkbenchTab } from './workbench-tabs'
@@ -48,8 +49,8 @@ export async function openNotebookFile(page: Pick<NotebookPage, 'noteId' | 'reso
   return openNotebookResource(page, onSelectReference, selectedReference, target ? { line: 1, noteBlock: target } : undefined, origin, signal, async () => {
     const observed = await api.files.read(page.resource.workspaceId, page.resource.path)
     if (signal?.aborted) return
-    const read = observed.status === 'read' ? readNoteDocument(observed.document.content) : null
-    if (read?.status !== 'valid' || read.note.noteId !== page.noteId) throw new Error('The original Note file could not be confirmed. Its directory entry and sources are kept; reconnect or restore this same file.')
+    const header = observed.status === 'read' && observed.document.path === page.resource.path ? readNoteMarkdownHeader(observed.document.content) : null
+    if (header?.status !== 'valid' || header.noteId !== page.noteId) throw new Error('The original Note file could not be confirmed. Its directory entry and sources are kept; reconnect or restore this same file.')
   }, true)
 }
 

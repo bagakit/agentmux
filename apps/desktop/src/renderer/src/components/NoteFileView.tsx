@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom'
 import { NoteViewToolbarContext } from '../lib/note-view-toolbar'
 import { documentKey } from '../lib/workbench-tabs'
 import type { FileDocument } from '../../../shared/contracts'
-import { serializeNoteDocument, type NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
+import { readNoteDocument, serializeNoteDocument, type NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
 import { parseNoteFile, type NoteKnowledge, type NoteSource } from '../lib/note-knowledge'
 import { desktopElementVisible } from '../lib/desktop-presentation'
 import { NotebookPageDetails } from './NotebookPageDetails'
@@ -38,14 +38,14 @@ function observeRevealDOM(handle: NoteEditorHandle, attempt: () => boolean): () 
 }
 
 /** Presentation of the original FileDocument. Invalid source remains available through Source. */
-export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, revealBlock, onRevealed, focusRequest, canFocus, onFocused, restoredBlock, onSelectedBlock, resource, onOpenPage, onOpenOriginal, dirty, onCheckOriginal, onCompositionChange, onSnapshotIssue, onKeepDisplayedDraft, sourceCoverage }: {
+export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, revealBlock, onRevealed, focusRequest, canFocus, onFocused, restoredBlock, onSelectedBlock, resource, onOpenPage, onOpenOriginal, dirty, onCheckOriginal, onEditSource, onCompositionChange, onSnapshotIssue, onKeepDisplayedDraft, sourceCoverage }: {
   resource?: NoteResource; document: FileDocument; knowledge: NoteKnowledge; onChange: (raw: string, editorBefore?: string) => void; onSave: () => void
   onOpen: (source: NoteSource, blockId: string) => void; revealBlock?: NoteBlockTarget; onRevealed?: () => void
   focusRequest?: number; canFocus?: () => boolean; onFocused?: (nonce: number) => void
   restoredBlock?: NoteBlockTarget; onSelectedBlock?: (target: NoteBlockTarget) => void
   onOpenPage?: (page: NotebookPage, blockId?: string, signal?: AbortSignal) => Promise<void> | void
   onOpenOriginal?: (target: NoteFileTarget, blockId?: string, signal?: AbortSignal) => Promise<void>
-  dirty?: boolean; onCheckOriginal?: () => void; sourceCoverage?: ReactNode
+  dirty?: boolean; onCheckOriginal?: () => void; onEditSource?: (location?: { line: number; column: number }) => void; sourceCoverage?: ReactNode
   onCompositionChange?: (composing: boolean) => void
   onSnapshotIssue?: (displayedRaw: string, incomingRaw: string, reason: string) => void
   onKeepDisplayedDraft?: (displayedRaw: string, incomingRaw: string) => void
@@ -57,7 +57,10 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
   const toolbar = useContext(NoteViewToolbarContext)
   const [revealedBlock, setRevealedBlock] = useState<{ source: string; blockId: string } | null>(null)
   const [pendingBlock, setPendingBlock] = useState<(NoteBlockTarget & { sourceIdentity: string }) | null>(null)
-  const read = useMemo(() => parseNoteFile(document), [document])
+  const read = useMemo(() => {
+    const original = parseNoteFile(document)
+    return original.status === 'invalid' && !original.sourceRange ? readNoteDocument(document.content, { locateSource: true }) : original
+  }, [document])
   const parentResource = useNoteFileResource()
   const savedEditors = useMemo(() => noteSavedEditors(document, read.status === 'valid' ? read.note.noteId : '', resource),
     [document.noteProvenance, document.path, document.revision, read.status === 'valid' ? read.note.noteId : null, resource?.hostId, resource?.workspaceId, resource?.workspacePath, resource?.path])
@@ -162,8 +165,14 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
     {read.status === 'valid' && hasLinkedReferences ? <NoteLinksPanel noteId={read.note.noteId} active={presentation.active} onOpen={openLinkedPage} onOpenFile={onOpenOriginal} selectedBlockId={restoredBlock?.blockId} /> : null}
     {sourceCoverage}
   </footer> : null
-  if (read.status === 'invalid') return <div className="note-file-view"><div className="note-invalid" role="status"><strong>Note source needs attention</strong>
-    <p>{read.message}</p><p>The original source is preserved. Use Source to inspect it; no block identities have been repaired.</p></div>{footer}</div>
+  if (read.status === 'invalid') {
+    const lines = read.sourceRange ? document.content.slice(0, read.sourceRange.start).split(/\r\n|\n|\r/u) : undefined
+    const location = lines ? { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 } : undefined
+    return <div className="note-file-view"><div className="note-invalid" role="status"><strong>Note source needs attention</strong>
+      <p>{read.message}</p>{onEditSource ? <button type="button" className="note-inline-link" onClick={() => onEditSource(location)}>
+        {location ? `Edit Source at line ${location.line}` : 'Edit Source'}
+      </button> : null}</div>{footer}</div>
+  }
   const identityIcon = <NoteFileIdentity key={sourceIdentity} scope={sourceIdentity} document={document} resource={resource} dirty={dirty} active={presentation.active} />
   return <NoteFileLinkContext.Provider value={openAttachment}><NoteFileContext.Provider value={resource ?? parentResource}><div className="note-file-view" data-recall-note-id={read.note.noteId}
     data-recall-resource={resource ? noteProvenanceResourceKey(resource) : undefined}

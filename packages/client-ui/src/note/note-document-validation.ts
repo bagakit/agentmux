@@ -8,7 +8,12 @@ import { isNoteJournalDay } from '@agentmux/core/note-format-metadata'
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const identity = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 
-export function validateNoteDocument(value: unknown, allowUnanchored = false): number {
+export type NoteSourceRange = { start: number; end: number }
+export class NoteSourceError extends Error {
+  constructor(message: string, readonly sourceRange?: NoteSourceRange) { super(message) }
+}
+
+export function validateNoteDocument(value: unknown, allowUnanchored = false, locations?: WeakMap<object, NoteSourceRange>): number {
     if (!record(value) || value.schema !== NOTE_SCHEMA || !identity(value.noteId) || !record(value.content) || value.content.type !== 'doc') throw new Error('The Note schema or identity is missing or unsupported.')
     if (value.title !== undefined && (typeof value.title !== 'string' || !value.title.trim() || /[\0\r\n]/u.test(value.title))) throw new Error('The Note title must be nonempty single-line text.')
     if (value.journalDay !== undefined && (!isNoteJournalDay(value.journalDay) || value.kind !== undefined)) throw new Error('A journal day must be a valid calendar date on an ordinary Note.')
@@ -36,7 +41,8 @@ export function validateNoteDocument(value: unknown, allowUnanchored = false): n
         if (id == null && allowUnanchored) {
           if (noteBlockNeedsAddress(node.type, insideCard)) unanchored++
         } else {
-          if (!identity(id) || blocks.has(id)) throw new Error('A semantic block identity is missing or duplicated.')
+          if (!identity(id) || blocks.has(id)) throw new NoteSourceError(
+            identity(id) ? `Block anchor ^${id} is duplicated. Each block address must be unique within the Note.` : 'A semantic block identity is missing.', locations?.get(node))
           blocks.add(id)
         }
         readNoteBlockProvenance(record(node.attrs) ? node.attrs.provenance : undefined)

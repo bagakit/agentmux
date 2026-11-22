@@ -14,7 +14,7 @@ import { markdownCardGroups, markdownCardMarker, markdownReadingGrammar } from '
 import { NOTE_SCHEMA } from './note-format.js'
 import { noteContentSchema } from './note-content-schema.js'
 import { noteInlineLinkContent, noteWikiQueryForLabel } from './note-wikilinks.js'
-import { validateNoteDocument } from './note-document-validation.js'
+import { NoteSourceError, validateNoteDocument, type NoteSourceRange } from './note-document-validation.js'
 import type { NoteDocument } from './note-document.js'
 
 type Md = { type: string; children?: Md[]; value?: string; alt?: string | null; align?: (string | null)[]; depth?: number; ordered?: boolean; start?: number | null; spread?: boolean; checked?: boolean | null; lang?: string | null; meta?: string | null; url?: string; title?: string | null; name?: string; attributes?: Record<string, string>; position?: { start: { offset?: number }; end: { offset?: number } } }
@@ -230,11 +230,17 @@ function rawFenceContent(node: Md, body: string): JSONContent {
   return { type: 'noteRawBlock', attrs: { source, format: node.meta, blockId: null } }
 }
 
-function blocks(nodes: readonly Md[], body: string, item = false, recover = true): JSONContent[] {
+function sourceRange(node: Md, bodyOffset: number): NoteSourceRange | undefined {
+  const start = node.position?.start.offset, end = node.position?.end.offset
+  return start === undefined || end === undefined ? undefined : { start: bodyOffset + start, end: bodyOffset + end }
+}
+
+function blocks(nodes: readonly Md[], body: string, item = false, recover = true, bodyOffset = 0, locations?: WeakMap<object, NoteSourceRange>): JSONContent[] {
   const result: JSONContent[] = []
   let listType: string | null = null, listStart: number | undefined, headingLevel: number | null | undefined, codeLanguage: string | undefined
   for (let at = 0; at < nodes.length; at++) {
     const node = nodes[at]!
+    const from = result.length
     try {
       const itemId = itemMarker(node)
       if (itemId) { if (!item || result.length) return fail('A list item identity has no exact original owner.'); continue }
@@ -247,18 +253,24 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
       if (level) { if (headingLevel !== undefined || level[1] !== 'null' && !Number.isFinite(Number(level[1]))) return fail('A heading level annotation is invalid.'); headingLevel = level[1] === 'null' ? null : Number(level[1]); continue }
       if (start) { if (listStart !== undefined || !Number.isFinite(Number(start[1]))) return fail('A list start annotation is invalid.'); listStart = Number(start[1]); continue }
       if (codeLanguage !== undefined && node.type !== 'code' || headingLevel !== undefined && node.type !== 'heading' || listStart !== undefined && node.type !== 'list') return fail('A field annotation has no exact original block owner.')
-      if (node.type === 'paragraph' && node.children?.length === 1 && node.children[0]?.type === 'text' && /^\^[^\s]+$/u.test(node.children[0].value ?? '')) {
+      if (node.type === 'paragraph' && node.children?.length === 1 && node.children[0]?.type === 'text' && /^\^[^\s]+$/u.test(node.children[0].value ?? '') && body[node.position?.start.offset ?? -1] === '^') {
         const previous = result.at(-1)
-        const raw = body.slice(node.position?.start.offset, node.position?.end.offset)
-        if (!raw.startsWith('^') || !previous || !['paragraph','heading','codeBlock','noteMathBlock','noteRawBlock','table','blockquote','horizontalRule'].includes(previous.type ?? '') || previous.attrs?.blockId) return fail('A standalone block identity is orphaned or duplicated.')
-        previous.attrs = { ...previous.attrs, blockId: decode(node.children[0].value!.slice(1)) }; continue
+        if (!previous || !['paragraph','heading','codeBlock','noteMathBlock','noteRawBlock','table','blockquote','horizontalRule'].includes(previous.type ?? '')) return fail('This block anchor has no preceding block. Place it after the block it identifies.')
+        if (previous.attrs?.blockId) return fail(`The preceding block already has anchor ^${previous.attrs.blockId}. Keep one anchor for this block.`)
+        previous.attrs = { ...previous.attrs, blockId: decode(node.children[0].value!.slice(1)) }
+        const range = locations && sourceRange(node, bodyOffset)
+        if (range) locations?.set(previous, range)
+        continue
       }
       if (listType !== null && node.type !== 'list') return fail('A list type annotation has no exact list owner.')
       if (node.type === 'list') {
         const children = (node.children ?? []).map(child => {
           if (child.type !== 'listItem') return fail('The original list item is invalid.')
           const first = child.children?.[0], own = first ? itemMarker(first) : null
-          return { type: child.checked == null ? 'listItem' : 'taskItem', attrs: { blockId: own?.[1] ? decode(own[1]) : null, ...(child.checked == null ? {} : { checked: child.checked }) }, content: blocks(child.children ?? [], body, true, false) }
+          const block = { type: child.checked == null ? 'listItem' : 'taskItem', attrs: { blockId: own?.[1] ? decode(own[1]) : null, ...(child.checked == null ? {} : { checked: child.checked }) }, content: blocks(child.children ?? [], body, true, false, bodyOffset, locations) }
+          const range = locations && sourceRange(own && first ? first : child, bodyOffset)
+          if (range) locations?.set(block, range)
+          return block
         })
         result.push({ type: node.ordered ? 'orderedList' : children.every(child => child.type === 'taskItem') ? 'taskList' : 'bulletList', ...node.ordered ? { attrs: { start: listStart ?? node.start ?? 1, type: listType } } : {}, content: children }); listType = null; listStart = undefined; continue
       }
@@ -277,7 +289,7 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
         result.push({ ...paragraph, type: node.type, attrs: { ...paragraph.attrs, ...node.type === 'heading' ? { level: headingLevel === undefined ? node.depth : headingLevel } : {} } }); headingLevel = undefined; continue
       }
       if (node.type === 'table') { result.push(tableContent(node, body)); continue }
-      if (node.type === 'blockquote') { result.push({ type: 'blockquote', attrs: { blockId: null }, content: blocks(node.children ?? [], body, false, false) }); continue }
+      if (node.type === 'blockquote') { result.push({ type: 'blockquote', attrs: { blockId: null }, content: blocks(node.children ?? [], body, false, false, bodyOffset, locations) }); continue }
       if (node.type === 'code') {
         if (node.lang === 'note-raw') { if (codeLanguage !== undefined) return fail('A code language annotation cannot own a source block.'); result.push(rawFenceContent(node, body)); continue }
         if (node.meta) return unsupported('Code fence metadata is unsupported; preserve it in Source.')
@@ -290,7 +302,11 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
       }
       return unsupported('Unsupported block Markdown: ' + node.type + '.')
     } catch (error) {
-      if (!(error instanceof UnsupportedMarkdown) || !recover) throw error
+      if (!(error instanceof UnsupportedMarkdown)) {
+        if (error instanceof Error && !(error instanceof NoteSourceError)) throw new NoteSourceError(error.message, sourceRange(node, bodyOffset))
+        throw error
+      }
+      if (!recover) throw error
       if (listType !== null || listStart !== undefined || headingLevel !== undefined || codeLanguage !== undefined) return fail('A field annotation cannot be reassigned to an unsupported source region.')
       const first = at
       if (node.type === 'html') {
@@ -298,15 +314,20 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
         while (at + 1 < nodes.length && nodes[at + 1]!.position!.start.offset! < end) at++
       }
       result.push(rawRegion(nodes.slice(first, at + 1), body))
+    } finally {
+      if (locations && from < result.length) {
+        const range = sourceRange(node, bodyOffset)
+        if (range) for (let index = from; index < result.length; index++) locations.set(result[index]!, range)
+      }
     }
   }
   if (listType !== null || listStart !== undefined || headingLevel !== undefined || codeLanguage !== undefined) return fail('A field annotation is orphaned.')
   return result
 }
 
-function noteBodyBlocks(source: string): JSONContent[] {
-  const parse = (body: string) => blocks((parser.parse(body) as unknown as Md).children ?? [], body)
-  if (!source.includes(':::card{#')) return parse(source)
+function noteBodyBlocks(source: string, bodyOffset: number, locations?: WeakMap<object, NoteSourceRange>): JSONContent[] {
+  const parse = (body: string, offset: number) => blocks((parser.parse(body) as unknown as Md).children ?? [], body, false, true, bodyOffset + offset, locations)
+  if (!source.includes(':::card{#')) return parse(source, 0)
   const tree = markdownReadingGrammar.parse(source)
   const result: JSONContent[] = []
   let from = 0
@@ -315,12 +336,14 @@ function noteBodyBlocks(source: string): JSONContent[] {
   for (const { id, start, end } of groups) {
     const opening = tree.children[start]!.position!
     const closing = tree.children[end]!.position!
-    result.push(...parse(source.slice(from, opening.start.offset)))
-    const content = parse(source.slice(opening.end.offset, closing.start.offset))
-    result.push({ type: 'noteCard', attrs: { blockId: id }, content: content.length ? content : [{ type: 'paragraph' }] })
+    result.push(...parse(source.slice(from, opening.start.offset), from))
+    const content = parse(source.slice(opening.end.offset, closing.start.offset), opening.end.offset!)
+    const card = { type: 'noteCard', attrs: { blockId: id }, content: content.length ? content : [{ type: 'paragraph' }] }
+    locations?.set(card, { start: bodyOffset + opening.start.offset!, end: bodyOffset + opening.end.offset! })
+    result.push(card)
     from = closing.end.offset!
   }
-  result.push(...parse(source.slice(from)))
+  result.push(...parse(source.slice(from), from))
   return result
 }
 
@@ -341,12 +364,15 @@ export function inspectNoteCardSource(raw: string) {
   return { bodyOffset, cards, issues: issues.map(issue => ({ ...issue, start: bodyOffset + issue.start, end: bodyOffset + issue.end })) }
 }
 
-export function parseNoteMarkdown(raw: string): NoteDocument {
+export function parseNoteMarkdown(raw: string, locations?: WeakMap<object, NoteSourceRange>): NoteDocument {
   const header = readNoteMarkdownHeader(raw)
-  if (header.status !== 'valid') throw new Error(header.message)
+  if (header.status !== 'valid') {
+    const newline = raw.search(/[\r\n]/u)
+    throw new NoteSourceError(header.message, header.sourceRange ?? { start: 0, end: newline < 0 ? raw.length : newline })
+  }
   return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }),
     ...(header.journalDay === undefined ? {} : { journalDay: header.journalDay }),
-    ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body) } }
+    ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body, header.bodyOffset, locations) } }
 }
 
 const messageMarkdownTypes = new Set([

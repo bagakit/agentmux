@@ -1,5 +1,5 @@
 import type { editor, IRange } from 'monaco-editor'
-import { inspectNoteCardSource, noteCardAddresses } from '@agentmux/client-ui/note/note-document'
+import { inspectNoteCardSource, noteCardAddresses, readNoteDocument } from '@agentmux/client-ui/note/note-document'
 import '../styles/recall-source-markers.css'
 
 const markerOwner = 'agentmux.recall-card'
@@ -24,15 +24,15 @@ export function attachRecallSourceMarkers(editor: editor.IStandaloneCodeEditor, 
     if (model.isDisposed()) return
     const source = model.getValue()
     const base = original()
-    if (!source.includes(':::') && !base?.includes(':::card{#')) { clear(); return }
+    const read = readNoteDocument(source, { locateSource: true })
     const { bodyOffset, cards, issues } = inspectNoteCardSource(source)
     const markers = issues.map(issue => ({ ...range(issue.start, issue.end), message: issue.message }))
     if (base !== baseline) {
       baseline = base
       saved = base?.includes(':::card{#') ? noteCardAddresses(base) : null
     }
-    if (!issues.length && saved?.cards.size && baseline !== source) {
-      const draft = noteCardAddresses(source)
+    if (read.status === 'valid' && !issues.length && saved?.cards.size && baseline !== source) {
+      const draft = noteCardAddresses(read.note)
       if (draft?.noteId === saved.noteId) {
         const openings = new Map(cards.map(card => [card.id, card.opening]))
         for (const [cardId, children] of saved.cards) {
@@ -53,9 +53,14 @@ export function attachRecallSourceMarkers(editor: editor.IStandaloneCodeEditor, 
       range: range(marker.start, marker.end),
       options: { inlineClassName: 'recall-source-boundary', linesDecorationsClassName: 'recall-source-edge' }
     }))))
-    monaco.editor.setModelMarkers(model, markerOwner, markers.map(marker => ({
+    const diagnostics: editor.IMarkerData[] = markers.map(marker => ({
       ...marker, severity: monaco.MarkerSeverity.Warning, source: 'Recall card'
-    })))
+    }))
+    if (read.status === 'invalid' && (read.sourceRange || !issues.length)) {
+      diagnostics.push({ ...range(read.sourceRange?.start ?? 0, read.sourceRange?.end ?? Math.min(source.length, 1)),
+        message: read.message, severity: monaco.MarkerSeverity.Error, source: 'Recall Markdown' })
+    }
+    monaco.editor.setModelMarkers(model, markerOwner, diagnostics)
   }
 
   function clear() {

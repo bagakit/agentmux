@@ -1,3 +1,10 @@
+.recall-source-editor { container-type: inline-size; }
+
+.recall-source-editor .monaco-hover-content {
+  max-inline-size: min(54ch, 80cqi);
+  overflow-wrap: anywhere;
+}
+
 .monaco-editor .recall-source-boundary {
   color: var(--blue) !important;
   font-weight: 600;

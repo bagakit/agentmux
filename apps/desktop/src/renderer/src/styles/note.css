@@ -77,6 +77,7 @@
 .note-scope { color: var(--text-3); font-size: 11px; line-height: 1.5; margin: 8px 0; }
 .note-knowledge-notice, .note-invalid { margin: 12px 0; color: var(--text-2); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .note-file-view > .note-knowledge-notice, .note-invalid { padding: 12px 20px; }
+.note-invalid > .note-inline-link { min-height: 28px; }
 @container (max-width: 420px) {
   .note-editor { padding: var(--sp-5) var(--sp-4); }
   .note-editor__tools { gap: var(--sp-3); margin-bottom: var(--sp-6); }
