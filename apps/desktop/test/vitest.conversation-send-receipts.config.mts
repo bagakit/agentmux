@@ -6,7 +6,10 @@ import { appendFileSync } from 'node:fs'
 const root = resolve(import.meta.dirname, '../../..')
 const policy = 'packages/client-ui/src/lib/conversation-send-receipts.ts'
 const component = 'packages/client-ui/src/components/ConversationSubmissionMetadata.tsx'
+const speaker = 'packages/client-ui/src/lib/conversation-speaker.ts'
 const changes: Record<string, [string, string]> = {
+  'drop-accepted-tail': ['const tail = linkedNativeBody && state.compact && !state.attention', 'const tail = false'],
+  'drop-human-display-name': ['return speaker.humanName ?? selfLabel', "return 'You'"],
   'guess-native-received': ["const confirmed = status === 'admitted' || nativeAccepted", 'const confirmed = true'],
   'lose-compact': ["const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')", 'const compact = false'],
   'off-keeps-full-card': ["const compact = !options.original && (!show || deliveredUnconfirmed || state.confirmed && confirmedMode !== 'keep')", "const compact = !options.original && state.confirmed && (confirmedMode !== 'keep' || !show)"],
@@ -20,8 +23,9 @@ if (mutation && !changes[mutation]) throw new Error('Unknown send receipt mutati
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-receipts', plugins: [...base.plugins ?? [], {
   name: 'send-receipt-effective-source', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (path !== policy && path !== component) return
-    const target = mutation === 'ignore-document-visibility' || mutation === 'repeat-adopted-preview' ? component : policy
+    if (path !== policy && path !== component && path !== speaker) return
+    const target = mutation === 'drop-human-display-name' ? speaker
+      : ['ignore-document-visibility', 'repeat-adopted-preview', 'drop-accepted-tail'].includes(mutation ?? '') ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source

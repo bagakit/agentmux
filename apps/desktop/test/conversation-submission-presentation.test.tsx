@@ -41,8 +41,9 @@ it.each(['shared', 'desktop'])('uses native primary and each exact submission fa
   expect(host.querySelectorAll('[data-original-contribution]')).toHaveLength(0)
   const body = host.querySelector('.log-turn__body')!, metadata = host.querySelector('.conversation-submissions')!
   expect(paragraphs(body)).toBe(original); expect(metadata).not.toBeNull()
-  expect(body.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+  expect(body.compareDocumentPosition(metadata) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const entries = metadata.querySelectorAll<HTMLElement>('[data-submission-record]'); expect(entries).toHaveLength(2)
+  expect([...entries].map(entry => Boolean(entry.querySelector('[data-receipt-tail]')))).toEqual([true, false])
   for (const entry of entries) {
     expect(entry.dataset.nativeReadable).toBe('true')
     expect(entry.querySelector<HTMLDetailsElement>('details')!.open).toBe(false)

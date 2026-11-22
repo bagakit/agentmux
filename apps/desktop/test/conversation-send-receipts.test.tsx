@@ -113,6 +113,26 @@ it('consumes only the accepted exact Core relationship and hides the receipt wit
   expect(disclosure().hidden).toBe(true)
 })
 
+it('the linked receipt fits a named human bubble and opens the original from its check', async () => {
+  const item = submission('admitted', true)
+  const card = () => element.querySelector<HTMLElement>('[data-native-record-id="native-input"] > .log-turn')!
+  const name = () => card().querySelector('.log-turn__who')!.textContent
+  await draw(item, { conversationSelfName: 'Robin' }, { native: page() })
+  expect(name()).toBe('Robin')
+  expect(receipt().hasAttribute('data-receipt-tail')).toBe(true)
+  expect(receipt().closest('.conversation-submissions')?.parentElement).toBe(card())
+  expect(disclosure().querySelector('summary')?.getAttribute('aria-label')).toMatch(/Agent 已接收.*原提交.*展开原文/u)
+  await toggle(disclosure(), true)
+  expect(message().querySelector('.log-turn__body')?.textContent).toContain(original.split('\n').at(-1))
+  await toggle(disclosure(), false)
+  await draw({ ...item, authorProfile: { name: 'Original author' } }, { conversationSelfName: 'Robin' }, { native: page() })
+  expect(name()).toBe('Original author')
+  await draw(item, {}, { native: page() })
+  expect(name()).toBe('You')
+  await draw(submission('waiting', true), {}, { native: page() })
+  expect(receipt().hasAttribute('data-receipt-tail')).toBe(false)
+})
+
 it('keep leaves the light original card open while hide and off retain the sole readable original', async () => {
   await draw(submission('admitted'), { conversationConfirmedSendReceipt: 'keep' })
   expect(disclosure().open).toBe(true); expect(message()?.querySelector('.log-turn__body')).not.toBeNull()
