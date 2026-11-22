@@ -7049,11 +7049,11 @@ export class AgentMuxClient {
       )
       const workspaceTrust = await this.prepareOwnedWorkspaceTrust(provider, input.workspacePath, agentSessionId, input.env ?? {}, lifecycleOperationId, input.toolExecution)
       const launchOptions = normalizeLaunchOptionSelection(input.launchOptions)
-          ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}),
       let preparedCreation: AgentMuxPreparedCreation | undefined
       if (reservation.kind === 'create') {
         const preparedAt = Date.now()
         preparedCreation = { kind: 'agent', ...(input.toolExecution ? { toolExecution: input.toolExecution } : {}), agentSessionId, providerId: input.providerId, executorId, hostId: 'local',
+          ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}),
           workspacePath: input.workspacePath, hookBindingId: hookBinding.bindingId, hookToken: hookBinding.endpoint.token,
           ...(managedLaunch?.nativeActor ? { nativeActor: managedLaunch.nativeActor } : {}),
           ...(initialInput ? { initialInput } : {}),
@@ -11387,12 +11387,12 @@ export class AgentMuxClient {
       // AGENTMUX_AGENT_SESSION_ID 只是上下文提示，改一下就能冒充，故不能用于认证。
       AGENTMUX_AGENT_CAPABILITY: capability,
       ...(usage ? { AGENTMUX_USAGE_TRANSCRIPT_FORMAT: usage.transcriptFormat } : {}),
-    if (binding.endpoint.url) resolved.AGENTMUX_HOOK_URL = binding.endpoint.url
-    else delete resolved.AGENTMUX_HOOK_URL
       AGENTMUX_HOOK_USAGE_EVENTS: JSON.stringify(provider.hook.usageFinalizationEvents ?? []),
       ...(source?.kind === 'payload' ? { AGENTMUX_HOOK_PAYLOAD_KEY: source.payloadKey } : {}),
       ...retainedHookEnvironment(retainedRuntime === true, launchHooksReady, this.preparedHookRuntimes.get(lifecycleOperationId)?.runtime)
     }
+    if (binding.endpoint.url) resolved.AGENTMUX_HOOK_URL = binding.endpoint.url
+    else delete resolved.AGENTMUX_HOOK_URL
     if (source?.kind !== 'payload') {
       delete resolved.AGENTMUX_HOOK_PAYLOAD_KEY
     }
