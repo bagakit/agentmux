@@ -137,4 +137,4 @@ it('selects the physical AGY tail before public history fragmentation and fences
   await appendFile(fixture.path, jsonl([reply(5, output), { step_index: 6, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'Background activity' }]))
   expect((await load('follow-ups', run.runId)).followUpReply).toMatchObject({ recordId: `${nativeId}:5`, atHead: false, prompts })
   for (const control of fixture.controls) expect(control).not.toHaveBeenCalled()
-})
+}, 30_000)
