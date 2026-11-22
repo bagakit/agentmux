@@ -25,4 +25,4 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-chronologi
     if (loaded) appendFileSync(loaded, JSON.stringify({ path: relative(process.cwd(), file), originalSHA256: createHash('sha256').update(source).digest('hex'), sha256: createHash('sha256').update(code).digest('hex'), ...(code !== source ? { mutation } : {}) }) + '\n')
     return code === source ? undefined : { code, map: null }
   } }, ...base.plugins!],
-  test: { ...base.test, include: ['apps/desktop/test/conversation-chronological-reading.test.tsx'] } })
+  test: { ...base.test, include: ['apps/desktop/test/conversation-chronological-reading.test.tsx', 'apps/desktop/test/conversation-frozen-direction-order.test.tsx'] } })
