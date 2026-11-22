@@ -295,7 +295,7 @@ function MachineCard({ machine, row, expanded, settingsField, pairingVerified, o
   const observedOpening = observation && 'runtimeId' in observation && (!machine.runtimeId || machine.runtimeId === observation.runtimeId)
     ? observation : undefined
   const routeLabels = currentOpening?.routeLabels ?? []
-  const defaultRouteLabels = mixed ? carriers.map(entry => entry.label) : deviceRoutes.map(route => route.gateway)
+  const defaultRouteLabels = mixed || !deviceRoutes.length ? carriers.map(entry => entry.label) : deviceRoutes.map(route => route.gateway)
   const usedCarrier = observedOpening && (machine.devices.flatMap(saved => saved.routes).find(route => route.url === observedOpening.link)?.gateway
     ?? ('candidate' in observedOpening ? (observedOpening.transport === 'ssh' ? 'SSH' : observedOpening.transport === 'tailcat'
       ? 'Tailcat' : routeLabels[observedOpening.candidate]) : undefined))

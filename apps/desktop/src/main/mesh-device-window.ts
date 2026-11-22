@@ -14,6 +14,7 @@ import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink,
 
 type RemoteViewRuntime = Pick<RuntimeController, 'openRemoteHostView' | 'openRemoteRelayView'>
 type HostedWindow = Awaited<ReturnType<RuntimeController['openRemoteRelayView']>> & { activeTransport?(): 'ssh' | 'tailcat' | null }
+type HostedCarrier = Exclude<RemoteViewCandidate, { deviceLinks: string[] }>
 type DeviceConnected = (link: string) => void
 type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
 type DeviceWindow = {
@@ -21,7 +22,7 @@ type DeviceWindow = {
   origins: string[]; explicitLink?: string; admitted?: RemoteViewOpeningReceipt
   onDeviceConnected?: DeviceConnected
   hostedRuntimeId?: string
-  currentSignedReader?: () => string | undefined
+  currentReader?: () => string | undefined
   readerIssue?: HostedWindow['readerIssue']
 }
 type QualifiedWorkface = { record: DeviceWindow; receipt: RemoteViewOpeningReceipt }
@@ -174,7 +175,21 @@ function deviceLinks(input: unknown[]) {
 
 function hostWindowId(runtimeId: string, hostId: string) { return 'host:' + JSON.stringify([runtimeId, hostId]) }
 
-export async function openRemoteView(runtime: RemoteViewRuntime, input: unknown, directory = join(import.meta.dirname, '../mobile'), onDeviceConnected?: DeviceConnected): Promise<RemoteViewOpeningReceipt | undefined> {
+async function openHostedCarrier(runtime: RemoteViewRuntime, target: HostedCarrier, expectedRuntimeId: string | undefined,
+  directory: string, signal: AbortSignal, candidate: number, selection?: CarrierSelection): Promise<RemoteViewSelection> {
+  const host: HostedWindow = 'hostId' in target
+    ? await runtime.openRemoteHostView(target.hostId, expectedRuntimeId, signal)
+    : await runtime.openRemoteRelayView(target.relayEdgeId, expectedRuntimeId!, signal)
+  const signed = host.signed
+  const id = signed ? 'route:' + signed.key : hostWindowId(host.runtimeId, 'hostId' in target ? target.hostId : '')
+  const partition = signed ? 'persist:amux-remote-route-' + signed.key : 'persist:amux-remote-host-' + encodeURIComponent(host.runtimeId)
+  await openDeviceWindow(id, host.runtimeId, partition,
+    { runtime: host.runtimeId, ...(signed ? { signed: '1' } : {}) }, directory, { host, signal, selection })
+  const transport = host.activeTransport?.()
+  return { candidate, runtimeId: host.runtimeId, ...(transport ? { transport } : {}) }
+}
+
+export async function openRemoteView(runtime: RemoteViewRuntime, input: unknown, directory = join(import.meta.dirname, '../mobile'), onDeviceConnected?: DeviceConnected): Promise<RemoteViewOpeningReceipt | RemoteViewSelection | undefined> {
   if (typeof input === 'string') { await openMeshDeviceWindow(input, directory, onDeviceConnected); return }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose a saved device in Mesh.')
   const target = input as Record<string, unknown>
@@ -188,16 +203,10 @@ export async function openRemoteView(runtime: RemoteViewRuntime, input: unknown,
   }
   if (typeof target.hostId === 'string' && Object.keys(target).every(key => key === 'hostId' || key === 'expectedRuntimeId') &&
     (target.expectedRuntimeId === undefined || expected)) {
-    const view = await runtime.openRemoteHostView(target.hostId, expected)
-    const id = hostWindowId(view.runtimeId, target.hostId)
-    return openDeviceWindow(id, view.runtimeId, 'persist:amux-remote-host-' + encodeURIComponent(view.runtimeId),
-      { runtime: view.runtimeId }, directory, { host: view })
+    return await openHostedCarrier(runtime, { hostId: target.hostId }, expected, directory, AbortSignal.timeout(WORKFACE_OPEN_WAIT_MS), 0)
   }
   if (typeof target.relayEdgeId === 'string' && expected && Object.keys(target).every(key => key === 'relayEdgeId' || key === 'expectedRuntimeId')) {
-    const view = await runtime.openRemoteRelayView(target.relayEdgeId, expected)
-    const { key } = view.signed!
-    return openDeviceWindow('route:' + key, view.runtimeId, 'persist:amux-remote-route-' + key,
-      { runtime: view.runtimeId, signed: '1' }, directory, { host: view })
+    return await openHostedCarrier(runtime, { relayEdgeId: target.relayEdgeId }, expected, directory, AbortSignal.timeout(WORKFACE_OPEN_WAIT_MS), 0)
   }
   throw new Error('Choose a verified device connection in Mesh.')
 }
@@ -252,14 +261,16 @@ function openAcrossCarriers(runtime: RemoteViewRuntime, expectedRuntimeId: strin
           const intent = { expectedRuntimeId, links }
           const records = [...deviceWindows.get(device) ?? []].filter(record => record.admitted || record.explicitLink)
           phase = 'initial-state'
-          const reused = findDeviceWorkface(records, intent, signal)
-          const original = await Promise.race([reused, headStart.then(() => null)])
-          if (original && !original.record.window.isDestroyed()) {
+          const reused = findDeviceWorkface(records, intent, signal).then(original => {
+            if (!original || original.record.window.isDestroyed() || signal.aborted) return null
             selection.claim()
             focusDeviceWorkface(original)
             return { candidate, ...original.receipt }
-          }
-          const receipt = await openDeviceWindow(undefined, offer.serverId, meshDevicePartition(offer), { opening: JSON.stringify(intent) }, directory, {
+          })
+          const original = await Promise.race([reused, headStart.then(() => null)])
+          if (original) return original
+          signal.throwIfAborted()
+          const fresh = openDeviceWindow(undefined, offer.serverId, meshDevicePartition(offer), { opening: JSON.stringify(intent) }, directory, {
             device, selection, opening: { intent, signal, superseded: signal, joinConfirmed(receipt) {
               const published = [...deviceWindows.get(device) ?? []].filter(record => record.admitted && !records.includes(record))
               if (published.length) return findDeviceWorkface(published, { expectedRuntimeId, links: [receipt.link] }, signal).catch(() => null)
@@ -268,19 +279,15 @@ function openAcrossCarriers(runtime: RemoteViewRuntime, expectedRuntimeId: strin
                 const last = failures.at(-1)
                 if (last) observations.set(candidate, { ...last, candidate })
               } },
+          }).then(receipt => ({ candidate, ...receipt!, runtimeId: expectedRuntimeId })).catch(async error => {
+            const original = await reused
+            if (original) return original
+            throw error
           })
-          return { candidate, ...receipt!, runtimeId: expectedRuntimeId }
+          return await Promise.race([fresh, reused.then(receipt => receipt ?? fresh)])
         }
-        const host: HostedWindow = 'hostId' in target
-          ? await runtime.openRemoteHostView(target.hostId, expectedRuntimeId, signal)
-          : await runtime.openRemoteRelayView(target.relayEdgeId, expectedRuntimeId, signal)
-        phase = 'initial-state'
-        const signed = host.signed
-        const id = signed ? 'route:' + signed.key : hostWindowId(host.runtimeId, 'hostId' in target ? target.hostId : '')
-        const partition = signed ? 'persist:amux-remote-route-' + signed.key : 'persist:amux-remote-host-' + encodeURIComponent(host.runtimeId)
-        await openDeviceWindow(id, host.runtimeId, partition, { runtime: host.runtimeId, confirm: '1', ...(signed ? { signed: '1' } : {}) }, directory, { host, selection })
-        const transport = host.activeTransport?.()
-        return { candidate, runtimeId: host.runtimeId, ...(transport ? { transport } : {}) }
+        return await openHostedCarrier(runtime, target, expectedRuntimeId, directory, signal, candidate,
+          { ...selection, beforeFresh: () => { phase = 'initial-state'; return headStart } })
       } catch (cause) {
         if (!settled.signal.aborted) {
           const code = cause instanceof Error && 'code' in cause ? cause.code : undefined
@@ -320,15 +327,13 @@ export async function openRemoteViewForDevices(...args: Parameters<typeof openRe
 }
 
 async function openDeviceWindow(url: string | undefined, title: string, partition: string, input: Record<string, string>, directory: string,
-  { host, device, opening, selection, onDeviceConnected }: { host?: HostedWindow; device?: string; opening?: DefaultOpening; selection?: CarrierSelection; onDeviceConnected?: DeviceConnected | undefined }): Promise<RemoteViewOpeningReceipt | undefined> {
+  { host, device, opening, selection, signal, onDeviceConnected }: { host?: HostedWindow; device?: string; opening?: DefaultOpening; selection?: CarrierSelection | undefined; signal?: AbortSignal; onDeviceConnected?: DeviceConnected | undefined }): Promise<RemoteViewOpeningReceipt | undefined> {
   const existing = url ? windows.get(url) : undefined
   if (existing && (!device || existing.explicitLink) && !existing.window.isDestroyed()) {
     if (onDeviceConnected) existing.onDeviceConnected = onDeviceConnected
-    const receipt = await observeRead(existing.loaded, selection?.signal)
-    if (host?.signed && existing.currentSignedReader?.() !== host.originalOwnerInstanceId)
-      throw existing.readerIssue?.() ?? new AgentMuxError('The original signed workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
-    if (selection && existing.currentSignedReader?.() !== host?.originalOwnerInstanceId)
-      throw new AgentMuxError('The original workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
+    const receipt = await observeRead(existing.loaded, selection?.signal ?? signal)
+    if (host && existing.currentReader?.() !== host.originalOwnerInstanceId)
+      throw existing.readerIssue?.() ?? new AgentMuxError('The original workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
     selection?.claim()
     existing.window.show(); existing.window.focus()
     return receipt
@@ -337,6 +342,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     await selection.beforeFresh()
     selection.signal.throwIfAborted()
   }
+  signal?.throwIfAborted()
   const window = new BrowserWindow({ title: 'Remote View · ' + title, width: 1060, height: 760, show: false,
     webPreferences: { partition, ...(host || opening || onDeviceConnected ? { preload: join(import.meta.dirname, '../preload/remote-view.cjs') } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false } })
   let record: DeviceWindow | undefined
@@ -374,7 +380,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     const loaded = Promise.all([document, admitted, hostReady]).then(([, receipt]) => receipt)
     const links = opening?.intent.links ?? (device && url ? [url] : [])
     record = { window, loaded, documentUrl: pathToFileURL(entry).href, origins: links.map(link => new URL(link).origin),
-      ...(host ? { hostedRuntimeId: host.runtimeId, currentSignedReader: host.currentReader, readerIssue: host.readerIssue } : {}),
+      ...(host ? { hostedRuntimeId: host.runtimeId, currentReader: host.currentReader, readerIssue: host.readerIssue } : {}),
       ...(device && url ? { explicitLink: url } : {}), ...(onDeviceConnected ? { onDeviceConnected } : {}) }
     if (url && !selection) windows.set(url, record)
     if (device) {
@@ -382,7 +388,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
       entries.add(record)
       deviceWindows.set(device, entries)
     }
-    const receipt = await observeRead(loaded, selection?.signal ?? opening?.signal ?? (hostReady ? AbortSignal.timeout(WORKFACE_OPEN_WAIT_MS) : undefined))
+    const receipt = await observeRead(loaded, selection?.signal ?? opening?.signal ?? signal)
     if (opening && receipt) {
       opening.signal.throwIfAborted()
       const joining = opening.joinConfirmed(receipt)
@@ -401,7 +407,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     }
     const publishedHost = url && selection && host ? windows.get(url) : undefined
     selection?.claim()
-    if (publishedHost && !publishedHost.window.isDestroyed() && publishedHost.currentSignedReader?.() === host?.originalOwnerInstanceId) {
+    if (publishedHost && !publishedHost.window.isDestroyed() && publishedHost.currentReader?.() === host?.originalOwnerInstanceId) {
       publishedHost.window.show(); publishedHost.window.focus()
       notifyAdoption?.(false)
       window.destroy()

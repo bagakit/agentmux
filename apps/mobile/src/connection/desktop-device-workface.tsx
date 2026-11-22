@@ -40,7 +40,7 @@ try {
   const opening = target.get('opening')
   const bridge = desktopHostViewBridge()
   if (runtimeId && bridge) root.render(<DesktopHostView bridge={bridge} runtimeId={runtimeId} platform={platform}
-    signed={target.get('signed') === '1'} confirm={target.get('confirm') === '1'} />)
+    signed={target.get('signed') === '1'} />)
   else {
     const link = target.get('link')
     const offer = link ? parseConnectionOfferUrl(link) : undefined

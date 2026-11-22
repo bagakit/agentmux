@@ -98,7 +98,7 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
   function attach(window: BrowserWindow, entry: string, adopted?: Promise<boolean>) {
     const contents = window.webContents, ipc = contents.ipc, reads = new SessionHistoryReadOwners()
     let admit: (() => void) | undefined, refuse: ((cause: AgentMuxError) => void) | undefined
-    const ready = signed || adopted ? new Promise<void>((resolve, reject) => { admit = resolve; refuse = reject }) : undefined
+    const ready = new Promise<void>((resolve, reject) => { admit = resolve; refuse = reject })
     const entryUrl = pathToFileURL(entry).href
     const verify = (event: IpcMainInvokeEvent) => {
       const frame = event.senderFrame
