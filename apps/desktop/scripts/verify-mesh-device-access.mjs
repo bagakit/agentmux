@@ -24,7 +24,7 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route', 'paired-device-observation', 'hosted-opening'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route', 'paired-device-observation', 'hosted-opening', 'saved-device-carriers'].includes(scope), 'Unknown Remote View proof scope')
 const needsNativeRoundTrip = !scope || scope === 'authority'
 const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
 const ignoreExplicitFirstState = mutant === 'ignore-explicit-first-state'
@@ -79,6 +79,7 @@ try {
     'drop-late-device-window': [".then(original => {\n            if (!original || original.record.window.isDestroyed() || signal.aborted)",
       ".then(original => {\n            if (true || !original || original.record.window.isDestroyed() || signal.aborted)"],
     'drop-device-link-attribution': ['{ ...failure, candidate, deviceLink })', '{ ...failure, candidate })'],
+    'truncate-saved-device-links': ['links: links.map(link => link.url)', 'links: links.slice(0, 4).map(link => link.url)'],
     'repeat-signed-route-discovery': ['(openRelay ??= runtime.openRemoteRelayViews(signal))', 'runtime.openRemoteRelayViews(signal)'],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
@@ -109,7 +110,8 @@ try {
   await build({ entryPoints: [join(root, 'apps/desktop/src/preload/remote-view.ts')], bundle: true, platform: 'node', format: 'cjs',
     external: ['electron'], outfile: join(work, 'preload/remote-view.cjs') })
   const device = await mobileWebFixture({ nativeRecord: true,
-    firstStateStallTest: scope === 'first-state-stall' || scope === 'window-reuse', liveContinuityTest: scope === 'live-continuity' })
+    firstStateStallTest: scope === 'first-state-stall' || scope === 'window-reuse',
+    liveContinuityTest: scope === 'live-continuity' || scope === 'saved-device-carriers' })
   cleanups.push(device.close)
   const gateway = await headlessFixture({ cli: true })
   cleanups.push(gateway.cleanup)
@@ -251,7 +253,16 @@ try {
       probe.send({ validated: true })
       return
     }
-    if (!needsNativeRoundTrip) { probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId }); return }
+    if (!needsNativeRoundTrip) {
+      const command = scope === 'saved-device-carriers' ? once(probe, 'message') : undefined
+      probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId })
+      if (command) {
+        assert.deepEqual((await command)[0], { pauseSavedCarrier: true })
+        await pauseGateway()
+        probe.send({ savedCarrierPaused: true })
+      }
+      return
+    }
     const submission = once(probe, 'message')
     probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId })
     assert.equal((await submission)[0].submitted, true)

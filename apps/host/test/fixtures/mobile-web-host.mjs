@@ -115,6 +115,10 @@ if (process.env.REMOTE_VIEW_CONTINUITY_TEST === '1') {
   host.server.openAuthenticatedFrames = options => {
     const frames = open(options)
     return { ...frames, receive: async frame => {
+      if (frame.method === 'runtime.events') {
+        const { consumerId, fence } = frame.params
+        appendFileSync(join(root, 'remote-view-session-readers.jsonl'), JSON.stringify({ consumerId, fence }) + '\n', { mode: 0o600 })
+      }
       if (frame.method === 'runtime.attachment-watch') {
         const { consumerId, fence, target, afterByte, view } = frame.params
         appendFileSync(join(root, 'remote-view-attachment-cursors.jsonl'),

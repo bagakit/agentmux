@@ -254,6 +254,49 @@ async function exercise() {
     const partition = window.webContents.session
     const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
     assert.deepEqual(ids(), [window.id])
+    if (scope === 'saved-device-carriers') {
+      const { connectionOfferUrl } = await import('@agentmux/relay/offer')
+      const standbys = [39301, 39302, 39303].map(port => {
+        const endpoint = `127.0.0.1:${port}`
+        return connectionOfferUrl(`http://${endpoint}`, { ...directOffer, relay: { endpoint, useTls: false } })
+      })
+      const links = [...standbys, directLink, url], attempted = new Set()
+      let directAvailable = false
+      partition.webRequest.onBeforeRequest({ urls: links.slice(0, -1).map(link => 'ws://' + new URL(link).host + '/*') },
+        (request, respond) => {
+          const endpoint = new URL(request.url).host
+          attempted.add(endpoint)
+          respond({ cancel: endpoint !== directOffer.relay.endpoint || !directAvailable })
+        })
+      const readers = async () => (await readFile(join(stateDirectory, 'remote-view-session-readers.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+      try {
+        window.destroy()
+        const opening = { expectedRuntimeId: qualifications.runtimeId, deviceLinks: links }
+        const receipt = await openRemoteView({}, opening, join(work, 'mobile'))
+        assert.equal(receipt.runtimeId, qualifications.runtimeId)
+        assert.equal(receipt.link, url)
+        assert.ok(attempted.size >= 3, 'backup selection must proceed beyond the in-flight batch')
+        window = existingMeshDeviceWindow(url)
+        const originalId = window.id, originalReader = (await readers()).at(-1)
+        assert.equal(originalReader.fence.runtimeId, qualifications.runtimeId)
+        await waitFor("document.querySelector('[aria-label=\"手机设置与连接\"]')", 'device connection settings')
+        await ev("document.querySelector('[aria-label=\"手机设置与连接\"]').click()")
+        await waitFor("document.querySelector('.mobile-drawer-connection')", 'device connection details')
+        await ev("document.querySelector('.mobile-drawer-connection').click()")
+        const paused = once(process, 'message')
+        process.send({ pauseSavedCarrier: true })
+        assert.deepEqual((await paused)[0], { savedCarrierPaused: true })
+        await waitFor(`Array.from(document.querySelectorAll('[role="dialog"] button')).some(button => button.innerText === '重新连接')`, 'in-band reconnect in the existing device window')
+        directAvailable = true
+        await clickText('重新连接')
+        await waitFor(liveWorkface(directOffer.relay.endpoint), 'an approved standby in the original device window')
+        assert.deepEqual(ids(), [originalId])
+        const restored = (await readers()).at(-1)
+        assert.deepEqual(restored, originalReader, 'manual retry retains the exact admitted Hosted consumer and Runtime fence')
+        console.log('Remote View reached the fifth saved carrier and manually reconnected the original reader')
+      } finally { partition.webRequest.onBeforeRequest(null) }
+      return
+    }
     if (scope === 'hosted-opening') {
       const { remoteHostView } = await import(pathToFileURL(join(work, 'main/remote-host-view.mjs')).href)
       const { connectAgentMuxRpc } = await import(pathToFileURL(join(work, 'main/public-rpc-client.mjs')).href)
