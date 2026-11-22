@@ -98,7 +98,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 - **路由与导航。** 执行路由只有 `executionHostId` 与 `agentSessionId`；`regionAnchor` 只用于导航，发布时不会去解析 Region 当前的占用者。同一 Connection 与 Session 的另一个 Region 复用已有 Binding。一个应用加一个外部会话同时只有一个当前映射。
 - **回执。** `preparing` 只确认意图已记录；确认后，Binding、当前映射与操作回执在同一事务中写入。已应用的操作总是返回原切点。旧修订可以用 `binding inspect --binding ID --revision N` 读取。
 - **暂停、恢复与解除。** `pause` 生成不可变的暂停修订，停止新的接收与发布；旧修订中从未尝试派发的普通待发操作标为 `cancelled`（原因 `binding-revised`），已派发或结果未知的操作保持原状。暂停不停止 Agent，也不关闭展示。`resume` 只接受暂停中的 Binding：它在新修订上取当前来源的新切点，暂停期间积累的内容不会补发；连接须仍然启用且应用未变，成员授权随之保留。`detach` 结束关系，成员授权不再延续。
-- **重连。** 改变受众、执行目标或原生来源需要 `relink` 并传入当前修订。对一个仍处于 active、发布关系完全不变且来源相同的完整共享 Binding，`relink` 沿用原切点，`publicationBoundary` 指回原发布修订；其他情况取新切点，并按暂停的规则取消旧修订中从未派发的待发操作。
+- **重连。** 改变受众、执行目标或原生来源需要 `relink` 并传入当前修订。对一个仍处于 active、发布关系完全不变且来源相同的完整共享 Binding，`relink` 沿用原切点，`publicationBoundary` 指回原发布修订。仅调整原群输入触发时可传 `retainPublication: true`，以原发布边界保持为提交条件。其他重连取新切点，并按暂停的规则取消旧修订中从未派发的待发操作。
 - **群内通知。** `bind`、`pause`、`resume`、`detach` 和 `relink` 的回执可以带 `notices`（`connected`、`disconnected`、`paused`、`resumed`、`updated`），每条对应一个投递操作 ID，可用 `connection.delivery.inspect` 核对。通知的操作 ID 由 Binding 操作、事件和修订派生，重复处理同一 Binding 操作不会产生第二条通知。
 - **历史范围。** 早先只共享 Agent 回复的 Binding（`future-native-user-facing`）保留原范围；扩大到完整对话需要显式 `relink`、准确修订和新切点。读取或复用 Binding 不会扩大范围。
 - **成员授权。** `grant` 指定准确的 Binding 修订、应用、外部会话、成员身份 `{ idType, userId }` 和能力；`input`、`answer`、`permission` 三项相互独立，授权有自己的修订，旧修订不可变；已冻结的输入或动作引用仍绑定它们的原修订。群成员身份或消息署名都不授予能力。后续 Binding 修订只在应用、群、执行 Host / Runtime、Session 与输入目标都不变时延续成员决定（包括撤销）；更换授权对象不会转移授权。
