@@ -56,7 +56,7 @@ export interface GoalRuntimePort {
   locateGoalAgentHost(agentSessionId: string, expectedHostId?: string): string
   resolveGoalAgent(agentSessionId: string, expectedHostId?: string): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
   observeOriginalRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
-  observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void): () => void
+  observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void, selectedHost?: string): () => void
   observeInputOccupation(listener: (control: GoalAgentControl) => void): () => void
   observeContinuousProgress(target: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'futureIntentId' | 'taskSource' | 'initialDelivery' | 'inputEpoch'>, tickId: string, now: number, signal?: AbortSignal): Promise<ContinuousProgressObservation>
   submitPrompt(control: GoalAgentControl, prompt: string, operationId: string, condition: AgentPromptInputBinding,
@@ -171,14 +171,23 @@ export function createGoalRuntime(options: {
       return { hostId, status: await status(hostId, sessionId) }
     },
     observeOriginalRun: async (hostId, runId) => { const value = await exact(hostId).runtimeSubject({ kind: 'terminal-run', runId }); return { runId: value.run.runId, state: value.run.state } },
-    observeCoreEvents: (types, listener) => {
+    observeCoreEvents: (types, listener, selectedHost) => {
       const selected = new Set(types), observed = new Map<string, { client: GoalExecutionClient; dispose(): void }>()
       const reconcile = () => {
-        const entries = options.clients(), unique = entries.filter(entry => entries.filter(value => value.hostId === entry.hostId).length === 1)
+        const entries = options.clients().filter(entry => selectedHost === undefined || entry.hostId === selectedHost)
+        const unique = entries.filter(entry => entries.filter(value => value.hostId === entry.hostId).length === 1)
         const desired = new Map(unique.map(entry => [entry.hostId, entry.client]))
         for (const [hostId, entry] of observed) if (desired.get(hostId) !== entry.client) { observed.delete(hostId); entry.dispose() }
         for (const [hostId, client] of desired) if (!observed.has(hostId)) {
-          const dispose = client.onEvent(event => { if (observed.get(hostId)?.client === client && selected.has(event.type)) listener(hostId, event) })
+          let messageObservation: 'available' | 'unavailable' | undefined
+          const dispose = client.onEvent(event => {
+            if (observed.get(hostId)?.client !== client || !selected.has(event.type)) return
+            if (event.type === 'agent-message-observation') {
+              if (event.state === messageObservation) return
+              messageObservation = event.state
+            }
+            listener(hostId, event)
+          }, { observeMessages: selected.has('agent-message-changed') })
           observed.set(hostId, { client, dispose })
         }
       }

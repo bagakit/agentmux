@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto'
-import { decideContinuousProgress, type AgentMuxAgentSession, type sessionSemanticResumeSourceRuns } from '@agentmux/core'
+import { decideContinuousProgress } from '@agentmux/core'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { currentGoalConfirmationNotice, goalAdvancement, type Demand, type DemandPatrolAttempt, type DemandPatrolTarget, type DemandStore } from '@agentmux/demand'
 import { goalSupervisorRuntimeWitnesses } from '@agentmux/demand/relations'
 import type { GoalAgentControl, GoalRuntimePort } from './goal-runtime.js'
+import type { GoalReportInbox } from './goal-report-inbox.js'
 import { goalSupervisorHost } from './goal-supervisor-identity.js'
 
 const key = (a: string, b: string) => JSON.stringify([a, b])
 const advanceGraceMs = 30_000
 type AdvanceScope = NonNullable<ReturnType<typeof goalAdvancement>>
-type AdvanceCheck = { scope: AdvanceScope; key: string; idle?: { key: string; dueAt: number }; timer?: ReturnType<typeof setTimeout>;
+type AdvanceCheck = { scope: AdvanceScope; releaseReports: Array<() => void>; key: string; idle?: { key: string; dueAt: number }; timer?: ReturnType<typeof setTimeout>;
   controller: AbortController; running?: true; again?: true; retryMs?: number }
 export type GoalAdvancePort = {
   managed(goal: Demand): Promise<boolean>
@@ -17,9 +18,7 @@ export type GoalAdvancePort = {
   inputClear(target: DemandPatrolTarget, signal: AbortSignal): Promise<boolean>
   runtimeId(hostId: string): Promise<string>
   inputEpoch(hostId: string): Promise<string | undefined>
-  reportCovered?(goal: Demand, attemptId: string, hostId: string,
-    supervisor: Parameters<typeof sessionSemanticResumeSourceRuns>[0] & Pick<AgentMuxAgentSession, 'inputEpoch'>,
-    signal: AbortSignal, recoveredReply?: string): Promise<boolean>
+  reportInbox?: GoalReportInbox
 }
 const advanceSteps: Record<AdvanceScope['first']['kind'], string> = {
   assign: 'Check for existing delivery, then name an executor or open claim on this ready Ticket.',
@@ -63,6 +62,7 @@ export class GoalAdvanceObserver {
   private removeAdvance(goalId: string, cancel = true): void {
     const previous = this.advances.get(goalId)
     if (!previous) return
+    for (const release of previous.releaseReports) release()
     clearTimeout(previous.timer)
     if (cancel) previous.controller.abort()
     this.advances.delete(goalId)
@@ -86,8 +86,13 @@ export class GoalAdvanceObserver {
     const ids = this.advanceTargets.get(target) ?? new Set()
     ids.add(goalId)
     this.advanceTargets.set(target, ids)
-    const candidate = { scope, key: target, controller: new AbortController() }
+    const candidate: AdvanceCheck = { scope, releaseReports: [], key: target, controller: new AbortController() }
     this.advances.set(goalId, candidate)
+    if (this.port.reportInbox) {
+      const collections = new Set(scope.actions.filter(action => action.kind === 'collect').map(action => action.attempt))
+      for (const item of goal?.delegations ?? []) if (item.report && collections.has(item.operationId))
+        candidate.releaseReports.push(this.port.reportInbox.watch(scope.hostId, item.report.replyMessageId, () => this.checkAdvance(goalId)))
+    }
     this.checkAdvance(goalId)
   }
 
@@ -165,7 +170,7 @@ export class GoalAdvanceObserver {
     for (const item of candidates) {
       if (item.kind === 'collect' && item.attempt) {
         try {
-          if (await port.reportCovered?.(goal, item.attempt, hostId, observation.session, signal)) continue
+          if (await port.reportInbox?.covers(goal, item.attempt, hostId, observation.session, signal)) continue
         } catch (cause) {
           signal.throwIfAborted()
           failedReportRead ??= { cause }

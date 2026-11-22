@@ -265,7 +265,7 @@ export class GoalPatrolOwner {
     if (advance) {
       const currentIdle = decideContinuousProgress(observation)
       if (currentIdle.kind !== 'send' || idleKey !== JSON.stringify([target.runId, currentIdle.completionId, observation.inputByte])) return
-      if (reportAttempt && await advance.reportCovered?.(goal, reportAttempt, target.hostId, observation.session, signal)) return
+      if (reportAttempt && await advance.reportInbox?.covers(goal, reportAttempt, target.hostId, observation.session, signal)) return
       await assertAdvancement?.()
     }
     if (decision.kind !== 'send') {

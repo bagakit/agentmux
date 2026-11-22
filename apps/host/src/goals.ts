@@ -12,13 +12,13 @@ import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, resolveGoalsPreferences, type Go
 import { readGoalWorkflowPlan, readGoalWorkflowPreferences } from './goal-workflow-settings.js'
 import { goalPmoOperation } from './goal-pmo-origin.js'
 import { dirname, join } from 'node:path'
-import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, sessionSemanticResumeSourceRuns, type AgentMuxRpcCallContext,
+import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, type AgentMuxRpcCallContext,
   type AgentMuxSpatialStateStore, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type ContinuousProgressLoop } from '@agentmux/core'
 import type { AgentMuxControlDemandStartRequest, AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { AgentMuxNameContext } from '@agentmux/core/spatial-graph'
 import { isDemandStoreError, openDemandStore, runBoundDemandDispatch, type Demand, type DemandParticipationSource, type DemandStore, type DemandReceipt } from '@agentmux/demand'
 import type { GoalDelegationCorePort, GoalDelegationCoreMethod } from './goal-delegation-owner.js'
-import type { GoalAdvancePort } from './goal-advance-observer.js'
+import { createGoalReportInbox } from './goal-report-inbox.js'
 import { GoalDelegationOwner } from './goal-delegation-owner.js'
 import { GoalWorkflowReviewOwner } from './goal-workflow-review.js'
 import { GoalDelegationAttentionOwner } from './goal-delegation-attention.js'
@@ -163,26 +163,12 @@ export function createHostGoals(options: HostAutomationOptions & {
     })
   }
   const readDelegations = (goalId: string, context: AgentMuxRpcCallContext) => delegations.call('goal.delegations', { goalId }, context, { actor: person })
-  const reportCovered: NonNullable<GoalAdvancePort['reportCovered']> = async (goal, attemptId, hostId, supervisor, signal, recoveredReply) => {
-    const attempt = goal.delegations?.find(item => item.operationId === attemptId)
-    const messageId = attempt?.report?.replyMessageId ?? recoveredReply
-    if (!attempt || !messageId || attempt.collection || attempt.ownerAgentSessionId !== supervisor.agentSessionId ||
-        attempt.hostId !== hostId) return false
-    const { message } = await options.coreCall(attempt.hostId, 'message.read', { hostId: 'local', messageId }, { principal: person, signal })
-    const envelope = message?.envelope
-    if (!envelope || envelope.recipientSessionId !== supervisor.agentSessionId || envelope.replyTo !== attempt.sourceMessageId ||
-        envelope.recipientInputEpoch !== supervisor.inputEpoch || !envelope.recipientRunId ||
-        !sessionSemanticResumeSourceRuns(supervisor).includes(envelope.recipientRunId)) return false
-    const notice = message.notification
-    // A turn-end capability alone does not wake an Agent that has already stopped.
-    return notice?.state === 'submitted' || notice?.state === 'unconfirmed' || notice?.state === 'automatic-settled' ||
-      notice?.state === 'pending' && (notice.notificationId !== undefined || notice.automatic === 'idle-queue')
-  }
-  attention = new GoalDelegationAttentionOwner(demands, runtime, delegations, changed, reportCovered)
+  const reportInbox = createGoalReportInbox(runtime, options.coreCall, person)
+  attention = new GoalDelegationAttentionOwner(demands, runtime, delegations, changed, reportInbox)
   starts = new GoalStartResponsibilityOwner(demands, runtime, changed)
   responsibility = new GoalResponsibilityOwner(demands, runtime, readDelegations, changed)
   patrol = new GoalPatrolOwner(demands, runtime, readDelegations, changed, () => readGoalWorkflowPlan(options.configurationPath), {
-    reportCovered,
+    reportInbox,
     runtimeId: hostId => runtime.goalHostRuntimeId(hostId),
     inputEpoch: hostId => runtime.readInputEpoch(hostId),
     managed: async goal => (await progress.listGoals(goal.id)).some(loop =>
