@@ -63,7 +63,7 @@ export function useSourceWorkbenchClose() {
     const target = value.choices.kind === 'region' ? { kind: 'region' as const, ...location }
       : { kind: 'tab-occurrence' as const, displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId, tabId: location.tabId }
     const attempt = { ...value, request: { operationId: mintObjectId(), target, keepAgentSessions: true }, issue: undefined }
-    const outstanding = outstandingSourceClose(attempt)
+    const outstanding = outstandingSourceClose({ ...value, prepared: attempt.request })
     if (outstanding) {
       releaseReview()?.(false)
       void inspectSourceWorkbenchClose(outstanding)
