@@ -212,6 +212,27 @@ function distributions(pairs) {
   }))
 }
 
+function readingCosts({ costs, absolutePhases }) {
+  if (!absolutePhases) return costs
+  const result = { ...costs, firstFrameWaitMs: absolutePhases.firstFrameWaitMs }
+  for (const [stage, values] of Object.entries(absolutePhases.stages)) {
+    for (const metric of ['maxFrameGapMs', 'frameExcessMs', 'blockingMs']) {
+      result[`${stage}.${metric}`] = values[metric]
+    }
+  }
+  return result
+}
+
+export function compareReadingTrials(trials) {
+  const phasesObserved = trials[0].candidate.absolutePhases !== undefined
+  const metrics = distributions(trials.map(({ baseline, candidate }) => ({
+    baseline: { costs: readingCosts(baseline) }, candidate: { costs: readingCosts(candidate) },
+  })))
+  const regressions = Object.keys(metrics).filter(metric =>
+    metrics[metric].sustainedRegression && !(phasesObserved && (metric === 'frameP95' || metric === 'frameP99')))
+  return { metrics, regressions }
+}
+
 // The manifest binds paths to executed receipts. It cannot supply the measurements or verdict.
 async function compare(input, expectedCandidate) {
   const { pairs, restart } = JSON.parse(await readFile(input, 'utf8'))
@@ -254,11 +275,10 @@ async function compare(input, expectedCandidate) {
     }
     assert.ok(trials.some(pair => pair.baseline.startedAt < pair.candidate.startedAt) &&
       trials.some(pair => pair.candidate.startedAt < pair.baseline.startedAt), 'Use repeated trials in both execution orders')
-    const metrics = distributions(trials)
-    return { scene, trials, metrics, regressions: Object.keys(metrics).filter(metric => metrics[metric].sustainedRegression) }
+    return { scene, trials, ...compareReadingTrials(trials) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Full Renderer frame intervals are reported in each stage they intersect. Frame and task excess after 50ms is apportioned by overlap. Post-Earlier uses a fixed observed opportunity. These additional measurements do not change the original gate.' } : {}),
+    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Complete frame intervals and the share of frame and task excess after 50ms are compared by interaction stage. Post-Earlier uses a fixed observed opportunity. Whole-flow frame percentiles remain diagnostic.' } : {}),
     scenes: summary, restored, fixtureInputs: harness, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
