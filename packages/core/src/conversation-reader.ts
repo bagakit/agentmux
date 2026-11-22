@@ -976,8 +976,11 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       } else if (mode === 'changes') restoresNativePosition = recordLiveSpan(history, loaded, state.checkpoint!, records, view.nativeLocations, detached)
       if (mode === 'changes') acceptSupplementalUpdates(ref, history, loaded, records)
       else if (previousPosition) {
-        if (previousPosition.revisions) await replayInspectedRevisions(ref, port, previousPosition, loaded, records,
-          () => encode({ ...state, viewRevision: view.revision + 1 }))
+        if (previousPosition.revisions) await replayInspectedRevisions(ref, port, previousPosition, loaded, records, () => {
+          // A gap retry can start without the failed request's relative base.
+          const { ranges: _ranges, ...absolute } = state
+          return encode({ ...absolute, viewRevision: view.revision + 1 })
+        })
         if (previousPosition.supplemental) await replaySupplementalUpdates(ref, port, previousPosition, loaded, records)
       }
       const accepted = previousPosition?.live && mode === 'inspect' ? loaded.rows.map(record => {
