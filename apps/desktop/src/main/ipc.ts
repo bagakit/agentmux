@@ -2026,7 +2026,10 @@ export async function registerIpc(args: {
     const preparation = { runtimeBindings: args.runtime.runtimeBindings() }
     try {
       if (configWithRuntimeBindings(config, preparation) !== config) {
-        await configOwner.update(current => configWithRuntimeBindings(current, preparation))
+        await configOwner.update(current => {
+          preparation.runtimeBindings = args.runtime.runtimeBindings()
+          return configWithRuntimeBindings(current, preparation)
+        })
       }
     } catch (error) { args.runtime.reportBindingSaveFailure(preparation, error) }
     return args.runtime.endpointWarningSnapshot().filter(warning => warning.step === RUNTIME_BINDING_SAVE_STEP)
