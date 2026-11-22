@@ -61,13 +61,51 @@ export function latestCalendarOccurrence(input: AgentScheduleCalendar, due: numb
 
 export { latestIntervalOccurrence, nextIntervalOccurrence } from '@agentmux/cadence'
 
+export function supportsScheduleOccurrenceOverrides(record: Readonly<ContinuousProgressLoop>): boolean {
+  return (record.everyMs !== undefined || record.calendar !== undefined && record.calendar.kind !== 'once') &&
+    !record.managedSource && !record.checkIn
+}
+
+function regularScheduleAt(record: Readonly<ContinuousProgressLoop>, boundary: number, direction: 1 | -1): number | null {
+  const anchor = record.occurrenceOverrides?.anchorAt ?? record.nextCheckAt
+  if (direction < 0 && boundary < anchor) return null
+  if (record.everyMs !== undefined) {
+    const position = (Math.max(anchor, boundary) - anchor) / record.everyMs
+    const delta = direction > 0 ? Math.ceil(position) : Math.floor(position)
+    const result = anchor + delta * record.everyMs
+    return Number.isSafeInteger(result) && Number.isFinite(new Date(result).getTime()) ? result : null
+  }
+  const calendar = record.calendar!
+  return direction > 0 ? nextCalendarOccurrence(calendar, Math.max(anchor, boundary) - 1)
+    : latestCalendarOccurrence(calendar, anchor, boundary)
+}
+
+export function isRegularScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, at: number): boolean {
+  return regularScheduleAt(record, at, 1) === at
+}
+
+/** The occurrence cursor and any calendar forecast use the same sparse edits. */
+export function editedScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, boundary: number, direction: 1 | -1): number | null {
+  const entries = record.occurrenceOverrides!.entries
+  const adjusted = new Set(entries.map(change => change.originalAt))
+  let regular = regularScheduleAt(record, boundary, direction)
+  while (regular !== null && adjusted.has(regular)) regular = regularScheduleAt(record, regular + direction, direction)
+  for (const { at } of entries) {
+    if (at !== null && (at - boundary) * direction >= 0 && (regular === null || (regular - at) * direction > 0)) regular = at
+  }
+  return regular
+}
+
+
 export type ScheduleOccurrenceWindow = Readonly<{ from: number; to: number }>
 /** A display reference to the original record, never an input claim or mutation receipt. */
 export type ScheduleOccurrence = Readonly<{
   scheduleId: string
   revision?: number
   at: number
-  kind: 'next-due' | 'projected' | 'last-accepted'
+  kind: 'next-due' | 'projected' | 'last-accepted' | 'skipped'
+  /** Original rule slot retained when this particular occurrence is moved. */
+  originalAt?: number
   /** For a projected interval, at is the first time and count includes it. */
   repeat?: Readonly<{ everyMs: number; count: number }>
 }>
@@ -109,33 +147,44 @@ export function scheduleForecastCount(item: ScheduleOccurrence, record: Readonly
 export function projectScheduleOccurrences(records: readonly Readonly<ContinuousProgressLoop>[], window: ScheduleOccurrenceWindow, now: number): readonly ScheduleOccurrence[] {
   assertOccurrenceWindow(window, now)
   const projected = new Map<string, ScheduleOccurrence>()
-  const add = (record: Readonly<ContinuousProgressLoop>, at: number, kind: ScheduleOccurrence['kind'], repeat?: ScheduleOccurrence['repeat']) => {
+  const add = (record: Readonly<ContinuousProgressLoop>, at: number, kind: ScheduleOccurrence['kind'], repeat?: ScheduleOccurrence['repeat'], originalAt?: number) => {
     if (at < window.from || at >= window.to) return
     const key = JSON.stringify([record.loopId, at]), previous = projected.get(key)
     if (previous?.kind === 'last-accepted' || previous && kind === 'projected') return
-    projected.set(key, { scheduleId: record.loopId, ...(record.revision === undefined ? {} : { revision: record.revision }), at, kind, ...(repeat ? { repeat } : {}) })
+    projected.set(key, { scheduleId: record.loopId, ...(record.revision === undefined ? {} : { revision: record.revision }), at, kind, ...(repeat ? { repeat } : {}), ...(originalAt === undefined ? {} : { originalAt }) })
   }
   for (const record of records) {
     if (!isAgentSchedule(record)) continue
-    add(record, record.nextCheckAt, 'next-due')
+    const edits = record.occurrenceOverrides?.entries ?? []
+    const moved = edits.find(change => change.at === record.nextCheckAt)
+    add(record, record.nextCheckAt, 'next-due', undefined, moved?.originalAt)
+    for (const edit of edits) if (edit.at === null) add(record, edit.originalAt, 'skipped')
     // This is the plan's timestamp of the last Host-accepted input, not its actual
     // delivery wall clock, a completed Agent task or a replay of all past occurrences.
     if (record.lastOccurrenceAt !== undefined) add(record, record.lastOccurrenceAt, 'last-accepted')
     if (!canForecast(record)) continue
+    const after = Math.max(now, record.nextCheckAt + 1, window.from)
+    const originalSlots = new Set(edits.map(edit => edit.originalAt))
+    for (const edit of edits) if (edit.at !== null && edit.at >= after)
+      add(record, edit.at, 'projected', undefined, edit.originalAt)
     if (record.everyMs !== undefined) {
-      const start = Math.max(now, record.nextCheckAt + 1, (record.lastOccurrenceAt ?? -Infinity) + 1, window.from)
-      const first = record.nextCheckAt + Math.ceil((start - record.nextCheckAt) / record.everyMs) * record.everyMs
-      if (Number.isSafeInteger(first) && first < window.to) {
-        add(record, first, 'projected', { everyMs: record.everyMs, count: Math.ceil((window.to - first) / record.everyMs) })
+      const everyMs = record.everyMs
+      let first = regularScheduleAt(record, Math.max(after, (record.lastOccurrenceAt ?? -Infinity) + 1), 1)
+      if (first === null || first >= window.to) continue
+      const removed = [...originalSlots].filter(at => at >= first! && at < window.to && (at - first!) % everyMs === 0).sort((a, b) => a - b)
+      for (const at of [...removed, window.to]) {
+        const count = Math.ceil((at - first) / everyMs)
+        if (count > 0) add(record, first, 'projected', { everyMs, count })
+        first = at + everyMs
       }
       continue
     }
     if (!record.calendar || record.calendar.kind === 'once') continue
-    let cursor = Math.max(now, record.nextCheckAt, window.from - 1)
+    let cursor = Math.max(now, record.nextCheckAt, window.from - 1, (record.occurrenceOverrides?.anchorAt ?? -Infinity) - 1)
     while (cursor < window.to) {
       const next = nextCalendarOccurrence(record.calendar, cursor)
       if (next === null || next >= window.to) break
-      add(record, next, 'projected')
+      if (!originalSlots.has(next)) add(record, next, 'projected')
       cursor = next
     }
   }

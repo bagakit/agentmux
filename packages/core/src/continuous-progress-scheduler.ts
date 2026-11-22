@@ -51,6 +51,13 @@ export function validateContinuousProgressPause(value: unknown): asserts value i
 
 export type ScheduleCreator = Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>
 
+export type ScheduleOccurrenceOverride = { originalAt: number; at: number | null }
+export type ScheduleOccurrenceOverrides = {
+  anchorAt: number
+  entries: readonly ScheduleOccurrenceOverride[]
+  lastEdit: { operationId: string; digest: string; expectedRevision: number }
+}
+
 export type ContinuousProgressLoop = ContinuousProgressTarget & {
   /** Frozen by the original arrangement request; automatic ticks never refresh it. */
   inputEpoch?: string
@@ -65,6 +72,7 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   goalInstruction?: string
   loopId: string
   calendar?: AgentScheduleCalendar
+  occurrenceOverrides?: ScheduleOccurrenceOverrides
   afterMs?: number
   everyMs?: number
   checkIn?: AgentScheduleCheckInPolicy

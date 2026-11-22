@@ -8,6 +8,7 @@ import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
 import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } from './agent-prompt-condition.js'
 import { continuousProgressRequestDigest, isAgentSchedule, validateContinuousProgressPause, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
+import { supportsScheduleOccurrenceOverrides } from './schedule-calendar.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { moteScheduleInputOperationId, parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
 import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSchedulePluginTiming, parseSavedScheduleSubscription, type RecurringScheduleTiming, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
@@ -20,6 +21,18 @@ export { moteScheduleInputOperationId } from './mote/scheduled-work.js'
 export type { MoteWorkOccurrence, MoteWorkPublication, MoteScheduleThreadPolicy, MoteInternalSchedule } from './mote/scheduled-work.js'
 
 export type ScheduleMutation = { scheduleId: string; expectedRevision: number; operationId: string }
+export type ScheduleOccurrenceChange =
+  | { kind: 'move'; at: number }
+  | { kind: 'skip' }
+  | { kind: 'restore' }
+export type ScheduleOccurrenceEdit = ScheduleMutation & { originalAt: number; change: ScheduleOccurrenceChange }
+
+export function scheduleMatchesOccurrenceEdit(schedule: ContinuousProgressLoop, edit: ScheduleOccurrenceEdit): boolean {
+  const saved = schedule.occurrenceOverrides?.lastEdit
+  return schedule.loopId === edit.scheduleId && schedule.revision === edit.expectedRevision + 1 &&
+    saved?.operationId === edit.operationId && saved.digest === continuousProgressRequestDigest(edit)
+}
+
 export type ScheduleScope = Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>
 export type ScheduleHistoryQuery = { scheduleId: string; from: number; to: number; limit?: number; cursor?: string; bucketStarts?: number[] }
 export type ScheduleMoteDestination = { target: MotePreferencesTarget; thread?: MoteScheduleThreadPolicy }
@@ -154,6 +167,7 @@ export type ScheduleParamsMap = {
   'schedule.inspect': { scheduleId?: string; operationId?: string }
   'schedule.history': ScheduleHistoryQuery
   'schedule.create': ScheduleCreate
+  'schedule.occurrence.edit': ScheduleOccurrenceEdit
   'schedule.update': ScheduleMutation & { everyMs: number }
   'schedule.pause': ScheduleMutation
   'schedule.resume': ScheduleMutation
@@ -205,6 +219,7 @@ export type ScheduleResultMap = {
   'schedule.inspect': { schedule: ContinuousProgressLoop | null; executionScope: 'connected-host'; input?: ContinuousProgressInputReading }
   'schedule.history': ScheduleHistoryPage
   'schedule.create': ScheduleReceipt
+  'schedule.occurrence.edit': ScheduleReceipt
   'schedule.update': ScheduleReceipt
   'schedule.pause': ScheduleReceipt
   'schedule.resume': ScheduleReceipt
@@ -220,7 +235,7 @@ export const AGENTMUX_RPC_SCHEDULE_METHODS = {
   'schedule.result.read': 'short', 'schedule.result.publish': 'long',
   'schedule.catalog': 'short', 'schedule.subscribe': 'long',
   'schedule.list': 'short', 'schedule.inspect': 'short', 'schedule.history': 'short', 'schedule.create': 'long',
-  'schedule.update': 'long', 'schedule.pause': 'long', 'schedule.resume': 'long', 'schedule.cancel': 'long'
+  'schedule.occurrence.edit': 'long', 'schedule.update': 'long', 'schedule.pause': 'long', 'schedule.resume': 'long', 'schedule.cancel': 'long'
 } as const satisfies Record<ScheduleMethod, 'short' | 'long'>
 export function isScheduleMethod(value: unknown): value is ScheduleMethod {
   return typeof value === 'string' && Object.hasOwn(AGENTMUX_RPC_SCHEDULE_METHODS, value)
@@ -289,6 +304,15 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
   if (method === 'schedule.result.read') return parseScheduleOccurrenceReference(value, code) as ScheduleParamsMap[M]
   if (method === 'schedule.result.publish') return parseScheduleResultPublish(value, code) as ScheduleParamsMap[M]
   if (method === 'schedule.catalog') return rpcRecord(value, [], code) as ScheduleParamsMap[M]
+  if (method === 'schedule.occurrence.edit') {
+    const p = rpcRecord(value, ['scheduleId','expectedRevision','operationId','originalAt','change'], code)
+    string(p.scheduleId, code); string(p.operationId, code); integer(p.expectedRevision, code, 1)
+    occurrenceTime(p.originalAt, code)
+    const change = rpcRecord(p.change, ['kind','at'], code)
+    if (change.kind === 'move') occurrenceTime(change.at, code)
+    else if ((change.kind !== 'skip' && change.kind !== 'restore') || change.at !== undefined) invalid('Choose one occurrence change.', code)
+    return p as ScheduleParamsMap[M]
+  }
   if (method === 'schedule.subscribe') {
     const p = rpcRecord(value, ['definition', 'target', 'mote', 'timing', 'operationId', 'inputEpoch'], code)
     parseScheduleDestination(p, code)
@@ -325,9 +349,13 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
   } else { if (method === 'schedule.update') parseAgentScheduleTiming({ everyMs: p.everyMs }); string(p.scheduleId, code); string(p.operationId, code); integer(p.expectedRevision, code, 1) }
   return p as ScheduleParamsMap[M]
 }
+function occurrenceTime(value: unknown, code: string): asserts value is number {
+  integer(value, code)
+  if (!Number.isFinite(new Date(value).getTime())) invalid('The original occurrence time is not representable.', code)
+}
 export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   const code = 'CONTROL_PROTOCOL_ERROR'
-  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription'], code)
+  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','occurrenceOverrides','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription'], code)
   optionalInputEpoch(p.inputEpoch)
   const work = p.moteWork === undefined ? undefined : parseMoteScheduledWork(p.moteWork)
   const subscription = p.subscription === undefined ? undefined : parseSavedScheduleSubscription(p.subscription, code)
@@ -407,6 +435,26 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
     } else if (progress) {
       if (!['pause','resume','stop','check'].includes(m.action as string) || typeof m.requestDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(m.requestDigest) || !['prepared','settled'].includes(m.phase as string)) invalid('Progress action receipt is invalid.', code)
     } else if (!['pause','resume','cancel'].includes(m.action as string) || m.requestDigest !== undefined || m.phase !== undefined && !['prepared','settled'].includes(m.phase as string)) invalid('Schedule action is invalid.', code)
+  }
+  if (p.occurrenceOverrides !== undefined) {
+    if (!supportsScheduleOccurrenceOverrides(p as unknown as ContinuousProgressLoop)) invalid('Occurrence changes require an editable repeating arrangement.', code)
+    const overrides = rpcRecord(p.occurrenceOverrides, ['anchorAt','entries','lastEdit'], code)
+    occurrenceTime(overrides.anchorAt, code)
+    if (!Array.isArray(overrides.entries)) invalid('Occurrence changes must be a list.', code)
+    const original = new Set<number>(), moved = new Set<number>()
+    for (const entry of overrides.entries) {
+      const edit = rpcRecord(entry, ['originalAt','at'], code)
+      occurrenceTime(edit.originalAt, code)
+      if (original.has(edit.originalAt)) invalid('The original occurrence has more than one change.', code)
+      original.add(edit.originalAt)
+      if (edit.at === null) continue
+      occurrenceTime(edit.at, code)
+      if (moved.has(edit.at)) invalid('Two occurrences moved to the same time.', code)
+      moved.add(edit.at)
+    }
+    const saved = rpcRecord(overrides.lastEdit, ['operationId','digest','expectedRevision'], code)
+    string(saved.operationId, code); integer(saved.expectedRevision, code, 1)
+    if (typeof saved.digest !== 'string' || !/^[a-f0-9]{64}$/u.test(saved.digest)) invalid('The original occurrence change receipt is invalid.', code)
   }
   if (p.pendingCompletion !== undefined) {
     const claim = rpcRecord(p.pendingCompletion, ['id','operationId','condition','inputByte','prompt','agentMuxNote','futureIntent','restoredFrom'], code)
@@ -513,7 +561,10 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
           invalid('Subscription receipt belongs to another definition or target.', code)
       } else if (method === 'schedule.inspect') {
         const request = params as ScheduleParamsMap['schedule.inspect']
-        if (request.scheduleId ? schedule.loopId !== request.scheduleId : ![schedule.creationOperationId, schedule.lastMutation?.operationId, schedule.pendingCompletion?.operationId, schedule.lastTickId, ...(schedule.lastInputRef ? [agentPromptInputId(schedule.lastInputRef.inputKey)] : [])].includes(request.operationId) && !schedule.guidanceAdoptions?.some(receipt => receipt.operationId === request.operationId)) invalid('Schedule inspection returned another identity.', code)
+        if (request.scheduleId ? schedule.loopId !== request.scheduleId : ![schedule.creationOperationId, schedule.lastMutation?.operationId, schedule.occurrenceOverrides?.lastEdit.operationId, schedule.pendingCompletion?.operationId, schedule.lastTickId, ...(schedule.lastInputRef ? [agentPromptInputId(schedule.lastInputRef.inputKey)] : [])].includes(request.operationId) && !schedule.guidanceAdoptions?.some(receipt => receipt.operationId === request.operationId)) invalid('Schedule inspection returned another identity.', code)
+      } else if (method === 'schedule.occurrence.edit') {
+        const edit = params as ScheduleOccurrenceEdit
+        if (!scheduleMatchesOccurrenceEdit(schedule, edit)) invalid('Occurrence change receipt does not match its original request.', code)
       } else {
         const request = params as ScheduleMutation
         if (schedule.loopId !== request.scheduleId || schedule.revision !== request.expectedRevision + 1 || schedule.lastMutation?.operationId !== request.operationId || schedule.lastMutation.action !== method.slice('schedule.'.length)) invalid('Schedule mutation receipt does not match its original request.', code)

@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, mintObjectId, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import { parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
-import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence } from '@agentmux/core/schedule-calendar'
+import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE, parseAgentScheduleTiming, type AgentScheduleTiming } from '@agentmux/core/schedule'
@@ -18,7 +18,7 @@ import type { ContinuousProgressDefinitionReference, ContinuousProgressGuidanceA
 import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProgressInputReading } from '@agentmux/core'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
 import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext } from '@agentmux/core/schedule-rpc'
+import { decodeScheduleListCursor, matchesScheduleList, type MoteScheduleScope, scheduleListPageSize, scheduleRequestDigest, SCHEDULE_LIST_PAGE_BYTES, type ScheduleListWindow, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext, scheduleMatchesOccurrenceEdit, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
 import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
 import type { createHostMoteMainReader } from './mote-dialogue.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
@@ -952,7 +952,7 @@ export class ContinuousProgressLoopManager {
     }
     if (method === 'schedule.inspect') {
       const p = params as ScheduleParamsMap['schedule.inspect']
-      const selected = p.scheduleId ? this.scheduler.get(p.scheduleId) : this.list().find(loop => isAgentSchedule(loop) && (loop.creationOperationId === p.operationId || loop.guidanceAdoptions?.some(value => value.operationId === p.operationId) || loop.lastMutation?.operationId === p.operationId || loop.pendingCompletion?.operationId === p.operationId || loop.lastTickId === p.operationId || loop.lastInputRef && agentPromptInputId(loop.lastInputRef.inputKey) === p.operationId))
+      const selected = p.scheduleId ? this.scheduler.get(p.scheduleId) : this.list().find(loop => isAgentSchedule(loop) && (loop.creationOperationId === p.operationId || loop.guidanceAdoptions?.some(value => value.operationId === p.operationId) || loop.lastMutation?.operationId === p.operationId || loop.occurrenceOverrides?.lastEdit.operationId === p.operationId || loop.pendingCompletion?.operationId === p.operationId || loop.lastTickId === p.operationId || loop.lastInputRef && agentPromptInputId(loop.lastInputRef.inputKey) === p.operationId))
       const schedule = selected && isAgentSchedule(selected) ? selected : null
       if (schedule?.moteWork) await this.authorizeCaller(schedule, context)
       let input: ContinuousProgressInputReading | undefined
@@ -1004,6 +1004,10 @@ export class ContinuousProgressLoopManager {
       this.pauseWithReason(loop.loopId, 'preparation')
       return { ...scope, schedule: await this.finishScheduleCreation(loop.loopId, context), diskDurability: 'confirmed' } as ScheduleResultMap[M]
     }
+    if (method === 'schedule.occurrence.edit') {
+      const schedule = await this.editOccurrence(params as ScheduleOccurrenceEdit, context)
+      return { ...scope, schedule, diskDurability: 'confirmed' } as ScheduleResultMap[M]
+    }
     if (method === 'schedule.update') {
       const p = params as ScheduleParamsMap['schedule.update'], loop = this.require(p.scheduleId), digest = continuousProgressRequestDigest(p)
       if (loop.managedSource && context?.caller) throw new AgentMuxError('Only the original standing configuration owner can edit this managed arrangement.', 'CONTROL_PERMISSION_DENIED')
@@ -1014,6 +1018,11 @@ export class ContinuousProgressLoopManager {
       } else {
         if (loop.revision !== p.expectedRevision) throw new AgentMuxError('The original schedule revision changed.', 'SCHEDULE_REVISION_CONFLICT')
         this.patch(loop.loopId, { everyMs: p.everyMs, revision: p.expectedRevision + 1, lastMutation: { operationId: p.operationId, action: 'update', expectedRevision: p.expectedRevision, requestDigest: digest } })
+        const current = this.require(loop.loopId)
+        if (current.occurrenceOverrides && !current.pendingCompletion) {
+          const next = editedScheduleOccurrence(current, Math.min(current.nextCheckAt, this.now()), 1)
+          if (next !== null) this.patch(loop.loopId, { nextCheckAt: next })
+        }
       }
       const schedule = await this.confirmScheduleSnapshot(loop.loopId)
       for (const listener of this.listeners) listener(this.require(loop.loopId))
@@ -1120,6 +1129,54 @@ export class ContinuousProgressLoopManager {
     if (!this.futureInputs?.authorizeFutureIntent) throw new AgentMuxError('The original target authorization owner is unavailable; the arrangement and manual Agent input are retained.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
     await this.futureInputs.authorizeFutureIntent(target, context)
   }
+  private async editOccurrence(edit: ScheduleOccurrenceEdit, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
+    const { scheduleId, originalAt, change, expectedRevision, operationId } = edit
+    await this.authorizeCaller(this.require(scheduleId), context)
+    context?.signal?.throwIfAborted()
+    await context?.assertCurrent?.()
+    const loop = this.require(scheduleId)
+    if (scheduleMatchesOccurrenceEdit(loop, edit)) return await this.confirmScheduleSnapshot(scheduleId)
+    if (loop.occurrenceOverrides?.lastEdit.operationId === operationId || loop.revision !== expectedRevision)
+      throw new AgentMuxError('The arrangement changed. Inspect its current revision before editing this occurrence.', 'SCHEDULE_REVISION_CONFLICT')
+    if (!supportsScheduleOccurrenceOverrides(loop) || loop.status === 'stopped')
+      throw new AgentMuxError('Only a retained repeating arrangement with editable timing supports single occurrence changes.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
+
+    const entries = loop.occurrenceOverrides?.entries ?? []
+    const existing = entries.find(value => value.originalAt === originalAt)
+    const effective = existing?.at ?? originalAt
+    const now = this.now()
+    if ((!existing && !isRegularScheduleOccurrence(loop, originalAt)) || effective <= now ||
+        (loop.pendingCompletion && effective === loop.nextCheckAt))
+      throw new AgentMuxError('Choose a future occurrence which has not entered preparation.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
+    if (change.kind === 'restore' && !existing)
+      throw new AgentMuxError('This occurrence already follows its original rule.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
+    if (change.kind === 'move' && (change.at <= now || isRegularScheduleOccurrence(loop, change.at) ||
+        entries.some(value => value.at === change.at && value.originalAt !== originalAt)))
+      throw new AgentMuxError('Choose a future time that is free in this arrangement.', 'SCHEDULE_OCCURRENCE_CONFLICT')
+    if (change.kind === 'restore' && originalAt <= now)
+      throw new AgentMuxError('The original time has passed. Choose another future time.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
+
+    const retained = entries.filter(value => value.originalAt !== originalAt)
+    if (change.kind !== 'restore') retained.push({ originalAt, at: change.kind === 'move' ? change.at : null })
+    const edited: ContinuousProgressLoop = {
+      ...loop, revision: expectedRevision + 1,
+      occurrenceOverrides: {
+        anchorAt: loop.occurrenceOverrides?.anchorAt ?? loop.nextCheckAt,
+        entries: retained,
+        lastEdit: { operationId, expectedRevision, digest: continuousProgressRequestDigest(edit) }
+      }
+    }
+    if (!loop.pendingCompletion) {
+      const next = editedScheduleOccurrence(edited, Math.min(loop.nextCheckAt, now), 1)
+      if (next === null) throw new AgentMuxError('The next time could not be calculated. The saved arrangement is retained.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
+      edited.nextCheckAt = next
+    }
+    this.scheduler.replace(scheduleId, edited)
+    await this.store.save([edited])
+    for (const listener of this.listeners) listener(this.require(scheduleId))
+    return edited
+  }
+
   private async confirmScheduleSnapshot(loopId: string): Promise<ContinuousProgressLoop> {
     const snapshot = this.require(loopId)
     await this.store.save([snapshot])
@@ -1534,8 +1591,9 @@ export class ContinuousProgressLoopManager {
       }
     }
     if (!preparingCurrent()) return
-    const latestAt = (current: ContinuousProgressLoop) => current.calendar
-      ? latestCalendarOccurrence(current.calendar, current.nextCheckAt, checkAt)
+    const latestAt = (current: ContinuousProgressLoop) => current.occurrenceOverrides
+      ? Math.max(current.nextCheckAt, editedScheduleOccurrence(current, checkAt, -1) ?? current.nextCheckAt)
+      : current.calendar ? latestCalendarOccurrence(current.calendar, current.nextCheckAt, checkAt)
       : current.everyMs !== undefined ? latestIntervalOccurrence(current.nextCheckAt, checkAt, current.everyMs) : current.nextCheckAt
     const refreshLatest = () => {
       const current = this.require(loopId)
@@ -1854,9 +1912,14 @@ export class ContinuousProgressLoopManager {
     await this.persist(loopId)
   }
 
+  private nextScheduledOccurrence(loop: ContinuousProgressLoop, occurrenceAt: number, now: number): number | null {
+    return loop.occurrenceOverrides ? editedScheduleOccurrence(loop, Math.max(occurrenceAt, now) + 1, 1)
+      : loop.calendar ? nextCalendarOccurrence(loop.calendar, now)
+      : loop.everyMs !== undefined ? nextIntervalOccurrence(occurrenceAt, now, loop.everyMs) : null
+  }
+
   private completeScheduledOccurrence(loop: ContinuousProgressLoop, occurrenceAt: number, now: number): void {
-    const nextDue = loop.calendar ? nextCalendarOccurrence(loop.calendar, now) : loop.everyMs !== undefined
-      ? nextIntervalOccurrence(occurrenceAt, now, loop.everyMs) : null
+    const nextDue = this.nextScheduledOccurrence(loop, occurrenceAt, now)
     loop.lastOccurrenceAt = occurrenceAt
     loop.nextCheckAt = nextDue ?? loop.nextCheckAt
     if (nextDue === null && loop.everyMs !== undefined && loop.status !== 'stopped') {
@@ -1876,8 +1939,7 @@ export class ContinuousProgressLoopManager {
 
   private advanceAfterRefusedOccurrence(loop: ContinuousProgressLoop, reference: NonNullable<ContinuousProgressLoop['lastInputRef']>): boolean {
     const occurrenceAt = reference.futureIntent.occurrenceAt
-    const nextDue = loop.calendar ? nextCalendarOccurrence(loop.calendar, occurrenceAt) : loop.everyMs !== undefined
-      ? nextIntervalOccurrence(occurrenceAt, occurrenceAt, loop.everyMs) : null
+    const nextDue = this.nextScheduledOccurrence(loop, occurrenceAt, occurrenceAt)
     if (nextDue === null) return false
     this.clearUnsentFollowUp(loop, reference.preparedAt)
     loop.nextCheckAt = nextDue
