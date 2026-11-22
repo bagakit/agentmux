@@ -54,6 +54,33 @@ async function selectRemote() {
 }
 
 describe('the real Launcher execution target consumer', () => {
+  it('renders the saved launch choice from the selected execution Host in the original Region', async () => {
+    await mount()
+    const provider = (await api.providers.list()).find(entry => entry.id === 'codex')!
+    const declaration = (label: string) => ({ ...provider, launchOptions: [
+      { id: 'model', label: 'Model', choices: [{ id: 'selected-model', label }] }
+    ] })
+    const other = declaration('Other server model choice'), original = declaration('Remote model choice')
+    const ref = { tabId: 'launcher', regionId: 'input', displayWorkspaceId: 'workspace', groupId: 'group' }
+    await act(async () => {
+      useAppStore.setState({ providerCatalog: [other], providerCatalogsByHost: { 'empty-machine': [other], [remote.id]: [original] },
+        hostExecutorInventories: { [remote.id]: { state: 'ready', input: remote, result: { routeHostId: remote.id,
+          runtimeId: 'remote-runtime', executors: [{ executorId: 'codex', providerId: 'codex', command: 'codex',
+            label: 'Remote command', configRevision: 'remote-revision', source: 'provider-default', availability: 'available' }] } } } })
+      const state = useAppStore.getState()
+      state.selectLauncherExecution(ref, { resourceWorkspaceId: 'workspace', agentWorkspaceId: remoteProject.id },
+        { navigateProject: false, reveal: false })
+      state.setLauncherAgentExecutor(ref, 'codex')
+    })
+    expect(dom.container.querySelector('[aria-label="Launch options"]')?.getAttribute('title')).toBe('Remote model choice')
+    const launch = vi.spyOn(api.sessions, 'launchAgent').mockRejectedValue(new Error('Remote creation receipt unavailable'))
+    await dom.click('.launcher-launch-button')
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ hostId: remote.id, executorId: 'codex',
+      executorRevision: 'remote-revision', workspacePath: remoteProject.path, launchOptions: { model: 'selected-model' } }), undefined)
+    const request = launch.mock.calls[0]![0]
+    expect(useAppStore.getState().pendingAgentLaunches[request.agentSessionId!]?.request).toMatchObject(request)
+  })
+
   it('selects the exact remote project while retaining display, sibling, inputs and healthy warm Run', async () => {
     await mount()
     const before = useAppStore.getState()

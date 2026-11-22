@@ -493,17 +493,20 @@ describe('RuntimeController configuration transaction', () => {
 
   it('retains conflicting declarations under the exact Host in Provider observation', async () => {
     const controller = await configuredController()
-    controller.commit(await controller.prepare({ ...localConfig, hosts: [...localConfig.hosts, remoteHost] }))
-    const [local, remote] = runtimeFixture.FakeClient.instances
+    const otherHost = { ...remoteHost, id: 'other', hostname: 'other.example' }
+    controller.commit(await controller.prepare({ ...localConfig, hosts: [...localConfig.hosts, remoteHost, otherHost] }))
+    const [local, remote, other] = runtimeFixture.FakeClient.instances
     const [original] = new AgentProviderRegistry().catalog()
     const first = { ...original!, label: 'Local declaration', executable: 'local-wrapper' }
     const second = { ...original!, label: 'Remote declaration', executable: 'remote-wrapper' }
+    const third = { ...original!, label: 'Other remote declaration', executable: 'other-wrapper' }
     local!.providers.catalog.mockReturnValue([first])
     remote!.providers.catalog.mockReturnValue([second])
+    other!.providers.catalog.mockReturnValue([third])
     try {
-      await vi.waitFor(() => expect(remote!.connected).toBe(true))
+      await vi.waitFor(() => expect([remote!.connected, other!.connected]).toEqual([true, true]))
       const observation = await controller.providerCatalog({ observation: true })
-      expect(observation.catalogsByHost).toEqual({ local: [first], remote: [second] })
+      expect(observation.catalogsByHost).toEqual({ local: [first], remote: [second], other: [third] })
     } finally { await controller.dispose() }
   })
 
