@@ -1166,7 +1166,7 @@ export function SessionPane({
           {sessionHeader()}
           {takeoverSurface}
           {mailboxOrigin.tabId && mailboxOrigin.regionId ? <SourceCoordinatorRequests active={visible} coordinatorControls={!pendingLaunch} origin={{ tabId: mailboxOrigin.tabId, regionId: mailboxOrigin.regionId }} /> : null}
-          {connectingSurface}
+          <div className="agent-body">{connectingSurface}</div>
         {surfaceKind === 'agent' && !pendingLaunch && historyCatalogue.error ? <ServiceWindowNotice notice={{
           kind: 'indeterminate', notice: { step: `Retained history metadata could not be read: ${historyCatalogue.error}`,
             mode: 'The original Region and Session reference remain visible. Its current state is unconfirmed.',
