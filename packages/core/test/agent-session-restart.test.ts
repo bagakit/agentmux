@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type * as Source from '../src/index.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 import type { AgentMuxAgentRestartIdentity } from '../src/agent-session-recovery/restart-contract.js'
 import { createWorkspaceLayout } from '../src/spatial-layout.js'
@@ -26,7 +27,7 @@ function provider(resumable = true, fatal = false) {
     capabilities: { terminal: true, timeline: 'unavailable', permission: 'none', providerResume: resumable, replyCorrelation: 'none' } },
     ...(fatal ? { terminalHandshake: { query: '\x1b[?u', response: '\x1b[?0u' } } : {}),
     buildArgs: (_prompt: any, args: any) => args,
-    buildResumeArgs: (id: string, _path: string, prompt: string | undefined) => ['-e', fatal ? "console.log('Private startup failed');process.exit(1)" : program, id, ...(prompt ? [prompt] : [])], hook: { rules: [] } })
+    ...(resumable ? { buildResumeArgs: (id: string, _path: string, prompt: string | undefined) => ['-e', fatal ? "console.log('Private startup failed');process.exit(1)" : program, id, ...(prompt ? [prompt] : [])] } : {}), hook: { rules: [] } })
 }
 // Private legacy fixture injection only: emulate a previous binary's already committed row.
 function injectLegacySession(path: string, session: AgentMuxStoredAgentSession) {
@@ -50,8 +51,11 @@ async function fixture(ended = false, native = true, resumable = true, fatal = f
   async function reader(observe?: (event: any) => void) {
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider(resumable, fatal)] }), inner = client as any
     Object.defineProperty(inner.hookServer, 'port', { value: 0 }); if (observe) inner.publisher.onStatusEvent(observe); await client.connect()
-    const value = { store, client, inner, nativeStart: inner.kernel.start.bind(inner.kernel), nativeList: inner.kernel.list.bind(inner.kernel),
-      nativeStop: inner.kernel.stop.bind(inner.kernel), start: vi.spyOn(inner.kernel, 'start'), stop: vi.spyOn(inner.kernel, 'stop'), input: vi.spyOn(inner.kernel, 'input') }
+    const kernel: CtxmuxRunAdapter = inner.kernel
+    // Restart dispatches its frozen RunSpec through startPrepared, including retries.
+    const value = { store, client, inner, nativeStart: kernel.start.bind(kernel), nativeList: kernel.list.bind(kernel),
+      nativeStartPrepared: kernel.startPrepared.bind(kernel), nativeStop: kernel.stop.bind(kernel),
+      start: vi.spyOn(kernel, 'startPrepared'), stop: vi.spyOn(kernel, 'stop'), input: vi.spyOn(kernel, 'input') }
     readers.push(value); return value
   }
   const first = await reader()
@@ -64,6 +68,7 @@ async function fixture(ended = false, native = true, resumable = true, fatal = f
     hookBindingId: 'original-hook', hookToken: 'private-hook', ...(native ? { nativeHandle: { kind: 'provider' as const, providerId: 'restart-process', sessionId: 'original-native' } } : {}) }
   await first.store.compareAndSwap(null, original); await first.inner.registry.load('local')
   const unrelated = await first.nativeStart({ operationKey: 'unrelated-seed', program: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'], cwd: root, env: {} })
+  first.start.mockClear() // The two seed Runs belong to the fixture.
   const request: AgentMuxAgentRestartIdentity = { agentSessionId: original.agentSessionId, expectedRun: original.run, operationId: 'original-restart' }
   const restart = (owner = first) => owner.client.restartAgent(request)
   async function invariants(owner = first, starts = 1, stops = ended ? 0 : 1) {
@@ -182,7 +187,7 @@ it('a conflicting receipt with unknown prepared Start does not suggest or perfor
 })
 it('a found prepared Start cannot overwrite a conflicting original receipt on reconnect', async () => {
   const f = await fixture(); let successor: any
-  f.start.mockImplementationOnce(async (input: any) => { successor = await f.nativeStart(input); throw new core.AgentMuxError('Private Start ACK lost', 'CONTROL_UNAVAILABLE') })
+  f.start.mockImplementationOnce(async (...args) => { successor = await f.nativeStartPrepared(...args); throw new core.AgentMuxError('Private Start ACK lost', 'CONTROL_UNAVAILABLE') })
   await expect(f.restart()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
   const session = (await f.store.readMetadata(f.original.agentSessionId))!, prior = session.continuityOperations![f.request.operationId]
   const conflict = { ...prior, nativeTarget: { ...prior.nativeTarget!, sessionId: 'another-native' } }
@@ -210,13 +215,14 @@ it('exact restart receipt writes do not scan unrelated Sessions', async () => {
     catalog.mockClear(); metadata.mockClear(); save.mockClear()
     await f.store.recordRestartAdmission(reservation)
     expect(catalog).not.toHaveBeenCalled()
+    expect(metadata.mock.calls.every(([, id]) => id === f.original.agentSessionId)).toBe(true)
     return [metadata.mock.calls.length, save.mock.calls.length]
   }
   const baseline = await measure()
   for (let i = 0; i < 20; i++) await f.store.compareAndSwap(null, { ...f.original, agentSessionId: `unrelated-${i}`,
     run: { runId: `unrelated-run-${i}` }, nativeHandle: { ...f.original.nativeHandle!, sessionId: `unrelated-native-${i}` } })
   expect(await measure()).toEqual(baseline)
-  expect(baseline).toEqual([1, 1])
+  expect(baseline[1]).toBe(1)
 })
 it('restart admission touches only the target as unrelated Session count grows', async () => {
   async function measure(size: number) {
@@ -230,6 +236,7 @@ it('restart admission touches only the target as unrelated Session count grows',
     vi.spyOn(f.store, 'reserveLifecycle').mockImplementationOnce(async (value: any) => {
       catalog.mockClear(); metadata.mockClear(); save.mockClear()
       await reserve(value)
+      expect(metadata.mock.calls.every(([, id]) => id === f.original.agentSessionId)).toBe(true)
       counts = [catalog.mock.calls.length, metadata.mock.calls.length, save.mock.calls.length]
       throw new Error('Private interrupted admission')
     })
@@ -238,7 +245,8 @@ it('restart admission touches only the target as unrelated Session count grows',
   }
   const baseline = await measure(0)
   expect(await measure(20)).toEqual(baseline)
-  expect(baseline).toEqual([0, 1, 1])
+  expect(baseline[0]).toBe(0)
+  expect(baseline[2]).toBe(1)
 })
 it('Memory Store atomically publishes admission and fences a superseding Stop', async () => {
   const f = await fixture(), reserve = f.inner.registry.reserveRestart.bind(f.inner.registry)
@@ -461,7 +469,8 @@ it.each([false, true])('explicit close supersedes an unprepared restart without 
   const old = await f.store.readLifecycleReservation(f.original.agentSessionId)
   expect(old).toMatchObject({ kind: 'resume', restart: expect.any(Object) }); expect(old.preparedSession).toBeUndefined()
   await f.client.dispose(); const second = await f.reader()
-  await expect(second.client.stopAgent(f.original.agentSessionId, f.original.run)).resolves.toBeUndefined()
+  await expect(second.client.stopAgent(f.original.agentSessionId, f.original.run)).resolves.toMatchObject({
+    agentSessionId: f.original.agentSessionId, expectedRun: f.original.run, admission: 'new', retiredAt: expect.any(Number) })
   expect(second.start).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled()
   expect(await second.store.readMetadata(f.original.agentSessionId)).toBeNull()
   expect(await second.store.readRetiredAgentSession(f.original.agentSessionId)).toMatchObject({
@@ -525,12 +534,13 @@ it('the original prepareResume cannot overwrite an admitted Stop before its reti
     await expect(f.store.prepareResume(restart, f.original)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
     expect(await f.store.readLifecycleReservation(f.original.agentSessionId)).toEqual(stop)
   } finally { release(); await closing }
-  expect(await closing).toBeUndefined()
+  expect(await closing).toMatchObject({ agentSessionId: f.original.agentSessionId, expectedRun: f.original.run,
+    admission: 'new', retiredAt: expect.any(Number) })
   expect(f.start).not.toHaveBeenCalled()
 })
 it('reconciles an applied Start with lost reply without another Start or successor Stop', async () => {
   const f = await fixture(); let actual: any
-  f.start.mockImplementationOnce(async (input: any) => { actual = await f.nativeStart(input); throw new core.AgentMuxError('Private original Start ACK lost', 'CONTROL_UNAVAILABLE') })
+  f.start.mockImplementationOnce(async (...args) => { actual = await f.nativeStartPrepared(...args); throw new core.AgentMuxError('Private original Start ACK lost', 'CONTROL_UNAVAILABLE') })
   await expect(f.restart()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
   const inventory = vi.spyOn(f.inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory unavailable'))
   expect(await f.client.inspectAgentRestart(f.request)).toMatchObject({ phase: 'starting', newRun: { runId: actual.runId } })
@@ -615,7 +625,7 @@ it('rejects a second owner while the original Stop is executing and prevents ano
 it.each(['Stop', 'Start', 'Start after initialization recovery'] as const)('a distinct process recovers the original interrupted restart after lost %s reply without retiring its Session', async stage => {
   const f = await fixture(); let originalSuccessor: any
   if (stage === 'Stop') f.stop.mockImplementationOnce(async (operation: any) => { await f.nativeStop(operation); throw new Error('Original private Stop reply lost') })
-  else f.start.mockImplementationOnce(async (input: any) => { originalSuccessor = await f.nativeStart(input); throw new core.AgentMuxError('Original private Start reply lost', 'CONTROL_UNAVAILABLE') })
+  else f.start.mockImplementationOnce(async (...args) => { originalSuccessor = await f.nativeStartPrepared(...args); throw new core.AgentMuxError('Original private Start reply lost', 'CONTROL_UNAVAILABLE') })
   await expect(f.restart()).rejects.toMatchObject({ code: stage === 'Stop' ? 'AGENT_RESTART_UNCONFIRMED' : 'AGENT_RESUME_UNCONFIRMED' })
   const spatialPath = join(f.root, 'workface.json')
   const workface = await new core.AgentMuxSpatialStateStore(spatialPath).commit({ expectedRevision: 0, graph: {
@@ -690,14 +700,18 @@ it('does not Start a successor until the original Stop has an authoritative term
 
 it('keeps an original Start with mismatching launch evidence unknown instead of claiming a foreign native writer', async () => {
   const f = await fixture(); let actual: any
-  f.start.mockImplementationOnce(async (input: any) => { actual = await f.nativeStart(input); throw new core.AgentMuxError('Original private Start ACK lost', 'CONTROL_UNAVAILABLE') })
+  f.start.mockImplementationOnce(async (...args) => { actual = await f.nativeStartPrepared(...args); throw new core.AgentMuxError('Original private Start ACK lost', 'CONTROL_UNAVAILABLE') })
   await expect(f.restart()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
-  const observation = f.inner.kernel.inspectCreation.bind(f.inner.kernel)
-  vi.spyOn(f.inner.kernel, 'inspectCreation').mockImplementation(async (key: unknown) => {
-    const run = await observation(key); return run?.runId === actual.runId ? { ...run, args: ['foreign-native-target'] } : run
+  const native = f.inner.kernel.requireClient(), observe = native.observeCreation.bind(native)
+  vi.spyOn(native, 'observeCreation').mockImplementation(async key => {
+    const result = await observe(key), observation = result.observation
+    if (observation.outcome !== 'retained' || observation.run.id !== actual.runId) return result
+    return { ...result, observation: { ...observation, run: { ...observation.run, spec: { ...observation.run.spec, args: ['foreign-native-target'] } } } }
   })
-  expect(await f.client.inspectAgentRestart(f.request)).toMatchObject({ phase: 'unconfirmed', canRetry: false })
-  await expect(f.restart()).rejects.toMatchObject({ code: 'AGENT_RESTART_CONFLICT' })
+  const inspection = await f.client.inspectAgentRestart(f.request)
+  expect(inspection).toMatchObject({ ...f.request, phase: 'unconfirmed', canRetry: false, failure: { code: 'PREPARED_START_UNCONFIRMED' } })
+  expect(inspection.newRun).toBeUndefined()
+  await expect(f.restart()).rejects.toMatchObject({ code: 'PREPARED_START_UNCONFIRMED' })
   expect(f.start).toHaveBeenCalledTimes(1); expect(f.stop).toHaveBeenCalledTimes(1)
   expect((await f.inner.kernel.status(actual.runId)).state.type).toBe('running')
 })
@@ -721,9 +735,9 @@ it('an authoritative not-applied Start remains explicitly retryable under its or
   const storageFailure = { stage: 'start' as const, sqlitePrimaryCode: 14, sqliteExtendedCode: 14,
     systemErrno: 2, transactionOutcome: 'not_started' as const }
   let original: InstanceType<typeof core.AgentMuxError>
-  f.start.mockImplementationOnce(async (input: { operationKey: string }) => {
+  f.start.mockImplementationOnce(async (_request, operationKey) => {
     original = new core.AgentMuxError('Original Start was not dispatched', 'CONTROL_UNAVAILABLE', undefined, undefined, undefined,
-      { operationId: input.operationKey, disposition: 'not_applied' }, storageFailure)
+      { operationId: operationKey, disposition: 'not_applied' }, storageFailure)
     throw original
   })
   const rejected = await f.restart().catch(error => error)
@@ -733,10 +747,10 @@ it('an authoritative not-applied Start remains explicitly retryable under its or
   const saved = await f.store.readLifecycleReservation(f.original.agentSessionId)
   expect(saved?.restart?.startNotApplied).toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   expect(saved?.preparedSession).toBeUndefined()
-  const originalStartKey = f.start.mock.calls[0]![0].operationKey
+  const originalStartKey = f.start.mock.calls[0]![1]
   await f.client.dispose(); const second = await f.reader()
   const result = await f.restart(second)
-  expect(second.start.mock.calls[0]![0].operationKey).toBe(originalStartKey)
+  expect(second.start.mock.calls[0]![1]).toBe(originalStartKey)
   expect(result.continuity).toMatchObject({ action: 'restart', kind: 'resumed' })
   expect(result.continuity?.errorCode).toBeUndefined()
   expect(await second.client.inspectAgentRestart(f.request)).toMatchObject({ phase: 'restarted', newRun: result.run })
