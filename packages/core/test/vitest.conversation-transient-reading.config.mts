@@ -51,7 +51,7 @@ export default defineConfig({ ...base, root, cacheDir: resolve(root, '.cache/con
     }
     return applied ? loaded : undefined
   } }],
-  test: { ...base.test, include: ['packages/core/test/conversation-native-source-integrity.test.ts',
+  test: { ...base.test, pool: 'threads', include: ['packages/core/test/conversation-native-source-integrity.test.ts',
     'packages/core/test/conversation-transient-public-reading.test.ts', 'packages/core/test/conversation-independent-opening.test.ts',
-    'apps/desktop/test/transient-history-source-recovery.integration.test.tsx'],
+    'apps/desktop/test/transient-history-source-recovery.integration.test.tsx', 'apps/desktop/test/focus-source-recap-release.test.ts'],
     fileParallelism: false, maxWorkers: 1, passWithNoTests: false } })
