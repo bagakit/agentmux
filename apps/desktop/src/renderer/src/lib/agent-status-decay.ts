@@ -10,6 +10,7 @@ import {
 } from '@agentmux/core/agent-status'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { useAppStore } from '../store'
+import { retainAgentPresentationPositions } from './session-presentation'
 import { agentObservationInput, canObserveCurrentSubagents, workingSubagentRefreshDelay } from './agent-observation'
 
 type AgentSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
@@ -74,7 +75,7 @@ function refreshSessions(
       ? { ...session, status: { ...session.status, state: DECAYED_DISPLAY_STATE } }
       : { ...session }
   })
-  return next ?? (sessions as SessionSnapshot[])
+  return next ? retainAgentPresentationPositions(sessions, next) : sessions as SessionSnapshot[]
 }
 
 export function decayStaleAgentStatuses(sessions: readonly SessionSnapshot[], now: number): SessionSnapshot[] {

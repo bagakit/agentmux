@@ -34,7 +34,7 @@ import {
   type WorkbenchTab
 } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
-import { agentSessionPresentationIndex } from './session-presentation'
+import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions } from './session-presentation'
 import { shallow } from 'zustand/shallow'
 
 export type SessionViewMode = 'terminal' | 'activity'
@@ -619,13 +619,13 @@ export function reduceTimelineSnapshot(
   const failures = pending?.projectionFailures?.filter(failure => failure.step !== 'timeline')
   return {
     ...state,
-    ...(observedControl ? { sessions: state.sessions.map(session => {
+    ...(observedControl ? { sessions: retainAgentPresentationPositions(state.sessions, state.sessions.map(session => {
       if (session.kind !== 'agent' || session.id !== sessionId || !session.timelineObservation ||
         session.control.hostId !== observedControl.hostId || session.control.agentSessionId !== observedControl.agentSessionId ||
         !sameRun(session.control.run, observedControl.run) || !sameRun(session.timelineObservation.run, observedControl.run)) return session
       const { timelineObservation: _resolved, ...recovered } = session
       return recovered
-    }) } : {}),
+    })) } : {}),
     ...(current && (snapshot.revision < current.revision || snapshot.revision === current.revision && !current.liveTool) ? {} : {
       timelines: { ...state.timelines, [sessionId]: { ...snapshot } }
     }),
@@ -699,7 +699,7 @@ export function projectRuntimeEndpointSessions(
     changed = true
     return { ...session, status: { ...session.status, state: 'disconnected' as const, detail: warning.message } }
   })
-  return changed ? projected : sessions
+  return changed ? retainAgentPresentationPositions(sessions, projected) : sessions
 }
 
 /** A repeated ended-Run observation does not resolve a failed Core recovery attempt. */
@@ -859,7 +859,7 @@ export function projectRuntimeEvent(
     return { state: {
       ...state,
       timelines: state.sessions.reduce((timelines, item) => item.kind === 'agent' && item.hostId === event.hostId ? clearLiveTool(timelines, item.id) : timelines, state.timelines),
-      sessions: state.sessions.map((item) => item.kind === 'agent' &&
+      sessions: retainAgentPresentationPositions(state.sessions, state.sessions.map((item) => item.kind === 'agent' &&
         item.hostId === event.hostId
         ? {
             ...item,
@@ -871,7 +871,7 @@ export function projectRuntimeEvent(
               detail
             }
           }
-        : item)
+        : item))
     } }
   }
   const pendingAgentSessionId = eventAgentSessionId(core)
@@ -926,7 +926,7 @@ export function projectRuntimeEvent(
       if (sessions === state.sessions) sessions = state.sessions.slice()
       sessions[index] = projected
     }
-    return { state: sessions === state.sessions && timelines === state.timelines ? state : { ...state, sessions, timelines } }
+    return { state: sessions === state.sessions && timelines === state.timelines ? state : { ...state, sessions: retainAgentPresentationPositions(state.sessions, sessions), timelines } }
   }
   if (core.type === 'agent-status') {
     const item = existingEventSession
@@ -947,8 +947,7 @@ export function projectRuntimeEvent(
     const statusKeys = Object.keys(status) as (keyof typeof status)[]
     if (updatedAt === item.updatedAt && Object.keys(item.status).length === statusKeys.length &&
       statusKeys.every((key) => Object.is(item.status[key], status[key]))) return { state }
-    const sessions = state.sessions.slice()
-    sessions[state.sessions.indexOf(item)] = { ...item, updatedAt, status }
+    const sessions = replaceSessionPresentation(state.sessions, item, { ...item, updatedAt, status })
     return { state: { ...state, sessions, ...(status.state !== 'working' || item.status.state !== 'working' ? { timelines: clearLiveTool(state.timelines, item.id) } : {}) } }
   }
   if (core.type === 'agent-session') {
@@ -1086,8 +1085,7 @@ export function projectRuntimeEvent(
     // Compare this one plain-data projection, including removed optional facts. An equal timestamp
     // is not equality; a rejected/equal projection must not notify the Session collection.
     if (configValuesEqual(item, next)) return { state }
-    const sessions = state.sessions.slice()
-    sessions[state.sessions.indexOf(item)] = next
+    const sessions = replaceSessionPresentation(state.sessions, item, next)
     return { state: { ...state, sessions, ...(next.status.state !== 'working' || next.pendingInteraction ||
       !sameRun(item.control.run, next.control.run) || next.semanticStatus?.stateEnteredAt !== item.semanticStatus?.stateEnteredAt
       ? { timelines: clearLiveTool(state.timelines, item.id) } : {}) } }
@@ -1118,8 +1116,8 @@ export function projectRuntimeEvent(
     if (applied.snapshot === state.timelines[session.id]) return { state }
     const liveTool = projectLiveTool(previous, session, event as AgentTimelineRuntimeEvent)
     const updatedAt = Math.max(session.updatedAt, core.evidence.observedAt)
-    const sessions = updatedAt === session.updatedAt ? state.sessions : state.sessions.map(item =>
-      item === session ? { ...item, updatedAt } : item)
+    const sessions = updatedAt === session.updatedAt ? state.sessions
+      : replaceSessionPresentation(state.sessions, session, { ...session, updatedAt })
     return { state: {
       ...state,
       sessions,

@@ -11,10 +11,10 @@ import type { AgentTimelineSnapshot } from '../../../shared/contracts'
 import type { SessionViewMode } from './session-state'
 
 type AgentSessionSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
+type AgentPresentationPositions = ReadonlyMap<string, readonly number[]>
+const agentPresentationPositions = new WeakMap<readonly SessionSnapshot[], AgentPresentationPositions>()
 type SessionPresentationIndex = { byId: ReadonlyMap<string, SessionSnapshot>; takeovers: readonly AgentSessionSnapshot[] }
 const sessionIndexes = new WeakMap<readonly SessionSnapshot[], SessionPresentationIndex>()
-let indexedAgentSessions: readonly SessionSnapshot[] | undefined
-let agentIndex: ReadonlyMap<string, readonly Extract<SessionSnapshot, { kind: 'agent' }>[]> = new Map()
 type SessionPaths = {
   paths: ReadonlyMap<string, ReadonlyMap<string, readonly SessionSnapshot[]>>
   children: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>
@@ -69,16 +69,47 @@ export function sessionTakeoverPresentations(sessions: readonly SessionSnapshot[
   return sessionPresentations(sessions).takeovers
 }
 
-/** Canonical references may have multiple Host-qualified presentations; callers qualify the exact target. */
+/** The index owns positions only. Each lookup reads the requested immutable snapshot. */
 export function agentSessionPresentationIndex(sessions: readonly SessionSnapshot[]) {
-  if (sessions !== indexedAgentSessions) {
-    const next = new Map<string, Extract<SessionSnapshot, { kind: 'agent' }>[]>(); indexedAgentSessions = sessions
-    for (const session of sessions) if (session.kind === 'agent' && session.control.kind === 'agent') {
-      for (const id of new Set([session.id, session.control.agentSessionId])) next.set(id, [...next.get(id) ?? [], session])
+  let positions = agentPresentationPositions.get(sessions)
+  if (!positions) {
+    const indexed = new Map<string, number[]>()
+    for (const [position, session] of sessions.entries()) {
+      const agentSessionId = presentedAgentId(session)
+      if (agentSessionId === undefined) continue
+      for (const id of session.id === agentSessionId ? [session.id] : [session.id, agentSessionId]) {
+        const matches = indexed.get(id)
+        if (matches) matches.push(position)
+        else indexed.set(id, [position])
+      }
     }
-    agentIndex = next
+    positions = indexed
+    agentPresentationPositions.set(sessions, positions)
   }
-  return agentIndex
+  const index = positions
+  return {
+    has: (id: string) => index.has(id),
+    get: (id: string): readonly AgentSessionSnapshot[] | undefined =>
+      index.get(id)?.map(position => sessions[position] as AgentSessionSnapshot)
+  }
+}
+
+function presentedAgentId(session: SessionSnapshot): string | undefined {
+  return session.kind === 'agent' && session.control.kind === 'agent' ? session.control.agentSessionId : undefined
+}
+
+/** For projections that keep all presentation identities in their original positions. */
+export function retainAgentPresentationPositions(previous: readonly SessionSnapshot[], next: SessionSnapshot[]): SessionSnapshot[] {
+  const positions = agentPresentationPositions.get(previous)
+  if (positions) agentPresentationPositions.set(next, positions)
+  return next
+}
+
+export function replaceSessionPresentation(sessions: SessionSnapshot[], current: SessionSnapshot, next: SessionSnapshot): SessionSnapshot[] {
+  const updated = sessions.slice()
+  updated[sessions.indexOf(current)] = next
+  return current.id === next.id && presentedAgentId(current) === presentedAgentId(next)
+    ? retainAgentPresentationPositions(sessions, updated) : updated
 }
 
 /** Directory consumers lazily share one path projection per immutable Session snapshot. */
