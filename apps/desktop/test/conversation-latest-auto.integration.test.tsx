@@ -553,6 +553,45 @@ it('an opened current window at the bottom stays quiet, and returning to its loa
  expect(currentButton()).toBeNull()
 })
 
+it.each(['button', 'scroll'] as const)('a later return via %s supersedes the Earlier reply and keeps new original prose in the viewport', async action => {
+ await writeFile(transcript, Array.from({ length: 150 }, (_, index) => JSON.stringify(record(index))).join('\n') + '\n')
+ expectedTranscript = await readFile(transcript)
+ const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
+ vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+  if (this.matches('.activity-feed, [data-conversation-reading-tail]')) extent = ids().length * 25
+  const row = this.matches('.log-turn__body') && this.closest<HTMLElement>('[data-native-record-id]')
+  return measure.call(row || this)
+ })
+ await render(); await followAt(extent - viewportHeight)
+ const inspect = vi.mocked(api.conversation.readAgentConversation), original = inspect.getMockImplementation()!
+ let release!: () => void, earlierReturned = false
+ const delivery = new Promise<void>(resolve => { release = resolve })
+ inspect.mockImplementation(async (...args) => {
+  const page = await original(...args)
+  if (args[0].cursor && !args[0].preserveCurrent && !earlierReturned) { earlierReturned = true; await delivery }
+  return page
+ })
+ try {
+  await followAt(600)
+  await waitReading(() => expect(earlierReturned).toBe(true))
+  expect(sample()?.historical).toBe(false)
+  expect(viewport().scrollTop).toBe(600)
+  expect(currentButton()).not.toBeNull()
+  if (action === 'button') await act(async () => currentButton()!.click())
+  else await followAt(extent - viewportHeight)
+  await act(async () => release())
+  await waitReading(() => expect(sample()?.inFlight).toBe(false))
+  await publishReadable(150, 2)
+  const body = container.querySelector<HTMLElement>('[data-native-record-id="original-151"] .log-turn__body')!
+  expect(body.textContent).toContain('Original reply 151')
+  const bounds = viewport().getBoundingClientRect(), visible = body.getBoundingClientRect()
+  expect(visible.height).toBeGreaterThan(0)
+  expect(visible.bottom).toBeGreaterThan(bounds.top)
+  expect(visible.top).toBeLessThan(bounds.bottom)
+  expect(currentButton()).toBeNull()
+ } finally { release() }
+})
+
 it('ordinary same-tail, overlapping and non-overlapping updates never flash a latest control in any commit', async () => {
  await render(); await followAt(900); commits = []
  const updated = record(59); updated.message.content = [{ type: 'text', text: 'The same original reply grows in place.' }]
