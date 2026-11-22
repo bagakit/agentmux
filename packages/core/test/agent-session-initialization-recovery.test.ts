@@ -92,8 +92,8 @@ async function fixture(options: { unknownInput?: boolean; preparation?: Promise<
     // These tests select this exact input caller's authority, independently of
     // the recovery service's separate passive producer and its own authority.
     if (options.explicitContinuation) vi.spyOn(inner.recovery, 'observe').mockImplementation(() => {})
-    return { store, client, inner, nativeStart: inner.kernel.start.bind(inner.kernel),
-      start: vi.spyOn(inner.kernel, 'start'), bytes: vi.spyOn(inner.kernel, 'input'), stop: vi.spyOn(inner.kernel, 'stop') }
+    return { store, client, inner, nativeStart: inner.kernel.startPrepared.bind(inner.kernel),
+      start: vi.spyOn(inner.kernel, 'startPrepared'), bytes: vi.spyOn(inner.kernel, 'input'), stop: vi.spyOn(inner.kernel, 'stop') }
   }
   const original = await reader()
   cleanups.push(async () => {
@@ -125,10 +125,10 @@ it('freezes the original input before Start, binds only the actual Run, and keep
   const f = await fixture()
   let beforeStart: { seed: NonNullable<Awaited<ReturnType<typeof f.store.loadCreationCorrelation>>>['preparedCreation']; args: string[] } | undefined
   // A spy wraps the actual Runtime Start; inspect the durable seed at that exact boundary.
-  f.start.mockImplementation(async (input: any) => {
+  f.start.mockImplementation(async (input: any, ...scope: any[]) => {
     const seed = (await f.store.loadCreationCorrelation(f.sid))!.preparedCreation!
     beforeStart = { seed, args: structuredClone(input.args) }
-    return await f.nativeStart(input)
+    return await f.nativeStart(input, ...scope)
   })
   const created = await f.create(), saved = await f.read()
   expect(beforeStart!.seed!.initialInput).toMatchObject({ state: 'prepared', delivery: 'post-launch', input: { prompt: f.request.prompt } })
@@ -162,6 +162,15 @@ it('admits the same frozen input through the existing native submission owner ex
   expect(receipt?.admission).toMatchObject({ transport: 'native', acknowledged: true, inputKey: created.creation.initialInputKey,
     native: { outcome: 'admitted' }, intent: { prompt: saved.initialInput!.prompt, message: saved.initialInput!.message } })
   expect((await f.read()).creation?.initialPrompt).toBe('confirmed')
+  const session = f.client.agentSession(f.sid)
+  expect(session.promptCompletionAdmission).toMatchObject({ acknowledged: true, inputKey: created.creation.initialInputKey })
+  expect(JSON.stringify(session)).not.toContain(f.request.prompt)
+  expect(parseRpcAgentSession(session).promptCompletionAdmission).toEqual(session.promptCompletionAdmission)
+  expect(() => parseRpcAgentSession({ ...session, promptCompletionAdmission: receipt!.admission })).toThrow()
+  const hosted = await hostedTestClient(f.client)
+  cleanups.push(hosted.dispose)
+  expect(JSON.stringify(await hosted.sdk.readAgentSession(f.sid))).not.toContain(f.request.prompt)
+  expect((await hosted.sdk.inspectAgentPromptSubmission(created.creation.initialInputKey!))?.admission?.intent?.prompt).toBe(saved.initialInput!.prompt)
   expect(f.client.agentSession(f.sid).terminalFrontend?.state).toBe('starting')
   expect(f.bytes).not.toHaveBeenCalled(); expect(f.start).toHaveBeenCalledTimes(1)
 })
@@ -273,17 +282,21 @@ it('keeps the create caller on its original local authority while a ready native
   expect((await f.inner.kernel.status(original.run.runId)).state.type).toBe('running')
 })
 
-it('keeps the original seed on Start ACK loss and binds its original input during read-only creation reconciliation', async () => {
+it('keeps the original seed on Start ACK loss and binds its original input only after explicit creation resolution', async () => {
   const f = await fixture()
-  f.start.mockImplementationOnce(async (input: any) => {
-    await f.nativeStart(input)
+  f.start.mockImplementationOnce(async (input: any, ...scope: any[]) => {
+    await f.nativeStart(input, ...scope)
     throw new AgentMuxError('Original Start ACK lost', 'CONTROL_UNAVAILABLE', undefined, { disposition: 'unknown', confirmedInputBytes: null })
   })
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
   const seed = (await f.store.loadCreationCorrelation(f.sid))!.preparedCreation!
   expect(seed.initialInput?.input.prompt).toBe(f.request.prompt); expect(seed.initialInput?.key).toBeUndefined()
   const inspection = await f.client.inspectAgentCreation(f.sid)
-  expect(inspection.kind).toBe('agent')
+  expect(inspection.kind).toBe('prepared-agent-creation')
+  expect(await f.read()).toBeNull()
+  const resolved = await f.client.resolveAgentCreation({ createOperationId: f.request.createOperationId!, agentSessionId: f.sid,
+    operationId: 'resolve-original-start' })
+  expect(resolved.kind).toBe('agent')
   const retained = await f.read()
   expect(retained.initialInput?.key).toEqual(retained.creation?.initialInputKey)
   expect(retained.initialInput?.state).toBe('prepared'); expect(f.sends).toHaveLength(0)
