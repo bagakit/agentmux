@@ -47,7 +47,11 @@ it('preserves the actual frozen platform-only packet on pending creation and a n
 it('continues a frozen unattempted task after owner restoration on a Provider without initialization control', async () => {
   const h = await learningCore(true); cleanups.push(h.close)
   await h.inner.recovery.dispose()
-  h.inner.hookServer.createBinding = () => ({ bindingId: 'b'.repeat(43), endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => { throw new Error('Owner exits after Session commit') }, close: async () => {} })
+  const createBinding = h.inner.hookServer.createBinding.bind(h.inner.hookServer)
+  h.inner.hookServer.createBinding = (sessionId: string, providerId: string, bindingId: string) => ({
+    ...createBinding(sessionId, providerId, bindingId),
+    bindRun: async () => { throw new Error('Owner exits after Session commit') }
+  })
   const input = { agentSessionId: 'unattempted-task', createOperationId: 'unattempted-create', providerId: 'codex', executorId: 'codex', workspacePath: h.root,
     injectAgentMuxGuide: false, agentMuxTask: task }
   await h.client.createAgentWithDelivery(input)
