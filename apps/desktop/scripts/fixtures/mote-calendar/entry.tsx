@@ -281,10 +281,17 @@ api.schedule.history = async params => {
       recap: { text: input, truncated: false }, delivery: failed ? 'native-admitted' : 'terminal-confirmed',
       nativeResult: failed ? { state: 'failed', observedAt: at + 1_000 } : { state: 'unsupported' } })
   }
-  if (record.lastOccurrenceAt !== undefined) add(record.lastOccurrenceAt, record.prompt)
+  let nextCursor: string | null = null
+  if (!params.cursor && record.lastOccurrenceAt !== undefined) add(record.lastOccurrenceAt, record.prompt)
   if (densityProof) {
     const morning = nine(now - day)
-    if (record.loopId === 'group-watch') add(morning + 4 * minute, 'Group watch\nReview the open commitments and record what changed.')
+    if (record.loopId === 'group-watch') {
+      const earlier = morning - 98 * minute
+      if (params.bucketStarts || params.cursor === 'earlier-group-watch') add(earlier, 'Record the original commitments before the morning check.')
+      if (!params.cursor) add(morning + 4 * minute,
+        'Group watch for pending commitments and updates from the original conversation. Review the open commitments and record what changed. Read automation/checkpoints/retained-commitments.json before polling. Compare the new messages with the last confirmed cursor. Keep the original decision and acknowledgement together when there is a change. If a commitment is blocked, record the owner, the evidence, and the next decision. When nothing changed, retain the checkpoint and leave the conversation undisturbed.')
+      if (!params.bucketStarts && !params.cursor && earlier >= params.from && earlier < params.to && entries.length) nextCursor = 'earlier-group-watch'
+    }
     if (record.loopId === 'maintenance') {
       add(morning - 39 * minute, record.prompt)
       add(morning - 9 * minute, record.prompt)
@@ -293,7 +300,7 @@ api.schedule.history = async params => {
     }
   }
   const result = { scheduleId: record.loopId, from: params.from, to: params.to, executionScope: 'connected-host',
-    coverage: 'recorded-inputs', nextCursor: null }
+    coverage: 'recorded-inputs', nextCursor }
   if (params.bucketStarts) {
     const bounds = [...params.bucketStarts, params.to]
     const buckets = params.bucketStarts.flatMap((from, index) => {

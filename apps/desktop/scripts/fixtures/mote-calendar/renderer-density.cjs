@@ -428,11 +428,29 @@ app.whenReady().then(async () => {
     finally { await win.webContents.removeInsertedCSS(hiddenCard) }
     await verifyFocusCard()
     result.mutations.push({selector:'.mote-calendar__highlight',rejected:'Missing focus card',restored:true})
+    const watch = locator('.mote-calendar__event[data-event-schedule="group-watch"]')
+    const verifyCompactEvent = async () => {
+      const row = await read(`(() => {
+        const row=${watch}, title=row.querySelector('strong'), css=getComputedStyle(title)
+        return { text:title.textContent, lines:title.clientHeight/parseFloat(css.lineHeight), height:row.clientHeight }
+      })()`)
+      assert.ok(row.lines <= 1.05 && row.height <= 52, 'A long event title uses one compact row')
+      assert.match(row.text, /^Group watch/)
+      assert.ok(!row.text.includes('automation/checkpoints'), 'Technical input stays inside the original receipt')
+      return row
+    }
+    result.observations.wideEventRow = await verifyCompactEvent()
+    const unclamped = await win.webContents.insertCSS('.mote-calendar__event-copy strong { white-space: normal !important; }')
+    try { await assert.rejects(verifyCompactEvent, /one compact row/) }
+    finally { await win.webContents.removeInsertedCSS(unclamped) }
+    await verifyCompactEvent()
+    result.mutations.push({ selector: '.mote-calendar__event-copy strong', rejected: 'Wrapped event title', restored: true })
     await capture('period-focus-wide')
     await click(highlight)
     await waitFor(`${reader}.querySelector('.mote-calendar__focus .mote-calendar__recap:not([hidden])')?.textContent.includes('Agent turn failed')`, 'focus opens the original failed receipt')
-    await click(locator('.mote-calendar__event[data-event-schedule="group-watch"]'))
-    await waitFor(`document.querySelector('.mote-calendar__recap')?.textContent.includes('Review the open commitments')`, 'frozen exact event recap')
+    await click(watch)
+    const originalInput = locator('.mote-calendar__recap:not([hidden]) .mote-calendar__original-input')
+    await waitFor(`${originalInput}?.textContent.includes('automation/checkpoints/retained-commitments.json')`, 'frozen exact event recap')
     await settleMotion()
     await capture('hour-original-recap')
     const canvasDuringReader = (await dimensions()).canvasWidth
@@ -480,6 +498,21 @@ app.whenReady().then(async () => {
     await capture('period-heartbeats-closing')
     await finishGroupTransition()
     key('Escape')
+    await settleMotion()
+    await view('Month')
+    await click(locator(`[data-mote-date="${dates.yesterday}"]`))
+    const earlierEvents = control('.mote-calendar__timeline-heading button','Earlier events')
+    const openDay = control('.mote-calendar__period-heading button','Open day')
+    await waitFor(`!!${earlierEvents} && !!${openDay}`, 'day reader shows earlier records and day navigation')
+    await settleMotion()
+    await reach(earlierEvents)
+    await reach(openDay)
+    await capture('period-month-wide')
+    await click(earlierEvents)
+    await waitFor(`${events}?.textContent.includes('Record the original commitments') && !${earlierEvents}`, 'day reader appends earlier original event')
+    await click(openDay)
+    await waitFor(`(${control(modes,'Day')})?.getAttribute('aria-selected')==='true'`, 'open day selects the original date in Day view')
+    if (!await read(`${reader}.hidden`)) key('Escape')
     await settleMotion()
     await click(control('.mote-calendar__toolbar button','Today'))
     await view('3 Days')
@@ -579,6 +612,40 @@ app.whenReady().then(async () => {
     await waitFor(`!!${locator('[data-schedule-id="completed-timer"]')}`, 'original ended reminder in narrow Upcoming')
     result.observations.narrowUpcoming = { width:390, nativeClick:true, endedReminderVisible:true }
     await capture('upcoming-narrow-reduced')
+    await view('Week')
+    if (!await read(`!!${past}`)) await click(locator('[aria-label="Previous week"]'))
+    await click(past)
+    await waitFor(`!!${watch}`, 'long recorded event in the narrow reader')
+    result.observations.narrowEventRow = await verifyCompactEvent()
+    result.observations.narrowVisibleEvents = await read(`(() => {
+      const bounds=${reader}.querySelector('.mote-calendar__period-scroll').getBoundingClientRect()
+      return [...${events}.querySelectorAll('.mote-calendar__event')].filter(button=>{
+        const row=button.getBoundingClientRect()
+        return row.top>=bounds.top && row.bottom<=bounds.bottom
+      }).length
+    })()`)
+    assert.ok(result.observations.narrowVisibleEvents >= 2, 'The narrow reader shows at least two complete events on opening')
+    await capture('period-history-narrow-reduced')
+    await click(watch)
+    await waitFor(`!!${originalInput}`, 'original input disclosed in the narrow reader')
+    await read(`(() => {
+      const scroll=${reader}.querySelector('.mote-calendar__period-scroll')
+      const recap=${originalInput}.parentElement
+      scroll.scrollTop+=recap.getBoundingClientRect().top-scroll.getBoundingClientRect().top
+    })()`)
+    await capture('period-recap-start-narrow-reduced')
+    result.observations.readerScroll = await read(`(() => {
+      const panel=${reader}, heading=panel.querySelector('.mote-calendar__period-heading'), scroll=panel.querySelector('.mote-calendar__period-scroll')
+      const before=heading.getBoundingClientRect()
+      scroll.scrollTop=scroll.scrollHeight
+      const after=heading.getBoundingClientRect()
+      return { scrollTop:scroll.scrollTop, headingStable:before.top===after.top, separated:after.bottom<=scroll.getBoundingClientRect().top, horizontalOverflow:scroll.scrollWidth-scroll.clientWidth }
+    })()`)
+    const { scrollTop, headingStable, separated, horizontalOverflow } = result.observations.readerScroll
+    assert.ok(scrollTop > 0 && headingStable && separated && horizontalOverflow <= 1, 'The reader scrolls under a separate date header without horizontal overflow')
+    await reach(locator('[aria-label="Close period details"]'))
+    await capture('period-recap-narrow-reduced')
+    key('Escape')
     const facts = await read('window.moteCalendarScene.facts()')
     const reads = facts.calls.filter(call => call.method === 'schedule.history')
     assert.ok(reads.some(call => call.params.bucketStarts?.length > 1))

@@ -422,13 +422,14 @@ describe('Mote calendar original schedule consumer', () => {
     const { afterMs: _, ...original } = saved('archived-heartbeat', { status: 'stopped', lastOutcome: 'sent', lastOccurrenceAt: now, prompt: 'New future instruction' })
     const other = { ...original, status: 'active' as const, loopId: 'another-arrangement', creationOperationId: 'another-create',
       futureIntentId: 'another-intent', lastOccurrenceAt: range.from + 7200000 }
+    const frozenInput = 'Original patrol. Review current work against the open commitments in automation/checkpoints/commitments.json.'
     let firstNext = true
     const readHistory = vi.fn<NonNullable<FutureProgressInputOwner['readHistory']>>(async (loop, query) => {
       if (query.bucketStarts) return { coverage: 'recorded-inputs', entries: [], nextCursor: null, buckets: [] }
       if (query.from !== range.from) return { coverage: 'recorded-inputs', entries: [], nextCursor: null }
       const earlier = loop.loopId === original.loopId
       if (!query.cursor) return { coverage: 'recorded-inputs', entries: [{ operationId: 'original-input-' + loop.loopId, runId: 'recorded-run',
-        recap: { text: earlier ? 'Original patrol\nReview current work against the open commitments' : 'Another original input', truncated: false },
+        recap: { text: earlier ? frozenInput : 'Another original input', truncated: false },
         occurrenceAt: range.from + (earlier ? 3600000 : 7200000), delivery: 'native-admitted',
         nativeResult: { state: 'completed', observedAt: range.from + 7200001 } }], nextCursor: earlier ? 'earlier-cursor' : null }
       if (firstNext) { firstNext = false; return { coverage: 'unconfirmed', entries: [], nextCursor: null } }
@@ -445,8 +446,9 @@ describe('Mote calendar original schedule consumer', () => {
       expect(entries()?.textContent ?? '').toContain('01:00Original patrolAgent turn completed')
       expect(entries()?.textContent).toContain('02:00Another original inputAgent turn completed')
     })
+    expect(entries()?.textContent).not.toContain('automation/checkpoints')
     await act(async () => entries()!.querySelector<HTMLButtonElement>('button[data-event-schedule="archived-heartbeat"]')!.click())
-    expect(entries()?.textContent).toContain('Review current work against the open commitments')
+    expect(entries()?.querySelector('.mote-calendar__original-input')?.textContent).toBe(frozenInput)
     expect(entries()?.textContent).not.toContain('New future instruction')
     expect(entries()?.textContent).toContain('Open original discussion')
     await dom.render(<MoteCalendar scope={{ ...scope, issue: 'Original directory temporarily unconfirmed' }} reference={reference} active />)

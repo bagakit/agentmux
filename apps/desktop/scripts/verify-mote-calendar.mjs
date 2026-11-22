@@ -71,6 +71,7 @@ export async function verifyMoteCalendar(subject = 'all') {
   ] : [
     { file: 'apps/desktop/src/renderer/src/lib/mote-calendar-receipts.ts', name: 'drop-earlier-page-count', from: 'match.count += part.count', to: 'match.count = part.count', filter: 'counts earlier recorded inputs across summary pages' },
     { file: component('MoteCalendarEvents'), name: 'omit-original-events', from: 'timeline.push({ at: receipt.occurrenceAt, saved, receipt })', to: '', filter: 'keeps an earlier completed event with its frozen recap' },
+    { file: component('MoteCalendarEvents'), name: 'full-input-as-event-title', from: 'const label = heartbeat || record.subscription ? title : eventHeadline(title)', to: 'const label = title', filter: 'keeps an earlier completed event with its frozen recap' },
     { file: component('MoteCalendar'), name: 'countdown-visibility', from: "visibleRecords.filter(record => record.status !== 'stopped')", to: "visibleRecords.filter(record => !!record.calendar && record.status !== 'stopped')", filter: 'actual Mote Renderer list and original control' },
     { file: component('MoteCalendar'), name: 'ended-input-hidden', from: 'projectScheduleOccurrences(visibleRecords,', to: 'projectScheduleOccurrences(records,', filter: 'date and hour keep confirmed ended input' },
     { file: component('MoteCalendar'), name: 'cancelled-input-presented', from: ".filter(item => item.kind === 'last-accepted' || byId.get(item.scheduleId)?.record.status !== 'stopped')", to: '', filter: 'date and hour keep confirmed ended input' },
