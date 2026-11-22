@@ -28,8 +28,8 @@ For a selected Mote, also check `moteScope.status`. Unconfirmed directories leav
 explicitly assigned Mote work readable. Treat an empty list with a scope issue as an
 incomplete observation and retry the same query.
 
-Active arrangements come first by `nextCheckAt` (Unix milliseconds). This is the original
-scheduler's next check. Read it with `status` and the last delivery when checking an
+On each self page, active arrangements come first by `nextCheckAt` (Unix milliseconds).
+This is the original scheduler's next check. Read it with `status` and the last delivery when checking an
 upcoming input. Use `loopId` as `scheduleId` for `amux schedule inspect --data -`.
 Occurrence history has its own read and authority below.
 
@@ -40,9 +40,13 @@ For an explicit scope, pass one selector to `amux schedule list --data -`:
 - `{scope:{hostId,workspacePath}}` for an execution directory
 
 With no selector the command reads visible arrangements on the connected Host.
-One list response supports up to 4,096 arrangements, including stopped ones. For a
-larger Host list, select the original Mote, directory or Session. If that scope also
-exceeds the limit, inspect a known schedule by ID. List has no continuation cursor.
+By default a page includes up to 64 arrangements, including stopped ones. Supply an optional
+`limit` from 1 to 128. If the result includes `nextCursor`, send the same selector
+and that value as `cursor` in the next JSON request. An Agent continuing `--self`
+uses `{self:true,cursor:...}`. Repeat until `nextCursor` is absent. The cursor
+traverses saved identities at the start of the reading, while each page reports
+their current facts. A scope change rejects continuation. Restart the original
+query to read the new scope.
 `createdByAgent` records who saved an arrangement, independently of its destination.
 The field can be absent on historical or user-authored work. These reads change no
 schedule and grant no control authority. The SDK schedule-calendar projection
