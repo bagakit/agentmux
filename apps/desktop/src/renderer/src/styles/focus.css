@@ -332,6 +332,9 @@
 .focus-active-filters__clear { flex: none; height: 22px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font: inherit; white-space: nowrap; cursor: pointer; }
 .focus-active-filters__clear:hover, .focus-active-filters__clear:focus-visible { background: var(--surface-2); color: var(--text); }
 .focus-active-filters__clear:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+@container focus-workface (max-width: 560px) {
+  .focus-active-filters { display: none; }
+}
 .focus-search-segments { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 8px; border-bottom: 1px solid var(--line-soft); background: var(--surface-1); overflow-x: auto; scrollbar-width: none; }
 .focus-search-segments::-webkit-scrollbar { display: none; }
 .focus-search-segment { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font: 500 var(--fs-micro) var(--font-sans); white-space: nowrap; cursor: pointer; }
