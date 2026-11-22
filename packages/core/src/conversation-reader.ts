@@ -11,7 +11,7 @@ import { projectConversationStream, conversationRecordRole, conversationRecordId
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
   CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
   CONVERSATION_DEFAULT_READ_BYTES, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, CONVERSATION_MAX_WINDOW_RECORDS, type ConversationTimelineReadInput, type ConversationChangesInput, type ConversationFrontier,
-  type ConversationCheckpoint, type ConversationCheckpointPage, type AgentConversationReadPage, type ConversationChangesPage, type ConversationUnit,
+  type ConversationCheckpoint, type ConversationCheckpointPage, type AgentConversationReadPage, type ConversationChangesPage, type ConversationUnit, type ConversationViewReleaseResult,
   type ConversationBaseRange, type ConversationRelativeUpdate, type ConversationUnitEntry, type ConversationVersionedAnchor, type ConversationReadWindow } from './conversation-changes.js'
 import type { NativeConversationCheckpoint, ConversationNativeChangesPage } from './session-history-changes.js'
 import type { ConversationRef, ConversationItemRef } from './conversation.js'
