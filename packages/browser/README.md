@@ -12,7 +12,7 @@ node packages/browser/dist/bin.js \
   --socket /absolute/browser-state/control.sock
 ```
 
-The executable must already exist. Nothing is downloaded. The local Unix service exposes its actual methods through `system.endpoint --inspect`; no Desktop window, Region, Workspace grant or Agent Run is fabricated.
+The executable must already exist. Nothing is downloaded. The local Unix service exposes its actual methods through `amux --endpoint unix:/absolute/browser-state/control.sock system endpoint --inspect`; no Desktop window, Region, Workspace grant or Agent Run is fabricated.
 
 ```sh
 AGENTMUX_RPC_ENDPOINT=unix:/absolute/browser-state/control.sock \

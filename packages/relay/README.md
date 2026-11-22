@@ -22,8 +22,9 @@ const gateway = attachRelayGateway(originalHttpServer, {
 await gateway.stop()
 ```
 
-The gateway uses `/ws`. Other HTTP and WebSocket paths remain with the original
-server. Its host supplies TLS, startup and shutdown. Two active publishers with
+The gateway handles WebSocket upgrades on `/ws` for Relay clients and reserves
+`/mesh` and `/mesh/data` for authenticated Mesh traffic. The original server handles
+other paths. Its host supplies TLS, startup and shutdown. Two active publishers with
 the same route are refused rather than displacing the original connection.
 
 ## Run a lightweight forwarding process
@@ -52,7 +53,7 @@ agentmux-relay serve --config /absolute/path/relay.json
 
 Configuration is read once at startup. The default bind address is loopback;
 deploy a TLS endpoint or HTTPS reverse proxy in front of this listener for remote
-publishers. Forward `/ws` with WebSocket upgrades. The readiness line and
+publishers. Forward WebSocket upgrades on `/ws` for Relay clients. For peer links also forward the paths in [Authenticated multi-gateway network](#authenticated-multi-gateway-network). The readiness line and
 `GET /healthz` identify the listener and protocol without exposing credentials or
 the publisher list. `SIGINT` and `SIGTERM` close this process's Relay connections.
 
@@ -184,7 +185,7 @@ and the distinction between coordination and forwarded data from
 It uses the existing Relay protocol and dependencies; it adds no NATS bus, VPN,
 recursive routing or global discovery service.
 
-### Authenticated multi-gateway network
+## Authenticated multi-gateway network
 
 A gateway can also join an explicitly configured Relay Mesh. Peer links propagate origin-signed topology and publisher advertisements; a V2 client can enter one gateway and reach its original publisher through several others. The gateways carry the existing E2EE handshake/ciphertext. They neither decode Core RPC nor acquire the original device, Runtime, Session or `adoptedRoute` authority.
 
@@ -226,7 +227,7 @@ Control records have a 1 MiB individual frame budget and a 2 MiB pending control
 
 Remote peer transport should use WSS. A reverse proxy must forward WebSocket upgrades for `/mesh`, `/mesh/data` and the original `/ws`, including authorization headers. Data sockets are opened in the same TCP direction as the already authenticated control's dialer, and carry bytes in both directions; outbound-only participants need no reverse TCP ingress. Plain WS is an explicit private-network/loopback choice. `/healthz` exposes only safe listener/network counts, never credentials, circuit capabilities or payloads.
 
-### Standalone private network identity and recovery
+## Standalone private network identity and recovery
 
 The independent executable uses an explicit private state directory and the same runtime. Initialize each peer at a **new** absolute state path:
 

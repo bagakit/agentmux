@@ -1,6 +1,6 @@
 # AgentMux Mobile
 
-手机是 Mac Host 的 client。连上之后，可以继续已有 Agent 的对话、回应问题和权限请求、观看或明确接管终端、处理 Goals、Topics 与 Mote，也可以在指定空间里新建 Agent。Agent、Run 和权威历史仍在 Mac 的 Core / ctxmux 上，手机不保存另一份。目前支持的连接环境是手机与 Mac 在同一个 Wi-Fi 下。
+手机是 Mac Host 的 client。连上之后，可以继续已有 Agent 的对话、回应问题和权限请求、观看或明确接管终端、处理 Goals、Topics 与 Mote，也可以在指定空间里新建 Agent。Agent、Run 和权威历史仍在 Mac 的 Core / ctxmux 上，手机不保存另一份。首次打开手机网页并建立连接时，手机须能访问 Mac 提供的入口，例如两台设备在同一 Wi-Fi 下。已配对设备断线后可经原 Host 公布的备用局域网地址或已获准使用的 WSS 网关重连。
 
 ## 能做什么
 
@@ -47,6 +47,6 @@ open apps/mobile/ios/App/App.xcodeproj
 
 真实 MobileApp 的操作与采图入口是 [capture-ui.mjs](scripts/fixtures/mobile-product-redesign/capture-ui.mjs)，参数和受控边界见[场景说明](scripts/fixtures/mobile-product-redesign/scenario.md)。完整截图须经[独立看图评审](../../docs/guides/agent-visual-e2e-review.md)；构建与采图成功不等于视觉或真机验收通过。
 
-工作面导出会保存会话引用、布局、阅读位置和本机草稿；重新打开时先恢复工作面，再核实 Host 与原 Session / Run。文件导入、前后台切换、键盘输入和系统信任需要在实际设备上验收。
+工作面导出保存设备导航、所选会话与工作面引用、本机草稿及保留的操作记录。重新打开时先还原这些引用，再核实 Host 与原 Session / Run。文件导入、前后台切换、键盘输入和系统信任需要在实际设备上验收。
 
 公开接口的准确合同见 [Core hosted 入口](../../packages/core/src/hosted.ts)、[公共 HTTP 入口](../../packages/core/src/public-rpc-http.ts) 和 [共享 Client UI](../../packages/client-ui/README.md)；手机端不维护另一份 dispatcher 或 Runtime。
