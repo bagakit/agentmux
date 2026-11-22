@@ -44,6 +44,6 @@ export default defineConfig({
     if (process.env.AGENTMUX_FOCUS_COMPOSABLE_LOADED) appendFileSync(process.env.AGENTMUX_FOCUS_COMPOSABLE_LOADED, JSON.stringify({path, originalSHA256:createHash('sha256').update(original).digest('hex'), loadedSHA256:createHash('sha256').update(code).digest('hex'), mutant:code!==original?mutant:null})+'\n')
     if (code !== original) return {code,map:null}
   } }],
-  test: { ...source.test, include: ['apps/desktop/test/focus-narrow-filters.test.tsx', 'apps/desktop/test/focus-composable-filters.test.tsx', 'apps/desktop/test/focus-source-filter-membership.test.ts', 'apps/desktop/test/focus-lane-origin.test.tsx', 'apps/desktop/test/focus-history-search.test.tsx', 'apps/desktop/test/focus-coordination-projection.test.tsx', 'apps/desktop/test/focus-context-cost.test.ts', 'apps/desktop/test/working-count-convergence.test.tsx'],
+  test: { ...source.test, include: ['apps/desktop/test/focus-narrow-filters.test.tsx', 'apps/desktop/test/focus-composable-filters.test.tsx', 'apps/desktop/test/focus-source-filter-membership.test.ts', 'apps/desktop/test/focus-lane-origin.test.tsx', 'apps/desktop/test/focus-history-search.test.tsx', 'apps/desktop/test/focus-history-readability.test.tsx', 'apps/desktop/test/focus-coordination-projection.test.tsx', 'apps/desktop/test/focus-context-cost.test.ts', 'apps/desktop/test/working-count-convergence.test.tsx'],
     setupFiles: [], globalSetup: [], maxWorkers: 1, fileParallelism: false, passWithNoTests: false }
 })

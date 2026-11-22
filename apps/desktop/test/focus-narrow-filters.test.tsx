@@ -322,3 +322,38 @@ it('actual Mote filter and card path does not reread accepted conversation text'
     expect(bodyReads).toBe(0)
   } finally { await f.close() }
 })
+
+it('shows compact active filter chips only when filters are active, removes individual chips, and shares search query across Tasks and Tabs', async () => {
+  const f = await fixture(); try {
+    expect(f.container.querySelector('.focus-active-filters')).toBeNull()
+    await f.choose('project', 'alpha')
+    await f.choose('state', 'working')
+    await f.query('parser')
+    const bar = f.container.querySelector('.focus-active-filters')!
+    expect(bar).not.toBeNull()
+    expect(bar.querySelectorAll('.focus-active-filter-chip')).toHaveLength(2)
+    expect(f.ids()).toEqual(['working'])
+    // Remove only the State chip while preserving the Project chip and query.
+    await act(async () => bar.querySelector<HTMLButtonElement>('[aria-label="Remove State filter Working"]')!.click())
+    expect(f.container.querySelectorAll('.focus-active-filter-chip')).toHaveLength(1)
+    expect(f.search().value).toBe('parser')
+    // Clear filters clears the active filter bar while preserving the typed search query.
+    await act(async () => f.container.querySelector<HTMLButtonElement>('.focus-active-filters__clear')!.click())
+    expect(f.container.querySelector('.focus-active-filters')).toBeNull()
+    expect(f.search().value).toBe('parser')
+    // Switching to Tabs preserves the exact query, and editing it propagates back to Tasks.
+    const tabsToggle = f.container.querySelector<HTMLButtonElement>('.focus-workface-control')!
+    expect(tabsToggle).not.toBeNull()
+    await act(async () => tabsToggle.click())
+    const workfaceInput = f.container.querySelector<HTMLInputElement>('[aria-label="Search workfaces"]')!
+    expect(workfaceInput).not.toBeNull()
+    expect(workfaceInput.value).toBe('parser')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(workfaceInput, 'Beta')
+      workfaceInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => f.container.querySelector<HTMLButtonElement>('.focus-workface-control')!.click())
+    expect(f.search().value).toBe('Beta')
+    expect(f.ids()).toEqual(['beta-agent'])
+  } finally { await f.close() }
+})

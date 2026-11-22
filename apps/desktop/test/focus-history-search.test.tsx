@@ -249,3 +249,37 @@ it('keeps the original pending history request and its failure when local filter
  expect(container.textContent).toContain('source coverage unconfirmed')
  expect(container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!.value).toBe('')
 })
+
+it('supports arrow-key result navigation, Enter activation, Cmd+Enter history search, and 3-level Escape cascade', async () => {
+ const onSelectContext = vi.fn()
+ await act(async () => root.render(<GlobalFocusSurface visible workspaceOpen={false} onSelectContext={onSelectContext} />))
+ const input = container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+ input.focus()
+ await query('OriginalSession')
+ expect(input.getAttribute('aria-activedescendant')).toBeNull()
+ await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+ const activeId = input.getAttribute('aria-activedescendant')
+ expect(activeId).toBeTruthy()
+ expect(container.querySelector(`#${activeId}`)?.getAttribute('data-search-active')).toBe('true')
+ // Enter opens the highlighted result without triggering history body search.
+ await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+ expect(onSelectContext).toHaveBeenCalledWith('OriginalSession', undefined)
+ expect(api.search.query).not.toHaveBeenCalled()
+ // Cmd+Enter always starts history body search even when a result is highlighted.
+ await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
+ await settle()
+ expect(container.querySelector('[aria-label="History search results"]')).not.toBeNull()
+ // Escape cascade level 1: close history, keep query.
+ input.focus()
+ await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+ expect(container.querySelector('[aria-label="History search results"]')).toBeNull()
+ expect(input.value).toBe('OriginalSession')
+ // Escape cascade level 2: clear query, keep focus in input.
+ input.focus()
+ await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+ expect(input.value).toBe('')
+ expect(document.activeElement).toBe(input)
+ // Escape cascade level 3: blur search input.
+ await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+ expect(document.activeElement).not.toBe(input)
+})

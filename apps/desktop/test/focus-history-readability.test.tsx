@@ -108,11 +108,26 @@ it('keeps original IDs when another Host owns the same Session ID or the current
  expect(summary(hits()[0]!).textContent).not.toContain('Current name')
 })
 
-it('emphasizes only exact case-sensitive literal matches in the already-read bounded excerpt', async () => {
+it('emphasizes literal matches case-insensitively by default and switches to exact case via the Aa toggle', async () => {
  items = [message('literal-reply', 'Before cache[0] · CACHE[0] · cache0 · cache[0] after')]
- await search('cache[0]'); const hit = hits()[0]!, excerpt = summary(hit).querySelector('.focus-history-hit__excerpt')!
+ await search('cache[0]'); let hit = hits()[0]!, excerpt = summary(hit).querySelector('.focus-history-hit__excerpt')!
+ const caseToggle = container.querySelector<HTMLButtonElement>('[aria-label="Match case"]')!
+ expect(caseToggle).not.toBeNull()
+ expect(caseToggle.getAttribute('aria-pressed')).toBe('false')
+ expect([...excerpt.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['cache[0]', 'CACHE[0]', 'cache[0]'])
+ expect(excerpt.textContent).toBe(items[0]!.content)
+ expect(vi.mocked(api.sessions.readHistory).mock.calls.every(call => call[1].query === 'cache[0]' && call[1].caseSensitive === false)).toBe(true)
+ expect(container.textContent).toContain('Literal text is case-insensitive.')
+
+ await act(async () => caseToggle.click()); await settle()
+ expect(caseToggle.getAttribute('aria-pressed')).toBe('true')
+ hit = hits()[0]!; excerpt = summary(hit).querySelector('.focus-history-hit__excerpt')!
  expect([...excerpt.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['cache[0]', 'cache[0]'])
- expect(excerpt.textContent).toBe(items[0]!.content); expect(vi.mocked(api.sessions.readHistory).mock.calls.every(call => call[1].query === 'cache[0]')).toBe(true)
+ const caseCalls = vi.mocked(api.sessions.readHistory).mock.calls.filter(call => call[1].caseSensitive === true)
+ expect(caseCalls.length).toBeGreaterThan(0)
+ expect(caseCalls.every(call => call[1].cursor === undefined)).toBe(true)
+ expect(container.textContent).toContain('Literal text is case-sensitive.')
+
  await expand(hit); expect(hit.querySelector('[data-message-id="literal-reply"]')?.textContent).toContain(items[0]!.content)
  expect(hit.querySelector('[data-message-id="literal-reply"] mark')).toBeNull(); expect(api.sessions.historyResource).not.toHaveBeenCalled()
 })
@@ -131,6 +146,7 @@ it('renders HTML-looking literal text as text and never emphasizes synthetic cli
 it('reads a selected conversation with its original empty query instead of its display label', async () => {
  await act(async () => useAppStore.setState({ sessions: [] }))
  await query(reference.agentSessionId)
+ await act(async () => container.querySelector<HTMLButtonElement>('[data-focus-search-segment="history"]')!.click())
  const read = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Read conversation')!
  expect(read).toBeDefined(); await act(async () => read.click()); await settle(); expect(hits()).toHaveLength(2)
  expect(summary(hits()[0]!).querySelector('.focus-history-hit__excerpt')?.textContent).toBe(items[0]!.content)
