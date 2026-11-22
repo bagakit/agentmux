@@ -80,9 +80,12 @@ export function detectTerminalPathLinks(
   text: string,
   workspaceRoot: string,
   homeDir = '',
-  reserved = terminalUriTokens(text),
+  reserved?: ReturnType<typeof terminalUriTokens>,
   resolvePath?: TerminalPathResolver
 ): TerminalPathLink[] {
+  // A link needs a slash, a parenthesized filename, or a location suffix.
+  if (!/[\/:#(]/.test(text) && !text.includes('", line ')) return []
+  const reservations = reserved ?? terminalUriTokens(text)
   const links: TerminalPathLink[] = []
   let reservation = 0
   for (const match of text.matchAll(PATH_TOKEN)) {
@@ -103,8 +106,8 @@ export function detectTerminalPathLinks(
     if (coordinates === null || !parenthesized && !name.includes('/') && (!coordinates || !/\p{L}/u.test(name))) continue
     const index = match.index + at + prose + (parenthesized ? 1 : 0)
     const length = parenthesized?.length ?? match[0].length - at - ((bareToken?.length ?? 0) - (bareName?.length ?? 0))
-    while (reserved[reservation] && reserved[reservation]!.index + reserved[reservation]!.text.length <= index) reservation++
-    const occupied = reserved[reservation]
+    while (reservations[reservation] && reservations[reservation]!.index + reservations[reservation]!.text.length <= index) reservation++
+    const occupied = reservations[reservation]
     if (occupied && occupied.index < index + length) continue
     // Don't turn a malformed path into a plausible prefix with another target.
     const tail = text.slice(match.index + match[0].length)
