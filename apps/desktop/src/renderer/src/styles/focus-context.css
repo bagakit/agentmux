@@ -476,6 +476,13 @@
 .focused-tab-workspace > .workspace-workbench { flex: 1; height: auto; }
 .global-focus-surface .focus-location-recovery { align-items: stretch; justify-content: flex-start; overflow-y: auto; text-align: left; padding: var(--sp-3); }
 .focus-location-recovery .service-window { flex: none; }
+.focus-unplaced-agent { align-self: center; margin-block: auto; width: min(100%, 24rem); display: grid; justify-items: start; gap: var(--sp-2); padding: var(--sp-4); overflow-wrap: anywhere; }
+.focus-unplaced-agent strong { color: var(--text); font-size: var(--fs-title); }
+.focus-unplaced-agent__state::first-letter { text-transform: uppercase; }
+.focus-unplaced-agent p { margin: 0; color: var(--text-2); }
+.focus-unplaced-agent button { margin-block: var(--sp-2); }
+.focus-unplaced-agent details { font-size: var(--fs-meta); }
+.focus-unplaced-agent summary { cursor: pointer; }
 .focus-location-choices { display: flex; flex-direction: column; min-width: 0; gap: var(--sp-1); }
 .focus-project-launcher-button { flex: 0 0 auto; }
 .focus-project-launcher { display: flex; flex: 1; flex-direction: column; width: 100%; height: 100%; min-height: 0; }

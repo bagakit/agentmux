@@ -23,7 +23,8 @@ import { createFocusCardViewport, FocusContextCards } from './FocusContextCards'
 import { useFocusHierarchy } from '../lib/use-focus-hierarchy'
 import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusWorkspaceProject, focusProjectKey, focusLaneProjectKey, focusLanesByContext, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
-import type { ExecutionFocusPresentation } from '../lib/focus-tab-projection'
+import { tabForFocusedSession, type ExecutionFocusPresentation } from '../lib/focus-tab-projection'
+import { FocusUnplacedSession } from './FocusUnplacedSession'
 import { AttentionRequestPanel } from './AttentionRequestPanel'
 import { SessionObservationRegions } from './SessionObservationRegions'
 import { AgentTopologySummary } from './AgentTopologySummary'
@@ -64,7 +65,7 @@ import { requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState } from
 import { executionFocusSessionId, focusLaneForSession } from '../lib/agent-focus'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { sameWorkbenchProjectionSelection } from '../lib/workbench-projection'
-import { agentSessionPresentationIndex, sessionPresentationById } from '../lib/session-presentation'
+import { agentSessionPresentationIndex, sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
 import { sourceRegionProjectionReference, topicIdForSession, workspaceForSession } from '../lib/workbench-tabs'
 import { useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
@@ -255,7 +256,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     ? focusContextAtRegion(executionRows.filter(context => context.id === currentSurface.sessionId), currentReference, agentRegionExecution) : null)
   const showWorkspace = Boolean(projectLauncher || sourceChoices) || (workspaceOpen ?? Boolean(sourceSelection || projection || presentation?.unselected || presentation?.issue || selectedId))
   const selectedSessionIds = useMemo(() => selectedId ? [selectedId] : [], [selectedId])
-  const sessions = useAppStore(useShallow(state => selectedTab ? [] : selectedSessionIds.flatMap(id => { const session = sessionPresentationById(state.sessions).get(id); return session ? [session] : [] })))
+  const sessions = useAppStore(useShallow(state => selectedTab ? [] : selectedSessionIds.flatMap(id => { const session = uniqueSessionPresentation(state.sessions, id); return session ? [session] : [] })))
   // A Session Core still lists, with no Region occurrence at all: the reachable recovery is to give it one.
   // Placing it starts, stops, resumes and sends nothing; its own Region then owns any recovery.
   const placeless = !projection && !directoryIssue && presentation?.issue && !presentation.references.length &&
@@ -272,7 +273,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const creation = useMemo(() => focusAgentCreations(catalogue.sources, executionRows, config?.hosts), [catalogue.sources, executionRows, config?.hosts])
   const focusPmoSession = useAppStore(state => state.focusPmoSession)
   const storedFocusExecutionSession = useAppStore((state) => state.focusExecutionSession)
-  const selectOriginalContext = onSelectContext ?? storedFocusExecutionSession
   const executionTargets = useRef({ contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows })
   executionTargets.current = { contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows }
   const focusExecutionSession = useCallback((id: string, reference?: WorkbenchProjectionSelection) => {
@@ -281,14 +281,17 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const source = executionTargets.current.contexts.find(context => context.id === id)?.access
     if (source) { source.select(); return }
     const aliases = executionTargets.current.aliases.get(focusContextIdentityKey(executionTargets.current.ordinaryRows.find(context => context.id === id)?.hostId ?? '', id))
-    const current = useAppStore.getState()
-    const hasOriginalPosition = workbenchSelectionCatalog(current).locations.some(location => {
-      const region = current.tabs[location.tabId]?.regions[location.regionId]
-      return (region?.kind === 'agent' || region?.kind === 'terminal') && region.sessionId === id
-    })
-    if (!reference && !hasOriginalPosition && aliases) { aliases.select(); return }
-    selectOriginalContext(id, reference)
-  }, [clearReveal, selectOriginalContext, dismissProjectLauncher])
+    if (!reference && aliases) {
+      const current = useAppStore.getState()
+      const hasOriginalPosition = workbenchSelectionCatalog(current).locations.some(location => {
+        const region = current.tabs[location.tabId]?.regions[location.regionId]
+        return (region?.kind === 'agent' || region?.kind === 'terminal') && region.sessionId === id
+      })
+      if (!hasOriginalPosition) { aliases.select(); return }
+    }
+    if (onSelectContext) onSelectContext(id, reference)
+    else storedFocusExecutionSession(id, reference, { placeRunning: !directoryIssue })
+  }, [clearReveal, onSelectContext, storedFocusExecutionSession, directoryIssue, dismissProjectLauncher])
   const selectTimelineContext = useCallback((context: import('../lib/focus-context').FocusContext) => {
     if (context.access) { dismissProjectLauncher(); clearReveal(); context.access.select(); return }
     focusExecutionSession(context.id)
@@ -1099,13 +1102,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         </div>
         : presentation?.issue || directoryIssue
           ? <div className="global-session-workspace__empty focus-location-recovery">
-            <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
+            {placeless ? <FocusUnplacedSession key={placeless.id} session={placeless}
+              name={ordinaryRows.find(row => row.id === placeless.id)?.name ?? placeless.label}
+              issue={presentation!.issue!} retainedTab={Boolean(tabForFocusedSession(tabs, placeless.id))}
+              hasWorkspace={Boolean(workspaceForSession(config, placeless, scratchTopicsForConfig(config, topicSnapshots)))}
+              onOpen={() => openPlaceless(placeless.id)} /> : <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
               step: 'Focus work surface', mode: directoryIssue ?? presentation!.issue!,
-              restore: placeless
-                ? `${placeless.runUnobserved ? 'The current Run state is unknown.' : `Its Run is ${placeless.processState}.`} Open the original conversation in a new Tab to read its history and review recovery. This only opens a view; its Session, Run and drafts are unchanged.`
-                : 'Choose a confirmed location. The original Session and work surfaces are retained.'
-            } }} actions={placeless ? <Button type="button" data-focus-open-placeless=""
-              onClick={() => openPlaceless(placeless.id)}>Open in a new Tab</Button> : null} />
+              restore: 'Choose a confirmed location. The original Session and work surfaces are retained.'
+            } }} />}
             {presentation?.references.length ? <div className="focus-location-choices" aria-label="Choose Focus location">{presentation.references.map(reference => {
               const layout = layouts[reference.displayWorkspaceId]
               const groupIndex = layout ? groupIds(layout.root).indexOf(reference.groupId) : -1

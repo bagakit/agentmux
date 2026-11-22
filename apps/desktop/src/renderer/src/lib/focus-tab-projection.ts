@@ -1,5 +1,5 @@
 import { selectSpatialCatalog } from '@agentmux/core/spatial-graph'
-import { workbenchSurfaces, type WorkbenchNavigationTabs, type WorkbenchTab } from './workbench-tabs'
+import { workbenchSurfaces, type WorkbenchNavigationTab, type WorkbenchNavigationTabs } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { AgentFocusContext } from './agent-focus'
@@ -99,10 +99,10 @@ export function executionFocusPresentation(
 }
 
 /** Resolve the durable Tab that owns a focused execution session. */
-export function tabForFocusedSession(
-  tabs: Readonly<Record<string, WorkbenchTab>>,
+export function tabForFocusedSession<T extends WorkbenchNavigationTab>(
+  tabs: Readonly<Record<string, T>>,
   sessionId: string | null
-): WorkbenchTab | null {
+): T | null {
   if (!sessionId) return null
   // isSessionSurface is the SSOT for "agent-or-terminal": routing through it means a sixth
   // session-bearing surface kind added to WorkbenchSurface would break this call site at compile

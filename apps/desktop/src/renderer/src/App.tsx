@@ -397,8 +397,8 @@ function DesktopApp() {
     return true
   }, [workbenchSpaceSelection])
   const selectFocusContext = useCallback((id: string, reference?: WorkbenchProjectionSelection) => {
-    setFocusWorkfaceView(useAppStore.getState().focusExecutionSession(id, reference) ? 'tab' : 'unconfirmed')
-  }, [])
+    setFocusWorkfaceView(useAppStore.getState().focusExecutionSession(id, reference, { placeRunning: !spatialDirectory.issue }) ? 'tab' : 'unconfirmed')
+  }, [spatialDirectory.issue])
   const focusRegionOnly = focusWorkfaceView === 'region'
   // The exact main choice survives closing only its Focus presentation.
   const mainFocus = useMemo(() => mainFocusPresentation(workbenchSpaceSelection, tabs, surveyCatalog, selectFocusReference, focusRegionOnly ? 'region' : 'tab'),
