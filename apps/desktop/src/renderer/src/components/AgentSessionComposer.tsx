@@ -36,7 +36,7 @@ import {
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
 import { useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
-import { originalInputDeliveryConfirmed } from '@agentmux/client-ui/input-receipt-projection'
+import { originalInputDeliveryConfirmed } from '@agentmux/core/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { AgentComposer, type AgentComposerProps } from '@agentmux/client-ui/components/AgentComposer'

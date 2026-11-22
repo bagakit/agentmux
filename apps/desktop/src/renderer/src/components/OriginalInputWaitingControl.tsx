@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AgentInputSubmissionReceipt, AgentInputWaitRef, AgentInputWaitStopReceipt, AgentPromptInputKey } from '@agentmux/core'
 import { agentPromptInputId } from '@agentmux/core/prompt-condition'
-import { originalInputCanRejoin } from '@agentmux/client-ui/input-receipt-projection'
+import { originalInputCanRejoin } from '@agentmux/core/input-receipt-projection'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { api } from '../lib/api'

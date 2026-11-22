@@ -6,7 +6,7 @@ import type { AgentInputMoteSource, AgentInputSubmissionReceipt, AgentMuxAgentSe
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { agentPromptCondition, agentPromptNotApplied, validateAgentPromptCondition } from '@agentmux/core/prompt-condition'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
-import { originalInputCanRejoin, projectInputReceipt } from '@agentmux/client-ui/input-receipt-projection'
+import { originalInputCanRejoin, projectInputReceipt } from '@agentmux/core/input-receipt-projection'
 import { ClientDeliveryDiagnostics, startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { deliveryOutcome, errorMessage } from './delivery'
 import type { createLocalDrafts, PromptAttempt } from './local-drafts'

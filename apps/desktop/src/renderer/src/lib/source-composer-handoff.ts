@@ -6,7 +6,7 @@ import { spaceMountKey } from '../../../shared/space-mount'
 import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentSteerQueueEntry } from '../store'
 import { originalSourceInputOwnerKey } from './original-space-navigation'
-import { projectInputReceipt } from '@agentmux/client-ui/input-receipt-projection'
+import { projectInputReceipt } from '@agentmux/core/input-receipt-projection'
 
 type RecordValue = Record<string, unknown>
 const record = (value: unknown): value is RecordValue => Boolean(value && typeof value === 'object' && !Array.isArray(value))
