@@ -32,7 +32,7 @@
 | --- | --- |
 | 来源适配 | [`conversation-timeline`](../../packages/core/src/conversation-timeline.ts) 将 SDK 的 native page 与 captured timeline 按完整来源身份直接索引，保留 source Host、来源顺序与 writer 版本。重复身份保留首次顺序与最后一条原记录。Provider 解释各自的原生协议。 |
 | 纯语义流 | [`projectConversationStream`](../../packages/conversation/src/conversation-stream.ts) 消费已接受的 `ConversationSourceRecord`，统一事件、作者、关系、版本、覆盖与部分顺序，返回的记录保留原对象与版本。包可在浏览器或 Node 运行，数据来源和读取范围由调用方提供。 |
-| 读取协调 | [`conversation-reader`](../../packages/core/src/conversation-reader.ts) 持有来源读取、cut、分页及临时阅读窗，把带版本的源记录直接交给语义流，不从 page／timeline 还原后再造记录或重算版本。scope、frontier 与分页位置的相等比较复用 `conversationValuesEqual` 的 canonical value 语义，不为纯比较生成内容摘要；记录与事件的版本校验、签名续读资格仍在协议边界执行。页预算在本次读取内累计已接受条目的 JSON 字节与分隔符，候选保留游标与 envelope 大小，不逐项重编码整个已接受前缀；最终的完整页仍执行字节预算与严格解析。 |
+| 读取协调 | [`conversation-reader`](../../packages/core/src/conversation-reader.ts) 持有来源读取、cut、分页及临时阅读窗，把带版本的源记录直接交给语义流，不从 page／timeline 还原后再造记录或重算版本。scope、frontier 与分页位置的相等比较复用 `conversationValuesEqual` 的 canonical value 语义，不为纯比较生成内容摘要；记录与事件的版本校验、签名续读资格仍在协议边界执行。语义流在原记录对象与完整事件事实一致时复用已确认的事件版本。分页用完整条目的已知 JSON 字节数、固定包装和分隔符计入预算，大小记录随被引用的对象回收；最终的完整页仍执行字节预算与严格解析。 |
 | 公共输送 | [`conversation-changes`](../../packages/core/src/conversation-changes.ts) 校验并组装完整的版本化窗口；尚未收齐的 wire fragment 不表示语义节点处于半开状态。 |
 | 客户端消费 | Desktop、Mobile 与 Connectors 消费同一公共 Reader；`projectConversationWindow` 只适配已接受的事件，不重判关联、作者或顺序。 |
 
