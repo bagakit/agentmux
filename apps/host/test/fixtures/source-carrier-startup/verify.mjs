@@ -224,13 +224,15 @@ async function seedSession(place, sid, output, capability) {
     (k) => k.startsWith("AGENTMUX_") || k === "HOME" || k === "CODEX_HOME",
   );
   const saved = new Map(names.map((k) => [k, process.env[k]]));
+  let owner;
   try {
     for (const k of names) process.env[k] = place.env[k];
-    remoteClient = new core.AgentMuxClient({
-      store: new core.AgentMuxFileAgentSessionStore(place.store),
+    owner = await core.startHeadlessAgentMux({
+      socketPath: place.socket,
+      stateDirectory: place.state,
     });
-    await remoteClient.connect();
-    const run = await remoteClient.createTerminal({
+    await owner.client.connectRuntime();
+    const run = await owner.client.createTerminal({
       workspacePath: place.workspace,
       command: output ? process.execPath : "/bin/cat",
       args: output
@@ -268,8 +270,7 @@ async function seedSession(place, sid, output, capability) {
     );
     return run;
   } finally {
-    await remoteClient?.dispose();
-    remoteClient = undefined;
+    await owner?.stop();
     for (const [k, v] of saved)
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
@@ -323,9 +324,7 @@ async function seedExecution(place, bindingId) {
   );
   return { key, expected };
 }
-let remoteClient,
-  sourceClient,
-  originalRun,
+let originalRun,
   source,
   remote,
   sourceHost,
@@ -406,7 +405,7 @@ try {
             "runtime.replay-watch",
             "runtime.invoke/readAgentSession",
             "runtime.invoke/runtimeSubject",
-            "runtime.invoke/resizeTerminal",
+            "runtime.invoke/resizeAgent",
           ],
         }],
       },
@@ -1085,7 +1084,8 @@ try {
     );
     assert.equal(attached.run.pid, originalRun.pid);
     assert.equal(attached.run.runId, originalRun.runId);
-    const size = await member.resizeTerminal(
+    const size = await member.resizeAgent(
+      target.agentSessionId,
       target.expectedRun,
       generation === 1 ? 137 : 149,
       generation === 1 ? 37 : 41,
@@ -1261,19 +1261,13 @@ try {
         rpc: remoteHost.rpc,
         connectOnDemand: true,
       });
-      await cleanupClient.stopTerminal({ runId: originalRun.runId });
-      const ended = await cleanupClient.readRunReplay(
-        { runId: originalRun.runId },
-        0,
-        "raw",
-      );
-      assert.equal(ended.run.runId, originalRun.runId);
-      assert.notEqual(ended.run.state, "running");
-      receipt.originalRunCleanup = {
-        sameRun: ended.run.runId,
-        state: ended.run.state,
-      };
-      await cleanupClient.dispose();
+      try {
+        const stopped = await cleanupClient.stopAgent(receipt.original.sid, { runId: originalRun.runId });
+        assert.equal(stopped.agentSessionId, receipt.original.sid);
+        assert.equal(stopped.expectedRun.runId, originalRun.runId);
+        assert(stopped.stages.some(stage => stage.stage === "retire-commit" && stage.outcome === "ok"));
+        receipt.originalRunCleanup = { sameRun: stopped.expectedRun.runId, stop: stopped.runtime.stop };
+      } finally { await cleanupClient.dispose(); }
     } catch (error) {
       (receipt.cleanupErrors ??= []).push(error.message);
     }
@@ -1290,7 +1284,6 @@ try {
     } catch (error) {
       (receipt.cleanupErrors ??= []).push(error.message);
     }
-  if (remoteClient) await remoteClient.dispose().catch(() => {});
   const runPids = [originalRun?.pid, receipt.localActor?.pid].filter(
     Number.isInteger,
   );
