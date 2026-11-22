@@ -6,5 +6,5 @@ export default defineConfig({
     return loaded === source ? null : loaded
   } }],
   resolve: { alias: sourceAliases.map(({ find, replacement }) => ({ find: new RegExp('^' + find.replace(/[.+?^${}()|[\]\\]/gu, '\\$&').replace('*', '(.*)') + '$', 'u'), replacement: replacement.replace('*', '$1') })) },
-  test: { include: ['apps/host/test/goal-cross-host-product.test.ts'], maxWorkers: 1, fileParallelism: false, testTimeout: 60_000, hookTimeout: 30_000 }
+  test: { setupFiles: ['apps/host/test/helpers/goal-cross-host-listener.setup.ts'], include: ['apps/host/test/goal-cross-host-product.test.ts'], maxWorkers: 1, fileParallelism: false, testTimeout: 60_000, hookTimeout: 30_000 }
 })
