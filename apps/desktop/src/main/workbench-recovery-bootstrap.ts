@@ -61,9 +61,18 @@ export async function recoverWorkbenchBeforeLoad(options: Options): Promise<Work
     if (!generation?.coverage) return retain('DESKTOP_RECOVERY_COVERAGE_UNCONFIRMED')
     generationId = generation.generationId; coverage = generation.coverage
     const selectors = coverage.filter(member => member.sourceId === sourceId).map(({ sourceId, memberId }) => ({ sourceId, memberId }))
-    operationId = 'desktop-bootstrap-' + recoveryDigest(JSON.stringify({ generationId, manifestHash: generation.manifestHash, selectors }))
-    const request = { operationId, generationId, manifestHash: generation.manifestHash, selectors }
-    const prepared = owner ? await owner.recovery.restorePreflight(request) : (await rpc!.call('storage.restore.preflight', request)).operation
+    const base = 'desktop-bootstrap-' + recoveryDigest(JSON.stringify({ generationId, manifestHash: generation.manifestHash, selectors }))
+    const preflight = async (id: string) => {
+      const request = { operationId: id, generationId: generation.generationId, manifestHash: generation.manifestHash, selectors }
+      return owner ? await owner.recovery.restorePreflight(request) : (await rpc!.call('storage.restore.preflight', request)).operation
+    }
+    operationId = base
+    let prepared = await preflight(operationId)
+    for (let attempt = 1; prepared.state === 'complete'; attempt++) {
+      if (!(await Promise.all(absent.map(member => missing(member.target)))).some(Boolean)) return { state: 'unchanged' }
+      operationId = `${base}-${attempt}`
+      prepared = await preflight(operationId)
+    }
     if (prepared.state === 'unavailable' || prepared.state === 'unknown') return retain('DESKTOP_RECOVERY_PREPARATION_UNAVAILABLE')
     const applied = owner ? await owner.recovery.restoreApply(operationId) : (await rpc!.call('storage.restore.apply', { operationId })).operation
     if (applied.state !== 'complete') return retain('DESKTOP_RECOVERY_RESULT_UNCONFIRMED')
