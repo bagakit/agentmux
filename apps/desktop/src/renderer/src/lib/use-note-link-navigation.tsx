@@ -9,7 +9,7 @@ import type { NoteFileTarget } from './file-document-consumers'
 import { canvasSharedObservation } from './note-canvas-model'
 
 type Resolution = Extract<NotebookResolveResult, { mode: 'resolve' }>
-type Request = { link: NoteLinkOpenRequest; result?: Resolution; issue?: string; busy: boolean }
+type Request = { link: NoteLinkOpenRequest; select?: NoteLinkTarget; result?: Resolution; issue?: string; busy: boolean }
 
 /** Opening consumes the same original lookup as completion. It never writes a read-only source. */
 export function useNoteLinkNavigation(onOpen: (page: NotebookPage, blockId?: string, signal?: AbortSignal) => void | Promise<void>, catalog?: NotebookState | null, active = true,
@@ -25,7 +25,7 @@ export function useNoteLinkNavigation(onOpen: (page: NotebookPage, blockId?: str
     const cancel = new AbortController(), intent = ++generation.current
     controller.current = cancel
     const pending = () => !cancel.signal.aborted && current.current.active && intent === generation.current
-    setRequest({ link, busy: true })
+    setRequest({ link, select, busy: true })
     try {
       let target = link.target, resolution: Resolution | undefined
       if (!target) {
@@ -33,7 +33,7 @@ export function useNoteLinkNavigation(onOpen: (page: NotebookPage, blockId?: str
         if (!pending()) return
         if (result.mode !== 'resolve') throw new Error('The original Note lookup returned another request mode. The query is retained.')
         resolution = result
-        if (result.result.status !== 'resolved') { setRequest({ link, result, busy: false }); return }
+        if (result.result.status !== 'resolved') { setRequest({ link, select, result, busy: false }); return }
         target = result.result.target
       }
       const observed = resolution?.candidates.find(page => page.noteId === target!.noteId)
@@ -58,7 +58,7 @@ export function useNoteLinkNavigation(onOpen: (page: NotebookPage, blockId?: str
       if (!link.target && current.current.onResolved && !current.current.onResolved(link, target)) throw new Error('The original link changed while choosing its target. Your later draft is kept; choose its current link again.')
       await current.current.onOpen(page, target.blockId, cancel.signal)
       if (pending()) setRequest(null)
-    } catch (error) { if (pending()) setRequest({ link, busy: false, issue: presentError(error) }) }
+    } catch (error) { if (pending()) setRequest({ link, select, busy: false, issue: presentError(error) }) }
   }, [])
   const dialog = request ? <section className="note-link-lookup" role="dialog" aria-label="Open original Note link">
     <div className="note-link-lookup__heading"><strong>{`[[${request.link.text}]]`}</strong><button type="button" className="note-text-button" onClick={close}>Close</button></div>
@@ -68,7 +68,7 @@ export function useNoteLinkNavigation(onOpen: (page: NotebookPage, blockId?: str
         <strong>{page.title}</strong><small>{page.notebookId} · {page.resource.path}</small></button>)}
       {request.result?.observation?.status === 'read' && request.result.blocks.map(block => <button type="button" className="note-link-option" key={block.blockId}
         onClick={() => { void openLink(request.link, { noteId: request.result!.observation!.noteId, blockId: block.blockId }) }}><strong>{block.text || 'Empty block'}</strong><small>{block.type} · {block.blockId}</small></button>)}
-      <button type="button" className="note-text-button" onClick={() => { void openLink(request.link) }}>Retry original link</button>
+      <button type="button" className="note-text-button" onClick={() => { void openLink(request.link, request.select) }}>Retry original link</button>
       <p className="note-scope">The source and your current draft are kept. New pages remain available from the original New page action.</p>
     </>}
   </section> : null
