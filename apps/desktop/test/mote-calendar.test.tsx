@@ -89,6 +89,18 @@ async function openForm() {
 
 describe('Mote calendar original schedule consumer', () => {
 
+
+  it('focuses the calendar arrangement that was clicked', async () => {
+    const first = saved('earlier', { prompt: 'Review earlier evidence', nextCheckAt: now + 60000 })
+    const selected = saved('selected', { prompt: 'Review selected evidence', nextCheckAt: now + 120000 })
+    await owner([first, selected])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const target = () => dom.container.querySelector<HTMLButtonElement>('[data-calendar-schedule-id="selected"]')
+    await vi.waitFor(() => expect(target()).toBeTruthy())
+    await act(async () => target()!.click())
+    await vi.waitFor(() => expect(dom.container.querySelector('.mote-calendar__highlight')?.textContent).toContain('Review selected evidence'))
+  })
+
   it('shows the fifth confirmed history row while the first schedule read is held', async () => {
     const held = Promise.withResolvers<void>()
     const ids = ['01-held', '02-ready', '03-ready', '04-ready', '05-ready']

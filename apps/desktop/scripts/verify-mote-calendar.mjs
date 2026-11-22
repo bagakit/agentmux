@@ -69,6 +69,8 @@ export async function verifyMoteCalendar(subject = 'all') {
     { file: 'apps/desktop/src/renderer/src/lib/schedule-controller.ts', name: 'disconnect-subscription', from: 'await api.schedule.subscribe(request.params)',
       to: 'await Promise.reject(new Error("Subscription request disconnected"))', filter: subscriptionFilter }
   ] : [
+    { file: component('MoteCalendarEvents'), name: 'calendar-ignores-selected-arrangement', from: 'if (focusOccurrence) {',
+      to: 'if (false) {', filter: 'focuses the calendar arrangement that was clicked' },
     { file: component('MoteCalendarEvents'), name: 'held-history-blocks-other-schedules', from: 'Math.min(4, reads.length)',
       to: '1', filter: 'shows the fifth confirmed history row' },
     { file: 'apps/desktop/src/renderer/src/lib/mote-calendar-receipts.ts', name: 'drop-earlier-page-count', from: 'match.count += part.count', to: 'match.count = part.count', filter: 'counts earlier recorded inputs across summary pages' },
