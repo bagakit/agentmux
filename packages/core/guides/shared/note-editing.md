@@ -36,7 +36,7 @@ math uses $$ delimiter lines. Escape literal dollars or use inline/fenced code. 
 formula source and anchors when editing; render failures do not invalidate saved source.
 Previews are client projections and are not stored SVG/HTML or graphical-editing receipts.
 
-Images use ![alternative text](relative/path "title"); attachments use ordinary Markdown links.
+For a relative image, write `![alternative text](relative/path "title")`. Use ordinary Markdown links for attachments.
 Relative resources belong to the original Note file directory, including shared and Graph views.
 Read file import --help to create binary attachments through the original Files owner before
 referencing the returned resource; Agent-session upload is a different attachment destination.

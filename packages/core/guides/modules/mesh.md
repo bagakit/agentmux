@@ -9,12 +9,12 @@ physical path are separate from a Core Runtime, Node publication, device permiss
 and the signed `adoptedRoute` business delegation chain. A network hop does not
 become a business signer, local user or managed Agent.
 
-[inspect settings](../protocol.md "amux:generated command:settings.mesh.inspect")
-[configure settings](../protocol.md "amux:generated command:settings.mesh.configure")
-[inspect network](../protocol.md "amux:generated command:mesh.inspect")
-[select ingress](../protocol.md "amux:generated command:mesh.link")
-[share a peer code](../protocol.md "amux:generated command:mesh.code")
-[read a peer code](../protocol.md "amux:generated command:mesh.code.read")
+[inspect settings](../../dist/agentmux-cli-commands.js "amux:generated command:settings.mesh.inspect")
+[configure settings](../../dist/agentmux-cli-commands.js "amux:generated command:settings.mesh.configure")
+[inspect network](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.inspect")
+[select ingress](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.link")
+[share a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code")
+[read a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code.read")
 
 Settings belong to this original Core’s state directory. Read its full current
 configuration and revision, then save `{expectedRevision,operationId,configuration}`
