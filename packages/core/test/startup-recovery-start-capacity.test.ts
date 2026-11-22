@@ -137,7 +137,7 @@ it('paces same-dependency automatic Starts, preserving original operations and i
 
 it('observes the original dispatched Start when its acknowledgement is unknown', async () => {
   const held = Promise.withResolvers<void>()
-  const { fixture, hosted, request, holdFirst, oldRun, starts, startedIds, observations } = await capacityFixture(
+  const { core, fixture, hosted, request, holdFirst, oldRun, starts, startedIds, observations } = await capacityFixture(
     ['first', 'unknown'],
     async id => {
       if (id === 'first') await held.promise
@@ -156,6 +156,13 @@ it('observes the original dispatched Start when its acknowledgement is unknown',
     continuity: { operationId: original.operationId, supervision: { attemptCount: 0 } }
   })
 
+  const status = core.kernel.status
+  core.kernel.status = async id => {
+    if (id === oldRun('unknown').runId && startedIds().includes('unknown')) {
+      throw new AgentMuxError('The old Run status wire is unavailable after Start dispatch', 'CTXMUX_DISCONNECTED')
+    }
+    return await status(id)
+  }
   held.resolve()
   await expect(first).resolves.toMatchObject({ kind: 'resumed' })
   const current = () => fixture.store.readMetadata('unknown')
