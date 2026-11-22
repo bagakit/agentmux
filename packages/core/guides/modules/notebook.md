@@ -45,7 +45,8 @@ Use `notebook apply` with the latest catalog revision and the original operation
 - `relocate-many` takes `libraryId` and `moves`. Each move has `noteId`, `from`, `resource` and the observed `revision`. All selected addresses are confirmed in one directory transaction. A changed file aborts the entire confirmation. The existing single `relocate` accepts `external: { libraryId, revision }` with the exact old `from`.
 - `copy` takes `mode`, `libraryId`, a new `noteId`, `title`, `notebookId`, destination `resource` and `source: { noteId, resource, revision }`. Use `duplicate` with an absent destination, or `adopt` with the exact conflicting file as both source and destination. The old Note keeps its links; the new Note has separate history.
 
-A resource contains `hostId`, `workspaceId`, `workspacePath` and its relative `path`. Keep the exact request on a lost reply and inspect it with `notebook inspect --operation-id ID`. The Desktop device preference is `settings get notes.autoConfirmMoves`; the default is manual confirmation.
+A resource contains `hostId`, `workspaceId`, `workspacePath` and its relative `path`. On a lost reply, `notebook inspect --operation-id ID` reports the copy's directory status and whether its Files write was confirmed.
+Retrying the same original copy can register its already present exact destination without writing it again. A known rejection permits a new selection. The Desktop device preference is `settings get notes.autoConfirmMoves`; the default is manual confirmation.
 
 The Daily date is a separate `journal-day` field in original Markdown. Read it
 as `journalDay` via `notebook scan`. To register that day, pass `journalDay`
