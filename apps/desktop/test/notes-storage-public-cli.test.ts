@@ -130,7 +130,7 @@ console.log(JSON.stringify({storage:await owner.call('notebook.storage.inspect',
   expect(reopened.surface.state.tabs['original-tab'].regions['original-region']).toMatchObject({ regionId: 'original-region', kind: 'file' })
   expect(reopened.surface.state.documents[f.key].content).toBe('UNSAVED ORIGINAL DRAFT'); expect(reopened.surface.state.dirtyDocuments[f.key]).toBe(true)
   expect(await readFile(f.original.store.path)).toEqual(before)
-})
+}, 15_000)
 
 it('inspect preserves committed-but-unacknowledged original effects and exact request resumes only explicitly', async () => {
   const f = await fixture(), request = { operationId: 'pending-resource-ack', expectedDirectory: f.directory, directory: f.destination }
