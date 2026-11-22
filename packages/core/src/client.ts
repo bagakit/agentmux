@@ -1850,7 +1850,6 @@ export class AgentMuxClient {
         evidence:{source:'agentmux',observedAt:Date.now()}})})
     this.messageNotificationsUnsubscribe = this.publisher.onStatusEvent(event => {
       if (event.type === 'agent-session') { this.messageNotifications.changed(event.session.agentSessionId); this.moteInputs.changed(event.session.agentSessionId) }
-      else if (event.type === 'agent-input' || event.type === 'agent-input-recorded') this.moteInputs.changed(event.type === 'agent-input' ? event.receipt.key.agentSessionId : event.agentSessionId)
       else if (event.type === 'connection-state' && event.state === 'restored') { void this.messageNotifications.restore(); void this.moteInputs.restore() }
     })
   }
@@ -8347,6 +8346,7 @@ export class AgentMuxClient {
     try {
       await this.messageQueue.recordInputSubmission(key, at)
       this.publisher.publish({ type: 'agent-input-recorded', agentSessionId: key.agentSessionId })
+      this.moteInputs.changed(key.agentSessionId)
     } catch (error) {
       this.publisher.publish({ type: 'agent-error', agentSessionId: key.agentSessionId, code: 'AGENT_INPUT_RECORDING_UNCONFIRMED', evidence: { source: 'agentmux', observedAt: Date.now(), run: { ...key.expectedRun } },
         message: `The original input claim is retained; mailbox recording is unconfirmed: ${error instanceof Error ? error.message : String(error)}` })
@@ -8498,6 +8498,7 @@ export class AgentMuxClient {
 
   private async publishInputReceipt(receipt: AgentInputSubmissionReceipt): Promise<void> {
     this.publisher.publish({ type: 'agent-input', receipt })
+    this.moteInputs.changed(receipt.key.agentSessionId)
     try {
       const saved = await this.messageQueue.inspectInput({ key: receipt.key })
       if (saved && (saved.intent.source.kind === 'message' || saved.intent.source.authorHuman === true)) {
