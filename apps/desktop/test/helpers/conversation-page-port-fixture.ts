@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { vi } from 'vitest'
@@ -13,11 +13,13 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../../test/fixture-v
 export async function conversationPagePortFixture(reference: { hostId: string; agentSessionId: string },
   source: AgentSessionHistoryPage['source'], read: AgentMuxClient['readSessionHistoryPage']) {
   const root = await mkdtemp(join(tmpdir(), 'amux-conversation-page-'))
+  const transcriptPath = join(root, 'native.jsonl')
+  await writeFile(transcriptPath, '')
   const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
   await store.compareAndSwap(null, { kind: 'agent', agentSessionId: reference.agentSessionId, providerId: source.providerId,
     executorId: source.providerId, hostId: reference.hostId, workspacePath: root, run: { runId: 'original-page-fixture-run' }, retiredRuns: [],
     hookBindingId: 'page-fixture-binding', hookToken: 'page-fixture-token', createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 1),
-    nativeHandle: { kind: 'provider', providerId: source.providerId, sessionId: source.nativeSessionId } })
+    nativeHandle: { kind: 'provider', providerId: source.providerId, sessionId: source.nativeSessionId, transcriptPath } })
   const client = new AgentMuxClient({ store }), closes: Array<() => unknown | Promise<unknown>> = []
   const checkpoint={agentSessionId:reference.agentSessionId,source,cursor:'original-page-cut'}
   const originalRead = client['readSessionHistoryPage'], originalChanges = client['nativeHistoryChangesPage']

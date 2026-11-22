@@ -20,10 +20,10 @@ export default defineConfig({ ...base,
     if (!actual.startsWith(root + '/') || actual.includes('/node_modules/')) return
     let loaded = source, applied: string | null = null
     if (path === owner && mutation && mutation !== 'ignore-resize-cause') {
-      const before = 'if (followRef.current.following || atLoadedTail || physicalTail) syncTailPosition()'
+      const before = 'if (followRef.current.following || atLoadedTail) { syncTailPosition(); return }'
       if (source.split(before).length !== 2) throw new Error('Missing exact original layout-tail gate')
-      const after = mutation === 'measure-detached-layout' ? 'syncTailPosition()'
-        : mutation === 'skip-detached-tail-transition' ? 'if (followRef.current.following) syncTailPosition()' : null
+      const after = mutation === 'measure-detached-layout' ? '{ syncTailPosition(); return }'
+        : mutation === 'skip-detached-tail-transition' ? 'if (followRef.current.following) { syncTailPosition(); return }' : null
       if (!after) throw new Error('Unknown original layout-tail mutation')
       loaded = source.replace(before, after); applied = mutation
     }

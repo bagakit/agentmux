@@ -784,18 +784,31 @@ describe('One Activity reading surface over public original-sequence windows', (
    }
    return handle
   })
+  const provider = client.providers.get('claude'), readPage = provider.readSessionHistoryPage!.bind(provider)
+  let releasePage!: () => void
+  const pageHeld = new Promise<void>(resolve => { releasePage = resolve })
+  if (delayed === 'exact view observation') vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => {
+   await pageHeld
+   return readPage(input)
+  })
   const reads = vi.mocked(api.conversation.readAgentConversation), readStart = reads.mock.calls.length
   const button = container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
   expect(button.textContent?.trim()).toBe('滚动到最新')
   try {
    await act(async () => button.click())
+   // Synchronize with the actual public read, independently of the withheld watch.
+   expect(reads.mock.calls[readStart]?.[0].nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
+   const opening = await reads.mock.results[readStart]!.value
+   if (delayed === 'exact view observation') {
+    expect(opening.coverage.flatMap(source => source.gaps).some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && gap.continuation)).toBe(true)
+    await act(async () => releasePage())
+   }
    await vi.waitFor(async () => {
     await flush({ pending: true })
     const body = container.querySelector('[data-native-record-id="record-1393"] .log-turn__body')
     expect(body?.textContent ?? '', 'The original latest body must render before observation settles').toContain('Reply 1393')
    }, { timeout: 2500 })
    expect(acceptedWindow().navigation.newer).toBeNull()
-   expect(reads.mock.calls[readStart]?.[0].nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
    if (delayed === 'exact view observation') await vi.waitFor(() => expect(observationPending).toBe(true))
    else expect(observe.mock.calls.slice(watchStart).every(([input]) => Boolean(input.view)), 'A known original source needs no discovery').toBe(true)
    const returned = acceptedWindow()
@@ -808,7 +821,48 @@ describe('One Activity reading surface over public original-sequence windows', (
     expect(body?.textContent ?? '').toContain('Reply 1401')
    })
    expect(acceptedWindow().id).toBe(returned.id)
-  } finally { release() }
+  } finally { releasePage(); release() }
+ })
+ it('returns to the original live source only when a delayed Earlier actually evicts its tail', async () => {
+  await writeEdgeHistory(1400); await render(compose())
+  const feed = container.querySelector<HTMLElement>('.activity-feed')!
+  markerGeometry(feed)
+  await scrollTo(feed, 9800)
+  const recordCount = () => inspectConversationConsumers(control).consumers[0]?.accepted?.recordCount ?? 0
+  for (let i = 0; i < 12 && recordCount() < 1200; i++) await click('Earlier')
+  expect(recordCount()).toBe(1200)
+  const before = acceptedWindow()
+  expect(before.navigation.newer).toBeNull()
+  await scrollTo(feed, 7500)
+  let finish!: () => void
+  const pause = new Promise<void>(resolve => { finish = resolve })
+  let pending = false
+  const inspect = vi.mocked(api.conversation.readAgentConversation), original = inspect.getMockImplementation()!
+  inspect.mockImplementation(async (...args) => {
+   const page = await original(...args)
+   if (!pending && args[0].cursor && page.window.id === before.id && page.window.revision > before.revision) { pending = true; await pause }
+   return page
+  })
+  try {
+   const earlier = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Earlier')!
+   await act(async () => earlier.click())
+   await vi.waitFor(() => expect(pending).toBe(true))
+   const reads = inspect.mock.calls.length
+   await scrollTo(feed, 9800)
+   expect(inspect.mock.calls).toHaveLength(reads)
+   expect(container.textContent).toContain('Reply 1393')
+   expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).toBeNull()
+   await act(async () => finish())
+   await flush()
+   await vi.waitFor(() => {
+    const accepted = inspectConversationConsumers(control).consumers.find(item => item.gates.enabled)?.accepted
+    expect(accepted?.id).toBeTruthy()
+    expect(accepted?.id).not.toBe(before.id)
+    expect(container.textContent).toContain('Reply 1393')
+    expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).toBeNull()
+   })
+   expect(inspect.mock.calls.slice(reads).some(([input]) => !input.cursor && !input.view && !input.record && !input.anchor)).toBe(true)
+  } finally { finish() }
  })
  it('cancels a superseded pending older page after explicit Current and rejects its late original result', async () => {
   await writeFile(transcript, Array.from({ length: 1400 }, (_, n) => JSON.stringify(record(n))).join('\n') + '\n')

@@ -115,9 +115,6 @@ it('measures a growing loaded tail after Find stops following, then leaves later
 
 it('keeps an upward reader and original selection without measuring on continuing output', async () => {
   await render(originalItems)
-  const disclosure = container.querySelector<HTMLDetailsElement>('[data-submission-id="original-input"] .message-disclosure')
-  expect(disclosure).not.toBeNull()
-  await act(async () => { disclosure!.open = true; disclosure!.dispatchEvent(new Event('toggle')) })
   const view = geometry()
   // Consume the original programmatic mark, then deliver a real upward scroll.
   await view.scroll(600); await view.scroll(100)
@@ -138,9 +135,6 @@ it('keeps an upward reader and original selection without measuring on continuin
 
 it('rechecks the loaded tail after real resize clamps a detached reader, preserving selection and detached intent', async () => {
   await render(originalItems)
-  const disclosure = container.querySelector<HTMLDetailsElement>('[data-submission-id="original-input"] .message-disclosure')!
-  expect(disclosure).not.toBeNull()
-  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
   const view = geometry()
   await view.scroll(600); await view.scroll(100)
   expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).not.toBeNull()
@@ -158,6 +152,7 @@ it('rechecks the loaded tail after real resize clamps a detached reader, preserv
   const changes = vi.mocked(api.conversation.readConversationChanges).mock.calls.length
   view.tailRect.mockClear(); view.writes.length = 0; view.setHeight(450)
   await resize()
+  expect(inspectConversationConsumers(reference).consumers[0]).toMatchObject({ error: null, sourceError: null, observationError: null })
   expect(view.feed.scrollTop).toBe(50)
   expect(view.tailRect.mock.calls.length).toBeGreaterThan(0)
   expect(container.querySelector('[data-message-tool-control="jump-to-latest"]')).toBeNull()

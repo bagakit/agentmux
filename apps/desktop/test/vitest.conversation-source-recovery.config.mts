@@ -17,8 +17,8 @@ const edits: Record<string, { owner: string; from: string; to: string }> = {
     from: 'const needsReturnToLatest = showJump && (!atLoadedTail || readingWindow.currentOutside) || readingWindow.historical || readingWindow.held || Boolean(readingWindow.error)',
     to: 'const needsReturnToLatest = showJump && (!atLoadedTail || readingWindow.currentOutside) || readingWindow.historical || Boolean(readingWindow.error)' },
   'current-without-latest-read': { owner: activity,
-    from: 'if (readingWindow.historical || readingWindow.newerOutside || readingWindow.held || readingWindow.error) {',
-    to: 'if (readingWindow.historical || readingWindow.newerOutside || readingWindow.held) {' },
+    from: 'if (readingWindow.historical || readingWindow.held || readingWindow.error) {',
+    to: 'if (readingWindow.historical || readingWindow.held) {' },
   'retry-as-latest': { owner: view,
     from: ': operation.current(retryOperation.current.kind, retryOperation.current.selection, Boolean(value.observationError))',
     to: ": operation.current('latest', {}, Boolean(value.observationError))" }
@@ -30,6 +30,7 @@ const cases = [
   'keeps an explicit current recovery behind the original focus admission after a source rewrite',
   'does not execute a failed-cut current action while its original Activity consumer is hidden',
   'keeps a protected historical selection on Latest until its original Range is cleared',
+  'returns to the original live source only when a delayed Earlier actually evicts its tail',
   'cancels a superseded pending older page after explicit Current and rejects its late original result',
   'returns to an appended loaded tail without creating a false gap or another read',
   'keeps a latest action for a held-only current window and uses a real current read after the Range is cleared'

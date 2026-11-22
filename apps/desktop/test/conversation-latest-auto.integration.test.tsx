@@ -572,7 +572,7 @@ it('an opened current window at the bottom stays quiet, and returning to its loa
  expect(currentButton()).toBeNull()
 })
 
-it.each(['button', 'scroll'] as const)('a later return via %s supersedes the Earlier reply and keeps new original prose in the viewport', async action => {
+it.each(['button', 'scroll', 'scroll then read earlier again'] as const)('a return via %s reuses the in-flight Earlier window and respects the last reading position', async action => {
  await writeFile(transcript, Array.from({ length: 150 }, (_, index) => JSON.stringify(record(index))).join('\n') + '\n')
  expectedTranscript = await readFile(transcript)
  const measure = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
@@ -596,10 +596,28 @@ it.each(['button', 'scroll'] as const)('a later return via %s supersedes the Ear
   expect(sample()?.historical).toBe(false)
   expect(viewport().scrollTop).toBe(600)
   expect(currentButton()).not.toBeNull()
+  const originalView = sample()?.accepted?.id
+  expect(originalView).toBeTruthy()
+  const count = consumerRequests.length
+  const lastRow = container.querySelector('[data-native-record-id="original-149"]')
+  expect(lastRow).not.toBeNull()
   if (action === 'button') await act(async () => currentButton()!.click())
   else await followAt(extent - viewportHeight)
+  expect(currentButton()).toBeNull()
+  if (action === 'scroll then read earlier again') await followAt(400)
   await act(async () => release())
   await waitReading(() => expect(sample()?.inFlight).toBe(false))
+  expect(consumerRequests.slice(count).filter(input => !input.cursor && !input.view && !input.anchor && !input.record),
+   'returning to a loaded tail must not reopen latest').toEqual([])
+  expect(sample()?.accepted?.id).toBe(originalView)
+  expect(ids()).toHaveLength(150)
+  expect(container.querySelector('[data-native-record-id="original-149"]')).toBe(lastRow)
+  if (action === 'scroll then read earlier again') {
+   expect(viewport().scrollTop).toBeLessThan(extent - viewportHeight - 200)
+   expect(currentButton()).not.toBeNull()
+   return
+  }
+  expect(currentButton()).toBeNull()
   await publishReadable(150, 2)
   const body = container.querySelector<HTMLElement>('[data-native-record-id="original-151"] .log-turn__body')!
   expect(body.textContent).toContain('Original reply 151')
@@ -687,6 +705,21 @@ it('actual ResizeObserver callbacks hide at the tail without scroll or page chan
  await publishReadable(60, 2)
  expect(ids().at(-1)).toBe('original-61'); expect(viewport().scrollTop, 'geometry updates do not resume the original detached follow intent').toBe(300)
  expect(currentButton()).not.toBeNull()
+})
+
+it('hides the control at the readable tail after resize even with earlier anchor space below it', async () => {
+ await render(); await followAt(900); await followAt(300)
+ expect(currentButton()).not.toBeNull()
+ const tail = viewport().querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+ tail.getBoundingClientRect = () => rect(900 - viewport().scrollTop, 0)
+ const space = viewport().querySelector<HTMLElement>('[data-conversation-reading-space]')!
+ space.style.height = '600px'
+ const before = consumerRequests.length
+ await resizeReadingViewport()
+ expect(viewport().scrollHeight - viewport().scrollTop - viewport().clientHeight).toBe(600)
+ expect(tail.getBoundingClientRect().top).toBe(viewport().clientHeight)
+ expect(currentButton()).toBeNull()
+ expect(consumerRequests).toHaveLength(before)
 })
 
 it('a detached loaded tail accepts the complete append without silently granting follow', async () => {

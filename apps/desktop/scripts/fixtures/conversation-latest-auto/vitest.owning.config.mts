@@ -45,6 +45,8 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   if (mutation && !viewMutations.has(mutation) && file === resolve(root, 'apps/desktop/src/renderer/src/components/ActivityView.tsx')) {
    const replacements: Record<string, [string, string]> = {
     'transient-visibility': ['const needsReturnToLatest = showJump && (!atLoadedTail || readingWindow.currentOutside) || readingWindow.historical', 'const needsReturnToLatest = conversationReading?.opened || showJump || readingWindow.historical || readingWindow.newerOutside'],
+    'reload-in-flight-earlier': ['if (readingWindow.historical || readingWindow.held || readingWindow.error) {', 'if (readingWindow.loadingEarlier || readingWindow.historical || readingWindow.held || readingWindow.error) {'],
+    'physical-resize-tail': ['scrollHeight: feedEl.scrollHeight - anchorSpace', 'scrollHeight: feedEl.scrollHeight'],
     'loaded-return-refresh': ['} else jumpToLatest()', '} else readingWindow.showCurrent()'],
     'disable-automatic-latest': ['readingWindow.showLatestAutomatically()', 'void 0 /* Source mutation: no automatic current catch-up */']
    }
