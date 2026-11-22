@@ -67,8 +67,8 @@ function focusNavigation(state = useAppStore.getState()) {
     session: state.agentFocus.execution.sessionId }
 }
 
-function sameNavigation(owner: LauncherOpen) {
-  const current = focusNavigation(), original = owner.navigation
+function sameNavigation(owner: LauncherOpen, current = focusNavigation()) {
+  const original = owner.navigation
   return current.surface === original.surface && current.view === original.view &&
     sameSpatialValue(current.choice, original.choice) && current.session === original.session
 }
@@ -78,8 +78,11 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
   const current = useRef<LauncherOpen | undefined>(undefined)
   const update = useCallback((value?: LauncherOpen) => { current.current = value; setOpened(value) }, [])
   const dismiss = useCallback(() => update(), [update])
-  useEffect(() => useAppStore.subscribe(() => {
-    if (current.current && !sameNavigation(current.current)) dismiss()
+  useEffect(() => useAppStore.subscribe((state, previous) => {
+    if (!current.current || (state.mainSurface === previous.mainSurface && state.focusView === previous.focusView &&
+      state.workbenchSpaceSelection === previous.workbenchSpaceSelection &&
+      state.agentFocus.execution.sessionId === previous.agentFocus.execution.sessionId)) return
+    if (!sameNavigation(current.current, focusNavigation(state))) dismiss()
   }), [dismiss])
   const canContinue = (owner: LauncherOpen) => current.current === owner && sameNavigation(owner)
   function back() {
@@ -87,10 +90,10 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
     dismiss()
     if (trigger?.isConnected) trigger.focus({ preventScroll: true })
   }
-  function select(target: FocusLauncherTarget, owner: LauncherOpen) {
+  function select(target: FocusLauncherTarget, owner: LauncherOpen, candidates?: readonly FocusLauncherTarget[]) {
     if (!canContinue(owner)) return
     const id = focusLauncherId(target)
-    if (!focusLauncherTargets(owner.project).some(candidate => focusLauncherId(candidate) === id)) {
+    if (!(candidates ?? focusLauncherTargets(owner.project)).some(candidate => focusLauncherId(candidate) === id)) {
       update({ ...owner, target: undefined, retained: undefined, issue: 'The original project location changed. Check the confirmed locations again. Your draft is kept.' })
       return
     }
@@ -116,7 +119,7 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
       ...(targets.length ? {} : { issue: 'A project Zone and display Group could not be confirmed. Open the project in Work to confirm its layout, or check again.' }) }
     update(owner)
     const target = defaultFocusLauncherTarget(project, targets)
-    if (target) select(target, owner)
+    if (target) select(target, owner, targets)
   }
   function materialized(reference: WorkbenchProjectionSelection, owner: LauncherOpen) {
     if (!canContinue(owner)) return
