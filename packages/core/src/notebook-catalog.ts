@@ -50,7 +50,15 @@ export function notebookJournalCandidates(state: NotebookState, day: string): No
   return Object.values(state.pages).filter(page => noteJournalDay(page) === day)
 }
 export type NotebookObservation = { state: NotebookState } | { issue: string }
-export type NotebookApi = { actor(): Promise<NotebookActor>; read(): Promise<NotebookState>; readLibrary(): Promise<NotebookLibrarySnapshot>; apply(input: NotebookWrite): Promise<NotebookState>;
+export type NotebookCopyInspection = {
+  operationId: string
+  status: 'not-applied' | 'unconfirmed' | 'file-saved' | 'registered'
+  fileWrite: 'not-applied' | 'unconfirmed' | 'confirmed'
+  noteId: string
+  resource: NoteResource
+  change: NotebookCopy
+}
+export type NotebookApi = { actor(): Promise<NotebookActor>; read(): Promise<NotebookState>; readLibrary(): Promise<NotebookLibrarySnapshot>; inspectCopyOperation(operationId: string): Promise<NotebookCopyInspection | null>; apply(input: NotebookWrite): Promise<NotebookState>;
   onChange(listener: (event: NotebookObservation) => void): () => void }
 export function emptyNotebookState(): NotebookState {
   return { schemaVersion: 1, revision: 0, notebooks: { [DEFAULT_NOTEBOOK_ID]: { notebookId: DEFAULT_NOTEBOOK_ID,
@@ -78,6 +86,17 @@ function resource(value: unknown): NoteResource {
   for (const key of ['hostId', 'workspaceId', 'workspacePath', 'path']) text(r[key], key)
   if (r.path.startsWith('/') || r.path.split(/[\\/]/).includes('..')) invalid('A Note resource uses its original Workspace-relative file path.')
   return { hostId: r.hostId, workspaceId: r.workspaceId, workspacePath: r.workspacePath, path: r.path }
+}
+export function parseNotebookCopy(value: unknown): NotebookCopy {
+  const copy = object(value, ['kind', 'mode', 'libraryId', 'noteId', 'notebookId', 'title', 'resource', 'source'])
+  const source = object(copy.source, ['noteId', 'resource', 'revision'])
+  if (copy.kind !== 'copy' || !['adopt', 'duplicate'].includes(copy.mode) || !isNotebookAddressId(copy.libraryId) ||
+      !isNotebookAddressId(copy.noteId) || !isNotebookAddressId(source.noteId) || copy.noteId === source.noteId ||
+      typeof source.revision !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(source.revision)) invalid('The original copy request is invalid.')
+  const title = text(copy.title, 'page title')
+  if (/[\r\n]/u.test(title)) invalid('The page title must be on one line.')
+  return { kind: 'copy', mode: copy.mode, libraryId: copy.libraryId, noteId: copy.noteId, notebookId: text(copy.notebookId, 'Notebook ID'),
+    title, resource: resource(copy.resource), source: { noteId: source.noteId, resource: resource(source.resource), revision: source.revision } }
 }
 function workface(value: unknown): NotebookWorkface {
   const w = object(value, ['zoneId', 'workspaceId']); return { zoneId: text(w.zoneId, 'Zone ID'), workspaceId: text(w.workspaceId, 'resource Workspace ID') }
@@ -226,15 +245,13 @@ function applyNotebookChangeOwned(state: NotebookState, input: NotebookWrite, re
         ...(change.workface?{workface:workface(change.workface)}:{}),createdAt:at,updatedAt:at,sources:change.source?[source(change.source)]:[],topics:[]};next.pages[id]=p;event(p,'created',null,change.source?{source:p.sources[0]!}:{});break
     }
     case 'copy': {
-      const id = text(change.noteId, 'new Note ID'), book = getBook(change.notebookId), target = resource(change.resource)
-      const source = object(change.source, ['noteId', 'resource', 'revision']), original = getPage(source.noteId)
-      const selected = resource(source.resource), same = (a: NoteResource, b: NoteResource) => notebookFingerprint(a) === notebookFingerprint(b)
-      if (!isNotebookAddressId(id) || !isNotebookAddressId(change.libraryId) || Object.hasOwn(next.pages, id) || !['adopt', 'duplicate'].includes(change.mode) ||
-          typeof source.revision !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(source.revision) ||
-          (change.mode === 'adopt' ? !same(selected, target) || same(selected, original.resource) : same(selected, target)) ||
+      const copy = parseNotebookCopy(change), { noteId: id, resource: target, source } = copy
+      const book = getBook(copy.notebookId), original = getPage(source.noteId)
+      const same = (a: NoteResource, b: NoteResource) => notebookFingerprint(a) === notebookFingerprint(b)
+      if (id in next.pages ||
+          (copy.mode === 'adopt' ? !same(source.resource, target) || same(source.resource, original.resource) : same(source.resource, target)) ||
           Object.values(next.pages).some(page => same(page.resource, target))) invalid('Choose an exact original, an unused Note ID and an unused destination.')
-      const title = text(change.title, 'page title').trim()
-      if (/[\r\n]/u.test(title)) invalid('The page title must be on one line.')
+      const title = copy.title.trim()
       const page: NotebookPage = { noteId: id, notebookId: book.notebookId, parentNoteId: null, title,
         resource: target, createdAt: at, updatedAt: at, sources: [], topics: [] }
       next.pages[id] = page

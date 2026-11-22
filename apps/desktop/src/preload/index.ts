@@ -175,7 +175,8 @@ const api: AgentMuxPreloadApi = {
     actor: () => ipcRenderer.invoke('notebook:actor'),
     read: () => ipcRenderer.invoke('notebook:read'),
     readLibrary: () => ipcRenderer.invoke('notebook:readLibrary'),
-    apply: input => ipcRenderer.invoke('notebook:apply', input),
+    inspectCopyOperation: id => ipcRenderer.invoke('notebook:inspectCopyOperation', id),
+    apply: async input => unwrapIpcResult<import('@agentmux/core/notebook-catalog').NotebookState>(await ipcRenderer.invoke('notebook:apply', input)),
     onChange: listener => {
       const receive = (_event: unknown, event: import('@agentmux/core/notebook-catalog').NotebookObservation) => listener(event)
       ipcRenderer.on('notebook:changed', receive)

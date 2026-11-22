@@ -3880,8 +3880,10 @@ export class AgentMuxRpcService {
           ? await observeNotebookLibraryContent(library, this.ports.notebookObservation, input.noteId!, { ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes }), ...(context.signal ? { signal: context.signal } : {}) })
           : (() => { throw new AgentMuxError('The original Host Note reader is unavailable. Directory and Agent capabilities remain available; retry this observation when the Host reconnects.', 'CONTROL_UNAVAILABLE') })() : undefined
         const { libraryId: _bodyLibrary, ...body } = observation ?? {}
+        const copyOperation = input.operationId ? await this.notebooks.inspectCopyOperation(input.operationId, library.state) : null
         result = { ...inspectNotebook(library.state, input), ...(input.libraryId === undefined ? {} : { libraryId: input.libraryId }),
           ...(storage ? { storageOperation: storage.operation ? notesStorageOperationInspection(storage.operation) : null, resourceChanges: storage.resourceChanges, conversionIssues: storage.conversionIssues } : {}),
+          ...(copyOperation ? { copyOperation } : {}),
           ...(input.operationId ? { titleOperation: unavailableTitleObservation === undefined ? await this.notebooks.inspectTitleOperation(input.operationId)
             : { operation: { status: 'unavailable', operationId: input.operationId, reason: unavailableTitleObservation }, file: null, projection: null } } : {}),
           ...(observation ? { content: input.libraryId === undefined ? body : observation } : {}) }; break
@@ -3890,7 +3892,10 @@ export class AgentMuxRpcService {
         const input = parseNotebookObservationParams(p)
         if (!this.ports.notebookObservation) throw new AgentMuxError('The original Host Note graph reader is unavailable. Directory and Agent capabilities remain available; retry this observation when the Host reconnects.', 'CONTROL_UNAVAILABLE')
         const { state, libraryId } = await this.notebooks.readLibrary()
-        result = await this.ports.notebookObservation.graph(state, input, { ...(context.signal ? { signal: context.signal } : {}), ...(libraryId ? { libraryId } : {}) }); break
+        const graph = await this.ports.notebookObservation.graph(state, input, { ...(context.signal ? { signal: context.signal } : {}), ...(libraryId ? { libraryId } : {}) })
+        if (input.reviewFileIdentities && graph.fileIdentities?.libraryId !== libraryId)
+          throw new AgentMuxError('The file identity review returned another original library.', 'CONTROL_PROTOCOL_ERROR')
+        result = graph; break
       }
       case 'notebook.resolve': {
         const input = parseNotebookResolveParams(p)

@@ -128,7 +128,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       const registered = state.pages[noteId]!.resource
       return [{ noteId, files, registered, possibleCopy: new Set(files.map(file => file.revision)).size < files.length }]
     })
-    return { coverage, conflicts }
+    return { libraryId: options?.libraryId ?? null, coverage, conflicts }
   }
   private registeredReader(state: NotebookState, options?: ReadOptions, scan = this.recoveryScanner(options)) {
     const roots = this.recoveryRoots(options?.libraryId)
@@ -170,20 +170,25 @@ export class NotebookObservationOwner implements NotebookObservationPort {
         ...(notebookFingerprint(root) === notebookFingerprint(original) ? {} : { relocationRoot: root }) } }
     }
   }
-  async verifyCopySource(snapshot: NotebookLibrarySnapshot, change: NotebookCopy): Promise<void> {
+  async verifyCopySource(snapshot: NotebookLibrarySnapshot, change: NotebookCopy, phase: 'observe' | 'exact'): Promise<void> {
     const original = snapshot.state.pages[change.source.noteId]!
     const source = change.source.resource
     const changed = () => new AgentMuxError('The selected original Note or conflict changed. Check the original files again.', 'NOTEBOOK_COPY_SOURCE_CHANGED')
     if (Object.values(snapshot.state.pages).some(page => physicalFileKey(page.resource) === physicalFileKey(change.resource))) throw changed()
-    if (change.mode === 'duplicate') {
+    if (phase === 'exact' && notebookFingerprint(original.resource) === notebookFingerprint(source)) return
+    if (phase === 'observe' && change.mode === 'duplicate') {
       const { observation } = await this.registeredReader(snapshot.state, snapshot.libraryId ? { libraryId: snapshot.libraryId } : undefined)(original)
       if (observation.status !== 'read' || notebookFingerprint(observation.resource) !== notebookFingerprint(source) || observation.revision !== change.source.revision) throw changed()
       return
     }
-    if (physicalFileKey(original.resource) === physicalFileKey(source)) throw changed()
+    if (change.mode === 'adopt' && physicalFileKey(original.resource) === physicalFileKey(source)) throw changed()
     const roots = [{ ...original.resource, path: '.' }, ...this.recoveryRoots(snapshot.libraryId ?? undefined)]
     if (!roots.some(root => root.workspaceId === source.workspaceId && root.hostId === source.hostId &&
         root.workspacePath === source.workspacePath && (root.path === '.' || source.path.startsWith(root.path + '/')))) throw changed()
+    if (phase === 'exact') {
+      if (change.mode === 'duplicate' && (await this.readExact(original)).observation.status !== 'missing') throw changed()
+      return
+    }
     const review = await this.fileIdentityReview(snapshot.state, snapshot.libraryId ? { libraryId: snapshot.libraryId } : undefined)
     if (!review.conflicts.some(group => group.noteId === original.noteId &&
         group.files.some(file => physicalFileKey(file.resource) === physicalFileKey(source) && file.revision === change.source.revision))) throw changed()

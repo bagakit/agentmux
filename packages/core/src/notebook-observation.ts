@@ -16,7 +16,7 @@ export type NoteContentObservation = { noteId: string; resource: NoteResource; l
   | { status: 'missing' | 'unknown' | 'invalid' | 'identity-mismatch'; message: string; revision?: string; actualNoteId?: string })
 export type NoteContentMetadata = NoteContentObservation extends infer O ? O extends NoteContentObservation ? Omit<O, 'content' | 'noteProvenance' | 'libraryId'> : never : never
 export type NoteFileIdentity = { resource: NoteResource; revision: string }
-export type NoteFileIdentityReview = { coverage: 'complete' | 'partial'; conflicts: {
+export type NoteFileIdentityReview = { libraryId: string | null; coverage: 'complete' | 'partial'; conflicts: {
   noteId: string; files: NoteFileIdentity[]; registered?: NoteResource; possibleCopy: boolean
 }[] }
 export type NotebookGraphParams = { notebookId?: string; noteId?: string; maxBytes?: number; reviewFileIdentities?: boolean }
@@ -206,7 +206,8 @@ function validateNotebookGraph(value: unknown, params: NotebookGraphParams): Not
   const byResource = new Map(observations.map(o => [resourceKey(o.resource), o]))
   if (Boolean(params.reviewFileIdentities) !== (p.fileIdentities !== undefined)) bad('The file identity review does not match the request.')
   if (p.fileIdentities !== undefined) {
-    const review = object(p.fileIdentities, ['coverage', 'conflicts']), notes = new Set<string>()
+    const review = object(p.fileIdentities, ['libraryId', 'coverage', 'conflicts']), notes = new Set<string>()
+    if (review.libraryId !== null && !isNotebookAddressId(review.libraryId)) bad('The file identity review requires its original library.')
     member(review.coverage, ['complete', 'partial'])
     for (const value of list(review.conflicts)) {
       const group = object(value, ['noteId', 'files', 'registered', 'possibleCopy'])

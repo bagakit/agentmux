@@ -1,7 +1,8 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useRef, useState } from 'react'
 import { notebookFingerprint, type NotebookChange } from '@agentmux/core/notebook-catalog'
-import { changeNotebook } from '../lib/notebook-library'
+import { changeNotebook, refreshNotebookLibrary } from '../lib/notebook-library'
+import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
 /** Retain the exact metadata operation until its original owner confirms the result. */
@@ -27,6 +28,17 @@ export function useNotebookOperation() {
       original.complete?.()
       return true
     } catch (error) {
+      if (original.change.kind === 'copy') {
+        const receipt = await api.notebooks.inspectCopyOperation(original.operationId).catch(() => null)
+        const code = (error as { code?: string } | null)?.code
+        if (receipt?.status === 'not-applied' || !receipt && code === 'NOTEBOOK_COPY_SOURCE_CHANGED') held.current = null
+        if (receipt?.status === 'registered') {
+          await refreshNotebookLibrary().catch(() => {})
+          held.current = null
+          original.complete?.()
+          return true
+        }
+      }
       setIssue(presentError(error))
       return false
     } finally {
@@ -38,5 +50,5 @@ export function useNotebookOperation() {
 }
 
 export function NotebookOperationIssue({ operation }: { operation: ReturnType<typeof useNotebookOperation> }) {
-  return operation.issue ? <div className="notebook-change-issue" role="status">{operation.issue}<button className="note-text-button" disabled={operation.busy} onClick={() => void operation.retry()}>Retry change</button></div> : null
+  return operation.issue ? <div className="notebook-change-issue" role="status">{operation.issue}{operation.pending && <button className="note-text-button" disabled={operation.busy} onClick={() => void operation.retry()}>{operation.pending?.change.kind === 'copy' ? 'Check copy' : 'Retry change'}</button>}</div> : null
 }

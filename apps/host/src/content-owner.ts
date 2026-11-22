@@ -68,6 +68,7 @@ export function createHostContent(options: {
     deleteExact: (workspace, input) => ordinary.deleteExact(local(workspace), input)
   }
   const notebookStore: AgentMuxNotebookStore = new AgentMuxNotebookStore(undefined, storage, {
+    observeCopy: async (...args) => (await owners()).copy.observe(...args),
     copyNote: async (...args) => (await owners()).copy.apply(...args),
     verifyExternalRelocation: async (snapshot, change, phase) => (await owners()).observation.verifyExternalRelocation(snapshot, change, phase),
     title: {

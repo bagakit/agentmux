@@ -146,13 +146,13 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
           if (page) void copyRecallLink(page.noteId, undefined, page.resource)
         }}><LinkIcon size={14} /><span>Copy Note link</span></ContextMenu.Item>
         <ContextMenu.Separator className="tab-context-menu__separator" />
-        <ContextMenu.Item className="tab-context-menu__item" disabled={preparingCopy || operation.busy || Boolean(operation.issue)} onSelect={() => {
+        <ContextMenu.Item className="tab-context-menu__item" disabled={preparingCopy || operation.busy || Boolean(operation.pending)} onSelect={() => {
           const page = target.current?.page
           if (page) void duplicate(page)
         }}><CopyIcon size={14} /><span>Duplicate Note</span></ContextMenu.Item>
-        <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.issue)} onSelect={() => chooseAction('rename')}><RenameIcon size={14} /><span>Rename page…</span></ContextMenu.Item>
-        {Object.keys(library?.notebooks ?? {}).length > 1 ? <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.issue)} onSelect={() => chooseAction('move')}><MoveIcon size={14} /><span>Move to Notebook…</span></ContextMenu.Item> : null}
-        <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.issue)} onSelect={() => {
+        <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.pending)} onSelect={() => chooseAction('rename')}><RenameIcon size={14} /><span>Rename page…</span></ContextMenu.Item>
+        {Object.keys(library?.notebooks ?? {}).length > 1 ? <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.pending)} onSelect={() => chooseAction('move')}><MoveIcon size={14} /><span>Move to Notebook…</span></ContextMenu.Item> : null}
+        <ContextMenu.Item className="tab-context-menu__item" disabled={operation.busy || Boolean(operation.pending)} onSelect={() => {
           const page = target.current?.page, catalog = useNotebookLibrary.getState().state
           if (!page) return
           const root = catalog && notebookPageArchiveRoot(catalog.pages, page.noteId)
@@ -174,7 +174,7 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
       confirmLabel={dialog.action === 'rename' ? 'Rename' : dialog.action === 'move' ? 'Move' : checking ? 'Check deletion' : 'Delete file'}
       cancelLabel={waiting || checking ? 'Close' : 'Cancel'} dismissWhileBusy={dialog.action === 'delete'}
       busy={dialog.action === 'delete' ? waiting : operation.busy}
-      confirmDisabled={dialog.action !== 'delete' && (!value.trim() || Boolean(operation.issue))}
+      confirmDisabled={dialog.action !== 'delete' && (!value.trim() || Boolean(operation.pending))}
       onCancel={() => setDialog(null)} onConfirm={() => void confirm()}
       feedback={<>{dialog.action === 'rename' ? <TextInput aria-label="New page title" value={value} onChange={event => setValue(event.target.value)} />
         : dialog.action === 'move' ? <select aria-label="Destination Notebook" value={value} onChange={event => setValue(event.target.value)}>

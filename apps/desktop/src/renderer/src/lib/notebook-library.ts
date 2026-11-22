@@ -6,7 +6,7 @@ import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 /** Read model of the original Core catalog. It owns no persistence or Note lifecycle. */
 export const useNotebookLibrary = create<{ state: NotebookState | null; issue: string | null;
-  fileReview?: { libraryId: string; catalogRevision: number; identities: NoteFileIdentityReview }
+  fileReview?: { libraryId: string; catalog: NotebookState; identities: NoteFileIdentityReview }
 }>(() => ({ state: null, issue: null }))
 async function projectExternalMoves(catalog: NotebookState): Promise<void> {
   if (!catalog.trail.some(event => event.locationSource === 'external')) return

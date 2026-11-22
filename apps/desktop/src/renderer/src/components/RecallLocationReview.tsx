@@ -29,7 +29,7 @@ function IdentityConflict({ libraryId, page, group, onAdopted }: {
       return <li className="recall-identity-file" key={locationText(file.resource)}>
         <span>{registered ? 'Registered Note' : 'Conflicting file'}</span>
         <code>{locationText(file.resource)}</code>
-        {registered ? null : <Button disabled={adoption.busy || Boolean(adoption.issue)}
+        {registered ? null : <Button disabled={adoption.busy || Boolean(adoption.pending)}
           onClick={() => void adoption.run(prepareRecallAdoption(libraryId, page, { noteId: group.noteId, ...file }), onAdopted)}>Add as new Note</Button>}
       </li>
     })}</ul>
@@ -41,7 +41,7 @@ export function RecallOpenLocation({ noteId, resource, active, automatic, onCont
   noteId: string; resource: NoteResource; active: boolean; automatic: boolean; onContinue?: () => void
 }) {
   const page = useNotebookLibrary(state => state.state?.pages[noteId])
-  const review = useNotebookLibrary(state => state.fileReview?.catalogRevision === state.state?.revision ? state.fileReview : undefined)
+  const review = useNotebookLibrary(state => state.fileReview?.catalog === state.state ? state.fileReview : undefined)
   const conflict = active && page && review?.identities.conflicts.find(group => group.noteId === noteId)
   const original = page?.resource
   const { hostId, workspaceId, workspacePath, path } = resource
@@ -96,17 +96,18 @@ export function RecallLocationReview() {
   async function inspect() {
     setBusy(true); setIssue(undefined)
     try {
-      const library = await api.notebooks.readLibrary()
+      const currentCatalog = useNotebookLibrary.getState().state
       const snapshot = await api.notebooks.graph({ reviewFileIdentities: true })
-      const current = await api.notebooks.readLibrary()
-      if (!library.libraryId || !snapshot.graph.fileIdentities || current.libraryId !== library.libraryId || snapshot.catalog.revision !== current.state.revision)
+      const identities = snapshot.graph.fileIdentities, libraryId = identities?.libraryId
+      if (!libraryId || !identities || useNotebookLibrary.getState().state !== currentCatalog)
         throw new Error('The original Recall library changed while checking file locations.')
       const rows = snapshot.graph.observations.flatMap(receipt => {
-        const location = recallObservedLocation(library.libraryId, receipt)
+        const location = recallObservedLocation(libraryId, receipt)
         return location ? [{ location, title: snapshot.catalog.pages[location.noteId]?.title ?? location.noteId }] : []
       })
-      setReview({ libraryId: library.libraryId, catalog: snapshot.catalog, identities: snapshot.graph.fileIdentities })
-      useNotebookLibrary.setState({ fileReview: { libraryId: library.libraryId, catalogRevision: snapshot.catalog.revision, identities: snapshot.graph.fileIdentities } })
+      const review = { libraryId, catalog: snapshot.catalog, identities }
+      setReview(review)
+      useNotebookLibrary.setState({ state: snapshot.catalog, fileReview: review })
       setRows(rows); setSelection(rows.map(row => row.location.noteId)); setOutcomes({}); setReady(true)
       if (snapshot.graph.observations.some(original => original.status !== 'read'))
         setIssue('Some original files could not be confirmed. Check those locations separately.')

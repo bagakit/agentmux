@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxNotesStorage, defaultNotesDirectory, withNotesStorageFileLock } from './notes-storage.js'
 import { AgentMuxError } from './errors.js'
-import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookCopy, type NotebookExternalMove, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookPage, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
+import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookCopy, type NotebookCopyInspection, type NotebookExternalMove, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookPage, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
 import { NOTEBOOK_ROOT_NAME, notebookFileRoot, notebookFileAuthorityPaths, notebookFilesLocated, initializeNotebookFiles, readNotebookFiles, readNotebookLibrary, readNotebookProvenance, writeNotebookFiles, readNotebookHistory, writeNotebookHistory, readNotebookHistoryProvenance, readNotebookHistoryOperation, readNotebookHistoryBatch, planNotebookFileRelocation, parseNotebookFileRelocationPlan, notebookFileRelocationRows, notebookFileResourceIdentities, readNotebookFileDeleteSnapshots, type NotebookFileDeleteSnapshotQuery, type NotebookFileDeleteSnapshotPage, type NotebookFileResourceIdentity, type NotebookFileRelocationPlan } from './notebook-files.js'
 import { parseNoteProvenanceWrite, type NoteProvenanceQuery, type NoteProvenanceSnapshot, type NoteProvenanceWrite } from './note-provenance.js'
 import { parseNoteFileTitle, parseNoteTitleIntent, parseNoteTitleOperation, type NoteTitlePort, type NoteTitleIntent, type NoteTitleOperation, type NoteFileTitle, type NoteTitleProjection, type NoteTitleInspection } from './note-title.js'
@@ -16,6 +16,7 @@ export * from './notebook-catalog.js'
 export * from './note-provenance.js'
 export * from './note-history.js'
 export { parseNotebookFileRelocationPlan, type NotebookFileRelocationPlan, type NotebookFileResourceIdentity, type NotebookFileDeleteSnapshotQuery, type NotebookFileDeleteSnapshotPage } from './notebook-files.js'
+type NotebookCopyObserver = (snapshot: NotebookLibrarySnapshot, change: NotebookCopy, operationId: string) => Promise<void>
 type NotebookCopyWriter = (snapshot: NotebookLibrarySnapshot, change: NotebookCopy, actor: NotebookActor, operationId: string) => Promise<void>
 type ExternalRelocationVerifier = (snapshot: NotebookLibrarySnapshot, changes: readonly NotebookExternalMove[], phase: 'observe' | 'exact') => Promise<void>
 function externalMoves(change: NotebookWrite['change']): { libraryId: string; moves: NotebookExternalMove[] } | undefined {
@@ -51,7 +52,7 @@ export class AgentMuxNotebookStore {
   get path(): string { return this.currentPath }
   /** Exact metadata files/subtrees; the enclosing Notes library still contains user content. */
   get metadataAuthorityPaths(): readonly string[] { return notebookFileAuthorityPaths(this.path) }
-  constructor(path?: string, storage = new AgentMuxNotesStorage(), private readonly options: { title?: NoteTitlePort; verifyExternalRelocation?: ExternalRelocationVerifier; copyNote?: NotebookCopyWriter } = {}) {
+  constructor(path?: string, storage = new AgentMuxNotesStorage(), private readonly options: { title?: NoteTitlePort; verifyExternalRelocation?: ExternalRelocationVerifier; copyNote?: NotebookCopyWriter; observeCopy?: NotebookCopyObserver } = {}) {
     this.storage = path === undefined ? storage : null
     this.currentPath = notebookFileRoot(path ?? join(defaultNotesDirectory(), NOTEBOOK_ROOT_NAME))
     this.legacyPath = this.currentPath.slice(0, -'.root.json'.length) + '.json'
@@ -170,6 +171,15 @@ export class AgentMuxNotebookStore {
         await this.options.verifyExternalRelocation(snapshot, batch.moves, 'observe')
       }
     }
+    if (original?.change?.kind === 'copy') {
+      const library = await this.readLibrary()
+      const next = applyNotebookChange(library.state, original, originalActor, Date.now())
+      if (next !== library.state) {
+        if (!this.options.observeCopy || library.libraryId !== original.change.libraryId)
+          throw new AgentMuxError('The original library cannot verify this copy.', 'NOTEBOOK_READ_UNCONFIRMED')
+        await this.options.observeCopy(library, original.change, original.operationId)
+      }
+    }
     const run = () => original?.change?.kind === 'rename-page' ? this.renamePage(original, originalActor) : this.write(original, originalActor)
     return this.runWithWriteLease(run)
   }
@@ -272,6 +282,16 @@ export class AgentMuxNotebookStore {
     } catch (error) { return { status: 'unconfirmed', noteId, resource: original, code: 'catalog-unavailable', message: error instanceof Error ? error.message : String(error) } }
   }
   /** Typed, read-only recovery facts. Prepared/unknown history never becomes committed from a digest. */
+  async inspectCopyOperation(operationId: string, catalog?: NotebookState): Promise<NotebookCopyInspection | null> {
+    const record = await this.readHistoryOperation('copy:' + operationId)
+    if (record?.copy?.operationId !== operationId) return null
+    const original = catalog ?? await this.read()
+    const saved = Object.hasOwn(original.operations, operationId) ? original.operations[operationId] : undefined
+    const found = saved && saved.fingerprint === notebookFingerprint(record.copy.change) && notebookFingerprint(saved.actor) === notebookFingerprint(record.actor)
+    const fileWrite = record.status === 'committed' ? 'confirmed' : record.status === 'not-applied' ? 'not-applied' : 'unconfirmed'
+    const status = found ? 'registered' : fileWrite === 'confirmed' ? 'file-saved' : fileWrite
+    return { operationId, status, fileWrite, noteId: record.noteId, resource: record.originalResource, change: record.copy.change }
+  }
   async inspectTitleOperation(operationId: string): Promise<NoteTitleInspection> {
     let operation: NoteTitleOperation
     try { operation = this.options.title ? parseNoteTitleOperation(await this.options.title.inspect(operationId), operationId) : { status: 'unavailable', operationId, reason: 'The original Host title operation reader is unavailable.' } }

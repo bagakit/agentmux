@@ -49,6 +49,8 @@ export class NotebookObservationRequests {
       const { state: catalog, libraryId } = await this.store.readLibrary()
       signal.throwIfAborted()
       const graph = await this.owner.graph(catalog, params, { signal, ...(libraryId ? { libraryId } : {}) })
+      if (params.reviewFileIdentities && graph.fileIdentities?.libraryId !== libraryId)
+        throw new AgentMuxError('The file identity review returned another original library.', 'CONTROL_PROTOCOL_ERROR')
       return parseNotebookGraphSnapshot({ catalog, graph }, params)
     })
   }

@@ -1385,6 +1385,7 @@ export async function registerIpc(args: {
     return current?.hostId === resource.hostId && current.path === resource.workspacePath ? { ...current } : undefined
   }
   const notebookStore: AgentMuxNotebookStore = new AgentMuxNotebookStore(undefined, notesStorageOwner.storage, {
+    observeCopy: (...args) => notebookCopy.observe(...args),
     copyNote: (...args) => notebookCopy.apply(...args),
     verifyExternalRelocation: (snapshot, change, phase) => notebookObservation.owner.verifyExternalRelocation(snapshot, change, phase),
     title: {
@@ -1665,10 +1666,9 @@ export async function registerIpc(args: {
   })
   handleWithEvent('notebook:actor', async event => { return notebookActor })
   handleWithEvent('notebook:read', async event => { await notesStorageReady; return notebookStore.read() })
+  handleWithEvent('notebook:inspectCopyOperation', (_event, operationId: string) => notebookStore.inspectCopyOperation(operationId))
   handleWithEvent('notebook:readLibrary', async () => { await notesStorageReady; return notebookStore.readLibrary() })
-  handleWithEvent('notebook:apply', async (event, input: NotebookWrite) => {
-    return notebookStore.apply(input, notebookActor)
-  })
+  handleWithEvent('notebook:apply', (_event, input: NotebookWrite) => ipcResult(() => notebookStore.apply(input, notebookActor)))
   const moteAvatarSources = new MoteAvatarSeriesOwner({ userRoot: join(homedir(), '.agentmux', 'avatars'), builtinRoot: join(app.getAppPath(), 'resources', 'avatar-series') })
   const moteAvatarWriter = createMoteAvatarWriter(configOwner,moteAvatarSources,args.scratchTopics,args.configStore)
   const moteAvatars = new MoteAvatarControl(moteAvatarSources, moteAvatarWriter, async path => {

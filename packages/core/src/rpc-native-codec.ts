@@ -116,7 +116,7 @@ import { parseNotebookGraph, parseNoteContentObservation, parseNotebookObservati
 import { parseNoteTitleInspection } from './note-title.js'
 import { parseNoteCorpusParams, parseNoteCorpusResult } from './note-corpus.js'
 import { parseNotebookResolveParams, parseNotebookResolveResult } from './note-links.js'
-import { inspectNotebook, isNotebookAddressId, notebookFingerprint, parseNotebookState } from './notebook-catalog.js'
+import { inspectNotebook, isNotebookAddressId, notebookFingerprint, parseNotebookCopy, parseNotebookState } from './notebook-catalog.js'
 import { isTopicMethod, parseTopicParams, parseTopicResult } from './public-rpc-topics.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult } from './public-rpc-git.js'
@@ -1182,11 +1182,27 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         break
       }
       case 'notebook.inspect': {
-        record(p, ['state', 'libraryId', 'notebook', 'pages', 'trail', 'recordedOperation', 'storageOperation', 'resourceChanges', 'conversionIssues', 'content', 'titleOperation'])
+        record(p, ['state', 'libraryId', 'notebook', 'pages', 'trail', 'recordedOperation', 'storageOperation', 'resourceChanges', 'conversionIssues', 'content', 'titleOperation', 'copyOperation'])
         const state = parseNotebookState(p.state)
-        const { storageOperation, resourceChanges, conversionIssues, content, titleOperation, libraryId, ...knowledge } = p
+        const { storageOperation, resourceChanges, conversionIssues, content, titleOperation, copyOperation, libraryId, ...knowledge } = p
         const observationInput = parseNotebookObservationParams(input, true)
         if (libraryId !== observationInput.libraryId) fail()
+        if (copyOperation !== undefined) {
+          if (!observationInput.operationId) fail()
+          if (copyOperation !== null) {
+            const copy = record(copyOperation, ['operationId', 'status', 'fileWrite', 'noteId', 'resource', 'change'])
+            const fileWrite = copy.fileWrite
+            if (copy.operationId !== observationInput.operationId || !isNotebookAddressId(copy.noteId) ||
+                !['confirmed', 'unconfirmed', 'not-applied'].includes(String(fileWrite)) ||
+                (copy.status === 'registered' ? fileWrite === 'not-applied' || !Object.hasOwn(state.operations, String(copy.operationId))
+                  : copy.status !== (fileWrite === 'confirmed' ? 'file-saved' : fileWrite))) fail()
+            try {
+              const change = parseNotebookCopy(copy.change)
+              if (change.noteId !== copy.noteId || noteProvenanceResourceKey(change.resource) !== noteProvenanceResourceKey(copy.resource as NoteResource) ||
+                  copy.status === 'registered' && state.operations[String(copy.operationId)]?.fingerprint !== notebookFingerprint(change)) fail()
+            } catch { fail() }
+          }
+        }
         if (titleOperation !== undefined) { if (!observationInput.operationId) fail(); try { parseNoteTitleInspection(titleOperation, observationInput.operationId!) } catch { fail() } }
         if (observationInput.content === true) { const body = parseNoteContentObservation(content); if (body.noteId !== observationInput.noteId || body.libraryId !== libraryId || !noteContentInCatalogScope(state, body)) fail() }
         else if (content !== undefined) fail()

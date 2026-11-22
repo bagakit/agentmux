@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js'
 import { AgentMuxError } from './errors.js'
 import { noteProvenanceResourceKey, parseNoteProvenanceWrite, type NoteProvenanceWrite } from './note-provenance.js'
-import type { NoteResource, NotebookActor } from './notebook-catalog.js'
+import { notebookFingerprint, parseNotebookCopy, type NotebookCopy, type NoteResource, type NotebookActor } from './notebook-catalog.js'
 
 export type NoteHistoryStatus = 'prepared' | 'committed' | 'unconfirmed' | 'not-applied'
 /** Correlation only; physical generation and unlink eligibility remain with Native. */
@@ -29,6 +29,8 @@ type NoteHistoryCommon = {
   status: NoteHistoryStatus; at: number; actor: NotebookActor | null; parentEventId: string | null
   requestFingerprint: string; fileWitness?: NoteFileWitness
   provenance?: NoteProvenanceWrite
+  /** Identifies a copy reservation in the private operation journal. */
+  copy?: { operationId: string; change: NotebookCopy }
 }
 export type NoteHistoryWriteRecord = NoteHistoryCommon & {
   operation: 'edit' | 'restore' | 'undo'; source?: NoteHistorySource
@@ -41,7 +43,7 @@ export type NoteHistoryDeleteRecord = NoteHistoryCommon & {
   baseRevision: string; revision: null; beforeContent: string; content: null; retainedPath?: string
 }
 export type NoteHistoryRecord = NoteHistoryWriteRecord | NoteHistoryDeleteRecord
-export type NoteHistoryEntry = Omit<NoteHistoryRecord, 'requestFingerprint' | 'beforeContent' | 'content' | 'provenance'> & {
+export type NoteHistoryEntry = Omit<NoteHistoryRecord, 'requestFingerprint' | 'beforeContent' | 'content' | 'provenance' | 'copy'> & {
   beforeContent?: string | null; content?: string | null; provenance?: NoteProvenanceWrite
 }
 export type NoteHistoryQuery = {
@@ -88,6 +90,14 @@ export function parseNoteHistoryRecord(value: NoteHistoryRecord): NoteHistoryRec
       !Number.isSafeInteger(value.at) || value.at < 0 || !['prepared', 'committed', 'unconfirmed', 'not-applied'].includes(value.status) ||
       !['edit', 'restore', 'undo', 'delete'].includes(value.operation) || (value.operation === 'delete' ? value.content !== null || value.revision !== null || value.beforeContent === null : typeof value.content !== 'string' || noteHistoryRevision(value.content) !== value.revision) ||
       (value.beforeContent === null ? value.baseRevision !== null : typeof value.beforeContent !== 'string' || noteHistoryRevision(value.beforeContent) !== value.baseRevision)) invalid('The original history event, body or baseline cannot be confirmed.')
+  if (value.copy !== undefined) {
+    const change = parseNotebookCopy(value.copy.change)
+    if (!id(value.copy.operationId) || value.eventId !== 'copy:' + value.copy.operationId ||
+        value.operation !== 'edit' || value.parentEventId !== null || value.baseRevision !== null ||
+        change.noteId !== value.noteId || noteProvenanceResourceKey(change.resource) !== noteProvenanceResourceKey(value.originalResource) ||
+        value.requestFingerprint !== noteHistoryRevision(notebookFingerprint([change, value.actor])))
+      invalid('The original copy reservation is invalid.')
+  }
   const source = parseNoteHistorySource(value.operation, value.source)
   if (source && ('eventId' in source ? source.eventId === value.eventId : 'lastEventId' in source ? source.lastEventId === value.eventId : source.eventIds.includes(value.eventId))) invalid('A history action cannot select its own new event.')
   if (value.actor !== null && (!['user', 'agent', 'device'].includes(value.actor.kind) || !id(value.actor.id))) invalid('The original history actor is invalid.')
@@ -105,6 +115,7 @@ export function noteHistorySnapshot(query: NoteHistoryQuery, records: readonly N
     const { beforeContent, content, provenance, ...entry } = record
     // Structural typing also admits an internal record; private request fingerprints stay internal.
     delete (entry as Partial<NoteHistoryRecord>).requestFingerprint
+    delete (entry as Partial<NoteHistoryRecord>).copy
     return { ...entry, ...(query.includeContent ? { beforeContent, content, ...(provenance ? { provenance } : {}) } : {}) }
   })
   const batches = new Map<string, NoteHistoryBatch>()

@@ -492,6 +492,7 @@ const mockApi: AgentMuxDesktopApi = {
     actor: async () => ({ kind: 'user', id: 'web-preview-user' }),
     read: async () => structuredClone(mockNotebookState),
     readLibrary: async () => ({ libraryId: null, state: structuredClone(mockNotebookState) }),
+    inspectCopyOperation: async () => null,
     apply: async input => {
       mockNotebookState = applyNotebookChange(mockNotebookState, input, { kind: 'user', id: 'web-preview-user' }, Date.now())
       for (const listener of mockNotebookListeners) listener({ state: structuredClone(mockNotebookState) })
