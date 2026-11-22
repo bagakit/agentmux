@@ -19,7 +19,7 @@ type Group = {
   active: boolean
   interval?: number
   nextCheckAt: number
-  earliestDue?: number
+  earliestDue?: number | undefined
 }
 
 /** In-memory scheduling only. A callback must settle when its actual check releases resources. */
