@@ -23,6 +23,7 @@ const savedTarget = z.object({ id: text, targetId: text.nullable(), navigationId
 const registrySchema = z.object({ version: z.literal(1), engine: z.object({ profileDirectory: text, endpoint: text.optional() }).strict().nullable(), targets: z.array(savedTarget) }).strict()
 type SavedTarget = z.infer<typeof savedTarget>
 type Binding = SavedTarget & BrowserProgramTarget
+class EngineNotStartedError extends Error {}
 /** Host policy, never supplied by an Agent program or inferred from human focus. */
 export type StandaloneBrowserHostOptions = { directory: string; executablePath: string }
 
@@ -208,12 +209,19 @@ export class StandaloneBrowserHost {
     if (this.engine) throw new Error('The original engine launch or connection is unconfirmed; it will not be replaced or replayed.')
     this.launch = (async () => {
       const profileDirectory = join(this.options.directory, 'engine-profile')
-      this.engine = { profileDirectory }; await this.persist()
-      await mkdir(profileDirectory, { recursive: true, mode: 0o700 })
-      const args = await puppeteer.defaultArgs({ headless: true, userDataDir: profileDirectory })
-      const processHandle = spawn(this.options.executablePath, [...args, '--remote-debugging-port=0'], { detached: true, stdio: 'ignore' })
-      const spawnResult = new Promise<void>((resolve, reject) => { processHandle.once('spawn', resolve); processHandle.once('error', reject) })
-      await spawnResult; processHandle.unref()
+      this.engine = { profileDirectory }
+      let processHandle: ReturnType<typeof spawn>
+      try {
+        await this.persist()
+        await mkdir(profileDirectory, { recursive: true, mode: 0o700 })
+        const args = await puppeteer.defaultArgs({ headless: true, userDataDir: profileDirectory })
+        processHandle = spawn(this.options.executablePath, [...args, '--remote-debugging-port=0'], { detached: true, stdio: 'ignore' })
+        await new Promise<void>((resolve, reject) => { processHandle.once('spawn', resolve); processHandle.once('error', reject) })
+      } catch (cause) {
+        this.engine = null
+        throw new EngineNotStartedError(`The Browser engine did not start: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+      }
+      processHandle.unref()
       // This file comes from the launched engine in this exact private directory. A PID is never a Browser receipt.
       const deadline = Date.now() + 30_000
       let endpoint: string | undefined
@@ -268,7 +276,9 @@ export class StandaloneBrowserHost {
       await this.persist()
       receipt = { operationId, browserId, intent, status: 'created' }
     } catch (cause) {
-      receipt = { operationId, browserId, intent, status: 'unknown', message: `Browser creation could not be confirmed. Inspect this original operation and Browser; do not repeat it. ${cause instanceof Error ? cause.message : String(cause)}` }
+      receipt = cause instanceof EngineNotStartedError
+        ? { operationId, browserId, intent, status: 'not-created', message: cause.message }
+        : { operationId, browserId, intent, status: 'unknown', message: `Browser creation could not be confirmed. Inspect this original operation and Browser; do not repeat it. ${cause instanceof Error ? cause.message : String(cause)}` }
       if (receipt.message) binding.warning = receipt.message
       await this.persist().catch(() => {})
     }
