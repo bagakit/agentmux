@@ -55,25 +55,33 @@ export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact =
   if (currentReport.current !== fullReport) { currentReport.current = fullReport; ++generation.current }
   useEffect(() => { setCopy({ kind: 'summary', state: 'idle' }) }, [fullReport])
   useEffect(() => () => { ++generation.current }, [])
+  const copying = (kind: 'summary' | 'full') => copy.kind === kind && copy.state === 'copying'
   async function copyReport(kind: 'summary' | 'full') {
+    if (copying(kind)) return
     const attempt = ++generation.current
     setCopy({ kind, state: 'copying' })
     let copied = false
     try { copied = await copyText(kind === 'summary' ? report : fullReport) === true } catch { /* Visible failure; no Input replay. */ }
     if (generation.current === attempt) setCopy({ kind, state: copied ? 'copied' : 'failed' })
   }
-  const copyLabel = (kind: 'summary' | 'full') => copy.kind === kind && copy.state !== 'idle'
-    ? copy.state === 'copied' ? '已复制' : copy.state === 'failed' ? '复制失败' : '复制中' : kind === 'summary' ? '复制诊断' : '复制完整资料'
+  function copyLabel(kind: 'summary' | 'full') {
+    if (embedded) return kind === 'summary' ? '复制诊断摘要' : '复制完整资料'
+    if (copy.kind !== kind || copy.state === 'idle') return kind === 'summary' ? '复制诊断' : '复制完整资料'
+    return copy.state === 'copied' ? '已复制' : copy.state === 'failed' ? '复制失败' : '复制中'
+  }
   const feedback = copy.state === 'copied' ? `${copy.kind === 'summary' ? '诊断摘要' : '完整资料'}已复制`
     : copy.state === 'failed' ? '复制失败，请重试或在详情中选取原文。' : copy.state === 'copying' ? '正在复制…' : ''
-  const copySummary = <button type="button" className="message-delivery-failure__copy" onClick={() => void copyReport('summary')} disabled={copy.kind === 'summary' && copy.state === 'copying'} aria-label="复制诊断摘要">
+  const copyFeedback = <span role="status" aria-live="polite" data-copy-state={copy.state} data-copy-kind={copy.kind}>{feedback}</span>
+  const copySummary = <button type="button" className="message-delivery-failure__copy" onClick={() => void copyReport('summary')}
+    disabled={!embedded && copying('summary')} aria-disabled={embedded && copying('summary') || undefined} aria-label="复制诊断摘要">
     <SemanticIcon name={copy.kind === 'summary' && copy.state === 'copied' ? 'action.confirm' : 'action.copy'} size={13} aria-hidden="true" />{copyLabel('summary')}
   </button>
   const copyFullReport = <>
-    <button type="button" onClick={() => void copyReport('full')} disabled={copy.kind === 'full' && copy.state === 'copying'} aria-label="复制完整资料">
+    <button type="button" onClick={() => void copyReport('full')}
+      disabled={!embedded && copying('full')} aria-disabled={embedded && copying('full') || undefined} aria-label="复制完整资料">
       <SemanticIcon name="action.copy" size={13} aria-hidden="true" />{copyLabel('full')}
     </button>
-    <span role="status" aria-live="polite" data-full-copy-state={copy.kind === 'full' ? copy.state : 'idle'}>{copy.kind === 'full' ? feedback : ''}</span>
+    {!embedded ? <span role="status" aria-live="polite" data-full-copy-state={copy.kind === 'full' ? copy.state : 'idle'}>{copy.kind === 'full' ? feedback : ''}</span> : null}
   </>
   return <section className="message-delivery-failure" data-compact={compact && !embedded || undefined} data-embedded={embedded || undefined} data-kind={summary.kind} aria-label="Message Tool 操作说明">
     {!embedded ? <div className="message-delivery-failure__heading" role={compact ? informational ? 'status' : 'alert' : undefined} title={compact ? summary.state : undefined}><SemanticIcon name={informational ? 'status.info' : 'status.warning'} size={15} aria-hidden="true" />
@@ -86,17 +94,15 @@ export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact =
       {originalActions}
       {!embedded ? copySummary : null}
       {onDismiss && !embedded ? <button type="button" className="message-delivery-failure__dismiss" onClick={onDismiss} aria-label="关闭操作说明" title="关闭操作说明"><SemanticIcon name="action.close" size={14} /></button> : null}
-      {!embedded ? <span role="status" aria-live="polite" data-copy-state={copy.state} data-copy-kind={copy.kind}>{feedback}</span> : null}
+      {!embedded ? copyFeedback : null}
     </div> : null}
     <details className="message-delivery-failure__details" onToggle={embedded ? event => setTechnicalOpen(event.currentTarget.open) : undefined}>
       <summary>{embedded ? '原回执与技术资料' : compact ? '详情' : '技术详情'}</summary>
       {compact && !embedded ? <><p className="message-delivery-failure__state">{summary.state}</p><p className="message-delivery-failure__next">{summary.action}</p></> : null}
       {!embedded || technicalOpen ? originalRecord : null}
+      {embedded ? <div className="message-delivery-failure__actions">{copySummary}{copyFullReport}{copyFeedback}</div> : null}
       {diagnostic.logId ? <DeliveryLogDetails logId={diagnostic.logId} log={diagnostic.log} copyText={copyText} /> : null}
       <pre tabIndex={0} aria-label="诊断摘要">{report}</pre>
-      {embedded ? <div className="message-delivery-failure__actions">{copySummary}{copyFullReport}
-        <span role="status" aria-live="polite" data-copy-state={copy.kind === 'summary' ? copy.state : 'idle'}>{copy.kind === 'summary' ? feedback : ''}</span>
-      </div> : null}
       <details className="message-delivery-failure__original">
         <summary>{embedded ? '查看完整诊断原文' : '完整技术资料'}</summary>
         {embedded ? null : copyFullReport}

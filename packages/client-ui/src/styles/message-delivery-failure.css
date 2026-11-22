@@ -9,8 +9,8 @@
 .message-delivery-failure__next { margin: 3px 0 0; color: var(--text-3); overflow-wrap: anywhere; }
 .message-delivery-failure__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 9px; }
 .message-delivery-failure button, .message-delivery-failure .delivery-log button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 3px 7px; border: 0; border-radius: var(--radius-sm, 6px); background: var(--surface-2); color: var(--text-2); font: inherit; cursor: pointer; }
-.message-delivery-failure button:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
-.message-delivery-failure button:disabled { cursor: wait; opacity: .65; }
+.message-delivery-failure button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-3); color: var(--text); }
+.message-delivery-failure button:is(:disabled, [aria-disabled="true"]) { cursor: wait; opacity: .65; }
 .message-delivery-failure button:focus-visible, .message-delivery-failure summary:focus-visible, .message-delivery-failure pre:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .message-delivery-failure__actions [role='status'] { color: var(--text-3); font-size: var(--fs-micro, 11px); overflow-wrap: anywhere; }
 .message-delivery-failure__actions [data-copy-state='failed'] { flex-basis: 100%; color: var(--amber); }
