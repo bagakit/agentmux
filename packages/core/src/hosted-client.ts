@@ -771,7 +771,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
                 if (initialSeen) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
                 const result = received.value as AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }
                 const attachment = 'attachment' in result ? result.attachment : result
-                if (runId !== undefined && attachment.run.runId !== runId || 'session' in result && (target.kind !== 'agent-session' || result.session.agentSessionId !== target.agentSessionId || result.session.run.runId !== attachment.run.runId)) throw new AgentMuxError('Attachment belongs to another Session or Run.', 'STALE_AGENT_SESSION_BINDING')
+                if (target.kind === 'terminal-run' && attachment.run.kind !== 'terminal' || runId !== undefined && attachment.run.runId !== runId || 'session' in result && (target.kind !== 'agent-session' || result.session.agentSessionId !== target.agentSessionId || result.session.run.runId !== attachment.run.runId)) throw new AgentMuxError('Attachment belongs to another Session or Run.', 'STALE_AGENT_SESSION_BINDING')
                 if ('session' in result) emit({ type: 'agent-session', session: result.session })
                 runId = attachment.run.runId
                 cursor = attachment.run.latestOutputBytes; initialSeen = true; resolve(result)
@@ -1014,11 +1014,11 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     if (method === 'reattachAgent') return await watchAttachment({ kind: 'agent-session', agentSessionId: args[0] as string }, (args[1] as number | undefined) ?? 0, (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw', true)
     if (method === 'attachTerminal') return await watchAttachment({ kind: 'terminal-run', runId: args[0] as string }, (args[1] as number | undefined) ?? 0, (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw')
     if (method === 'refreshRunAttachment') {
-      const value = await watchAttachment({ kind: 'terminal-run', runId: (args[0] as AgentMuxRunRef).runId }, (args[1] as number | undefined) ?? 0,
+      const value = await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId }, (args[1] as number | undefined) ?? 0,
         (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw', true, args[3] as string | undefined)
       return 'attachment' in value ? value.attachment : value
     }
-    if (method === 'readRunReplay') return await watchAttachment({ kind: 'terminal-run', runId: (args[0] as AgentMuxRunRef).runId },
+    if (method === 'readRunReplay') return await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId },
       (args[1] as number | undefined) ?? 0, (args[2] as 'raw' | 'terminal' | undefined) ?? 'raw', false, undefined, `replay:${randomClientRequestId()}`, true)
     const value = await invoke(method, args)
     // An exact durable read observes its owner without updating the Hosted cache.

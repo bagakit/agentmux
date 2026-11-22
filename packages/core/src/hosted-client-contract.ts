@@ -292,7 +292,7 @@ export type AgentMuxHostedSubscription = {
   confirmInitialObservation?(): Promise<void>
 }
 export type AgentMuxHostedAttachmentTarget = { kind: 'agent-session'; agentSessionId: string; runId?: string } |
-  { kind: 'terminal-run'; runId: string }
+  { kind: 'terminal-run' | 'run'; runId: string }
 export type AgentMuxHostedRuntimeParameterMap = {
   'runtime.owner.identity': { expectedRuntimeId?: string }
   'runtime.owner.shutdown': { fence: AgentMuxRuntimeFence }
