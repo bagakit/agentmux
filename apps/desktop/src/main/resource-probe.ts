@@ -1,11 +1,9 @@
 import { writeFile } from 'node:fs/promises'
 import { app, webContents, type BrowserWindow } from 'electron'
-import type { AgentMuxTerminalViewObservation } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxTerminalViewObservation } from '@agentmux/core'
 import {
   isScratchWorkspaceId,
-  type AppConfig,
-  type SessionControl,
-  type SessionSnapshot
+  type SessionControl
 } from '../shared/contracts.js'
 import {
   DESKTOP_SESSION_ATTRIBUTE,
@@ -272,7 +270,6 @@ async function sample(
   label: string,
   window: BrowserWindow,
   runtime: RuntimeController,
-  config: AppConfig,
   identity: ResourceIdentity
 ): Promise<ResourceSample> {
   traceResourceProbe(`sample:start ${label}`)
@@ -303,7 +300,8 @@ async function sample(
   if (owners.terminalBaseAddons !== owners.terminalViews) {
     throw new Error(`Desktop ${label} has unexpected base Terminal addon ownership: ${JSON.stringify(owners)}.`)
   }
-  const snapshot = await runtime.snapshot(config)
+  const projections = await Promise.all(runtime.rpcClients().map(({ client }) => client.runtimeProjection()))
+  const subjects = projections.flatMap(projection => projection.subjects)
   const processWorkingSetKiB: ResourceAttribution['rendererMainSurface']['processWorkingSetKiB'] = {
     main: 0,
     renderer: 0,
@@ -324,7 +322,7 @@ async function sample(
             : 'other'
     processWorkingSetKiB[bucket] += process.workingSetKiB
   }
-  const runIds = new Set(snapshot.sessions.map((session) => session.control.run.runId))
+  const runIds = new Set(subjects.map(subject => subject.run.runId))
   return {
     label,
     surface: surfaceForLabel(label),
@@ -333,9 +331,9 @@ async function sample(
     identity: structuredClone(identity),
     attribution: {
       coreCtxmux: {
-        sessionCount: snapshot.sessions.length,
+        sessionCount: subjects.length,
         runCount: runIds.size,
-        runningRunCount: snapshot.sessions.filter((session) => session.processState === 'running').length,
+        runningRunCount: subjects.filter(subject => subject.run.state === 'running').length,
         attachmentOwners: owners.sessionAttachmentOwners,
         attachmentLeases: owners.sessionAttachmentLeases,
         runtimeSubscriptions: owners.runtimeSubscriptions,
@@ -499,16 +497,16 @@ async function closeProbeFile(window: BrowserWindow, runtime: RuntimeController,
 }
 
 async function stopProbeTerminalTab(description: string, window: BrowserWindow, runtime: RuntimeController,
-  workspaceId: string, terminal: SessionSnapshot): Promise<void> {
+  workspaceId: string, terminal: ProbeTerminal): Promise<void> {
   const workspace = workspaceSlotSelector(workspaceId)
-  const sessionSelector = `${workspace} .workbench-tab[${DESKTOP_SESSION_ATTRIBUTE}=${JSON.stringify(terminal.id)}]`
+  const control = terminal.control
+  const sessionSelector = `${workspace} .workbench-tab[${DESKTOP_SESSION_ATTRIBUTE}=${JSON.stringify(control.runId)}]`
   const tabId = await window.webContents.executeJavaScript(
     `document.querySelector(${JSON.stringify(sessionSelector)})?.getAttribute('data-workbench-tab-id')`
   ) as unknown
   if (typeof tabId !== 'string' || !tabId) throw new Error(`${description} original Terminal Tab was not found.`)
-  const control = terminal.control
   const receipt = await runtime.stopSession(control)
-  if (control.kind !== 'terminal' || !receipt || !('action' in receipt) || receipt.action !== 'terminal-stop' ||
+  if (!receipt || !('action' in receipt) || receipt.action !== 'terminal-stop' ||
       receipt.target.run.runId !== control.runId || receipt.target.hostId !== control.hostId || receipt.phase !== 'settled' ||
       !((receipt.outcome === 'applied' && receipt.acknowledgement?.kind === 'stop') ||
         (receipt.outcome === 'no-op' && receipt.acknowledgement?.kind === 'stop-absent')) ||
@@ -546,15 +544,30 @@ function isReadyLauncherOwnerBaseline(owners: ResourceOwners): boolean {
   )
 }
 
-function runningTerminal(sessions: readonly SessionSnapshot[], sessionId: string): SessionSnapshot | null {
-  return sessions.find((session) => (
-    session.id === sessionId && session.kind === 'terminal' && session.processState === 'running'
-  )) ?? null
+type ProbeTerminal = {
+  control: Extract<SessionControl, { kind: 'terminal' }>
+  workspacePath: string
+  latestOutputBytes: number
 }
 
-function sameTerminalRun(current: SessionSnapshot, expected: SessionSnapshot): boolean {
-  return current.control.kind === 'terminal' && expected.control.kind === 'terminal' &&
-    current.control.hostId === expected.control.hostId && current.control.runId === expected.control.runId
+async function runningTerminal(runtime: RuntimeController, hostId: string, runId: string): Promise<ProbeTerminal | null> {
+  const client = runtime.rpcClients(hostId)[0]?.client
+  if (!client) throw new Error(`Resource probe has no Core client for Host ${hostId}.`)
+  try {
+    const subject = await client.runtimeSubject({ kind: 'terminal-run', runId })
+    if (subject.kind !== 'terminal' || subject.run.runId !== runId) {
+      throw new Error(`Resource probe did not observe original Terminal Run ${runId} on Host ${hostId}.`)
+    }
+    if (subject.run.state !== 'running') return null
+    return {
+      control: { kind: 'terminal', hostId, runId, run: { runId } },
+      workspacePath: subject.workspacePath,
+      latestOutputBytes: subject.run.latestOutputBytes
+    }
+  } catch (error) {
+    if (error instanceof AgentMuxError && error.code === 'CTXMUX_run_not_found') return null
+    throw error
+  }
 }
 
 const claimTerminalSelector = desktopActionSelector('claimReusableTerminal')
@@ -596,27 +609,27 @@ async function waitForReadyLauncherTerminal(options: {
   description: string
   window: BrowserWindow
   runtime: RuntimeController
-  config: AppConfig
-  workspaceId?: string
+  workspace: { id: string; hostId: string }
   usedSessionIds?: ReadonlySet<string>
-  expectedTerminal?: SessionSnapshot
+  expectedTerminal?: ProbeTerminal
   expectedOwners?: ResourceOwners
   ownerPredicate?: (owners: ResourceOwners) => boolean
-}): Promise<SessionSnapshot> {
-  let ready: SessionSnapshot | null = null
+}): Promise<ProbeTerminal> {
+  const { workspace, expectedTerminal } = options
+  let ready: ProbeTerminal | null = null
   let sessionId: string | null = null
   let running = false
   let observedOwners: ResourceOwners | null = null
   await waitFor(options.description, async () => {
-    sessionId = await launcherTerminalSessionId(options.window, options.workspaceId)
+    sessionId = await launcherTerminalSessionId(options.window, workspace.id)
     if (
       !sessionId ||
       options.usedSessionIds?.has(sessionId) ||
-      (options.expectedTerminal && sessionId !== options.expectedTerminal.id)
+      (expectedTerminal && (sessionId !== expectedTerminal.control.runId || workspace.hostId !== expectedTerminal.control.hostId))
     ) return false
-    const current = runningTerminal((await options.runtime.snapshot(options.config)).sessions, sessionId)
+    const current = await runningTerminal(options.runtime, workspace.hostId, sessionId)
     running = current !== null
-    if (!current || (options.expectedTerminal && !sameTerminalRun(current, options.expectedTerminal))) return false
+    if (!current) return false
     const owners = observedOwners = await ownerCounts(options.window, options.runtime)
     if (options.expectedOwners
       ? !ownersEqual(owners, options.expectedOwners)
@@ -640,17 +653,17 @@ async function claimLauncherTerminal(
   description: string,
   window: BrowserWindow,
   runtime: RuntimeController,
-  terminal: SessionSnapshot,
+  terminal: ProbeTerminal,
   expectedOwners: ResourceOwners,
   workspaceId?: string
 ): Promise<void> {
-  await click(window, desktopActionSource(claimTerminalSelector, terminal.id, workspaceId))
+  await click(window, desktopActionSource(claimTerminalSelector, terminal.control.runId, workspaceId))
   let remainingLauncher: string | null = null
   let openedTerminal = false
   let observedOwners: ResourceOwners | null = null
   await waitFor(description, async () => {
     remainingLauncher = await launcherTerminalSessionId(window, workspaceId)
-    if (remainingLauncher === terminal.id) return false
+    if (remainingLauncher === terminal.control.runId) return false
     openedTerminal = await rendererBoolean(window, workspaceId
       ? `document.querySelector(${JSON.stringify(`${workspaceSlotSelector(workspaceId)} .terminal-view .xterm`)})`
       : "document.querySelector('.terminal-view .xterm')")
@@ -742,13 +755,9 @@ export async function runDesktopResourceProbe(options: {
       description: 'fresh ready reusable Terminal launcher',
       window: options.window,
       runtime: options.runtime,
-      config,
-      workspaceId: workspaceA.id
+      workspace: workspaceA
     })
-    if (
-      launcherTerminal.hostId !== workspaceA.hostId ||
-      launcherTerminal.workspacePath !== workspaceA.path
-    ) {
+    if (launcherTerminal.workspacePath !== workspaceA.path) {
       throw new Error('Desktop resource probe reusable Terminal is not owned by the measured active workspace.')
     }
     const interactiveAtMs = Date.now()
@@ -765,13 +774,13 @@ export async function runDesktopResourceProbe(options: {
     if (startupTimes.some((value, index) => index > 0 && value < startupTimes[index - 1]!)) {
       throw new Error('Desktop startup timeline is not monotonic.')
     }
-    const idle = await sample('idle', options.window, options.runtime, config, identity)
+    const idle = await sample('idle', options.window, options.runtime, identity)
     if (!isReadyLauncherOwnerBaseline(idle.owners)) {
       throw new Error(`Desktop ready reusable Terminal baseline is not clean: ${JSON.stringify(idle.owners)}`)
     }
     const readyLauncherOwners = idle.owners
 
-    usedTerminalSessionIds.add(launcherTerminal.id)
+    usedTerminalSessionIds.add(launcherTerminal.control.runId)
     terminalControl = launcherTerminal.control
     activeTerminalControls.add(terminalControl)
     await claimLauncherTerminal(
@@ -791,8 +800,7 @@ export async function runDesktopResourceProbe(options: {
       description: 'ready launcher in Workspace B',
       window: options.window,
       runtime: options.runtime,
-      config,
-      workspaceId: workspaceB.id,
+      workspace: workspaceB,
       usedSessionIds: usedTerminalSessionIds,
       ownerPredicate: launcherOwnerPredicate(readyLauncherOwners, 1)
     })
@@ -801,7 +809,6 @@ export async function runDesktopResourceProbe(options: {
       'single-hidden-workspace',
       options.window,
       options.runtime,
-      config,
       identity
     )
     if (singleHiddenWorkspace.owners.terminalViews !== readyLauncherOwners.terminalViews + 1) {
@@ -810,7 +817,7 @@ export async function runDesktopResourceProbe(options: {
 
     // Claim B, then add a second Tab in C. At the next sample A and B are hidden
     // Workspaces and C has a hidden terminal Tab plus its active launcher Tab.
-    usedTerminalSessionIds.add(workspaceBLauncher.id)
+    usedTerminalSessionIds.add(workspaceBLauncher.control.runId)
     terminalControl = workspaceBLauncher.control
     activeTerminalControls.add(terminalControl)
     await claimLauncherTerminal(
@@ -826,13 +833,12 @@ export async function runDesktopResourceProbe(options: {
       description: 'ready launcher in Workspace C',
       window: options.window,
       runtime: options.runtime,
-      config,
-      workspaceId: workspaceC.id,
+      workspace: workspaceC,
       usedSessionIds: usedTerminalSessionIds,
       ownerPredicate: launcherOwnerPredicate(singleHiddenOwners, 1)
     })
     const ownersWithWorkspaceC = await ownerCounts(options.window, options.runtime)
-    usedTerminalSessionIds.add(workspaceCLauncher.id)
+    usedTerminalSessionIds.add(workspaceCLauncher.control.runId)
     terminalControl = workspaceCLauncher.control
     activeTerminalControls.add(terminalControl)
     await claimLauncherTerminal(
@@ -849,8 +855,7 @@ export async function runDesktopResourceProbe(options: {
       description: 'second ready launcher Tab in Workspace C',
       window: options.window,
       runtime: options.runtime,
-      config,
-      workspaceId: workspaceC.id,
+      workspace: workspaceC,
       usedSessionIds: usedTerminalSessionIds,
       ownerPredicate: launcherOwnerPredicate(ownersWithWorkspaceC, 1)
     })
@@ -859,7 +864,6 @@ export async function runDesktopResourceProbe(options: {
       'multiple-hidden-workspaces-tabs',
       options.window,
       options.runtime,
-      config,
       identity
     )
     const hiddenTopology = await options.window.webContents.executeJavaScript(`(() => ({
@@ -885,7 +889,7 @@ export async function runDesktopResourceProbe(options: {
     ) {
       throw new Error(`Multiple-hidden-workspaces/tabs topology was not established: ${JSON.stringify(hiddenTopology)}`)
     }
-    usedTerminalSessionIds.add(workspaceCLauncher.id)
+    usedTerminalSessionIds.add(workspaceCLauncher.control.runId)
     terminalControl = workspaceCLauncher.control
     activeTerminalControls.add(terminalControl)
     await claimLauncherTerminal(
@@ -901,15 +905,15 @@ export async function runDesktopResourceProbe(options: {
     activeTerminalControls.delete(workspaceCPrimary.control)
     launcherTerminal = workspaceCLauncher
     const terminalBaselineOwners = await ownerCounts(options.window, options.runtime)
-    const terminalBaseline = await sample('terminal-baseline', options.window, options.runtime, config, identity)
+    const terminalBaseline = await sample('terminal-baseline', options.window, options.runtime, identity)
     const source = "process.stdout.write('t'.repeat(300000))"
     const terminalCommand = `ELECTRON_RUN_AS_NODE=1 ${JSON.stringify(process.execPath)} -e ${JSON.stringify(source)}\r`
     await options.runtime.write(terminalControl, terminalCommand, 'user')
     await waitFor('bounded Terminal output', async () => {
-      const current = runningTerminal((await options.runtime.snapshot(config)).sessions, launcherTerminal.id)
+      const current = await runningTerminal(options.runtime, launcherTerminal.control.hostId, launcherTerminal.control.runId)
       return (current?.latestOutputBytes ?? 0) >= 300_000
     })
-    const terminalSample = await sample('terminal', options.window, options.runtime, config, identity)
+    const terminalSample = await sample('terminal', options.window, options.runtime, identity)
     if (!ownersEqual(terminalSample.owners, terminalBaselineOwners)) {
       throw new Error(`Desktop claimed Terminal owners diverged from the multiple-workspace baseline: ${JSON.stringify(terminalSample.owners)}`)
     }
@@ -918,11 +922,11 @@ export async function runDesktopResourceProbe(options: {
     const firstFile = await openProbeFile(options.window, workspaceC.id, filePath, 'initial')
     traceResourceProbe(`after resource file click ${await rendererProbeSummary(options.window)}`)
     await waitForProbeEditor(options.window, options.runtime, firstFile, terminalBaselineOwners, 'initial')
-    const editorSample = await sample('monaco', options.window, options.runtime, config, identity)
+    const editorSample = await sample('monaco', options.window, options.runtime, identity)
     if (!hasEditorOwners(editorSample.owners, terminalBaselineOwners)) {
       throw new Error(`Desktop editor did not own exactly one Document, Monaco Editor, and Monaco Model: ${JSON.stringify(editorSample.owners)}`)
     }
-    if (!runningTerminal((await options.runtime.snapshot(config)).sessions, launcherTerminal.id)) {
+    if (!await runningTerminal(options.runtime, launcherTerminal.control.hostId, launcherTerminal.control.runId)) {
       throw new Error('Desktop editor did not retain the claimed Terminal backend.')
     }
 
@@ -938,16 +942,15 @@ export async function runDesktopResourceProbe(options: {
       description: 'fresh reusable Terminal after first release',
       window: options.window,
       runtime: options.runtime,
-      config,
       usedSessionIds: usedTerminalSessionIds,
-      workspaceId: workspaceC.id,
+      workspace: workspaceC,
       expectedOwners: releaseBaselineOwners
     })
-    const released = await sample('released-panes', options.window, options.runtime, config, identity)
+    const released = await sample('released-panes', options.window, options.runtime, identity)
     const releaseCycles = [released]
     for (let cycle = 1; cycle < RELEASE_CYCLES; cycle += 1) {
       const current = launcherTerminal
-      usedTerminalSessionIds.add(current.id)
+      usedTerminalSessionIds.add(current.control.runId)
       terminalControl = current.control
       await claimLauncherTerminal(
         `cycle ${cycle} reusable Terminal promotion`,
@@ -959,7 +962,7 @@ export async function runDesktopResourceProbe(options: {
       )
       await options.runtime.write(terminalControl, terminalCommand, 'user')
       await waitFor(`cycle ${cycle} bounded Terminal output`, async () => (
-        (runningTerminal((await options.runtime.snapshot(config)).sessions, current.id)?.latestOutputBytes ?? 0) >= 300_000
+        ((await runningTerminal(options.runtime, current.control.hostId, current.control.runId))?.latestOutputBytes ?? 0) >= 300_000
       ))
       const file = await openProbeFile(options.window, workspaceC.id, filePath, `cycle ${cycle}`)
       traceResourceProbe(`cycle ${cycle} after resource file click ${await rendererProbeSummary(options.window)}`)
@@ -973,12 +976,11 @@ export async function runDesktopResourceProbe(options: {
         description: `cycle ${cycle} fresh reusable Terminal after release`,
         window: options.window,
         runtime: options.runtime,
-        config,
         usedSessionIds: usedTerminalSessionIds,
-        workspaceId: workspaceC.id,
+        workspace: workspaceC,
         expectedOwners: releaseBaselineOwners
       })
-      releaseCycles.push(await sample(`released-panes-${cycle + 1}`, options.window, options.runtime, config, identity))
+      releaseCycles.push(await sample(`released-panes-${cycle + 1}`, options.window, options.runtime, identity))
     }
     const browserOwnerBefore = releaseBaselineOwners.browserWebContents
     const browserWarmTerminal = launcherTerminal
@@ -995,12 +997,11 @@ export async function runDesktopResourceProbe(options: {
     // Opening the Browser retires C's Launcher view and A and B remain hidden.
     const browserOwnersMatch = (owners: ResourceOwners) => owners.terminalWebglAddons === 0 && ownersEqual(owners, browserOwners)
     await waitFor('Browser WebContents and Launcher resource transition', async () => browserOwnersMatch(await ownerCounts(options.window, options.runtime)))
-    const browser = await sample('browser', options.window, options.runtime, config, identity)
+    const browser = await sample('browser', options.window, options.runtime, identity)
     if (!browserOwnersMatch(browser.owners)) {
       throw new Error(`Desktop Browser did not release reusable Terminal view owners: ${JSON.stringify(browser.owners)}`)
     }
-    const retainedBrowserTerminal = runningTerminal((await options.runtime.snapshot(config)).sessions, browserWarmTerminal.id)
-    if (!retainedBrowserTerminal || !sameTerminalRun(retainedBrowserTerminal, browserWarmTerminal)) {
+    if (!await runningTerminal(options.runtime, browserWarmTerminal.control.hostId, browserWarmTerminal.control.runId)) {
       throw new Error('Desktop Browser did not retain the reusable Terminal backend.')
     }
     await click(options.window, `document.querySelector(${JSON.stringify(`${workspaceSlotSelector(workspaceC.id)} [aria-label="Close New Tab"]`)})`)
@@ -1012,12 +1013,11 @@ export async function runDesktopResourceProbe(options: {
       description: 'same reusable Terminal after Browser release',
       window: options.window,
       runtime: options.runtime,
-      config,
-      workspaceId: workspaceC.id,
+      workspace: workspaceC,
       expectedTerminal: browserWarmTerminal,
       expectedOwners: releaseBaselineOwners
     })
-    const browserReleased = await sample('browser-released', options.window, options.runtime, config, identity)
+    const browserReleased = await sample('browser-released', options.window, options.runtime, identity)
     const warmupReleaseCycles = releaseCycles.slice(0, RELEASE_WARMUP_CYCLES)
     const steadyReleaseCycles = releaseCycles.slice(RELEASE_WARMUP_CYCLES)
     const ownerCleanReleaseSamples = [...releaseCycles, browserReleased]
