@@ -23,6 +23,7 @@ export function AgentInformationPreviewHost() {
   const documents = observedDocuments.current
   const requests = useSyncExternalStore(agentInformationPreview.subscribe, agentInformationPreview.getAll)
   const bookmarks = useSyncExternalStore(agentBookmarks.subscribe, agentBookmarks.get)
+  useEffect(() => { void agentBookmarks.retry() }, [])
   useLayoutEffect(() => { agentInformationPreview.restore(bookmarks.bookmarks, document) }, [bookmarks.bookmarks])
   useEffect(() => {
     const cancel = () => agentInformationPreview.cancelIntent()
