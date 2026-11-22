@@ -2,7 +2,7 @@
 import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
 import { act } from 'react'
 import { webcrypto } from 'node:crypto'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxHostedForwardRpc } from '@agentmux/core/hosted'
@@ -20,7 +20,10 @@ import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { checkpointAgentOperations, useAppStore } from '../src/renderer/src/store'
-import type { TakeoverSource } from '../src/renderer/src/lib/session-takeover'
+import { continueTakeoverOperation, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
+import { cancelTakeoverOperation } from '../src/renderer/src/lib/session-takeover-cancellation'
+import { beginAgentOperation, inspectAgentOperation } from '../src/renderer/src/lib/agent-operation-feedback'
+import { takeoverCancellationRecord } from '../../../packages/core/src/agent-takeover-cancellation-record'
 import { restoredAgentOperations, type AgentOperationFeedback, type AgentOperationReferences } from '../src/renderer/src/lib/agent-operation'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
@@ -208,6 +211,61 @@ it('lost Main transport receipts keep Check read-only and Continue on the same c
   expect(creations.map(call => call.slice(1))).toEqual([[frozen, f.owner.runtimeId], [frozen, f.owner.runtimeId]])
   expect(f.started).toHaveLength(starts + 1)
   expect(retained().report?.requestId).toBe(frozen.operationId)
+  await originalPreserved()
+})
+
+it('a legacy Takeover requires its original admission before cancel or continue, including after an endpoint switch', async () => {
+  const other = await createTakeoverOwnerFixture(cleanup, { runtimeId: 'another-admission-runtime' })
+  const request = { operationId: 'legacy-original-takeover', focus: false,
+    destination: { zoneId: f.b.zoneId, spaceId: f.b.spaceId, newTab: true as const, displayWorkspaceId: 'project-a', groupId: 'original-group' },
+    content: { kind: 'takeover-agent' as const, executorId: 'codex', source: { agentSessionId: f.source.agentSessionId,
+      hostId: 'local', expectedRun: f.source.run, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } } }
+  const legacy = { kind: 'takeover' as const, operationId: request.operationId, phase: 'unconfirmed' as const, startedAt: 1,
+    subject: { hostId: 'local', agentSessionId: f.source.agentSessionId, regionId: 'original-region' },
+    takeoverSource: { ...source, coreRequest: request } }
+  beginAgentOperation(legacy)
+  async function writesUnconfirmed() {
+    const first = bridge.invoke.mock.calls.length
+    await expect(cancelTakeoverOperation(legacy)).rejects.toThrow(/original Takeover admission owner/u)
+    await expect(continueTakeoverOperation(legacy)).rejects.toThrow(/original Takeover admission owner/u)
+    expect(bridge.invoke.mock.calls.slice(first).map(call => call[0])).not.toContain('sessions:takeoverCancel')
+    expect(bridge.invoke.mock.calls.slice(first).map(call => call[0])).not.toContain('spatial:openAgent')
+  }
+  await writesUnconfirmed()
+  expect(takeoverCancellationRecord((await f.spatial.read())!.graph, request.operationId)).toBeNull()
+  expect(f.started).toHaveLength(0)
+
+  // The original Core durably accepted the request before Native could create the Agent.
+  const interrupted = vi.spyOn(f.client, 'createSpatialHostAgentWithDelivery').mockRejectedValueOnce(Error('Original launch interrupted'))
+  try { expect((await f.rpc.call('agent.open', request)).outcome).toBe('unknown') } finally { interrupted.mockRestore() }
+  expect(spatialAgentOpenRecord((await f.spatial.read())!.graph, request.operationId)).not.toBeNull()
+  await rename(f.endpointPath, f.endpointPath + '.held')
+  try {
+    await symlink(other.endpointPath, f.endpointPath)
+    try { await writesUnconfirmed() } finally { await unlink(f.endpointPath) }
+  } finally { await rename(f.endpointPath + '.held', f.endpointPath) }
+  const foreign = (await other.spatial.read())!.graph
+  expect(takeoverCancellationRecord(foreign, request.operationId)).toBeNull()
+  expect(spatialAgentOpenRecord(foreign, request.operationId)).toBeNull()
+  expect(other.started).toHaveLength(0)
+  expect((await continueTakeoverOperation(legacy)).outcome).toBe('opened')
+  expect(retained().takeoverSource.coreRuntimeId).toBe(f.owner.runtimeId)
+  expect(f.started).toHaveLength(1)
+
+  // Reopen the old client document without its last known report. The exact creation receipt locates its owner.
+  useAppStore.setState({ agentOperations: {} })
+  beginAgentOperation(legacy)
+  const cancellationRead = vi.spyOn(api.sessions, 'takeoverCancelInspect').mockRejectedValue(Error('Cancellation inspector unavailable'))
+  try {
+    await inspectAgentOperation(legacy)
+    expect(retained().report?.agent?.takeover?.destination.owner.runtimeId).toBe(f.owner.runtimeId)
+    expect(cancellationRead).toHaveBeenCalledTimes(1)
+    await cancelTakeoverOperation(retained())
+    expect(cancellationRead).toHaveBeenCalledTimes(1)
+  } finally { cancellationRead.mockRestore() }
+  expect(retained().cancellation?.result).toMatchObject({ owner: { runtimeId: f.owner.runtimeId },
+    outcome: 'created', agent: { agentSessionId: spatialAgentOpenRecord((await f.spatial.read())!.graph, request.operationId)!.agentSessionId } })
+  expect(f.started).toHaveLength(1)
   await originalPreserved()
 })
 

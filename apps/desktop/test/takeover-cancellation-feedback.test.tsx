@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { webcrypto } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -51,6 +50,7 @@ let desktopRpc: Awaited<ReturnType<typeof connectAgentMuxRpc>>
 let onCall: ((method: string, input: AgentTakeoverCancellationInput, call: () => Promise<AgentTakeoverCancellationResult>) => Promise<AgentTakeoverCancellationResult>) | undefined
 let untrustRenderer: () => void
 let checkpointWrites: Promise<unknown>[]
+const readOriginalDocument = () => new WorkbenchUserStateStore(writer.path).read()
 const current = () => useAppStore.getState().agentOperations[agentOperationKey(operation)] as Takeover
 const buttons = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent?.trim() === label || button.getAttribute('aria-label') === label)
 async function render(two = false) {
@@ -113,7 +113,7 @@ beforeEach(async () => {
     subject: { hostId: 'local', agentSessionId: f.source.agentSessionId, regionId: 'original-region' },
     takeoverSource: { kind: 'session', hostId: 'local', cwd: f.source.workspacePath, agentSessionId: f.source.agentSessionId,
       presentationSessionId: original.id, expectedRun: f.source.run, executorId: 'codex', label: 'Original work', diagnostic: '',
-      expectedRuntimeId: 'source-agent-runtime-is-not-the-spatial-owner', coreRequest: request,
+      expectedRuntimeId: 'source-agent-runtime-is-not-the-spatial-owner', coreRuntimeId: f.owner.runtimeId, coreRequest: request,
       origin: { workspaceId: 'project-a', tabGroupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' } } }
   beginAgentOperation(operation)
   writer = new WorkbenchUserStateStore(join(f.root, 'original-user-state.json'))
@@ -178,9 +178,9 @@ afterEach(async () => {
 })
 afterAll(() => vi.unstubAllGlobals())
 
-it('restored Takeover without a Runtime pin cancels and checks through the Desktop public facade', async () => {
+it('restored Takeover with its original admission Runtime cancels and checks through the Desktop public facade', async () => {
   const before = useAppStore.getState()
-  expect(operation.takeoverSource.coreRuntimeId).toBeUndefined()
+  expect(operation.takeoverSource.coreRuntimeId).toBe(f.owner.runtimeId)
   await render()
   await press('取消接手')
   await vi.waitFor(() => expect(current().cancellation?.result?.outcome).toBe('cancelled'))
@@ -188,7 +188,7 @@ it('restored Takeover without a Runtime pin cancels and checks through the Deskt
   expect(input.expectedRuntimeId).toBe(f.owner.runtimeId)
   expect(input.request).toEqual(operation.takeoverSource.coreRequest)
   await press('检查取消结果')
-  await vi.waitFor(() => expect(originalCalls.map(call => call.method)).toEqual(['runtime.owner.identity', 'agent.takeover.cancel', 'agent.takeover.cancel.inspect']))
+  await vi.waitFor(() => expect(originalCalls.map(call => call.method)).toEqual(['agent.takeover.cancel', 'agent.takeover.cancel.inspect']))
   expect(originalCalls.every(call => call.hostId === 'local')).toBe(true)
   expect(inputCalls.map(call => call.input)).toEqual([input, input])
   expect(current().phase).toBe('cancelled')
@@ -209,8 +209,7 @@ it('Desktop does not forward Takeover cancellation from a managed Agent or to a 
 it('coalesces simultaneous feedback cancellation through the real preload, Main and original public Core', async () => {
   let release!: () => void
   const delay = new Promise<void>(resolve => { release = resolve })
-  const ownerRead = vi.mocked(api.spatial.owner).getMockImplementation()!
-  vi.mocked(api.spatial.owner).mockImplementation(async () => { await delay; return ownerRead() })
+  onCall = async (_method, _input, call) => { await delay; return call() }
   const before = useAppStore.getState(), starts = f.started.length
   const first = cancelTakeoverOperation(operation), second = cancelTakeoverOperation(operation)
   expect(second).toBe(first)
@@ -222,7 +221,7 @@ it('coalesces simultaneous feedback cancellation through the real preload, Main 
   expect(input.operationId).not.toBe(operation.operationId)
   expect(current().phase).toBe('cancelled')
   await Promise.all(checkpointWrites)
-  const disk = JSON.parse(await readFile(writer.path, 'utf8'))
+  const disk = JSON.parse((await readOriginalDocument())!)
   expect(disk.state.agentOperations[agentOperationKey(operation)].cancellation.input).toEqual(input)
   expect(f.started).toHaveLength(starts); preserved(before)
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
@@ -311,7 +310,7 @@ it('durably cancelled feedback clears automatically after the existing finite co
 
 it.each(['failed', 'waiting'] as const)('a %s client checkpoint cannot block cancellation at its original Core', async mode => {
   await storeModule.checkpointAgentOperations()
-  const originalDocument = await readFile(writer.path, 'utf8')
+  const originalDocument = await readOriginalDocument()
   let release!: () => void
   const barrier = new Promise<void>(resolve => { release = resolve })
   const report = vi.spyOn(useAppStore.getState(), 'reportError').mockImplementation(() => {})
@@ -325,7 +324,7 @@ it.each(['failed', 'waiting'] as const)('a %s client checkpoint cannot block can
     expect(current().phase).toBe('cancelled')
     expect(current().cancellation?.pending).toBe(false)
     expect(current().message).toBe(originalFailure)
-    expect(await readFile(writer.path, 'utf8')).toBe(originalDocument)
+    expect(await readOriginalDocument()).toBe(originalDocument)
     if (mode === 'failed') await vi.waitFor(() => expect(report).toHaveBeenCalled())
     preserved(before)
   } finally { release(); await cancellation.catch(() => {}) }
@@ -333,7 +332,7 @@ it.each(['failed', 'waiting'] as const)('a %s client checkpoint cannot block can
 
 it('an old document recovers the same original cancellation after an unsaved client projection', async () => {
   await storeModule.checkpointAgentOperations()
-  const document = JSON.parse(await readFile(writer.path, 'utf8'))
+  const document = JSON.parse((await readOriginalDocument())!)
   vi.mocked(storeModule.checkpointAgentOperations).mockRejectedValue(Error('Client projection remains unavailable'))
   vi.spyOn(useAppStore.getState(), 'reportError').mockImplementation(() => {})
   await cancelTakeoverOperation(operation)
@@ -354,7 +353,7 @@ it('an old document recovers the same original cancellation after an unsaved cli
 it('an observed but unfinished original cancellation survives old-document read-only recovery', async () => {
   await f.rpc.call('agent.open', operation.takeoverSource.coreRequest!)
   await storeModule.checkpointAgentOperations()
-  const document = JSON.parse(await readFile(writer.path, 'utf8'))
+  const document = JSON.parse((await readOriginalDocument())!)
   const unavailable = vi.spyOn(f.client, 'cancelAgentCreation').mockRejectedValue(Error('Original execution owner is temporarily unavailable'))
   await cancelTakeoverOperation(operation)
   const sent = inputCalls[0]!.input
@@ -389,7 +388,7 @@ it('keeps a confirmed cancellation across restore and refuses late original succ
   await act(async () => { await cancelTakeoverOperation(operation) })
   expect(current().message).toBe(originalFailure)
   await Promise.all(checkpointWrites)
-  const disk = JSON.parse(await readFile(writer.path, 'utf8'))
+  const disk = JSON.parse((await readOriginalDocument())!)
   const restored = restoredAgentOperations(disk.state.agentOperations)
   useAppStore.setState({ agentOperations: restored })
   expect(current().phase).toBe('cancelled')
@@ -408,7 +407,7 @@ it('restores a lost cancellation receipt as an original read-only check, preserv
   onCall = async (method, _input, call) => { const result = await call(); if (method === 'agent.takeover.cancel') throw Error('Reply unavailable'); return result }
   await act(async () => { await cancelTakeoverOperation(operation) })
   await Promise.all(checkpointWrites)
-  const disk = JSON.parse(await readFile(writer.path, 'utf8'))
+  const disk = JSON.parse((await readOriginalDocument())!)
   useAppStore.setState({ agentOperations: restoredAgentOperations(disk.state.agentOperations) })
   const before = useAppStore.getState()
   expect(current().phase).toBe('unconfirmed'); expect(current().cancellation?.pending).toBe(false)
@@ -550,6 +549,7 @@ it('keeps check and cancel outside collapsed complete technical details, while c
 })
 
 it('an unavailable original owner identifies the failed preparation across Check and can retry the exact request', async () => {
+  delete operation.takeoverSource.coreRuntimeId
   const owner = vi.mocked(api.spatial.owner).getMockImplementation()!
   vi.mocked(api.spatial.owner).mockRejectedValue(Error('Original spatial owner cannot be located'))
   const before = useAppStore.getState()
@@ -570,10 +570,14 @@ it('an unavailable original owner identifies the failed preparation across Check
   expect(buttons('重试取消')).toHaveLength(1)
   expect(inputCalls).toEqual([])
   vi.mocked(api.spatial.owner).mockImplementation(owner)
+  const created = await f.rpc.call('agent.open', operation.takeoverSource.coreRequest!)
+  expect(created.outcome).toBe('opened')
   await press('重试取消')
-  await vi.waitFor(() => expect(current().phase).toBe('cancelled'))
-  expect(inputCalls.map(call => call.method)).toEqual(['agent.takeover.cancel'])
-  expect(inputCalls[0]!.input.request).toEqual(operation.takeoverSource.coreRequest)
+  await vi.waitFor(() => expect(current().cancellation?.result).toMatchObject({
+    outcome: 'created', agent: { agentSessionId: created.agent!.agentSessionId }
+  }))
+  expect(inputCalls.map(call => call.method)).toEqual(['agent.takeover.cancel.inspect', 'agent.takeover.cancel'])
+  expect(inputCalls.at(-1)!.input.request).toEqual(operation.takeoverSource.coreRequest)
   preserved(before)
 })
 
@@ -682,8 +686,7 @@ it('keeps the earlier confirmed closure readable when reopening a saved Takeover
 it('two actual feedback projections share one cancellation while preserving the original draft focus', async () => {
   let release!: () => void
   const barrier = new Promise<void>(resolve => { release = resolve })
-  const readOwner = vi.mocked(api.spatial.owner).getMockImplementation()!
-  vi.mocked(api.spatial.owner).mockImplementation(async () => { await barrier; return readOwner() })
+  onCall = async (_method, _input, call) => { await barrier; return call() }
   await render(true)
   await act(async () => dom.container.querySelector<HTMLButtonElement>('.agent-operation-feedback--compact .agent-operation-feedback__label')!.click())
   await vi.waitFor(() => expect(document.querySelector('.agent-operation-feedback__popover')).not.toBeNull())
@@ -692,7 +695,7 @@ it('two actual feedback projections share one cancellation while preserving the 
   const actions = buttons('取消接手')
   expect(actions).toHaveLength(2)
   await act(async () => { actions[0]!.click(); actions[1]!.click() })
-  expect(inputCalls).toEqual([])
+  expect(current().phase).not.toBe('cancelled')
   release()
   await vi.waitFor(() => expect(current().phase).toBe('cancelled'))
   expect(inputCalls.map(call => call.method)).toEqual(['agent.takeover.cancel'])
