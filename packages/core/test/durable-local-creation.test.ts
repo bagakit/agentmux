@@ -1,3 +1,4 @@
+import { createServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
@@ -89,6 +90,25 @@ async function fixture() {
 }
 
 function errno(code: string) { return Object.assign(new Error(`Controlled storage ${code}`), { code }) }
+
+it('creates and reopens the private runtime observation without binding a Hook-free launch to an occupied port', async () => {
+  const f = await fixture(), server = createServer()
+  server.listen(0, '127.0.0.1'); await once(server, 'listening')
+  cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw Error('Private TCP port was not assigned')
+  Object.defineProperty(f.inner.hookServer, 'port', { value: address.port })
+  await expect(f.create({ createOperationId: 'requires-ingress' })).rejects.toMatchObject({ code: 'HOOK_INGRESS_BUSY' })
+  f.client.providers.replace({ ...f.provider, prepareManagedLaunch: async plan => ({ plan, managedHooks: false }) })
+  const created = await f.create()
+  expect((await f.store.readMetadata(created.session.agentSessionId))?.managedHooks).toBe(false)
+  expect(f.inner.hookServer.isRunning()).toBe(false)
+  await f.client.writeAgent({ agentSessionId: f.sid, expectedRun: created.session.run, source: 'user', data: 'still-working' })
+  await vi.waitFor(async () => expect(await f.replay(created.session)).toContain('INPUT:still-working'))
+  const fresh = await f.reader()
+  expect(fresh.inner.hookServer.isRunning(), 'the durable Hook-free Run needs no HTTP listener on reconnection').toBe(false)
+  expect((await fresh.client.statusAgent(created.session.agentSessionId)).run.runId).toBe(created.session.run.runId)
+})
 
 it('prepares the immutable ordinary creation before native Start and uses one original operation-derived SID', async () => {
   const f = await fixture()

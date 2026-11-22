@@ -7,6 +7,19 @@ import { runSourceObjectCli } from './helpers/source-object-cli.js'
 import type { AgentMuxAgentSession } from '../src/types.js'
 import { core, cleanups, fixture, otherRuntime } from './helpers/prepared-resume-fixture.js'
 
+it('resumes the original native conversation when the prepared launch has no HTTP Hooks', async () => {
+  const f = await fixture()
+  f.client.providers.replace({ ...f.provider, prepareManagedLaunch: async plan => ({ plan, managedHooks: false }) })
+  const ingress = vi.spyOn(f.inner.hookServer, 'start').mockRejectedValue(Object.assign(Error('Private occupied Hook port'), { code: 'EADDRINUSE' }))
+  const resumed = await f.resume()
+  expect(ingress, 'original native resume must not request an HTTP Hook port').not.toHaveBeenCalled()
+  expect(resumed.agentSessionId).toBe(f.previous.agentSessionId)
+  expect(resumed.nativeHandle).toEqual(f.previous.nativeHandle)
+  expect(resumed.run.runId).not.toBe(f.previous.run.runId)
+  expect((await f.store.readMetadata(resumed.agentSessionId))?.managedHooks).toBe(false)
+  await f.write(resumed)
+})
+
 it('freezes direct native resume input and exact plan before Start with no automatic recovery text', async () => {
   const f = await fixture(), start = f.nativeStart
   f.start.mockImplementation(async (...args: any[]) => { const [input, operationKey] = args;
