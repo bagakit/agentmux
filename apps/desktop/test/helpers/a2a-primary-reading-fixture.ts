@@ -46,7 +46,7 @@ export async function a2aPrimaryReadingFixture(multipleSenders = false, metadata
   }
   const next = { ...f.session, promptCompletionAdmission: admission }
   if (metadata !== 'unconfirmed') { await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next) }
-  const captured: AgentTimelineItem = { id: 'original-captured-notification', agentSessionId: reference.agentSessionId,
+  const captured: AgentTimelineItem = { id: `system-context:${key.submissionId}`, agentSessionId: reference.agentSessionId,
     kind: 'system_message', source: 'agentmux', status: 'complete', title: 'AgentMux context', content: notificationWire,
     a2aNotificationId: key.submissionId, inputRef: key, createdAt: 1, updatedAt: 1 }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: reference.agentSessionId, item: captured })

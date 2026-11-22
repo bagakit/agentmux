@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
+import { readCommittedCapturedRecord } from '../../../packages/core/src/captured-history'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { act, type ReactNode } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { connectAgentMuxRpc } from '@agentmux/core'
-import { conversationA2ANotificationId, conversationItemRef } from '@agentmux/core/conversation'
-import { projectConversationReading } from '@agentmux/client-ui/conversation-records'
+import { consumeConversationWindowPage, savedConversationNotificationOrigin, conversationA2ANotificationId, conversationItemRef, type ConversationWindowAssembly } from '@agentmux/core/conversation'
+import { ConversationView } from '../../../packages/client-ui/src/components/ConversationView'
+import { projectConversationWindow, projectConversationReading } from '@agentmux/client-ui/conversation-records'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { FocusMessagePreview } from '../src/renderer/src/components/FocusMessagePreview'
 import { MobileConversationSurface } from '../../mobile/src/conversation/MobileConversationSurface'
@@ -88,6 +90,82 @@ it('the actual Desktop Activity Reader presents one right Agent original with bo
   const props = activityReadingProps({ control: f.reference })
   await render(<ActivityView {...props} />); await assertPrimary()
   expect(read).toHaveBeenCalledExactlyOnceWith(f.reference, messageId, f.key.submissionId)
+})
+
+it('reads a saved A2A notice once across separated source pages and keeps its adoption independently inspectable', async () => {
+  const { agentSessionId } = f.reference
+  const actualPointRead = f.store[readCommittedCapturedRecord].bind(f.store)
+  const pointRead = vi.spyOn(f.store, readCommittedCapturedRecord)
+  for (let i = 0; i < 3; i++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'unrelated-' + i, agentSessionId, source: 'agentmux', kind: 'lifecycle', status: 'complete',
+    title: 'Trace', createdAt: i + 2, updatedAt: i + 2
+  } })
+  const read = await desktopReader()
+  const views = new Set<string>()
+  closes.push(async () => { for (const view of views) await f.client.releaseConversationView({ ...f.reference, view }) })
+  async function frame(cursor?: string) {
+    const input = { ...f.reference, maxBytes: 2 ** 20, limit: 1, ...(!cursor ? { inputProjection: 'committed' as const } : {}) }
+    let pending: ConversationWindowAssembly | undefined
+    do {
+      const page = await f.client.readAgentConversation({ ...input, ...(cursor ? { cursor } : {}) })
+      const delivery = consumeConversationWindowPage(page, pending)
+      if (delivery.kind === 'complete') {
+        views.add(delivery.snapshot.window.view!)
+        return delivery.snapshot
+      }
+      pending = delivery.pending
+      cursor = page.nextCursor ?? undefined
+    } while (cursor)
+    throw Error('Expected a complete original reading window')
+  }
+  const accepted = await frame()
+  const nativeUnit = accepted.units.find(unit => unit.event.role === 'notice')!
+  expect(nativeUnit.records.map(record => record.original.kind)).toEqual(['native'])
+  const origin = savedConversationNotificationOrigin(nativeUnit.event, nativeUnit.event.reference!, f.key.submissionId)
+  expect(origin?.source).toEqual({ kind: 'captured', recordId: f.captured.id })
+  expect(pointRead).toHaveBeenCalledTimes(1)
+  if (process.env.AGENTMUX_NOTICE_ORIGIN_SCENE) await writeFile(process.env.AGENTMUX_NOTICE_ORIGIN_SCENE,
+    JSON.stringify({ snapshot: accepted, reference: f.reference, original: f.original, notificationId: f.key.submissionId }))
+  const projected = projectConversationWindow(accepted)
+  await render(<ConversationView sessionId={agentSessionId} records={projected.records} originalRecords={projected.originalRecords}
+    page={projected.historyPage} timeline={projected.captured} executionHostId="local" />)
+  const details = host.querySelector<HTMLDetailsElement>('.conversation-a2a-notice__details')!
+  expect(details.querySelector('summary')?.textContent).toContain('通知已采用')
+  expect(originalCard()).toBeNull()
+  expect(read).not.toHaveBeenCalled()
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(details.textContent).toContain(f.captured.id)
+  expect(read).not.toHaveBeenCalled()
+  const originals = [...details.querySelectorAll<HTMLDetailsElement>('details')].find(detail => detail.querySelector('summary')?.textContent === '查看原信')!
+  await act(async () => { originals.open = true; originals.dispatchEvent(new Event('toggle')) })
+  await vi.waitFor(() => expect(originals.querySelector('[data-a2a-original-message-id]')?.textContent).toContain('原始协作消息'))
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  await act(async () => originals.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(f.original.envelope.body)
+  expect(read).toHaveBeenCalledTimes(1)
+  const older = await frame(accepted.window.navigation.older!)
+  expect(older.units.some(unit => unit.event.id === nativeUnit.event.id)).toBe(true)
+  expect(pointRead).toHaveBeenCalledTimes(1)
+  // A separate frozen reader must independently establish its captured proof.
+  pointRead.mockResolvedValueOnce(undefined)
+  const missing = await frame()
+  const fallback = projectConversationWindow(missing)
+  await render(<ConversationView sessionId={agentSessionId} records={fallback.records} originalRecords={fallback.originalRecords}
+    page={fallback.historyPage} timeline={fallback.captured} executionHostId="local" />)
+  await vi.waitFor(() => expect(host.querySelector('.conversation-a2a-notice__messages [data-a2a-original-message-id]')?.textContent).toContain('原始协作消息'))
+  expect(read).toHaveBeenCalledTimes(2)
+  for (const mismatch of ['run', 'epoch', 'cut'] as const) {
+    pointRead.mockImplementationOnce(async (...args) => {
+      const page = (await actualPointRead(...args))!
+      if (mismatch === 'epoch') return { ...page, stream: { ...page.stream, epoch: 'other-epoch' } }
+      if (mismatch === 'cut') return { ...page, stream: { ...page.stream, sequence: page.stream.sequence + 1 } }
+      return { ...page, records: page.records.map(row => row.item === null ? row : { ...row, item: { ...row.item,
+        inputRef: { ...f.key, expectedRun: { runId: 'another-run' } } } }) }
+    })
+    const independent = await frame(), candidate = independent.units.find(unit => unit.event.role === 'notice')!
+    expect(savedConversationNotificationOrigin(candidate.event, candidate.event.reference!, f.key.submissionId), mismatch).toBeUndefined()
+    expect(candidate.records[0]!.revision).toBe(nativeUnit.records[0]!.revision)
+  }
 })
 
 it('Desktop selection of an original body retains the canonical notification record and source locator', async () => {
