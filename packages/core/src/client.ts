@@ -279,6 +279,8 @@ function permissionNativeTurnEnd(session: AgentMuxStoredAgentSession, request: E
     ? agentNativeTurnEnd(session, hook.nativeTurnId) : undefined
 }
 
+type ReadableHistoryDescriptor = AgentSessionHistoryDescriptor & { state: 'active' | 'retired' }
+
 type NativeHistoryBinding = {
   sourceHostId: string
   session: AgentSessionHistoryMetadata
@@ -3757,7 +3759,8 @@ export class AgentMuxClient {
   private async conversationReader(input: ConversationTimelineReadInput | ConversationChangesInput, options: ConversationReadOptions): Promise<{ reference: ConversationRef; port: ConversationReaderPort }> {
     parseConversationRef({ hostId: input.hostId, agentSessionId: input.agentSessionId })
     options.signal?.throwIfAborted()
-    let descriptor = await this.historyDescriptor(input.agentSessionId)
+    const storedDescriptor = await this.historyDescriptor(input.agentSessionId, options.signal)
+    let descriptor = storedDescriptor
     if (input.hostId !== 'local' && input.hostId !== descriptor.hostId) throw new AgentMuxError('The exact original conversation Host is unavailable.', 'UNKNOWN_AGENT_SESSION')
     // Source references stay in this original Core namespace. A client route is
     // external addressing context and never rewrites a source, cut or unit.
@@ -3800,7 +3803,8 @@ export class AgentMuxClient {
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
-      nativePage: (cursor, limit) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(options.signal ? { signal: options.signal } : {}) }, source, true),
+      nativePage: (cursor, limit) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(options.signal ? { signal: options.signal } : {}) }, source, true,
+        active || previous ? undefined : storedDescriptor),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,
       nativeChanges: (checkpoint, limit, through, recover, supplementalRecords) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source),
@@ -4229,7 +4233,7 @@ export class AgentMuxClient {
     return index
   }
 
-  private async historyDescriptor(agentSessionId: string, signal?: AbortSignal): Promise<AgentSessionHistoryDescriptor & { state: 'active' | 'retired' }> {
+  private async historyDescriptor(agentSessionId: string, signal?: AbortSignal): Promise<ReadableHistoryDescriptor> {
     const descriptor = await this.store.readHistorySource(agentSessionId, signal)
     if (!descriptor) throw new AgentMuxError(`Unknown Agent Session: ${agentSessionId}`, 'UNKNOWN_AGENT_SESSION')
     if (descriptor.state === 'deleted') deletedAgentSessionRecord(agentSessionId)
@@ -4296,7 +4300,8 @@ export class AgentMuxClient {
     options: AgentSessionHistoryPageOptions,
     signal: AbortSignal,
     purpose: 'read' | 'observe',
-    source?: AgentSessionHistorySource
+    source?: AgentSessionHistorySource,
+    conversationDescriptor?: ReadableHistoryDescriptor
   ): Promise<NativeHistoryBinding> {
     if ((purpose === 'read' || source) && !options.refreshNativeSource && !options.nativeSource) {
       const active = this.activeNativeHistoryBinding(agentSessionId, source)
@@ -4306,7 +4311,12 @@ export class AgentMuxClient {
         return { ...active, executorOptions }
       }
     }
-    const descriptor = await this.historyDescriptor(agentSessionId)
+    const originalHandle = conversationDescriptor?.history?.nativeHandle
+    // Reuse the current request's durable locator. The fresh checks before and after Provider I/O still own admission.
+    const descriptor = purpose === 'read' && !options.nativeSource && !options.refreshNativeSource && source &&
+      conversationDescriptor?.agentSessionId === agentSessionId && originalHandle?.kind === 'provider' &&
+      originalHandle.providerId === source.providerId && originalHandle.sessionId === source.nativeSessionId
+      ? conversationDescriptor : await this.historyDescriptor(agentSessionId, signal)
     if (options.cursor === undefined && this.registry.has(agentSessionId)) this.hookNativeWitnesses.delete(this.registry.get(agentSessionId).run.runId)
     const session = descriptor.history
     if (!session) throw new AgentMuxError('No native history locator was retained for this Session.', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
@@ -4587,7 +4597,7 @@ export class AgentMuxClient {
     const assertCurrent = async (): Promise<void> => {
       signal.throwIfAborted()
       if (strictWitness) await strictWitness()
-      const current = await this.historyDescriptor(agentSessionId)
+      const current = await this.historyDescriptor(agentSessionId, signal)
       const sameMetadata = current.history && current.hostId === descriptor.hostId &&
         current.history.providerId === session.providerId && current.history.workspacePath === session.workspacePath
       if (sharedOwner) {
@@ -4641,7 +4651,8 @@ export class AgentMuxClient {
   }
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
-    originalSource?: AgentSessionHistorySource, trackSupplementalRecords?: true): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords'>> {
+    originalSource?: AgentSessionHistorySource, trackSupplementalRecords?: true,
+    conversationDescriptor?: ReadableHistoryDescriptor): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     }
@@ -4666,7 +4677,7 @@ export class AgentMuxClient {
     const cancelled = () => controller.abort(options.signal?.reason)
     options.signal?.addEventListener('abort', cancelled, { once: true })
     try {
-      const binding = await read(this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'read', originalSource))
+      const binding = await read(this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'read', originalSource, conversationDescriptor))
       const { session, provider, handle } = binding
       options = { ...options, ...binding.executorOptions }
       if (!provider.readSessionHistoryPage) {
