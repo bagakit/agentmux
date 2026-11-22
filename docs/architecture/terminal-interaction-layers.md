@@ -269,6 +269,7 @@ Attachment 的恢复、揭示与尺寸提交见 [Terminal Runtime 的回放和�
 - [单元格窗口](../../apps/desktop/src/renderer/src/lib/terminal-link-range.ts) 按真实软换行和字符宽度映射范围，同一结果供左键、悬停和右键消费。原生 OSC 8 声明占用其单元格，未知目标也保护标签；本例程补齐原生 provider 漏掉的单格行尾标签。
 - [目标分类](../../apps/desktop/src/renderer/src/lib/terminal-link-target.ts) 将裸 URI 与显式声明分别识别，再使用共享的 [HTTP 校验](../../packages/client-ui/src/lib/link-url.ts)、[路径语法和 Workspace 归一化](../../packages/client-ui/src/lib/terminal-path-link.ts)。裸 URI 的文本优先保留，文件候选不会从 URL 查询或混杂方案中再起一条链接。
 - [原文件上下文](../../apps/desktop/src/renderer/src/lib/session-project-file-context.ts) 提供文件的 Workspace、Host 和本机 home，当前 Region 只决定展示位置。系统打开和文件管理器定位再经 Main 的真实资源边界。热点识别只读当前相关单元格，不做文件探测或 IPC。
+- 终端和会话链接共用原文件上下文。每个位置只在 Core 空间资源表或准确接收方变化时重查 Goal 绑定。曾确认的绑定消失时，读取继续沿原归属报告待确认；实际打开仍核对当前地址和展示位置。
 
 ---
 
