@@ -4346,7 +4346,7 @@ function refreshSessionNames(generation: number): void {
             recovery: 'Refresh the Session snapshot to retry reading saved names.' }
         }))
         if (generation !== sessionObservationGeneration) return
-        if (!read.again) useAppStore.setState(state => ({
+        useAppStore.setState(state => ({
           sessionNameMetadata: result.sessionNameMetadata === undefined ? state.sessionNameMetadata
             : sessionNameMetadataRecord(result.sessionNameMetadata, state.sessionNameMetadata),
           sessionNameMetadataWarning: result.sessionNameMetadataWarning ?? null
