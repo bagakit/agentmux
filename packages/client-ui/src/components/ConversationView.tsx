@@ -29,6 +29,7 @@ import { AgentAsyncQuestionCard, type QuestionNoticeRenderer } from './AgentAsyn
 import type { ConversationQuestionInput, ConversationQuestionTarget, QuestionReplyState } from '../lib/conversation-question-reply.js'
 import { projectConversationQuestions } from '@agentmux/core/conversation'
 import type { ConversationSourceRead } from '../lib/use-conversation-view.js'
+import { conversationReadSourceKey, unreadSubmissionReadSource } from '../lib/conversation-sources.js'
 import { completedNativeReply } from '../lib/conversation-files.js'
 import { conversationA2ANotificationId, conversationItemRef, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 
@@ -148,6 +149,7 @@ export const ConversationView = memo(function ConversationView({
   const additional = describedRecords.filter(record => !conversationRecordVisibleAtLevel(record, detailLevel) && !protectedRecords.has(recordKey(record)))
   const showAdditional = extraDetails.scope === detailScope && extraDetails.expanded
   const isRecordVisible = (record: ConversationRecord) => showAdditional || conversationRecordVisibleAtLevel(record, detailLevel) || protectedRecords.has(recordKey(record))
+  const readingSource = reading.active !== false && readActivity?.loading && readActivity.sourceRead ? conversationReadSourceKey(readActivity.sourceRead) : undefined
   function renderCaptured(record: ConversationRecord, canonicalDisclosure?: ConversationProcessProps['disclosure'], feed = false): ReactNode {
     // Process disclosures keep the original record's source-qualified key.
     const key = record.presentationKey ?? record.id
@@ -155,18 +157,9 @@ export const ConversationView = memo(function ConversationView({
     const disclosure = canonicalDisclosure ? { ...canonicalDisclosure, steps: new Map(value === undefined ? [] : [[record.rawId, value]]),
       onStepExpandedChange: (_id: string, open: boolean) => canonicalDisclosure.onStepExpandedChange(key, open),
       onStepsPresented: () => canonicalDisclosure.onStepsPresented?.([key]) } : undefined
-    const target = record.sources?.unreadSubmissionTarget
-    const request = readActivity?.sourceRead
-    const targetUnavailable = (record.coverage ?? projection.coverage).some(row => row.source.kind === 'native'
-      && target?.source.kind === 'native' && row.source.providerId === target.source.providerId && row.source.nativeSessionId === target.source.nativeSessionId
-      && (row.current === 'unavailable' || row.current === 'unsupported'))
     // A native-looking canonical ID may still render its captured contribution.
     // Only a known exact target and an in-flight read of its original scope move.
-    const readingSubmission = Boolean(target && target.source.kind === 'native' && request && readActivity?.loading && reading.active !== false
-      && record.original.kind === 'captured' && record.original.item.status !== 'failed' && !targetUnavailable
-      && target.hostId === record.sourceHostId && target.agentSessionId === request.reference.agentSessionId
-      && request.reference.hostId === (record.executionHostId ?? record.sourceHostId)
-      && request.nativeSource.providerId === target.source.providerId && request.nativeSource.nativeSessionId === target.source.nativeSessionId)
+    const readingSubmission = readingSource !== undefined && unreadSubmissionReadSource(record, projection.coverage) === readingSource
     const sourceId = record.records?.find(source => source.original.item === record.original.item)?.id ?? record.id
     const bodyExpanded = choices.get(sourceId)
     const presentation: CapturedMessagePresentation = {

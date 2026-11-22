@@ -15,8 +15,10 @@ export type ConversationViewOperation = 'latest' | 'older' | 'newer' | 'changes'
 export type ConversationProcessDetailReader = (anchor: ConversationVersionedAnchor, signal: AbortSignal) => Promise<ConversationWindowSnapshot>
 type Operation = ConversationViewOperation
 export type ConversationSourceRead = { reference: ConversationRef; nativeSource: NonNullable<ConversationTimelineReadInput['nativeSource']> }
+/** Hosts may render an operation's progress in its control without republishing the whole view. */
+export type ConversationReadProgress = (sourceRead: ConversationSourceRead | null) => (() => void) | undefined
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'>
-type ViewReadOptions = ConversationReadOptions & { background?: boolean; sourceSupplement?: {
+type ViewReadOptions = ConversationReadOptions & { background?: boolean; progress?: ConversationReadProgress; sourceSupplement?: {
   source: CurrentSourceObservation; capturedKey: string; transfer(): void
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
@@ -24,7 +26,8 @@ type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean;
   admission?: { accept(): void; cancel(): void } }
 type PreparedObservation = { install(): void; dispose(): void }
 type CurrentSourceObservation = { ready: Promise<ConversationObservationHandle | undefined>; intent: number; detachFromRead(): void; dispose(): void }
-type ReadAttempt = { id: string; operation: Operation; background: boolean; superseded: boolean; error: Error | null }
+type ReadAttempt = { id: string; operation: Operation; background: boolean; superseded: boolean; error: Error | null;
+  localProgress?: { operation: Operation; sourceRead: ConversationSourceRead | null; loading: true } }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; releaseView(): void }
 type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: Operation | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
 const empty = (): ViewState => ({ snapshot: null, loading: false, operation: null, sourceRead: null, error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false })
@@ -433,7 +436,16 @@ export function useConversationView(client: ConversationViewClient | null, refer
       note({ phase: 'read-started', attemptId: attempt.id, operation: kind, ...(prior ? conversationDiagnosticFrame(prior) : {}),
         ...(sourceRead ? { sourceKind: 'native', nativeSource: sourceRead.nativeSource } : {}) })
       flush('progress')
-      setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))
+      let releaseProgress = readOptions.progress?.(sourceRead)
+      const finishProgress = releaseProgress && (() => {
+        const release = releaseProgress
+        releaseProgress = undefined
+        release?.()
+      })
+      if (finishProgress) {
+        attempt.localProgress = { loading: true, operation: kind, sourceRead }
+        requestSignal.addEventListener('abort', finishProgress, { once: true })
+      } else setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))
       if (kind === 'changes' || kind === 'latest') current.dirty = false
       if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
       const pending = (async () => {
@@ -640,6 +652,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           if (kind === 'resume' && ['CONTROL_UNAVAILABLE', 'CONTROL_TIMEOUT'].includes(code ?? '')) reconnect()
         } }
         finally {
+          if (finishProgress) {
+            requestSignal.removeEventListener('abort', finishProgress)
+            finishProgress()
+          }
           currentSource?.dispose()
           note({ phase: 'read-ended', attemptId: attempt.id, operation: kind,
             ...(requestSignal.aborted ? { reason: 'cancelled' as const } : {}) })
@@ -704,7 +720,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     return { snapshot: current.snapshot, error: pending && attempt ? attempt.error : committed.current.state.error ?? committed.current.state.sourceError,
       historical: current.historical }
   }, [])
-  const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot) => {
+  const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot, progress?: ConversationReadProgress) => {
     const current = owner.current
     if (!current || current.snapshot !== displayed || current.held) return null
     if (current.inFlight) {
@@ -715,7 +731,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       current.intent++
       return settle()
     }
-    const initiated = operation.current(direction)
+    const initiated = operation.current(direction, {}, false, progress ? { progress } : {})
     // A read with no cursor returns immediately without replacing the pending operation.
     return current.inFlight === initiated ? settle() : null
   }, [settle])
@@ -723,7 +739,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
   /** Instantaneous pointers to this mounted consumer; no read, retry or copied frame store. */
   const inspect = useCallback(() => {
     const accepted = committed.current, current = owner.current?.key === accepted.key ? owner.current : null
-    return { ...accepted.state, snapshot: accepted.snapshot, loading: accepted.active && accepted.state.loading,
+    const progress = current?.inFlight && !current.request?.signal.aborted ? current.attempt?.localProgress : undefined
+    return { ...accepted.state, ...progress, snapshot: accepted.snapshot, loading: accepted.active && (accepted.state.loading || Boolean(progress)),
       error: accepted.state.error ?? accepted.state.sourceError,
       pending: current?.held ? current.snapshot : null,
       dirty: current?.dirty ?? null, inFlight: Boolean(current?.inFlight),
@@ -758,5 +775,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
     current.note(event); current.flush('progress')
   }, [])
   const reading = useMemo(() => snapshot ? projectConversationWindowReading(snapshot) : null, [snapshot])
-  return { ...state, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && state.loading, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
+  const progress = owner.current?.key === key && owner.current.inFlight && !owner.current.request?.signal.aborted ? owner.current.attempt?.localProgress : undefined
+  return { ...state, ...progress, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
 }

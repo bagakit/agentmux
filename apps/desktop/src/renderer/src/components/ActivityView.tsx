@@ -6,13 +6,14 @@ import { ConversationCoverage } from '@agentmux/client-ui/components/Conversatio
 import type { ConversationPresentationController } from '@agentmux/client-ui/use-conversation-record-layout'
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
 import { projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { conversationReadSourceKey, unreadSubmissionReadSource } from '@agentmux/client-ui/conversation-sources'
 import { consumeProgrammaticReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type WheelEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
 import type { AgentDisplayState, AgentSessionHistoryPage } from '@agentmux/core'
 import type { AgentObservation } from '@agentmux/core/agent-status'
 import type { AgentTimelineItem } from '../../../shared/contracts'
@@ -61,13 +62,45 @@ import type { ConversationConsumerQuery } from '@agentmux/core/control'
 import type { ConversationConsumerSample } from '../../../shared/conversation-consumer-observation'
 import { channelProfileKey, useChannelActorProfiles } from '../lib/use-channel-actor-profiles'
 import { agentSessionIdsOfUserMessages, createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
-import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
+import { useConversationView, type ConversationReadProgress } from '@agentmux/client-ui/use-conversation-view'
 import { api } from '../lib/api'
 
 const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeLayoutCollapseAllIcon = semanticIconComponent('layout.collapse-all')
 
+function ConversationDirectionActions({ progress, hasEarlier, hasNewer, disabled, pending, error, earlier, newer }: {
+  progress: RefObject<ConversationReadProgress | null>; hasEarlier: boolean; hasNewer: boolean;
+  disabled: boolean; pending: boolean; error: string | null; earlier(): void; newer(): void
+}) {
+  const [activity, setActivity] = useState<symbol | null>(null)
+  useLayoutEffect(() => {
+    progress.current = () => {
+      const attempt = Symbol()
+      setActivity(attempt)
+      return () => setActivity(current => current === attempt ? null : current)
+    }
+    return () => { progress.current = null }
+  }, [progress])
+  const busy = pending || activity !== null
+  const unavailable = disabled || activity !== null
+  const failed = error !== null
+  return <>
+    {hasEarlier ? <button type="button" className="activity-feed__reading-action" disabled={unavailable}
+      title={failed ? undefined : 'Read earlier conversation and process records in the original sequence'}
+      data-read-error={failed ? 'true' : undefined} aria-busy={busy || undefined} onClick={earlier}>
+      {busy ? <SemanticIcon name="status.loading" animation="spin" size={12} /> : <ThemeNavigationUpIcon size={12} aria-hidden="true" />}
+      {failed ? <span className="activity-feed__reading-failure" role="status" aria-live="polite">
+        <span>{busy ? 'Loading earlier…' : 'Retry loading earlier'}</span>
+        <span>{error || 'The original read failed.'}</span>
+      </span> : <span className="activity-feed__earlier-label" data-busy-label="Loading earlier…">
+        <span {...(busy ? { role: 'status', 'aria-live': 'polite' as const } : {})}>{busy ? 'Loading earlier…' : 'Earlier'}</span>
+      </span>}
+    </button> : null}
+    {hasNewer ? <button type="button" className="activity-feed__reading-action" disabled={unavailable}
+      title="Continue reading newer conversation records" onClick={newer}>Newer</button> : null}
+  </>
+}
 
 /**
  * A run of consecutive machine-reported steps between two turns the user can read. Collapsing the run
@@ -211,6 +244,7 @@ export function ActivityView({
   const revealReadGeneration = useRef<number | null>(null)
   const returnRef = useRef<HTMLButtonElement>(null)
   const earlierRef = useRef<HTMLDivElement>(null)
+  const directionProgress = useRef<ConversationReadProgress | null>(null)
   const nativeTailRef = useRef<HTMLDivElement>(null)
   const readingTailRef = useRef<HTMLDivElement>(null)
   const readingSpaceRef = useRef<HTMLDivElement>(null)
@@ -304,14 +338,20 @@ export function ActivityView({
   const readAhead = useConversationReadAhead({
     identity: JSON.stringify([sessionId, conversationReading?.identity, conversationReading?.reference.hostId, nativeHistoryPage?.source]),
     active: readingActive,
-    loading: readingWindow.loading && !readingWindow.coverageLoading,
+    get loading() { return readingWindow.inspect().loading && !readingWindow.coverageLoading },
     frame: readingWindow.snapshot,
     canRead: readingWindow.canReadDirection,
     nearEdge: direction => Boolean(feedEl && feedEl.clientHeight > 0 && readingEdgeIsNear(direction, feedEl, 0, 3)),
-    read: direction => {
+    read: (direction, continuation) => {
       if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
       followRef.current = { ...followRef.current, following: false }
-      return readingWindow.prepareDirection(direction)
+      const progress: ConversationReadProgress | undefined = continuation && direction === 'earlier' &&
+        !readingWindow.error && !readingWindow.automaticReadError && !readingWindow.held ? sourceRead => {
+          // Pending original source cards still belong to the record presentation.
+          if (sourceRead && submissionReadSources.has(conversationReadSourceKey(sourceRead))) return
+          return directionProgress.current?.(sourceRead)
+        } : undefined
+      return readingWindow.prepareDirection(direction, progress)
     }
   })
   useLayoutEffect(() => {
@@ -390,6 +430,14 @@ export function ActivityView({
   }, [conversationReading?.opened, conversationReading?.identity])
   const { records: conversationRecords, originalRecords: originalConversationRecords, coverage: conversationCoverage, nativeTailBeforeRecordId, unifiedItems, segments } = useMemo(
     () => buildActivityEntries(readingWindow.projection), [readingWindow.projection])
+  const submissionReadSources = useMemo(() => {
+    const sources = new Set<string>()
+    for (const records of [conversationRecords, originalConversationRecords]) for (const record of records) {
+      const source = unreadSubmissionReadSource(record, conversationCoverage)
+      if (source) sources.add(source)
+    }
+    return sources
+  }, [conversationRecords, originalConversationRecords, conversationCoverage])
   const channelAuthors = useMemo(() => [...conversationRecords, ...originalConversationRecords].flatMap(record =>
     record.author?.kind === 'external' ? [record.author] : []), [conversationRecords, originalConversationRecords])
   const channelOwner = useMemo(() => {
@@ -805,22 +853,10 @@ export function ActivityView({
     conversationReading.opened && conversationReading.onClose || readingAction || conversationReading.nativeSourceFacts?.nativeConfirmation) ? (
     <div ref={earlierRef} className="activity-feed__reading" data-conversation-reading={readingWindow.historical ? 'earlier' : 'current'}>
       <div className="activity-feed__reading-entry">
-        {readingWindow.hasMore || readingWindow.capturedHasMore || readingWindow.automaticReadError ? (
-          <button type="button" className="activity-feed__reading-action" disabled={readingWindow.loading && !readingWindow.coverageLoading || !conversationReading.enabled}
-            title={readingWindow.automaticReadError ? undefined : 'Read earlier conversation and process records in the original sequence'}
-            data-read-error={readingWindow.automaticReadError ? 'true' : undefined}
-            aria-busy={earlierReadPending || undefined}
-            onClick={readingWindow.automaticReadError ? readingWindow.retry : readEarlierRecords}>
-            {earlierReadPending ? <SemanticIcon name="status.loading" animation="spin" size={12} /> : <ThemeNavigationUpIcon size={12} aria-hidden="true" />}
-            {readingWindow.automaticReadError ? <span className="activity-feed__reading-failure" role="status" aria-live="polite">
-              <span>{earlierReadPending ? 'Loading earlier…' : 'Retry loading earlier'}</span>
-              <span>{readingWindow.automaticReadError.message || 'The original read failed.'}</span>
-            </span> : <span {...(earlierReadPending ? { role: 'status', 'aria-live': 'polite' as const } : {})}>{earlierReadPending ? 'Loading earlier…' : 'Earlier'}</span>}
-          </button>
-        ) : null}
-        {readingWindow.hasNewer ? <button type="button" className="activity-feed__reading-action"
-          disabled={readingWindow.loading && !readingWindow.coverageLoading || !conversationReading.enabled}
-          title="Continue reading newer conversation records" onClick={readNewerRecords}>Newer</button> : null}
+        <ConversationDirectionActions progress={directionProgress} hasEarlier={Boolean(readingWindow.hasMore || readingWindow.capturedHasMore || readingWindow.automaticReadError)}
+          hasNewer={readingWindow.hasNewer} disabled={readingWindow.loading && !readingWindow.coverageLoading || !conversationReading.enabled}
+          pending={earlierReadPending} error={readingWindow.automaticReadError?.message ?? null}
+          earlier={readingWindow.automaticReadError ? readingWindow.retry : readEarlierRecords} newer={readNewerRecords} />
         {conversationReading.nativeSourceFacts?.nativeConfirmation ? <>
           <span className="activity-feed__reading-status">{readingWindow.previousSource ? 'Previous native source' : 'Current native source'}</span>
           <button type="button" className="activity-feed__reading-action" disabled={!conversationReading.enabled}

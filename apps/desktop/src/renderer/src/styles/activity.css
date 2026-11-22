@@ -231,6 +231,9 @@
 .activity-feed__reading-action:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
 .activity-feed__reading-action:disabled { cursor: default; opacity: .5; }
 .activity-feed__reading-action[aria-busy="true"] { opacity: 1; color: var(--text-2); }
+.activity-feed__earlier-label { display: inline-grid; }
+.activity-feed__earlier-label::before { content: attr(data-busy-label); visibility: hidden; }
+.activity-feed__earlier-label::before, .activity-feed__earlier-label > span { grid-area: 1 / 1; }
 .activity-feed__reading-action[data-read-error='true'] { max-width: 100%; white-space: normal; text-align: left; color: var(--text-2); }
 .activity-feed__reading-failure { display: grid; gap: var(--sp-1); min-width: 0; }
 .activity-feed__reading-failure > span:last-child { color: var(--text-3); overflow-wrap: anywhere; }

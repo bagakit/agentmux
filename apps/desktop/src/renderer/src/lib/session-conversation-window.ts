@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { AgentSessionHistoryPage, AgentSessionHistorySource } from '@agentmux/core'
-import { useConversationView, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
+import { useConversationView, type ConversationReadProgress, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { CONVERSATION_MAX_WINDOW_RECORDS, type ConversationItemRef, type ConversationReadOptions, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { api } from './api'
@@ -151,20 +151,20 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       !acceptedViewExpired && (view.errorOperation !== operation || coverageFull))
   }
   const coverageLoading = view.loading && view.operation === 'older' && intent.current === 'coverage'
-  const prepareDirection = (direction: ReadingDirection): Promise<ConversationWindowSnapshot | null> | null => {
+  const prepareDirection = (direction: ReadingDirection, progress?: ConversationReadProgress): Promise<ConversationWindowSnapshot | null> | null => {
     const original = view.snapshot
     const takingCoverage = coverageLoading && direction === 'earlier'
     cancelCoverage()
-    if (!original || (view.loading && !takingCoverage) || !canReadDirection(direction)) return null
+    if (!original || (view.inspect().loading && !takingCoverage) || !canReadDirection(direction)) return null
     const operation = direction === 'earlier' ? 'older' : 'newer'
-    const pending = view.readDirection(operation, original)
+    const pending = view.readDirection(operation, original, progress)
     if (!pending) return null
     markNavigation(operation)
     return pending.then(async receipt => {
       if (direction === 'earlier' && receipt?.snapshot === original && (receipt.error as Error & { code?: string } | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL') {
         // Only the optional preservation constraint failed. Its original cursor
         // still permits the user's explicit navigation beyond the kept head.
-        receipt = await view.readDirection('older', original)
+        receipt = await view.readDirection('older', original, progress)
       }
       if (!receipt?.snapshot) return null
       const accepted = receipt.snapshot

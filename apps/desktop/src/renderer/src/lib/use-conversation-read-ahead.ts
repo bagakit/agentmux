@@ -12,7 +12,7 @@ export function useConversationReadAhead(input: {
   frame: ConversationWindowSnapshot | null
   canRead: (direction: Direction) => boolean
   nearEdge: (direction: Direction) => boolean
-  read: (direction: Direction) => Promise<ConversationWindowSnapshot | null> | null
+  read: (direction: Direction, continuation: boolean) => Promise<ConversationWindowSnapshot | null> | null
 }) {
   const current = useRef(input)
   const demand = useRef<Demand | null>(null)
@@ -33,7 +33,7 @@ export function useConversationReadAhead(input: {
     next.force = false
     next.remaining--
     next.waiting = true
-    const read = value.read(next.direction)
+    const read = value.read(next.direction, next.accepted !== null)
     if (!read) { demand.current = null; return }
     const settle = (accepted: ConversationWindowSnapshot | null) => {
       if (demand.current !== next) return

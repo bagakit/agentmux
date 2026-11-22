@@ -1,5 +1,7 @@
 import type { AgentMuxEvidenceSource } from '@agentmux/core'
 import { conversationInvocationId, conversationRecordId, type ConversationContentRef, type ConversationEvent, type ConversationSelector, type ConversationSourceRecord, type ConversationTimeline, type ConversationItemRef } from '@agentmux/core/conversation'
+import type { ConversationRecord } from './conversation-records.js'
+import type { ConversationSourceRead } from './use-conversation-view.js'
 
 export const NATIVE_CONVERSATION_SOURCE = '原生对话'
 export const COLLECTED_REPLY_TITLE = '回复快照'
@@ -20,6 +22,23 @@ export function describeCapturedConversationSource(source: AgentMuxEvidenceSourc
 }
 export type ConversationSourceDisplay = { labels: readonly { id: string; label: string; title: string }[]; unread?: boolean }
 export type ConversationSources = { main: ConversationSourceDisplay; parts: readonly ConversationSourceDisplay[]; fields: Partial<Record<'content' | 'toolInput' | 'toolOutput', ConversationSourceDisplay>>; collectedReply?: string; replyTargetReadable?: boolean; submissions?: readonly ConversationSourceRecord[]; unreadSubmissionTarget?: ConversationItemRef }
+
+export function conversationReadSourceKey({ reference, nativeSource }: ConversationSourceRead): string {
+  return JSON.stringify([reference.hostId, reference.agentSessionId, nativeSource.providerId, nativeSource.nativeSessionId])
+}
+
+/** The same source identity controls the original card's busy state and its presentation owner. */
+export function unreadSubmissionReadSource(record: ConversationRecord, coverage: ConversationTimeline['coverage']): string | undefined {
+  const target = record.sources?.unreadSubmissionTarget
+  if (!target || target.source.kind !== 'native' || record.original.kind !== 'captured' ||
+    target.hostId !== record.sourceHostId || record.original.item.status === 'failed') return
+  const source = target.source
+  const unavailable = (record.coverage ?? coverage).some(row => row.source.kind === 'native' &&
+    row.source.providerId === source.providerId && row.source.nativeSessionId === source.nativeSessionId &&
+    (row.current === 'unavailable' || row.current === 'unsupported'))
+  if (!unavailable) return conversationReadSourceKey({ reference: { hostId: record.executionHostId ?? target.hostId,
+    agentSessionId: target.agentSessionId }, nativeSource: source })
+}
 /** One already accepted invocation, never an association inferred from a tool label or bare ID. */
 export function conversationInvocationReadingKey(record: { role?: ConversationEvent['role']; event?: ConversationEvent;
   records?: readonly Pick<ConversationSourceRecord, 'id' | 'revision'>[];
