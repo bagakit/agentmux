@@ -11,6 +11,7 @@ import { noteInlineLinkContent } from '@agentmux/client-ui/note/note-wikilinks'
 import { NotebookObservationOwner } from '@agentmux/host/notebook-observation-owner'
 import { WorkspaceFiles } from '../src/main/workspace-files.js'
 import type { WorkspaceRecord } from '../src/shared/contracts.js'
+import { parseNotebookGraphSnapshot } from '../src/shared/notebook-observation.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 
 const roots:string[]=[],servers:AgentMuxControlServer[]=[]
@@ -33,6 +34,41 @@ async function fixture(){
 }
 
 describe('original Markdown corpus public consumer',()=>{
+  it('uses one relocation scan for cross-Notebook links through the real CLI and Desktop snapshot', async () => {
+    const f = await fixture()
+    const actor = { kind: 'user' as const, id: 'fixture' }
+    const resource = (path: string) => ({ hostId: 'local', workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/' + path })
+    const target = resource('target.recall.md'), source = resource('source.recall.md')
+    const actualTarget = resource('new-target.recall.md'), actualSource = resource('new-source.recall.md')
+    let catalog = await f.store.apply({ expectedRevision: 0, operationId: 'create-other', change: { kind: 'create', notebookId: 'another-book', name: 'Another book' } }, actor)
+    catalog = await f.store.apply({ expectedRevision: catalog.revision, operationId: 'register-target', change: { kind: 'register', title: 'Shared title', noteId: 'target', resource: target } }, actor)
+    catalog = await f.store.apply({ expectedRevision: catalog.revision, operationId: 'register-source', change: { kind: 'register', notebookId: 'another-book', title: 'Research', noteId: 'source', resource: source } }, actor)
+    await rename(join(f.root, target.path), join(f.root, actualTarget.path))
+    await rename(join(f.root, source.path), join(f.root, actualSource.path))
+    const server = new AgentMuxControlServer({ socketPath: join(f.root, 'graph.sock'), coreClients: () => [], notebookStore: f.store, notebookObservation: f.owner })
+    servers.push(server)
+    await server.start()
+    const readDirectory = vi.spyOn(f.files, 'readDirectory')
+    const cli = async (...args: string[]) => {
+      const receipt = await runCompiledObjectCli(args, objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }))
+      expect(receipt.code, receipt.stdout + receipt.stderr).toBe(0)
+      return JSON.parse(receipt.stdout).result
+    }
+    const graph = await cli('notebook', 'graph', '--note', 'target')
+    expect(parseNotebookGraphSnapshot({ catalog, graph }, { noteId: 'target' }).graph).toMatchObject({
+      observations: expect.arrayContaining([
+        expect.objectContaining({ noteId: 'target', resource: actualTarget, relocatedFrom: target, status: 'read' }),
+        expect.objectContaining({ noteId: 'source', resource: actualSource, relocatedFrom: source, status: 'read' })
+      ]),
+      references: [expect.objectContaining({ source: { noteId: 'source', blockId: 'source-text' }, sourceResource: actualSource, target: { kind: 'block', noteId: 'target', blockId: 'finding' }, resolution: 'resolved' })]
+    })
+    expect(readDirectory.mock.calls.filter(([, path]) => path === '.')).toHaveLength(1)
+    expect(readDirectory.mock.calls.filter(([, path]) => path === 'copied')).toHaveLength(1)
+    const link = await cli('notebook', 'resolve', '--link', '[[Shared title #结论]]')
+    expect(link).toMatchObject({ observation: { resource: actualTarget, relocatedFrom: target }, result: { status: 'resolved', target: { noteId: 'target', blockId: 'finding' } } })
+    expect(await f.store.read()).toEqual(catalog)
+  }, 20_000)
+
   it('recovers one externally moved Note through the real CLI while retaining the original catalog', async () => {
     const f = await fixture()
     const old = { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.root, path: 'copied/target.recall.md' }
