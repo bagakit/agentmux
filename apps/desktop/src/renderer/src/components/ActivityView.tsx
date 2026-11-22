@@ -36,6 +36,7 @@ import { terminalLinkPreviewAnchor } from '../lib/terminal-link-gesture'
 import { type LinkClickModifiers, type OpenWorkspaceFile } from '@agentmux/client-ui/components/AgentMarkdown'
 import type { ReadPastedImage } from '@agentmux/client-ui/components/ConversationImage'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
+import { ConversationLoadingFlow } from './ConversationLoadingFlow'
 import { ConversationReadFailure, type ConversationReadIssue } from './ConversationReadFailure'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
@@ -846,8 +847,7 @@ export function ActivityView({
     <FullPageLoadingSurface className="activity-feed__empty-reading" scope="region"
       phase={emptyReadFailed ? 'failed' : 'loading'} eyebrow="Conversation reading"
       title={emptyReadFailed ? 'Reading interrupted' : 'Reading conversation…'} detail="">
-      {!emptyReadFailed ? <div className="full-page-loading__light activity-feed__reading-light" aria-hidden="true"
-        style={{ animationPlayState: documentVisible ? undefined : 'paused' }} /> : null}
+      {!emptyReadFailed ? <ConversationLoadingFlow visible={readingActive} /> : null}
       <div className="activity-feed__reading-caption">
         <strong>{emptyReadFailed ? 'Reading interrupted' : 'Reading conversation…'}</strong>
         {emptyReadFailed ? <span>Retry the source above to continue reading.</span> : null}
