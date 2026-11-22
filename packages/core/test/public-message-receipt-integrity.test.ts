@@ -30,6 +30,25 @@ function pending(archived: boolean): AgentMuxPendingMessage {
 
 describe('public message receipts retain their exact target and diagnostic ID', () => {
   it.each([
+    [new DOMException('The original request was aborted.', 'AbortError'), { code: 'AbortError', message: 'The original request was aborted.' }],
+    [Object.assign(new Error('The original call failed.'), { code: 21, detail: { stage: 'submit' } }),
+      { code: 'CONTROL_FAILED', message: 'The original call failed.' }],
+    [Object.assign(new AgentMuxError('Could not write the original queue.', 'MESSAGE_QUEUE_UNAVAILABLE',
+      'original journal detail', { disposition: 'unknown', confirmedInputBytes: null }),
+      { cause: Object.assign(new Error('Original device cannot write more.'), { code: 'ENOSPC' }) }),
+      { code: 'MESSAGE_QUEUE_UNAVAILABLE', message: 'Could not write the original queue.', detail: 'original journal detail',
+        storageCapacity: 'disk-full', controlFailure: { disposition: 'unknown', confirmedInputBytes: null } }]
+  ] as const)('preserves platform error causes through the Unix public RPC client (%#)', async (original, expected) => {
+    const fixture = await probe((request, socket) => {
+      socket.write(JSON.stringify(rpcFailure(request.id, original)) + '\n')
+    })
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: fixture.socketPath } })
+    cleanup.push(() => rpc.dispose())
+    await expect(rpc.call('message.pending.ls', { agentSessionId: target.agentSessionId })).rejects.toMatchObject(expected)
+    expect(fixture.requests).toHaveLength(1)
+  })
+
+  it.each([
     ['message.pending.archive', 'agentSessionId'],
     ['message.pending.archive', 'pendingId'],
     ['message.pending.restore', 'agentSessionId'],
