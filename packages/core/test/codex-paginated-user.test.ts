@@ -49,7 +49,10 @@ it('preserves isolated context, duplicate genuine users and malformed or foreign
   const f = await paginatedFixture([context(), user('first', [{ type: 'text', text: body }, unknown]), user('second'), foreign, malformed]); close.push(f.close)
   const page = await f.client.sessionHistoryPage(f.session.agentSessionId)
   expect(page.items.filter(item => item.kind === 'user-message')).toHaveLength(2)
-  expect(page.items[1]!.contentParts).toEqual([{ kind: 'text', text: body }, { kind: 'text', text: JSON.stringify(unknown) }])
+  expect(page.items[1]!.contentParts).toEqual([
+    { kind: 'text', text: body, contentEligibility: 'unconfirmed' },
+    { kind: 'text', text: JSON.stringify(unknown), contentEligibility: 'unconfirmed' },
+  ])
   for (const [index, raw] of [[3, foreign], [4, malformed]] as const) expect(page.items[index]).toMatchObject({ kind: 'activity', contentParts: [{ kind: 'text', text: JSON.stringify(raw.payload) }] })
   const only = await paginatedFixture([context()]); close.push(only.close)
   expect((await only.client.sessionHistoryPage(only.session.agentSessionId)).items).toMatchObject([{ id: 'model-context-record', kind: 'activity', contentParts: [{ text: body }] }])
@@ -61,8 +64,14 @@ it('keeps canonical question reply metadata in the original parser and known Use
     user('mixed', [{ type: 'text', text: wrapper }, { type: 'image', image_url: 'opaque:image' }, { type: 'audio', audio_url: 'opaque:audio' }])]); close.push(f.close)
   const [item, mixed] = (await f.client.sessionHistoryPage(f.session.agentSessionId)).items
   expect(item).toMatchObject({ kind: 'user-message', questionAnswers: [{ answer: savedQuestionAnswer }] })
-  expect(item!.contentParts).toEqual([{ kind: 'text', text: wrapper }, { kind: 'resource', resourceType: 'file', reference: 'app://original', label: 'Original mention' }])
-  expect(mixed!.contentParts).toEqual([{ kind: 'text', text: wrapper }, { kind: 'resource', resourceType: 'image', reference: 'opaque:image' }, { kind: 'resource', resourceType: 'audio', reference: 'opaque:audio' }])
+  const replyPart = { kind: 'text', text: wrapper, contentEligibility: 'unconfirmed' }
+  expect(item!.contentParts).toEqual([replyPart,
+    { kind: 'resource', resourceType: 'file', reference: 'app://original', label: 'Original mention', contentEligibility: 'unconfirmed' },
+  ])
+  expect(mixed!.contentParts).toEqual([replyPart,
+    { kind: 'resource', resourceType: 'image', reference: 'opaque:image', contentEligibility: 'unconfirmed' },
+    { kind: 'resource', resourceType: 'audio', reference: 'opaque:audio', contentEligibility: 'unconfirmed' },
+  ])
   expect(mixed!.questionAnswers).toBeUndefined()
 })
 
@@ -74,9 +83,9 @@ it.each([false, true])('page, exact resource and durable changes preserve the sa
   const page = await f.client.sessionHistoryPage(f.session.agentSessionId), item = page.items[0]!
   expect(item).toMatchObject({ id: f.recordId(0), kind: 'user-message', turnId: turn })
   const part = item.contentParts[0]!
-  expect(part).toMatchObject({ kind: 'resource', resourceType: 'text', content: { kind: 'text' } })
+  expect(part).toMatchObject({ kind: 'resource', resourceType: 'text', content: { kind: 'text' }, contentEligibility: 'unconfirmed' })
   if (part.kind !== 'resource' || part.resourceType !== 'text') throw Error('Missing original deferred text resource')
-  expect(await readSessionHistoryTextResource(part, 0, { source, recordId: item.id, turnId: turn }, input => f.client.sessionHistoryResource(f.session.agentSessionId, input))).toEqual({ kind: 'text', text })
+  expect(await readSessionHistoryTextResource(part, 0, { source, recordId: item.id, turnId: turn }, input => f.client.sessionHistoryResource(f.session.agentSessionId, input))).toEqual({ kind: 'text', text, contentEligibility: 'unconfirmed' })
   expect(await readCodexSavedSessionHistoryRecord({ ...f.providerContext, recordId: item.id, turnId: turn })).toEqual(item)
   expect((await f.client.readSessionHistoryChanges(f.session.agentSessionId, { checkpoint: cut })).items).toEqual([item])
 }, 30_000)
@@ -93,7 +102,10 @@ it.each([false, true])('exact Core anchors use the corrected version and never s
   const exact = await f.client.readAgentConversation({ ...ref, anchor })
   const read = consumeJsonReadEntry({ entry: exact.items[0]!, scopeKey: 'exact', maxTotalBytes: 32 * 1024 * 1024 })
   expect(read.kind).toBe('complete')
-  if (read.kind === 'complete') expect((read.value as ConversationUnit).records[0]).toEqual(record)
+  expect(record.order).toMatchObject({ kind: 'native-page', pageWitness: expect.any(String) })
+  if (read.kind === 'complete') expect((read.value as ConversationUnit).records).toEqual([
+    { ...record, order: { kind: 'native-page', source, indexInPage: 0 } },
+  ])
   const old = { id: f.recordId(0), kind: 'activity', title: 'item_completed', startedAt: _historyFixtureEpoch(0, 0, 100), turnId: turn, contentParts: [{ kind: 'text', text: JSON.stringify(user().payload) }] }
   expect(record.revision).not.toBe(conversationRevision(old))
   const unavailable = await f.client.readAgentConversation({ ...ref, anchor: { ...anchor, revision: conversationRevision(old) } })
