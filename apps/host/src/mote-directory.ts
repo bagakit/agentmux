@@ -8,12 +8,12 @@ export function isMoteDirectoryEntry(topic: ScratchTopicSnapshot): boolean {
 }
 
 /** A view of the original directory. Unknown archive reads preserve existing eligibility. */
-export function isMoteNewTarget(topic: ScratchTopicSnapshot): boolean {
-  return isMoteDirectoryEntry(topic) && topic.moteArchive?.state !== 'archived'
+export function isMoteNewTarget(topic: ScratchTopicSnapshot, confirmedMote = false): boolean {
+  return (confirmedMote || isMoteDirectoryEntry(topic)) && topic.moteArchive?.state !== 'archived'
 }
 
 export function moteDirectoryTopics(topics: readonly ScratchTopicSnapshot[], view: MoteDirectoryView): ScratchTopicSnapshot[] {
-  return topics.filter(view === 'all' ? isMoteDirectoryEntry : isMoteNewTarget)
+  return topics.filter(topic => view === 'all' ? isMoteDirectoryEntry(topic) : isMoteNewTarget(topic))
 }
 
 export function moteArchiveIssue(topic: ScratchTopicSnapshot | undefined): string | undefined {

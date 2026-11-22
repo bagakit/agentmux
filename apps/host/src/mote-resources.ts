@@ -345,6 +345,11 @@ export class ScratchTopics {
     return (await this.observeMoteArchive(directory, topicId)).archive
   }
 
+  async readDirectoryArchive(workspace: WorkspaceRecord, topicId: string, spaceId: string): Promise<MoteArchiveState> {
+    const directory = await this.originalObjectDirectory(workspace, topicId, spaceId)
+    return this.readMoteArchive(directory, topicId)
+  }
+
   private async observeMoteArchive(directory: string, topicId: string): Promise<{
     archive: MoteArchiveState; revision: string | null
   }> {
@@ -517,6 +522,8 @@ export class ScratchTopics {
         topicId === PMO_TEAMS_TOPIC_ID ? DEFAULT_PMO_TEAMS_TOPIC_WIKI : DEFAULT_TOPIC_WIKI)),
       observe('directory addresses', () => scratchConfirmedDirectoryPaths(workspace.path, topicId, resolved))
     ])
+    // resolveScratchTopicDirectory verified the full identity record of this short Mote directory.
+    const moteDirectory = basename(resolved) === moteDirectoryName(topicId)
     const kind = topicId === PMO_TEAMS_TOPIC_ID ? 'mote' : soulFact?.kind
     return {
       id: topicId, directoryPath: directoryName, physicalDirectoryPath, ...identity,
@@ -525,7 +532,8 @@ export class ScratchTopics {
       ...(content === undefined ? { title: topicId, summary: '' } : topicCopy(content)),
       ...(kind ? { kind } : {}),
       ...(soulFact?.soul ? { soul: soulFact.soul } : {}),
-      ...(kind === 'mote' ? { moteArchive: await this.readMoteArchive(resolved, topicId), quickMode: await this.readMoteQuickMode(resolved) } : {}),
+      ...(moteDirectory || kind === 'mote' ? { moteArchive: await this.readMoteArchive(resolved, topicId) } : {}),
+      ...(kind === 'mote' ? { quickMode: await this.readMoteQuickMode(resolved) } : {}),
       ...(issues.length ? { readError: issues.join('\n') } : {}),
       collaborators: (agentFiles ?? []).flatMap((fileName) => collaborator(fileName) ?? []),
       ...(wiki ? { wiki: {

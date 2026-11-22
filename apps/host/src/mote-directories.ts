@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readlink, realpath, stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from './mote-topic-model.js'
+import { scratchTopicDirectoryName, scratchTopicIdFromDirectoryName, scratchTopicStorageRoots } from './mote-topic-model.js'
 import { inspectDirectoryIdentity, readDirectoryIdentity, moteDirectoryName, SCRATCH_DIRECTORY_ALIAS_PENDING_PATH, type DirectoryIdentityContext } from './mote-directory-identity.mjs'
 export { SCRATCH_DIRECTORY_IDENTITY_PATH } from './mote-directory-identity.mjs'
 
@@ -26,12 +26,6 @@ export async function scratchIdentityContext(scratchRoot: string, topicId?: stri
   }))
   return { ...(topicId ? { topicId } : {}), ...(original ? { original } : {}), roots: { scratch: values[0]!, topics: values[1]!, motes: values[2]! }, ...(issues.length ? { issues } : {}) }
 }
-async function mote(directory: string, id: string): Promise<boolean> {
-  if (id === PMO_TEAMS_TOPIC_ID) return true
-  try { const info = await lstat(join(directory, 'SOUL.md')); return info.isFile() && !info.isSymbolicLink() }
-  catch (error) { if (missing(error)) return false; throw error }
-}
-
 /** One owner confirms the bounded original addresses and actual physical object. */
 export async function resolveScratchTopicDirectory(scratchRoot: string, topicId: string): Promise<string | null> {
   const context = await scratchIdentityContext(scratchRoot, topicId)
@@ -123,7 +117,7 @@ export async function scratchStorageTopicIds(scratchRoot: string): Promise<Scrat
         try {
           if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('The short Mote path is not a regular object.')
           const directory = join(root, entry.name), saved = await inspectDirectoryIdentity(directory, context)
-          if (!saved?.topicId || moteDirectoryName(saved.topicId) !== entry.name || !await mote(directory, saved.topicId)) throw new Error('The short Mote full content ID is missing or unconfirmed.')
+          if (!saved?.topicId || moteDirectoryName(saved.topicId) !== entry.name) throw new Error('The short Mote full content ID is missing or unconfirmed.')
           ids.add(saved.topicId)
         } catch (error) { issues.push(`${entry.name}: ${error instanceof Error ? error.message : String(error)} Existing files and bound workfaces are kept; retry original directory repair.`) }
       }

@@ -71,31 +71,67 @@ type Ports = {
   ensureDefaultCategory(): Promise<TopicCategory>
 }
 
+/** Request-local indexes let all entries share one authoritative graph observation. */
+function groupByKey<T>(items: readonly T[], key: (item: T) => string | null | undefined): Map<string, T[]> {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const id = key(item)
+    if (!id) continue
+    const group = groups.get(id)
+    if (group) group.push(item)
+    else groups.set(id, [item])
+  }
+  return groups
+}
+
 /** Host adapter over the existing Core spatial owner, shared by GUI and public CUI. */
 export class TopicSpatialOwner implements TopicSpatialPort {
   constructor(private readonly ports: Ports) {}
   async inspect(topic: TopicSpatialIdentity) {
+    return (await this.readInspection([topic]))(topic)
+  }
+
+  async readInspection(topics: readonly TopicSpatialIdentity[]) {
     const workspace = this.ports.workspace()
     const state = await this.ports.state.read()
-    const original = state?.graph.zones.filter(zone => { const origin = state.graph.resources['zone:' + zone.zoneId]; return origin && typeof origin === 'object' && !Array.isArray(origin) && origin.topicId === topic.id && zone.workspaceId === workspace.id }) ?? []
-    if (topic.readError && original.length !== 1) error('The original Topic identity is currently unconfirmed. Its workface and content are retained.', 'TOPIC_IDENTITY_UNCONFIRMED')
-    const zoneId = topic.readError ? original[0]!.zoneId : topicContentZoneId(workspace, topic)
-    const origin = state?.graph.resources['zone:' + zoneId]
-    const ids = new Set(state ? categoriesFromSpatial(state.graph).map(category => category.spaceId) : [])
-    const contentId = topic.readError && origin && typeof origin === 'object' && !Array.isArray(origin) && typeof origin.spaceId === 'string'
-      ? origin.spaceId : topicContentSpaceId(workspace, topic)
-    const moteSpace = state?.graph.spaces.find(space => space.spaceId === contentId && space.kind === 'mote' && space.topicId === topic.id && space.hostId === workspace.hostId)
-    const moteBinding = moteSpace && state?.graph.bindings.some(binding => binding.spaceId === contentId && binding.zoneId === zoneId)
-    const zone = original.find(candidate => candidate.zoneId === zoneId)
-    const physicalPath = scratchTopicPhysicalPath(workspace, topic)
-    const resourceConfirmed = Boolean(zone && zone.kind === 'home' && (zone.hostId === null || zone.hostId === workspace.hostId) &&
-      (zone.directoryPath === physicalPath || (zone.directoryPath && topic.confirmedDirectoryPaths?.includes(zone.directoryPath))) &&
-      origin && typeof origin === 'object' && !Array.isArray(origin) && origin.spaceId === contentId)
-    return { zoneId, resourceConfirmed, ...(moteBinding ? { moteSpaceId: contentId } : {}), categorySpaceIds: state?.graph.bindings.filter(binding => binding.zoneId === zoneId && ids.has(binding.spaceId)).map(binding => binding.spaceId) ?? [],
-      chatIds: state?.graph.tabs.filter(tab => tab.zoneId === zoneId).map(tab => tab.tabId) ?? [], spatialRevision: state?.revision ?? 0,
-      ...(origin && typeof origin === 'object' && !Array.isArray(origin) && (origin.contentKind === 'topic' || origin.contentKind === 'mote') &&
-        origin.topicId === topic.id && origin.workspaceId === workspace.id && original.some(zone => zone.zoneId === zoneId)
-        ? { contentKind: origin.contentKind as 'topic' | 'mote', contentIdentity: contentId } : {}) }
+    const graph = state?.graph
+    const requested = new Set(topics.map(topic => topic.id))
+    const zoneIds = new Set(topics.map(topic => topicContentZoneId(workspace, topic)))
+    const zones = groupByKey(graph?.zones ?? [], zone => {
+      const origin = graph?.resources['zone:' + zone.zoneId]
+      if (zone.workspaceId === workspace.id && origin && typeof origin === 'object' && !Array.isArray(origin) &&
+        typeof origin.topicId === 'string' && requested.has(origin.topicId)) {
+        zoneIds.add(zone.zoneId)
+        return origin.topicId
+      }
+      return null
+    })
+    const motes = new Map(graph?.spaces.filter(space => space.kind === 'mote' && space.hostId === workspace.hostId && space.topicId && requested.has(space.topicId))
+      .map(space => [space.spaceId, space]))
+    const categories = new Set(graph ? categoriesFromSpatial(graph).map(category => category.spaceId) : [])
+    const bindings = groupByKey(graph?.bindings ?? [], binding => zoneIds.has(binding.zoneId) ? binding.zoneId : null)
+    const tabs = groupByKey(graph?.tabs ?? [], tab => tab.zoneId && zoneIds.has(tab.zoneId) ? tab.zoneId : null)
+    return (topic: TopicSpatialIdentity): TopicSpatialInspection => {
+      const original = zones.get(topic.id) ?? []
+      if (topic.readError && original.length !== 1) error('The original Topic identity is currently unconfirmed. Its workface and content are retained.', 'TOPIC_IDENTITY_UNCONFIRMED')
+      const zoneId = topic.readError ? original[0]!.zoneId : topicContentZoneId(workspace, topic)
+      const origin = graph?.resources['zone:' + zoneId]
+      const contentId = topic.readError && origin && typeof origin === 'object' && !Array.isArray(origin) && typeof origin.spaceId === 'string'
+        ? origin.spaceId : topicContentSpaceId(workspace, topic)
+      const members = bindings.get(zoneId) ?? []
+      const moteBinding = motes.get(contentId)?.topicId === topic.id && members.some(binding => binding.spaceId === contentId)
+      const zone = original.find(candidate => candidate.zoneId === zoneId)
+      const physicalPath = scratchTopicPhysicalPath(workspace, topic)
+      const resourceConfirmed = Boolean(zone && zone.kind === 'home' && (zone.hostId === null || zone.hostId === workspace.hostId) &&
+        (zone.directoryPath === physicalPath || (zone.directoryPath && topic.confirmedDirectoryPaths?.includes(zone.directoryPath))) &&
+        origin && typeof origin === 'object' && !Array.isArray(origin) && origin.spaceId === contentId)
+      return { zoneId, resourceConfirmed, ...(moteBinding ? { moteSpaceId: contentId } : {}),
+        categorySpaceIds: members.filter(binding => categories.has(binding.spaceId)).map(binding => binding.spaceId),
+        chatIds: (tabs.get(zoneId) ?? []).map(tab => tab.tabId), spatialRevision: state?.revision ?? 0,
+        ...(origin && typeof origin === 'object' && !Array.isArray(origin) && (origin.contentKind === 'topic' || origin.contentKind === 'mote') &&
+          origin.topicId === topic.id && origin.workspaceId === workspace.id && zone
+          ? { contentKind: origin.contentKind, contentIdentity: contentId } : {}) }
+    }
   }
   /** One graph observation selects promoted entries before knowledge search charges its content budget. */
   async promotedTopicIds(): Promise<string[]> {

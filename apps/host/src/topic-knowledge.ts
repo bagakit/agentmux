@@ -10,7 +10,7 @@ import { AgentMuxError, type AgentMuxRpcCallContext, type TopicCategory, type Kn
   type TopicSearchRecord, type TopicSearchObservation } from '@agentmux/core'
 import type { WorkspaceRecord } from './content-types.js'
 import { directoryIdentity } from './mote-model.js'
-import { isMoteDirectoryEntry, moteArchiveIssue, moteDirectoryTopics, type MoteDirectoryView } from './mote-directory.js'
+import { isMoteDirectoryEntry, isMoteNewTarget, moteArchiveIssue, type MoteDirectoryView } from './mote-directory.js'
 import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from './topic-categories.js'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath,
   scratchTopicStorageRoots, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_TOPIC_WIKI_STATE_PATH, type ScratchTopicSnapshot, type ScratchTopicList } from './mote-topic-model.js'
@@ -48,6 +48,7 @@ export type TopicSpatialIdentity = Pick<ScratchTopicSnapshot, 'id' | 'directoryP
 /** Borrows the original Core graph; content metadata never copies membership. */
 export interface TopicSpatialPort {
   inspect(topic: TopicSpatialIdentity): Promise<TopicSpatialInspection>
+  readInspection(topics: readonly TopicSpatialIdentity[]): Promise<(topic: TopicSpatialIdentity) => TopicSpatialInspection>
   promotedTopicIds(): Promise<string[]>
   promoteTopic(topic: ScratchTopicSnapshot, source: { zoneId: string; contentIdentity: string }): Promise<TopicSpatialInspection>
   ensureCategory(category: TopicCategory): Promise<unknown>
@@ -117,7 +118,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
   private spatial?: TopicSpatialPort
   private promotion?: TopicPromotionOwner
   private originalFiles?: Pick<FileReadOwner, 'list' | 'read'>
-  constructor(private readonly scratch: Pick<ScratchTopics, 'list' | 'read' | 'ensure' | 'topicAppearanceIdentity' | 'prepareMotePromotion' | 'promoteMoteDirectory'>,
+  constructor(private readonly scratch: Pick<ScratchTopics, 'list' | 'read' | 'ensure' | 'topicAppearanceIdentity' | 'readDirectoryArchive' | 'prepareMotePromotion' | 'promoteMoteDirectory'>,
     private readonly files: Pick<WorkspaceFiles, 'write'>, private readonly workspace: () => WorkspaceRecord,
     private readonly history?: TopicSearchHistoryOwner, private readonly promotionAdmission?: () => Promise<void>) {}
   setSpatialPort(port: TopicSpatialPort): void { this.spatial = port; this.promotion = new TopicPromotionOwner(this.scratch, () => this.scope(), port, this.promotionAdmission) }
@@ -283,6 +284,26 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
       categorySpaceIds: spatial.categorySpaceIds, chatIds: spatial.chatIds, spatialRevision: spatial.spatialRevision, ...(spatial.contentKind ? { contentKind: spatial.contentKind } : {}),
       ...(topic.readError ? { readError: topic.readError } : {}) }
   }
+  private async moteDirectoryFact(snapshot: ScratchTopicSnapshot, spatial: TopicSpatialInspection, view: MoteDirectoryView,
+    unavailable: TopicUnavailable[]): Promise<KnowledgeTopic | undefined> {
+    const spaceId = spatial.moteSpaceId ?? (spatial.contentKind === 'mote' ? spatial.contentIdentity : undefined)
+    if (!spaceId && !isMoteDirectoryEntry(snapshot)) return undefined
+    if (spaceId && snapshot.kind === 'topic')
+      unavailable.push(issue(new Error('SOUL.md: the original Mote personality file is missing.'), snapshot.id))
+
+    let archive = snapshot.moteArchive
+    // A legacy Mote may still occupy its original Topic directory after promotion.
+    if (!archive && spaceId) {
+      try { archive = await this.scratch.readDirectoryArchive(this.scope(), snapshot.id, spaceId) }
+      catch (error) { archive = { state: 'unknown', issue: issue(error).message } }
+    }
+    const entry = archive ? { ...snapshot, moteArchive: archive } : snapshot
+    const archiveIssue = moteArchiveIssue(entry)
+    if (archiveIssue) unavailable.push(issue(new Error(archiveIssue), snapshot.id))
+    if (view === 'new-targets' && !isMoteNewTarget(entry, Boolean(spaceId))) return undefined
+    return { ...this.topicFact(snapshot, spatial), contentKind: 'mote', archiveState: archive?.state ?? 'unknown' }
+  }
+
   private async knowledgeDirectory(topic: ScratchTopicSnapshot, create = false): Promise<string> {
     const directory = await regularDirectory(scratchTopicPhysicalPath(this.scope(), topic))
     const knowledge = join(directory, 'knowledge')
@@ -516,28 +537,31 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
         if (exactMoteId) {
           try {
             const snapshot = await this.scratch.read(this.scope(), exactMoteId)
-            if (snapshot) {
-              snapshots = [snapshot]
-              if (snapshot.readError && !isMoteDirectoryEntry(snapshot))
-                unavailable.push(issue(new Error(snapshot.readError), exactMoteId))
-            }
+            if (snapshot) snapshots = [snapshot]
           } catch (error) { unavailable.push(issue(error, exactMoteId)) }
         } else {
           snapshots = await this.listTopicSnapshots()
           for (const message of snapshots.issues ?? [])
             unavailable.push(issue(new AgentMuxError(message, 'TOPIC_SCOPE_UNCONFIRMED')))
         }
-        for (const snapshot of moteView ? moteDirectoryTopics(snapshots, moteView) : snapshots) {
-          if (p.topicId && snapshot.id !== p.topicId) continue
-          try {
-            const topic = this.topicFact(snapshot, await this.spatialPort().inspect(snapshot))
-            if ((!category || topic.categorySpaceIds.includes(category.spaceId)) &&
-              (moteView || !isMoteDirectoryEntry(snapshot) || topic.categorySpaceIds.length > 0 || p.topicId)) {
-              topics.push(moteView ? { ...topic, contentKind: 'mote', archiveState: snapshot.moteArchive?.state ?? 'unknown' } : topic)
-            }
-            const readIssue = snapshot.readError ?? (moteView ? moteArchiveIssue(snapshot) : undefined)
-            if (readIssue) unavailable.push(issue(new Error(readIssue), snapshot.id))
-          } catch (error) { unavailable.push(issue(error, snapshot.id)) }
+        if (p.topicId) snapshots = snapshots.filter(snapshot => snapshot.id === p.topicId)
+        if (snapshots.length) {
+          let inspect: (snapshot: TopicSpatialIdentity) => TopicSpatialInspection
+          try { inspect = await this.spatialPort().readInspection(snapshots) }
+          catch (error) { unavailable.push(issue(error, exactMoteId)); result = { topics, unavailable }; break }
+          for (const snapshot of snapshots) {
+            try {
+              const spatial = inspect(snapshot)
+              if (category && !spatial.categorySpaceIds.includes(category.spaceId)) continue
+              if (snapshot.readError) unavailable.push(issue(new Error(snapshot.readError), snapshot.id))
+              if (moteView) {
+                const entry = await this.moteDirectoryFact(snapshot, spatial, moteView, unavailable)
+                if (entry) topics.push(entry)
+              } else if (!isMoteDirectoryEntry(snapshot) || spatial.categorySpaceIds.length > 0 || p.topicId) {
+                topics.push(this.topicFact(snapshot, spatial))
+              }
+            } catch (error) { unavailable.push(issue(error, snapshot.id)) }
+          }
         }
         result = { topics, unavailable }; break
       }
