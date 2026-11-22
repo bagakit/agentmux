@@ -1,7 +1,6 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import {
-  useCallback,
-  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -41,26 +40,32 @@ export function WorkbenchTabStrip({
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollState, setScrollState] = useState(EMPTY_SCROLL_STATE)
   const tabIdsKey = useMemo(() => tabIds.join('\u0000'), [tabIds])
+  const hasTrailingAction = trailingAction != null
+  const measured = useRef<WorkbenchTabStripState | null>(null)
   const lastReveal = useRef<{ activeTabId: string; tabIdsKey: string } | null>(null)
 
-  const updateScrollState = useCallback(() => {
-    const element = scrollRef.current
-    if (!visible || !element) return
-    const nextState = getWorkbenchTabStripState(element)
-    setScrollState((currentState) => (
-      sameWorkbenchTabStripState(currentState, nextState) ? currentState : nextState
-    ))
-  }, [visible])
+  const revealActiveTab = useEffectEvent((element: HTMLElement) => {
+    const state = measured.current
+    if (!activeTabId || !state || state.hasOverflow !== scrollState.hasOverflow) return
+    if (lastReveal.current?.activeTabId === activeTabId && lastReveal.current.tabIdsKey === tabIdsKey) return
+    const activeTab = Array.from(
+      element.querySelectorAll<HTMLElement>('[data-workbench-tab-id]')
+    ).find((candidate) => candidate.dataset.workbenchTabId === activeTabId)
+    if (!activeTab) return
+    lastReveal.current = { activeTabId, tabIdsKey }
+    if (state.hasOverflow) activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
 
   useLayoutEffect(() => {
-    updateScrollState()
-  }, [tabIdsKey, updateScrollState])
-
-  useEffect(() => {
     const element = scrollRef.current
     if (!visible || !element) return
     let active = true
-    const update = (): void => { if (active) updateScrollState() }
+    const update = (): void => {
+      if (!active) return
+      const nextState = getWorkbenchTabStripState(element)
+      measured.current = nextState
+      setScrollState(current => sameWorkbenchTabStripState(current, nextState) ? current : nextState)
+    }
     const handleWheel = (event: globalThis.WheelEvent) => {
       if (!active) return
       if (element.scrollWidth <= element.clientWidth) return
@@ -68,30 +73,32 @@ export function WorkbenchTabStrip({
       event.preventDefault()
       element.scrollLeft += event.deltaY
     }
-    const observer = new ResizeObserver(update)
+    // The observer's first delivery owns mount and structural changes. Child
+    // widths can change overflow while the viewport's own width stays fixed.
+    const observer = new ResizeObserver(() => {
+      if (!active) return
+      update()
+      revealActiveTab(element)
+    })
     observer.observe(element)
+    for (const child of element.children) observer.observe(child)
     element.addEventListener('scroll', update, { passive: true })
     element.addEventListener('wheel', handleWheel, { passive: false })
     return () => {
       active = false
+      measured.current = null
       observer.disconnect()
       element.removeEventListener('scroll', update)
       element.removeEventListener('wheel', handleWheel)
     }
-  }, [visible, updateScrollState])
+  }, [visible, tabIdsKey, hasTrailingAction])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = scrollRef.current
-    if (!visible || !element || !activeTabId) return
-    if (lastReveal.current?.activeTabId === activeTabId && lastReveal.current.tabIdsKey === tabIdsKey) return
-    const activeTab = Array.from(
-      element.querySelectorAll<HTMLElement>('[data-workbench-tab-id]')
-    ).find((candidate) => candidate.dataset.workbenchTabId === activeTabId)
-    if (activeTab) {
-      lastReveal.current = { activeTabId, tabIdsKey }
-      activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }
-  }, [visible, activeTabId, tabIdsKey])
+    // Overflow arrows also apply scroll padding. Reveal against that geometry
+    // only after the corresponding class is in the DOM.
+    if (visible && element) revealActiveTab(element)
+  }, [visible, activeTabId, scrollState.hasOverflow])
 
   function scrollByPage(direction: -1 | 1): void {
     const element = scrollRef.current
