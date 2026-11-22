@@ -31,6 +31,28 @@ const complete = (): Omit<RuntimeSnapshot, 'sessions'> & { sessions: ReturnType<
   ...empty(), sessions: ids.map(id => composerSession(id)),
   timelines: Object.fromEntries(ids.map(id => [id, { agentSessionId: id, revision: 1, items: [] }]))
 })
+
+function observeOriginalStartupRecovery(outcome: 'reattachable' | 'pending' = 'reattachable') {
+  const originals = complete().sessions
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async control => {
+    const session = originals.find(original => control.kind === 'agent' && control.agentSessionId === original.id &&
+      control.hostId === original.hostId && control.run.runId === original.control.run.runId)
+    if (!session) throw new Error('Recovery must query the exact original Session and Run')
+    if (outcome === 'reattachable') return { kind: 'reattachable', session }
+    return { kind: 'pending', agentSessionId: session.id, previousRun: session.control.run, reason: 'runtime-unverified',
+      evidence: { kind: 'run-unknown', observedAt: 2, message: 'No current original Run observation' } }
+  })
+  return (cuts = 1) => {
+    expect(recover).toHaveBeenCalledTimes(originals.length * cuts)
+    for (const original of originals) {
+      const requests = recover.mock.calls.filter(([control]) => control.kind === 'agent' && control.agentSessionId === original.id)
+      expect(requests).toEqual(Array.from({ length: cuts }, () => [
+        original.control, original.workspacePath, expect.any(String), { trigger: 'startup' }
+      ]))
+    }
+  }
+}
+
 const unknownEvent = (): RuntimeEvent => ({ type: 'core', hostId: 'local', event: {
   type: 'agent-status', agentSessionId: 'unrelated-event', state: 'working',
   evidence: { source: 'native-hook', observedAt: 1 }
@@ -243,8 +265,8 @@ it('startup observation shrinks an initially empty cut to the remaining exact or
   expect(useAppStore.getState().sessions.map(session => session.id)).toEqual([ids[0]])
   f.retained()
 })
-it('startup observation confirms exact pending identities without inventing a running Agent or executing recovery', async () => {
-  const recover = vi.spyOn(api.sessions, 'recover')
+it('startup observation preserves exact pending identities through original continuity requests', async () => {
+  const assertRecovery = observeOriginalStartupRecovery('pending')
   const f = await fixture()
   await f.settle({ ...empty(), recoveryCandidates: candidates() })
   expect(useAppStore.getState().error, 'Known pending Session identity is not a Runtime observation failure').toBeNull()
@@ -252,7 +274,7 @@ it('startup observation confirms exact pending identities without inventing a ru
   expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(ids)
   expect(useAppStore.getState().sessions.every(session => session.processState !== 'running')).toBe(true)
   expect(useAppStore.getState().sessions.flatMap(session => session.kind === 'agent' ? [session.capabilities] : [])).toEqual(candidates().map(session => session.capabilities))
-  expect(recover).not.toHaveBeenCalled()
+  assertRecovery()
   f.retained()
 })
 it('startup observation automatically re-reads the original Provider catalog and preserves another startup failure', async () => {
@@ -277,7 +299,7 @@ it('startup observation settles an original rejected Runtime read on the later c
   f.retained()
 })
 it('startup observation rechecks quiet successful empty cuts until exact original facts appear without an event', async () => {
-  const recover = vi.spyOn(api.sessions, 'recover'), providers = vi.mocked(api.providers.list)
+  const assertRecovery = observeOriginalStartupRecovery(), providers = vi.mocked(api.providers.list)
   const f = await fixture()
   f.snapshot.mockResolvedValueOnce(empty()).mockResolvedValue(complete())
   await f.settle(empty())
@@ -286,7 +308,7 @@ it('startup observation rechecks quiet successful empty cuts until exact origina
     'A quiet original observation must settle when its later canonical facts become readable').toBeNull())
   expect(f.snapshot).toHaveBeenCalledTimes(4)
   expect(providers).toHaveBeenCalledTimes(1)
-  expect(recover).not.toHaveBeenCalled()
+  assertRecovery()
   f.retained()
 })
 it('startup observation yields finitely for quiet persistent unknown facts then preserves the original surface', async () => {
@@ -403,7 +425,7 @@ it('startup observation keeps metadata failures visible without taking known hea
 it('startup observation reads partial Provider diagnostics after publishing the complete original workface', async () => {
   const catalog = new AgentProviderRegistry().catalog()
   const providers = vi.mocked(api.providers.list).mockImplementation(providerCatalogReader(catalog))
-  const recover = vi.spyOn(api.sessions, 'recover'), stop = vi.spyOn(api.sessions, 'stop'), input = vi.spyOn(api.sessions, 'write')
+  const assertRecovery = observeOriginalStartupRecovery(), stop = vi.spyOn(api.sessions, 'stop'), input = vi.spyOn(api.sessions, 'write')
   const f = await fixture(false, undefined, { initialSnapshot: complete(), foreignHost: true })
   expect(useAppStore.getState().loading, 'The background diagnostic cut must not hold the original workface').toBe(false)
   expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(ids)
@@ -419,7 +441,7 @@ it('startup observation reads partial Provider diagnostics after publishing the 
   expect(element.textContent, 'The actual service window must consume this observation').toContain('Other Host: Reading Provider catalog')
   expect(useAppStore.getState().providerCatalog).toEqual(catalog)
   expect(providers).toHaveBeenCalledTimes(1)
-  expect(recover).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled(); expect(input).not.toHaveBeenCalled()
+  assertRecovery(); expect(stop).not.toHaveBeenCalled(); expect(input).not.toHaveBeenCalled()
   f.retained()
 })
 it('startup observation settles exact retired metadata only on successful Hosts in a partial history receipt', async () => {
@@ -451,7 +473,7 @@ it('startup observation metadata notice cannot hide a separate Session connectio
 })
 it('startup observation re-reads only a restored Host Provider producer then reads its current diagnostic cut', async () => {
   const catalog = new AgentProviderRegistry().catalog(), providers = vi.mocked(api.providers.list).mockImplementation(providerCatalogReader(catalog))
-  const recover = vi.spyOn(api.sessions, 'recover')
+  const assertRecovery = observeOriginalStartupRecovery()
   const f = await fixture(false, undefined, { initialSnapshot: complete() })
   const warning: RuntimeEndpointWarning = { hostId: 'local', scope: 'observation', availability: 'unverified',
     step: 'Reading Provider catalog', code: 'PROVIDER_READ_FAILED', message: 'Catalog did not complete', recovery: 'Read the catalog again' }
@@ -462,7 +484,7 @@ it('startup observation re-reads only a restored Host Provider producer then rea
   await act(async () => { f.restore(); await new Promise(done => setTimeout(done, 80)) })
   expect(providers).toHaveBeenCalledTimes(2)
   expect(useAppStore.getState().runtimeEndpointWarnings, 'A successful metadata re-read needs its later canonical diagnostic cut').toEqual([])
-  expect(recover).not.toHaveBeenCalled()
+  assertRecovery(2)
   f.retained()
 })
 it('startup observation preserves a partial Provider query cut across quiet snapshots and retries it finitely', async () => {
@@ -649,13 +671,13 @@ it('startup observation excludes foreign same-ID native Timeline from the initia
   f.retained()
 })
 it('settles the original execution Host facts after a cross-Host display move', async () => {
-  const recover = vi.spyOn(api.sessions, 'recover')
+  const assertRecovery = observeOriginalStartupRecovery()
   const f = await fixture(false, undefined, { movedDisplay: true })
   await f.settle(complete())
   expect(useAppStore.getState().sessions.map(session => session.hostId)).toEqual(['local', 'local'])
   expect(useAppStore.getState(), 'Display placement cannot replace the original execution Host').toMatchObject({ error: null, lastError: null, errorNoticeContext: null })
   expect(element.querySelector('.notification-item[data-notice-id="current"]')).toBeNull()
-  expect(recover).not.toHaveBeenCalled()
+  assertRecovery()
   f.retained()
 })
 it.each(['absent', 'missing-execution'] as const)('keeps original execution Host unknown when Core spatial facts are %s', async mode => {
