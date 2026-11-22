@@ -239,9 +239,17 @@ export function createGoalRuntime(options: {
         const signal = automation?.signal && authority?.signal ? AbortSignal.any([automation.signal, authority.signal]) : automation?.signal ?? authority?.signal
         const client = exact(control.hostId)
         if (control.expectedRuntimeId) await assertRuntime(client, control.hostId, control.expectedRuntimeId)
-        const originalAuthority = authority && control.hostId === 'local' ? { assertCurrent: async () => { await authority.assertCurrent?.(); await runtime.authorizeFutureIntent({ ...control, providerId: client.agentSession(control.agentSessionId).providerId, workspacePath: client.agentSession(control.agentSessionId).workspacePath }, authority) } } : undefined
+        const checkAuthority = authority && (async () => {
+          if (!authority.caller || control.hostId !== 'local') return await authority.assertCurrent?.()
+          const session = client.agentSession(control.agentSessionId)
+          await runtime.authorizeFutureIntent({ ...control, providerId: session.providerId, workspacePath: session.workspacePath }, authority)
+        })
+        const originalAuthority = checkAuthority && control.hostId === 'local' && !('runtimeOwnerIdentity' in client)
+          ? { assertCurrent: checkAuthority } : undefined
         const submit = (input: import('@agentmux/core').AgentMuxAgentPromptInput) => {
-          const dispatch = () => {
+          const dispatch = async () => {
+            // A borrowed SDK accepts data only. Check the same authority before the actual invocation.
+            if (!originalAuthority) await checkAuthority?.()
             automation?.signal.throwIfAborted()
             automation?.onDispatch?.()
             dispatchStarted = true
