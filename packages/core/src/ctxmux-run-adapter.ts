@@ -1,3 +1,4 @@
+import { matchesArtifactPermissions } from './ctxmux-artifact-permissions.js'
 import { nativeProcessEnvironment } from './agent-native-process.js'
 import { decodePreparedRun, type PreparedRun } from './prepared-run.js'
 import { mintObjectId } from './object-id.js'
@@ -390,7 +391,7 @@ async function verifyArtifact(
     !metadata.isFile() ||
     descriptor.mode !== expectedModeText ||
     metadata.size !== descriptor.bytes ||
-    (metadata.mode & 0o777) !== expectedMode ||
+    !await matchesArtifactPermissions(path, metadata.mode, expectedMode) ||
     await sha256(path) !== descriptor.sha256
   ) {
     throw new AgentMuxError(`CtxMux artifact does not match its manifest: ${descriptor.path}`, 'CTXMUX_ARTIFACT_INVALID')

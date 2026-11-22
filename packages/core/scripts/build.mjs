@@ -1,3 +1,4 @@
+import { matchesArtifactPermissions } from '../src/ctxmux-artifact-permissions.ts'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
@@ -31,7 +32,7 @@ async function verify(path, descriptor, mode) {
   if (
     !metadata.isFile() ||
     metadata.size !== descriptor.bytes ||
-    (metadata.mode & 0o777) !== mode ||
+    !await matchesArtifactPermissions(path, metadata.mode, mode) ||
     await sha256(path) !== descriptor.sha256
   ) {
     throw new Error(`CtxMux build input does not match its manifest: ${path}`)
