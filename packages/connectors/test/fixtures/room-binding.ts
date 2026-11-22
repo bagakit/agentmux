@@ -9,8 +9,8 @@ import { RoomBindingHost } from '../../src/room-binding.js'
 
 export const config: ConnectionConfig = { connectionId: 'sample-connection', adapterId: 'sample', application: { domain: 'chat.example', appId: 'original-app' }, label: 'Team', enabled: true, credentialRef: 'host-credential' }
 export const context = { actor: { kind: 'user' as const, id: 'fixture-user' } }
-export async function roomBindingFixture(native = true, options: { adapters?: readonly ConnectionAdapter[]; secrets?: SecretPort; managedCaller?: boolean; retired?: boolean; config?: ConnectionConfig } = {}) {
-  const original = await historyReaderFixture(native, options.retired ?? true, undefined, options.managedCaller)
+export async function roomBindingFixture(native = true, options: { adapters?: readonly ConnectionAdapter[]; secrets?: SecretPort; managedCaller?: boolean; retired?: boolean; config?: ConnectionConfig; provider?: 'claude' | 'codex' } = {}) {
+  const original = await historyReaderFixture(native, options.retired ?? true, undefined, options.managedCaller, options.provider)
   const connection = options.config ?? config
   const spatial = new AgentMuxSpatialStateStore(join(original.root, 'spatial.json'))
   const graph: AgentMuxSpatialGraph = {
@@ -29,7 +29,7 @@ export async function roomBindingFixture(native = true, options: { adapters?: re
     return await original.client.conversationCheckpoint(ref)
   }
   const bindings = new RoomBindingHost({ connections, spatial, checkpoint }); connections.bindings = bindings
-  const input: RoomBindingBindInput = { operationId: 'bind-original', bindingId: 'original-binding', connectionId: connection.connectionId, expectedConnectionRevision: 1, executionHostId: 'local', agentSessionId: original.session.agentSessionId, regionAnchor: { regionId: 'original-region' }, externalConversationId: 'original-group', scope: { input: 'mentions-and-replies', publication: 'future-shared-conversation' }, expectedSource: { providerId: 'claude', nativeSessionId: 'original-native' } }
+  const input: RoomBindingBindInput = { operationId: 'bind-original', bindingId: 'original-binding', connectionId: connection.connectionId, expectedConnectionRevision: 1, executionHostId: 'local', agentSessionId: original.session.agentSessionId, regionAnchor: { regionId: 'original-region' }, externalConversationId: 'original-group', scope: { input: 'mentions-and-replies', publication: 'future-shared-conversation' }, expectedSource: { providerId: original.session.providerId, nativeSessionId: 'original-native' } }
   return { ...original, graph, spatial, connections, bindings, checkpoint, input,
     async change(change: (graph: AgentMuxSpatialGraph) => void) { const state = (await spatial.read())!; change(state.graph); return await spatial.commit({ expectedRevision: state.revision, graph: state.graph }) },
     async close() { connections.close(); await original.close() }

@@ -7,18 +7,20 @@ import * as core from '../../dist/index.js'
 import type { AgentMuxStoredAgentSession } from '../../src/types.js'
 
 /** Compiled public Client/FileStore/Provider with no Native connection or fake history reader. */
-export async function historyReaderFixture(native = false, retired = false, body = 'Original task 中', managedCaller = false) {
+export async function historyReaderFixture(native = false, retired = false, body = 'Original task 中', managedCaller = false,
+  provider: 'claude' | 'codex' = 'claude') {
   const root = await mkdtemp(join(tmpdir(), 'agentmux-context-'))
   const transcript = join(root, 'original.jsonl'), storePath = join(root, 'sessions.json')
   const nativeRows = ['older-native', 'newer-native'].map((id, index) => ({ sessionId: 'original-native', uuid: id,
     parentUuid: index ? 'older-native' : null, type: 'user', timestamp: `${fixtureDay(1)}T00:0${index}:00Z`,
     message: { role: 'user', content: index ? body : 'Older original native work' } }))
-  await writeFile(transcript, nativeRows.map(row => JSON.stringify(row)).join('\n') + '\n')
+  await writeFile(transcript, (provider === 'codex' ? [{ type: 'session_meta', payload: { id: 'original-native', cwd: root } }] : nativeRows)
+    .map(row => JSON.stringify(row)).join('\n') + '\n')
   const store = new core.AgentMuxFileAgentSessionStore(storePath)
   const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-agent', hostId: 'local',
-    providerId: 'claude', executorId: 'claude', workspacePath: root, run: { runId: 'ended-original-run' },
+    providerId: provider, executorId: provider, workspacePath: root, run: { runId: 'ended-original-run' },
     retiredRuns: [], hookBindingId: 'binding', hookToken: 'token', createdAt: 1, updatedAt: 1,
-    ...(native ? { nativeHandle: { kind: 'provider' as const, providerId: 'claude', sessionId: 'original-native', transcriptPath: transcript } } : {}) }
+    ...(native ? { nativeHandle: { kind: 'provider' as const, providerId: provider, sessionId: 'original-native', transcriptPath: transcript } } : {}) }
   await store.compareAndSwap(null, session)
   const caller = managedCaller ? { agentSessionId: 'mote-actor', capability: core.issueAgentCapability() } : undefined
   if (caller) {
