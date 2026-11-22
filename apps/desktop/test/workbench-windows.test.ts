@@ -180,6 +180,38 @@ describe('original workface native presentation owner', () => {
     expect(f.nativeReturns).toHaveBeenCalledTimes(outcome === 'applied' ? 1 : 0)
     expect((await f.store.load()).state.windows).toHaveLength(outcome === 'applied' ? 0 : 1)
   })
+  it.each([
+    { focused: true, laterClick: false }, { focused: false, laterClick: false }, { focused: false, laterClick: true }
+  ])('reconciles the original delayed Show window receipt with native focus $focused and later click $laterClick', async ({ focused, laterClick }) => {
+    const f = await fixture(), identity = await opened(f)
+    const native = f.children[0]!
+    const focus = vi.spyOn(native, 'focus').mockImplementation(() => { native.focused = focused })
+    const accept = f.owner.accept.bind(f.owner)
+    let delayed: Parameters<WorkbenchWindows['accept']> | undefined
+    vi.spyOn(f.owner, 'accept').mockImplementationOnce((event, response) => { delayed = [event, response] })
+    const input = { ...identity, operationId: 'delayed-show' }
+    vi.useFakeTimers()
+    try {
+      const showing = f.owner.call('app.window.focus', input, context)
+      await vi.waitFor(() => expect(delayed).toBeDefined())
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect((await showing).recordedOperation).toMatchObject({ input, state: 'unknown' })
+    } finally { vi.useRealTimers() }
+    const [event, response] = delayed!
+    accept(event, { ...response, documentGeneration: 'other-generation' })
+    accept(event, { ...response, windowId: 'other-window' })
+    expect((await f.owner.call('app.window.focus', input, context)).recordedOperation?.state).toBe('unknown')
+    if (laterClick) {
+      focus.mockImplementation(() => { native.focused = true })
+      expect((await f.owner.call('app.window.focus', { ...input, operationId: 'later-click' }, context)).recordedOperation?.state).toBe('confirmed')
+    }
+    accept(event, response)
+    const expected = { input, ...identity, state: focused ? 'confirmed' : 'unknown',
+      message: focused ? null : expect.stringContaining('Native focus') }
+    await vi.waitFor(async () => expect((await f.owner.call('app.window.ls', { operationId: input.operationId }, context)).recordedOperation).toMatchObject(expected))
+    expect(snapshot(f).recordedOperation).toMatchObject(expected)
+    expect(focus).toHaveBeenCalledTimes(laterClick ? 2 : 1)
+  })
   it('shows new and existing background shells without changing native input focus; explicit focus remains available', async () => {
     const f = await fixture(); f.main.focused = true
     const input = { operationId: 'background-shell', target, focus: false }
