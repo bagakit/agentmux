@@ -233,7 +233,9 @@
 
 .schedule-subscription-dialog__options { padding: 12px 10px 13px; border-block-start: 1px solid var(--line-soft); }
 .schedule-subscription-dialog__options fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
-.schedule-subscription-dialog__options fieldset > button { display: flex; margin: 12px 0 0 auto; min-block-size: 34px; }
+.schedule-subscription-dialog__version { display: block; color: var(--text-2); margin-block-end: 8px; font-size: var(--fs-meta); }
+.schedule-subscription-dialog button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.schedule-subscription-dialog__options > button { display: flex; margin: 12px 0 0 auto; min-block-size: 34px; }
 .schedule-subscription-dialog__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .schedule-subscription-dialog__fields label { display: grid; gap: 4px; min-inline-size: 0; color: var(--text-2); font-size: var(--fs-meta); }
 .schedule-subscription-dialog__fields :is(select, input) {
