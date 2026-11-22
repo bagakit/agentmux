@@ -165,7 +165,7 @@ export function createPiNativeHistory<Text extends { length: number }, Context e
       await validateHeader(reader, context)
       let parent = reader.continuation
       const visited = new Set<string>()
-      const items: NativeHistoryItem<Text>[] = []
+      const items: Item[] = []
       while (items.length < context.limit) {
         context.signal.throwIfAborted()
         const record = await reader.readPrevious()
@@ -178,12 +178,14 @@ export function createPiNativeHistory<Text extends { length: number }, Context e
         if (parent !== undefined && identity.id !== parent) continue
         if (visited.has(identity.id)) invalid('Pi transcript contains a branch cycle.')
         visited.add(identity.id)
-        items.push(convert(entry))
+        const original = await reader.materializeItem(convert(entry))
+        if (!reader.acceptHistoryItem(original)) break
+        items.push(original)
         if (identity.parentId === null) { parent = undefined; break }
         parent = identity.parentId
       }
       const nextCursor = parent === undefined ? (await reader.verifyUnchanged(), null) : await reader.nextCursor(parent)
-      return { source: context.source, items: await Promise.all(items.reverse().map(item => reader.materializeItem(item))), nextCursor,
+      return { source: context.source, items: items.reverse(), nextCursor,
         changesCursor: await reader.historyChangesCursor(), replayCursor: await reader.historyReplayCursor(), sourceSizeBytes: reader.sourceSizeBytes }
     } finally { await reader.close() }
   }

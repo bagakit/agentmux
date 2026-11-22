@@ -219,15 +219,18 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
   async function readClaudeSessionHistoryPage(context: Context) {
     const reader = await NativeJsonlHistoryReader.open(context)
     try {
-      const items: NativeHistoryItem<Text>[] = []
+      const items: Item[] = []
       while (items.length < context.limit) {
         const entry = await reader.readPrevious()
         if (!entry) break
         const item = await readMainRecord(reader, context, entry.value, entry.start)
-        if (item) items.push(item)
+        if (!item) continue
+        const original = await reader.materializeItem(item)
+        if (!reader.acceptHistoryItem(original)) break
+        items.push(original)
       }
       const nextCursor = await reader.nextCursor()
-      return { source: context.source, items: await Promise.all(items.reverse().map(item => reader.materializeItem(item))), nextCursor,
+      return { source: context.source, items: items.reverse(), nextCursor,
         changesCursor: await reader.historyChangesCursor(), replayCursor: await reader.historyReplayCursor(), sourceSizeBytes: reader.sourceSizeBytes }
     } finally { await reader.close() }
   }

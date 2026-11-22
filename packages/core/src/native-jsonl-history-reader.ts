@@ -486,6 +486,20 @@ export class NativeJsonlHistoryReader {
     return null
   }
 
+  private historyItemBytes = 0
+
+  /** Admit a materialized original before advancing its reverse page. The first
+   * item still receives the exact page codec check even close to the limit. */
+  acceptHistoryItem(item: AgentSessionHistoryItem): boolean {
+    const size = Buffer.byteLength(JSON.stringify(item)) + 1
+    if (this.historyItemBytes && this.historyItemBytes + size > SESSION_HISTORY_MAX_PAGE_BYTES - NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES) {
+      this.repeatPrevious()
+      return false
+    }
+    this.historyItemBytes += size
+    return true
+  }
+
   /** Include the last returned complete physical record in the next page. */
   repeatPrevious(): void {
     this.check()

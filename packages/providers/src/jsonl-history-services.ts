@@ -41,6 +41,7 @@ export type NativeJsonlHistoryReader<Text, Item> = {
   readFirst(): Promise<Record<string, unknown> | null>
   readPrevious(): Promise<{ value: Record<string, unknown>; start: number; end: number } | null>
   repeatPrevious(): void
+  acceptHistoryItem(item: Item): boolean
   verifyUnchanged(): Promise<void>
   nextCursor(continuation?: string): Promise<string | null>
   close(): Promise<void>
