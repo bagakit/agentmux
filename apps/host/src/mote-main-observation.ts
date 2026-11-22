@@ -2,7 +2,7 @@ import type { MoteMainSnapshot } from '@agentmux/core/mote-dialogue'
 import { sameMoteDefaultConversation, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 
 type Agent = { hostId: string; agentSessionId: string }
-const targetKey = ({ spaceId, zoneId, expectedResource: { hostId, workspaceId, workspacePath } }: MotePreferencesTarget) =>
+export const moteTargetKey = ({ spaceId, zoneId, expectedResource: { hostId, workspaceId, workspacePath } }: MotePreferencesTarget) =>
   JSON.stringify([spaceId, zoneId, hostId, workspaceId, workspacePath])
 const agentKey = (hostId: string, sessionId: string) => JSON.stringify([hostId, sessionId])
 type RoleSource = { target: MotePreferencesTarget; mapping: string }
@@ -29,7 +29,7 @@ export function createMoteMainObservation() {
 
   return {
     setTargets(sources: readonly RoleSource[], observed = true) {
-      const next = new Map(sources.map(source => [targetKey(source.target), source]))
+      const next = new Map(sources.map(source => [moteTargetKey(source.target), source]))
       const removed: MotePreferencesTarget[] = []
       for (const [key, observation] of targets) if (!next.has(key)) {
         if (observation.main) updateCandidate(key, observation.main, false)
@@ -51,14 +51,14 @@ export function createMoteMainObservation() {
     },
     invalidateTargets() { discovered = false },
     invalidate(target: MotePreferencesTarget) {
-      const key = targetKey(target), observation = targets.get(key)
+      const key = moteTargetKey(target), observation = targets.get(key)
       if (!observation) return
       if (observation.main) updateCandidate(key, observation.main, false)
       targets.set(key, { source: observation.source, revision: Symbol() })
       pending.add(key)
     },
     begin(target: MotePreferencesTarget) {
-      const key = targetKey(target), revision = targets.get(key)?.revision
+      const key = moteTargetKey(target), revision = targets.get(key)?.revision
       return (main: MoteMainSnapshot, observed = true) => {
         const previous = targets.get(key)
         if (!previous || previous.revision !== revision || main.status !== 'ready') return

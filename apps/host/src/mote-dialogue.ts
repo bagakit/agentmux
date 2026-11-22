@@ -16,7 +16,7 @@ import { readOriginalMoteConfiguration } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { homeZoneId } from './mote-model.js'
 import { createHostMoteHandson } from './mote-handson.js'
-import { createMoteMainObservation } from './mote-main-observation.js'
+import { createMoteMainObservation, moteTargetKey } from './mote-main-observation.js'
 
 /** One original MOTE reader for dialogue, maintenance and input adapters. Reading never creates history. */
 export function createHostMoteMainReader(options: {
@@ -64,7 +64,7 @@ export function createHostMoteMainReader(options: {
   }
   const tails=new Map<string,Promise<void>>()
   return { readCurrentMoteMain, roles, async withRole<T>(target:MotePreferencesTarget,work:()=>Promise<T>):Promise<T> {
-    const key=JSON.stringify([target.spaceId,target.zoneId,target.expectedResource.hostId,target.expectedResource.workspaceId,target.expectedResource.workspacePath]),prior=tails.get(key)??Promise.resolve();let release!:()=>void
+    const key=moteTargetKey(target),prior=tails.get(key)??Promise.resolve();let release!:()=>void
     const next=new Promise<void>(done=>{release=done});tails.set(key,next);await prior
     try{return await work()}finally{release();if(tails.get(key)===next)tails.delete(key)}
   }, async assertCurrent(original: MoteMainSnapshot, signal?: AbortSignal) {

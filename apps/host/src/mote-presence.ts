@@ -20,7 +20,7 @@ import { readMoteQuickModeSource, moteQuickModeDefaults } from './mote-quick-mod
 import { readOriginalMoteConfiguration } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { homeZoneId } from './mote-model.js'
-import { createMoteMainObservation } from './mote-main-observation.js'
+import { createMoteMainObservation, moteTargetKey } from './mote-main-observation.js'
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const heartbeat = getAmuxProtocolTemplate('official-schedules', 'mote-heartbeat')
@@ -32,7 +32,6 @@ const heartbeatNote = (target: MotePreferencesTarget) => {
   })].join('\n\n'))
 }
 export const moteGuidanceRevision = () => 'sha256:' + digest([MOTE_SUPERVISION_GUIDANCE, heartbeatGuidance])
-const key = (target: MotePreferencesTarget) => JSON.stringify(target)
 
 /** Mote policy adapts original files/roles to the one Host scheduler. No timer or input queue lives here. */
 function originalRoleMappings(graph: AgentMuxSpatialGraph) {
@@ -71,7 +70,7 @@ export function createHostMotePresence(options: {
   }
   const invalidate = (target: MotePreferencesTarget) => {
     roles.invalidate(target)
-    const id = key(target); targets.set(id, target); dirty.add(id)
+    const id = moteTargetKey(target); targets.set(id, target); dirty.add(id)
   }
   async function qualifyHeartbeatSource(source: MoteHeartbeatSource, main: MoteMainSnapshot, context: MoteDialogueCallContext) {
     const loop = options.schedules.inspectLoop(source.scheduleId), caller = context.caller
@@ -137,7 +136,7 @@ export function createHostMotePresence(options: {
       for (const { spaceId, zoneId, mapping } of mappings) sources.push({ mapping, target: { spaceId, zoneId, expectedResource } })
     }
     const { changed, removed } = roles.setTargets(sources, !mappings.length || !!watching)
-    const retired = new Set(removed.map(key))
+    const retired = new Set(removed.map(moteTargetKey))
     for (const id of retired) {
       watchers.get(id)?.watcher.close()
       watchers.delete(id)
@@ -148,7 +147,7 @@ export function createHostMotePresence(options: {
     }
     if (retired.size) for (const [source, owner] of sourceTargets) if (retired.has(owner)) sourceTargets.delete(source)
     for (const target of changed) {
-      const id = key(target)
+      const id = moteTargetKey(target)
       targets.set(id, target)
       dirty.add(id)
     }
@@ -169,7 +168,7 @@ export function createHostMotePresence(options: {
     return { action: 'continue' }
   }
   async function reconcile(target: MotePreferencesTarget, signal: AbortSignal) {
-    const id = key(target)
+    const id = moteTargetKey(target)
     const observe = roles.begin(target)
     const targetIsObserved = () => !closed && !signal.aborted && targets.has(id)
     const assertOpen = () => { signal.throwIfAborted(); if (closed) throw new Error('The original Mote maintenance owner was closed.') }
@@ -333,7 +332,7 @@ export function createHostMotePresence(options: {
       if (event.type === 'connection-state') { for (const id of targets.keys()) dirty.add(id); return }
       if (event.type !== 'process-state' && event.type !== 'agent-session') return
       const sid = event.type === 'agent-session' ? event.session.agentSessionId : event.agentSessionId
-      if (sid) for (const main of roles.forAgent({ hostId, agentSessionId: sid }).targets?.values() ?? []) dirty.add(key(main.target))
+      if (sid) for (const main of roles.forAgent({ hostId, agentSessionId: sid }).targets?.values() ?? []) dirty.add(moteTargetKey(main.target))
     }) })
   }
   let releaseClients: (() => void) | undefined
@@ -341,8 +340,8 @@ export function createHostMotePresence(options: {
     const withGuidance = (value: MotePresenceReading): MotePresenceReading => ({ ...value, guidance: {
       availableRevision: moteGuidanceRevision(), currentDefinition: value.schedule?.currentDefinition ?? (value.schedule?.futureIntentId && value.schedule.creationOperationId ? { intentId: value.schedule.futureIntentId, operationId: value.schedule.creationOperationId } : null),
       adoptedRevision: value.schedule?.guidanceAdoptions?.find(record => record.state === 'adopted' && record.newDefinition.intentId === value.schedule?.futureIntentId)?.newDefinition.guidanceRevision ?? null, adoptions: value.schedule?.guidanceAdoptions ?? [] } })
-    if (serviceIssue) return withGuidance({ status: 'unconfirmed', schedule: readings.get(key(target))?.schedule ?? null, issue: serviceIssue })
-    const reading = readings.get(key(target)); if (!reading) return withGuidance({ status: 'unconfirmed', schedule: null, issue: 'The original Host maintenance observation has not completed.' })
+    if (serviceIssue) return withGuidance({ status: 'unconfirmed', schedule: readings.get(moteTargetKey(target))?.schedule ?? null, issue: serviceIssue })
+    const reading = readings.get(moteTargetKey(target)); if (!reading) return withGuidance({ status: 'unconfirmed', schedule: null, issue: 'The original Host maintenance observation has not completed.' })
     const schedule = reading.schedule ? options.schedules.inspectLoop(reading.schedule.loopId) ?? reading.schedule : null
     return withGuidance({ ...reading, schedule, ...(schedule?.status === 'paused' && reading.status === 'active' ? { status: 'paused' as const, issue: schedule.lastDecision ?? reading.issue } : {}) })
   }, async start() {
