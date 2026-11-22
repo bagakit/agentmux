@@ -37,8 +37,10 @@ export type AgentSessionHistoryReadInput = AgentSessionContextReference & {
   kind?: 'user-message' | 'text' | 'follow-ups'
   /** Pin a user-message query to one retained original Provider source. */
   nativeSource?: AgentSessionHistorySource
-  /** Case-sensitive literal text, not a regular expression. Defaults to kind=user-message. */
+  /** Literal text, not a regular expression. Case-insensitive by default unless caseSensitive is true. Defaults to kind=user-message. */
   query?: string
+  /** When true, require exact-case literal matching for history queries; defaults to false (case-insensitive). */
+  caseSensitive?: boolean
   /** Maximum original records examined, independently of the matching-result limit. */
   scanLimit?: number
   /** A Composer reads suggestions on the exact current Run, including its native input fence. */
@@ -80,8 +82,9 @@ export function validateSessionHistoryReadInput(input: AgentSessionHistoryReadIn
     !Number.isSafeInteger(input.limit ?? 30) || (input.limit ?? 30) < 1 || (input.limit ?? 30) > 100 ||
     !Number.isSafeInteger(historyReadBudget(input)) || historyReadBudget(input) < 4096 || historyReadBudget(input) > (isSessionHistoryQuery(input) ? 16 * 1024 * 1024 : 128 * 1024) ||
     (input.kind !== undefined && !['user-message', 'text', 'follow-ups'].includes(input.kind)) ||
-    (input.kind === 'follow-ups' && (input.source !== 'native' || input.cursor !== undefined || input.query !== undefined)) ||
+    (input.kind === 'follow-ups' && (input.source !== 'native' || input.cursor !== undefined || input.query !== undefined || input.caseSensitive !== undefined)) ||
     (input.query !== undefined && (typeof input.query !== 'string' || input.query.includes('\0') || byteLength(input.query) > 4096)) ||
+    (input.caseSensitive !== undefined && (!isSessionHistoryQuery(input) || typeof input.caseSensitive !== 'boolean')) ||
     (input.scanLimit !== undefined && (!isSessionHistoryQuery(input) || !Number.isSafeInteger(input.scanLimit) || input.scanLimit < 1 || input.scanLimit > 1000)) ||
     (input.cursor !== undefined && (typeof input.cursor !== 'string' || !input.cursor || /[\0\r\n]/u.test(input.cursor) || input.cursor.length > 32768))) {
     fail('History requires exact Host/Session, explicit source, limit 1–100 and a bounded byte budget; user-message/text queries accept a literal string and scanLimit 1–1000.')

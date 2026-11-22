@@ -2,7 +2,7 @@ import { mintObjectId } from './object-id.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
-import { searchAgentMuxMetadata } from './search-metadata.js'
+import { agentMuxSearchSessionKey, searchAgentMuxMetadata } from './search-metadata.js'
 import { parseAgentMuxSearchInput, parseAgentMuxSearchPage, agentMuxSearchScope, AGENTMUX_SEARCH_MAX_BYTES } from './search-codec.js'
 import { sessionHistoryQueryBudgetRecovery } from './session-history-query-budget.js'
 import { parseAgentSessionHistoryReadPage, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage } from './session-history-read-codec.js'
@@ -79,7 +79,10 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
         const add = (hit: AgentMuxSearchObjectHit) => {
           if (input.hostId && hit.target.hostId !== input.hostId || input.agentSessionId && (hit.target.kind !== 'agent' || hit.target.agentSessionId !== input.agentSessionId)) return
           const key = agentMuxSearchTargetKey(hit.target), existing = hits.get(key)
-          if (existing) { const seen = new Set(existing.locations.map(l => l.address)); for (const location of hit.locations) if (!seen.has(location.address)) { existing.locations.push(location); seen.add(location.address) } }
+          if (existing) {
+            if (hit.match && (!existing.match || hit.match.tier < existing.match.tier)) existing.match = hit.match
+            const seen = new Set(existing.locations.map(l => l.address)); for (const location of hit.locations) if (!seen.has(location.address)) { existing.locations.push(location); seen.add(location.address) }
+          }
           else hits.set(key, { ...hit, locations: [...hit.locations] })
         }
         const sessionRows = new Map(observation.facts.sessions.map(row => [JSON.stringify([row.hostId, row.kind, row.agentSessionId]), row]))
@@ -98,16 +101,20 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
         }
         for (const session of result.sessions) {
           const original = sessionRows.get(JSON.stringify([session.hostId, session.kind, session.agentSessionId]))
+          const match = result.sessionMatches[agentMuxSearchSessionKey(session.hostId, session.agentSessionId, session.kind)]
           add({ kind: 'object', target: session.kind === 'agent' ? { kind: 'agent', hostId: session.hostId, agentSessionId: session.agentSessionId,
             ...(observation.sourceHostIds?.get(JSON.stringify([session.hostId, session.agentSessionId])) ? { sourceHostId: observation.sourceHostIds.get(JSON.stringify([session.hostId, session.agentSessionId]))! } : {}) } : { kind: 'terminal', hostId: session.hostId, terminalId: session.agentSessionId },
-            name: original?.text.find(Boolean) ?? session.agentSessionId, locations: session.kind === 'agent' ? agentLocations.get(JSON.stringify([session.hostId, session.agentSessionId])) ?? [] : [] })
+            name: original?.text.find(Boolean) ?? session.agentSessionId, locations: session.kind === 'agent' ? agentLocations.get(JSON.stringify([session.hostId, session.agentSessionId])) ?? [] : [], ...(match ? { match } : {}) })
         }
         for (const project of result.projects) add({ kind: 'object', target: { kind: 'project', ...project }, name: projectRows.get(JSON.stringify([project.hostId, project.projectId]))?.name ?? project.projectId, locations: [] })
-        for (const object of result.objects) add({ kind: 'object', target: object.target, name: object.name, locations: [...object.locations] })
+        for (const object of result.objects) {
+          const match = result.objectMatches.get(object)
+          add({ kind: 'object', target: object.target, name: object.name, locations: [...object.locations], ...(match ? { match } : {}) })
+        }
         for (const location of result.locations) {
           const region = regions.get(location.reference.regionId), tab = region && tabs.get(region.tabId)
           const hostId = region?.execution?.hostId ?? (tab?.zoneId ? zones.get(tab.zoneId)?.hostId : null)
-          add({ kind: 'object', target: { kind: 'region', regionId: location.reference.regionId, ...(hostId ? { hostId } : {}) }, name: location.name, locations: [location] })
+          add({ kind: 'object', target: { kind: 'region', regionId: location.reference.regionId, ...(hostId ? { hostId } : {}) }, name: location.name, locations: [location], ...(location.match ? { match: location.match } : {}) })
         }
         for (const object of result.unplaced) {
           const tab = object.kind === 'tab' ? tabs.get(object.id) : object.kind === 'region' ? tabs.get(regions.get(object.id)?.tabId ?? '') : undefined
@@ -115,7 +122,10 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
           const target = { kind: object.kind, [object.kind + 'Id']: object.id, ...(hostId ? { hostId } : {}) } as AgentMuxSearchObjectHit['target']
           add({ kind: 'object', target, name: object.name, locations: [] })
         }
-        streams.push({ kind: 'metadata', hits: [...hits.values()], examined: observation.facts.sessions.length + observation.facts.sources.length + observation.facts.projects.length +
+        const orderedHits = [...hits.values()].map((hit, index) => ({ hit, index }))
+          .sort((a, b) => (a.hit.match?.tier ?? 5) - (b.hit.match?.tier ?? 5) || a.index - b.index)
+          .map(entry => entry.hit)
+        streams.push({ kind: 'metadata', hits: orderedHits, examined: observation.facts.sessions.length + observation.facts.sources.length + observation.facts.projects.length +
           observation.facts.catalog.spaces.length + observation.facts.catalog.zones.length + observation.facts.catalog.tabs.length + observation.facts.catalog.regions.length + (observation.facts.objects?.length ?? 0) })
         streams.push(...observation.issues.map(issue => ({ kind: 'unavailable' as const, issue })))
       } else {
@@ -180,6 +190,7 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
       try {
         const kind = input.kind ?? 'text'
         const sourceInput: AgentSessionHistoryReadInput = { hostId: source.hostId, agentSessionId: source.agentSessionId, source: source.source, kind, query: input.query,
+          ...(input.caseSensitive !== undefined ? { caseSensitive: input.caseSensitive } : {}),
           ...(kind === 'user-message' && source.nativeSource ? { nativeSource: source.nativeSource } : {}),
           limit: 1, scanLimit: Math.min(1000, remaining), maxBytes: sourceBudget, ...(position.sourceCursor ? { cursor: position.sourceCursor } : {}) }
         const page = parseAgentSessionHistoryReadPage(await owner.history(sourceInput, context), sourceInput)

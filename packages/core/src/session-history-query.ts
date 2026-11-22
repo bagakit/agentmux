@@ -22,7 +22,7 @@ const idleMs = 5 * 60_000, maxViews = 16, retainedBytes = 64 * 1024 * 1024
 const key = randomBytes(32)
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const fail = (message: string, code = 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'): never => { throw new AgentMuxError(message, code) }
-const scopeOf = (input: AgentSessionHistoryReadInput) => digest(JSON.stringify([input.hostId, input.agentSessionId, input.source, input.kind === 'text' ? 'text' : 'user-message', input.query ?? '', input.nativeSource?.providerId, input.nativeSource?.nativeSessionId]))
+const scopeOf = (input: AgentSessionHistoryReadInput) => digest(JSON.stringify([input.hostId, input.agentSessionId, input.source, input.kind === 'text' ? 'text' : 'user-message', input.query ?? '', Boolean(input.caseSensitive), input.nativeSource?.providerId, input.nativeSource?.nativeSessionId]))
 function nativeLocator(descriptor: AgentSessionHistoryDescriptor, source?: AgentSessionHistorySource) {
   const history = descriptor.history
   const current = history?.nativeHandle
@@ -97,14 +97,15 @@ async function nativePage(owner: Reader, input: AgentSessionHistoryReadInput, cu
 /** Stream one original serialized text part. Never materialize a large resource
  * as a second string or search its title/preview. The original receipt/hash
  * owner qualifies every byte; matching state is bounded by the literal query. */
-type LiteralMatcher = { query: string; tail: string; matched: boolean }
+type LiteralMatcher = { query: string; caseSensitive: boolean; tail: string; matched: boolean }
 type TextRecord = {
   contentParts: readonly AgentSessionHistoryContentPart[]
   questionAnswers?: readonly AgentSessionHistoryQuestionAnswer[] | undefined
   native?: { source: AgentSessionHistorySource; recordId: string; turnId?: string | undefined } | undefined
 }
 function feed(matcher: LiteralMatcher, chunk: string): void {
-  const text = matcher.tail + chunk
+  const normalized = matcher.caseSensitive ? chunk : chunk.toLowerCase()
+  const text = matcher.tail + normalized
   matcher.matched ||= text.includes(matcher.query)
   matcher.tail = matcher.query.length > 1 ? text.slice(-(matcher.query.length - 1)) : ''
 }
@@ -185,7 +186,8 @@ async function streamResourceText(owner: Reader, input: AgentSessionHistoryReadI
 async function matches(owner: Reader, input: AgentSessionHistoryReadInput, message: TextRecord, signal?: AbortSignal): Promise<boolean> {
   const query = input.query ?? ''
   if (!query) return true
-  const matcher: LiteralMatcher = { query, tail: '', matched: false }
+  const caseSensitive = Boolean(input.caseSensitive)
+  const matcher: LiteralMatcher = { query: caseSensitive ? query : query.toLowerCase(), caseSensitive, tail: '', matched: false }
   const answerText = message.questionAnswers?.length ? message.questionAnswers.map(answer => answer.answer).join('\n\n') : undefined
   let parts = 0, answerPlaced = false
   // Preserve input reading spans and first-text answer replacement. Text queries
