@@ -151,7 +151,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   inspectAgentRestart: 'owner',
   inspectAgentStop: 'owner',
   resumeAgent: 'runtime',
-  reopenAgent: 'session-observation',
+  reopenAgent: 'runtime',
   reconcileAgentReopen: 'session-observation',
   respawnAgent: 'session-observation',
   writeAgent: 'runtime',

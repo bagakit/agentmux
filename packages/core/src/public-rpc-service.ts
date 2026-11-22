@@ -2855,7 +2855,7 @@ export class AgentMuxRpcService {
       if (matches[0]!.sources.some(source => source.agentSessionId === agentSessionId && source.hostId === (matches[0]!.client.forwardRpc ? 'local' : matches[0]!.hostId) && source.state === 'deleted')) deletedAgentSessionRecord(agentSessionId)
       const client = matches[0]!.client
       context.signal?.throwIfAborted()
-      await client.connect()
+      if (method === 'agent.reopen.check') await client.connect()
       return { session: method === 'agent.reopen'
         ? await client.reopenAgent(input as unknown as Parameters<AgentMuxClient['reopenAgent']>[0])
         : await client.reconcileAgentReopen(input as unknown as Parameters<AgentMuxClient['reconcileAgentReopen']>[0]) } as AgentMuxRpcResult<M>

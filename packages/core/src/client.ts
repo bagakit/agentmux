@@ -7828,7 +7828,10 @@ export class AgentMuxClient {
   async resumeAgent(input: AgentMuxAgentResumeInput): Promise<AgentMuxAgentSession> { return await this.recovery.resumeAgent(input) }
 
   /** Explicitly continue an exact retired native conversation; reading history never calls this. */
-  async reopenAgent(input: AgentMuxAgentReopenInput): Promise<AgentMuxAgentSession> { return await this.recovery.reopenAgent(input) }
+  async reopenAgent(input: AgentMuxAgentReopenInput): Promise<AgentMuxAgentSession> {
+    await this.connectRuntime()
+    return await this.recovery.reopenAgent(input)
+  }
 
   /** Complete an explicitly requested original operation; never launches, inputs or stops a Run. */
   async reconcileAgentReopen(input: Pick<AgentMuxAgentReopenInput, 'agentSessionId' | 'expectedRetiredAt' | 'operationId'>): Promise<AgentMuxAgentSession> { return await this.recovery.reconcileAgentReopen(input) }

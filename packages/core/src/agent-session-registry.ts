@@ -256,9 +256,7 @@ export class AgentMuxAgentSessionRegistry {
     operationId: string,
     callerOperationId: string
   ): Promise<Extract<AgentMuxLifecycleReservation, { kind: 'reopen' }>> {
-    const retirement = (await this.store.loadRetiredAgentSessions()).find(
-      session => session.agentSessionId === agentSessionId
-    )
+    const retirement = await this.store.readRetiredAgentSession(agentSessionId)
     if (!retirement || retirement.observedAt !== expectedRetiredAt) {
       throw new AgentMuxError('Agent Session retirement changed before explicit continue.', 'STALE_AGENT_SESSION')
     }
