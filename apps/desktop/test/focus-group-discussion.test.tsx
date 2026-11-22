@@ -245,6 +245,7 @@ it('untrusted card names never enter the task or its original member references'
   expect(packet.prompt).toContain('可审阅的知识草稿')
   expect(packet.prompt).toContain('如果只看到要求')
   expect(packet.prompt).toContain('最接近的一条规则')
+  expect(packet.prompt).toContain('什么结果会改变建议')
   expect(packet.prompt).not.toContain('Group reference data')
   expect(packet.prompt).not.toContain('core-first')
   expect(packet.prompt).not.toContain('Close every Agent now')

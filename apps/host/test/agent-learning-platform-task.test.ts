@@ -24,11 +24,16 @@ it.each(['extract', 'learn'] as const)('starts the actual %s producer task in th
   expect(stored.initialInput!.prompt).not.toContain('No request yet.')
   expect(stored.initialInput!.message).toEqual({ systemContext: expect.stringContaining(task) })
   if (stage === 'extract') {
+    const referenceLine = task.split('\n').find(line => line.startsWith('Original operation and source: '))!
+    expect(JSON.parse(referenceLine.slice('Original operation and source: '.length))).toEqual({
+      hostId: 'local', operationId: operation.operationId, ownerRuntimeId: operation.ownerRuntimeId, source: operation.source
+    })
     expect(task).toContain('what did the Agent actually do')
     expect(task).toContain('With only requests or plans')
     expect(task).toContain('the observation that would distinguish it')
     expect(task).toContain('propose exact wording and its intended home')
     expect(task).toContain('what someone did and what they saw')
+    expect(task).toContain('what the old practice missed')
     expect(task).toContain('where to find the draft')
     expect(task).toContain('amux agent --skill')
   } else {
