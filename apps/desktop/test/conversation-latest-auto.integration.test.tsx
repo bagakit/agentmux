@@ -204,6 +204,25 @@ it('automatically accepts all 60 retained and 100 appended same-source records w
  expect(requests).toHaveLength(count)
 })
 
+it.each([true, false])('keeps the empty first source opening until the other source settles (has records: %s)', async hasRecords => {
+ if (!hasRecords) { expectedTranscript = Buffer.from(''); await writeFile(transcript, expectedTranscript) }
+ const provider = client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+ let release!: () => void
+ const held = new Promise<void>(resolve => { release = resolve })
+ vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => { await held; return original(input) })
+ try {
+  await act(async () => root.render(<ActivityView sessionId={sid} executionHostId="local" capability="complete-events"
+   conversationReading={{ reference: control, identity: control.run.runId, enabled: true, nativeSourceFacts: stored }} />))
+  await vi.waitFor(() => expect(container.querySelector('[data-conversation-gap="AGENT_CONVERSATION_SOURCE_OPENING"]')).not.toBeNull(), { timeout: 8000 })
+  expect(container.querySelector('.activity-feed__empty-reading')?.getAttribute('data-loading-phase')).toBe('loading')
+  expect(container.textContent).not.toContain('No structured activity yet')
+  await act(async () => release())
+  if (hasRecords) await waitReading(() => expect(ids().at(-1)).toBe('original-59'))
+  else await waitReading(() => expect(container.textContent).toContain('No structured activity yet'))
+  expect(container.querySelector('.activity-feed__empty-reading')).toBeNull()
+ } finally { release() }
+})
+
 it('renders the confirmed original page before a slow current-source watch completes', async () => {
  const provider = client.providers.get('claude'), originalChanges = provider.readConversationChanges!.bind(provider)
  const readNative = provider.readSessionHistoryPage!.bind(provider)

@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 const owner = resolve(import.meta.dirname, '../../../packages/client-ui/src/lib/use-conversation-view.ts')
 const mutations = new Map([
+  ['empty-opening-as-settled', ["gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && gap.continuation", "gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && !gap.continuation"]],
   ['wait-for-source-discovery', ['const discoverCurrent = !latestOfAcceptedSource &&', 'const discoverCurrent =']],
   ['wait-for-exact-observation', ['(!prior || latestOfAcceptedSource || Boolean(supplement))', '(!prior || Boolean(supplement))']],
 ])
@@ -17,5 +18,5 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-return-lat
     return source.replace(edit[0]!, edit[1]!)
   },
 }], test: { ...base.test, include: ['apps/desktop/test/activity-unified-history.integration.test.tsx', 'apps/desktop/test/conversation-latest-auto.integration.test.tsx'],
-  testNamePattern: 'returns from evicted history while|keeps the accepted frame while an explicit Current discovers',
+  testNamePattern: 'returns from evicted history while|keeps the accepted frame while an explicit Current discovers|source opening',
   passWithNoTests: false, fileParallelism: false } })

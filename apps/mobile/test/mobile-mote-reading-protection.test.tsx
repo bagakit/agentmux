@@ -42,6 +42,33 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
+it('keeps the empty first source opening visible until the original hosted Reader supplies its first body', async () => {
+  const { nativeHistoryFixture, jsonl } = await import('../../../packages/core/test/fixtures/native-history-session')
+  const native = await nativeHistoryFixture('claude', jsonl([{ type: 'assistant', uuid: 'source-opening-original', sessionId: 'native-main',
+    message: { role: 'assistant', content: [{ type: 'text', text: '迟到来源的原始正文' }] } }]), { agentSessionId: sid })
+  const provider = native.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => { await held; return original(input) })
+  const f = fixture()
+  Object.assign(f.client, { readAgentConversation: native.client.readAgentConversation.bind(native.client),
+    readConversationChanges: native.client.readConversationChanges.bind(native.client), observeConversation: native.client.observeConversation.bind(native.client),
+    releaseConversationView: native.client.releaseConversationView.bind(native.client) })
+  try {
+    const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} platform={createBrowserPlatform()}
+      connection={{state:'connected',message:'原 Host 已连接'}} />)
+    await wait(() => expect(view.element.querySelector('[data-conversation-gap="AGENT_CONVERSATION_SOURCE_OPENING"]')).not.toBeNull())
+    expect(view.element.querySelector('.mobile-conversation__reading [role="status"]')?.textContent).toContain('正在读取对话')
+    const originalEditor = editor(view.element)
+    await paste(view.element, '保留等待中的草稿')
+    await act(async () => release())
+    await wait(() => expect(view.element.textContent).toContain('迟到来源的原始正文'))
+    expect(view.element.querySelector('.mobile-conversation__reading')?.textContent).not.toContain('正在读取对话')
+    expect(editor(view.element)).toBe(originalEditor)
+    expect(originalEditor.textContent).toBe('保留等待中的草稿')
+  } finally { release(); await native.close() }
+})
+
 it('mobile reading navigation retries its failed cursor and returns to its accepted native source', async () => {
   const f = fixture(), originalRead = f.client.readAgentConversation.bind(f.client)
   let failed = false

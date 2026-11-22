@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config'
 import base from './mobile-mote-default-entry.config.mts'
 
 const variants: Record<string, { file: string; before: string; after: string }> = {
+  'empty-opening-as-settled': { file: '/src/conversation/MobileConversationSurface.tsx', before: 'conversationAwaitingFirstContent(reading.frame)', after: 'false' },
   'retry-answers-as-primary': { file: '/src/conversation/use-hosted-conversation.ts', before: 'failedAnswers && answers.retry()', after: 'failedAnswers && view.retry()' },
   'retry-cursor-as-latest': { file: '/src/conversation/use-hosted-conversation.ts', before: 'failedRead && view.retry()', after: 'failedRead && view.refresh()' },
   'return-as-fresh-latest': { file: '/src/conversation/MobileConversationSurface.tsx', before: 'void reading.returnToLatest()', after: 'void reading.refresh()' },
