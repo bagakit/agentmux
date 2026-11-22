@@ -42,6 +42,7 @@ declare global {
 }
 const bridge = window.takeoverFlowNative, boot = await bridge.boot()
 
+const remoteMoteTitle = 'Studio Mote'
 const runtimeId = 'private-flow-core', reference = { displayWorkspaceId: 'project', groupId: 'project-group', tabId: 'original-tab', regionId: 'original-region' }
 const sourcePath = fixturePath('fixture/project'), scratchPath = fixturePath('fixture/clubs')
 const scratch = { id: '__scratch__', hostId: 'local', name: 'Motes', path: scratchPath, kind: 'folder' as const }
@@ -74,6 +75,7 @@ const topics = boot.topics ?? [
     ['研究所', '产品调研、行业资料与长期观察'],
     ['Documentation and Product Research Studio', 'Field notes and documentation'],
     ['Release Mote', 'Release coordination'],
+    [remoteMoteTitle, 'Work kept on the Studio device'],
   ].map(([title, summary]) => moteContent('launcher:' + mintObjectId(), title!, summary)),
   { ...moteContent('launcher:' + mintObjectId(), 'Archived Research Mote'), moteArchive: { state: 'archived' as const, version: mintObjectId() } },
 ]
@@ -82,7 +84,11 @@ const forbidden: string[] = [], calls: Array<{ method: string; input: unknown }>
 const sourceSpace = directoryIdentity('local', sourcePath)
 const initial = { config, loading: false, sessions: [original], tabs: { [tab.id]: tab }, layouts: { project: createWorkspaceLayout(reference.groupId, [tab.id]), ...Object.fromEntries(extraWorkspaces.map(workspace => [workspace.id, createWorkspaceLayout(workspace.id + '-group', [])])) },
   activeWorkspaceId: 'project', mainSurface: 'workbench' as const, agentComposerDrafts: { [original.id]: 'Keep the unsent original design notes.' },
-  spaceZoneBindings: Object.fromEntries(topics.map(topic => { const spaceId = directoryIdentity('local', topic.identityDirectoryPath!); return [homeZoneId(spaceId), { spaceId, workspaceId: scratch.id, directoryPath: topic.physicalDirectoryPath!, topicId: topic.id, contentKind: 'mote' as const }] })),
+  spaceZoneBindings: Object.fromEntries(topics.map(topic => {
+    const spaceId = directoryIdentity('local', topic.identityDirectoryPath!)
+    return [homeZoneId(spaceId), { spaceId, workspaceId: scratch.id, directoryPath: topic.physicalDirectoryPath!, topicId: topic.id, contentKind: 'mote' as const,
+      ...(topic.title === remoteMoteTitle ? { resource: { kind: 'home' as const, hostId: 'Studio Mac', directoryPath: '/work/studio-mote', branch: null } } : {}) }]
+  })),
   scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), topics, revision: 1, reading: false, error: null } },
   spaceObjectIcons: Object.fromEntries(topics.slice(0, 5).map((topic, index) => [
     directoryIdentity('local', topic.identityDirectoryPath!),
@@ -274,6 +280,12 @@ Object.assign(window, { takeoverFlowProbe: { ready: true,
     const value = { ...report(operationId, 'partial'), issues: [{ step: 'mote-main', code: 'MOTE_PROMOTION_MAIN_INSPECT_ONLY',
       message: 'The Agent was created. The original Main write may have been dispatched.', recovery: 'Check the original Main write.' }] }
     records.get(operationId)!.report = value; held = null; resolve(value)
+  },
+  confirmMainReadback() {
+    const selected = [...records.entries()].at(-1)
+    if (!selected || !selected[1].input.moteMain || selected[1].report?.outcome !== 'partial')
+      throw Error('The original partial Main receipt is unavailable in the private fixture')
+    selected[1].report = report(selected[0], 'opened')
   },
   showFocusFailure() { prepareFocusFailure(); window.dispatchEvent(new Event('fixture-focus')) },
   hideFocusFailure() { useAppStore.setState({ sessions: [original] }); window.dispatchEvent(new Event('fixture-focus-close')) },

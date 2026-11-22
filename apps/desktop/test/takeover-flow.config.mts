@@ -17,6 +17,8 @@ const mutations = {
   'prepared-topic-reminted': ['store.ts', 'const topicId = preparation?.topicId ?? mintObjectId()', 'const topicId = mintObjectId()'],
   'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true'],
   'promotion-default-dropped': ['components/SessionTakeoverSurface.tsx', 'const sourceClubExecutor = scratch?.hostId === source.hostId ? clubExecutors.find(executor => executor.id === source.executorId)?.id : undefined', 'const sourceClubExecutor = clubExecutors[0]?.id'],
+  'promotion-remote-offered': ['components/SessionTakeoverSurface.tsx', 'promotion && Boolean(targetZone?.hostId && !isLocalTakeoverResource(targetZone))', 'false'],
+  'promotion-details-block-target': ['space-addresses.ts', 'topic.readError && !originalMoteDirectory ?', 'topic.readError ?'],
   'promotion-cross-host-executor': ['components/SessionTakeoverSurface.tsx', 'scratch?.hostId === source.hostId ? clubExecutors.find(executor => executor.id === source.executorId)?.id : undefined', 'clubExecutors.find(executor => executor.id === source.executorId)?.id'],
   'promotion-main-changed': ['lib/session-takeover.ts', "if (baseline.defaults.conversation) throw new Error('This Mote already has a Main. Review the current Main before continuing this original preparation.')", 'if (baseline.defaults.conversation) delete request.moteMain; else'],
   'promotion-result-needs-old-source': ['lib/session-takeover.ts', 'if (!retainedReceipt && !historyReceipt)', 'if (!historyReceipt)'],

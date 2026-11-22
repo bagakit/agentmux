@@ -432,6 +432,30 @@ it('keeps the exact original new-Mote preparation when a Main is configured befo
   expect(await readFile(join(f.directory, 'MOTE.md'), 'utf8')).toBe(existing)
 })
 
+it('selects a remote Mote for review, explains dispatch availability and leaves the local route open', async () => {
+  const { scratch, topic } = await makeClub()
+  const state = useAppStore.getState()
+  const binding = state.spaceZoneBindings[f.b.zoneId]!
+  useAppStore.setState({
+    spaceZoneBindings: { ...state.spaceZoneBindings, [f.b.zoneId]: { ...binding, resource: {
+      kind: 'home', hostId: 'other-device', directoryPath: '/work/shared-mote', branch: null,
+    } } },
+    scratchTopicSnapshots: { ...state.scratchTopicSnapshots, [scratch.id]: { ...state.scratchTopicSnapshots[scratch.id]!,
+      topics: [{ ...topic, readError: 'SOUL.md is temporarily unavailable' }],
+    } },
+  })
+  await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
+  await chooseDestination(f.b.spaceId)
+  expect(document.body.textContent).toContain('This Mote is on another device')
+  expect(document.body.textContent).not.toContain('Continue this work in a new Thread.')
+  expect(document.querySelector('button.agent-pick')).toBeNull()
+  await stageButton('Clear Mote selection')
+  expect(document.querySelector('[aria-label="New Mote Executor"]')?.getAttribute('data-value')).toBe('codex')
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+  expect(f.started).toHaveLength(0)
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
+
 it('Promotion uses the same stage, never picks the first Mote, and the original owner creates a new Thread', async () => {
   await makeClub()
   const activate = vi.spyOn(useAppStore.getState(), 'activateTab').mockImplementation(() => {})
