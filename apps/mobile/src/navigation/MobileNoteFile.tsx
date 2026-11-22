@@ -1,4 +1,5 @@
 import { MobileNotice } from '../notices/MobileNotice'
+import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { isDiscoverableNotePath } from '@agentmux/core/note-format-metadata'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
@@ -31,15 +32,17 @@ function NoteFile({ rpc, params, read, visible = true, target }: MobileNoteFileP
   const [issue, setIssue] = useState('')
   const [draftIssue, setDraftIssue] = useState(''), [draftLookup, retryDraftLookup] = useState(0)
   const [conversionIssue, setConversionIssue] = useState('')
+  const [retainedDraft, setRetainedDraft] = useState<{ owner: ReturnType<typeof noteDrafts>; value: NonNullable<ReturnType<typeof noteDrafts>['initial']> }>()
   const intent = useRef(0)
   useEffect(() => () => { intent.current += 1 }, [visible, rpc])
-  const parsed = read.result.status === 'read' ? readNoteDocument(read.result.document.content) : null
-  const noteId = parsed?.status === 'valid' ? parsed.note.noteId : 'unconfirmed-note'
+  const original = read.result.status === 'read' ? read.result.document : undefined
+  const parsed = useMemo(() => original && readNoteDocument(original.content), [original])
+  const noteId = useMemo(() => parsed?.status === 'valid' ? parsed.note.noteId : original && readNoteMarkdownHeader(original.content).noteId, [original, parsed])
   const resourceIdentity = JSON.stringify(originalFileIdentity(params, read.resource))
-  const draft = useMemo(() => noteDrafts([resourceIdentity, noteId]), [resourceIdentity, noteId])
+  const draft = useMemo(() => noteDrafts([resourceIdentity, noteId ?? 'unconfirmed-note']), [resourceIdentity, noteId])
   useMobileWebUpdateSafetyOwner(() => draft.reloadIssue())
   useEffect(() => {
-    if (!visible || !read.resource || parsed?.status !== 'valid' || read.result.status !== 'read') return
+    if (!visible || !read.resource || !noteId || read.result.status !== 'read') return
     let disposed = false
     const resource = read.resource, revision = read.result.document.revision
     void rpc('notebook.inspect', { noteId }).then(result => {
@@ -50,6 +53,9 @@ function NoteFile({ rpc, params, read, visible = true, target }: MobileNoteFileP
     }).catch(error => { if (!disposed) setDraftIssue(`设备草稿还没接上：${error instanceof Error ? error.message : String(error)}。当前笔记仍可编辑。`) })
     return () => { disposed = true }
   }, [visible, rpc, draft, resourceIdentity, noteId, draftLookup])
+  useEffect(() => {
+    if (visible && parsed?.status === 'invalid' && noteId) return draft.subscribe(value => setRetainedDraft({ owner: draft, value }))
+  }, [visible, parsed?.status, noteId, draft])
   async function readCandidate(target: NoteBlockTarget, path: string, token = ++intent.current, scope = params) {
     if (!visible) return
     const result = await rpc('file.read', { ...scope, path })
@@ -105,10 +111,15 @@ function NoteFile({ rpc, params, read, visible = true, target }: MobileNoteFileP
   }
   if (read.result.status !== 'read') return null
   const document = read.result.document
+  const deviceDraft = parsed?.status === 'invalid' && noteId ? (retainedDraft?.owner === draft ? retainedDraft.value : draft.initial) : undefined
   return <>
     {conversionIssue && <MobileNotice identity={[conversionIssue]} role="status">{conversionIssue}<button type="button" onClick={() => retryDraftLookup(value => value + 1)}>刷新转换状态</button></MobileNotice>}
     {draftIssue && <MobileNotice identity={[draftIssue]} role="status">{draftIssue}<button type="button" onClick={() => retryDraftLookup(value => value + 1)}>重新接上设备草稿</button></MobileNotice>}
     {draft.issue && <MobileNotice identity={[draft.issue]} role="status">{draft.issue}</MobileNotice>}
+    {deviceDraft && deviceDraft.noteId === noteId && <details><summary>查看保留的设备草稿</summary>
+      {deviceDraft.attempt && <p role="status">原保存结果有待核对。原文件和设备草稿均可单独查看。</p>}
+      <pre>{deviceDraft.draft}</pre>
+    </details>}
     <NoteReader content={document.content} path={document.path} workspaceId={params.expectedResource.workspaceId} revision={document.revision} noteProvenance={document.noteProvenance} documents={documents} target={target}
       readReference={target => { void discover(target) }} editing={read.resource ? { initial: draft.initial, subscribe: draft.subscribe, readDeviceDraft: draft.readDevice, adoptDeviceDraft: draft.adoptDevice,
         onDraft: value => { try { draft.save(value) } catch (error) { setIssue(error instanceof Error ? error.message : String(error)); throw error } },
