@@ -60,11 +60,25 @@ it('retains an open document and a later admitted writer instead of publishing o
   expect(JSON.parse((await store.read())!).state.agentComposerDrafts).toEqual(state.agentComposerDrafts)
 })
 
-it('returns exact unavailable pending launch selectors and refuses substituted or unprotected source members', async () => {
+const pendingRequest = { agentSessionId: 'original-session', hostId: 'local', executorId: 'original-executor', createOperationId: 'original-create', prompt: 'Original launch text' }
+
+it('recovers drafts with their pending original creation held for explicit recovery', async () => {
   const root = await fixture(), store = new WorkbenchUserStateStore(join(root, 'original.json')), output = join(root, 'prepared'); await mkdir(output)
-  const raw = JSON.stringify({ version: 1, state: { pendingAgentLaunches: { 'original-session': { request: { createOperationId: 'original-create' } } } } })
-  const original = await member(root, 'document', store.path, raw)
-  expect(await store.recoverySource().prepareRestore!([original], output)).toEqual({ state: 'unavailable', selectors: [{ memberId: 'document', agentSessionId: 'original-session', reason: 'DESKTOP_RECOVERY_PENDING_LAUNCH_UNCONFIRMED' }] })
+  const raw = JSON.parse(document())
+  raw.state.pendingAgentLaunches = { 'original-session': { request: pendingRequest } }
+  const original = await member(root, 'document', store.path, JSON.stringify(raw))
+  const prepared = await store.recoverySource().prepareRestore!([original], output)
+  expect(prepared.state).toBe('prepared')
+  if (prepared.state !== 'prepared') throw Error('Original document was not prepared')
+  await store.recoverySource().restoreMissing!(prepared.members[0]!)
+  expect(JSON.parse((await store.read())!).state).toMatchObject({
+    agentComposerDrafts: raw.state.agentComposerDrafts,
+    pendingAgentLaunches: { 'original-session': { request: pendingRequest, requestIssue: { code: 'AGENT_CREATION_UNCONFIRMED' } } }
+  })
+})
+
+it('refuses substituted or unprotected source members', async () => {
+  const root = await fixture(), store = new WorkbenchUserStateStore(join(root, 'original.json')), output = join(root, 'prepared'); await mkdir(output)
   const clean = await member(root, 'document', store.path, document()), link = join(root, 'link'); await symlink(clean.file, link)
   for (const changed of [{ target: join(root, 'another.json') }, { id: 'document/../another.json' }, { sha256: '0'.repeat(64) }, { file: link }, { kind: 'session-database' as const }]) {
     const result = await store.recoverySource().prepareRestore!([{ ...clean, ...changed }], output)
@@ -161,6 +175,7 @@ it('the original Main restore port is consumed by a second real Host process thr
 it('the original Main restores a SQLite cut including cold archive rows through the real Host', async () => {
   const root = await fixture(), store = new WorkbenchUserStateStore(join(root, 'user.json')), socket = join(root, 'desktop.sock')
   const raw = JSON.parse(document())
+  raw.state.pendingAgentLaunches = { 'original-session': { request: pendingRequest } }
   const run = { runId: 'original-run' }
   const key = { kind: 'prompt', agentSessionId: 'original', submissionId: 'retained-archived', expectedRun: run }
   const ref = { key, waitGeneration: 1 }
@@ -194,6 +209,7 @@ it('the original Main restores a SQLite cut including cold archive rows through 
     expect(proof.outcomes).toEqual(['restored'])
     expect(JSON.parse((await cold.read())!).state).toMatchObject({
       agentComposerDrafts: raw.state.agentComposerDrafts,
+      pendingAgentLaunches: { 'original-session': { request: pendingRequest, requestIssue: { code: 'AGENT_CREATION_UNCONFIRMED' } } },
       agentSteerQueues: { original: [{ operationId: 'original-input', runId: 'original-run', awaitingExplicitSend: true }] }
     })
     expect((await cold.readInputArchive({ ownerKey: 'original', operationId: archived.operationId })).entries)
