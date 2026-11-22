@@ -1,0 +1,67 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { recoveryObservations } from '../scripts/fixtures/recovery-activity/observations'
+import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+
+vi.mock('../src/renderer/src/components/settings/ToolkitScriptEditor', () => ({ default: () => <textarea /> }))
+
+const dom = composerDOM()
+const pane = () => dom.container.querySelector<HTMLElement>('[aria-label="Recovery activity"]')!
+const mount = () => dom.render(<SettingsPanel onClose={() => {}} initialSection="continuity" />)
+beforeEach(() => {
+  useAppStore.setState({ config: structuredClone(composerConfig), loading: false, sessions: [
+    { ...composerSession('conversation-runtime'), label: 'Runtime investigation' }
+  ], mainSurface: 'workbench', detectExecutors: vi.fn(async () => {}), checkHost: vi.fn(async () => {}) })
+})
+
+it('shows live queue evidence, links a dependency to the original receipt and navigates without a recovery action', async () => {
+  const activity = recoveryObservations()
+  const read = vi.spyOn(api.hosts, 'recoveryActivity').mockResolvedValue({ activity, since: activity.coveredFrom - 1000 })
+  const focus = vi.fn()
+  useAppStore.setState({ revealFocusAgent: focus })
+  const recover = vi.spyOn(api.sessions, 'recover')
+  await mount()
+  expect(read).toHaveBeenCalledWith('local', 'launch')
+  expect(pane().textContent).toContain('Recovery is in progress')
+  expect(pane().textContent).toContain('Earlier in this window is outside this Core’s observation.')
+  expect(pane().textContent).toContain('Runtime investigation')
+  expect(pane().textContent).toContain('Result unconfirmed')
+  expect(pane().textContent).toContain('Original conversation restored')
+  const wait = '[aria-label="Recovery dependency wait heatmap"] button[aria-label^="Provider"][aria-label*="54 seconds"]'
+  await dom.click(wait)
+  expect(pane().querySelector(wait)?.getAttribute('aria-pressed')).toBe('true')
+  expect(pane().querySelectorAll('.recovery-operation-row')).toHaveLength(1)
+  expect(pane().querySelector('.recovery-operation-row')?.textContent).toContain('Checking original Session')
+  await dom.click('.recovery-operation-row')
+  expect(pane().querySelector('.recovery-receipt')?.textContent).toContain('recovery-conversation-tests')
+  const open = pane().querySelector<HTMLButtonElement>('.recovery-receipt header button')!
+  await act(async () => open.click())
+  expect(focus).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'conversation-tests' })
+  expect(recover).not.toHaveBeenCalled()
+})
+
+it('preserves a stale observation with an explicit warning and keeps the Policy editor reachable', async () => {
+  const activity = recoveryObservations()
+  const read = vi.spyOn(api.hosts, 'recoveryActivity')
+    .mockResolvedValueOnce({ activity, since: activity.coveredFrom }).mockRejectedValue(new Error('Host offline'))
+  await mount()
+  await dom.click('.recovery-activity-toolbar button')
+  expect(pane().querySelector('[role="status"]')?.textContent).toContain('Showing the observation')
+  expect(pane().textContent).toContain('Current progress is unconfirmed')
+  await dom.click('[aria-label="Session recovery views"] button:last-child')
+  expect(pane().closest<HTMLElement>('[data-settings-field="recoveryActivity"]')?.hidden).toBe(true)
+  expect(dom.container.querySelector('[aria-label="Recovery wait"]')?.closest('[hidden]')).toBeNull()
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('shows explicit unavailability when the original Host has never responded', async () => {
+  vi.spyOn(api.hosts, 'recoveryActivity').mockRejectedValue(new Error('Host offline'))
+  await mount()
+  expect(pane().querySelector('[role="status"]')?.textContent).toContain('The original Host could not report recovery activity')
+  expect(pane().querySelector('.recovery-live-counts')).toBeNull()
+  expect(pane().querySelector('.recovery-activity-charts')).toBeNull()
+})
