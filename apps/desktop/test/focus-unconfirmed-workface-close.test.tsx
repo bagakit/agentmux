@@ -9,6 +9,8 @@ import { webcrypto } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
+import { useSourceWorkbenchClose } from '../src/renderer/src/hooks/useSourceWorkbenchClose'
+import { beginAgentOperation } from '../src/renderer/src/lib/agent-operation-feedback'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { WorkbenchCloseRequests } from '../src/renderer/src/hooks/useWorkbenchTabsClose'
 import { api } from '../src/renderer/src/lib/api'
@@ -186,4 +188,29 @@ it('ordinary reference close retains its existing Stop review when Keep was not 
   expect(f.calls.mock.calls[0]![1]).toMatchObject({ keepAgentSessions: false })
   await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Stop Agent Session?'))
   expect(useAppStore.getState().tabs[f.tabId]).toBeDefined(); expect(f.lifecycle).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('matches the selected position against an outstanding Source close (same position: %s)', async same => {
+  const destination = { hostId: 'source', reference: { runtimeId: 'runtime', spaceId: 'space' } }
+  const member = { tabId: 'tab', regionId: 'region', scope: 'tab' as const, kind: 'agent' as const, agentSessionId: 'session' }
+  const location = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: member.tabId, regionId: member.regionId }
+  const prepared = { operationId: 'original-close', keepAgentSessions: true, target: {
+    kind: 'tab-occurrence' as const, displayWorkspaceId: location.displayWorkspaceId, groupId: same ? location.groupId : 'another-group', tabId: member.tabId } }
+  beginAgentOperation({ kind: 'source-close', subject: { hostId: destination.hostId, regionId: member.regionId },
+    operationId: prepared.operationId, phase: 'unconfirmed', startedAt: 1, close: { name: 'Original', destination, member, prepared,
+      apply: { operationId: prepared.operationId, expectedPlanDigest: 'retained-digest', decisions: [] } } })
+  const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'closeLocations') return { kind: 'tab-occurrence', locations: [location] } as never
+    return { operation: null } as never
+  })
+  function Review() {
+    const close = useSourceWorkbenchClose()
+    return <button onClick={() => void close.requestOriginal({ destination, member }, 'Review')}>Review</button>
+  }
+  await dom.render(<Review />)
+  await dom.click('button')
+  await vi.waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
+  if (same) expect(calls.mock.calls[1]).toEqual(['close', { ...destination, method: 'space.close.inspect', request: { operationId: prepared.operationId } }])
+  else expect(calls.mock.calls[1]).toEqual(['close', expect.objectContaining({ method: 'space.close.prepare', member,
+    request: expect.objectContaining({ operationId: expect.not.stringMatching(/^original-close$/), target: expect.objectContaining({ groupId: location.groupId }) }) })])
 })
