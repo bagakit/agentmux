@@ -74,6 +74,8 @@ GUI、Agent 和 CLI 从原内容与空间发现准确 Topic、Mote、成员和�
 
 从准确的普通 Agent 发起 Promotion。接手者在目标 Mote 继续原工作，来源和去向沿[原 Takeover 合同](session-recovery.md#takeover-的流转性质与派生关系)冻结。原 Agent、Run、项目位置、草稿和未完成工作继续可用，原 Dispatch 保留自己的工作关系。工作在 Mote 中的归类沿 [Thread 类型](motes-and-coordination.md#thread-类型与设置)。打开、浏览、退出和只读核对保留原工作面及原请求。只有明确提交才开始创建或发起接手。
 
+原 Core 已确认属于 Mote 的成员，以及有原晋升接手回执的接收 Session，菜单隐藏新的 Promotion 入口。普通接手、会话历史与原结果仍可用。项目里的原 Session 保有自己的归属和菜单，Handson 的项目会话同样按实际归属判断。未知归属保留入口。
+
 ### 已有 Mote 的选择与受理
 
 优先展示[原 Mote 名册的可选新目标](motes-and-coordination.md#mote-归档与恢复)。已有 Mote 的接手保留其人格、资料、Main、维护及其他成员。选择期间确认归档，或 Host 明确拒绝该目标后，就地提示并允许改选或沿目录恢复原 Mote。
