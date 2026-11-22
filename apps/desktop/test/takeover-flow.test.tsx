@@ -140,10 +140,16 @@ async function makeClub(topicId = 'launcher:' + mintObjectId()) {
   return { contents, scratch, topic }
 }
 
-it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-write-reply', 'cancelled', 'cancel-at-writer'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
+it.each(['confirmed', 'executor-override', 'interrupted', 'before-writer', 'unknown-write', 'lost-write-reply', 'cancelled', 'cancel-at-writer'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
   const config = useAppStore.getState().config!
   const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: join(f.root, 'scratch'), name: 'Clubs' }
-  useAppStore.setState({ config: { ...config, workspaces: [config.workspaces[0]!, scratch] } })
+  const overrideId = 'codex-review'
+  const override = { ...config.executors.codex!, label: 'Codex Review' }
+  const changesExecutor = mode === 'executor-override'
+  const expectedExecutor = changesExecutor ? overrideId : 'codex'
+  if (changesExecutor) await f.inner.hostExecutorOwner!.configure({ executorId: overrideId, config: override })
+  useAppStore.setState({ config: { ...config, workspaces: [config.workspaces[0]!, scratch],
+    executors: changesExecutor ? { [overrideId]: override, ...config.executors } : config.executors } })
   vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(null)
   vi.spyOn(api.scratch, 'ensureMote').mockImplementation(async (_workspace, topicId) => (await makeClub(topicId)).topic)
   vi.spyOn(storeModule, 'checkpointSpatialWorkbench').mockResolvedValue(undefined)
@@ -178,10 +184,25 @@ it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-wri
   }
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
   const executor = document.querySelector<HTMLButtonElement>('[aria-label="New Mote Executor"]')
+  expect(executor?.dataset.value, 'Prefill uses the exact source Executor, even with another configuration of this Provider').toBe('codex')
   expect(executor?.textContent).toContain(config.executors.codex!.label)
+  if (changesExecutor) {
+    expect(executor?.parentElement?.querySelector('label')?.textContent).toContain('From current Agent')
+    expect(executor?.querySelector('.selection-field__icon svg')).not.toBeNull()
+    await act(async () => executor!.click())
+    const menu = document.querySelector('[aria-label="New Mote Executor"].selection-field__menu')
+    expect(menu?.getAttribute('data-appearance')).toBe('identity')
+    const choices = [...menu!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    expect(choices.map(row => row.dataset.value)).toEqual(['codex', overrideId])
+    expect(choices.every(row => row.querySelector('.selection-field__icon svg'))).toBe(true)
+    expect(choices[0]?.getAttribute('aria-selected')).toBe('true')
+    await act(async () => choices[1]!.click())
+    expect(executor?.dataset.value).toBe(overrideId)
+    expect(executor?.parentElement?.querySelector('label')?.textContent).not.toContain('From current Agent')
+  }
   expect(f.started).toHaveLength(0)
   await stageButton('Create Mote and take over')
-  if (mode !== 'confirmed') {
+  if (mode !== 'confirmed' && !changesExecutor) {
     await vi.waitFor(() => expect(retained().report?.issues).toContainEqual(expect.objectContaining({ step: 'mote-main' })))
     const operation = retained(), request = operation.takeoverSource.coreRequest!
     expect(f.started).toHaveLength(1)
@@ -247,11 +268,12 @@ it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-wri
   expect(api.scratch.ensureMote).toHaveBeenCalledOnce()
   expect(f.started).toHaveLength(1)
   const request = retained().takeoverSource.coreRequest!, result = retained().report!
-  if (mode === 'confirmed') {
+  if (mode === 'confirmed' || changesExecutor) {
     expect(result.agent?.initialPrompt).toBe('confirmed')
     expect(document.querySelector('[data-promotion-complete] h2')?.textContent).toBe('Your Mote is ready.')
   }
-  expect(request.content).toMatchObject({ kind: 'takeover-agent', executorId: 'codex', source: { agentSessionId: f.source.agentSessionId } })
+  expect(request.content).toMatchObject({ kind: 'takeover-agent', executorId: expectedExecutor, source: { agentSessionId: f.source.agentSessionId } })
+  expect(result.agent?.executorId).toBe(expectedExecutor)
   const main = await f.rpc.call('space.mote.dialogue.read', { target: request.moteMain!.target })
   expect(main.main.current).toMatchObject({ sessionId: result.agent!.agentSessionId, tabId: result.to!.tabId, regionId: result.to!.regionId })
   const setup = await f.rpc.call('space.mote.dialogue.setup.inspect', { target: request.moteMain!.target, creation: { hostId: 'local', operationId: request.operationId } })
@@ -262,7 +284,7 @@ it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-wri
   } else expect(setup.bindingReceipt?.status).toBe('saved')
   expect(setup.record).not.toHaveProperty('takeoverContent')
   expect(setup.record).not.toHaveProperty('takeoverSourceAgentMuxNote')
-  expect(await readFile(join(f.directory, 'MOTE.md'), 'utf8')).toContain('executorId: codex')
+  expect(await readFile(join(f.directory, 'MOTE.md'), 'utf8')).toContain(`executorId: ${expectedExecutor}`)
   const renderedInput = JSON.stringify([f.started, f.inner.kernel.input.mock.calls])
   expect(renderedInput).toContain("Take over the original Agent's unfinished work")
   expect(renderedInput).toContain('Initialize this Mote')

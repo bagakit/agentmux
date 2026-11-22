@@ -72,8 +72,8 @@ try {
     receipt.frames.push(...await Promise.all(actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence, frame.file))) }))))
   }
   assert.notEqual(receipt.processes[0].actual.processId, receipt.processes[1].actual.processId)
-  assert.equal(receipt.processes[0].actual.frames.length, 31, 'Capture the original flow, the Mote chooser, the Main and Thread celebrations and retained recovery')
-  assert.equal(receipt.frames.length, 32, 'A fresh Renderer also shows the restored original intent')
+  assert.equal(receipt.processes[0].actual.frames.length, 34, 'Capture the original flow, the Mote chooser, the Main and Thread celebrations and retained recovery')
+  assert.equal(receipt.frames.length, 35, 'A fresh Renderer also shows the restored original intent')
   assert.equal(receipt.processes[1].actual.restart.noWorkfaceReseed, true)
   assert.equal(receipt.processes[1].actual.restart.noReplay, true)
   receipt.sourceDrift = []

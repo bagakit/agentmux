@@ -46,12 +46,15 @@ const runtimeId = 'private-flow-core', reference = { displayWorkspaceId: 'projec
 const sourcePath = fixturePath('fixture/project'), scratchPath = fixturePath('fixture/clubs')
 const scratch = { id: '__scratch__', hostId: 'local', name: 'Motes', path: scratchPath, kind: 'folder' as const }
 const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'This Mac' }],
-  executors: Object.fromEntries(['codex', 'claude', 'gemini'].map(providerId => [providerId, { label: providerId[0]!.toUpperCase() + providerId.slice(1), providerId, command: providerId, args: [], env: {}, injectAgentMuxGuide: false }])),
+  executors: Object.fromEntries([
+    ...['codex', 'claude', 'gemini', 'traex', 'hermes', 'grok', 'cursor', 'antigravity'].map(providerId => [providerId, { label: providerId[0]!.toUpperCase() + providerId.slice(1), providerId, command: providerId, args: [], env: {}, injectAgentMuxGuide: false }]),
+    ['codex-design', { label: 'Codex Design', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false }],
+  ]),
   workspaces: [{ id: 'project', hostId: 'local', name: 'Design workspace', path: sourcePath, kind: 'folder' }, scratch],
   appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {} }, promotion: { enabled: true } }
 const extraWorkspaces = Array.from({ length: 60 }, (_, index) => ({ id: 'extra-' + index, hostId: 'local', name: 'Reference project ' + index, path: sourcePath + '/extra-' + index, kind: 'folder' as const }))
 config.workspaces.push(...extraWorkspaces)
-const original: Extract<SessionSnapshot, { kind: 'agent' }> = { id: 'original-agent', kind: 'agent', hostId: 'local', providerId: 'codex', executorId: 'codex', workspacePath: sourcePath,
+const original: Extract<SessionSnapshot, { kind: 'agent' }> = { id: 'original-agent', kind: 'agent', hostId: 'local', providerId: 'codex', executorId: 'codex-design', workspacePath: sourcePath,
   control: { kind: 'agent', hostId: 'local', agentSessionId: 'original-agent', run: { runId: 'original-run' } },
   label: 'Design research · system architecture', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, latestOutputBytes: 0,
   processState: 'running', promptSubmissionPredecessor: null, status: { state: 'running', source: 'run-process', observedAt: 1 },
@@ -96,6 +99,12 @@ if (boot.mode === 'first') {
 const owner = { runtimeId, ownerInstanceId: 'private-flow-instance', protocolVersion: 2 as const, availability: 'connected' as const, ctxmux: null, processId: 1 }
 api.spatial.owner = async () => ({ owner })
 api.config.get = async () => config
+api.executors.detect = async (executorId, hostId) => {
+  const executor = config.executors[executorId], host = config.hosts.find(item => item.id === hostId)
+  if (!executor || !host) throw Error('The requested Executor is outside the private visual configuration')
+  const { providerId, command } = executor
+  return { input: { executorId, providerId, command, host }, executable: command, availability: 'available' }
+}
 api.spatial.read = () => bridge.spatialRead()
 api.spatial.commit = input => bridge.spatialCommit(input)
 api.spatial.onChange = () => () => {}
@@ -136,7 +145,11 @@ api.sessions.write = async () => { forbidden.push('input'); throw Error('This vi
 const records = new Map<string, { input: AgentMuxRpcParams<'agent.open'>; report: AgentMuxRpcResult<'agent.open'> | null }>()
 let held: { operationId: string; resolve(value: AgentMuxRpcResult<'agent.open'>): void; reject(error: Error): void } | null = null
 const creations = new Map<string, ReturnType<typeof createdSession>>()
-function createdSession(id: string, operationId: string) { return { ...original, id, control: { ...original.control, agentSessionId: id, run: { runId: 'receiver-run' } }, creation: { createOperationId: operationId } } }
+function createdSession(id: string, operationId: string) {
+  const input = records.get(operationId)?.input.content
+  const executorId = input && 'executorId' in input ? input.executorId : original.executorId
+  return { ...original, id, executorId, providerId: config.executors[executorId]!.providerId, control: { ...original.control, agentSessionId: id, run: { runId: 'receiver-run' } }, creation: { createOperationId: operationId } }
+}
 function report(operationId: string, outcome: 'opened' | 'partial' | 'retired' | 'unknown'): AgentMuxRpcResult<'agent.open'> {
   const input = records.get(operationId)!.input, destination = input.destination
   const target = topics.find(topic => directoryIdentity('local', topic.identityDirectoryPath!) === destination.spaceId)!
@@ -146,8 +159,9 @@ function report(operationId: string, outcome: 'opened' | 'partial' | 'retired' |
     organization: { reference: { runtimeId, spaceId: sourceSpace }, kind: 'project', organizationId: sourceSpace, title: 'Design project' } },
     destination: { owner: { runtimeId }, address: to, organization: target ? { reference: { runtimeId, spaceId: to.spaceId }, kind: 'mote', organizationId: target.id, title: target.title }
       : { reference: { runtimeId, spaceId: sourceSpace }, kind: 'project', organizationId: sourceSpace, title: 'Design project' } }, nature: target ? 'promotion' : 'takeover' }
+  const { executorId, providerId } = createdSession(sid, operationId)
   const value = { operation: 'agent.open' as const, operationId, outcome, from: null, to, resource: null,
-    agent: outcome === 'unknown' ? null : { agentSessionId: sid, hostId: 'local', runId: outcome === 'retired' ? null : 'receiver-run', executorId: 'codex', providerId: 'codex', cwd: target?.physicalDirectoryPath ?? sourcePath,
+    agent: outcome === 'unknown' ? null : { agentSessionId: sid, hostId: 'local', runId: outcome === 'retired' ? null : 'receiver-run', executorId, providerId, cwd: target?.physicalDirectoryPath ?? sourcePath,
       createOperationId: operationId, initialPrompt: 'confirmed' as const, takeover },
     save: { layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'confirmed' as const },
     issues: outcome === 'unknown' ? [{ step: 'observation', code: 'PRIVATE_VISUAL_UNCONFIRMED', message: 'The original creation result is unconfirmed. This same request is retained.', recovery: 'Inspect the original operation.' }] : [] }
@@ -160,7 +174,7 @@ api.spatial.inspectOperation = async input => {
   const id = 'operationId' in input.target ? input.target.operationId : '', original = records.get(id)
   return { operation: 'space.inspect', request: original ? { operationId: id, report: original.report } : null } as never
 }
-api.sessions.creation = async (_host, id) => { const session = creations.get(id); if (!session) throw Error('No controlled visual creation was recorded'); return { kind: 'agent', hostId: 'local', agentSessionId: id, providerId: 'codex', executorId: 'codex', workspacePath: sourcePath,
+api.sessions.creation = async (_host, id) => { const session = creations.get(id); if (!session) throw Error('No controlled visual creation was recorded'); return { kind: 'agent', hostId: 'local', agentSessionId: id, providerId: session.providerId, executorId: session.executorId, workspacePath: sourcePath,
   createdAt: session.createdAt, updatedAt: session.updatedAt, run: session.control.run, retiredRuns: [], creation: session.creation } }
 await useAppStore.getState().initialize()
 await useAppStore.getState().selectWorkspace('project')
