@@ -87,6 +87,23 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return record.type === 'response_item' && payload.type === 'message' && payload.role === 'assistant' && payload.phase === 'final_answer'
   }
 
+  /** Codex persists model context separately from user-visible completed items. */
+  async function retainedModelContext(reader: Reader, entry: SavedRecord, nativeSessionId: string): Promise<boolean> {
+    const record = entry.value, payload = object(record.payload)
+    if (!structuredFinal(record, payload) || !sameSource(payload, nativeSessionId)) return false
+    const retained = object(object(record.metadata).retained_source), id = object(retained.id)
+    const turn = object(payload.internal_chat_message_metadata_passthrough).turn_id
+    if (typeof turn !== 'string' || !turn || (payload.turn_id !== undefined && payload.turn_id !== turn) ||
+      typeof payload.id !== 'string' || !payload.id || id.role !== 'assistant' || id.turn_id !== turn || id.message_id !== payload.id ||
+      typeof retained.revision !== 'string' || !retained.revision || typeof retained.complete !== 'boolean') return false
+    let previous = await reader.readBefore(entry.start)
+    while (previous && finalBookkeeping(previous.value, nativeSessionId, turn)) previous = await reader.readBefore(previous.start)
+    if (!previous || object(previous.value.payload).turn_id !== turn) return false
+    const completion = completedFinal(previous.value, nativeSessionId)
+    // Keep the separate context ID, and the established same-ID representation.
+    return completion !== undefined && completion.id !== payload.id
+  }
+
   /** A typed completion precedes its model-context copy. Legacy encodes its Text parts as consecutive final events. */
   async function finalSpeech(reader: Reader, nativeSessionId: string, paginated: boolean, record: Record<string, unknown>, start: number, end: number):
     Promise<FinalSpeech<Text> | 'waiting' | undefined> {
@@ -228,7 +245,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
     return parts
   }
 
-  function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true, final?: FinalSpeech<Text>): SavedNativeItem<Text> | null {
+  function item(record: Record<string, unknown>, start: number, nativeSessionId: string, paginated: boolean, projectQuestion = true, final?: FinalSpeech<Text>, retainedContext = false): SavedNativeItem<Text> | null {
     const payload = object(record.payload), type = payload.type
     if (record.type === 'session_meta' || record.type === 'turn_context') return null
     const nativeItem = object(payload.item)
@@ -291,16 +308,17 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       }
     } else if (record.type === 'response_item' && type === 'message') {
       const system = systemMessage(payload)
-      contentEligibility = system || payload.role === 'user' && paginated ? 'private'
+      const modelContext = retainedContext || paginated && payload.role === 'user'
+      contentEligibility = system || modelContext ? 'private'
         : payload.role === 'assistant' ? 'public' : 'unconfirmed'
       title = system?.title
       parts = contentParts(payload.content)
       // As for Claude, an assistant message is speech only when it carries readable content.
       // An empty final_answer (the reply went out through a tool) is a step of the turn.
       const readable = parts.some(part => part.kind === 'text' ? part.text.length > 0 : part.kind === 'resource')
-      kind = system?.kind ?? (payload.role === 'user' ? (paginated ? 'activity' : 'user-message')
+      kind = system?.kind ?? (modelContext ? 'activity' : payload.role === 'user' ? 'user-message'
         : payload.role === 'assistant' ? readable ? 'assistant-message' : 'activity' : 'activity')
-      if (!system && paginated && payload.role === 'user') title = 'Model context'
+      if (!system && modelContext) title = 'Model context'
     } else if (record.type === 'response_item' && type === 'reasoning') {
       contentEligibility = 'public'
       parts = contentParts(payload.summary).map(part => part.kind === 'text' ? { ...part, kind: 'reasoning' } : part)
@@ -359,7 +377,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   async function projectSavedRecord(reader: Reader, nativeSessionId: string, paginated: boolean, entry: SavedRecord) {
     const decision = await finalSpeech(reader, nativeSessionId, paginated, entry.value, entry.start, entry.end)
     const final = typeof decision === 'object' ? decision : undefined
-    return { pending: decision === 'waiting', item: item(entry.value, entry.start, nativeSessionId, paginated, true, final),
+    const modelContext = paginated && await retainedModelContext(reader, entry, nativeSessionId)
+    return { pending: decision === 'waiting', item: item(entry.value, entry.start, nativeSessionId, paginated, true, final, modelContext),
       ...(final && final.end !== entry.end ? { sourceRecordEnd: final.end } : {}) }
   }
 
