@@ -6,27 +6,28 @@ import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { retainConnectorRoomIntent, clearConnectorRoomIntent, useAppStore } from '../store'
 import type { ConnectorRoomIntent } from '../lib/connector-room-intent'
-import { sameConnectorTarget } from '../lib/connector-room-intent'
 
 type Intent = Extract<ConnectorRoomIntent, { method: 'connection.receiver.recover' }>
 /** Local action presentation over the original submitted correlation and Host journal. */
 export function ConnectorReceiverControl({ binding, connection, observed, hostingTarget, onRefresh, render }: {
-  binding: RoomBinding; connection?: ConnectionRecord | undefined; observed?: GroupDiagnosis['connection'] | undefined
+  binding?: RoomBinding; connection?: ConnectionRecord | undefined; observed?: GroupDiagnosis['connection'] | undefined
   hostingTarget?: ConnectionHostingTarget | null | undefined; onRefresh(): void
   render?(view: { primary: ReactNode; diagnostics: ReactNode; feedback?: ReactNode }): ReactNode
 }) {
   const intents = useAppStore(state => state.connectorRoomIntents)
-  const target = { executionHostId: binding.executionHostId, agentSessionId: binding.agentSessionId }
+  const connectionId = binding?.connectionId ?? connection?.config.connectionId
+  const target = binding ? { executionHostId: binding.executionHostId, agentSessionId: binding.agentSessionId } : null
   const retained = useMemo(() => Object.values(intents).filter((intent): intent is Intent => intent.method === 'connection.receiver.recover' &&
-    intent.input.connectionId === binding.connectionId && sameConnectorTarget(intent.target, target) &&
+    intent.input.connectionId === connectionId &&
     intent.hostingTarget?.hostId === hostingTarget?.hostId && intent.hostingTarget?.runtimeId === hostingTarget?.runtimeId).at(-1),
-    [intents, binding.connectionId, binding.executionHostId, binding.agentSessionId, hostingTarget?.hostId, hostingTarget?.runtimeId])
-  const key = JSON.stringify([hostingTarget, binding.connectionId, target])
+    [intents, connectionId, hostingTarget?.hostId, hostingTarget?.runtimeId])
+  const key = JSON.stringify([hostingTarget, connectionId, target])
   const current = useRef(key); current.current = key
   const flight = useRef(false), alive = useRef(true)
   const [operation, setOperation] = useState<ConnectionReceiverRecoveryOperation | null>(null)
   const [busy, setBusy] = useState(false), [issue, setIssue] = useState(''), [localIssue, setLocalIssue] = useState(false)
-  const receiver = observed?.issue || observed?.retained ? undefined : observed?.value?.receiver
+  const reading = observed?.issue || observed?.retained ? undefined : observed?.value
+  const receiver = reading?.receiver
   // An unknown reply keeps its original ID. A known joined/read/policy decision
   // is not a permanent gate once this receiver has actually ended.
   const previousFinished = !!operation && (operation.disposition !== 'scheduled' || operation.receiverRef !== receiver?.ref)
@@ -40,7 +41,7 @@ export function ConnectorReceiverControl({ binding, connection, observed, hostin
     // A continuation retains the complete original tuple, including its operation ID.
     const original = action !== 'new' ? retained : undefined
     const intent: Intent = original ?? { method: 'connection.receiver.recover', target, hostingTarget: structuredClone(hostingTarget), phase: 'may-have-dispatched',
-      input: { operationId: mintObjectId(), connectionId: binding.connectionId, expectedRevision: observed!.value!.revision, receiverRef: receiver!.ref } }
+      input: { operationId: mintObjectId(), connectionId: connectionId!, expectedRevision: reading!.revision, receiverRef: receiver!.ref } }
     flight.current = true; setBusy(true); setIssue('')
     try {
       if (action !== 'inspect') {
@@ -66,7 +67,7 @@ export function ConnectorReceiverControl({ binding, connection, observed, hostin
     operation?.disposition === 'already-ready' ? 'No reconnect was needed' : operation?.disposition === 'not-current' ? 'Original receiver changed' :
     operation?.disposition === 'disabled' ? 'Automatic receiving is off' : operation ? 'Connection unconfirmed' : ''
   if (render) {
-    const online = receiver?.state === 'ready' && observed?.value?.transport.state === 'ready'
+    const online = receiver?.state === 'ready' && reading?.transport.state === 'ready'
     const primaryAction = canStart ? 'new' : retained && !complete && !online ? 'inspect' : null
     const primary = primaryAction ? <Button type="button" variant="primary" disabled={busy} data-receiver-action={primaryAction === 'new' ? 'recover' : 'inspect'} onClick={() => void run(primaryAction)}>{primaryAction === 'new' ? 'Reconnect bot' : automatic || receiver?.nextAttemptAt !== undefined ? 'Check progress' : 'Check recovery'}</Button> : null
     const diagnostics = canStart || retained ? <div data-receiver-control>

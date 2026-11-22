@@ -29,20 +29,20 @@ export function restoredConnectorRoomDrafts(value: unknown): Record<string, Conn
 }
 /** Submitted UI correlation only. Original effects and receipts remain with their Core/Host owners. */
 export type ConnectorRoomIntent = { [M in Effect]: {
-  target: RoomBindingTarget; hostingTarget?: ConnectionHostingTarget; method: M; input: M extends 'connection.bind' ? RoomBindingRecordedBindInput : M extends 'connection.binding.relink' ? RoomBindingRecordedRelinkInput : ConnectionParamsMap[M]; phase: 'not-dispatched' | 'may-have-dispatched'
+  target: M extends 'connection.receiver.recover' ? RoomBindingTarget | null : RoomBindingTarget; hostingTarget?: ConnectionHostingTarget; method: M; input: M extends 'connection.bind' ? RoomBindingRecordedBindInput : M extends 'connection.binding.relink' ? RoomBindingRecordedRelinkInput : ConnectionParamsMap[M]; phase: 'not-dispatched' | 'may-have-dispatched'
 } & (M extends 'connection.room.link.create' ? { replacesOperationId?: string } : {}) }[Effect]
 const effects: readonly string[] = ['connection.delivery.retry', 'connection.receiver.recover', 'connection.room.create', 'connection.room.link.create', 'connection.bind', 'connection.binding.relink', 'connection.binding.pause', 'connection.binding.resume', 'connection.binding.detach', 'connection.grant', 'connection.binding.member.inherit']
 /** One delivery operation can have several explicitly selected original sources. */
 export const connectorRoomIntentKey = (intent: ConnectorRoomIntent) => intent.method === 'connection.delivery.retry'
   ? JSON.stringify([intent.method, intent.input.operationId, intent.input.source.kind, intent.input.source.attempt]) : intent.input.operationId
-export const sameConnectorTarget = (a: Pick<RoomBindingTarget, 'executionHostId' | 'agentSessionId'>, b: Pick<RoomBindingTarget, 'executionHostId' | 'agentSessionId'>) => a.executionHostId === b.executionHostId && a.agentSessionId === b.agentSessionId
+export const sameConnectorTarget = (a: Pick<RoomBindingTarget, 'executionHostId' | 'agentSessionId'> | null, b: Pick<RoomBindingTarget, 'executionHostId' | 'agentSessionId'>) => a !== null && a.executionHostId === b.executionHostId && a.agentSessionId === b.agentSessionId
 const intentTargets = new WeakMap<Readonly<Record<string, ConnectorRoomIntent>>, ReadonlySet<string>>()
 const targetKey = (target: Pick<RoomBindingTarget, 'executionHostId' | 'agentSessionId'>) => JSON.stringify([target.executionHostId, target.agentSessionId])
 /** One derived index per immutable intent projection, shared by visible original Session consumers. */
 export function hasConnectorRoomIntent(intents: Readonly<Record<string, ConnectorRoomIntent>>, target: Pick<RoomBindingTarget, 'executionHostId' | 'agentSessionId'>): boolean {
   let indexed = intentTargets.get(intents)
   if (!indexed) {
-    indexed = new Set(Object.values(intents).map(intent => targetKey(intent.target)))
+    indexed = new Set(Object.values(intents).flatMap(intent => intent.target ? [targetKey(intent.target)] : []))
     intentTargets.set(intents, indexed)
   }
   return indexed.has(targetKey(target))
@@ -56,8 +56,8 @@ export function restoredConnectorRoomIntents(value: unknown): Record<string, Con
       if (!effects.includes(entry.method)) continue
       const input = entry.method === 'connection.bind' || entry.method === 'connection.binding.relink'
         ? parseRecordedRoomBindingInput(entry.method, entry.input) : parseConnectionParams(entry.method, entry.input)
-      const target = parseRoomBindingTarget(entry.target)
-      if (key !== connectorRoomIntentKey({ ...entry, input } as ConnectorRoomIntent) || 'executionHostId' in input && (!sameConnectorTarget(input, target) || input.regionAnchor?.regionId !== target.regionAnchor?.regionId)) continue
+      const target = entry.method === 'connection.receiver.recover' && entry.target === null ? null : parseRoomBindingTarget(entry.target)
+      if (key !== connectorRoomIntentKey({ ...entry, input } as ConnectorRoomIntent) || 'executionHostId' in input && (!sameConnectorTarget(input, target) || input.regionAnchor?.regionId !== target?.regionAnchor?.regionId)) continue
       let lineage: { replacesOperationId?: string } = {}
       if (entry.method === 'connection.room.link.create' && entry.replacesOperationId !== undefined) {
         try {

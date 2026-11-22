@@ -1,7 +1,9 @@
 import { sameConnectionApplication } from '@agentmux/core/connections'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { ConnectionObservation, ConnectionRecord, ConnectionStage } from '@agentmux/core/connections'
+import type { ConnectionHostingTarget } from '../../../../shared/contracts'
+import { ConnectorReceiverControl } from '../ConnectorReceiverControl'
 import { api } from '../../lib/api'
 import type { ConnectionSettingsPort } from '../../lib/connection-settings-port'
 
@@ -33,7 +35,7 @@ export function connectionSummary(record: ConnectionRecord): string {
 type Reading = { key: string; source: typeof api.connections.call; record: ConnectionRecord | null; issue: string; notice: string }
 
 /** One visible reading window on the existing Connection owner; saved receipts stay immutable. */
-export function ConnectionSetupResult({ record, active = true, connections = api.connections, onObserved }: { record: ConnectionRecord; active?: boolean; connections?: ConnectionSettingsPort; onObserved?: ((record: ConnectionRecord) => void) | undefined }) {
+export function ConnectionSetupResult({ record, active = true, connections = api.connections, hostingTarget, onObserved }: { record: ConnectionRecord; active?: boolean; connections?: ConnectionSettingsPort; hostingTarget?: ConnectionHostingTarget; onObserved?: ((record: ConnectionRecord) => void) | undefined }) {
   const key = scope(record), source = connections.call
   const [reading, setReading] = useState<Reading | null>(null), [busy, setBusy] = useState<string | null>(null)
   const occurrence = useRef(0), target = useRef({ key, source, active })
@@ -72,15 +74,21 @@ export function ConnectionSetupResult({ record, active = true, connections = api
     : current && (!current.config.enabled || current.observation.transport.state === 'disabled')
       ? 'Your bot and groups are kept. Review the application or automatic chat sync setting to resume.'
       : (current && networkGuidance(current.observation)) || 'Check this same bot here. This does not create another bot or send a message.'
-  return <div className="settings-pane-stack" data-connection-setup-result={record.config.connectionId}>
+  const render = ({ primary, diagnostics, feedback }: { primary: ReactNode; diagnostics: ReactNode; feedback?: ReactNode }) => <div className="settings-pane-stack" data-connection-setup-result={record.config.connectionId}>
     <div className="connector-connection-state" role="status"><strong>{visible?.issue && current ? 'Last confirmed: ' : ''}{title}</strong><span>{detail}</span></div>
-    <div className="connector-editor-actions"><button data-connection-check className="primary-button" disabled={pending} onClick={() => void read(true)}>{pending ? 'Checking…' : 'Check connection'}</button></div>
+    <div className="connector-editor-actions">{primary}<button data-connection-check className={primary ? 'small-button' : 'primary-button'} disabled={pending} onClick={() => void read(true)}>{pending ? 'Checking…' : 'Check connection'}</button></div>
+    {feedback}
     {visible?.issue ? <p className="connector-check-feedback" role="status">The current connection could not be confirmed. Your saved bot and original setup are kept; you can check again.</p> : current?.observation.authentication.state === 'unavailable' ? <p className="connector-check-feedback" role="status">The credential check needs attention. {current.observation.transport.state === 'ready' ? 'The live connection remains confirmed.' : 'Your saved bot is kept.'} Check again here for a current result.</p> : visible?.notice ? <p className="connector-check-feedback" role="status">{visible.notice}</p> : null}
     <details className="connector-diagnostics"><summary>Connection details</summary>
       <dl className="connector-identity" aria-label="Saved application identity"><div><dt>Platform</dt><dd>{record.config.application.domain}</dd></div><div><dt>App ID</dt><dd><code>{record.config.application.appId}</code></dd></div>{record.config.application.issuer ? <div><dt>Service instance</dt><dd><code>{record.config.application.issuer}</code></dd></div> : null}</dl>
       {!current ? <p className="settings-group-note">The save receipt is kept. Current connection checks have not been confirmed here.</p> : null}
       <dl className="connector-stage-list">{(Object.keys(labels) as Array<keyof ConnectionObservation>).map(name => <div key={name} data-connection-stage={name} data-state={current?.observation[name].state ?? 'unknown'}><dt>{labels[name]}</dt><dd>{!current ? 'Not confirmed' : name === 'delivery' && current.observation[name].state === 'unknown' && current.observation[name].reason === 'not-started' ? 'View delivery in each Agent’s Shared group details' : <>{stage(current.observation[name])}{current.observation[name].reason ? <span className="connector-stage-reason">{current.observation[name].reason}</span> : null}</>}</dd></div>)}</dl>
+      {diagnostics}
       {visible?.issue ? <p className="connector-enrollment__technical">{visible.issue}</p> : null}
     </details>
   </div>
+  return hostingTarget ? <ConnectorReceiverControl connection={current ?? record} hostingTarget={hostingTarget}
+    observed={{ value: current ? { revision: current.revision, enabled: current.config.enabled, ...current.observation, ...(current.receiver ? { receiver: current.receiver } : {}) } : null,
+      issue: visible?.issue ? 'read-unavailable' : null }} onRefresh={() => void read(false)} render={render} />
+    : render({ primary: null, diagnostics: null })
 }
