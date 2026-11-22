@@ -179,7 +179,6 @@ export const ConversationView = memo(function ConversationView({
       ? <CapturedProcessRecord record={record} {...(reading.workspaceRoot ? { workspaceRoot: reading.workspaceRoot } : {})} {...(disclosure ? { disclosure } : {})} located={locatedMessageKey === conversationMessageSourceKey(sessionId, record.source)} /> : <CapturedConversationMessage
         item={record.original.kind === 'captured' ? record.original.item : neverCaptured()} record={record}
         {...presentation}
-        {...(record.role === 'observation' ? { replyObservation: { compact: true } } : {})}
         {...(record.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})}
         {...(record.speaker ? { speaker: record.speaker } : {})}
         {...(describeSpeaker ? { describeSpeaker } : {})} conversationSessionId={sessionId}

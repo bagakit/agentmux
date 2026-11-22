@@ -34,12 +34,10 @@ export function ConversationSpeechCard({ sender, senderIdentity, renderBody, bod
     heading={sender || senderIdentity ? <span className="log-turn__sender">{sender}{senderIdentity}</span> : null}>{renderBody()}</MessageCardFrame>
 }
 
-/** The owning process step supplies the heading; body actions and provenance keep their original owners. */
-export function ConversationProcessCard({ badges, time, actions, feedback, details, metadata, renderBody }: MessageCardSlots & MessageCardBody) {
-  return <>
-    <div className="log-turn__head"><div className="log-turn__identity">{badges}{time}</div>{actions}{details}{feedback}</div>
-    {metadata}{renderBody()}
-  </>
+/** The owning disclosure supplies the heading, and the record retains its own actions and provenance. */
+export function ConversationRecordContent({ badges, time, actions, feedback, details, metadata, renderBody, bodyFirst = false }: MessageCardSlots & MessageCardBody & { bodyFirst?: boolean }) {
+  const controls = <div className="log-turn__head"><div className="log-turn__identity">{badges}{time}</div>{actions}{details}{feedback}</div>
+  return <>{bodyFirst ? null : controls}{metadata}{renderBody()}{bodyFirst ? controls : null}</>
 }
 
 export function SystemRecordCard({ identity, title, summary, hasContent, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {

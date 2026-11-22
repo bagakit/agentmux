@@ -3,7 +3,7 @@ import type { ConversationFile } from '../lib/conversation-files.js'
 import { referenceRevealLocation } from '../lib/markdown-file-reference.js'
 import type { OpenWorkspaceFile } from './AgentMarkdown.js'
 
-export function ConversationFiles({ files, openFile }: { files: readonly ConversationFile[]; openFile: OpenWorkspaceFile }) {
+export function ConversationFiles({ files, openFile, snapshot = false }: { files: readonly ConversationFile[]; openFile: OpenWorkspaceFile; snapshot?: boolean }) {
   function items(values: readonly ConversationFile[]) {
     return values.map(({ reference, name, kind }) => {
       const icon = kind === 'image' ? 'object.image' : kind === 'document' ? 'file.text' : 'object.file'
@@ -17,8 +17,9 @@ export function ConversationFiles({ files, openFile }: { files: readonly Convers
       </button>
     })
   }
-  return <div className="conversation-files" aria-label="Files mentioned in this reply">
-    <span className="conversation-files__caption">Files in this reply</span>
+  const record = snapshot ? 'snapshot' : 'reply'
+  return <div className="conversation-files" aria-label={`Files mentioned in this ${record}`}>
+    <span className="conversation-files__caption">Files in this {record}</span>
     <div className="conversation-files__items">{items(files.slice(0, 6))}</div>
     {files.length > 6 ? <details className="conversation-files__more"><summary>{files.length - 6} more files</summary>
       <div className="conversation-files__items">{items(files.slice(6))}</div></details> : null}

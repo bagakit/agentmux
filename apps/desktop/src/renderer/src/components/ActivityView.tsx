@@ -1038,7 +1038,6 @@ export function ActivityView({
           item={entry.item}
           {...capturedPresentation}
           {...(entry.record ? { record: entry.record } : {})}
-          {...(entry.record?.role === 'observation' ? { replyObservation: { compact: true } } : {})}
           messageActions={<>{entry.record && conversationItemRef(entry.record) && renderRecordActions?.(conversationItemRef(entry.record)!, readingEnabled, executionHostId)}{entry.item.kind === 'assistant_message' && entry.item.agentSessionId === sessionId &&
             !entry.item.authorAgentSessionId && entry.item.authorHuman !== true && entry.item.authorExternal === undefined && entry.item.source !== 'user'
             ? renderMessageActions?.({ kind: 'captured', agentSessionId: sessionId, recordId: entry.item.id }) : null}</>}

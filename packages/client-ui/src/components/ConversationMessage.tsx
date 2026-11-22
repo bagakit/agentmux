@@ -33,7 +33,7 @@ import { ConversationFiles } from './ConversationFiles.js'
 import { ConversationQuestionReply } from './ConversationQuestionReply.js'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { ConversationToolPayload } from './ConversationToolPayload.js'
-import { ConversationSpeechCard, ConversationProcessCard, SubagentReportCard, SystemRecordCard } from './ConversationMessageCard.js'
+import { ConversationSpeechCard, ConversationRecordContent, SubagentReportCard, SystemRecordCard } from './ConversationMessageCard.js'
 import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.js'
 import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import type { ConversationTraceDisclosure } from '../lib/conversation-trace-disclosure.js'
@@ -95,6 +95,7 @@ export type ConversationMessageProps = {
   speaker?: ConversationSpeaker
   /** Read-only identity/role from the one Core timeline; never grants control. */
   conversationEvent?: import('@agentmux/core/conversation').ConversationEvent
+  originalRole?: import('@agentmux/core/conversation').ConversationEvent['role']
   /** Recorded source labels from the accepted Core inventory and relations. */
   sources?: ConversationSources | undefined
   /** Current conversation identity, supplied by its host; never inferred from a name. */
@@ -209,7 +210,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
   active = true, sendReceipt = false, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, messageActions, located = false, copyText, onCopy, copyInParent = false,
-  speaker: recordedSpeaker, conversationEvent, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
+  speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
   const compact = Boolean(compactLayout)
@@ -251,13 +252,16 @@ export function ConversationMessage({
     ? { caption: `External channel · ${speaker.external.actor.application.domain}`, title: `Original external conversation: ${speaker.external.externalConversationId}` }
     : inputSource ? describeConversationInputSource(inputSource) : undefined
   const isSystemContext = speaker?.role === 'system'
-  const bodyFirst = compactLayout === 'body-first' && !isSystemContext && !processContent && !nativeCollaboration
+  const recordRole = conversationEvent?.role ?? originalRole
+  const replySnapshot = recordRole === 'observation'
+  const embeddedContent = processContent || replySnapshot
+  const bodyFirst = compactLayout === 'body-first' && !isSystemContext && !embeddedContent && !nativeCollaboration
   const rawSystemSummary = isSystemContext ? parts.find(part => part.kind === 'text')?.text.slice(0, 240).replace(/\s+/gu, ' ').trim() : undefined
   const isIncoming = speaker?.role === 'human' || speaker?.role === 'external' || isPeerAgent
   const inputMarkdown = isIncoming || recordedIdentity && speaker?.role === 'unknown'
-  const files = useMemo(() => (speaker?.role === 'agent' || conversationEvent?.role === 'observation') && !isPeerAgent && !compact && messagePhase !== 'progress' && status === 'complete' && openWorkspaceFile
+  const files = useMemo(() => (speaker?.role === 'agent' || replySnapshot) && !isPeerAgent && !compact && messagePhase !== 'progress' && status === 'complete' && openWorkspaceFile
     ? conversationFiles(parts, workspaceRoot, homeDir) : [],
-  [speaker?.role, conversationEvent?.role, isPeerAgent, compact, messagePhase, status, openWorkspaceFile, content, workspaceRoot, homeDir])
+  [speaker?.role, replySnapshot, isPeerAgent, compact, messagePhase, status, openWorkspaceFile, content, workspaceRoot, homeDir])
   const firstText = parts[0]?.kind === 'text' ? sessionHistoryTextForReading(parts[0]) : undefined
   const prefix = useMemo(() => {
     if (contentBoundary !== 'wire' || hasQuestionAnswers || firstText === undefined) return null
@@ -399,9 +403,9 @@ export function ConversationMessage({
     ? renderClock(createdAt) : `${renderClock(createdAt)} · ${formatOffset(createdAt, origin)} from start`}>
     {renderClock(createdAt)}
   </span>
-  const detailSourceLabels = sourceLabelsInDetails && sources ? <ConversationSourceLabels sources={sources.main} observation={sources.collectedReply} /> : null
+  const detailSourceLabels = sourceLabelsInDetails && sources ? <ConversationSourceLabels sources={sources.main} observation={replySnapshot ? undefined : sources.collectedReply} /> : null
   const card = {
-    avatar: nativeCollaboration ? null : described?.channelProfile?.profile?.avatarUrl ? <ChannelProfileAvatar key={JSON.stringify([avatarSpeaker?.id, described.channelProfile.checkedAt])} url={described.channelProfile.profile.avatarUrl}>{platform.renderMessageAvatar({ speaker: avatarSpeaker!, name: displayName })}</ChannelProfileAvatar>
+    avatar: embeddedContent || nativeCollaboration ? null : described?.channelProfile?.profile?.avatarUrl ? <ChannelProfileAvatar key={JSON.stringify([avatarSpeaker?.id, described.channelProfile.checkedAt])} url={described.channelProfile.profile.avatarUrl}>{platform.renderMessageAvatar({ speaker: avatarSpeaker!, name: displayName })}</ChannelProfileAvatar>
       : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12),
     badges: <>
       {isPeerAgent && !detailsOnlyMetadata && !contextInDetails ? <span className="log-turn__sender-kind">Agent</span> : null}
@@ -411,7 +415,7 @@ export function ConversationMessage({
       {status === 'failed' ? <span className="log-row__chip log-row__chip--failed" role="status">{platform.renderIcon('failed', 12)}Failed</span> : null}
       {status === 'unverified' ? <span className="log-row__chip log-row__chip--unverified" role="status">{platform.renderIcon('neutral', 12)}Unverified</span> : null}
     </>,
-    time: processContent || messageTiming ? null : recordedTime,
+    time: embeddedContent || messageTiming ? null : recordedTime,
     actions: hasCopyContent && !copyInParent || messageActions ? <span className="log-turn__actions" data-copy-state={copyState}>
       {messageActions}
       {hasCopyContent && !copyInParent ? <button type="button" className="log-turn__action" onClick={() => { void copyMessage() }} title="Copy message" aria-label={copyState === 'copied' ? 'Message copied' : 'Copy message'}>
@@ -448,7 +452,7 @@ export function ConversationMessage({
       data-native-collaboration={nativeCollaboration ? true : undefined}
       data-conversation-event-id={conversationEvent?.id}
       data-conversation-event-revision={conversationEvent?.revision}
-      data-conversation-role={conversationEvent?.role}
+      data-conversation-role={recordRole}
       data-conversation-author={conversationEvent ? JSON.stringify(conversationEvent.author) : undefined}
       data-message-phase={messagePhase}
       data-message-continuation={continuation || undefined}
@@ -480,7 +484,7 @@ export function ConversationMessage({
       </> : nativeCollaboration ? <SubagentReportCard {...card} identity={readingIdentity} collaboration={nativeCollaboration} located={located}
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
         : isSystemContext ? <SystemRecordCard {...card} identity={readingIdentity} title={recordTitle || '系统记录'} summary={detailsOnlyMetadata ? undefined : systemSummary} hasContent={hasContent} />
-        : processContent ? <ConversationProcessCard {...card} />
+        : embeddedContent ? <ConversationRecordContent {...card} bodyFirst={replySnapshot} />
         : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} senderIdentity={detailsOnlyMetadata ? null : senderIdentity} sender={
           bodyFirst && recordedUnknown ? null : <span className="log-turn__who">{recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
         } />}
@@ -565,7 +569,7 @@ export function ConversationMessage({
               <small>Resource reference; preview is not available here.</small>
             </div>
           })}
-          {files.length > 0 && openWorkspaceFile ? <ConversationFiles files={files} openFile={openWorkspaceFile} /> : null}
+          {files.length > 0 && openWorkspaceFile ? <ConversationFiles files={files} openFile={openWorkspaceFile} snapshot={replySnapshot} /> : null}
         </div>
       ) : null
   }

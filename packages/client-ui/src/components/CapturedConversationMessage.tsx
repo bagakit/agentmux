@@ -23,11 +23,9 @@ export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'detail
   onOriginalExpandedChange(recordId: string, open: boolean): void
 }
 /** Exact captured record metadata. A failed native reader cannot hide a confirmed Hook reply. */
-export function CapturedConversationMessage({ item, record, replyObservation, inputReadPending = false, ...props }: Omit<ConversationMessageProps, 'content' | 'messageId' | 'createdAt' | 'status'> & {
+export function CapturedConversationMessage({ item, record, inputReadPending = false, ...props }: Omit<ConversationMessageProps, 'content' | 'messageId' | 'createdAt' | 'status'> & {
   item: AgentTimelineItem
   record?: ConversationRecord
-  /** Local reading role only; never asserts native coverage or a record join. */
-  replyObservation?: { compact: boolean }
   /** A read of the already-qualified exact source, never a delivery or adoption fact. */
   inputReadPending?: boolean
 }) {
@@ -41,7 +39,9 @@ export function CapturedConversationMessage({ item, record, replyObservation, in
   const confirmed = sendReceipt && conversationSendReceiptState(sendReceipt, nativeAccepted).confirmed
   const a2aNotificationId = conversationA2ANotificationId({ original: { kind: 'captured', item } })
   const input = record?.input ?? item
-  const message = <ConversationMessage {...props} sendReceipt={Boolean(sendReceipt)} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources} {...(record?.role === 'observation' ? { recordedIdentity: true } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? item.id} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
+  const observation = record?.role === 'observation'
+  const message = <ConversationMessage {...props} sendReceipt={Boolean(sendReceipt)} {...(record?.executionHostId ? { executionHostId: record.executionHostId } : {})} sources={record?.sources ?? props.sources}
+    {...(observation ? { recordedIdentity: true, originalRole: 'observation' as const } : {})} {...(record?.event ? { conversationEvent: record.event } : {})} {...(itemRef ? { itemRef } : {})} {...(record?.input ? { inputSource: record.input.source, publicContent: record.input.publicContent } : {})} messageId={record?.input?.id ?? item.id} content={record?.contentParts ?? item.content ?? ''} status={item.inputSubmission ? item.status : record?.input?.deliveryStatus ?? item.status} createdAt={item.createdAt}
     declaredTrigger={item.kind === 'user_message' ? input.declaredTrigger ?? item.declaredTrigger : undefined}
     {...(input.inputContext ? { inputContext: input.inputContext, inputContextSource: input.inputContextSource } : {})}
     a2aNotificationId={a2aNotificationId} notificationRecords={record?.records} contentBoundary={a2aNotificationId ? 'wire'
@@ -60,12 +60,15 @@ export function CapturedConversationMessage({ item, record, replyObservation, in
     active={props.active !== false} renderClock={props.timeFormatter ?? formatClock} reveal={props.located === true}
     {...(props.bodyExpanded === undefined ? {} : { open: props.bodyExpanded })}
     {...(props.onBodyExpandedChange ? { onOpenChange: props.onBodyExpandedChange } : {})}>{message}</ConversationSendReceipt> : message
-  return <ReplyObservation key={JSON.stringify([item.agentSessionId, item.source, item.id])} item={item} active={props.active !== false} observation={record?.role === 'observation' || Boolean(replyObservation)} compact={replyObservation?.compact ?? record?.role === 'observation'} reveal={props.located === true} sources={record?.sources} sourceLabelsInDetails={props.sourceLabelsInDetails}>{presented}</ReplyObservation>
+  // A source already contained by its original-record disclosure can show its body directly.
+  return observation && record.event
+    ? <ReplyObservation key={JSON.stringify([item.agentSessionId, item.source, item.id])} item={item} active={props.active !== false} reveal={props.located === true} sources={record.sources} sourceLabelsInDetails={props.sourceLabelsInDetails}>{presented}</ReplyObservation>
+    : presented
 }
 
-function ReplyObservation({ item, active, observation, compact, reveal, children, sources, sourceLabelsInDetails }: { item: AgentTimelineItem; active: boolean; observation: boolean; compact: boolean; reveal: boolean; children: ReactNode; sources?: import('../lib/conversation-sources.js').ConversationSources | undefined; sourceLabelsInDetails?: boolean | undefined }) {
+function ReplyObservation({ item, active, reveal, children, sources, sourceLabelsInDetails }: { item: AgentTimelineItem; active: boolean; reveal: boolean; children: ReactNode; sources?: import('../lib/conversation-sources.js').ConversationSources | undefined; sourceLabelsInDetails?: boolean | undefined }) {
   const [choice, setChoice] = useState<boolean>()
-  const [readOnce, setReadOnce] = useState(!compact)
+  const [readOnce, setReadOnce] = useState(false)
   const [, selectionChanged] = useState(0)
   const body = useRef<HTMLDivElement>(null)
   const bodyId = useId()
@@ -76,7 +79,7 @@ function ReplyObservation({ item, active, observation, compact, reveal, children
   if (selection && !selection.isCollapsed && selection.rangeCount && body.current) {
     try { selected = selection.getRangeAt(0).intersectsNode(body.current) } catch { selected = true }
   }
-  const expanded = !observation || (choice ?? (!compact || selected))
+  const expanded = choice ?? selected
   useEffect(() => {
     if (!selected || !document) return
     const update = () => selectionChanged(value => value + 1)
@@ -84,13 +87,13 @@ function ReplyObservation({ item, active, observation, compact, reveal, children
     return () => document.removeEventListener('selectionchange', update)
   }, [selected, document])
   const heldPreview = useRef({ text: '', hasOriginal: false })
-  const preview = useMemo(() => active && observation ? {
+  const preview = useMemo(() => active ? {
     text: conversationReplyPreview(item.content ?? ''), hasOriginal: /\S/u.test(item.content ?? '')
-  } : heldPreview.current, [active, observation, item.content])
+  } : heldPreview.current, [active, item.content])
   useEffect(() => { if (active) heldPreview.current = preview }, [active, preview])
-  return <div className={observation ? 'conversation-reply-observation' : undefined} data-captured-reply-observation={observation ? item.id : undefined} tabIndex={-1}
-    data-message-source-key={observation ? conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id }) : undefined}>
-    {observation ? <div className="conversation-reply-observation__controls">
+  return <div className="conversation-reply-observation" data-captured-reply-observation={item.id} tabIndex={-1}
+    data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })}>
+    <div className="conversation-reply-observation__controls">
       <button type="button" className="conversation-reply-observation__toggle" aria-expanded={expanded} aria-controls={bodyId}
         aria-label={expanded ? '收起采集内容' : '展开采集内容'} onClick={() => { setChoice(!expanded); if (!expanded) setReadOnce(true) }}>
         <span className="conversation-reply-observation__node"><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></span>
@@ -100,7 +103,7 @@ function ReplyObservation({ item, active, observation, compact, reveal, children
         {!expanded && preview.hasOriginal ? <span className="conversation-reply-observation__expand">展开原文</span> : null}
       </button>
       {!expanded && item.status !== 'complete' ? <span role="status" data-status={item.status}>{item.status === 'failed' ? '记录失败' : '记录中'}</span> : null}
-    </div> : null}
-    <div ref={body} id={bodyId} className={observation ? 'conversation-reply-observation__body' : undefined} hidden={!expanded} inert={!expanded}>{expanded || readOnce ? children : null}</div>
+    </div>
+    <div ref={body} id={bodyId} className="conversation-reply-observation__body" hidden={!expanded} inert={!expanded}>{expanded || readOnce ? children : null}</div>
   </div>
 }
