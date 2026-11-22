@@ -15,6 +15,11 @@
 .log-turn[data-compact='true'] > .log-turn__head > .log-turn__actions { opacity: 1; }
 .log-turn[data-compact='true'] > .log-turn__head > .conversation-input-details { position: static; }
 .log-turn[data-compact='true'] > .log-turn__head > .conversation-input-details > .conversation-input-details__body { margin-block: var(--sp-2); }
+.log-turn[data-compact='true'][data-body-first='true'] { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+.log-turn[data-body-first='true'] > :is(.log-turn__body, .message-disclosure, .log-turn__meta, .log-turn__head) { grid-column: 1; grid-row: auto; }
+.log-turn[data-body-first='true'] > :is(.log-turn__body, .message-disclosure) { margin-top: 0; }
+.log-turn[data-body-first='true'] > .log-turn__head { grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; }
+.log-turn[data-body-first='true'] > .log-turn__head > .log-turn__identity:not(:has(.log-turn__title > *, .log-turn__time)) { display: none; }
 /* The short reveal state takes precedence over each speaker's ordinary bubble fill. */
 .log-turn[data-message-located] { background: var(--surface-2) !important; outline: 1px solid var(--focus-line); outline-offset: 3px; }
 .log-turn__location { color: var(--text-2); font-size: var(--fs-meta); font-weight: 500; }

@@ -14,24 +14,24 @@ type MessageCardSlots = {
 type MessageCardBody = { renderBody(contentId?: string): ReactNode }
 
 /** Card chrome does not own record identity, body readers, copying or source details. */
-function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity }: MessageCardSlots & {
-  heading: ReactNode; children: ReactNode; hasSenderIdentity?: boolean
+function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity, bodyFirst }: MessageCardSlots & {
+  heading: ReactNode; children: ReactNode; hasSenderIdentity?: boolean; bodyFirst?: boolean
 }) {
   return <>
-    <span className="log-turn__node" aria-hidden="true">{avatar}</span>
+    {bodyFirst ? <>{children}{metadata}</> : <span className="log-turn__node" aria-hidden="true">{avatar}</span>}
     <div className="log-turn__head" data-sender-identity={hasSenderIdentity || undefined}>
       <div className="log-turn__identity"><div className="log-turn__title">{heading}{badges}</div>{time}</div>
       {actions}{details}{feedback}
     </div>
-    {metadata}{children}
+    {bodyFirst ? null : <>{metadata}{children}</>}
   </>
 }
 
-export function ConversationSpeechCard({ sender, senderIdentity, renderBody, ...slots }: MessageCardSlots & MessageCardBody & {
-  sender: ReactNode; senderIdentity: ReactElement | null
+export function ConversationSpeechCard({ sender, senderIdentity, renderBody, bodyFirst, ...slots }: MessageCardSlots & MessageCardBody & {
+  sender: ReactNode; senderIdentity: ReactElement | null; bodyFirst: boolean
 }) {
-  return <MessageCardFrame {...slots} hasSenderIdentity={senderIdentity !== null}
-    heading={<span className="log-turn__sender">{sender}{senderIdentity}</span>}>{renderBody()}</MessageCardFrame>
+  return <MessageCardFrame {...slots} bodyFirst={bodyFirst} hasSenderIdentity={senderIdentity !== null}
+    heading={sender || senderIdentity ? <span className="log-turn__sender">{sender}{senderIdentity}</span> : null}>{renderBody()}</MessageCardFrame>
 }
 
 /** The owning process step supplies the heading; body actions and provenance keep their original owners. */

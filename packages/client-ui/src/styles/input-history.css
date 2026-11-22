@@ -23,6 +23,6 @@
 .input-history .log-turn__actions { flex-wrap: wrap; min-width: 0; }
 .input-history .composer-mailbox__navigation-feedback { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
 .input-history .log-turn__head { grid-template-columns: minmax(0, 1fr) auto auto; }
-.input-history .log-turn__head > .log-turn__actions { grid-column: 1 / -1; grid-row: 2; margin-left: 0; }
+.input-history .log-turn:not([data-body-first]) > .log-turn__head > .log-turn__actions { grid-column: 1 / -1; grid-row: 2; margin-left: 0; }
 .input-history .log-turn__head .conversation-input-details__toggle { grid-column: 3; }
-.input-history .log-turn__head .conversation-input-details__body { grid-row: 3; }
+.input-history .log-turn:not([data-body-first]) > .log-turn__head .conversation-input-details__body { grid-row: 3; }

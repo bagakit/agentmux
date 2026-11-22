@@ -51,8 +51,8 @@ export type ConversationMessageProps = {
   showInputSource?: boolean
   /** Original record title: system disclosure heading or compact Provider speech context. */
   recordTitle?: string
-  /** A compact record face, without changing ordinary conversation defaults. */
-  compact?: boolean
+  /** A compact speech record can start with its original body before the controls. */
+  compact?: boolean | 'body-first'
   /** An exact process step already supplies the record heading; retain this body and its original actions. */
   processContent?: boolean
   /** Presentation continuity for an exact same-author progress group; not a record association. */
@@ -208,10 +208,11 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 /** A readable message, shared by Activity, native history and Gallery. The host owns identity
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
-  active = true, sendReceipt = false, compact = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, messageActions, located = false, copyText, onCopy, copyInParent = false,
+  active = true, sendReceipt = false, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, messageDetails, messageStatus, renderSubmissionOriginal, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
+  const compact = Boolean(compactLayout)
   const nativeCollaboration = explicitNativeCollaboration ?? recordedSpeaker?.nativeCollaboration
   const platform = useClientUiPlatform()
   const selfLabel = useConversationToolLabels().self ?? 'You'
@@ -250,6 +251,7 @@ export function ConversationMessage({
     ? { caption: `External channel · ${speaker.external.actor.application.domain}`, title: `Original external conversation: ${speaker.external.externalConversationId}` }
     : inputSource ? describeConversationInputSource(inputSource) : undefined
   const isSystemContext = speaker?.role === 'system'
+  const bodyFirst = compactLayout === 'body-first' && !isSystemContext && !processContent && !nativeCollaboration
   const rawSystemSummary = isSystemContext ? parts.find(part => part.kind === 'text')?.text.slice(0, 240).replace(/\s+/gu, ' ').trim() : undefined
   const isIncoming = speaker?.role === 'human' || speaker?.role === 'external' || isPeerAgent
   const inputMarkdown = isIncoming || recordedIdentity && speaker?.role === 'unknown'
@@ -424,6 +426,7 @@ export function ConversationMessage({
         {processContent && recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
         {detailsOnlyMetadata ? senderIdentity : null}
+        {bodyFirst && recordedUnknown && !inputSource ? <dl className="conversation-input-details__facts"><dt>Recorded author</dt><dd>Not recorded</dd></dl> : null}
         {inlineA2AProtocol && metadataInDetails && metadata && detailSourceLabels
           ? <div className="conversation-input-details__sources">{metadata}{detailSourceLabels}</div>
           : <>{metadataInDetails ? metadata : null}{detailSourceLabels}</>}
@@ -439,6 +442,7 @@ export function ConversationMessage({
     <ContentCopyIntentContext.Provider value={messageCopy.cancelPreparation}><div
       className={primaryNotice || moteNotice ? "conversation-a2a-notice" : "log-turn"}
       data-compact={compact || undefined}
+      data-body-first={bodyFirst || undefined}
       data-send-receipt={sendReceipt || undefined}
       data-process-content={processContent || undefined}
       data-native-collaboration={nativeCollaboration ? true : undefined}
@@ -477,8 +481,8 @@ export function ConversationMessage({
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
         : isSystemContext ? <SystemRecordCard {...card} identity={readingIdentity} title={recordTitle || '系统记录'} summary={detailsOnlyMetadata ? undefined : systemSummary} hasContent={hasContent} />
         : processContent ? <ConversationProcessCard {...card} />
-        : <ConversationSpeechCard {...card} senderIdentity={detailsOnlyMetadata ? null : senderIdentity} sender={
-          <span className="log-turn__who">{recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
+        : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} senderIdentity={detailsOnlyMetadata ? null : senderIdentity} sender={
+          bodyFirst && recordedUnknown ? null : <span className="log-turn__who">{recordedUnknown ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.packet?.name ?? prefix.sourceLabel : displayName}</span>
         } />}
       {messageTiming}
       {inlineA2AProtocol ? <div ref={protocolPanelHost} className="conversation-a2a-panel-slot" /> : null}
