@@ -310,8 +310,8 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription'], code)
   optionalInputEpoch(p.inputEpoch)
   const work = p.moteWork === undefined ? undefined : parseMoteScheduledWork(p.moteWork)
-  if (p.subscription !== undefined) {
-    parseSavedScheduleSubscription(p.subscription, code)
+  const subscription = p.subscription === undefined ? undefined : parseSavedScheduleSubscription(p.subscription, code)
+  if (subscription) {
     parseSchedulePluginTiming({ calendar: p.calendar, everyMs: p.everyMs }, code)
     if (work && work.kind !== 'internal' || p.managedSource !== undefined || p.taskSource !== undefined || p.checkIn !== undefined || p.afterMs !== undefined)
       invalid('A subscription must retain its original recurring Agent schedule.', code)
@@ -408,7 +408,7 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   if (p.taskSource !== undefined) {
     parseProgressTaskSource(p.taskSource, code)
   }
-  return structuredClone(p) as ContinuousProgressLoop
+  return structuredClone(subscription ? { ...p, subscription } : p) as ContinuousProgressLoop
 }
 /** Original Feature source shape, shared by public progress arguments and records. */
 export function parseProgressTaskSource(value: unknown, code: 'INVALID_CONTROL_REQUEST' | 'CONTROL_PROTOCOL_ERROR' = 'INVALID_CONTROL_REQUEST'): Exclude<import('./continuous-progress-scheduler.js').ContinuousProgressTaskSource, { kind: 'goal' }> {
@@ -438,11 +438,11 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
     const catalog = rpcRecord(value, ['definitions', 'issues', 'executionScope'], code)
     if (catalog.executionScope !== 'connected-host' || !Array.isArray(catalog.definitions) || !Array.isArray(catalog.issues))
       invalid('Schedule catalog coverage is unconfirmed.', code)
-    catalog.definitions.forEach(entry => parseScheduleCatalogEntry(entry, code))
+    const definitions = catalog.definitions.map(entry => parseScheduleCatalogEntry(entry, code))
     catalog.issues.forEach(issue => string(issue, code))
-    return catalog as ScheduleResultMap[M]
+    return { ...catalog, definitions } as ScheduleResultMap[M]
   }
-  const p = rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code)
+  const p = { ...rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code) }
   if (p.executionScope !== 'connected-host') invalid('The schedule execution scope is unconfirmed.', code)
   let moteScope: MoteScheduleScope | undefined
   let listScope: ExplicitScheduleList | undefined
@@ -462,8 +462,8 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
       moteScope = parseMoteScheduleScope(p.moteScope, code)
     }
     if (!Array.isArray(p.schedules) || p.schedules.length > 4096) invalid('Schedule results must be bounded.', code);
-    (p.schedules as unknown[]).forEach(parseScheduleRecord)
-  } else if (p.schedule !== null || method !== 'schedule.inspect') parseScheduleRecord(p.schedule)
+    p.schedules = p.schedules.map(parseScheduleRecord)
+  } else if (p.schedule !== null || method !== 'schedule.inspect') p.schedule = parseScheduleRecord(p.schedule)
   if (method === 'schedule.inspect' && p.input !== undefined) {
     const reference = (p.schedule as ContinuousProgressLoop | null)?.lastInputRef
     if (!reference) invalid('Input observation requires its original saved schedule reference.', code)
