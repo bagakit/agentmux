@@ -69,14 +69,16 @@ it.each([false, true])('reads a complete native message on expansion and copies 
 
 it('preserves the record after a foreign Session receipt and retries only its exact original', async () => {
   const record = fixture(true), onTextRead = vi.fn()
-  const read = vi.spyOn(api.sessions, 'historyResource')
-    .mockImplementationOnce(async (_route, request) => ({ ...fragment(request), agentSessionId: 'other-session' }))
-    .mockImplementation(async (_route, request) => fragment(request))
+  let sourceSession = 'other-session'
+  const read = vi.spyOn(api.sessions, 'historyResource').mockImplementation(async (_route, request) =>
+    ({ ...fragment(request), agentSessionId: sourceSession }))
   await dom.render(card(record, onTextRead)); await toggle(true)
+  expect(read).toHaveBeenCalledOnce()
+  expect(onTextRead).not.toHaveBeenCalled()
   expect(dom.container.textContent).toContain('different Agent')
   expect(button('Copy original').disabled).toBe(true)
   expect(dom.container.querySelector('pre')).toBeNull()
-  expect(onTextRead).not.toHaveBeenCalled()
+  sourceSession = route.agentSessionId
   await act(async () => button('Retry complete text').click())
   expect(read).toHaveBeenCalledTimes(3)
   expect(dom.container.querySelector('pre')?.textContent).toBe('prefix\n' + wire)
