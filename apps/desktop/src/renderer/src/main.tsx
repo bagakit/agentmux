@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { DesktopClientUiProvider } from './components/DesktopClientUiProvider'
+import { DesktopLinkTitleProvider } from './lib/personal-link-preview'
 import { installUnobservedFailureReporter } from './lib/unobserved-failure'
 import { installFileDropGuard } from './lib/file-drop-guard'
 import { prepareRendererUpdate, reportUserDocumentSaveFailure, settleUserDocumentSaveFailure, useAppStore } from './store'
@@ -31,7 +32,7 @@ api.ui.onZoomCommand(command => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <DesktopClientUiProvider><App /></DesktopClientUiProvider>
+    <DesktopLinkTitleProvider><DesktopClientUiProvider><App /></DesktopClientUiProvider></DesktopLinkTitleProvider>
   </StrictMode>
 )
 

@@ -206,6 +206,7 @@ export async function createConnectionServices(options: { directory: string | un
       review: async (input, context) => (await ensure()).moteChat!.review(input, context)
     } satisfies MoteChatPort } : {}),
     connections: {
+      linkPreview: async (input, context) => (await ensure()).connections.linkPreview(input, context),
       ...(options.bindings ? { api: {
         identities: async (input, context) => (await ensure()).connections.api!.identities(input, context),
         request: async (input, context) => (await ensure()).connections.api!.request(input, context),

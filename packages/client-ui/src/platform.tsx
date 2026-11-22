@@ -77,6 +77,14 @@ export type ClientUiPlatform = ClientUiOverlayHost & {
   renderBrowserSelectionImage?(input: BrowserSelectionImageInput): ReactNode
 }
 
+export type PersonalLinkTitleReader = {
+  matches(url: string): boolean
+  read(url: string): Promise<{ title: string } | { issue: string }>
+}
+/** Host-scoped optional presentation. Ordinary Markdown and drafting have no reader. */
+export const PersonalLinkTitleContext = createContext<PersonalLinkTitleReader | undefined>(undefined)
+export const usePersonalLinkTitleReader = () => useContext(PersonalLinkTitleContext)
+
 const PlatformContext = createContext<ClientUiPlatform | null>(null)
 
 export function useConversationToolLabels(): ConversationToolLabels {

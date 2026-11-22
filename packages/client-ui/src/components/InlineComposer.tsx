@@ -11,7 +11,8 @@ import { splitPastedImageReferences } from '../lib/pasted-image-reference.js'
 import { composerKeywordMatches } from '../lib/composer-keywords.js'
 import { encodeSemanticReference, expandSemanticReferences, parseComposerDraft, selectedImageReference, type ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
 import { createSemanticIconElement } from '../theme/icon-sprite.js'
-import { useClientUiPlatform, type ClientUiPlatform } from '../platform.js'
+import { useLinkTitlePreview } from '../lib/link-title-preview.js'
+import { useClientUiPlatform, usePersonalLinkTitleReader, type ClientUiPlatform } from '../platform.js'
 import { ConversationImageCollection } from './ConversationImageCollection.js'
 import { uniqueImageReferences, type ConversationImageReference } from '../lib/conversation-image-references.js'
 import { SemanticIcon } from '../theme/icons.js'
@@ -257,6 +258,7 @@ export type InlineComposerProps = {
   insertionRef?: Ref<ComposerInsertionHandle>
   onActivateReference?: (reference: ComposerSemanticReference) => void
   onActivateLink?: ClientUiPlatform['activateComposerLink']
+  previewLinks?: boolean
   // 要在正文里加下划线的识别词。每次渲染都可能是新数组，而扩展只装一次——所以下面读的是
   // `latest.current`，绝不把它捕进闭包（否则改了设置编辑器不跟着变）。
   keywords?: readonly string[]
@@ -305,6 +307,12 @@ function PresentedInlineComposer(props: InlineComposerProps) {
   const historyOrigin = useRef<{ editor: Editor; state: EditorState; draft: string } | null>(null)
   const latest = useRef(props)
   latest.current = props
+  const titleReader = usePersonalLinkTitleReader()
+  const linkPreview = useLinkTitlePreview(props.previewLinks ? titleReader : undefined, props.active !== false, props.value)
+  const latestPreview = useRef(linkPreview.read)
+  latestPreview.current = linkPreview.read
+  const canPreview = useRef(Boolean(props.previewLinks && titleReader))
+  canPreview.current = Boolean(props.previewLinks && titleReader)
   const extensions = useMemo(() => composerExtensions(
     (reference) => latest.current.onActivateReference?.(reference),
     () => latest.current.keywords ?? [],
@@ -322,6 +330,18 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': latest.current['aria-label'], 'data-placeholder': latest.current.placeholder },
     handleKeyDown: (view: any, event: KeyboardEvent) => {
       if (view.composing || event.isComposing || event.keyCode === 229) return false
+      if (canPreview.current && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey &&
+        event.code === 'KeyP' && view.state.selection.empty) {
+        const position = view.state.selection.from
+        const dom = view.domAtPos(position)
+        const element = dom.node.nodeType === 1 ? dom.node.childNodes[dom.offset] ?? dom.node : dom.node
+        const link = (element.nodeType === 1 ? element as Element : element.parentElement)?.closest('[data-composer-link]')
+        const url = link && parseHttpLinkUrl(link.getAttribute('data-composer-link')!)
+        if (url && view.dom.contains(link) && latestPreview.current(url)) {
+          event.preventDefault()
+          return true
+        }
+      }
       const before = view.state.doc.cut(0, view.state.selection.from)
       latest.current.onKeyDown(event, documentDraft(before.toJSON()).length, view.state.selection.empty)
       return event.defaultPrevented
@@ -330,12 +350,14 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       click: (view: Editor['view'], event: MouseEvent) => {
         const { active, onActivateLink } = latest.current
         // Plain clicks, selection gestures and composition stay with the native editor.
-        if (!onActivateLink || active === false || event.button !== 0 || event.shiftKey || event.altKey ||
-          !(event.metaKey || event.ctrlKey) || view.composing || composition.current || !view.state.selection.empty) return false
+        const inspectTitle = event.altKey && !event.metaKey && !event.ctrlKey && latest.current.previewLinks
+        const openLink = !event.altKey && Boolean(event.metaKey || event.ctrlKey) && onActivateLink
+        if ((!inspectTitle && !openLink) || active === false || event.button !== 0 || event.shiftKey ||
+          view.composing || composition.current || !view.state.selection.empty) return false
         const link = (event.target as Element | null)?.closest?.('[data-composer-link]')
         if (!link || !view.dom.contains(link)) return false
         const url = parseHttpLinkUrl(link.getAttribute('data-composer-link')!)
-        if (!url || !onActivateLink(url, event)) return false
+        if (!url || !(inspectTitle ? latestPreview.current(url) : openLink && openLink(url, event))) return false
         event.preventDefault()
         return true
       },
@@ -543,6 +565,10 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     <ComposerReferenceActivation.Provider value={props.onActivateReference}><ComposerDraftEditable.Provider value={!props.disabled}><ComposerImageReader.Provider value={props.readPastedImage}><ConversationImageCollection references={imageReferences} readImage={props.readPastedImage}>
       <EditorContent editor={editor} />
     </ConversationImageCollection></ComposerImageReader.Provider></ComposerDraftEditable.Provider></ComposerReferenceActivation.Provider>
+    {linkPreview.reading ? <div className="composer-link-title" role="status">
+      <span title={linkPreview.reading.url}>{'pending' in linkPreview.reading ? 'Reading document title…' : 'title' in linkPreview.reading ? linkPreview.reading.title : linkPreview.reading.issue}</span>
+      <button type="button" className="small-button" aria-label="Dismiss document title" onClick={linkPreview.dismiss}><SemanticIcon name="action.close" size={12} /></button>
+    </div> : null}
     {!editor && props.value ? <span className="composer__editor-fallback">{props.value}</span> : null}
   </div>
 }

@@ -324,7 +324,7 @@ function Block({ node, context, path, topLevel = false }: { node: BlockNode; con
     const content = node.children.filter(child => child.kind !== 'text' || child.text.trim())
     const link = content.length === 1 && content[0]?.kind === 'link' ? content[0] : null
     const target = link ? resolveLink(link, context) : null
-    if (link && target?.kind === 'http' && textOnlyLinkLabel(link.children)) return <ConversationLinkCard url={target.url} href={link.href} label={inlineLabel(link.children)} open={context.openHttpLink} />
+    if (link && target?.kind === 'http' && textOnlyLinkLabel(link.children)) return <ConversationLinkCard url={target.url} href={link.href} label={inlineLabel(link.children)} open={context.openHttpLink} visible={context.visible} />
   }
   if (node.kind === 'paragraph') {
     const align = node.align ? { 'data-align': node.align } : {}

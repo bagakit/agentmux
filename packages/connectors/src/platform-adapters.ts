@@ -1,6 +1,7 @@
 import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionAdapter } from './connection-host.js'
 import { FeishuPublicationAdapter } from './adapters/feishu/publication.js'
+import { createFeishuLinkPreview } from './adapters/feishu/link-preview.js'
 import { FEISHU_ENROLLMENT_PROTOCOL } from './adapters/feishu/enrollment-protocol.js'
 import { DISCORD_PUBLICATION, prepareDiscordPublication } from './adapters/discord/render.js'
 import { readDiscordActor } from './adapters/discord/profile.js'
@@ -27,6 +28,7 @@ export function createBuiltinConnectionAdapters(): readonly ConnectionAdapter[] 
   })
   const adapter: ConnectionAdapter = {
     adapterId: 'feishu',
+    linkPreview: createFeishuLinkPreview(),
     api: { description: FEISHU_API_DESCRIPTION, validate: validateFeishuApiRequest, request: async (...input) => (await feishu()).api.request(...input) },
     setClientRetention: read => { feishuRetention = read },
     releaseConnection: connectionId => feishuAdapter?.releaseConnection(connectionId),

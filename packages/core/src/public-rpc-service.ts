@@ -1847,6 +1847,18 @@ export class AgentMuxRpcService {
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
         return parseConnectionResult(method, { ownership: this.ports.connections ? 'local' : this.ports.forwardControl ? 'forwarded' : 'unavailable' }, input) as unknown as AgentMuxRpcResult<M>
       }
+      if (method === 'connection.link-preview') {
+        if (caller || context.caller || context.routeDelegation || context.principal?.kind !== 'user' || !context.principal.id ||
+          context.transport !== 'unix' || !context.runtimeFence)
+          throw new AgentMuxError('Personal link previews require this local authenticated user and the exact connector Host.', 'CONTROL_PERMISSION_DENIED')
+        const linkPreview = this.ports.connections?.linkPreview
+        if (!linkPreview) throw new AgentMuxError('Personal link previews are unavailable on this Host.', 'CONTROL_UNAVAILABLE')
+        const assertCurrent = async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context) }
+        await assertCurrent()
+        const result = await linkPreview(input as import('./connection-link-preview.js').LinkPreviewInput, { userId: context.principal.id, assertCurrent })
+        await assertCurrent()
+        return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+      }
       if (isConnectionCredentialMethod(method)) {
         if (caller || !context.runtimeFence) throw new AgentMuxError('Credential administration requires the original person/device and exact Runtime owner.', 'CONTROL_PERMISSION_DENIED')
         if (method === 'connection.credential.store' && context.transport !== 'unix' && context.transport !== 'relay') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')

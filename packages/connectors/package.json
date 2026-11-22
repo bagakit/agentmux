@@ -10,6 +10,7 @@
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./adapters/feishu": { "types": "./dist/adapters/feishu/index.d.ts", "import": "./dist/adapters/feishu/index.js" },
+    "./adapters/feishu/document-link": { "types": "./dist/adapters/feishu/document-link.d.ts", "import": "./dist/adapters/feishu/document-link.js" },
     "./adapters/discord": { "types": "./dist/adapters/discord/index.d.ts", "import": "./dist/adapters/discord/index.js" },
     "./adapters/telegram": { "types": "./dist/adapters/telegram/index.d.ts", "import": "./dist/adapters/telegram/index.js" }
   },

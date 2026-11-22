@@ -329,6 +329,12 @@ async function main(): Promise<number> {
       if (owner.runtimeId !== invocation.hostingRuntimeId) throw new AgentMuxError('This endpoint is not the original receiver hosting Runtime. Retain its original endpoint, Runtime and operation; no action was rerouted.', 'RUNTIME_OWNER_MISMATCH')
       callOptions = { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } }
     }
+    if (method === 'connection.link-preview') {
+      const { ownership } = await client.call('connection.owner.inspect', {})
+      if (ownership !== 'local') throw new AgentMuxError('Select the original local connector endpoint.', 'CONTROL_UNAVAILABLE')
+      const { owner } = await client.call('runtime.owner.identity', {})
+      callOptions = { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } }
+    }
     if (method === 'space.commit') {
       try { invocation.params.graph = JSON.parse(await readStdin()) }
       catch { throw new AgentMuxError('A spatial graph JSON object is required on stdin.', 'INVALID_CLI_ARGUMENT') }

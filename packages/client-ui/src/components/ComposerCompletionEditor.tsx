@@ -134,7 +134,7 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
     if (group) group.push(item); else groups.set(key, [item])
   }
   return <div ref={shell} className="composer-completion-editor" data-completion-open={open || undefined}>
-    <InlineComposer {...editorProps} onActivateLink={platform.activateComposerLink} completionConfig={config} insertionRef={editorHandle} onSelectionChange={selectionChanged}
+    <InlineComposer {...editorProps} onActivateLink={platform.activateComposerLink} previewLinks completionConfig={config} insertionRef={editorHandle} onSelectionChange={selectionChanged}
       keywords={config.keywords ? promptKeywords.map(item => item.text) : []}
       onKeyDown={(event, position, empty) => {
         if (empty && suggestionKeyDown(event)) return

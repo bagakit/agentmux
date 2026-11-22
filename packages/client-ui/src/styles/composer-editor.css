@@ -162,6 +162,8 @@
 .composer { --composer-input-max: calc(4lh + var(--composer-input-pad-top) + var(--composer-input-pad-bottom)); --composer-input-pad-top: var(--sp-4); --composer-input-pad-bottom: var(--sp-1); }
 .composer__editor .tiptap { position: relative; width: 100%; height: var(--composer-input-height, auto); min-height: calc(1lh + var(--composer-input-pad-top) + var(--composer-input-pad-bottom)); max-height: var(--composer-input-max); overflow-y: auto; padding: var(--composer-input-pad-top) var(--sp-5) var(--composer-input-pad-bottom); outline: 0; color: var(--text); font-size: var(--fs-meta); line-height: 1.45; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer__editor .tiptap p { margin: 0; }
+.composer-link-title { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) var(--sp-5); color: var(--text-2); font-size: var(--fs-meta); }
+.composer-link-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /*
  * placeholder 只在真正 empty 时显示。判据从 JS 侧 props.value 的空/非空派生成
  * .composer__editor[data-empty='true'],CSS 只做样式激活,不做判据。

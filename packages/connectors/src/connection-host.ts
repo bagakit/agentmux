@@ -1,4 +1,5 @@
 import { connectionApplicationScope, sameConnectionApplication } from '@agentmux/core/connections'
+import { ConnectionLinkPreview } from './link-preview.js'
 import { ApplicationAccessHost } from './application-access.js'
 import { parseConnectionDeletionParams, parseConnectionDeletionResult, type ConnectionDeleteInput, type ConnectionDeleteOperation } from '@agentmux/core/connections'
 import { ConnectionSetupHost } from './connection-setup.js'
@@ -34,6 +35,7 @@ export interface ConnectionAdapter {
   /** Release cached clients only; already admitted requests retain their original lifetime. */
   releaseConnection?(connectionId: string): void
   close?(): void
+  readonly linkPreview?: import('./link-preview-adapter.js').LinkPreviewAdapter
   readonly channelProfiles?: ChannelProfileAdapter
   readonly api?: import('./connection-api-adapter.js').ConnectionApiAdapter
   readonly profile?: import('./connection-profile-adapter.js').ConnectionProfileAdapter
@@ -60,6 +62,9 @@ function unavailable(reason: 'credential-missing' | 'credential-format-unsupport
 }
 /** Optional original Host owner. Configuration and its operation receipt commit in one SQLite transaction. */
 export class ConnectionHost implements ConnectionPort {
+  private linkPreviewOwner?: ConnectionLinkPreview
+  readonly linkPreview: import('@agentmux/core/connections').LinkPreviewPort = (input, context) =>
+    (this.linkPreviewOwner ??= new ConnectionLinkPreview(this)).call(input, context)
   readonly receiver: ConnectionReceiverPort
   receiverControl?: ConnectionReceiverControl | undefined
   readonly applicationAccess: ApplicationAccessHost
@@ -497,6 +502,7 @@ export class ConnectionHost implements ConnectionPort {
   close(): void {
     if (this.closed) return
     this.closed = true; this.channelProfileAbort.abort(); this.metadataListeners.clear()
+    this.linkPreviewOwner?.close()
     try { this.profileHost?.close(); this.setupHost?.close(); this.enrollmentHost?.close(); this.closeRoomDiscovery() }
     finally {
       for (const adapter of this.adapters.values()) this.releaseAdapterResources(adapter)
