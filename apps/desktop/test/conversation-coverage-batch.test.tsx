@@ -218,6 +218,18 @@ function controlledPaint() {
   })
 }
 
+async function openBeforeRangeCoverage(f: Awaited<ReturnType<typeof fixture>>) {
+  const paint = controlledPaint()
+  await f.activity()
+  await wait(() => {
+    const reader = inspectConversationConsumers(f.reference).consumers[0]
+    expect(reader).toMatchObject({ accepted: { recordCount: 100 }, watch: { bound: true }, inFlight: false, dirty: false })
+    expect(reader?.accepted?.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+    expect(f.calls).toEqual([{ limit: 100 }])
+  })
+  return paint
+}
+
 it.each(['earlier', 'newer'] as const)('a real %s gesture has priority before optional ruler coverage', async direction => {
   const f = await fixture({ total: 150 }), paint = controlledPaint()
   const inspect = vi.mocked(api.conversation.readAgentConversation)
@@ -295,20 +307,35 @@ it.each(['coverage', 'user direction'] as const)('live invalidation respects who
   const sample = () => inspectConversationConsumers(f.reference).consumers[0]!
   let hold!: () => void, completedCoverage = 0, signal: AbortSignal | undefined
   const held = new Promise<void>(resolve => { hold = resolve })
-  closes.push(hold)
+  let releaseEpoch!: () => void, reopening = false, openingCursor: string | undefined
+  const epoch = new Promise<void>(resolve => { releaseEpoch = resolve })
+  closes.push(hold, releaseEpoch)
+  const readCaptured = f.store.readCapturedHistory.bind(f.store)
+  vi.spyOn(f.store, 'readCapturedHistory').mockImplementation(async (...args) => {
+    if (reopening) await epoch
+    return readCaptured(...args)
+  })
   read.mockImplementation(async (...args) => {
+    const reopenedHead = !!args[0].nativeSource && !args[0].cursor && !args[0].view
+    if (reopenedHead) reopening = true
     const page = await original(...args)
+    if (reopenedHead) {
+      openingCursor = page.coverage.find(row => row.source.kind === 'captured')?.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+      releaseEpoch()
+    }
     if (args[0].preserveCurrent && page.window.complete) {
       completedCoverage++
       if (completedCoverage === 1) { signal = args[1]?.signal; await held }
     }
     return page
   })
-  await f.activity()
+  const paint = await openBeforeRangeCoverage(f)
+  await paint(); await paint()
   await wait(() => {
     expect(completedCoverage).toBe(1)
     expect(sample()).toMatchObject({ accepted: { recordCount: 100 }, watch: { bound: true } })
   })
+  expect(signal?.aborted).toBe(false)
   const accepted = sample().accepted!, heldCalls = read.mock.calls.length
   if (owner === 'user direction') {
     const feed = foldedReadingGeometry(f.host)
@@ -330,6 +357,9 @@ it.each(['coverage', 'user direction'] as const)('live invalidation respects who
   } else {
     await wait(() => expect(f.host.textContent).toContain('Original independent append'))
     expect(signal?.aborted).toBe(true)
+    expect(openingCursor).toBeTruthy()
+    expect(read.mock.calls.some(([input]) => input.cursor === openingCursor)).toBe(true)
+    expect(sample().error).toBeNull()
     expect(sample().accepted?.id).not.toBe(accepted.id)
     await act(async () => hold())
   }
@@ -507,7 +537,12 @@ it('a full captured-only window continues on upward reading and retains its visi
 
 it('opposite intent and hiding cancel the remaining read-ahead pages without replaying the batch', async () => {
   const f = await fixture({ total: 1000, process: true })
-  await f.activity(); await wait(() => { expect(f.calls).toHaveLength(3); expect(inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]?.loading).toBe(false) })
+  const paint = await openBeforeRangeCoverage(f)
+  for (const count of [200, 300]) {
+    await paint(); await paint()
+    await wait(() => expect(inspectConversationConsumers(f.reference).consumers[0]).toMatchObject({ accepted: { recordCount: count }, loading: false }))
+  }
+  expect(f.calls).toHaveLength(3)
   const feed = foldedReadingGeometry(f.host)
   f.block(3)
   await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
