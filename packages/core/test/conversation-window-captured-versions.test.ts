@@ -31,7 +31,7 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
 it('an older page keeps the live version of a captured record the window already accepted', async () => {
   const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'original-0', sessionId: 'native-main', message: { role: 'user', content: 'Native body' } }])); closes.push(f.close)
   const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, f.session)
-  const client = new AgentMuxClient({ store }); closes.push(() => client.dispose())
+  const client = f.createClient(() => new AgentMuxClient({ store })); closes.push(() => client.dispose())
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, input = { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }
   const write = (index: number, status: 'streaming' | 'complete' = 'complete', content = 'Captured body ' + index) => store.applyTimelineMutation({ type: 'upsert', agentSessionId: ref.agentSessionId,
     item: { id: 'captured-' + index, agentSessionId: ref.agentSessionId, kind: 'tool_call', source: 'native-hook', status, title: 'Task', content, createdAt: index + 1, updatedAt: index + 1 } })
