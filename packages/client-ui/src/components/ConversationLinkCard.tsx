@@ -14,13 +14,17 @@ export function ConversationLinkCard({ url, href, label, open, visible = true }:
   const target = new URL(url)
   const authored = Boolean(label.trim() && label.trim() !== href && label.trim() !== url)
   const title = observed ?? (authored ? label : target.host)
+  const destination = authored ? url : label || href
   return <div className="md-link-card" data-reading-find-block>
     <button type="button" className="md-link md-link-card__open" title={url} aria-label={`Open ${title}`} onClick={event => open(url, {
       metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, clientX: event.clientX, clientY: event.clientY
     })}>
       <span className="md-link-card__mark" aria-hidden="true"><SemanticIcon name="object.browser" size={18} /></span>
       <span className="md-link-card__text"><span className="md-link-card__title" data-reading-find-exclude={authored && !observed ? undefined : true}>{title}</span>
-        <span className="md-link-card__destination" data-reading-find-boundary={authored && !observed ? true : undefined}>{observed ? label || href : authored ? url : label || href}</span></span>
+        <span className="md-link-card__destination" data-reading-find-boundary={authored && !observed ? true : undefined}>
+          {observed && authored ? <><span data-reading-find-boundary>{label}</span><span data-reading-find-exclude> · </span>
+            <span data-reading-find-boundary>{destination}</span></> : destination}
+        </span></span>
       <SemanticIcon name="action.open-external" size={14} className="md-link-card__arrow" aria-hidden="true" />
     </button>
     <div className="md-link-card__footer" data-reading-find-boundary>
