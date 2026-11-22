@@ -73,9 +73,10 @@ authorization, thread export, or direct input.
 
 After reading the original received message, reply with `agent send --reply-source
 MID --text TEXT` or the equivalent complete JSON input. Core derives the exact
-reverse participant, key, Run and thread from that verified source. No reverse network
-connection is required: `transport.state=outbox` confirms the worker's signed local
-outbox save, not delivery to the original sender. It is not a native input queue.
+reverse participant, Run and thread from that source. A same-Core reply uses the
+original peer's Inbox. A cross-Runtime reply saves a signed Outbox using the original
+peer's key, without requiring a return connection. `transport.state=outbox` confirms
+the local signed save. Read the original outcome before continuing an uncertain send.
 Record a question or escalation with `message dispatch report --source-message MID
 --reply-message REPLY --kind question|escalation` after saving its actual reply.
 A remote worker receives `kind=dispatch-event-submission`: its own signed fact is
