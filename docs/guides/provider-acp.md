@@ -25,6 +25,8 @@ Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早
 
 原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，原 prompt 回包报告该次请求的终态。原生拒绝或 JSON-RPC 错误会留下已有输出及失败状态。AGY Terminal 的托管输入用括号粘贴传送多行正文，PTY 回执记录字节投递。
 
+使用 Antigravity **Terminal** 时，从 Message Tool 直接发送会把输入提交到当前终端，AGY 仍按自身的 **Queued Messages** 设置处理。AGY 若在已排队消息旁提示 `Alt+M to send immediately`，按原终端显示的快捷键提交该条消息。经常需要把新消息加入当前回合时，可在 AGY 的 `/config` 中将 **Queued Messages** 改为 **Send Immediately**。等待回执时可以先核对原终端的队列和原生对话的输入记录，避免重复提交。[Steer 与 Provider 输入能力](../design/behavior/agent-capabilities-and-messaging.md#steer-与-provider-输入能力)
+
 Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
 AGY 的原始拒绝或取消可以用 `amux agent input inspect --input FILE` 查询。传入原输入 key，回执对应原 ACP 请求。普通 `end_turn` 仍可能伴随上游执行失败。
