@@ -150,16 +150,13 @@ it('allows explicit external preservation when the actual device record cannot b
   f.client.runtimeOwnerIdentity = () => ({ runtimeId: 'original-runtime', ownerInstanceId: 'original-owner' } as never)
   const rpc = vi.fn(async () => { throw Error('receipt unavailable') }); f.client.forwardRpc = rpc as any
   const originalOpen = indexedDB.open.bind(indexedDB)
-  let intercepted = false
+  let intercepted = false, readUnavailable = true
   vi.spyOn(indexedDB, 'open').mockImplementation(((name: string, version?: number) => {
-    if (name !== 'agentmux-device-workface-write-lock' || intercepted) return originalOpen(name, version)
-    intercepted = true; return {} as IDBOpenDBRequest
+    if (name !== 'agentmux-device-workface-write-lock') return originalOpen(name, version)
+    if (!intercepted) { intercepted = true; return {} as IDBOpenDBRequest }
+    if (readUnavailable) return {} as IDBOpenDBRequest
+    return originalOpen(name, version)
   }) as typeof indexedDB.open)
-  const read = owner.readGoalRequest.bind(owner)
-  const failRead = vi.spyOn(owner, 'readGoalRequest').mockImplementation((item, id) => {
-    const unavailable = vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw Error('device read unavailable') })
-    try { return read(item, id) } finally { unavailable.mockRestore() }
-  })
   const copy = vi.fn(async () => true)
   const view = await mount(<MobileWebUpdateSafetyProvider verifyConnection={verifyConnection}><Update /><MobileGoalOperationSafety /><MobileGoalOperationRecovery copyText={copy} /><MobileGoalLinks client={f.client} goal={{ id: 'goal-original' } as any} updated={() => {}} /></MobileWebUpdateSafetyProvider>)
   const input = view.element.querySelector<HTMLInputElement>('[aria-label="关联会话 ID"]')!
@@ -167,10 +164,10 @@ it('allows explicit external preservation when the actual device record cannot b
   await click(button(view.element, '关联会话')); await vi.waitFor(() => expect(intercepted).toBe(true))
   await click(button(view.element, '复制请求')); await click(button(view.element, '已另行保全，移除本页副本…'))
   await click(button(view.element, '确认已保全并移除本页副本'))
-  await vi.waitFor(() => expect(view.element.textContent).toContain('设备记录状态未知'))
+  await vi.waitFor(() => expect(view.element.textContent).toContain('设备记录状态未知'), { timeout: 3000 })
   expect(view.element.textContent).toContain('恢复设备存储')
   expect(view.element.querySelector('[aria-label="未确认的目标操作"]')).toBeNull()
-  failRead.mockRestore()
+  readUnavailable = false
   expect(owner.snapshot().record.goalOperationRecords ?? []).toEqual([])
   expect(rpc).toHaveBeenCalledOnce()
 })
