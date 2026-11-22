@@ -7,7 +7,6 @@ import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { agentPromptCondition, agentPromptNotApplied, validateAgentPromptCondition } from '@agentmux/core/prompt-condition'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import { originalInputCanRejoin, projectInputReceipt } from '@agentmux/client-ui/input-receipt-projection'
-import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
 import { ClientDeliveryDiagnostics, startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { deliveryOutcome, errorMessage } from './delivery'
 import type { createLocalDrafts, PromptAttempt } from './local-drafts'
@@ -249,10 +248,10 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     const textKey = source?.key ?? key
     if (map.get(textKey) === original.draft) { map.set(textKey, ''); textDraft?.notify() }
   }
-  const confirmPrompt = (key: string, original: PromptAttempt, message = 'Core 已确认输入。') => {
+  const confirmPrompt = (key: string, original: PromptAttempt) => {
     if (!mounted.current || attempts.current.get(key) !== original) return
     original.phase = 'confirmed'
-    original.message = message
+    original.message = original.inputReceipt ? '' : 'Core 已确认输入。'
     delete original.logId
     // A receipt belongs to its captured operation, including after navigating elsewhere.
     clearOriginalText(key, original)
@@ -274,13 +273,13 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (receipt === original.inputReceipt && original.inputRequested === true) return true
     original.inputRequested = true
     original.inputReceipt = receipt
-    const summary = presentMessageDeliveryFailure({ error: null, inputReceipt: receipt, inputStopReceipt: input.stopReceipt })
     if (receipt.persistence === 'confirmed' && (receipt.status === 'terminal-confirmed' || receipt.status === 'admitted')) {
-      confirmPrompt(key, original, summary.state)
+      confirmPrompt(key, original)
       return true
     }
     original.phase = receipt.persistence === 'confirmed' && receipt.status === 'not-applied' ? 'rejected' : 'unknown'
-    original.message = `${summary.state} ${summary.action}`
+    // The live receipt supplies the explanation in both conversation and history.
+    original.message = ''
     void local.save(); redraw(value => value + 1)
     return true
   }

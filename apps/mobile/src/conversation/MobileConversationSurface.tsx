@@ -468,7 +468,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     const checkOnly = originalPromptNeedsCheck(original)
     const controlledManual = Boolean(original.manualInput && (receipt || original.phase === 'sending' || checkOnly))
     const log = original.logId ? diagnostics.get(original.logId) : undefined
-    const diagnostic = { error: failure ?? log?.record.error ?? original.message, logId: original.logId, log,
+    const diagnostic = { error: failure ?? log?.record.error ?? (original.message || undefined), logId: original.logId, log,
       inputReceipt: receipt, inputStopReceipt: original.manualInput?.stopReceipt, inputUnconfirmed: !receipt && checkOnly }
     if (!controlledManual && original.phase !== 'sending' && dismissed.has(signature) && !hasPendingAction(key, 'retry') && !hasPendingAction(key, 'stop')) {
       const summary = original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'
