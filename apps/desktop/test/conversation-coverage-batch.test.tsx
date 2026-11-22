@@ -508,10 +508,14 @@ it('a full captured-only window continues on upward reading and retains its visi
       title: 'Original input', content: `Captured original input ${n}`, status: 'complete', createdAt: n + 1, updatedAt: n + 1 } })
   await f.activity()
   const sample = () => inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]!
-  const button = () => f.host.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!
+  const button = () => f.host.querySelector<HTMLButtonElement>('button[title="Read earlier conversation and process records in the original sequence"]')
   for (let page = 0; page < 11; page++) {
-    await wait(() => expect(sample().loading).toBe(false))
-    await act(async () => button().click())
+    await wait(() => {
+      expect(sample().accepted?.recordCount).toBe((page + 1) * 100)
+      expect(sample().loading).toBe(false)
+      expect(button()?.disabled).toBe(false)
+    })
+    await act(async () => button()!.click())
   }
   await wait(() => { expect(sample().accepted?.recordCount).toBe(1200); expect(sample().loading).toBe(false) })
   const feed = f.host.querySelector<HTMLElement>('.activity-feed')!
@@ -624,15 +628,28 @@ async function seedRetained(f: Awaited<ReturnType<typeof fixture>>, captured: nu
   for (let index = 0; index < captured; index++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.reference.agentSessionId,
     item: { id: `captured-${index}`, agentSessionId: f.reference.agentSessionId, kind: 'assistant_message', source: 'native-hook',
       status: 'complete', title: 'Original captured answer', content: 'Original captured contribution', createdAt: index + 1, updatedAt: index + 1 } })
-  let snapshot!: ConversationWindowSnapshot
-  for (let page = 0; page < 6; page++) {
-    let assembly: ConversationWindowAssembly | undefined, cursor = page ? snapshot.window.navigation.older! : undefined
+  async function readFrame(cursor?: string): Promise<ConversationWindowSnapshot> {
+    let assembly: ConversationWindowAssembly | undefined
     for (;;) {
-      const packet = await api.conversation.readAgentConversation({ ...f.reference, processDetails: 'deferred', limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : {}) })
+      const packet = await api.conversation.readAgentConversation({ ...f.reference, processDetails: 'deferred', inputProjection: 'committed',
+        limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : {}) })
       const result = consumeConversationWindowPage(packet, assembly)
-      if (result.kind === 'complete') { snapshot = result.snapshot; break }
+      if (result.kind === 'complete') return result.snapshot
       assembly = result.pending; cursor = packet.nextCursor!
     }
+  }
+  let snapshot = await readFrame()
+  const originalView = snapshot.window.id
+  const opening = snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+  if (opening) {
+    expect(opening.continuation).toBeTruthy()
+    snapshot = await readFrame(opening.continuation!)
+    expect(snapshot.window.id).toBe(originalView)
+  }
+  for (let page = 1; page < 6; page++) {
+    expect(snapshot.window.navigation.older).toBeTruthy()
+    snapshot = await readFrame(snapshot.window.navigation.older!)
+    expect(snapshot.window.id).toBe(originalView)
   }
   return snapshot
 }
@@ -647,8 +664,9 @@ it.each([2, 1])('a real two-source retained window with %i slots protects both o
   const completed = f.packets.filter(packet => packet.complete).length
   const read = f.client.readAgentConversation.bind(f.client)
   const retries: Array<Parameters<typeof read>[0]> = []
+  const relativePages: Awaited<ReturnType<typeof read>>[] = []
   let interrupted = false
-  if (remaining === 2) vi.spyOn(f.client, 'readAgentConversation').mockImplementation((input, options) => {
+  if (remaining === 2) vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
     if (input.cursor && f.packets.filter(packet => packet.complete).length > completed) {
       retries.push(input)
       if (!interrupted) {
@@ -656,7 +674,9 @@ it.each([2, 1])('a real two-source retained window with %i slots protects both o
         throw new AgentMuxError('The exact remaining-capacity transport page failed', 'CONTROL_UNAVAILABLE')
       }
     }
-    return read(input, options)
+    const page = await read(input, options)
+    if (typeof page.update === 'object') relativePages.push(page)
+    return page
   })
   f.replay(seeded.window.view!)
   await f.render(Infinity)
@@ -669,13 +689,20 @@ it.each([2, 1])('a real two-source retained window with %i slots protects both o
   await pause()
   expect(f.current().hasMore).toBe(true); expect(f.current().error).toBeNull()
   if (remaining === 2) {
-    expect(retries[1]!.cursor).toBeTruthy(); expect(retries[1]!.limit).toBe(1)
+    expect(retries[1]!.cursor).toBe(retries[0]!.cursor); expect(retries[1]!.limit).toBe(1)
     expect(f.calls.slice(before)).toEqual([{ cursor: 'original-page:3', limit: 1 }])
     const newPackets = f.packets.slice(firstPacket), openingEnd = newPackets.findIndex(packet => packet.complete)
     const supplemental = newPackets.slice(openingEnd + 1)
-    expect(supplemental).toHaveLength(1 + Math.ceil((1200 - 1) / 100))
-    expect(supplemental[0]!.limit).toBe(1)
-    expect(supplemental.slice(1).every(packet => packet.limit === 100), 'Frozen transport continuation must not repeat the one-record source IO limit').toBe(true)
+    expect(supplemental.map(packet => [packet.limit, packet.complete])).toEqual([[1, false], [100, true]])
+    const update = { kind: 'relative', base: { id: seeded.window.id, revision: seeded.window.revision } }
+    expect(relativePages.map(page => page.update)).toEqual([update, update])
+    const entries = relativePages.flatMap(page => page.items)
+    expect(entries.filter(entry => entry.kind === 'base')).toEqual([
+      { kind: 'base', from: 0, count: 598 }, { kind: 'base', from: 598, count: 600 }
+    ])
+    expect(entries.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.original.item.id) : []).sort())
+      .toEqual(['captured-0', 'original-2'])
+    expect(entries).toHaveLength(4)
     expect(sourceRead.mock.calls.filter(([_id, input]) => input?.beforeFirstSequence !== undefined).map(([_id, input]) => input!.limit)).toEqual([1])
   } else {
     expect(f.calls).toHaveLength(before); expect(sourceRead.mock.calls.filter(([_id, input]) => input?.beforeFirstSequence !== undefined)).toHaveLength(0)
