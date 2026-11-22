@@ -1,4 +1,4 @@
-import { rename } from 'node:fs/promises'
+import { appendFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -9,6 +9,9 @@ import { consumeConversationWindowPage, projectConversationWindow, type Conversa
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { readCapturedHistoryOpening } from '../src/captured-history.js'
+import * as sessionDatabase from '../src/agent-session-database.js'
+import * as capturedImport from '../src/captured-history-import.js'
+import { capturedStorageRecords, writeCapturedLegacyFixture } from './helpers/captured-history-fixture.js'
 
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -68,21 +71,14 @@ it('opens one captured SQLite snapshot whose originals precede a late append and
   const { stream } = await f.write('updated-later', 2, 'Original captured version')
   const opening = vi.spyOn(f.store, readCapturedHistoryOpening)
   const captured = vi.spyOn(f.store, 'readCapturedHistory')
-  const owner = f.store as unknown as { prepareCapturedHistory(): Promise<unknown>; withCapturedRead(): Promise<unknown> }
-  const preparation = vi.spyOn(owner, 'prepareCapturedHistory'), transaction = vi.spyOn(owner, 'withCapturedRead')
   const provider = f.client.providers.get('claude'), readNative = provider.readSessionHistoryPage!.bind(provider)
-  let writePreparations = 0
   const native = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => {
-    const beforeWrites = preparation.mock.calls.length
     await f.write('late-captured', 3)
     await f.write('updated-later', 4, 'Later captured version')
-    writePreparations = preparation.mock.calls.length - beforeWrites
     return await readNative(input)
   })
 
   const first = await f.inspect(), cut = { kind: 'captured', epoch: stream.epoch, sequence: stream.sequence }
-  expect(transaction).toHaveBeenCalledTimes(1)
-  expect(preparation.mock.calls.length - writePreparations).toBe(1)
   expect(opening).toHaveBeenCalledExactlyOnceWith(f.ref.agentSessionId, 100)
   expect(captured).not.toHaveBeenCalled()
   expect(native).toHaveBeenCalledTimes(1)
@@ -158,4 +154,34 @@ it('opens the same captured cut when the first native page fails and keeps froze
     expect(opening).toHaveBeenCalledTimes(1)
   } finally { await rename(f.path + '.retained', f.path) }
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+})
+
+it('ready Captured uses one opening read for the cut and originals and leaves the preserved-file witness to the Unix reader', async () => {
+  const f = await publicCapturedOpening(), id = f.ref.agentSessionId
+  const legacy = await writeCapturedLegacyFixture(f.store.path, capturedStorageRecords(1, 12, id))
+  await f.write('first-confirmed', 1)
+  const witness = vi.spyOn(capturedImport, 'capturedFileWitness')
+  await appendFile(legacy.path, '\n')
+  const { stream } = await f.write('second-confirmed', 2)
+  const observations = () => witness.mock.calls.filter(([path]) => path === legacy.path).length
+  const writeObservations = observations()
+
+  const openDatabase = vi.spyOn(sessionDatabase, 'readCurrentSessionDatabase')
+  const opening = f.store[readCapturedHistoryOpening].bind(f.store)
+  const physical: Array<{ databases: number; witnesses: number }> = []
+  vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementation(async (...args) => {
+    const databases = openDatabase.mock.calls.length, witnesses = observations()
+    const result = await opening(...args)
+    physical.push({ databases: openDatabase.mock.calls.length - databases, witnesses: observations() - witnesses })
+    return result
+  })
+
+  const accepted = await f.inspect(), source = { kind: 'captured', epoch: stream.epoch }
+  expect(f.items(accepted).map(item => item.id)).toEqual(expect.arrayContaining(['original-native', 'first-confirmed', 'second-confirmed', legacy.target.id]))
+  expect(accepted.window.checkpoint.frontier.cuts).toContainEqual({ ...source, sequence: stream.sequence })
+  expect(accepted.coverage.find(coverage => coverage.source.kind === 'captured')).toMatchObject({
+    source, gaps: [{ code: 'CAPTURED_ORIGINAL_CHANGED_AFTER_HANDOVER' }]
+  })
+  expect.soft(physical, 'the actual ready opening must take the physical cut and originals in one committed SQLite read').toEqual([{ databases: 1, witnesses: 1 }])
+  expect.soft(writeObservations, 'a ready Captured write must not inspect the independently preserved original file').toBe(0)
 })
