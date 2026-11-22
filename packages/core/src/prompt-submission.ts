@@ -1118,10 +1118,12 @@ export class AgentPromptSubmissionCoordinator {
       const completionId = agentTurnCompletionIdentity(current)
       const ended = agentTurnEndBoundary(current) !== undefined
       const observedAt = Date.now()
+      const nativeTurnCut = current.promptCompletionAdmission?.submissionId === submissionId
+        ? current.promptCompletionAdmission.nativeTurnCut : nativeTurnCutAtInputClaim(current, observedAt)
       const next: AgentMuxStoredAgentSession = { ...invalidateAgentIdleEvidence(current), updatedAt: Math.max(current.updatedAt, observedAt), promptCompletionAdmission: {
         submissionId, inputKey: structuredClone(inputKey), ...(inputDispatch ? { inputDispatch: structuredClone(inputDispatch) } : {}),
         ...(completionId ? { completionId } : {}), ...(restoredFrom === undefined ? {} : { restoredFrom }),
-        nativeTurnCut: nativeTurnCutAtInputClaim(current, observedAt),
+        ...(nativeTurnCut ? { nativeTurnCut } : {}),
         ...(expectedFutureIntent ? { futureIntent: { ...expectedFutureIntent } } : {}), operationId, startByte, endByte, outputCursorBytes: run.latestOutputBytes,
         intent,
         acknowledged: false,
@@ -1262,7 +1264,6 @@ export class AgentPromptSubmissionCoordinator {
       }
     }
     let preparation: NonNullable<AgentMuxAgentSession['terminalPromptSubmission']>['prepare']
-    let preparationGeneration: number | undefined
     const verifyTransport = async (nativeSourceId: string | undefined, firstInputFence: boolean): Promise<void> => {
       const qualified = transportQualification
       if (qualified && (qualified.agentSessionId !== session.agentSessionId || !sameRun(qualified.run, session.run) ||
@@ -1299,15 +1300,17 @@ export class AgentPromptSubmissionCoordinator {
       try {
         const transportEvidence = provider.readPromptExecutionEvidence ? await provider.readPromptExecutionEvidence(nativeContext) : undefined
         await verifyTransport(transportEvidence?.sourceId, session.promptCompletionAdmission?.submissionId !== submissionId || !session.promptCompletionAdmission.frameRefresh)
-        const observation: { context: 'idle' | 'interruptible' | 'unavailable' } = { context: 'unavailable' }
         let frameRefresh = session.promptCompletionAdmission?.submissionId === submissionId
           ? session.promptCompletionAdmission.frameRefresh : undefined
-        if (plan.prepare.refresh) {
+        const joiningRefresh = frameRefresh && run.acceptedInputBytes !== null && run.acceptedInputBytes >= frameRefresh.inputByteRange.endByte
+        if (!joiningRefresh && transportEvidence?.terminalComposer !== 'empty') throw new AgentMuxError(
+          'The original native terminal composer is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
+        if (plan.prepare.refresh && (!frozenPreparation || frameRefresh)) {
           // Only this explicit intent authorizes native non-submitting refresh. The
           // restored grid remains owner-confirmed before any native redraw occurs.
           if (expectedCompletionId !== undefined) throw new AgentMuxError('Automatic admission cannot authorize native refresh.', 'INVALID_AGENT_PROMPT')
-          let resizeRevision = -1
-          await this.deps.screenEvidence.wait(session, run.latestOutputBytes, false, screen => {
+          let resizeRevision = frameRefresh?.resizeRevision ?? -1
+          if (!frozenPreparation) await this.deps.screenEvidence.wait(session, run.latestOutputBytes, false, screen => {
             resizeRevision = screen.geometryRevision
             return true
           }, { timeoutMs: 2_000, timeoutMessage: 'Native screen attributes are unconfirmed.',
@@ -1324,7 +1327,7 @@ export class AgentPromptSubmissionCoordinator {
           }
           // An acknowledged refresh at an older geometry can be renewed. An
           // uncertain request always rejoins its original Runtime receipt first.
-          if (!frameRefresh || frameRefresh.acknowledged && frameRefresh.resizeRevision !== resizeRevision) {
+          if (!frameRefresh || !frozenPreparation && frameRefresh.acknowledged && frameRefresh.resizeRevision !== resizeRevision) {
             if (transportQualification) await verifyTransport(transportEvidence.sourceId, frameRefresh === undefined)
             const refreshedRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(run.runId))
             this.deps.assertAgentRun(session, refreshedRun)
@@ -1373,40 +1376,16 @@ export class AgentPromptSubmissionCoordinator {
             throw new AgentMuxError('CtxMux Input cursor precedes native refresh receipt.', 'AGENT_PROMPT_SUBMISSION_STATE_INVALID')
           }
         }
-        const readyThroughByte = await this.deps.screenEvidence.wait(session, frameRefresh?.outputCursorBytes ?? run.latestOutputBytes, Boolean(frameRefresh), screen => {
-          if (frameRefresh && screen.geometryRevision !== frameRefresh.resizeRevision) return false
-          observation.context = provider.inspectPromptExecution?.(screen.snapshot()) ?? 'unavailable'
-          preparationGeneration = this.deps.screenEvidence.generation(session.agentSessionId)
-          return observation.context !== 'unavailable'
-        }, { timeoutMs: 2_000, requireCompleteFrame: true,
-          ...(frameRefresh ? { requireFrameAfterBoundary: true, checkpointFrameFence: {
-            outputByte: frameRefresh.outputCursorBytes, resizeRevision: frameRefresh.resizeRevision } } : {}),
-          timeoutMessage: 'Native immediate input context is unconfirmed.',
-          terminalMessage: 'Agent Run exited before native immediate preparation.', ...(renderSignal ? { signal: renderSignal } : {}) })
-        const context = observation.context
-        const observed = await refreshSession(session.agentSessionId, session.run)
-        // A busy native turn must be identified by the Provider's authenticated hook,
-        // not by the visible timer or a previous turn's completion.
-        const nativeEvidence = provider.readPromptExecutionEvidence ? await provider.readPromptExecutionEvidence(nativeContext) : undefined
-        if (provider.verifyPromptExecutionTransport && transportEvidence?.sourceId !== nativeEvidence?.sourceId) {
-          throw new AgentMuxError('Native execution source changed during transport authorization.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
+        const nativeEvidence = await provider.readPromptExecutionEvidence?.(nativeContext)
+        if (!nativeEvidence || nativeEvidence.terminalComposer !== 'empty' ||
+            transportEvidence?.sourceId !== nativeEvidence.sourceId || nativeEvidence.state === 'working' && !nativeEvidence.nativeTurnId) {
+          throw new AgentMuxError('The original native turn and empty terminal composer are unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
         }
-        if (transportQualification) await verifyTransport(nativeEvidence?.sourceId, frameRefresh === undefined)
-        const nativeTurnId = nativeEvidence?.nativeTurnId ?? observed.hookReceipt?.nativeTurnId
-        if (context === 'interruptible' && (!nativeTurnId || (provider.readPromptExecutionEvidence
-          ? nativeEvidence?.state !== 'working' : observed.hookReceipt?.lifecycleEvent === 'turn-end'))) {
-          throw new AgentMuxError('The active native turn identity is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
-        }
-        if (context === 'idle' && (provider.readPromptExecutionEvidence
-          ? !nativeEvidence || nativeEvidence.state === 'working'
-          : !agentTurnEndBoundary(observed) && observed.terminalPromptReadiness?.source !== 'initial-composer')) {
-          throw new AgentMuxError('The native idle boundary is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
-        }
-        preparation = { context: context as 'idle' | 'interruptible',
-          ...(nativeTurnId ? { nativeTurnId } : {}),
-          ...(nativeEvidence ? { nativeSourceId: nativeEvidence.sourceId, previousReceiptId: nativeEvidence.id } :
-            observed.hookReceipt?.id ? { previousReceiptId: observed.hookReceipt.id } : {}),
-          ...(context === 'idle' ? { readyThroughByte } : {}) }
+        if (transportQualification) await verifyTransport(nativeEvidence.sourceId, frameRefresh === undefined)
+        const context = nativeEvidence.state === 'working' ? 'interruptible' : 'idle'
+        preparation = { context, nativeSourceId: nativeEvidence.sourceId, previousReceiptId: nativeEvidence.id,
+          ...(nativeEvidence.nativeTurnId ? { nativeTurnId: nativeEvidence.nativeTurnId } : {}),
+          ...(context === 'idle' ? { readyThroughByte: run.latestOutputBytes } : {}) }
       } catch (error) {
         const preclaim = protocolInput?.preclaim
         if (!rejoiningOriginal && !inputAttempted && preclaim && !preclaim.claimStarted && error === preclaim.interruption) throw error
@@ -1494,7 +1473,7 @@ export class AgentPromptSubmissionCoordinator {
       }
       // A declared steer continues the active turn; it does not invent a turn-end fact.
       uncertainTurn = plan.prepare ? false : assertTurnBoundary(stored, existing !== undefined || stored.promptCompletionAdmission !== undefined)
-      if (plan.prepare && (preparationGeneration !== this.deps.screenEvidence.generation(session.agentSessionId) || !preparation || (!preparation.nativeSourceId && preparation.previousReceiptId !== stored.hookReceipt?.id))) {
+      if (plan.prepare && (!preparation || (!preparation.nativeSourceId && preparation.previousReceiptId !== stored.hookReceipt?.id))) {
         throw new AgentMuxError('Native context changed before immediate admission.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
       }
       const interruptBytes = preparation?.context === 'interruptible' ? Buffer.byteLength(plan.prepare!.interrupt) : 0
@@ -1686,54 +1665,49 @@ export class AgentPromptSubmissionCoordinator {
         (acceptedInputBytes === null || acceptedInputBytes < submission.payload.inputByteRange.endByte)) {
       const prepared = submission.prepare
       try {
-        if (prepared.interrupt) await applyPhase('interrupt', plan.prepare.interrupt)
-        let barrierReceiptId: string | undefined
-        if (prepared.context === 'interruptible' && prepared.nativeSourceId && provider.readPromptExecutionEvidence) {
-          const deadline = Date.now() + TERMINAL_PROMPT_RENDER_TIMEOUT_MS
-          for (;;) {
-            if (renderSignal?.aborted) throw agentMuxCancellationError('Immediate preparation observation was cancelled.', 'AGENT_PROMPT_READINESS_CANCELLED', renderSignal.reason)
-            const observedSession = await refreshSession(session.agentSessionId, session.run)
-            const evidence = await provider.readPromptExecutionEvidence({ ...nativeContext,
-              ...(observedSession.nativeHandle ? { nativeHandle: observedSession.nativeHandle } : {}) })
-            if (evidence && (evidence.sourceId !== prepared.nativeSourceId || evidence.nativeTurnId !== prepared.nativeTurnId)) {
-              throw new AgentMuxError('The original native turn evidence changed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
-            }
-            if (evidence?.state === 'ended' && evidence.endReason === 'interrupted' && evidence.id !== prepared.previousReceiptId) {
-              barrierReceiptId = evidence.id
-              break
-            }
-            if (Date.now() >= deadline) throw new AgentMuxError('The exact native turn interruption is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
-            await new Promise(resolve => setTimeout(resolve, 50))
+        const readSource = async () => {
+          const observed = await refreshSession(session.agentSessionId, session.run)
+          const evidence = await provider.readPromptExecutionEvidence?.({ ...nativeContext,
+            ...(observed.nativeHandle ? { nativeHandle: observed.nativeHandle } : {}) })
+          if (!evidence || !prepared.nativeSourceId || evidence.sourceId !== prepared.nativeSourceId ||
+              evidence.terminalComposer !== 'empty' || evidence.nativeTurnId !== prepared.nativeTurnId) {
+            throw new AgentMuxError('The original native source, turn or empty composer is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
           }
+          return evidence
         }
-        const readyThroughByte = await this.deps.screenEvidence.wait(session, submission.outputCursorBytes,
-          prepared.context === 'interruptible', screen => {
-            const observed = this.deps.requireAgentSession(session.agentSessionId)
-            const refresh = observed.promptCompletionAdmission?.frameRefresh
-            if (refresh && screen.geometryRevision !== refresh.resizeRevision) return false
-            preparationGeneration = this.deps.screenEvidence.generation(session.agentSessionId)
-            const receipt = observed.hookReceipt
-            if (prepared.context === 'interruptible' && !prepared.nativeSourceId) {
-              if (!receipt || receipt.id === prepared.previousReceiptId || receipt.eventName !== plan.prepare!.endEvent ||
-                  receipt.nativeTurnId !== prepared.nativeTurnId || receipt.lifecycleEvent !== 'turn-end' ||
-                  receipt.run.runId !== session.run.runId) return false
-              barrierReceiptId = receipt.id
-            }
-            return provider.inspectPromptExecution?.(screen.snapshot()) === 'idle'
-          }, { timeoutMs: TERMINAL_PROMPT_RENDER_TIMEOUT_MS, requireCompleteFrame: true,
-            ...(current.promptCompletionAdmission?.frameRefresh ? { checkpointFrameFence: {
-              outputByte: submission.outputCursorBytes,
-              resizeRevision: current.promptCompletionAdmission.frameRefresh.resizeRevision } } : {}),
-            ...(prepared.context === 'interruptible' ? { requireFrameAfterBoundary: true } : {}),
-            timeoutMessage: 'Native interruption or empty composer is unconfirmed.',
-            terminalMessage: 'Agent Run exited before immediate input was prepared.', ...(renderSignal ? { signal: renderSignal } : {}) })
+        // A saved phase can join its original Runtime receipt even after that turn ended.
+        // A new interrupt requires a current, exact native working-turn observation.
+        if (prepared.interrupt) {
+          if (!prepared.interrupt.acknowledged && (acceptedInputBytes === null || acceptedInputBytes < prepared.interrupt.inputByteRange.endByte)) {
+            const before = await readSource()
+            if (before.state !== 'working' || before.id !== prepared.previousReceiptId) throw new AgentMuxError(
+              'The original native turn no longer confirms this interrupt.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
+          }
+          await applyPhase('interrupt', plan.prepare.interrupt)
+        }
+        let barrierReceiptId: string | undefined
+        const deadline = Date.now() + TERMINAL_PROMPT_RENDER_TIMEOUT_MS
+        for (;;) {
+          renderSignal?.throwIfAborted()
+          const evidence = await readSource()
+          if (prepared.context === 'idle') {
+            if (evidence.state === 'working' || evidence.id !== prepared.previousReceiptId) throw new AgentMuxError(
+              'The original native idle boundary changed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
+            break
+          }
+          if (evidence.state === 'ended' && evidence.endReason === 'interrupted' && evidence.id !== prepared.previousReceiptId) {
+            barrierReceiptId = evidence.id; break
+          }
+          if (Date.now() >= deadline) throw new AgentMuxError('The exact native turn interruption is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        const observedRun = await observeInput(diagnostic, 'current-run', () => this.deps.kernel.status(session.run.runId))
+        this.deps.assertAgentRun(session, observedRun)
+        const readyThroughByte = observedRun.latestOutputBytes
         await updateSession(session.agentSessionId, session.run, stored => {
           const state = stored.terminalPromptSubmission
           if (!state?.prepare) throw new AgentMuxError('The original preparation phase disappeared.', 'AGENT_PROMPT_SUBMISSION_STATE_INVALID')
           assertSubmission(state)
-          if (preparationGeneration !== this.deps.screenEvidence.generation(session.agentSessionId)) {
-            throw new AgentMuxError('Native screen geometry changed after interruption.', 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
-          }
           return { ...stored, terminalPromptSubmission: { ...state, outputCursorBytes: readyThroughByte,
             prepare: { ...state.prepare, readyThroughByte, ...(barrierReceiptId ? { barrierReceiptId } : {}) } },
             updatedAt: Math.max(stored.updatedAt, Date.now()) }

@@ -497,6 +497,8 @@ export type AgentPromptExecutionContext = 'idle' | 'interruptible' | 'unavailabl
 
 /** Read-only Provider proof from this native Session, independent of PTY bytes. */
 export type AgentPromptExecutionEvidence = {
+  /** Exact native protocol observation of this terminal's unsent composer, when the Provider exposes one. */
+  terminalComposer?: 'empty' | 'occupied'
   sourceId: string
   id: string
   nativeTurnId?: string

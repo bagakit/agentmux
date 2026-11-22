@@ -24,8 +24,8 @@ export class CodexPromptTransportUnconfirmedError extends AgentMuxError {
 /** Current local transport is proven by the exact native source's unique writer
  * in this Run's process group. Executable path/version observations are separate:
  * removing a mapped pathname cannot change this current input capability.
- * The caller still requires the supported complete current native pane and turn
- * through inspectPromptExecution/readPromptExecutionEvidence before input.
+ * A prepared interruption requires separate native evidence for the original
+ * turn and terminal composer.
  */
 export function createCodexPromptExecutionTransportVerifier(): (context: AgentProviderPromptExecutionContext) => Promise<boolean> {
   return async (context) => {

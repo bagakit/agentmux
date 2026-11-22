@@ -303,7 +303,7 @@ export type AgentProvider = {
   /** Provider-selected startup policy to retain when reopening the original native conversation. */
   launchOptionsForReopen?(selections: LaunchOptionSelection | undefined): LaunchOptionSelection | undefined
   planPromptInput(prompt: string, context?: { execution?: AgentPromptExecution; currentTerminal?: true }): AgentPromptInputPlan
-  /** Provider owns native terminal decoding; unavailable refuses only this immediate operation. */
+  /** Presentation-only observation. Input eligibility belongs to machine execution evidence. */
   inspectPromptExecution?(screen: AgentTerminalScreenSnapshot, strategy?: NonNullable<AgentCatalogEntry['capabilities']['promptExecution']>['immediate']): AgentPromptExecutionContext
   /** Complete current composer reason only; this observation never authorizes input. */
   inspectPromptPreparationWait?(screen: AgentTerminalScreenSnapshot, strategy?: NonNullable<AgentCatalogEntry['capabilities']['promptExecution']>['immediate']): AgentPromptPreparationWaitReason | undefined
@@ -585,7 +585,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
       const plan = definition.planPromptInput?.(probe, { execution: 'immediate' })
       if (plan?.kind !== 'render-then-submit' ||
           Boolean(plan.prepare) !== (immediateStrategy === 'interrupt-before-input') ||
-          !definition.inspectPromptExecution) {
+          !definition.readPromptExecutionEvidence) {
         throw new AgentMuxError('Provider immediate strategy and its native input contribution are inconsistent.', 'INVALID_AGENT_PROVIDER')
       }
     }
@@ -769,7 +769,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
       const strategy = catalog.capabilities.promptExecution?.immediate
       if (context?.execution === 'immediate' &&
           (!strategy || plan.kind !== 'render-then-submit' ||
-           Boolean(plan.prepare) !== (strategy === 'interrupt-before-input') || !definition.inspectPromptExecution)) {
+           Boolean(plan.prepare) !== (strategy === 'interrupt-before-input') || strategy === 'interrupt-before-input' && !definition.readPromptExecutionEvidence)) {
         throw new AgentMuxError(`${catalog.label} has no safe native immediate input plan. The message and healthy Run are retained; ordinary terminal input remains available.`,
           'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED')
       }
