@@ -165,9 +165,20 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
       return this.finish(operation, 'rejected', 'This exact native window document is no longer current. Original workfaces and Agents remain.')
     }
     if (method === 'app.window.return') return this.returnWindow(record, operation)
-    this.focusNative(record.native)
-    const response = await this.request(record, { action: 'focus' })
-    return this.finish(operation, response.outcome === 'applied' && record.native?.isFocused() ? 'confirmed' : 'unknown', response.message)
+    const native = record.native
+    this.focusNative(native)
+    const focusedAtDispatch = native.isFocused()
+    const settle = (response: WorkbenchWindowResponse, late: boolean) => {
+      const current = this.windows.get(record.windowId) === record && record.generation === requested.documentGeneration &&
+        record.native === native && !native.isDestroyed()
+      // A later click may focus this same document. A delayed Renderer receipt
+      // can join native focus observed for the original action only.
+      const confirmed = response.outcome === 'applied' && current && native.isFocused() && (!late || focusedAtDispatch)
+      const message = response.message ?? (confirmed ? null : 'Native focus has not been confirmed for this original action. Original input remains available.')
+      return this.finish(operation, confirmed ? 'confirmed' : 'unknown', message)
+    }
+    const response = await this.request(record, { action: 'focus' }, async late => { await settle(late, true) })
+    return settle(response, false)
   }
 
   /** Only the original privileged Renderer may mint its fixed empty shell. */
