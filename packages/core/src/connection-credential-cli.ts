@@ -8,7 +8,7 @@ import { parseConnectionCredentialParams } from './connection-credential-codec.j
 export async function prepareConnectionCredentialCli(client: Pick<AgentMuxRpcClient, 'call'>, method: ConnectionCredentialMethod, params: Record<string, unknown>): Promise<{ params: Record<string, unknown>; options: AgentMuxRpcCallOptions }> {
   const { owner } = await client.call('runtime.owner.identity', {})
   const options = { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } }
-  if (method !== 'connection.credential.store') return { params, options }
+  if (method === 'connection.credential.inspect') return { params, options }
   const chunks: Buffer[] = []
   let bytes = 0, plaintext: Buffer | undefined
   try {
@@ -20,6 +20,6 @@ export async function prepareConnectionCredentialCli(client: Pick<AgentMuxRpcCli
     let secret: string
     try { secret = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(plaintext) }
     catch { throw new AgentMuxError('Credential stdin must contain complete UTF-8 text.', 'INVALID_CLI_ARGUMENT') }
-    return { params: parseConnectionCredentialParams('connection.credential.store', { operationId: params.operationId, secret }), options }
+    return { params: parseConnectionCredentialParams(method, { ...params, secret }), options }
   } finally { plaintext?.fill(0); for (const chunk of chunks) chunk.fill(0) }
 }

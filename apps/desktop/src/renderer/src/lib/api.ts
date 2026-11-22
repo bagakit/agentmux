@@ -559,6 +559,7 @@ const mockApi: AgentMuxDesktopApi = {
     onMetadataChanged: () => { throw new Error('Channel metadata observation requires the executing Desktop Host.') },
     call: async () => { throw new Error('External connection administration requires the executing Desktop Host.') },
     storeCredential: async () => { throw new Error('Secure credential storage requires the executing Desktop Host.') },
+    identifyCredential: async () => { throw new Error('Secure credential checks require the executing Desktop Host.') },
     inspectCredential: async () => { throw new Error('Credential operation observation requires the executing Desktop Host.') }
   },
   deviceManagement: {

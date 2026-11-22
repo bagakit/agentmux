@@ -13,6 +13,7 @@ import { ChannelStorage, type ChannelStoragePort, type ChannelStorageScope } fro
 import type { ChannelProfileAdapter } from './channel-profile-adapter.js'
 import type { ChannelActorProfileObservation, ChannelProfileReason, ConnectionActor } from '@agentmux/core/connections'
 import type { ChannelMetadataChange, ChannelMetadataPort } from '@agentmux/core/connections'
+import type { ConnectionCredentialIdentity, ConnectionCredentialIdentifyInput } from '@agentmux/core/connections'
 import { createChannelMetadata } from './channel-metadata.js'
 import { credentialLookupFailure } from './credential-observation.js'
 import { parseConnectionReceiverParams, parseConnectionReceiverResult, type ConnectionReceiverPort, type ConnectionReceiverRecoverInput,
@@ -30,6 +31,8 @@ export interface WritableSecretPort extends SecretPort {
 }
 export interface ConnectionAdapter {
   readonly adapterId: string
+  /** Read the application authenticated by this transient credential. No local save or native write. */
+  identifyCredential?(secret: string, signal: AbortSignal): Promise<ConnectionCredentialIdentity>
   /** Original Host configuration decides retention; this never authorizes platform calls. */
   setClientRetention?(read: (connectionId: string) => boolean): void
   /** Release cached clients only; already admitted requests retain their original lifetime. */
@@ -172,13 +175,16 @@ export class ConnectionHost implements ConnectionPort {
       try { initialSetup = this.enrollmentOwner().initialSetupObservation(config) }
       catch { /* Association is unconfirmed; do not manufacture a managed requirement for a manual bot. */ }
     }
-    const capabilities = this.adapterCapabilities(config.adapterId)
+    const capabilities = this.adapterCapabilities(config)
     return parseConnectionRecord({ config, revision, observation, ...(receiver ? { receiver } : {}), ...(initialSetup ? { initialSetup } : {}), ...(capabilities ? { capabilities } : {}) })
   }
-  private adapterCapabilities(adapterId: string): ConnectionRecord['capabilities'] {
-    const adapter = this.adapters.get(adapterId)
+  private adapterCapabilities(config: ConnectionConfig): ConnectionRecord['capabilities'] {
+    const adapter = this.adapters.get(config.adapterId)
+    const profileManagement = adapter?.setup?.applicationConfiguration
     return adapter ? { roomDiscovery: !!adapter.roomDiscovery, roomCreation: !!adapter.rooms, roomLink: !!adapter.roomDiscovery?.createLink,
       receiverRecovery: !!adapter.transport && !!adapter.ingress && !!this.receiverControl,
+      ...(adapter.profile?.provesCreator ? { nativeCreator: true } : {}),
+      ...(profileManagement?.applicationProfile && profileManagement.domains.includes(config.application.domain) ? { managedProfile: true } : {}),
       ...(adapter.publication?.queryReactions ? { queryReactions: adapter.publication.queryReactions } : {}) } : undefined
   }
   /** Synchronous exact configuration read for owners joining this same database transaction. */
@@ -362,7 +368,7 @@ export class ConnectionHost implements ConnectionPort {
             throw new AgentMuxError('Choose a reaction offered by the original connection adapter.', 'CONNECTION_QUERY_REACTION_UNSUPPORTED')
         }
         const config = !policy && current?.config.queryReactions ? { ...input.connection, queryReactions: current.config.queryReactions } : input.connection
-        const capabilities = this.adapterCapabilities(config.adapterId)
+        const capabilities = this.adapterCapabilities(config)
         const connection: ConnectionRecord = { config, revision: (current?.revision ?? 0) + 1,
           observation: input.connection.enabled ? unknown() : disabled(), ...(capabilities ? { capabilities } : {}) }
         const operation: ConnectionOperation = { operationId: input.operationId, status: 'configured', connection }
@@ -376,6 +382,19 @@ export class ConnectionHost implements ConnectionPort {
         return operation
       } catch (error) { try { this.database.exec('ROLLBACK') } catch { /* COMMIT may already have happened. Read the original operation. */ } throw error }
     })
+  }
+  async identifyCredential({ adapterId, secret }: ConnectionCredentialIdentifyInput, signal?: AbortSignal): Promise<ConnectionCredentialIdentity> {
+    const adapter = this.adapters.get(adapterId)
+    if (!adapter?.identifyCredential) throw new AgentMuxError('This connector does not identify bots from a token.', 'CONNECTION_CREDENTIAL_IDENTITY_UNSUPPORTED')
+    const deadline = AbortSignal.timeout(15_000)
+    try {
+      const identity = await adapter.identifyCredential(secret, signal ? AbortSignal.any([signal, deadline]) : deadline)
+      return { application: identity.application, name: identity.name?.includes(secret) ? null : identity.name }
+    } catch (error) {
+      if (error instanceof AgentMuxError && error.code === 'CONNECTION_CREDENTIAL_REJECTED')
+        throw new AgentMuxError('The platform rejected this bot token. Check the token in the original bot’s settings.', error.code)
+      throw new AgentMuxError('Could not confirm the bot identity from this hosting device. Check the connection to the platform and try again.', 'CONNECTION_CREDENTIAL_IDENTITY_UNCONFIRMED')
+    }
   }
   async test(value: { connectionId: string }): Promise<ConnectionRecord> {
     const input = parseConnectionParams('connection.test', value), record = this.safe(() => this.read(input.connectionId))

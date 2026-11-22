@@ -98,6 +98,10 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
   setClientRetention(read: (connectionId: string) => boolean): void { this.clients.setClientRetention(read) }
   releaseConnection(connectionId: string): void { this.clients.releaseConnection(connectionId) }
   close(): void { this.clients.close(); this.egress?.close() }
+  async identifyCredential(credential: string, signal: AbortSignal) {
+    const identity = await this.clients.identifyCredential(credential, signal)
+    return { application: { domain: 'discord.com', appId: identity.applicationId }, name: identity.name ?? null }
+  }
   async test(config: ConnectionConfig, credential: string): Promise<ConnectionObservation> {
     try {
       await this.clients.identity(config, credential, undefined, true)

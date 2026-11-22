@@ -1889,6 +1889,7 @@ export type AgentMuxDesktopApi = {
     onMetadataChanged(listener: (change: import('@agentmux/core/connections').ChannelMetadataChange) => void, observation?: (state: 'ready' | 'unavailable') => void, target?: ConnectionHostingTarget): () => void
     call<M extends import('@agentmux/core/connections').ConnectionMethod>(method: M, params: import('@agentmux/core/connections').ConnectionParamsMap[M], target?: ConnectionHostingTarget): Promise<import('@agentmux/core/connections').ConnectionResultMap[M]>
     storeCredential(input: { operationId: string; secret: string }, target?: ConnectionHostingTarget): Promise<{ credentialRef: string }>
+    identifyCredential(input: import('@agentmux/core/connections').ConnectionCredentialIdentifyInput, target?: ConnectionHostingTarget): Promise<import('@agentmux/core/connections').ConnectionCredentialIdentity>
     inspectCredential(operationId: string, target?: ConnectionHostingTarget): Promise<{ credentialRef: string } | null>
   }
   deviceManagement: {

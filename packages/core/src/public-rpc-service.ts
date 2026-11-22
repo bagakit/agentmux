@@ -1911,8 +1911,15 @@ export class AgentMuxRpcService {
       }
       if (isConnectionCredentialMethod(method)) {
         if (caller || !context.runtimeFence) throw new AgentMuxError('Credential administration requires the original person/device and exact Runtime owner.', 'CONTROL_PERMISSION_DENIED')
-        if (method === 'connection.credential.store' && context.transport !== 'unix' && context.transport !== 'relay') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
+        if (method !== 'connection.credential.inspect' && context.transport !== 'unix' && context.transport !== 'relay') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
+        if (method === 'connection.credential.identify') {
+          const owner = this.ports.connections
+          if (!owner?.identifyCredential) throw new AgentMuxError('Bot credential identity is unavailable on this Host.', 'CONTROL_UNAVAILABLE')
+          const result = await owner.identifyCredential(input as import('./connection-credential-contract.js').ConnectionCredentialIdentifyInput, context.signal)
+          context.signal?.throwIfAborted(); await context.assertCurrent?.()
+          return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+        }
         const credential = this.ports.connections?.credential
         if (!credential) throw new AgentMuxError('The original Host credential owner is unavailable. Original references and healthy Agents are retained.', 'CONTROL_UNAVAILABLE')
         const result = method === 'connection.credential.store'

@@ -32,6 +32,16 @@ export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator 
   }
   releaseConnection(connectionId: string): void { this.client.release(connectionId) }
   close(): void { for (const receiver of this.receivers) receiver.abort(); this.client.close() }
+  async identifyCredential(credential: string, signal: AbortSignal) {
+    try {
+      const bot = await this.client.readIdentity(credential, signal)
+      return { application: { domain: 'telegram.org', appId: telegramId(bot.id) }, name: bot.first_name || bot.username || null }
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && ['TELEGRAM_AUTHENTICATION_REJECTED', 'TELEGRAM_REQUEST_INVALID'].includes(String(error.code)))
+        return telegramFailure('CONNECTION_CREDENTIAL_REJECTED')
+      throw error
+    }
+  }
   async test(config: ConnectionConfig, credential: string): Promise<ConnectionObservation> {
     try { await this.client.identity(config, credential, undefined, true); return unknown() }
     catch (error) {

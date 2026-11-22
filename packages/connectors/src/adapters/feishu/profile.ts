@@ -1,8 +1,8 @@
 import type { Client } from '@larksuiteoapi/node-sdk'
 import type { ConnectionConfig, ConnectionProfileObservation, ConnectionProfileReason } from '@agentmux/core/connections'
+import type { ConnectionProfileAdapter } from '../../connection-profile-adapter.js'
 
 type WithClient = <T>(config: ConnectionConfig, credential: string, call: (client: Client) => Promise<T>, signal?: AbortSignal) => Promise<T>
-type ProfileReader = { get(config: ConnectionConfig, revision: number, credential: string, signal?: AbortSignal): Promise<ConnectionProfileObservation> }
 const object = (v: unknown): Record<string, unknown> => { if(!v||typeof v!=='object'||Array.isArray(v))throw new Error('Unconfirmed profile response');return v as Record<string,unknown> }
 const string = (v:unknown):string => {if(typeof v!=='string'||!v.trim()||/[\0\r\n]/u.test(v))throw new Error('Unconfirmed profile field');return v}
 const description = (v:unknown):string => {if(typeof v!=='string'||v.includes('\0'))throw new Error('Unconfirmed profile description');return v}
@@ -18,8 +18,9 @@ function refusal(code:unknown):ConnectionProfileReason|undefined {
   return undefined
 }
 /** Independent official online observations. Existing application writes belong to Console Setup. */
-export function createFeishuProfile(withClient: WithClient): ProfileReader {
+export function createFeishuProfile(withClient: WithClient): ConnectionProfileAdapter {
   return {
+    provesCreator: true,
     async get(config,revision,credential,signal){
       const observed:ConnectionProfileObservation={connectionId:config.connectionId,connectionRevision:revision,application:config.application,language:locale(config),state:'unknown',profile:null,metadata:null,creator:null,botId:null,onlineVersionId:null,reviewingVersionId:null,version:null,...(config.application.domain==='open.feishu.cn'?{managementUrl:'https://open.feishu.cn/app'}:{})}
       let botObserved=false,appObserved=false

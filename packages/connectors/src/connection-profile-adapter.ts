@@ -2,5 +2,7 @@ import type { ConnectionConfig, ConnectionProfileObservation } from '@agentmux/c
 
 /** Current online observations only. Profile writes belong to the original Setup owner. */
 export interface ConnectionProfileAdapter {
+  /** The native API can identify a human application creator in its actor namespace. */
+  readonly provesCreator?: true
   get(config: ConnectionConfig, revision: number, credential: string, signal?: AbortSignal): Promise<ConnectionProfileObservation>
 }

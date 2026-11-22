@@ -25,12 +25,18 @@ export class TelegramClient {
     telegramConfig(config)
     const old = this.identities.get(config.connectionId)
     if (!refresh && old?.credential === credential && old.appId === config.application.appId) return old.user
+    const user = await this.readIdentity(credential, signal)
+    if (telegramId(user.id) !== config.application.appId) return telegramFailure('TELEGRAM_APPLICATION_MISMATCH')
+    this.identities.set(config.connectionId, { credential, appId: config.application.appId, user })
+    return user
+  }
+  async readIdentity(credential: string, signal?: AbortSignal): Promise<TelegramUser> {
     const response = await this.call(credential, 'getMe', undefined, signal), user = response.data.result as TelegramUser | undefined
     if (user && ['username', 'first_name', 'last_name'].some(key => Object.hasOwn(user, key) && typeof user[key as keyof TelegramUser] !== 'string')) return telegramFailure('TELEGRAM_RESPONSE_UNCONFIRMED')
     if (response.data.ok === false && [401, 403].includes(response.status) && response.data.error_code === response.status) return telegramFailure('TELEGRAM_AUTHENTICATION_REJECTED')
     if (response.status !== 200 || response.data.ok !== true || !user) return telegramFailure('TELEGRAM_RESPONSE_UNCONFIRMED')
-    if (user.is_bot !== true || telegramId(user.id) !== config.application.appId) return telegramFailure('TELEGRAM_APPLICATION_MISMATCH')
-    this.identities.set(config.connectionId, { credential, appId: config.application.appId, user })
+    if (user.is_bot !== true) return telegramFailure('TELEGRAM_APPLICATION_MISMATCH')
+    telegramId(user.id)
     return user
   }
 }

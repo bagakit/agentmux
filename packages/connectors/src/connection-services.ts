@@ -292,6 +292,7 @@ export async function createConnectionServices(options: { directory: string | un
       delete: async (input, context) => { const owner = await ensure(); const result = await owner.connections.delete(input, context); owner.receivers?.refresh(); owner.publication?.refresh(); return result },
       inspectDeletion: async input => (await ensure()).connections.inspectDeletion(input),
       list: async () => (await ensure()).connections.list(),
+      identifyCredential: async (input, signal) => (await ensure()).connections.identifyCredential(input, signal),
       inspect: async input => (await ensure()).connections.inspect(input),
       receiver: { recover: async (input, context) => (await ensure()).connections.receiver.recover(input, context),
         inspect: async (input, context) => (await ensure()).connections.receiver.inspect(input, context) },

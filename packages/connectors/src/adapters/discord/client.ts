@@ -8,7 +8,7 @@ import { discordConfig, discordFailure, discordId } from './protocol.js'
 import type { DiscordEgress } from './egress.js'
 
 export type DiscordHttpOptions = Pick<RESTOptions, 'makeRequest'>
-type DiscordIdentity = { botId: string; name?: string; avatar?: string | null }
+type DiscordIdentity = { applicationId: string; botId: string; name?: string; avatar?: string | null }
 /** The mature SDK owns rate limits; possibly applied requests are never automatically retried. */
 export class DiscordClients {
   private readonly clients = new Map<string, { credential: string; rest: REST; consumers: Set<string> }>()
@@ -45,6 +45,16 @@ export class DiscordClients {
       // The SDK clears its token on 401. Each new operation uses the original Host credential.
       return current.rest.setToken(credential)
     }
+    const rest = this.createRest(credential)
+    if (retain) {
+      const consumers = current?.consumers ?? new Set<string>()
+      if (current) this.release(current.rest)
+      consumers.add(config.connectionId)
+      this.clients.set(key, { credential, rest, consumers })
+    } else this.release(rest)
+    return rest
+  }
+  private createRest(credential: string): REST {
     const originalRequest = this.http?.makeRequest ?? DefaultRestOptions.makeRequest
     const makeRequest = this.egress?.request(originalRequest) ?? originalRequest
     const rest = new REST({ version: '10', retries: 0, makeRequest: async (url, init) => {
@@ -74,13 +84,20 @@ export class DiscordClients {
       return new Response([204, 205, 304].includes(response.status) || body.format === 'empty' ? null : body.format === 'json' ? JSON.stringify(body.value) : '{}',
         { status: response.status, statusText: response.statusText, headers }) as unknown as ResponseLike
     } }).setToken(credential)
-    if (retain) {
-      const consumers = current?.consumers ?? new Set<string>()
-      if (current) this.release(current.rest)
-      consumers.add(config.connectionId)
-      this.clients.set(key, { credential, rest, consumers })
-    } else this.release(rest)
     return rest
+  }
+  private async readIdentity(rest: REST, signal?: AbortSignal): Promise<DiscordIdentity> {
+    const app = await rest.get('/oauth2/applications/@me', { signal }) as { id?: string; bot?: { id?: string; username?: string; avatar?: string | null } }
+    if (!app.bot) return discordFailure('DISCORD_APPLICATION_MISMATCH')
+    return { applicationId: discordId(app.id), botId: discordId(app.bot.id), ...(app.bot.username ? { name: app.bot.username } : {}), ...(app.bot.avatar === undefined ? {} : { avatar: app.bot.avatar }) }
+  }
+  async identifyCredential(credential: string, signal: AbortSignal): Promise<DiscordIdentity> {
+    const rest = this.createRest(credential)
+    try { return await this.readIdentity(rest, signal) }
+    catch (error) {
+      if (error instanceof DiscordAPIError && [401, 403].includes(error.status)) return discordFailure('CONNECTION_CREDENTIAL_REJECTED')
+      throw error
+    } finally { this.release(rest) }
   }
   async authenticateApi(config: ConnectionConfig, credential: string): Promise<void> {
     try { await this.identity(config, credential) }
@@ -111,11 +128,7 @@ export class DiscordClients {
     const rest = this.rest(config, credential), existing = this.identities.get(rest)
     signal?.throwIfAborted()
     if (existing && !refresh && (!signal || !(existing instanceof Promise))) return await existing
-    const reading = (async () => {
-      const app = await rest.get('/oauth2/applications/@me', { signal }) as { id?: string; bot?: { id?: string; username?: string; avatar?: string | null } }
-      if (app.id !== config.application.appId || !app.bot) return discordFailure('DISCORD_APPLICATION_MISMATCH')
-      return { botId: discordId(app.bot.id), ...(app.bot.username ? { name: app.bot.username } : {}), ...(app.bot.avatar === undefined ? {} : { avatar: app.bot.avatar }) }
-    })()
+    const reading = this.readIdentity(rest, signal).then(identity => identity.applicationId === config.application.appId ? identity : discordFailure('DISCORD_APPLICATION_MISMATCH'))
     // An independently cancellable read cannot become another consumer's pending lookup.
     if (!signal) this.identities.set(rest, reading)
     const stored = signal ? existing : reading

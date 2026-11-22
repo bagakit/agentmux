@@ -27,6 +27,9 @@ export function registerConnectorIpc(options: {
   options.handleWithEvent('connections:storeCredential', async (event, input: { operationId: string; secret: string }, target?: ConnectionHostingTarget) => {
     return await options.runtime.callConnectionHost(await connectionHostTarget(options.runtime, target), 'connection.credential.store', input)
   })
+  options.handleWithEvent('connections:identifyCredential', async (_event, input: AgentMuxRpcParams<'connection.credential.identify'>, target?: ConnectionHostingTarget) => {
+    return await options.runtime.callConnectionHost(await connectionHostTarget(options.runtime, target), 'connection.credential.identify', input)
+  })
   options.handleWithEvent('connections:inspectCredential', async (event, operationId: string, target?: ConnectionHostingTarget) => {
     return (await options.runtime.callConnectionHost(await connectionHostTarget(options.runtime, target), 'connection.credential.inspect', { operationId })).receipt
   })

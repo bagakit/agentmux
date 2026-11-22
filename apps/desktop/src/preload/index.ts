@@ -291,6 +291,7 @@ const api: AgentMuxPreloadApi = {
     },
     call: async (method, params, target) => unwrapSessionInputOperationResult(await ipcRenderer.invoke('connections:call', method, params, ...(target === undefined ? [] : [target]))),
     storeCredential: (input, target) => ipcRenderer.invoke('connections:storeCredential', input, ...(target === undefined ? [] : [target])),
+    identifyCredential: (input, target) => ipcRenderer.invoke('connections:identifyCredential', input, ...(target === undefined ? [] : [target])),
     inspectCredential: (operationId, target) => ipcRenderer.invoke('connections:inspectCredential', operationId, ...(target === undefined ? [] : [target]))
   },
   deviceManagement: {

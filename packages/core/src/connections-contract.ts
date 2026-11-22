@@ -43,7 +43,7 @@ export type ConnectionRecord = {
   observation: ConnectionObservation
   receiver?: ConnectionReceiverObservation
   /** Original registered adapter implementations, not native permission or readiness. Absent means unknown. */
-  capabilities?: { roomDiscovery: boolean; roomCreation: boolean; roomLink: boolean; receiverRecovery?: boolean; queryReactions?: ConnectionQueryReactionSupport }
+  capabilities?: { roomDiscovery: boolean; roomCreation: boolean; roomLink: boolean; receiverRecovery?: boolean; nativeCreator?: true; managedProfile?: true; queryReactions?: ConnectionQueryReactionSupport }
   /** The matching managed initial flow's recorded outcome, distinct from current platform readiness. */
   initialSetup?: { state: 'incomplete' | 'complete' | 'unconfirmed' }
 }
@@ -82,6 +82,7 @@ export interface ConnectionPort {
   api?: import('./connection-api-contract.js').ConnectionApiPort
   applicationAccess?: import('./connection-application-access-contract.js').ConnectionApplicationAccessPort
   credential?: import('./connection-credential-contract.js').ConnectionCredentialPort
+  identifyCredential?(input: import('./connection-credential-contract.js').ConnectionCredentialIdentifyInput, signal?: AbortSignal): Promise<import('./connection-credential-contract.js').ConnectionCredentialIdentity>
   metadata?: import('./channel-metadata-contract.js').ChannelMetadataPort
   delete?(input: import('./connection-deletion-contract.js').ConnectionDeleteInput, context?: import('./connection-enrollment-contract.js').ConnectionEnrollmentCallContext): Promise<import('./connection-deletion-contract.js').ConnectionDeleteOperation>
   inspectDeletion?(input: { operationId: string }): Promise<{ operation: import('./connection-deletion-contract.js').ConnectionDeleteOperation | null }>
