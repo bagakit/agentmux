@@ -5,12 +5,12 @@ import { meshDevicePartition } from './mesh-device-partition.js'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
-import { connectionOfferUrl, MAX_ALTERNATE_RELAYS, readPinnedConnectionOffer } from '@agentmux/relay/offer'
+import { connectionOfferUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
 import { observeRead } from '@agentmux/core/observation-read'
 import { readConnectionFailures, type ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 import type { RuntimeController } from './runtime-controller.js'
 import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink,
-  type RemoteViewCandidate, type RemoteViewOpeningReceipt, type RemoteViewOpeningResult, type RemoteViewSelection } from '../shared/mesh-device-link.js'
+  type RemoteViewCandidate, type RemoteViewConnectionFailure, type RemoteViewOpeningReceipt, type RemoteViewOpeningResult, type RemoteViewSelection } from '../shared/mesh-device-link.js'
 
 type RemoteViewRuntime = Pick<RuntimeController, 'openRemoteHostView' | 'openRemoteRelayView'>
 type HostedWindow = Awaited<ReturnType<RuntimeController['openRemoteRelayView']>> & { activeTransport?(): 'ssh' | 'tailcat' | null }
@@ -33,7 +33,7 @@ type DefaultOpening = {
   joinConfirmed(receipt: RemoteViewOpeningReceipt): Promise<QualifiedWorkface | null> | undefined
 }
 class RemoteViewOpeningUnavailable extends Error {
-  constructor(message: string, readonly failures: ConnectionFailure<number>[]) { super(message) }
+  constructor(message: string, readonly failures: RemoteViewConnectionFailure[]) { super(message) }
 }
 const windows = new Map<string, DeviceWindow>()
 const deviceWindows = new Map<string, Set<DeviceWindow>>()
@@ -236,7 +236,13 @@ function openAcrossCarriers(runtime: RemoteViewRuntime, expectedRuntimeId: strin
     const settled = new AbortController()
     const deadline = AbortSignal.timeout(WORKFACE_OPEN_WAIT_MS)
     const signal = AbortSignal.any([deadline, settled.signal])
-    const observations = new Map<number, ConnectionFailure<number>>()
+    const observations = new Map<string, RemoteViewConnectionFailure>()
+    function reportDeviceFailures(candidate: number, links: readonly string[], failures: ConnectionFailure<number>[]) {
+      for (const failure of failures) {
+        const deviceLink = links[failure.candidate]
+        if (deviceLink) observations.set(JSON.stringify([candidate, deviceLink, failure.phase]), { ...failure, candidate, deviceLink })
+      }
+    }
     const warm = targets.some(target => {
       if ('deviceLinks' in target) {
         const records = deviceWindows.get(deviceLinks(target.deviceLinks).device)
@@ -275,11 +281,11 @@ function openAcrossCarriers(runtime: RemoteViewRuntime, expectedRuntimeId: strin
               const published = [...deviceWindows.get(device) ?? []].filter(record => record.admitted && !records.includes(record))
               if (published.length) return findDeviceWorkface(published, { expectedRuntimeId, links: [receipt.link] }, signal).catch(() => null)
             },
-              observeFailures(failures) {
-                const last = failures.at(-1)
-                if (last) observations.set(candidate, { ...last, candidate })
-              } },
-          }).then(receipt => ({ candidate, ...receipt!, runtimeId: expectedRuntimeId })).catch(async error => {
+              observeFailures(failures) { reportDeviceFailures(candidate, links, failures) } },
+          }).then(receipt => {
+            reportDeviceFailures(candidate, links, receipt?.failures ?? [])
+            return { candidate, link: receipt!.link, runtimeId: expectedRuntimeId }
+          }).catch(async error => {
             const original = await reused
             if (original) return original
             throw error
@@ -291,19 +297,21 @@ function openAcrossCarriers(runtime: RemoteViewRuntime, expectedRuntimeId: strin
       } catch (cause) {
         if (!settled.signal.aborted) {
           const code = cause instanceof Error && 'code' in cause ? cause.code : undefined
-          const reported = cause instanceof RemoteViewOpeningUnavailable ? cause.failures.at(-1) : undefined
-          const stage = reported?.phase ?? (code === 'RUNTIME_OWNER_MISMATCH' ? 'identity'
-            : code === 'HOST_ROUTE_NOT_DELEGATED' || code === 'HOST_ROUTE_UNKNOWN' ? 'workface-access' : phase)
-          const outcome = deadline.aborted ? 'unconfirmed' : reported?.outcome
-            ?? (stage === 'identity' || stage === 'workface-access' ? 'failed' : 'unconfirmed')
-          observations.set(candidate, { candidate, phase: stage, outcome })
+          if ('deviceLinks' in target && cause instanceof RemoteViewOpeningUnavailable && cause.failures.length) {
+            reportDeviceFailures(candidate, target.deviceLinks, cause.failures)
+            throw cause
+          }
+          const stage = code === 'RUNTIME_OWNER_MISMATCH' ? 'identity'
+            : code === 'HOST_ROUTE_NOT_DELEGATED' || code === 'HOST_ROUTE_UNKNOWN' ? 'workface-access' : phase
+          const outcome = !deadline.aborted && (stage === 'identity' || stage === 'workface-access') ? 'failed' : 'unconfirmed'
+          observations.set(String(candidate), { candidate, phase: stage, outcome })
         }
         throw cause
       }
     })
     try {
       const chosen = await Promise.any(opened)
-      const failures = [...observations.values()].filter(failure => failure.candidate !== chosen.candidate)
+      const failures = [...observations.values()].filter(failure => failure.candidate !== chosen.candidate || failure.deviceLink !== undefined)
       return { ...chosen, ...(failures.length ? { failures } : {}) }
     } catch {
       throw new RemoteViewOpeningUnavailable('The saved connections could not confirm the original workface. Try an individual connection from Devices.', [...observations.values()])
@@ -432,7 +440,7 @@ function readDeviceOpening(window: BrowserWindow, entry: string, { intent: openi
   const verifies = (event: IpcMainInvokeEvent) => event.sender === contents && event.senderFrame === contents.mainFrame &&
     event.senderFrame?.url.split('#', 1)[0] === entryUrl
   const readFailures = (observation: unknown) => readConnectionFailures(observation, (index): index is number =>
-    typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index < opening.links.length, MAX_ALTERNATE_RELAYS + 1)
+    typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index < opening.links.length, opening.links.length)
   return new Promise<RemoteViewOpeningReceipt>((resolve, reject) => {
     let observedFailures: ConnectionFailure<number>[] = []
     function dispose() {

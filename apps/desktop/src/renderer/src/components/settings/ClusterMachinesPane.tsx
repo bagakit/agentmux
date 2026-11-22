@@ -296,7 +296,8 @@ function MachineCard({ machine, row, expanded, settingsField, pairingVerified, o
     ? observation : undefined
   const routeLabels = currentOpening?.routeLabels ?? []
   const defaultRouteLabels = mixed || !deviceRoutes.length ? carriers.map(entry => entry.label) : deviceRoutes.map(route => route.gateway)
-  const usedCarrier = observedOpening && (machine.devices.flatMap(saved => saved.routes).find(route => route.url === observedOpening.link)?.gateway
+  const deviceLinkLabel = (link: string | undefined) => link && machine.devices.flatMap(saved => saved.routes).find(route => route.url === link)?.gateway
+  const usedCarrier = observedOpening && (deviceLinkLabel(observedOpening.link)
     ?? ('candidate' in observedOpening ? (observedOpening.transport === 'ssh' ? 'SSH' : observedOpening.transport === 'tailcat'
       ? 'Tailcat' : routeLabels[observedOpening.candidate]) : undefined))
   async function openRemoteView(original: RemoteViewTarget, routeLabels: readonly string[] = defaultRouteLabels) {
@@ -360,7 +361,8 @@ function MachineCard({ machine, row, expanded, settingsField, pairingVerified, o
           const phases = failedOpening.failures.filter(failure => failure.candidate === index)
           return <Fragment key={index}>
             <dt>{route}</dt>
-            <dd>{phases.length ? phases.map(connectionFailureLabel).join(' · ') : 'Stage unconfirmed'}</dd>
+            <dd>{phases.length ? phases.map(failure => [deviceLinkLabel(failure.deviceLink), connectionFailureLabel(failure)].filter(Boolean).join(' · ')).join(' · ')
+              : 'Stage unconfirmed'}</dd>
           </Fragment>
         })}
       </dl>}
@@ -378,8 +380,8 @@ function MachineCard({ machine, row, expanded, settingsField, pairingVerified, o
                 <dd>{usedCarrier}</dd>
               </div>
               {observedOpening.failures?.map(failure => {
-                const route = routeLabels[failure.candidate]
-                return route && <div className="cluster-machine-opening-stage" key={failure.candidate + ':' + failure.phase}>
+                const route = failure.deviceLink ? deviceLinkLabel(failure.deviceLink) : routeLabels[failure.candidate]
+                return route && <div className="cluster-machine-opening-stage" key={JSON.stringify([failure.candidate, failure.deviceLink, failure.phase])}>
                   <dt>{route}</dt><dd>{connectionFailureLabel(failure)}</dd>
                 </div>
               })}

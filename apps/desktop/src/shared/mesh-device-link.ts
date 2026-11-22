@@ -5,9 +5,10 @@ export type RemoteViewCandidate = { hostId: string } | { relayEdgeId: string } |
 export type RemoteViewTarget = string | { hostId: string; expectedRuntimeId?: string } | { relayEdgeId: string; expectedRuntimeId: string }
   | { deviceLinks: string[]; expectedRuntimeId?: string }
   | { candidates: RemoteViewCandidate[]; expectedRuntimeId: string }
-export type RemoteViewOpeningReceipt = { runtimeId: string; link: string; failures?: ConnectionFailure<number>[] }
-export type RemoteViewSelection = { runtimeId: string; candidate: number; link?: string; transport?: 'ssh' | 'tailcat'; failures?: ConnectionFailure<number>[] }
-export type RemoteViewOpeningFailure = { unavailable: string; failures: ConnectionFailure<number>[] }
+export type RemoteViewConnectionFailure = ConnectionFailure<number> & { deviceLink?: string }
+export type RemoteViewOpeningReceipt = { runtimeId: string; link: string; failures?: RemoteViewConnectionFailure[] }
+export type RemoteViewSelection = { runtimeId: string; candidate: number; link?: string; transport?: 'ssh' | 'tailcat'; failures?: RemoteViewConnectionFailure[] }
+export type RemoteViewOpeningFailure = { unavailable: string; failures: RemoteViewConnectionFailure[] }
 export type RemoteViewOpeningResult = RemoteViewOpeningReceipt | RemoteViewSelection | RemoteViewOpeningFailure
 
 /** An unbound link can start pairing; a bound link must open its original Runtime. */
