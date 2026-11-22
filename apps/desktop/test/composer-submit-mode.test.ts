@@ -1,20 +1,7 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { SessionSnapshot } from '../src/shared/contracts.js'
-
-// composerSubmitMode is pure, but the agreement assertions below call the real agentComposerAvailability,
-// which lives in a module that also pulls the Store and the native api. Those resolve build-time constants
-// in a browser bundle, so they are stubbed exactly as the sibling composer test stubs them; nothing here
-// reads store state — the mocks only satisfy the import graph.
-vi.mock('../src/renderer/src/store.js', () => ({
-  useAppStore: Object.assign((selector: (state: unknown) => unknown) => selector({}), {
-    getState: () => ({})
-  })
-}))
-vi.mock('../src/renderer/src/lib/api.js', () => ({ api: { ui: {} } }))
-
 import { composerSubmitMode } from '../src/renderer/src/lib/composer-submit-mode.js'
-import { agentComposerAvailability } from '../src/renderer/src/components/AgentSessionComposer.js'
 
 function agentSession(
   overrides: Partial<Extract<SessionSnapshot, { kind: 'agent' }>> = {}
@@ -139,36 +126,6 @@ describe('composerSubmitMode', () => {
       expect(mode.canSubmit).toBe(true)
       expect(mode.placeholder).toBe('Ask, steer, or paste a command…')
     }
-  })
-
-  // canType must never disagree with the sealed availability contract for the cases that gate typing at
-  // all. This calls the REAL agentComposerAvailability so a drift in either function fails the suite.
-  it('agrees item-for-item with agentComposerAvailability on every gate that disables the surface', () => {
-    const cases: Array<{ session: SessionSnapshot | undefined; forceDisabled: boolean }> = [
-      { session: undefined, forceDisabled: false },
-      { session: agentSession(), forceDisabled: true },
-      { session: agentSession({ status: { state: 'disconnected', source: 'run-process', observedAt: 2 } }), forceDisabled: false },
-      { session: agentSession({ processState: 'exited', status: { state: 'exited', source: 'run-process', observedAt: 3 } }), forceDisabled: false },
-      { session: agentSession({ status: { state: 'waiting', source: 'native-hook', observedAt: 2 }, pendingInteraction }), forceDisabled: false },
-      { session: agentSession({ status: { state: 'running', source: 'run-process', observedAt: 1 } }), forceDisabled: false },
-      { session: agentSession({ status: { state: 'working', source: 'native-hook', observedAt: 1 } }), forceDisabled: false }
-    ]
-
-    for (const { session, forceDisabled } of cases) {
-      const availability = agentComposerAvailability(session, forceDisabled)
-      const mode = composerSubmitMode(session, forceDisabled)
-      // availability.disabled is !canSubmit, so this pins canType === canSubmit on every listed state,
-      // including while a request is pending. Placeholders are pinned per state above.
-      expect(mode.canType).toBe(!availability.disabled)
-    }
-  })
-
-  it('reports a Session with no native conversation as unavailable to other input surfaces', () => {
-    // Browser annotations and similar senders read availability: they must not pick this Session.
-    const absent = agentSession({ processState: 'exited',
-      status: { state: 'error', source: 'run-process', observedAt: 3, continuity: 'unavailable', continuityReason: 'native-conversation-absent' } })
-    expect(agentComposerAvailability(absent).disabled).toBe(true)
-    expect(agentComposerAvailability(absent).placeholder).toBe(composerSubmitMode(absent).placeholder)
   })
 
   it('keeps the draft but does not offer Send when there is no native conversation to continue', () => {

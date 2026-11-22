@@ -93,10 +93,7 @@ vi.mock('../src/renderer/src/lib/api.js', () => ({
   api: { ui: nativeApi, connections: { hostingTarget: vi.fn() } }
 }))
 
-import {
-  AgentSessionComposer,
-  agentComposerAvailability
-} from '../src/renderer/src/components/AgentSessionComposer.js'
+import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer.js'
 import type { AgentComposerProps, ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox.js'
@@ -586,10 +583,6 @@ describe('AgentSessionComposer adapter', () => {
 
     const markup = renderToStaticMarkup(createElement(AgentSessionComposer, { sessionId: 'agent-1' }))
 
-    expect(agentComposerAvailability(disconnected)).toEqual({
-      disabled: false,
-      placeholder: 'Send to restore this Agent…'
-    })
     expect(markup).toContain('placeholder="Send to restore this Agent…"')
     expect(markup).toMatch(/data-disabled="false"/)
   })
@@ -611,10 +604,6 @@ describe('AgentSessionComposer adapter', () => {
 
     const markup = renderToStaticMarkup(createElement(AgentSessionComposer, { sessionId: 'agent-1' }))
 
-    expect(agentComposerAvailability(exited)).toEqual({
-      disabled: false,
-      placeholder: 'Send to restore this Agent…'
-    })
     expect(markup).toContain('placeholder="Send to restore this Agent…"')
     expect(markup).toMatch(/data-disabled="false"/)
   })
@@ -688,8 +677,8 @@ describe('AgentSessionComposer adapter', () => {
     })
     fixture.state.sessions = [waiting]
 
-    // A pending request does not make the Agent ineligible for other input surfaces (Browser annotations read this).
-    expect(agentComposerAvailability(waiting).disabled).toBe(false)
+    const markup = renderToStaticMarkup(createElement(AgentSessionComposer, { sessionId: waiting.id }))
+    expect(markup).toMatch(/data-disabled="false"/)
   })
 
   // Every native action on this Composer is fired as `void action()` from a JSX handler, so a rejection
