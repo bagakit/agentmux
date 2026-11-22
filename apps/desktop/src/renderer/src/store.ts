@@ -5555,7 +5555,6 @@ function spaceIconRecordWarning(value: unknown): string | null {
 }
 async function handoffSpaceIcons(config: AppConfig): Promise<{ config: AppConfig; warning: string | null }> {
   if (Object.hasOwn(config.appearance, 'spaceObjectIcons')) {
-    retainedSpaceIconHandoff = undefined
     return { config, warning: spaceIconRecordWarning(config.appearance.spaceObjectIcons) }
   }
   const original = retainedSpaceIconHandoff
@@ -5572,7 +5571,7 @@ async function handoffSpaceIcons(config: AppConfig): Promise<{ config: AppConfig
       if (!observed || !Object.hasOwn(observed.appearance, 'spaceObjectIcons')) throw cause
       saved = observed
     }
-    retainedSpaceIconHandoff = undefined
+    if (!Object.hasOwn(saved.appearance, 'spaceObjectIcons')) throw new Error('The original configuration did not confirm avatar ownership.')
     return { config: saved, warning: spaceIconRecordWarning(saved.appearance.spaceObjectIcons) }
   } catch (cause) { return { config, warning: 'Avatar preservation is unconfirmed. Original local choices are retained; reopen avatar settings after restoring configuration access. ' + presentError(cause) } }
 }
@@ -7748,13 +7747,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         reason => ({ status: 'rejected', reason }) as const)
       const resourceBindingsBeforeRead = get().spaceZoneBindings
       const configRead = await api.config.get()
-      const avatarHandoff = await handoffSpaceIcons(get().config !== configBeforeRead && get().config !== null ? get().config! : configRead)
       const persistedSessionIds = persistedSessionSurfaceIds(get().restoredWorkbench)
       const persistedState = get()
       // Main may publish while get or Session recovery is awaiting. An older read must not roll back
       // that committed fact; use the existing Store identity, with no second configuration cache.
       const config = persistedState.config !== configBeforeRead && persistedState.config !== null
-        ? persistedState.config : avatarHandoff.config
+        ? persistedState.config : configRead
+      if (Object.hasOwn(config.appearance, 'spaceObjectIcons')) retainedSpaceIconHandoff = undefined
       // The first Core read can precede configuration. Resolve old default descriptors now that
       // their original Workspace is known, without replacing later local binding edits.
       if (coreSpatialPersistence?.current && get().spaceZoneBindings === resourceBindingsBeforeRead) {
@@ -7796,8 +7795,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         ...(persistWarning
           ? [`Saved workspace state could not be restored: ${presentError(persistWarning)}`]
           : []),
-        ...(repairNotice ? [repairNotice] : []),
-        ...(avatarHandoff.warning ? [avatarHandoff.warning] : [])
+        ...(repairNotice ? [repairNotice] : [])
       ].join(' ')
       const startupError = [otherStartupError, emptySessionSnapshotWarning].filter(Boolean).join(' ')
       // Check the original visible workface's execution Host, rather than every saved remote.
@@ -7838,6 +7836,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           } } : {})
         } : null,
         errorDismissed: false
+      })
+      // The original avatar record remains readable while its configuration owner responds.
+      void handoffSpaceIcons(config).then(outcome => {
+        if (!observing || get().config !== config) return
+        if (outcome.config !== config) get().setConfig(outcome.config)
+        if (outcome.warning) get().reportError(new Error(outcome.warning), { kind: 'indeterminate' })
+      }).catch(error => {
+        if (observing && get().config === config) get().reportError(error, { kind: 'indeterminate' })
       })
       // Restore the legacy locator through the ordinary Source owner without revealing a surface.
       // A current exact selection supersedes the old Mounted selection.
@@ -15710,7 +15716,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   setConfig(config, preferredWorkspaceId) {
     if (Object.hasOwn(config.appearance, 'spaceObjectIcons')) retainedSpaceIconHandoff = undefined
-    const iconProjection = restoreSpaceIconOverrides(config.appearance.spaceObjectIcons)
+    const iconProjection = restoreSpaceIconOverrides(config.appearance.spaceObjectIcons ?? retainedSpaceIconHandoff)
     const placementRoutes = (hosts: HostConfig[] | undefined) => JSON.stringify(hosts?.map(host => { if (host.kind === 'local') return {id:host.id,kind:host.kind}; const { label: _label, ...route } = host; return route }))
     const placementRoutesChanged = Boolean(get().config && placementRoutes(get().config?.hosts) !== placementRoutes(config.hosts))
     const runtimeConfigChanged = JSON.stringify(get().config?.hosts) !== JSON.stringify(config.hosts) ||
