@@ -5,7 +5,7 @@ import { api } from './api'
 import { agentOperationKey, beginAgentOperation, updateAgentOperation, type AgentOperationFeedback } from './agent-operation-feedback'
 
 export type SourceCloseOperation = Extract<AgentOperationFeedback, { kind: 'source-close' }>
-type CloseWrite = { request: Promise<boolean>; confirmed: boolean }
+type CloseWrite = { request: Promise<boolean>; finish(applied: boolean): void; applied?: boolean }
 const writes = new Map<string, CloseWrite>()
 const reads = new Map<string, Promise<boolean>>()
 
@@ -33,19 +33,21 @@ function closeSourceWorkbenchInBackground(operation: SourceCloseOperation, mode:
   if (!reading) updateAgentOperation(operation, { phase: 'pending', canContinue: false, message: undefined })
   const current = () => useAppStore.getState().agentOperations[key]
   const started = current()
-  const confirmed = () => writes.get(key)?.confirmed || current()?.phase === 'succeeded'
+  const resultKnown = () => writes.get(key)?.applied ?? (current()?.phase === 'succeeded' ? true : undefined)
   const { destination, prepared, apply, member, onlyMember } = operation.close
   const request = Promise.resolve().then(async () => {
     if (!reading) {
       try { await checkpointAgentOperations() }
       catch (error) {
-        if (confirmed()) return true
+        const known = resultKnown()
+        if (known !== undefined) return known
         updateAgentOperation(operation, { phase: 'unconfirmed', canContinue: false, message: `本机尚未确认保存这次操作，未发出关闭请求。核对原计划后可继续同次操作。 ${presentError(error)}` })
         return false
       }
     }
     try {
-      if (confirmed()) return true
+      const knownBeforeRead = resultKnown()
+      if (!reading && knownBeforeRead !== undefined) return knownBeforeRead
       const result = mode === 'inspect'
         ? await api.spaceMounts.call('close', { ...destination, method: 'space.close.inspect', request: { operationId: operation.operationId } })
         : await api.spaceMounts.call('close', { ...destination, method: 'space.close.apply', request: apply })
@@ -55,12 +57,16 @@ function closeSourceWorkbenchInBackground(operation: SourceCloseOperation, mode:
       if (receipt.planDigest !== apply.expectedPlanDigest) throw Error('The receipt does not match the confirmed close plan.')
       const saved = receipt.diskDurability === 'confirmed'
       const applied = saved && receipt.outcome === 'applied'
-      if (confirmed()) return true
-      if (applied) {
-        const write = writes.get(key)
-        if (write) write.confirmed = true
-      } else if (reading && (writes.has(key) || started !== current())) return false
-      if (reading && started?.phase === 'failed' && receipt.phase === 'prepared') return false
+      const terminal = saved && receipt.phase === 'settled' && ['applied', 'partial', 'not-applied'].includes(receipt.outcome)
+      const known = resultKnown()
+      if (known !== undefined) return known
+      if (!terminal && reading && (writes.has(key) || started !== current() ||
+          started?.phase === 'failed' || started?.phase === 'partial')) return false
+      const write = writes.get(key)
+      if (terminal && write) {
+        write.applied = applied
+        write.finish(applied)
+      }
       updateAgentOperation(operation, { phase: applied ? 'succeeded' : saved && receipt.outcome === 'partial' ? 'partial'
         : saved && receipt.outcome === 'not-applied' ? 'failed' : saved && receipt.phase === 'applying' ? 'pending' : 'unconfirmed',
         canContinue: reading && receipt.phase === 'prepared' && receipt.outcome === 'prepared',
@@ -69,7 +75,8 @@ function closeSourceWorkbenchInBackground(operation: SourceCloseOperation, mode:
           : '原工作区尚未确认关闭结果已保存。') })
       return applied
     } catch (error) {
-      if (confirmed()) return true
+      const known = resultKnown()
+      if (known !== undefined) return known
       if (!reading || (!writes.has(key) && started === current())) {
         const replaced = error && typeof error === 'object' && 'code' in error && error.code === 'WORKBENCH_CLOSE_DOCUMENT_CHANGED'
         updateAgentOperation(operation, { phase: replaced ? 'failed' : 'unconfirmed', canContinue: false,
@@ -78,9 +85,15 @@ function closeSourceWorkbenchInBackground(operation: SourceCloseOperation, mode:
       return false
     }
   }).finally(() => { if (reading) reads.delete(key); else writes.delete(key) })
-  if (reading) reads.set(key, request)
-  else writes.set(key, { request, confirmed: false })
-  return request
+  if (reading) {
+    reads.set(key, request)
+    return request
+  }
+  let finish!: CloseWrite['finish']
+  const completion = new Promise<boolean>(resolve => { finish = resolve })
+  writes.set(key, { request: completion, finish })
+  void request.then(finish, () => finish(false))
+  return completion
 }
 
 export function inspectSourceWorkbenchClose(operation: SourceCloseOperation) {
