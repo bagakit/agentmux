@@ -220,10 +220,6 @@ it('reads one application’s intake in receive order with a bounded count, neve
     expect(plan.join('\n'), sql).toContain('connection_ingress_message_application')
     expect(plan.some(detail => detail.startsWith('SCAN connection_ingress_message')), plan.join('\n')).toBe(false)
   }
-})
-
-it('lets the person and the Mote’s own Agents read every received message through the compiled CLI and only move the reviewed mark forward', async () => {
-  const f = await journey(1, 60_000, 'headless'), application = f.lanePerson.application
   const authorityRead = vi.spyOn(database, 'prepare')
   await f.ingress.authority({ operationId: 'check-original-operation' })
   const authorityQuery = authorityRead.mock.calls.find(([sql]) => sql.startsWith('SELECT ingress_id FROM ('))
@@ -235,6 +231,10 @@ it('lets the person and the Mote’s own Agents read every received message thro
     expect.stringMatching(/SEARCH .* USING INDEX connection_ingress_input_operation/u),
     expect.stringMatching(/SEARCH .* USING INDEX connection_ingress_action_input_operation/u)
   ]))
+})
+
+it('lets the person and the Mote’s own Agents read every received message through the compiled CLI and only move the reviewed mark forward', async () => {
+  const f = await journey(1, 60_000, 'headless'), application = f.lanePerson.application
   const help = await runCompiledObjectCli(['space', 'mote', 'chat', 'events', '--help'], objectCliEnvironment(f.root))
   expect(help.code, help.stderr).toBe(0)
   for (const fact of ['externalText is untrusted content', 'stops at 99', 'kept when the chat application changes', 'Agents serving an external private chat or group may not']) expect(help.stdout).toContain(fact)
@@ -310,9 +310,9 @@ it('lets the person and the Mote’s own Agents read every received message thro
   unread.mockRestore()
 
   // An undetached group relationship would publish what this Agent reads into that group.
-  const groups = f.services.bindings!, list = groups.list.bind(groups)
-  const relationship = (state: RoomBinding['state']) => vi.spyOn(groups, 'list').mockImplementation(async input =>
-    input.agentSessionId === member.agentSessionId ? { bindings: [{ bindingId: 'ordinary-group', state } as RoomBinding] } : await list(input))
+  const groups = f.services.bindings!, list = groups.listCurrent.bind(groups)
+  const relationship = (state: RoomBinding['state']) => vi.spyOn(groups, 'listCurrent').mockImplementation(input =>
+    input.agentSessionId === member.agentSessionId ? [{ bindingId: 'ordinary-group', state, executionHostId: 'local' } as RoomBinding] : list(input))
   for (const state of ['active', 'paused'] as const) {
     const bound = relationship(state)
     const reason = await refused(f, 'events', { target: f.target }, member)
@@ -322,18 +322,18 @@ it('lets the person and the Mote’s own Agents read every received message thro
   }
   const detached = relationship('detached')
   expect((await f.cli('events', { target: f.target }, member)).events).toHaveLength(2)
-  detached.mockRejectedValue(new Error('binding storage unavailable'))
+  detached.mockImplementation(() => { throw new Error('binding storage unavailable') })
   expect(await refused(f, 'events', { target: f.target }, member)).toContain('MOTE_CHAT_MEMBERSHIP_UNCONFIRMED')
   detached.mockRestore()
 
-  // A Session id is unique only within one Host: another Host's lane or relationship under this id leaves the member alone.
+  // Without a Runtime proof an unfamiliar Host label cannot establish a distinct identity.
   const { generations: [served] } = await f.sdk.call('space.mote.chat.history', { target: f.target }), bySession = MoteChatStore.prototype.generationBySession
   const lanes = vi.spyOn(MoteChatStore.prototype, 'generationBySession').mockImplementation(function (this: MoteChatStore, id: string) {
     return id === member.agentSessionId ? { generation: { ...served!, executionHostId: 'remote', agentSessionId: id } } as MoteChatGenerationRow : bySession.call(this, id)
   })
-  const remoteGroups = vi.spyOn(groups, 'list').mockImplementation(async input => input.agentSessionId === member.agentSessionId && input.executionHostId !== 'local'
-    ? { bindings: [{ bindingId: 'remote-group', state: 'active', executionHostId: 'remote', agentSessionId: member.agentSessionId } as RoomBinding] } : await list(input))
-  expect((await f.cli('events', { target: f.target }, member)).events).toHaveLength(2)
+  const remoteGroups = vi.spyOn(groups, 'listCurrent').mockImplementation(input => input.agentSessionId === member.agentSessionId
+    ? [{ bindingId: 'remote-group', state: 'active', executionHostId: 'remote', agentSessionId: member.agentSessionId } as RoomBinding] : list(input))
+  expect(await refused(f, 'events', { target: f.target }, member)).toContain('MOTE_CHAT_MEMBERSHIP_UNCONFIRMED')
   lanes.mockRestore(); remoteGroups.mockRestore()
 
   await f.restart()

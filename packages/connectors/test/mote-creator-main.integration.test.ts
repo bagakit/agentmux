@@ -455,8 +455,28 @@ it('retains a creator input when the selected Main is this owner’s original gu
 
 it('matches this owner’s existing publication through a different Host alias by the exact Runtime and Session', async () => {
   const f = await journey(4, 60_000, 'headless', false, 'grok', undefined, 'bound', 'signed-room', 'remote')
+  const reader = f.credentials(0)
+  expect(await f.cli('events', { target: f.target }, reader)).toMatchObject({ events: [] })
+  const relationship = f.services.bindings!, list = relationship.listCurrent.bind(relationship)
+  const otherRuntime = vi.spyOn(relationship, 'listCurrent').mockImplementation(input => [
+    ...list(input), { bindingId: 'same-session-on-another-runtime', executionHostId: 'other-host', executionRuntimeId: 'another-runtime',
+      agentSessionId: reader.agentSessionId, state: 'active' } as ReturnType<typeof list>[number]
+  ])
+  try { expect(await f.cli('events', { target: f.target }, reader)).toMatchObject({ events: [] }) }
+  finally { otherRuntime.mockRestore() }
   const binding = await f.shareMain('same-runtime-existing', 'same-runtime-alias')
   expect(binding).toMatchObject({ executionHostId: 'same-runtime-alias', executionRuntimeId: 'fixture-execution-runtime', agentSessionId: 'original-main' })
+  const assertNoCrossChatAccess = async () => {
+    for (const [action, input] of [['events', { target: f.target }], ['review', { target: f.target, through: 1 }]] as const) {
+      const result = await f.cliRaw(action, input, reader)
+      expect(result.code).not.toBe(0); expect(result.stdout + result.stderr).toContain('CONTROL_PERMISSION_DENIED')
+      expect(result.stdout + result.stderr).toContain(binding.bindingId)
+    }
+  }
+  await assertNoCrossChatAccess()
+  const paused = await f.sdk.call('connection.binding.pause', { operationId: 'pause-alias', bindingId: binding.bindingId, expectedRevision: binding.revision })
+  expect(paused.state).toBe('applied')
+  await assertNoCrossChatAccess()
   expect(await f.wire.post(f.message('alias-private-main'))).toBe(202)
   await vi.waitFor(async () => expect((await f.records())[0]).toMatchObject({ state: 'received', code: 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' }))
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.start).toHaveBeenCalledOnce(); expect(f.prepare).not.toHaveBeenCalled()
