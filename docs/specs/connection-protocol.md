@@ -18,7 +18,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 | 方法 | 人或设备 | 托管 Agent |
 | --- | --- | --- |
-| `connection.credential.*` | 允许；需要 Runtime fence，`store` 只接受 Unix（含 SSH 转发到 Unix）或端到端加密 Relay 传输 | 拒绝 |
+| `connection.credential.*` | 允许；需要 Runtime fence，`store` 与 `identify` 只接受 Unix（含 SSH 转发到 Unix）或端到端加密 Relay 传输 | 拒绝 |
 | `connection.receiver.*` | 允许；需要 Runtime fence | 拒绝 |
 | `connection.configure`、`connection.delete*`、`connection.service.*`、`connection.application.access.*`、`connection.grant`、`connection.binding.member.inherit`、`connection.ingress.ls/authority/record-authority`、`connection.metadata.watch` | 允许 | 拒绝 |
 | `connection.ls`、`connection.inspect`、`connection.test`、`connection.setup.*`、`connection.profile.*`、`connection.metadata.get/ls/refresh/clear`、`connection.room.ls/search/get/members/link.*` | 允许 | 只限该 Agent 自己通过 `connection.enrollment.*` 接入的应用；`connection.ls` 只返回这些应用；`setup.inspect/advance` 与 `room.link.inspect` 另由 owner 核对原操作者 |
@@ -54,7 +54,9 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## 凭据
 
-方法：`connection.credential.store`、`connection.credential.inspect`。合同：[connection-credential-contract](../../packages/core/src/connection-credential-contract.ts)。
+方法包括 `connection.credential.identify`、`connection.credential.store` 和 `connection.credential.inspect`。合同：[connection-credential-contract](../../packages/core/src/connection-credential-contract.ts)。
+
+`identify` 接收 `{ adapterId, secret }`，从原托管 Host 调用适配器的原生身份读取，返回确认的应用和可选名称。CLI 使用 `connection credential identify --adapter ID --secret-stdin`。该动作不保存凭据或应用，也不确认人类账号、接收或投递。
 
 `store` 接收 `{ operationId, secret }`，只返回 `{ credentialRef }`；`inspect` 返回原操作的引用或 `null`。没有任何方法能读回凭据值。CLI 只从 stdin 读取明文；凭据不应出现在参数、环境变量、输入文件、活动记录或诊断里。`null` 只是当前观察，不能证明在途写入一定没有提交。凭据查找失败时，通过连接记录中 `authentication` / `transport` 阶段的原因（`credential-missing`、`credential-format-unsupported`、`credential-unavailable`）和 `connection.diagnose` 的有限原因报告，不新增写入命令，也不授予管理权限。存储格式、权限和旧格式处理见 [Host 凭据存储](../../apps/host/credential-storage.md)。
 

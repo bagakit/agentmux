@@ -288,9 +288,13 @@ filling it with new profile data or resending it. Application creation, profile 
 default save retain separate receipts; missing original File acknowledgement remains unknown.
 
 For private Mote chat use space mote chat configure/inspect/history/audience/allocate/diagnose --input FILE|-.
-New ordinary private messages from the bot's exact creator enter the Mote's logical Main.
-A native creator qualifies only Main routing and unlimited creator access. If creator is null,
-private chat may still be enabled for explicitly authorized finite guests; the default allowance
+Use chat events to find your original received direct message, then configure with the current
+values and revisions plus mainIdentity:{ingressId}. Only the authenticated person/device can
+link that original sender to Main. Use mainIdentity:null to unlink. Earlier messages keep their
+original receipt.
+New ordinary private messages from the linked account enter the Mote's logical Main. The
+platform creator can be verified where the adapter supports it. Explicit Main links and unlinks
+are independent of creator verification. Other private chats use finite guest access; the default allowance
 of zero admits none. A positive initial allowance or a trusted exact-person allocation authorizes
 only that guest's existing isolated lane. Do not infer Main identity from the first sender, token
 holder, display name or an ordinary input grant. Current creator qualification applies to intake,
@@ -478,8 +482,10 @@ Agent. Use connection credential store --operation-id ORIGINAL_OPERATION --secre
 verbatim UTF-8 stdin through the selected Host's original Unix, SSH-to-Unix or end-to-end relay
 transport. The CLI obtains and fences that exact current Runtime owner. Secret values never
 belong in arguments, environment variables, input files, activity, device audit or diagnosis.
-This dedicated transient store input is the only credential-bearing business DTO; ordinary
-configuration and all results contain opaque references alone. New Host values use explicitly
+Use connection credential identify --adapter ID --secret-stdin to read the bot’s original
+application identity and display name before saving. The adapter queries its native API and
+keeps credentials on the protected path. This read creates no local or platform record.
+Ordinary configuration uses opaque references. New Host values use explicitly
 marked plaintext in the original private SQLite owner (0700 directory, 0600 database), without
 an OS key service. Unsupported original ciphertext stays untouched and is not decoded or
 converted. Use connection credential inspect --operation-id ORIGINAL_OPERATION after an unknown
