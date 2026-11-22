@@ -13,7 +13,7 @@ import { DesktopHostView, desktopHostViewBridge } from './DesktopHostView'
 
 const platform = createBrowserPlatform({ overlayContainer: () => document.getElementById('mobile-overlays')! })
 
-function DeviceAccess({ retry, connected }: { retry: () => void; connected: boolean }) {
+function DeviceAccess({ retry, connected, admitted }: { retry: () => void; connected: boolean; admitted: boolean }) {
   const [notice, setNotice] = useState('')
   const [key, setKey] = useState('')
   async function copy() {
@@ -24,7 +24,7 @@ function DeviceAccess({ retry, connected }: { retry: () => void; connected: bool
     } catch (cause) { setNotice(cause instanceof Error ? cause.message : String(cause)) }
   }
   return <div className="mobile-startup-observation">
-    {!connected && <p>首次连接，请把访问公钥交给目标设备的管理者。获准后即可打开会话。</p>}
+    {!connected && !admitted && <p>首次连接，请把访问公钥交给目标设备的管理者。获准后即可打开会话。</p>}
     <button type="button" onClick={() => void copy()}>复制访问公钥</button>
     {!connected && <button className="mobile-secondary" type="button" onClick={retry}>重新连接</button>}
     {key && <p><code>{key}</code></p>}{notice && <p role="status">{notice}</p>}
@@ -56,7 +56,7 @@ try {
     }
     root.render(<MobileConnectionRoot onDeviceClient={bind} platform={platform} native={false}
       {...(offer ? { offer } : {})} {...(opening ? { desktopOpening: desktopDeviceOpening(opening) } : {})}
-      deviceAccess={(retry, connected) => <DeviceAccess retry={retry} connected={connected} />} />)
+      deviceAccess={(retry, connected, admitted) => <DeviceAccess retry={retry} connected={connected} admitted={admitted} />} />)
   }
 } catch (cause) {
   root.render(<main className="mobile-startup" role="alert">{cause instanceof Error ? cause.message : String(cause)}</main>)
