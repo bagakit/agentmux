@@ -508,10 +508,25 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
         const categories = p.categoryId ? await this.listCategories() : []
         const category = categories.find(item => item.categoryId === p.categoryId)
         if (p.categoryId && (!category || category.readError)) throw new AgentMuxError('The exact Topic Category is unavailable. Existing Topics remain available through topic ls.', 'TOPIC_CATEGORY_UNAVAILABLE')
-        const snapshots = await this.listTopicSnapshots()
         const moteView = p.motes as MoteDirectoryView | undefined
+        const exactMoteId = moteView ? p.topicId as string | undefined : undefined
         const topics: KnowledgeTopic[] = []
-        const unavailable = (snapshots.issues ?? []).map(message => issue(new AgentMuxError(message, 'TOPIC_SCOPE_UNCONFIRMED')))
+        const unavailable: TopicUnavailable[] = []
+        let snapshots: ScratchTopicList = []
+        if (exactMoteId) {
+          try {
+            const snapshot = await this.scratch.read(this.scope(), exactMoteId)
+            if (snapshot) {
+              snapshots = [snapshot]
+              if (snapshot.readError && !isMoteDirectoryEntry(snapshot))
+                unavailable.push(issue(new Error(snapshot.readError), exactMoteId))
+            }
+          } catch (error) { unavailable.push(issue(error, exactMoteId)) }
+        } else {
+          snapshots = await this.listTopicSnapshots()
+          for (const message of snapshots.issues ?? [])
+            unavailable.push(issue(new AgentMuxError(message, 'TOPIC_SCOPE_UNCONFIRMED')))
+        }
         for (const snapshot of moteView ? moteDirectoryTopics(snapshots, moteView) : snapshots) {
           if (p.topicId && snapshot.id !== p.topicId) continue
           try {
