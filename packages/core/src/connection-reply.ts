@@ -1,8 +1,8 @@
 import { parseConnectionDelivery } from './connection-delivery-codec.js'
 import type { ConnectionDelivery } from './connection-delivery-contract.js'
+import { sameConnectionApplication } from './connections-contract.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
-import { isDeepStrictEqual } from 'node:util'
 
 export type ConnectionReplyReference = { sourceMessageId: string; operationId: string }
 export type ConnectionReplyInput = ConnectionReplyReference & { body: string }
@@ -48,12 +48,15 @@ export function parseConnectionReplyResult(value: unknown, input: ConnectionRepl
   }
   const deliveries = Array.from(p.deliveries, parseConnectionDelivery)
   const first = deliveries[0]
-  if (new Set(deliveries.map(item => item.operationId)).size !== deliveries.length || deliveries.some(item => {
-    const source = item.reference.source, original = first!.reference
+  if (new Set(deliveries.map(item => item.operationId)).size !== deliveries.length || first && deliveries.some(item => {
+    const source = item.reference.source, original = first.reference
     return source.kind !== 'mote-chat-reply' || source.operationId !== input.operationId ||
       item.fragment.count !== ids.length || ids[item.fragment.ordinal] !== item.operationId ||
-      !isDeepStrictEqual(item.reference, original) || !isDeepStrictEqual(item.target, first!.target) ||
-      item.bindingId !== first!.bindingId || item.bindingRevision !== first!.bindingRevision
+      original.source.kind !== 'mote-chat-reply' || source.ingressId !== original.source.ingressId ||
+      item.reference.hostId !== original.hostId || item.reference.agentSessionId !== original.agentSessionId ||
+      item.target.connectionId !== first.target.connectionId || !sameConnectionApplication(item.target.application, first.target.application) ||
+      item.target.externalConversationId !== first.target.externalConversationId ||
+      item.bindingId !== first.bindingId || item.bindingRevision !== first.bindingRevision
   })) throw new AgentMuxError('External reply contains a delivery for another original operation.', code)
   return { sourceMessageId: input.sourceMessageId, operationId: input.operationId, deliveryOperationIds: ids, deliveries }
 }
