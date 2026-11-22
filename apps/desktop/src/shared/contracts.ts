@@ -1203,6 +1203,8 @@ export type SessionSnapshot = SessionSnapshotBase & (
   | { kind: 'terminal'; providerId: null; control: TerminalSessionControl }
 )
 
+export const RUNTIME_BINDING_SAVE_STEP = 'Saving Runtime binding'
+
 export const CONTROL_ENDPOINT_PUBLICATION_STEP = 'Publishing control endpoint'
 
 export const CONNECTION_OBSERVATION_SOURCE_STEP = 'Connection observation source unconfirmed' as const
@@ -2214,6 +2216,7 @@ export type AgentMuxDesktopApi = {
   sessions: {
     snapshot(): Promise<RuntimeSnapshot>
     nameMetadata(): Promise<SessionNameObservation>
+    syncRuntimeBindings(): Promise<RuntimeEndpointWarning[]>
     /** Current Desktop connection observations; never waits for Session membership. */
     endpointWarnings(): Promise<RuntimeEndpointWarning[]>
     executionCoordinatorTarget(): Promise<AgentExecutionRecoveryReference['coordinator']>

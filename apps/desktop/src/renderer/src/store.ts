@@ -308,7 +308,7 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
 import { bookmarkFileNameFromTitle, bookmarkKindForPath, emitWebloc, parseBookmarkUrl } from '../../shared/bookmark-file'
 import { reconcileNotesStorageResources, reconcileNotesLauncherDrafts, reobserveNotesStorageResources } from './lib/notes-storage-reconciliation'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
@@ -3923,6 +3923,7 @@ let regionCaretFocusNonce = 0
 let sessionMembershipResync: SessionMembershipResync | null = null
 let runtimeSubscriptionCount = 0
 let sessionObservationGeneration = 0
+let latestBindingRead = 0
 let pendingSessionNames: { generation: number; again: boolean } | null = null
 let startupHistoryReadSequence = 0
 let startupProviderRead: { cancelDelay: (() => void) | null; recheck: boolean } | null = null
@@ -4535,6 +4536,15 @@ function startSessionMembershipResync(
           const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice, runtimeEndpointWarnings, runtimeOwnershipWarnings: snapshot.runtimeOwnershipWarnings ?? [], environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
           return { ...next, ...resolvedSessionNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
             noticeReadReceipts: next.noticeReadReceipts ?? state.noticeReadReceipts }) }
+        })
+        const bindingRead = ++latestBindingRead
+        void api.sessions.syncRuntimeBindings().then(warnings => {
+          if (entry.generation === sessionObservationGeneration && bindingRead === latestBindingRead) {
+            useAppStore.setState(state => ({ runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
+              state.runtimeEndpointWarnings, RUNTIME_BINDING_SAVE_STEP, warnings) }))
+          }
+        }, error => {
+          if (entry.generation === sessionObservationGeneration && bindingRead === latestBindingRead) useAppStore.getState().reportError(error)
         })
         reconcileRetainedQuestionReplies()
         if (!entry.historyReading && historyAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS && (entry.startupNotice?.startupSessionSnapshot || restoredHistory)) {

@@ -91,7 +91,7 @@ import type {
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
 import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
@@ -181,7 +181,7 @@ function isSshHostedClient(client: AgentMuxClient): client is AgentMuxSshHostedC
 
 function endpointWarning(hostId: string, step: string, error: unknown): RuntimeEndpointWarning {
   return {
-    hostId, step, availability: step === 'Saving Runtime binding' ? 'connected' : 'unverified',
+    hostId, step, availability: 'unverified',
     code: error instanceof AgentMuxError ? error.code : 'RUNTIME_UNAVAILABLE',
     message: error instanceof Error ? error.message : String(error),
     recovery: 'Restore this endpoint connection and retry. Keep its original Session and work surface; inspect an unconfirmed operation before sending it again.'
@@ -724,7 +724,7 @@ export class RuntimeController {
       }
       this.hostSignatures = preparation.hostSignatures
       for (const hostId of preparation.runtimeBindings?.keys() ?? []) {
-        if (this.endpointWarnings.get(hostId)?.step === 'Saving Runtime binding') this.endpointWarnings.delete(hostId)
+        this.observationWarnings.delete(JSON.stringify([hostId, RUNTIME_BINDING_SAVE_STEP]))
       }
       for (const prepared of preparation.hosts) {
         if ('runtimeOwnerIdentity' in prepared.client) this.connectEndpointInBackground(prepared.id, prepared.client)
@@ -953,9 +953,7 @@ export class RuntimeController {
     const projections = results.flatMap((result, index) => {
       if (result.status === 'fulfilled') {
         if (this.hosts.get(result.value.hostId)?.client !== result.value.client) return []
-        if (this.endpointWarnings.get(result.value.hostId)?.step !== 'Saving Runtime binding') {
-          this.endpointWarnings.delete(result.value.hostId)
-        }
+        this.endpointWarnings.delete(result.value.hostId)
         return [result.value]
       }
       const hostId = hosts[index]![0]
@@ -3427,7 +3425,10 @@ export class RuntimeController {
 
   reportBindingSaveFailure(preparation: Pick<RuntimePreparation, 'runtimeBindings'>, error: unknown): void {
     for (const hostId of preparation.runtimeBindings?.keys() ?? []) {
-      this.endpointWarnings.set(hostId, endpointWarning(hostId, 'Saving Runtime binding', error))
+      this.observationWarnings.set(JSON.stringify([hostId, RUNTIME_BINDING_SAVE_STEP]), {
+        ...observationWarning(hostId, RUNTIME_BINDING_SAVE_STEP, error, true),
+        recovery: 'Refresh the original Host to retry saving its Runtime binding. Its connected Sessions remain available.'
+      })
     }
   }
 
@@ -3674,8 +3675,7 @@ export class RuntimeController {
         this.observationWarnings.delete(JSON.stringify([hostId, CONNECTION_OBSERVATION_SOURCE_STEP]))) {
         endpointObservation.resolvedSteps = [CONNECTION_OBSERVATION_SOURCE_STEP]
       }
-      if (origin?.boundary === 'consumer-core' && event.state === 'restored' && !event.diagnostic &&
-        this.endpointWarnings.get(hostId)?.step !== 'Saving Runtime binding') {
+      if (origin?.boundary === 'consumer-core' && event.state === 'restored' && !event.diagnostic) {
         this.endpointWarnings.delete(hostId)
         warningChange = null
       }

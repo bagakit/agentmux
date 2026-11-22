@@ -701,6 +701,7 @@ const api: AgentMuxPreloadApi = {
     resolveCreationSessionId: (hostId, createOperationId) => ipcRenderer.invoke('sessions:resolveCreationSessionId', hostId, createOperationId),
     snapshot: () => ipcRenderer.invoke('sessions:snapshot'),
     nameMetadata: () => ipcRenderer.invoke('sessions:nameMetadata'),
+    syncRuntimeBindings: () => ipcRenderer.invoke('sessions:syncRuntimeBindings'),
     endpointWarnings: () => ipcRenderer.invoke('sessions:endpointWarnings'),
     ...createExecutionBindingApi(ipcRenderer),
     notifyInputOccupation: control => ipcRenderer.invoke('sessions:inputOccupation', control),

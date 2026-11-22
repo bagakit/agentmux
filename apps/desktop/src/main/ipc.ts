@@ -322,7 +322,7 @@ import { executeSettingsBrowserControl, forgetBrowserAppLink } from './settings-
 import { prepareBrowserAgentWorkspace } from './browser-agent-workspace.js'
 import { executeBrowserProfileControl, isBrowserProfileControlRequest } from './browser-profile-control.js'
 import { createBrowserProfileNetworkControl } from './browser-profile-network-control.js'
-import { APP_LINK_SCHEME_CHOICES, BROWSER_FIND_MAX_LENGTH, CONFIG_CHANGED_CHANNEL, type AppLinkSchemeChoice, type BrowserZoomStep } from '../shared/contracts.js'
+import { APP_LINK_SCHEME_CHOICES, BROWSER_FIND_MAX_LENGTH, CONFIG_CHANGED_CHANNEL, RUNTIME_BINDING_SAVE_STEP, type AppLinkSchemeChoice, type BrowserZoomStep } from '../shared/contracts.js'
 import { stepInterfaceZoom, type ZoomCommands } from './zoom-commands.js'
 import { DesktopControlIpcBridge } from './control-ipc-bridge.js'
 import { normalizeExternalUrl } from './external-url.js'
@@ -2022,11 +2022,18 @@ export async function registerIpc(args: {
   })
   handle('sessions:endpointWarnings', () => args.runtime.endpointWarningSnapshot())
   handle('sessions:nameMetadata', () => args.runtime.readSessionNames(config))
+  async function syncRuntimeBindings() {
+    const preparation = { runtimeBindings: args.runtime.runtimeBindings() }
+    try {
+      if (configWithRuntimeBindings(config, preparation) !== config) {
+        await configOwner.update(current => configWithRuntimeBindings(current, preparation))
+      }
+    } catch (error) { args.runtime.reportBindingSaveFailure(preparation, error) }
+    return args.runtime.endpointWarningSnapshot().filter(warning => warning.step === RUNTIME_BINDING_SAVE_STEP)
+  }
+  handle('sessions:syncRuntimeBindings', syncRuntimeBindings)
   handle('sessions:snapshot', async () => {
     const snapshot = await args.runtime.snapshot(config)
-    const preparation = { runtimeBindings: args.runtime.runtimeBindings() }
-    void configOwner.update(current => configWithRuntimeBindings(current, preparation))
-      .catch(error => args.runtime.reportBindingSaveFailure(preparation, error))
     const runtimeEndpointWarnings = [...new Map([
       ...args.runtime.endpointWarningSnapshot().map(warning => [JSON.stringify([warning.hostId, warning.step]), warning] as const),
       // A connection that completed during this read does not make an omitted endpoint a full
