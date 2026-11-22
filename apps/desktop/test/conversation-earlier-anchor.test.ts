@@ -13,16 +13,23 @@ function foldedPage() {
   row.dataset.nativeRecordId = 'original'
   viewport.style.paddingBottom = '24px'; viewport.append(row, space); document.body.append(viewport); surfaces.push(viewport)
   let scroll = 0, rowTop = 258, end = 478
+  const operations: string[] = []
   const blank = () => Number.parseFloat(space.style.height) || 0
   Object.defineProperties(viewport, {
     clientHeight: { value: 600 },
     scrollHeight: { get: () => Math.max(600, end + blank() + 24) },
-    scrollTop: { get: () => scroll, set: (target: number) => { scroll = Math.max(0, Math.min(target, end + blank() + 24 - 600)) } }
+    scrollTop: { get: () => scroll, set: (target: number) => {
+      operations.push('scroll')
+      scroll = Math.max(0, Math.min(target, end + blank() + 24 - 600))
+    } }
   })
   viewport.getBoundingClientRect = () => new DOMRect(0, 0, 300, 600)
   row.getBoundingClientRect = () => new DOMRect(0, rowTop - scroll, 300, 20)
-  space.getBoundingClientRect = () => new DOMRect(0, end - scroll, 300, blank())
-  return { viewport, row, space, growBelow(pixels: number) { end += pixels } }
+  space.getBoundingClientRect = () => {
+    operations.push('measure spacer')
+    return new DOMRect(0, end - scroll, 300, blank())
+  }
+  return { viewport, row, space, operations, growBelow(pixels: number) { end += pixels } }
 }
 
 it('adds only the bounded tail extent needed when a folded Earlier prepend is clamped, without accumulating on repeated restoration', () => {
@@ -33,6 +40,13 @@ it('adds only the bounded tail extent needed when a folded Earlier prepend is cl
   expect(viewport.scrollTop).toBe(78); expect(row.getBoundingClientRect().top).toBe(180)
   expect(space.style.height).toBe('176px'); expect(space.getBoundingClientRect().height).toBeLessThanOrEqual(viewport.clientHeight)
   restoreConversationAnchor(viewport, anchor, space)
+  expect(space.style.height).toBe('176px'); expect(viewport.scrollTop).toBe(78)
+})
+
+it('measures the reading end before applying one Earlier scroll', () => {
+  const { viewport, space, operations } = foldedPage()
+  restoreConversationAnchor(viewport, { kind: 'record', id: 'original', offset: 180 }, space)
+  expect(operations).toEqual(['measure spacer', 'scroll'])
   expect(space.style.height).toBe('176px'); expect(viewport.scrollTop).toBe(78)
 })
 
