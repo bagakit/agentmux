@@ -2,7 +2,6 @@ import { AgentMuxError } from '@agentmux/core'
 import { parseConnectionApiRequest, type ConnectionApiDescription, type ConnectionApiRequest } from '@agentmux/core/connections'
 import type { ConnectionApiAdapter } from '../../connection-api-adapter.js'
 import type { DiscordClients } from './client.js'
-import { DiscordAPIError } from '@discordjs/rest'
 
 const unavailable = (): never => { throw new AgentMuxError('This native Discord path or request format is unavailable.', 'CONNECTION_API_ENDPOINT_UNAVAILABLE') }
 export const DISCORD_API_DESCRIPTION: ConnectionApiDescription = { documentationUrl: 'https://discord.com/developers/docs/reference', requestFormats: ['json', 'multipart'], responseFormats: ['json', 'empty'] }
@@ -23,16 +22,7 @@ export function createDiscordApi(clients: DiscordClients): ConnectionApiAdapter 
   return {
     description: DISCORD_API_DESCRIPTION,
     validate(value) { validateDiscordApiRequest(value) },
-    async authenticate(config, credential) {
-      try { await clients.identity(config, credential) }
-      catch (error) {
-        if (error instanceof AgentMuxError && error.code === 'DISCORD_APPLICATION_MISMATCH')
-          throw new AgentMuxError('This credential belongs to another Discord application. No native business request was admitted.', 'CONNECTION_API_CREDENTIAL_MISMATCH')
-        if (error instanceof DiscordAPIError && (error.status === 401 || error.status === 403))
-          throw new AgentMuxError('Discord refused the original credential. No native business request was admitted.', 'CONNECTION_API_CREDENTIAL_REJECTED')
-        throw new AgentMuxError('The original Discord application could not be confirmed. No native business request was admitted.', 'CONNECTION_API_CREDENTIAL_UNAVAILABLE')
-      }
-    },
+    authenticate: (config, credential) => clients.authenticateApi(config, credential),
     async request(config, credential, value, context) { return await clients.requestApi(config, credential, validateDiscordApiRequest(value), context.protect) }
   }
 }

@@ -4,8 +4,7 @@ import { FeishuPublicationAdapter } from './adapters/feishu/publication.js'
 import { createFeishuLinkPreview } from './adapters/feishu/link-preview.js'
 import { FEISHU_ENROLLMENT_PROTOCOL } from './adapters/feishu/enrollment-protocol.js'
 import { DISCORD_PUBLICATION, prepareDiscordPublication } from './adapters/discord/render.js'
-import { readDiscordActor } from './adapters/discord/profile.js'
-import { createDiscordMetadataCache } from './adapters/discord/metadata.js'
+import { createDiscordMetadataCache, readDiscordActor } from './adapters/discord/metadata-cache.js'
 import { createFeishuChannelProfiles } from './adapters/feishu/channel-profile.js'
 import { FEISHU_API_DESCRIPTION, validateFeishuApiRequest } from './adapters/feishu/api.js'
 import { DISCORD_API_DESCRIPTION, validateDiscordApiRequest } from './adapters/discord/api.js'
@@ -115,7 +114,7 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
     discordLoading = undefined
     throw new AgentMuxError('The connection adapter is unavailable. Existing Agents are retained.', 'CONNECTION_ADAPTER_UNAVAILABLE')
   })
-  const discordProfiles = createDiscordMetadataCache({ readActor: readDiscordActor })
+  const discordProfiles = createDiscordMetadataCache()
   const discordAdapter: ConnectionAdapter = {
     adapterId: DISCORD_PUBLICATION.adapterId,
     api: { description: DISCORD_API_DESCRIPTION, validate: validateDiscordApiRequest,

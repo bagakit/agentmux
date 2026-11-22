@@ -1,8 +1,15 @@
-import { ApplicationFlags, type APIMessage } from 'discord-api-types/v10'
+import { ApplicationFlags, MessageReferenceType, MessageType, type APIMessage } from 'discord-api-types/v10'
 import type { ChannelQuoteRecord, ChannelTranscriptQuote, ConnectionConfig } from '@agentmux/core/connections'
 import type { DiscordClients } from './client.js'
 import { observeRead, AgentMuxError } from '@agentmux/core'
-import { discordConfig, discordId, discordReplyTo } from './protocol.js'
+import { discordConfig, discordId } from './protocol.js'
+
+/** Discord uses message references for forwards, pins and other non-reply events as well. */
+export function discordReplyTo(message: APIMessage): string | undefined {
+  const reference = message.message_reference
+  if (message.type === MessageType.Reply && reference && reference.channel_id === message.channel_id && reference.message_id &&
+    (reference.type === undefined || reference.type === MessageReferenceType.Default)) return discordId(reference.message_id)
+}
 
 type Request = { externalConversationId: string; range: ChannelTranscriptQuote['range']; knownThreadIds?: string[]; assertCurrent?(): void; snapshot?(read: () => ChannelTranscriptQuote): void }
 const timestamp = (value: unknown): number | undefined => typeof value === 'string' && Number.isSafeInteger(Date.parse(value)) ? Date.parse(value) : undefined

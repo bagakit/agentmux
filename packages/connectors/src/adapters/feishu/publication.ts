@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
-import { defaultHttpInstance } from '@larksuiteoapi/node-sdk'
 import type { ConnectionApplication } from '@agentmux/core/connections'
 import type { PublicationImage, PublicationFile } from '../../publication-resource.js'
 import type { PublicationAdapter } from '../../publication-adapter.js'
@@ -469,6 +468,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
   private async request(prepared: PreparedPublication, target: PublicationTarget, credential: string, signal: AbortSignal) {
     let status: number | undefined
     let observedAt: number | undefined, reset: number | undefined
+    const { defaultHttpInstance } = await import('@larksuiteoapi/node-sdk')
     const defaults = defaultHttpInstance.defaults.transformResponse
     const transforms = Array.isArray(defaults) ? defaults : defaults ? [defaults] : []
     const response = await this.clients.withClient(target, credential, client => client.request<unknown>({

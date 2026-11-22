@@ -1,4 +1,5 @@
-import { REST, DefaultRestOptions, type RESTOptions, type RequestMethod, type ResponseLike } from '@discordjs/rest'
+import { REST, DiscordAPIError, DefaultRestOptions, type RESTOptions, type RequestMethod, type ResponseLike } from '@discordjs/rest'
+import { AgentMuxError } from '@agentmux/core'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Readable } from 'node:stream'
 import type { ConnectionApiRequest, ConnectionApiResponseBody, ConnectionConfig } from '@agentmux/core/connections'
@@ -80,6 +81,16 @@ export class DiscordClients {
       this.clients.set(key, { credential, rest, consumers })
     } else this.release(rest)
     return rest
+  }
+  async authenticateApi(config: ConnectionConfig, credential: string): Promise<void> {
+    try { await this.identity(config, credential) }
+    catch (error) {
+      if (error instanceof AgentMuxError && error.code === 'DISCORD_APPLICATION_MISMATCH')
+        throw new AgentMuxError('This credential belongs to another Discord application. No native business request was admitted.', 'CONNECTION_API_CREDENTIAL_MISMATCH')
+      if (error instanceof DiscordAPIError && (error.status === 401 || error.status === 403))
+        throw new AgentMuxError('Discord refused the original credential. No native business request was admitted.', 'CONNECTION_API_CREDENTIAL_REJECTED')
+      throw new AgentMuxError('The original Discord application could not be confirmed. No native business request was admitted.', 'CONNECTION_API_CREDENTIAL_UNAVAILABLE')
+    }
   }
   async requestApi(config: ConnectionConfig, credential: string, request: ConnectionApiRequest, protect: (value: string) => void): Promise<{ status: number; body: ConnectionApiResponseBody }> {
     const rest = this.rest(config, credential), scope: { protect(value: string): void; response?: { status: number; body: ConnectionApiResponseBody } } = { protect }

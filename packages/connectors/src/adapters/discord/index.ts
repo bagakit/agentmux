@@ -14,8 +14,8 @@ import { observeDiscordConversation } from './metadata.js'
 import { createDiscordProfiles, observeDiscordActor } from './profile.js'
 import { createDiscordRooms } from './rooms.js'
 import { handleDiscordInteraction } from './actions.js'
-import { discordConfig, discordFailure, discordId, discordMessage, discordReplyTo } from './protocol.js'
-import { createDiscordHistory } from './history.js'
+import { discordConfig, discordFailure, discordId, discordMessage } from './protocol.js'
+import { createDiscordHistory, discordReplyTo } from './history.js'
 import { createDiscordApi } from './api.js'
 
 type Receiver = { config: ConnectionConfig; signal: AbortSignal; botId: string; observed: boolean; callbackFailure: string | null }
