@@ -40,6 +40,22 @@ function matchCueText(match: FocusSearchMatch | undefined): string | null {
  return 'Context'
 }
 
+function textContainsQuery(text: string | undefined, query: string | undefined): boolean {
+ const needle = query?.trim()
+ return Boolean(needle && text && text.toLocaleLowerCase().includes(needle.toLocaleLowerCase()))
+}
+
+function effectiveLocationCue(location: FocusSearchLocation, title: string, query: string | undefined): string | null {
+ const direct = matchCueText(location.match)
+ if (direct) return direct
+ if (location.match?.field === 'title' && query?.trim() && !textContainsQuery(title, query)) {
+  const originalTitle = focusSearchResultName(location.name, [location.reference.regionId, location.reference.tabId, location.sessionId])
+  if (originalTitle && textContainsQuery(originalTitle, query)) return `Tab: ${originalTitle}`
+  return 'Matched name'
+ }
+ return null
+}
+
 function locationLink(location: FocusSearchLocation, preferRegion = false): string {
  if (!preferRegion && location.kind === 'agent' && location.sessionId) {
   return formatAmuxObjectLink({ kind: 'agent', agentSessionId: location.sessionId })
@@ -130,8 +146,11 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
   const title = focusSearchResultName(nameLocation?.(location), [location.reference.regionId, location.reference.tabId, location.sessionId])
    ?? focusSearchResultName(location.name, [location.reference.regionId, location.reference.tabId, location.sessionId]) ?? label
   const locationMeta = describeLocation(location)
-  const cue = grouped ? null : matchCueText(location.match)
-  const highlightTitle = !grouped && location.match?.field === 'title' ? highlightSearchText(title, query) : title
+  const cue = grouped ? null : effectiveLocationCue(location, title, query)
+  const titleMatched = !grouped && location.match?.field === 'title' && textContainsQuery(title, query)
+  const highlightTitle = titleMatched ? highlightSearchText(title, query) : title
+  const metaText = grouped ? label : title === label ? locationMeta : `${locationMeta} · ${label}`
+  const renderedMeta = !grouped && !titleMatched && textContainsQuery(metaText, query) ? highlightSearchText(metaText, query) : metaText
   const uri = locationLink(location, grouped)
   const isActive = Boolean(activeAddress && activeAddress === location.address)
   return <article className={`focus-search-result${grouped ? ' focus-search-result--grouped' : ''}${onCopyLink ? ' focus-search-result--with-copy' : ''}`}
@@ -143,7 +162,7 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
       <strong>{grouped ? locationMeta : highlightTitle}</strong>
       {cue ? <span className="focus-search-match-cue" data-focus-search-match={location.match?.field}>{cue}</span> : null}
      </span>
-     <small>{grouped ? label : title === label ? locationMeta : `${locationMeta} · ${label}`}</small>
+     <small>{renderedMeta}</small>
     </span>
     <span className="focus-search-result__action">Open</span>
    </button>
@@ -174,8 +193,8 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
      const KindIcon = resultKindIcon(primary.kind), label = kindName(primary.kind)
      const groupTitle = focusSearchResultName(nameLocation?.(primary), [primary.reference.regionId, primary.reference.tabId, primary.sessionId])
       ?? focusSearchResultName(primary.name, [primary.reference.regionId, primary.reference.tabId, primary.sessionId]) ?? label
-     const cue = matchCueText(primary.match)
-     const highlighted = primary.match?.field === 'title' ? highlightSearchText(groupTitle, query) : groupTitle
+     const cue = effectiveLocationCue(primary, groupTitle, query)
+     const highlighted = primary.match?.field === 'title' && textContainsQuery(groupTitle, query) ? highlightSearchText(groupTitle, query) : groupTitle
      const uri = locationLink(primary, false)
      return <div className="focus-search-location-group" data-focus-search-group={group.key!} key={group.key!}>
       <div className="focus-search-location-group__header">

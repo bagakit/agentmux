@@ -491,11 +491,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       const index = layout ? groupIds(layout.root).indexOf(ref.groupId) : -1
       const boundSpaces = zone ? spacesByZone.get(zone.zoneId) ?? [] : []
       const namedSpaces = boundSpaces.filter(space => (space.kind === 'mote' || space.kind === 'topic') && space.name.trim())
-      const confirmedSpaceName = namedSpaces.length === 1 ? namedSpaces[0]!.name.trim()
-        : boundSpaces.length === 1 ? boundSpaces[0]!.name.trim() || undefined : undefined
-      const placeLabel = confirmedSpaceName && confirmedSpaceName !== workspace?.name
-        ? confirmedSpaceName
-        : workspace?.name ?? 'Original workspace'
+      const confirmedMoteOrTopic = namedSpaces.length === 1 ? namedSpaces[0]!.name.trim() : undefined
+      const placeLabel = confirmedMoteOrTopic && confirmedMoteOrTopic !== workspace?.name
+        ? confirmedMoteOrTopic
+        : workspace?.name ?? (boundSpaces.length === 1 ? boundSpaces[0]!.name.trim() || 'Original workspace' : 'Original workspace')
       descriptions.set(location.address, `${placeLabel} · ${host?.label ?? hostId ?? 'Host unconfirmed'} · ${index >= 0 ? `Group ${index + 1}` : 'Group unconfirmed'}`)
       locationGroups.set(location.address, hostId && location.kind === 'agent' && location.sessionId ? JSON.stringify([hostId, location.sessionId]) : null)
       const name = hostId && location.sessionId && (location.kind === 'agent' || location.kind === 'terminal')
@@ -916,6 +915,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             <button type="button" className="focus-coordination-results__more" data-focus-mote-expand="" onClick={() => setMoteExpanded(true)}>
               Expand remaining {hiddenCoordinationCount}
             </button>
+          </div> : moteCapped && moteExpanded ? <div className="focus-coordination-results__footer">
+            <button type="button" className="focus-coordination-results__more" onClick={() => setMoteExpanded(false)}>Show fewer</button>
           </div> : null}
         </div></WorkbenchPresentationContext.Provider> : null}
       </section> : null}

@@ -1,7 +1,7 @@
 /* Context scan and the original work surface share height; history has its own bottom boundary. */
 .global-focus-surface, .global-focus-surface.global-board-surface--session-open { display: flex; flex-direction: column; min-width: 0; min-height: 0; container: focus-workface / inline-size; }
 .global-focus-layout { min-width: 0; min-height: 0; flex: 1 1 auto; display: flex; overflow: hidden; }
-.global-focus-surface .global-focus-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; container-type: inline-size; }
+.global-focus-surface .global-focus-main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; container: focus-main / inline-size; }
 .global-focus-surface .global-focus-main .global-board-columns { min-width: 0; min-height: 0; flex: 1 1 auto; display: flex; overflow: hidden; }
 .global-focus-surface .global-focus-main .global-board-columns[hidden] { display: none; }
 .focus-filters { display: flex; flex: none; align-items: center; min-width: 0; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); }
@@ -537,6 +537,14 @@
 }
 .focus-context-card[data-focus-card-key][data-focus-agent-selected='true'] { background: var(--focus-selected-surface); outline: 1px solid color-mix(in srgb, var(--focus-selection-ink, var(--text)) var(--focus-selection-border, 35%), transparent); outline-offset: -1px; }
 .focus-context-card[data-focus-card-key][data-focus-agent-selected='true'] .focus-context.is-selected { background: transparent; }
+.focus-context-card[data-focus-card-key][data-search-active='true'] {
+  outline: 2px solid var(--focus-line);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--focus-line) 28%, transparent);
+}
+.focus-context-card[data-focus-card-key][data-search-active='true']:not([data-focus-agent-selected='true']) {
+  background: var(--surface-2);
+}
 .focus-project-order-error { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
 
 /* Container controls and subordinate original Zone labels share the existing type scale. */

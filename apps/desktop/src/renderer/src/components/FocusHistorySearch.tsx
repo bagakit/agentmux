@@ -63,7 +63,7 @@ const Hit = memo(function Hit({ hit, query, caseSensitive, scoped, open, onExpan
  const parts = useMemo<readonly AgentSessionHistoryContentPart[]>(() => record?.contentParts ?? ('contentParts' in item ? item.contentParts : [item.content, item.toolInput, item.toolOutput].filter((text): text is string => text !== undefined).map(text => ({ kind: 'text', text }))), [record, item])
  const answer = record?.input?.questionAnswers?.length ? sessionUserMessageText(record.input.contentParts, record.input.questionAnswers) : null
  const text = answer ?? parts.map(part => part.kind === 'text' ? sessionHistoryTextForReading(part) : part.kind === 'reasoning' ? part.text : part.kind === 'tool-call' ? `${part.name}\n${part.input}` : part.kind === 'tool-result' ? part.output : '').join('\n')
- const at = findExcerptMatchIndex(text, query, caseSensitive), start = Math.max(0, at - 80)
+ const at = findExcerptMatchIndex(text, query, caseSensitive), start = Math.max(0, at - 40)
  const excerpt = text.slice(start, start + 320)
  const showExcerpt = query || !['tool-call', 'tool-result', 'lifecycle', 'reasoning'].includes(kind)
  const title = ('toolName' in item && item.toolName) || ('title' in item && item.title.trim())
@@ -125,7 +125,7 @@ export function FocusHistorySearch({ search, active = true, embedded = false, hi
    <Button type="button" className="focus-history-search__close" onClick={onClose} aria-label="Close history" title="Close history · Esc"><CloseIcon size={14} aria-hidden="true" /></Button>
   </header>
   <div className="focus-history-search__body">
-  <details className="focus-history-coverage"><summary><small role="status">{result.hits.length} {scoped ? 'records' : 'matches'} · {coverage}{result.issues.length ? ` · ${result.issues.length} unavailable` : ''}</small></summary>
+  <details className="focus-history-coverage"><summary><small role="status">{result.hits.length} {scoped ? (result.hits.length === 1 ? 'record' : 'records') : (result.hits.length === 1 ? 'match' : 'matches')} · {coverage}{result.issues.length ? ` · ${result.issues.length} unavailable` : ''}</small></summary>
    {result.trimmed ? <p>{result.hits.length} of {result.matched} matching records read remain in this bounded window; {result.trimmed} earlier results are outside it. The expanded record is kept. Search again to read earlier results.</p> : null}
    <p>{result.confirmed ? `${result.completed} / ${result.total} source streams checked · ${result.examined} records examined.` : 'Original source coverage is unconfirmed.'} Retained captured and native text is independent of project, state and type filters. Literal text is {caseSensitive ? 'case-sensitive' : 'case-insensitive'}.</p>
    {result.issues.length ? <><strong>Unavailable search coverage</strong>{result.issues.map((issue, index) => <p key={index}>{issue}</p>)}<p>Search again to retry unavailable sources.</p></> : null}
