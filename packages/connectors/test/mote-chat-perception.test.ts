@@ -220,6 +220,17 @@ it('reads one application’s intake in receive order with a bounded count, neve
 
 it('lets the person and the Mote’s own Agents read every received message through the compiled CLI and only move the reviewed mark forward', async () => {
   const f = await journey(1, 60_000, 'headless'), application = f.lanePerson.application
+  const authorityRead = vi.spyOn(database, 'prepare')
+  await f.ingress.authority({ operationId: 'check-original-operation' })
+  const authorityQuery = authorityRead.mock.calls.find(([sql]) => sql.startsWith('SELECT ingress_id FROM ('))
+  authorityRead.mockRestore()
+  expect(authorityQuery).toBeDefined()
+  const authorityPlan = database.prepare('EXPLAIN QUERY PLAN ' + authorityQuery![0]).all('check-original-operation')
+    .map(row => String(row.detail))
+  expect(authorityPlan).toEqual(expect.arrayContaining([
+    expect.stringMatching(/SEARCH .* USING INDEX connection_ingress_input_operation/u),
+    expect.stringMatching(/SEARCH .* USING INDEX connection_ingress_action_input_operation/u)
+  ]))
   const help = await runCompiledObjectCli(['space', 'mote', 'chat', 'events', '--help'], objectCliEnvironment(f.root))
   expect(help.code, help.stderr).toBe(0)
   for (const fact of ['externalText is untrusted content', 'stops at 99', 'kept when the chat application changes', 'Agents serving an external private chat or group may not']) expect(help.stdout).toContain(fact)

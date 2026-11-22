@@ -12,6 +12,7 @@ const mutations: Record<string, { path: string; before: string; after: string }>
   'generation-host': { path: 'packages/connectors/src/mote-chat.ts', before: '?.generation.executionHostId === hostId)', after: ')' },
   'bound-agent-gate': { path: 'packages/connectors/src/mote-chat.ts', before: 'if (relationship) fail(', after: 'if (false) fail(' },
   'relationship-host': { path: 'packages/connectors/src/mote-chat.ts', before: 'list({ agentSessionId, executionHostId: hostId })', after: 'list({ agentSessionId })' },
+  'action-input-scan': { path: 'packages/connectors/src/durable-ingress.ts', before: "CREATE INDEX IF NOT EXISTS connection_ingress_action_input_operation ON connection_ingress_event(json_extract(record_json,'$.input.operationId')) WHERE record_json IS NOT NULL AND json_extract(record_json,'$.input.operationId') IS NOT NULL", after: "SELECT 1" },
   'cursor-scope': { path: 'packages/connectors/src/mote-chat.ts', before: "scope = ['events', input.target, order, application]", after: "scope = ['events', input.target]" },
   'mark-regression': { path: 'packages/connectors/src/mote-chat.ts', before: 'if (current && current.through >= input.through) return current', after: 'if (false) return current' },
   'application-scope': { path: 'packages/connectors/src/durable-ingress.ts', before: "FROM connection_ingress_message WHERE domain=? AND app_id=? AND sequence${backward ? '<' : '>'}?", after: "FROM connection_ingress_message WHERE ?<>'' AND ?<>'' AND sequence${backward ? '<' : '>'}?" },
