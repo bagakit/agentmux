@@ -95,7 +95,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
     {onCapture ? <button type="button" className="composer-tool" disabled={disabled || capturing}
       aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture()) }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button> : null}
     <SearchChoiceDialog label="Skills" searchLabel="Find skills" clearLabel="Clear skills search" previewOnHover
-      boundary={composerBoundary}
+      boundary={composerBoundary} presented={active}
       trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a skill" title="Choose a skill">
         <SemanticIcon name="object.skill" size={14} /><span className="composer-tool__label">Skills</span>
       </button>} onOpenChange={open => { if (open) refreshSkills(); else discovery.current++ }}>
@@ -118,7 +118,7 @@ export function AgentComposerTools({ active = true, disabled, commands, skillDir
       }}
     </SearchChoiceDialog>
     {commands.length ? <SearchChoiceDialog label="Commands" searchLabel="Find commands" clearLabel="Clear commands search" previewOnHover
-      boundary={composerBoundary}
+      boundary={composerBoundary} presented={active}
       trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a command" title="Choose a command">
         <SemanticIcon name="object.subcommand" size={14} /><span className="composer-tool__label">Commands</span>
       </button>}>

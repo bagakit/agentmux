@@ -1,4 +1,4 @@
-import { cloneElement, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react'
+import { cloneElement, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react'
 import { AnchoredChoice } from '../../components/AnchoredChoice.js'
 import { TextInput } from '../../input/TextInput.js'
 import { SemanticIcon } from '../../theme/semantic-icon.js'
@@ -7,7 +7,7 @@ import { isImeOwnedKeyboardEvent } from '../../lib/ime-keyboard-event.js'
 
 /** A query and explicit actions in a named panel. The caller owns candidates and results. */
 export function SearchChoiceDialog({ open: controlled, onOpenChange, label, searchLabel, clearLabel, trigger,
-  className = "", boundary, previewOnHover = false, children }: {
+  className = "", boundary, previewOnHover = false, presented = true, children }: {
   open?: boolean | undefined
   onOpenChange?(open: boolean): void
   label: string
@@ -16,6 +16,8 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
   trigger: ReactElement<ComponentPropsWithoutRef<'button'>>
   className?: string
   boundary?: (trigger: HTMLButtonElement) => Element | null
+  /** A retained owner can hide its portal while keeping the current search. */
+  presented?: boolean
   previewOnHover?: boolean
   children(query: string, choose: (action: () => void) => void): ReactNode
 }) {
@@ -27,12 +29,13 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
   const selected = useRef(false)
   const focusPending = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const current = useRef({ open, onOpenChange })
-  current.current = { open, onOpenChange }
+  const resumeWithoutFocus = useRef(false)
+  const current = useRef({ open, onOpenChange, presented })
+  current.current = { open, onOpenChange, presented }
 
   function change(next: boolean) {
     clearTimeout(timer.current)
-    if (current.current.open === next) return
+    if (!current.current.presented || current.current.open === next) return
     current.current.open = next
     if (!next) { setQuery(''); focusPending.current = false }
     if (next) selected.current = false
@@ -40,9 +43,14 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
     current.current.onOpenChange?.(next)
   }
   useEffect(() => () => clearTimeout(timer.current), [])
-  useEffect(() => {
-    if (!open) setQuery('')
-  }, [open])
+  useLayoutEffect(() => {
+    if (!presented) {
+      clearTimeout(timer.current)
+      focusPending.current = false
+      resumeWithoutFocus.current = open
+    }
+    if (!open) { setQuery(''); resumeWithoutFocus.current = false }
+  }, [open, presented])
   const closePreview = (pointerType: string) => {
     if (preview.current && pointerType === 'mouse') {
       clearTimeout(timer.current)
@@ -56,12 +64,12 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
     input.current?.focus({ preventScroll: true })
   }
   const choose = (action: () => void) => {
-    if (!current.current.open || trigger.props.disabled) return
+    if (!current.current.presented || !current.current.open || trigger.props.disabled) return
     selected.current = true
     action()
     change(false)
   }
-  return <AnchoredChoice open={open} onOpenChange={change} label={label} boundary={boundary} onPlaced={() => { if (focusPending.current) enterSearch() }} trigger={cloneElement(trigger, {
+  return <AnchoredChoice open={presented && open} onOpenChange={change} label={label} boundary={boundary} onPlaced={() => { if (focusPending.current) enterSearch() }} trigger={cloneElement(trigger, {
     onPointerEnter: event => {
       if (previewOnHover && event.pointerType === 'mouse' && !event.buttons && !event.currentTarget.disabled) {
         clearTimeout(timer.current)
@@ -83,8 +91,12 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
     }
   })} surface={{
     className: ('search-choice ' + className).trim(),
-    onOpenAutoFocus: event => { event.preventDefault(); if (!preview.current) enterSearch() },
-    onCloseAutoFocus: event => { if (preview.current || selected.current) event.preventDefault() },
+    onOpenAutoFocus: event => {
+      event.preventDefault()
+      if (!preview.current && !resumeWithoutFocus.current) enterSearch()
+      resumeWithoutFocus.current = false
+    },
+    onCloseAutoFocus: event => { if (current.current.open || preview.current || selected.current) event.preventDefault() },
     onEscapeKeyDown: event => { if (isImeOwnedKeyboardEvent(event)) event.preventDefault() },
     onPointerEnter: () => clearTimeout(timer.current),
     onPointerLeave: event => closePreview(event.pointerType),
