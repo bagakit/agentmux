@@ -1,15 +1,12 @@
-import { ViewportPortal, type Node, type Rect, type XYPosition } from '@xyflow/react'
-import type { ReactNode } from 'react'
+import { ViewportPortal, useStore, useViewport, type XYPosition } from '@xyflow/react'
+import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { MeshLocation } from '../../../../shared/mesh-map-locations'
+import { useHostConnectionHint } from '../HostConnectionTooltip'
 import land from './mesh-world.svg'
 
 export const WORLD_WIDTH = 1000
 export const WORLD_HEIGHT = WORLD_WIDTH / 2
-const GUTTER = 16
-const ROW_HEIGHT = 86
-const TRAY_HEADER = 48
-const TRAY_CARD = { width: 176, height: 64 }
-
 export function projectMeshLocation({ latitude, longitude }: MeshLocation): XYPosition {
   return { x: (longitude + 180) * WORLD_WIDTH / 360, y: (90 - latitude) * WORLD_HEIGHT / 180 }
 }
@@ -38,77 +35,108 @@ export function MeshAtlas({ children }: { children?: ReactNode }) {
   </div>
 }
 
-export function placeGeographicNodes<N extends Node>(nodes: readonly N[], points: ReadonlyMap<string, XYPosition>, narrow: boolean, locations: ReadonlyMap<string, { source: string; accuracyKm?: number }>) {
-  const labels: { position: XYPosition; width: number; height: number }[] = []
-  const marks: { id: string; point: XYPosition; label: XYPosition }[] = []
-  const unplaced = nodes.filter(node => !points.has(node.id))
-  const placements = nodes.flatMap<N>(node => {
-    const point = points.get(node.id)
-    if (!point) return []
-    const location = locations.get(node.id)
-    const width = node.type === 'savedClient' && location?.source === 'public-egress' ? 156 : node.width ?? 166
-    const height = node.height ?? 64
-    let position = { x: point.x - width / 2, y: point.y + 14 }
-    const overlaps = (at: XYPosition) => labels.some(label =>
-      Math.abs(at.x + width / 2 - label.position.x - label.width / 2) < (width + label.width) / 2 + GUTTER &&
-      Math.abs(at.y + height / 2 - label.position.y - label.height / 2) < (height + label.height) / 2 + GUTTER)
-    for (let row = 0; overlaps(position); row++) {
-      const offset = Math.floor(row / 2) * (height + GUTTER)
-      position = { x: point.x - width / 2, y: row % 2 === 0 ? point.y - height - 14 - offset : point.y + 14 + offset + height + GUTTER }
-    }
-    labels.push({ position, width, height })
-    marks.push({ id: node.id, point, label: { x: position.x + width / 2, y: position.y + (position.y < point.y ? height : 0) } })
-    const hint = location?.source === 'public-egress'
-      ? (location.accuracyKm === undefined ? 'IP estimate' : 'IP · ±' + location.accuracyKm + ' km') : undefined
-    return [{ ...node, width, data: { ...node.data, locationHint: hint }, position, draggable: false, className: 'mesh-geographic-node' }]
-  })
-  const extent = labels.reduce((box, { position, width, height }) => ({
-    left: Math.min(box.left, position.x),
-    top: Math.min(box.top, position.y),
-    right: Math.max(box.right, position.x + width),
-    bottom: Math.max(box.bottom, position.y + height),
-  }), { left: 0, top: 0, right: WORLD_WIDTH, bottom: WORLD_HEIGHT })
-  const columns = narrow ? 3 : unplaced.length > 5 ? 2 : 1
-  const cardWidth = narrow ? 280 : TRAY_CARD.width
-  const tray: Rect | undefined = unplaced.length ? {
-    x: narrow ? 0 : extent.right + 28,
-    y: narrow ? extent.bottom + 30 : 0,
-    width: narrow ? WORLD_WIDTH : columns * 200,
-    height: TRAY_HEADER + Math.ceil(unplaced.length / columns) * ROW_HEIGHT,
-  } : undefined
-  if (tray) {
-    for (const [index, node] of unplaced.entries()) {
-      placements.push({ ...node, width: cardWidth, height: TRAY_CARD.height, draggable: false, className: 'mesh-unlocated-node', position: {
-        x: tray.x + (index % columns + .5) * tray.width / columns - cardWidth / 2,
-        y: tray.y + TRAY_HEADER + Math.floor(index / columns) * ROW_HEIGHT,
-      } })
-    }
-  }
-  const bounds: Rect = {
-    x: extent.left - GUTTER,
-    y: extent.top - GUTTER,
-    width: Math.max(extent.right, tray ? tray.x + tray.width : 0) - extent.left + GUTTER * 2,
-    height: Math.max(extent.bottom, tray ? tray.y + tray.height : 0) - extent.top + GUTTER * 2,
-  }
-  return { placements, marks, unknown: unplaced.length, tray, bounds }
+export type GeographicNode = {
+  id: string
+  label: string
+  icon: SemanticIconId
+  summary: string
+  position?: XYPosition | undefined
+  location: string
+  approximate?: boolean | undefined
+  hostId?: string | undefined
+  deviceId?: string | undefined
+  selected: boolean
+  dimmed?: boolean | undefined
+  select(): void
 }
 
-export function MeshGeography({ marks, unknown, tray, locations }: Pick<ReturnType<typeof placeGeographicNodes>, 'marks' | 'unknown' | 'tray'> & {
-  locations: ReadonlyMap<string, { source: string }>
-}) {
-  return <ViewportPortal>
-    <div className="mesh-geography" aria-hidden="true" style={{ width: WORLD_WIDTH }}>
-      <MeshAtlas />
-      {tray ? <div className="mesh-geography__tray" style={{ left: tray.x, top: tray.y, width: tray.width, height: tray.height }}>
-        <strong>Location unknown</strong><span>{unknown}</span>
-      </div> : null}
-      <svg className="mesh-geography__marks" width={WORLD_WIDTH} height={WORLD_HEIGHT} overflow="visible">
-        {marks.map(({ id, point, label }) => <g key={id} data-geographic-point={id} data-approximate={locations.get(id)?.source === 'public-egress' || undefined}>
-          <line x1={point.x} y1={point.y} x2={label.x} y2={label.y} />
-          <circle cx={point.x} cy={point.y} r="5" />
-          {locations.get(id)?.source === 'public-egress' && <circle className="mesh-geography__estimate-ring" cx={point.x} cy={point.y} r="10" />}
-        </g>)}
+const MARKER_HEIGHT = 24
+
+export function MeshGeography({ nodes, onSelect }: { nodes: GeographicNode[]; onSelect(node: GeographicNode): void }) {
+  const { x, y, zoom } = useViewport()
+  const width = useStore(state => state.width)
+  const height = useStore(state => state.height)
+  const marks: { node: GeographicNode; anchor: XYPosition; left: number; top: number; width: number; west: boolean }[] = []
+  for (const node of nodes) {
+    if (!node.position) continue
+    const anchor = { x: x + node.position.x * zoom, y: y + node.position.y * zoom }
+    if (width && height && (anchor.x < 0 || anchor.x > width || anchor.y < 0 || anchor.y > height)) continue
+    const markerWidth = Math.min(174, 34 + node.label.length * 9)
+    const clampLeft = (left: number) => Math.max(3, Math.min(left, width ? width - markerWidth - 3 : Infinity))
+    const east = clampLeft(anchor.x - 13), west = clampLeft(anchor.x - markerWidth - 16)
+    const lastTop = height ? height - MARKER_HEIGHT - 3 : Infinity
+    const near = Math.max(3, Math.min(anchor.y - MARKER_HEIGHT / 2, lastTop))
+    const collides = (left: number, top: number) => marks.some(mark => left < mark.left + mark.width + 3 && left + markerWidth + 3 > mark.left
+      && Math.abs(top - mark.top) < MARKER_HEIGHT + 3)
+    let placement = { left: east, top: near, west: false }
+    // Try both sides of the anchor before offsetting farther from its coordinates.
+    for (let step = 0; ; step++) {
+      const distance = Math.ceil(step / 2) * (MARKER_HEIGHT + 3)
+      if (near + distance > lastTop && near - distance < 3) break
+      const top = near + (step % 2 ? distance : -distance)
+      if (top < 3 || top > lastTop) continue
+      if (!collides(east, top)) { placement = { left: east, top, west: false }; break }
+      if (!collides(west, top)) { placement = { left: west, top, west: true }; break }
+    }
+    marks.push({ node, anchor, ...placement, width: markerWidth })
+  }
+  return <>
+    <ViewportPortal><div className="mesh-geography" aria-hidden="true" style={{ width: WORLD_WIDTH }}><MeshAtlas /></div></ViewportPortal>
+    <div className="mesh-geography__overlay">
+      <svg className="mesh-geography__leaders" aria-hidden="true">
+        {marks.map(({ node, anchor, left, top, width, west }) => {
+          const center = { x: left + (west ? width - 13 : 13), y: top + MARKER_HEIGHT / 2 }
+          if (Math.hypot(anchor.x - center.x, anchor.y - center.y) < 4) return null
+          return <g key={node.id} data-selected={node.selected || undefined}>
+            <line x1={anchor.x} y1={anchor.y} x2={center.x} y2={center.y} /><circle cx={anchor.x} cy={anchor.y} r="2.5" />
+          </g>
+        })}
       </svg>
+      {marks.map(({ node, left, top, width, west }) => <button type="button" key={node.id}
+        className="mesh-geography__marker nopan nodrag" style={{ left, top, width }}
+        data-geographic-point={node.id} data-world-x={node.position?.x} data-world-y={node.position?.y}
+        data-approximate={node.approximate || undefined} data-dimmed={node.dimmed || undefined} data-west={west || undefined}
+        aria-pressed={node.selected} onClick={() => onSelect(node)} title={node.label}>
+        <span className="mesh-geography__marker-icon"><SemanticIcon name={node.icon} size={13} aria-hidden="true" /></span>
+        <span>{node.label}</span>
+      </button>)}
     </div>
-  </ViewportPortal>
+  </>
+}
+
+export function MeshGeographyDirectory({ nodes, reveal }: { nodes: GeographicNode[]; reveal: { id: string } | undefined }) {
+  const scroll = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const list = scroll.current
+    const row = list && Array.from(list.querySelectorAll<HTMLElement>('[data-geography-row]')).find(item => item.dataset.geographyRow === reveal?.id)
+    if (!list || !row) return
+    const viewport = list.getBoundingClientRect(), target = row.getBoundingClientRect()
+    const canvas = list.closest('.mesh-geography__layout')?.querySelector('.mesh-explorer__canvas')?.getBoundingClientRect()
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    if (canvas && viewport.top >= canvas.bottom && viewport.left < canvas.right) {
+      row.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior })
+      return
+    }
+    const top = target.top - viewport.top - 4, bottom = target.bottom - viewport.bottom + 4
+    const distance = top < 0 ? top : bottom > 0 ? bottom : 0
+    if (distance) list.scrollBy({ top: distance, behavior })
+  }, [reveal])
+  const ordered = nodes.toSorted((a, b) => Number(Boolean(b.position)) - Number(Boolean(a.position)))
+  return <section className="mesh-geography__directory" aria-label="Map nodes">
+    <header><h4>Nodes</h4><span>{nodes.length}</span></header>
+    <div className="mesh-geography__scroll" ref={scroll}>
+      <ul>{ordered.map(node => <GeographicDirectoryRow key={node.id} node={node} />)}</ul>
+    </div>
+  </section>
+}
+
+function GeographicDirectoryRow({ node }: { node: GeographicNode }) {
+  const connection = useHostConnectionHint(node.hostId ?? null, node.label)
+  const summary = node.hostId ? connection.summary.replace(/^Current: /, '') : node.summary
+  const location = node.location || 'Location unknown'
+  return <li><button type="button" data-geography-row={node.id} data-host-node={node.hostId} data-mesh-device={node.deviceId}
+    aria-pressed={node.selected} data-dimmed={node.dimmed || undefined} onClick={node.select}>
+    <SemanticIcon name={node.icon} size={16} aria-hidden="true" />
+    <span><strong title={node.label}>{node.label}</strong><small title={summary}>{summary}</small><small title={location}>{location}</small></span>
+  </button></li>
 }

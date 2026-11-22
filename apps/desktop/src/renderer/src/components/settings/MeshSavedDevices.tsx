@@ -3,12 +3,12 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { MeshPorts } from './MeshSavedConnections'
 import type { SavedDevice } from '../../lib/saved-mesh-devices'
 
-export type DeviceNode = Node<{ locationHint?: string; device: SavedDevice; selected: boolean; dimmed: boolean; choose(id: string): void }, 'device'>
+export type DeviceNode = Node<{ device: SavedDevice; selected: boolean; dimmed: boolean; choose(id: string): void }, 'device'>
 
 export function SavedDeviceNode({ data }: NodeProps<DeviceNode>) {
   return <><MeshPorts type="target" /><button type="button" className="mesh-explorer-node nopan" data-mesh-device={data.device.serverId}
     aria-pressed={data.selected} data-dimmed={data.dimmed || undefined} onClick={() => data.choose(data.device.id)}>
-    <span className="mesh-explorer-node__kind" title={data.locationHint ? 'Estimated from public egress · ' + data.locationHint : undefined}>{data.locationHint ?? 'Device endpoint'}</span>
+    <span className="mesh-explorer-node__kind">Device endpoint</span>
     <strong title={data.device.serverId}>{data.device.serverId}</strong>
     <span className="mesh-explorer-node__state">Saved access link</span>
   </button></>

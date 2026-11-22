@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BaseEdge, getViewportForBounds, Position, ReactFlow, useNodesState, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance, type XYPosition } from '@xyflow/react'
+import { BaseEdge, getViewportForBounds, Position, ReactFlow, useNodesState, type Edge, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/base.css'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { HostConfig } from '../../../../shared/contracts'
@@ -9,38 +9,35 @@ import { SearchInput } from '@agentmux/client-ui/input'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import { meshPathEdges, meshPeerLabel, meshPeerState, meshRtt, meshSelectionExists, meshSelectionPath, meshTopologyModel, meshTopologySource, shortMeshIdentity, type MeshTopologyPeer, type MeshTopologySelection } from './mesh-topology'
 import './mesh-topology.css'
-import { MeshGeography, placeGeographicNodes, projectMeshLocation } from './MeshGeography'
+import { MeshGeography, MeshGeographyDirectory, projectMeshLocation, WORLD_HEIGHT, WORLD_WIDTH, type GeographicNode } from './MeshGeography'
 import { MeshPorts, MeshSavedClient, MeshSavedHost, SAVED_CLIENT_ID, SavedConnectionDetails, savedConnectionNodes, savedHostId,
   type SavedClientNode, type SavedHostNode } from './MeshSavedConnections'
 
 import { SavedDeviceNode, SavedDeviceDetails, type DeviceNode } from './MeshSavedDevices'
 import type { SavedDevice } from '../../lib/saved-mesh-devices'
 
-type PeerNode = Node<{ locationHint?: string; peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
+type PeerNode = Node<{ peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
 type MapNode = PeerNode | SavedHostNode | SavedClientNode | DeviceNode
-type MapEdge = Edge<{ sourcePoint?: XYPosition; targetPoint?: XYPosition }>
+type MapEdge = Edge
 const SIZE = { width: 188, height: 64 }
 const COMPACT_PEER_SIZE = { width: 166, height: SIZE.height }
 const MIN_ZOOM = .15
 const MAX_ZOOM = 2
+const NO_NODES: MapNode[] = []
+const NO_EDGES: MapEdge[] = []
 const NO_DEVICES: readonly SavedDevice[] = []
 const NO_HOSTS: readonly HostConfig[] = []
 function MeshPeer({ data }: NodeProps<PeerNode>) {
   const { peer, sharedLocal } = data
   return <><MeshPorts type="target" />
     <button type="button" className="mesh-explorer-node nopan" data-peer-state={peer.state} data-shared-local={sharedLocal || undefined} data-on-path={data.onPath || undefined} data-dimmed={data.dimmed || undefined} aria-pressed={data.selected} onClick={() => data.onSelect(peer.id)}>
-      <span className="mesh-explorer-node__kind" title={data.locationHint ? 'Estimated from public egress · ' + data.locationHint : undefined}><span className="mesh-explorer-node__socket" aria-hidden="true" />{data.locationHint ?? (sharedLocal ? 'LOCAL DEVICE' : peer.own ? 'THIS CORE' : peer.ingress.length ? 'GATEWAY INGRESS' : 'PEER')}{data.selected ? <span aria-label="Selected">✓</span> : null}</span>
+      <span className="mesh-explorer-node__kind"><span className="mesh-explorer-node__socket" aria-hidden="true" />{(sharedLocal ? 'LOCAL DEVICE' : peer.own ? 'THIS CORE' : peer.ingress.length ? 'GATEWAY INGRESS' : 'PEER')}{data.selected ? <span aria-label="Selected">✓</span> : null}</span>
       <strong title={peer.id}>{sharedLocal && !peer.publication?.displayName ? 'This device' : meshPeerLabel(peer)}</strong>
       <span className="mesh-explorer-node__state">{sharedLocal ? 'Saved links · Relay' : meshPeerState(peer)}{peer.rttMs === null ? '' : ` · ${meshRtt(peer.rttMs)}`}</span>
     </button><MeshPorts type="source" /></>
 }
 const nodeTypes = { device: SavedDeviceNode, meshPeer: MeshPeer, savedClient: MeshSavedClient, savedHost: MeshSavedHost }
-function MeshArc({ id, sourceX: startX, sourceY: startY, targetX: endX, targetY: endY, data }: EdgeProps<MapEdge>) {
-  const { x: sourceX, y: sourceY } = data?.sourcePoint ?? { x: startX, y: startY }
-  const { x: targetX, y: targetY } = data?.targetPoint ?? { x: endX, y: endY }
-  if (data?.sourcePoint && data.targetPoint && sourceX === targetX && sourceY === targetY) {
-    return <BaseEdge id={id} path={`M ${sourceX},${sourceY} C ${sourceX - 48},${sourceY - 22} ${sourceX - 48},${sourceY + 22} ${sourceX},${sourceY}`} />
-  }
+function MeshArc({ id, sourceX, sourceY, targetX, targetY }: EdgeProps<MapEdge>) {
   const dx = targetX - sourceX, dy = targetY - sourceY
   const bend = Math.min(Math.hypot(dx, dy) * .2, 80)
   const direction = Math.sign(dx || dy)
@@ -86,6 +83,15 @@ function MeshGateways({ snapshot, peers, selected, stale, savedTargets, savedIss
   </section>
 }
 
+function describeLocation(point?: MeshDeviceLocation | (ReturnType<typeof readMeshLocation> & { source: 'annotation' })) {
+  if (!point) return ''
+  const coordinates = `${point.latitude}, ${point.longitude}`
+  if (point.source === 'annotation') return `Marked on this device · ${coordinates}`
+  const source = { node: 'Reported by node', site: 'Registered site', 'public-egress': 'Estimated from public egress' }[point.source]
+  const accuracy = point.accuracyKm === undefined ? '' : ` · ±${point.accuracyKm} km`
+  return `${point.label || coordinates} · ${source}${accuracy}`
+}
+
 type MeshMapView = 'geography' | 'connections' | 'list'
 
 /** The source's current network observation; selecting and arranging never changes network policy. */
@@ -119,6 +125,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
 }) {
   const model = useMemo(() => meshTopologyModel(snapshot), [snapshot])
   const [selected, select] = useState<MeshTopologySelection>()
+  const [revealNode, setRevealNode] = useState<{ id: string }>()
   const [narrow, setNarrow] = useState(false)
   const ownPeerId = model.peers.find(peer => peer.own)?.id
   const sharedPeerId = localClient ? ownPeerId : undefined
@@ -144,8 +151,6 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     }
     return result
   }, [devices, hosts, localClient, locations, peerLocations, observedLocations, networkId, model.peers, sharedPeerId])
-  const points = useMemo(() => new Map(Array.from(deviceLocations, ([id, location]) =>
-    [id, projectMeshLocation(location)] as const)), [deviceLocations])
   const geographic = view === 'geography'
   const hasRelayPeers = model.peers.some(peer => !peer.own)
   const savedCount = hosts.length + devices.length
@@ -180,8 +185,8 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
   const matchingHosts = hosts.filter(matchesHost)
   const matchesDevice = (device: SavedDevice) => matches([device.serverId, ...device.routes.map(route => route.gateway)])
   const matchingDevices = devices.filter(matchesDevice)
-  const choosePeer = useCallback((id: string) => { selectSaved(undefined); select({ kind: 'peer', id }); requestViewport() }, [selectSaved, requestViewport])
-  const chooseSaved = useCallback((id: string) => { select(undefined); selectSaved(id); setScope('network'); setCategory('hosts'); requestViewport() }, [selectSaved, requestViewport])
+  const choosePeer = useCallback((id: string) => { selectSaved(undefined); select({ kind: 'peer', id }); if (!geographic) requestViewport() }, [selectSaved, geographic, requestViewport])
+  const chooseSaved = useCallback((id: string) => { select(undefined); selectSaved(id); setScope('network'); setCategory('hosts'); if (!geographic) requestViewport() }, [selectSaved, geographic, requestViewport])
   const chooseHost = useCallback((id: string) => chooseSaved(savedHostId(id)), [chooseSaved])
   const focused = hasRelayPeers && scope === 'selection' && path.length > 0
   // MeshPathsPane obtains this observation directly from the original local Core.
@@ -206,8 +211,28 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
           dimmed: !pathSet.has(peer.id) && (focused || Boolean(needle && !matchedPeers.has(peer.id))), onSelect: choosePeer } }
     }),
   ]
-  const geography = geographic ? placeGeographicNodes(projectedNodes, points, narrow, deviceLocations) : undefined
-  const placedNodes = geography?.placements ?? projectedNodes.map(node => ({ ...node, position: positions.get(node.id) ?? node.position }))
+  const geographicNodes = geographic ? projectedNodes.map((node): GeographicNode => {
+    const point = deviceLocations.get(node.id)
+    const place = { id: node.id, position: point && projectMeshLocation(point), location: describeLocation(point), approximate: point?.source === 'public-egress' }
+    switch (node.type) {
+      case 'savedClient':
+        return { ...place, label: 'This device', icon: 'object.network', summary: 'Local device', selected: savedId === node.id, select: () => chooseSaved(node.id) }
+      case 'savedHost':
+        return { ...place, label: node.data.host.label, icon: 'object.host', summary: hostConnectionSummary(node.data.host),
+          hostId: node.data.host.id, selected: node.data.selected, dimmed: node.data.dimmed, select: () => chooseHost(node.data.host.id) }
+      case 'device':
+        return { ...place, label: node.data.device.serverId, icon: 'object.host', summary: 'Saved access link',
+          deviceId: node.data.device.serverId, selected: node.data.selected, dimmed: node.data.dimmed, select: () => chooseSaved(node.id) }
+      case 'meshPeer': {
+        const { peer, sharedLocal, selected, dimmed } = node.data
+        return { ...place, label: sharedLocal && !peer.publication?.displayName ? 'This device' : meshPeerLabel(peer),
+          icon: sharedLocal || peer.ingress.length ? 'object.network' : 'object.node', summary: meshPeerState(peer),
+          selected, dimmed, select: () => choosePeer(peer.id) }
+      }
+    }
+  }) : undefined
+  const located = geographicNodes?.filter(node => node.position).length ?? 0
+  const placedNodes = projectedNodes.map(node => ({ ...node, position: positions.get(node.id) ?? node.position }))
   const [nodes, setNodes, onNodesChange] = useNodesState<MapNode>(placedNodes)
   useEffect(() => {
     setNodes(previous => {
@@ -217,7 +242,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
         return { ...measured, ...node }
       })
     })
-  }, [snapshot, hosts, devices, points, narrow, selected, savedId, scope, query, geographic, setNodes, choosePeer, chooseHost, sharedPeerId])
+  }, [snapshot, hosts, devices, narrow, selected, savedId, scope, query, geographic, setNodes, choosePeer, chooseHost, sharedPeerId])
   const visiblePeerIds = new Set(visiblePeers.map(peer => peer.id))
   const links = [
     ...model.edges.filter(edge => visiblePeerIds.has(edge.source) && visiblePeerIds.has(edge.target))
@@ -227,35 +252,27 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
   ]
   const topologyKey = JSON.stringify([projectedNodes.map(node => node.id), links.map(link => link.id).sort()])
   const nodePositions = new Map(nodes.map(node => [node.id, node.position]))
-  const visibleLinks = geographic ? links.filter(({ source, target }) => points.has(source) && points.has(target)) : links
-  const edges = visibleLinks.map(({ id, source, target, saved, selected }): MapEdge => {
+  const edges = links.map(({ id, source, target, saved, selected }): MapEdge => {
     const from = nodePositions.get(source), to = nodePositions.get(target)
     const dx = (to?.x ?? 0) - (from?.x ?? 0), dy = (to?.y ?? 0) - (from?.y ?? 0)
     const horizontal = Math.abs(dx) > Math.abs(dy)
-    const sourcePoint = geographic ? points.get(source) : undefined, targetPoint = geographic ? points.get(target) : undefined
     return {
       id, source, target, type: 'meshArc', selectable: false,
-      data: { ...(sourcePoint ? { sourcePoint } : {}), ...(targetPoint ? { targetPoint } : {}) },
       sourceHandle: horizontal ? dx > 0 ? Position.Right : Position.Left : dy > 0 ? Position.Bottom : Position.Top,
       targetHandle: horizontal ? dx > 0 ? Position.Left : Position.Right : dy > 0 ? Position.Top : Position.Bottom,
       className: `mesh-explorer-edge ${saved ? 'mesh-explorer-edge--saved' : 'mesh-explorer-edge--relay'}${selected ? ' mesh-explorer-edge--selected' : focused ? ' mesh-explorer-edge--muted' : ''}`,
     }
   })
-  const fitPadding = geographic ? .045 : narrow ? .08 : .16
-  const boundsX = geography?.bounds.x, boundsY = geography?.bounds.y
-  const boundsWidth = geography?.bounds.width, boundsHeight = geography?.bounds.height
+  const fitPadding = geographic ? .08 : narrow ? .08 : .16
   const fit = useCallback(() => {
-    if (boundsWidth !== undefined && boundsHeight !== undefined) {
+    if (geographic) {
       const rect = canvas.current?.getBoundingClientRect()
       if (rect?.width && rect.height) {
-        const bounds = { x: boundsX ?? 0, y: boundsY ?? 0, width: boundsWidth, height: boundsHeight }
-        const viewport = getViewportForBounds(bounds, rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, fitPadding)
-        const top = 12 - bounds.y * viewport.zoom
-        void instance.current?.setViewport({ ...viewport, y: Math.min(viewport.y, top) })
+        const bounds = { x: 0, y: 0, width: WORLD_WIDTH, height: WORLD_HEIGHT }
+        void instance.current?.setViewport(getViewportForBounds(bounds, rect.width, rect.height, MIN_ZOOM, MAX_ZOOM, fitPadding))
       }
-    }
-    else void instance.current?.fitView({ padding: fitPadding, maxZoom: 1 })
-  }, [fitPadding, boundsX, boundsY, boundsWidth, boundsHeight])
+    } else void instance.current?.fitView({ padding: fitPadding, maxZoom: 1 })
+  }, [geographic, fitPadding])
   const currentFit = useRef(fit)
   useLayoutEffect(() => { currentFit.current = fit }, [fit])
   // Container changes are real geometry changes, not new observations. Refit the same nodes while
@@ -329,7 +346,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
   const currentRoute = selected?.kind === 'route' ? model.routes.find(route => route.serverId === selected.id) : undefined
   const currentCircuit = selected?.kind === 'circuit' ? model.circuits.find(circuit => circuit.circuitId === selected.id) : undefined
   const count = category === 'peers' ? peers.length : category === 'routes' ? routes.length : category === 'circuits' ? circuits.length : matchingHosts.length + matchingDevices.length
-  function choose(next: MeshTopologySelection) { selectSaved(undefined); select(next); requestViewport() }
+  function choose(next: MeshTopologySelection) { selectSaved(undefined); select(next); if (!geographic) requestViewport() }
   function showPeer(id: string) { setCategory('peers'); choose({ kind: 'peer', id }) }
   const directory = <div className="mesh-explorer__directory" data-list-view={view === 'list' || undefined}>
         <nav className="mesh-explorer__categories" aria-label="Network objects">{([['peers', 'Peers', model.peers.length], ['routes', 'Endpoints', model.routes.length], ['circuits', 'Adopted circuits', model.circuits.length], ...(hosts.length || devices.length ? [['hosts', 'Saved connections', hosts.length + devices.length] as const] : [])] as const).filter(([key]) => key === 'hosts' || hasRelayPeers).map(([key, name, size]) => <button type="button" key={key} aria-pressed={category === key} onClick={() => setCategory(key)}>{name}<span>{size}</span></button>)}</nav>
@@ -347,21 +364,16 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
         </ul>
         {!count ? <p className="mesh-explorer__directory-empty">{needle ? 'No matching objects in this category. Other network objects are unchanged.' : category === 'circuits' ? 'No adopted circuits are currently reported.' : category === 'routes' ? 'No endpoint route is currently advertised.' : category === 'hosts' ? 'No saved connections.' : 'No network peers are currently reported.'}</p> : null}
       </div>
-  const selectedPoint = selectedDevice ? deviceLocations.get(selectedDevice.id) : selectedHost ? deviceLocations.get(savedHostId(selectedHost.id))
-    : currentPeer ? deviceLocations.get(peerNodeId(currentPeer.id)) : undefined
-  let locationDescription = ''
-  if (selectedPoint) {
-    const coordinates = `${selectedPoint.latitude}, ${selectedPoint.longitude}`
-    if (selectedPoint.source === 'annotation') locationDescription = `Marked on this device · ${coordinates}`
-    else {
-      const source = { node: 'Reported by node', site: 'Registered site', 'public-egress': 'Estimated from public egress' }[selectedPoint.source]
-      const accuracy = selectedPoint.accuracyKm === undefined ? '' : ` · ±${selectedPoint.accuracyKm} km`
-      locationDescription = `${selectedPoint.label || coordinates} · ${source}${accuracy}`
-    }
-  }
+  const selectedPoint = savedId ? deviceLocations.get(savedId) : currentPeer ? deviceLocations.get(peerNodeId(currentPeer.id)) : undefined
+  const locationDescription = describeLocation(selectedPoint)
   const inspector = selectedDevice ? <SavedDeviceDetails key={selectedDevice.id} device={selectedDevice} location={locationDescription}
     onView={onSavedDevice && (() => onSavedDevice(selectedDevice.id))} edit={onEndpointLocation && (() => onEndpointLocation(selectedDevice.id))} clear={() => selectSaved(undefined)} /> : selectedHost ? <SavedConnectionDetails host={selectedHost} onDevice={onDevice} onLocation={onLocation}
     location={locationDescription} onClear={() => selectSaved(undefined)} />
+    : savedId === SAVED_CLIENT_ID ? <aside className="mesh-explorer__detail" aria-label="Selected local device">
+      <header><h4>This device</h4><Button type="button" onClick={() => selectSaved(undefined)}>Clear</Button></header>
+      <p>{locationDescription || 'Location unknown'}</p>
+      {onLocation ? <Button type="button" onClick={() => onLocation('local')}>{selectedPoint ? 'Edit map location' : 'Set map location'}</Button> : null}
+    </aside>
     : selected ? <aside className="mesh-explorer__detail" aria-label="Selected network object">
         <header><span className="mesh-explorer__eyebrow">{selected.kind === 'peer' ? 'NETWORK PEER' : selected.kind === 'route' ? 'AVAILABLE ROUTE' : 'ADOPTED CIRCUIT'}</span><Button type="button" onClick={() => select(undefined)}>Clear</Button></header>
         <h4>{currentPeer ? meshPeerLabel(currentPeer) : shortMeshIdentity(currentRoute?.serverId ?? currentCircuit?.serverId ?? selected.id)}</h4>
@@ -399,20 +411,23 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
         {([['geography', 'Geography'], ['connections', 'Connections'], ['list', 'List']] as const).map(([mode, label]) =>
           <button type="button" key={mode} aria-pressed={view === mode} onClick={() => setView(mode)}>{label}</button>)}
       </div>
-      {hasRelayPeers ? <div className="mesh-explorer__segments" role="group" aria-label="Network scope"><button type="button" aria-pressed={!focused} onClick={() => { setScope('network'); requestViewport() }}>Network</button><button type="button" aria-pressed={focused} disabled={!path.length} onClick={() => { setScope('selection'); requestViewport() }}>Selected path</button></div> : null}
+      {hasRelayPeers && !geographic ? <div className="mesh-explorer__segments" role="group" aria-label="Network scope"><button type="button" aria-pressed={!focused} onClick={() => { setScope('network'); requestViewport() }}>Network</button><button type="button" aria-pressed={focused} disabled={!path.length} onClick={() => { setScope('selection'); requestViewport() }}>Selected path</button></div> : null}
     </div> : null}
     <div className="mesh-explorer__body" data-empty={!hasMap || undefined}><div className="mesh-explorer__workspace">
       {view === 'list' ? directory : null}
-      {view !== 'list' && legend ? <div className="mesh-explorer__map-key" data-geographic={geographic || undefined}>{legend}
-        <span>{geography ? `${geography.marks.length} located · ${geography.unknown} location unknown` : 'Connection diagram'}</span></div> : null}
+      {view !== 'list' && legend ? <div className="mesh-explorer__map-key" data-geographic={geographic || undefined}>{!geographic && legend}
+        <span>{geographicNodes ? `${located} located · ${geographicNodes.length - located} location unknown` : 'Connection diagram'}</span></div> : null}
       {hasMap ? <div className="mesh-explorer__graph" hidden={view === 'list'}>
+        <div className={geographic ? 'mesh-geography__layout' : undefined}>
         <div ref={canvas} className="mesh-explorer__canvas" data-mixed={mixed || undefined} data-saved={savedCount > 0 || undefined} data-narrow={narrow || undefined}
           data-geographic={geographic || undefined} aria-label="Network relationship canvas">
-          <ReactFlow<MapNode, MapEdge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={value => { instance.current = value; if (geographic) requestViewport() }}
+          <ReactFlow<MapNode, MapEdge> nodes={geographic ? NO_NODES : nodes} edges={geographic ? NO_EDGES : edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={value => { instance.current = value; if (geographic) requestViewport() }}
           onNodesChange={changes => { if (changes.some(change => change.type === 'position' && change.dragging)) cancelLayout.current?.(); for (const change of changes) if (change.type === 'position' && change.position && !geographic) positions.set(change.id, change.position); onNodesChange(changes) }}
           onMoveStart={event => { if (event) viewportTouched.current = true }} fitView={!geographic} fitViewOptions={{ padding: fitPadding, maxZoom: 1 }} minZoom={MIN_ZOOM} maxZoom={MAX_ZOOM} nodesDraggable={!geographic} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} edgesReconnectable={false} elementsSelectable={false} deleteKeyCode={null} zoomOnScroll={false} preventScrolling={false} proOptions={{ hideAttribution: true }}>
-          {geography ? <MeshGeography {...geography} locations={deviceLocations} /> : null}
+          {geographicNodes ? <MeshGeography nodes={geographicNodes} onSelect={node => { node.select(); setRevealNode({ id: node.id }) }} /> : null}
           </ReactFlow></div>
+          {geographicNodes ? <MeshGeographyDirectory nodes={geographicNodes} reveal={revealNode} /> : null}
+        </div>
         <div className="mesh-explorer__canvas-tools"><span>{selected?.kind === 'circuit' ? 'Adopted circuit selected' : selected?.kind === 'route' ? 'Available route selected' : ''}</span><Button type="button" aria-label="Fit observed topology" onClick={fit}>Fit</Button>{hasRelayPeers && !geographic ? <Button type="button" aria-label="Rearrange observed topology" onClick={() => { cancelLayout.current?.(); viewportTouched.current = false; arrange(value => value + 1) }}>{arranging ? 'Arranging…' : 'Arrange'}</Button> : null}<Button type="button" aria-label="Zoom in network" onClick={() => void instance.current?.zoomIn()}>+</Button><Button type="button" aria-label="Zoom out network" onClick={() => void instance.current?.zoomOut()}>−</Button></div>
         {layoutIssue ? <p className="mesh-explorer__layout-issue" role="status">{layoutIssue}</p> : null}
       </div> : <div className="mesh-explorer__empty mesh-explorer__no-connections" role="status">
