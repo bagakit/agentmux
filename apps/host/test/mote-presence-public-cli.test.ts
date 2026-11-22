@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import * as core from '@agentmux/core'
@@ -50,6 +50,7 @@ it('reads the authenticated Session or the current Mote Calendar through the act
   const { spaceId, topicId, directoryPath } = graph.spaces[0]!
   const mote = { spaceId, zoneId: graph.zones[0]!.zoneId,
     expectedResource: { hostId: 'local', workspaceId: '__scratch__', workspacePath: join(f.root, 'scratch') } }
+  const observe = async (target = mote) => role.roles.begin(target)(await role.readCurrentMoteMain(target))
   let readDirectories = async () => ({ moteId: topicId!, directoryPaths: [f.root] })
   manager.setMoteScheduleScope(() => readDirectories())
   manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
@@ -82,6 +83,11 @@ it('reads the authenticated Session or the current Mote Calendar through the act
     return JSON.parse(result.stdout).result
   }
   const only = (result: core.ScheduleResultMap['schedule.list']) => result.schedules.map(item => item.loopId)
+  const cold = await own('member')
+  expect(cold.selfScope).toEqual({ target: target('member'), issue: expect.any(String) })
+  expect(only(cold)).toEqual([member.loopId])
+  role.roles.setTargets([{ target: mote, mapping: topicId! }])
+  await observe()
   const worker = await own('member')
   expect(worker.selfScope).toEqual({ target: target('member') })
   expect(only(worker)).toEqual([member.loopId])
@@ -113,6 +119,8 @@ it('reads the authenticated Session or the current Mote Calendar through the act
   // A retained role continues without a display occurrence.
   const current = (await f.spatial.read())!
   await f.spatial.commit({ expectedRevision: current.revision, graph: { ...current.graph, layouts: {} } })
+  role.roles.invalidate(mote)
+  await observe()
   const newMain = await own('member')
   expect(newMain.selfScope).toEqual({ target: target('member'), mote })
   expect(only(newMain)).toEqual(only(calendar))
@@ -126,6 +134,7 @@ it('reads the authenticated Session or the current Mote Calendar through the act
   const secondHome = await new ScratchTopics().ensureMote({ id: '__scratch__', hostId: 'local', name: 'Private', path: mote.expectedResource.workspacePath }, 'view:second-private-mote')
   const otherSpace = directoryIdentity('local', secondHome.identityDirectoryPath!)
   const otherZone = homeZoneId(otherSpace)
+  const other = { ...mote, spaceId: otherSpace, zoneId: otherZone }
   await writeFile(join(secondHome.physicalDirectoryPath!, 'MOTE.md'), roleFor('member'))
   const roleGraph = (await f.spatial.read())!
   await f.spatial.commit({ expectedRevision: roleGraph.revision, graph: {
@@ -134,11 +143,44 @@ it('reads the authenticated Session or the current Mote Calendar through the act
     zones: [...roleGraph.graph.zones, { ...graph.zones[0]!, zoneId: otherZone, directoryPath: secondHome.physicalDirectoryPath! }],
     bindings: [...roleGraph.graph.bindings, { spaceId: otherSpace, zoneId: otherZone }]
   } })
+  role.roles.setTargets([{ target: mote, mapping: topicId! },
+    { target: other, mapping: secondHome.id }])
+  const originalRead = content.files!.read
+  let release!: () => void
+  const held = new Promise<void>(done => { release = done })
+  const reads = vi.spyOn(content.files!, 'read').mockImplementation(async (...args) => {
+    if (args[0].spaceId === other.spaceId) await held
+    return originalRead(...args)
+  })
+  const observation = observe(other)
+  try {
+    const exact = await own('stranger')
+    expect(exact.selfScope).toEqual({ target: target('stranger'), issue: expect.any(String) })
+    expect(only(exact)).toEqual([stranger.loopId])
+    const withGap = await own('member')
+    expect(withGap.selfScope).toEqual({ target: target('member'), mote, issue: expect.any(String) })
+    expect(reads.mock.calls.filter(([query]) => query.spaceId === other.spaceId)).toHaveLength(1)
+    readDirectories = async () => {
+      release()
+      await observation
+      return originalDirectories()
+    }
+    const duringChange = await own('member')
+    expect(duringChange.selfScope).toEqual({ target: target('member'), issue: expect.stringContaining('scope changed') })
+    expect(only(duringChange)).toEqual([member.loopId])
+  } finally {
+    release()
+    await observation
+    reads.mockRestore()
+  }
   const ambiguous = await own('member')
   expect(ambiguous.selfScope).toEqual({ target: target('member'), issue: expect.stringContaining('multiple Motes') })
   expect(only(ambiguous)).toEqual([member.loopId])
   await writeFile(join(secondHome.physicalDirectoryPath!, 'MOTE.md'), roleFor('stranger'))
+  role.roles.invalidate(other)
+  await observe(other)
   await writeFile(join(directoryPath!, 'MOTE.md'), '---\nversion: invalid\n---\n')
+  role.roles.invalidate(mote)
   const unknown = await own('member')
   expect(unknown.selfScope).toEqual({ target: target('member'), issue: expect.any(String) })
   expect(only(unknown)).toEqual([member.loopId])

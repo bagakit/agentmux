@@ -26,6 +26,8 @@ export function presenceSharedSlices(path,source) {
 export const presenceMutants = {
   'schedule-self-unscoped': ['apps/host/src/continuous-progress-loop-manager.ts', 'this.readScheduleList({ target }, context.caller)', 'this.readScheduleList({}, context.caller)'],
   'schedule-self-stale-main': ['apps/host/src/continuous-progress-loop-manager.ts', 'await awaitUntilCancelled(() => reader.assertCurrent(main, signal), signal)', 'signal.throwIfAborted()'],
+  'role-source-mapping': ['apps/host/src/mote-main-observation.ts', 'previous?.source.mapping === source.mapping', 'previous !== undefined'],
+  'schedule-self-stale-scope': ['apps/host/src/continuous-progress-loop-manager.ts', 'if (selected.isCurrent()) {', 'if (true) {'],
   'preferences-host': ['packages/core/src/public-rpc-service.ts', "p.kind === 'quick' ? this.ports.moteQuickPreferences", "p.kind === 'quick' ? undefined"],
   'role-generation': ['packages/core/src/mote/preferences.ts', 'conversationRevision: same ? before.conversationRevision', 'conversationRevision: false ? before.conversationRevision'],
   'standing-implicit-trigger': ['packages/core/src/agent-session-recovery/service.ts', "input.trigger === undefined || input.trigger === 'manual'", "input.trigger === 'manual'"],
@@ -36,7 +38,7 @@ export const presenceMutants = {
   'source-isolation': ['packages/core/src/continuous-progress-scheduler.ts', "return this.indexedRecords(this.sourceLoops.get(sourceId)).map(loop => structuredClone(loop))", 'return this.list()'],
   'headless-observation': ['apps/host/src/mote-presence.ts', "if (loop?.status === 'active' && !dirty.has(id)) {", 'if (false) {'],
   'storage-fault-fences-main': ['apps/host/src/mote-presence.ts', "if (loop.status !== 'active' && !moteHeartbeatFaultPause(loop)) return", "if (loop.status !== 'active') return"],
-  'source-reobservation': ['apps/host/src/mote-presence.ts', "if (reading?.status === 'unconfirmed' && now >= (retries.get(id)?.at ?? now)) dirty.add(id)", "if (false) dirty.add(id)"],
+  'source-reobservation': ['apps/host/src/mote-presence.ts', "if ((reading?.status === 'unconfirmed' || !watchers.has(id)) && now >= (retries.get(id)?.at ?? now)) dirty.add(id)", "if (false) dirty.add(id)"],
   'disabled-resume': ['apps/host/src/mote-presence.ts', "const method = loop.managedSource!.revision === main.roleRevision && main.current && !preference.enabled ? 'schedule.pause' : 'schedule.cancel'", "const method = 'schedule.cancel'"],
   'role-fence': ['apps/host/src/mote-presence.ts', 'main.roleRevision !== loop.managedSource.revision', 'false'],
   'supervision-heartbeat-guidance': ['apps/host/src/mote-presence.ts', "formatAmuxTriggerNote('heartbeat', MOTE_SUPERVISION_GUIDANCE +", "formatAmuxTriggerNote('heartbeat', '' +"],

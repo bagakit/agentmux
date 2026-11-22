@@ -10,7 +10,7 @@ import { DEFAULT_MOTE_PRESENCE, effectiveMoteQuickSave, moteQuickBaseline } from
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { ScratchTopics } from '../src/mote-resources.js'
-import { directoryIdentity, homeZoneId, SCRATCH_WORKSPACE_ID } from '../src/mote-model.js'
+import { directoryIdentity, homeZoneId, SCRATCH_WORKSPACE_ID, serializeMoteQuickMode } from '../src/mote-model.js'
 import { ContinuousProgressLoopManager, MAINTENANCE_RETRY_MS } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { createHostMotePresence } from '../src/mote-presence.js'
@@ -102,8 +102,9 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   expect(calendar).toMatchObject({ moteScope: { status: 'confirmed', moteId: topic.id,
     directoryPaths: expect.arrayContaining([topic.physicalDirectoryPath]) }, schedules: [expect.objectContaining({ loopId: schedule.loopId })] })
   const catalog = await second.call('schedule.catalog', {})
-  const definition = catalog.definitions.find(definition => definition.management !== 'mote-heartbeat')!
-  const subscribed = await second.call('schedule.subscribe', { mote: { target }, definition: definition.reference,
+  const definition = catalog.definitions.find(definition => definition.reference.scheduleId === 'dreaming-rsi')
+  expect(definition).toMatchObject({ title: 'DreamingRSI', source: 'official', category: 'general' })
+  const subscribed = await second.call('schedule.subscribe', { mote: { target }, definition: definition!.reference,
     timing: { everyMs: 86_400_000 }, operationId: 'original-mote-subscription' })
   const credentials = JSON.parse(await readFile(capabilityReceipt, 'utf8')) as { agentSessionId: string; capability: string }
   expect(credentials.agentSessionId).toBe(sid)
@@ -382,7 +383,7 @@ it('a new Mote without MOTE.md is a ready empty role for every Host reader, and 
   const catalog=async()=>core.spatialCatalog((await spatial.read())!.graph)
   const dialogue=createHostMoteDialogue({main,spatial,store:new MoteDialogueStore(join(root,'dialogue.sqlite')),clientForHost:()=>{throw new Error('No message owner was admitted')}})
   const manager=new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(root,'loops.json')),async()=>{throw new Error('No automatic delivery was authorized')},()=>100000,async()=>{throw new Error('No observation was admitted')})
-  const presence=createHostMotePresence({configurationPath,spatial,files,main,schedules:manager,clients:()=>[]})
+  const presence=createHostMotePresence({configurationPath,spatial,files,main,roles:main.roles,schedules:manager,clients:()=>[]})
   cleanup.push(async()=>{presence.dispose();await manager.stop()})
   const quick=new HostMoteQuickPreferences({files,main,catalog,executors:async()=>[{id:'saved',name:'Saved',providerId:'codex'}],maintenance:value=>presence.read(value)})
   const connection=new MoteConnectionPreferences({files,catalog,connections:async()=>{throw new Error('No connection list was admitted')}})
@@ -394,16 +395,53 @@ it('a new Mote without MOTE.md is a ready empty role for every Host reader, and 
   const read=await quick.read({kind:'quick',target})
   expect(read).toMatchObject({status:'ready',issue:null,maintenance:{status:'unbound',issue:null}});expect(read.defaults).toEqual({})
   expect(await connection.read({kind:'connection',target})).toMatchObject({status:'ready',values:{connection:null},issue:null})
+  const newMain = { hostId: 'local', sessionId: 'main-in-remapped-zone', displayWorkspaceId: workspace.id,
+    groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' }
+  expect(main.roles.forAgent({ hostId: newMain.hostId, agentSessionId: newMain.sessionId }).issue).toBeUndefined()
+  const originalTopology = (await spatial.read())!
+  const mappedDirectory = join(workspace.path, 'remapped-home')
+  await mkdir(mappedDirectory)
+  await writeFile(join(mappedDirectory, 'MOTE.md'), serializeMoteQuickMode('', { conversation: newMain, presence: { enabled: false, intervalMs: 60000 } }))
+  const mapped = await spatial.commit({ expectedRevision: originalTopology.revision, graph: { ...originalTopology.graph,
+    zones: originalTopology.graph.zones.map(zone => ({ ...zone, directoryPath: mappedDirectory })) } })
+  await manager.check(100001)
+  const switched = main.roles.forAgent({ hostId: newMain.hostId, agentSessionId: newMain.sessionId })
+  expect([...switched.targets?.values() ?? []]).toEqual([expect.objectContaining({ target, current: newMain })])
+  expect(switched.issue).toBeUndefined()
+  await spatial.commit({ expectedRevision: mapped.revision, graph: originalTopology.graph })
+  await manager.check(100002)
+  expect(main.roles.forAgent({ hostId: newMain.hostId, agentSessionId: newMain.sessionId }).targets).toBeUndefined()
   // The first unrelated save keeps the role generation reported for the absent file.
   const saved=await quick.save({kind:'quick',target,operationId:'first-executor',baseline:moteQuickBaseline(read)!,values:{executorId:'saved'},destination:{kind:'empty',displayWorkspaceId:workspace.id,groupId:'original-group'}})
   expect(saved).toMatchObject({status:'saved',source:{defaults:{executorId:'saved'}}})
   expect(await main.readCurrentMoteMain(target)).toMatchObject({status:'ready',current:null,roleRevision:empty.roleRevision})
   // A MOTE.md that exists but cannot be read as text is not an absence.
-  await rm(file);await mkdir(file);presence.invalidate(target);await manager.check(100001)
+  await rm(file);await mkdir(file);presence.invalidate(target);await manager.check(100003)
   expect(await main.readCurrentMoteMain(target)).toMatchObject({status:'unconfirmed',current:null,issue:expect.stringContaining('MOTE.md could not be read')})
   expect(presence.read(target)).toMatchObject({status:'unconfirmed',issue:expect.stringContaining('MOTE.md could not be read')})
   expect(await quick.read({kind:'quick',target})).toMatchObject({status:'unconfirmed',defaults:null})
   expect(await connection.read({kind:'connection',target})).toMatchObject({status:'unconfirmed',values:null})
+
+  const held = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
+  vi.spyOn(main, 'readCurrentMoteMain').mockImplementationOnce(async () => {
+    started.resolve()
+    await held.promise
+    return empty
+  })
+  presence.invalidate(target)
+  const pending = manager.check(100004)
+  await started.promise
+  try {
+    const topology = (await spatial.read())!
+    await spatial.commit({ expectedRevision: topology.revision, allowEntityRemoval: true,
+      graph: { ...topology.graph, spaces: [], zones: [], bindings: [] } })
+    await manager.check(100005)
+  } finally {
+    held.resolve()
+    await pending
+  }
+  expect(presence.read(target)).toMatchObject({ status: 'unconfirmed', schedule: null,
+    issue: 'The original Host maintenance observation has not completed.' })
 })
 
 it('a held main observation cannot hold another Mote on the current or later maintenance cadence',async()=>{
@@ -421,9 +459,12 @@ it('a held main observation cannot hold another Mote on the current or later mai
   try {
     await vi.waitFor(()=>expect(f.presence.read(second),JSON.stringify(f.presence.read(second))).toMatchObject({status:'active',schedule:{agentSessionId:'other'}}))
     const previous=status.mock.calls.filter(([sid])=>sid==='other').length
-    await f.manager.check(100002)
-    expect(status.mock.calls.filter(([sid])=>sid==='other').length).toBeGreaterThan(previous)
-    expect(status.mock.calls.filter(([sid])=>sid==='main')).toHaveLength(1)
+    let nextCheck = 100002
+    await vi.waitFor(async () => {
+      await f.manager.check(nextCheck++)
+      expect(status.mock.calls.filter(([sid])=>sid==='other').length).toBeGreaterThan(previous)
+      expect(status.mock.calls.filter(([sid])=>sid==='main')).toHaveLength(1)
+    })
   } finally {release.resolve();await checking}
 })
 
