@@ -160,7 +160,7 @@ export function writeCapturedInputProjection(db: DatabaseSync, id: string, value
   if (previous && (previous.queueId !== cut.queueId || previous.incarnation !== cut.incarnation)) throw new AgentMuxError('The original input projection journal changed.', 'AGENT_INPUT_READ_UNCONFIRMED')
   if (!previous || previous.sequence < cut.sequence) db.prepare('INSERT INTO captured_input_projection VALUES (?,?) ON CONFLICT(session_id) DO UPDATE SET cut_json=excluded.cut_json').run(id, JSON.stringify(cut))
 }
-export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): AgentCapturedTimelinePage {
+function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead) {
   const stream = accepted(db, id), cut = input.throughSequence ?? stream.sequence, limit = input.limit ?? 100;
   if (input.epoch !== undefined && input.epoch !== stream.epoch || !Number.isSafeInteger(cut) || cut < 0 || cut > stream.sequence || !Number.isSafeInteger(limit) || limit < 1 || limit > 200 ||
     [input.beforeFirstSequence, input.afterSequence].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0)) || input.recordRevision !== undefined && !input.recordId) {
@@ -183,10 +183,32 @@ export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCaptu
    WHERE h.session_id=? AND h.epoch=? AND h.first_sequence<? ${input.recordId === undefined ? '' : 'AND h.record_id=?'}
    ORDER BY h.first_sequence DESC LIMIT ?`).all(cut, id, stream.epoch, input.beforeFirstSequence ?? Number.MAX_SAFE_INTEGER, ...(input.recordId === undefined ? [] : [input.recordId]), limit + 1);
   }
-  const more = rows.length > limit, records = rows.slice(0, limit).map(decode);
-  const metadata = capturedStreamMetadata(db, id, cut);
-  return { agentSessionId: id, stream: { ...metadata, gaps: [...metadata.gaps, ...capturedBodyGaps(records)] }, records,
-    nextBeforeFirstSequence: more && input.afterSequence === undefined ? records.at(-1)!.firstSequence : null, more };
+  return { cut, rows, limit };
+}
+function capturedPage(id: string, stream: AgentCapturedTimelineStream, records: AgentCapturedTimelineRecord[], more: boolean, forward: boolean): AgentCapturedTimelinePage {
+  return { agentSessionId: id, stream: { ...stream, gaps: [...stream.gaps, ...capturedBodyGaps(records)] }, records,
+    nextBeforeFirstSequence: more && !forward ? records.at(-1)!.firstSequence : null, more };
+}
+export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): AgentCapturedTimelinePage {
+  const { cut, rows, limit } = selectCapturedPage(db, id, input);
+  const records = rows.slice(0, limit).map(decode);
+  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined);
+}
+
+/** The SQLite Store can confirm the opening cut even when a later row cannot decode. */
+export const readCapturedHistoryOpening = Symbol('readCapturedHistoryOpening');
+export type CapturedHistoryOpening = { page: AgentCapturedTimelinePage } | { stream: AgentCapturedTimelineStream; error: unknown };
+export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number): CapturedHistoryOpening {
+  const { cut, rows, limit } = selectCapturedPage(db, id, { limit: requestedLimit });
+  // Preserve the original narrow probe's proof. Only later rows can fail after it.
+  const first = rows[0] ? decode(rows[0]) : undefined;
+  const stream = capturedStreamMetadata(db, id, cut);
+  try {
+    const records = first ? [first, ...rows.slice(1, limit).map(decode)] : [];
+    return { page: capturedPage(id, stream, records, rows.length > limit, false) };
+  } catch (error) {
+    return { stream, error };
+  }
 }
 export function readRecentCaptured(db: DatabaseSync, id: string): AgentTimelineSnapshot {
   const stream = capturedStreamMetadata(db, id);

@@ -22,6 +22,8 @@ import { parsePostureSet, parsePostureInspect, postureControlDigest, type Postur
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
+import { readCapturedHistoryOpening } from './captured-history.js'
+import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
 import { NativeSourceSnapshots } from './native-source-snapshot.js'
@@ -3760,19 +3762,31 @@ export class AgentMuxClient {
     const source = selected ?? (descriptor.history?.nativeHandle?.kind === 'provider'
       ? { providerId: descriptor.history.nativeHandle.providerId, nativeSessionId: descriptor.history.nativeHandle.sessionId } : undefined)
     let captureInput: ReturnType<AgentMuxClient['readInputConversationCut']> | undefined
+    const readInputCut = () => captureInput ??= this.readInputConversationCut(input.agentSessionId, options.signal)
+    const applyInputCut = (stream: AgentCapturedTimelineStream, cut: Awaited<ReturnType<typeof readInputCut>> | undefined) => {
+      if (!cut) {
+        const { inputJournal: _synchronizedJournal, ...committed } = stream
+        return committed
+      }
+      const { inputJournal, failure } = cut
+      return { ...stream, ...(inputJournal ? { inputJournal } : {}), gaps: [...stream.gaps, ...(failure ? [failure] : [])] }
+    }
+    const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
+      !('record' in input && input.record) && !input.nativeSource ? this.store : undefined
     return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
       captured: async query => {
-        if (committedInput) {
-          const page = await this.store.readCapturedHistory(input.agentSessionId, query)
-          const { inputJournal: _synchronizedJournal, ...stream } = page.stream
-          return { ...page, stream }
-        }
         // The opening cut and its bounded page use the same original input
         // journal observation, including any uncertainty at that cut.
-        const { inputJournal, failure } = await (captureInput ??= this.readInputConversationCut(input.agentSessionId, options.signal))
+        const cut = committedInput ? undefined : await readInputCut()
         const page = await this.store.readCapturedHistory(input.agentSessionId, query)
-        return { ...page, stream: { ...page.stream, ...(inputJournal ? { inputJournal } : {}), gaps: [...page.stream.gaps, ...(failure ? [failure] : [])] } }
+        return { ...page, stream: applyInputCut(page.stream, cut) }
       },
+      ...(openingStore ? { capturedOpening: async (limit: number) => {
+        const cut = committedInput ? undefined : await readInputCut()
+        const opening = await openingStore[readCapturedHistoryOpening](input.agentSessionId, limit)
+        if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
+        return { ...opening, stream: applyInputCut(opening.stream, cut) }
+      } } : {}),
       nativePage: (cursor, limit) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(options.signal ? { signal: options.signal } : {}) }, source),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,

@@ -3,7 +3,7 @@ import { deferConversationProcessRecord } from './conversation-process-detail.js
 import { mintObjectId } from './object-id.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
-import { capturedBodyGaps } from './captured-history.js'
+import { capturedBodyGaps, type CapturedHistoryOpening } from './captured-history.js'
 import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, conversationInputAdoptionEdges,
   type ConversationEvent, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
@@ -23,6 +23,7 @@ export type ConversationReaderPort = {
   readHostId?: string
   committedInput?: boolean
   captured(input: AgentCapturedTimelineRead): Promise<AgentCapturedTimelinePage>
+  capturedOpening?(limit: number): Promise<CapturedHistoryOpening>
   nativePage(cursor: string | undefined, limit: number): Promise<AgentSessionHistoryPage>
   nativeCheckpoint(position?: 'beginning', snapshot?: 'scope' | 'range'): Promise<NativeConversationCheckpoint>
   nativeChanges(checkpoint: NativeConversationCheckpoint, limit: number, through?: NativeConversationCheckpoint, recover?: NativeConversationCheckpoint): Promise<NativeConversationChangesPage>
@@ -198,12 +199,17 @@ function unavailable(source: ConversationSourceRef, error: unknown, from?: strin
 function unresolvedSourceCoverage(source: ConversationSourceRef): ConversationSourceCoverage {
   return unavailable(source, new AgentMuxError('The original scope has no accepted source identity. Read a new explicit scope to discover one.', 'AGENT_CONVERSATION_SOURCE_UNAVAILABLE'))
 }
-async function discover(ref: ConversationRef, port: ConversationReaderPort): Promise<{ scope: ConversationFrontier['scope']; coverage: ConversationSourceCoverage[]; position: Position }> {
+async function discover(ref: ConversationRef, port: ConversationReaderPort, openingLimit?: number): Promise<{ scope: ConversationFrontier['scope']; coverage: ConversationSourceCoverage[]; position: Position; opening?: CapturedHistoryOpening }> {
   const native = nativeSource(port), coverage = [native.kind === 'native' ? initialCoverage(native) : unavailable(native, new AgentMuxError('The original native Session ID is not accepted. Captured reading remains available.', 'AGENT_CONVERSATION_NATIVE_UNAVAILABLE'))]
   try {
-    const page = await port.captured({ limit: 1 }), source = { kind: 'captured' as const, epoch: page.stream.epoch }
-    coverage.push({ source, origin: page.stream.origin, readExtent: { through: String(page.stream.sequence) }, earlier: page.records.length ? 'more' : page.stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: 'partial', gaps: page.stream.gaps })
-    return { scope: { sources: coverage.map(c => c.source) }, coverage, position: { capturedCut: { epoch: page.stream.epoch, sequence: page.stream.sequence, ...(page.stream.inputJournal ? { inputJournal: page.stream.inputJournal } : {}) } } }
+    const opening = openingLimit === undefined ? undefined : await port.capturedOpening?.(openingLimit)
+    const probe = opening ?? { page: await port.captured({ limit: 1 }) }
+    const stream = 'page' in probe ? probe.page.stream : probe.stream
+    const hasRecords = 'page' in probe ? probe.page.records.length > 0 : true
+    const source = { kind: 'captured' as const, epoch: stream.epoch }
+    coverage.push({ source, origin: stream.origin, readExtent: { through: String(stream.sequence) }, earlier: hasRecords ? 'more' : stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: 'partial', gaps: stream.gaps })
+    return { scope: { sources: coverage.map(c => c.source) }, coverage,
+      position: { capturedCut: { epoch: stream.epoch, sequence: stream.sequence, ...(stream.inputJournal ? { inputJournal: stream.inputJournal } : {}) } }, ...(opening ? { opening } : {}) }
   } catch (error) {
     port.signal?.throwIfAborted(); coverage.push(unavailable({ kind: 'captured' }, error))
     return { scope: { sources: coverage.map(c => c.source) }, coverage, position: { capturedBefore: null } }
@@ -250,7 +256,8 @@ function row(ref: ConversationRef, original: ConversationSourceRecord['original'
   return { id: conversationRecordId(reference), reference, revision: version ?? conversationRevision(original.item), order, original }
 }
 /** `capturedThrough` reads captured history at a later cut of the same stream: the same records, at the versions the view accepted. */
-async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number, capturedThrough?: number): Promise<{ rows: ConversationSourceRecord[]; batch: Batch; nativePage?: AgentSessionHistoryPage }> {
+async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number,
+  capturedThrough?: number, capturedOpening?: CapturedHistoryOpening): Promise<{ rows: ConversationSourceRecord[]; batch: Batch; nativePage?: AgentSessionHistoryPage }> {
   let nativePage: AgentSessionHistoryPage | undefined
   let capturedBodyGap: CapturedBodyGap | undefined
   const rows: ConversationSourceRecord[] = [], after: Position = { ...state.position }
@@ -300,7 +307,8 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
     try {
       // Records first created after the opening cut belong to live reads, not to this page.
       const before = state.position.capturedBefore ?? (capturedThrough === undefined ? undefined : state.position.capturedCut.sequence + 1)
-      const page = await port.captured({ epoch: state.position.capturedCut.epoch, throughSequence: capturedThrough ?? state.position.capturedCut.sequence,
+      if (capturedOpening && 'error' in capturedOpening) throw capturedOpening.error
+      const page = capturedOpening?.page ?? await port.captured({ epoch: state.position.capturedCut.epoch, throughSequence: capturedThrough ?? state.position.capturedCut.sequence,
         ...(before === undefined ? {} : { beforeFirstSequence: before }), limit })
       capturedBodyGap = capturedBodyGaps(page.records)[0]
       rows.push(...page.records.flatMap(record => record.item === null ? [] : [row(ref, { kind: 'captured', item: record.item }, { kind: 'captured-stream', epoch: page.stream.epoch, firstSequence: record.firstSequence }, record.revision)]))
@@ -635,6 +643,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
   const inputView = relativeView ?? input.view
   const committedInput = port.committedInput ?? conversationReadIntent(input, ref).committedInput
   let state: Cursor
+  let capturedOpening: CapturedHistoryOpening | undefined
   if (input.cursor) {
     state = decode(relativeCursor ?? input.cursor, ref, mode)
     if (state.snapshotId ? Boolean(state.ranges) !== ranges : ranges && mode === 'inspect' && state.pageIndex === undefined)
@@ -657,7 +666,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     state = { ...ref, version: 1, mode, scope: checkpoint.scope, checkpoint, ...(through ? {through} : {}), ...('recover' in input && input.recover ? { recover: input.recover } : {}), position: {} }
   } else if ('anchor' in input && input.anchor) state = { ...ref, version: 1, mode, scope: input.anchor.frontier.frontier.scope, checkpoint: input.anchor.frontier.frontier, anchor: input.anchor, position: {} }
   else {
-    const { scope, position } = await discover(ref, port)
+    const { scope, position, opening } = await discover(ref, port, input.limit ?? 30)
+    capturedOpening = opening
     const checkpoint: ConversationFrontier = { ...ref, scope, cuts: position.capturedCut ? [{ kind: 'captured', ...position.capturedCut }] : [], ...(committedInput ? { inputProjection: 'committed' } : {}) }
     // The native page establishes its own boundary. A nearby tail probe
     // cannot qualify that page or consume records before it is read.
@@ -727,7 +737,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const loaded: LoadedBatch = mode === 'changes' ? await changesBatch(ref, port, state, input.limit ?? 30, id => indexAccepted().get(id))
         : ('anchor' in input && input.anchor) ? await anchorBatch(input, port, state)
         : previousPosition?.live ? await liveSpanBatch(ref, port, state.scope, previousPosition, view.checkpoint)
-        : await inspectBatch(ref, originalPort, state, previousPosition?.limit ?? input.limit ?? 30, mode === 'inspect' && state.pageIndex !== undefined ? acceptedCapturedSequence(view.checkpoint, state.position) : undefined)
+        : await inspectBatch(ref, originalPort, state, previousPosition?.limit ?? input.limit ?? 30,
+          mode === 'inspect' && state.pageIndex !== undefined ? acceptedCapturedSequence(view.checkpoint, state.position) : undefined, capturedOpening)
       if (ranges && state.viewRevision !== view.revision)
         return fail('Another read advanced the accepted relative window. Read its complete original window to recover.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       // A healthy later read still has the earlier gap in this view's body extent.

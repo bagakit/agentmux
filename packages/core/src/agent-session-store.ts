@@ -59,7 +59,8 @@ import { continuityExecutorEntries } from './agent-session-recovery/executor.js'
 import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } from './types.js'
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
-import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection } from './captured-history.js'
+import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
+  readCapturedHistoryOpening, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import {
   normalizeAgentTimelineMutation
@@ -4348,13 +4349,31 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await this.enqueue(async () => { this.assertRecordReadable(this.db, id); writeCapturedInputProjection(this.db, id, cut); this.dirty = true }, undefined, id)
   }
 
-  async readCapturedHistory(agentSessionId: string, input: AgentCapturedTimelineRead = {}): Promise<AgentCapturedTimelinePage> {
+  private async readPreparedCaptured<T>(agentSessionId: string, read: (db: DatabaseSync, gaps: AgentCapturedTimelinePage['stream']['gaps']) => T): Promise<T> {
     await this.timelineTails.get(agentSessionId);
     await this.sessionWrites(agentSessionId);
     const observedGaps = await this.prepareCapturedHistory(agentSessionId);
-    const page = await this.withCapturedRead(db => { this.assertRecordReadable(db, agentSessionId); return readCapturedPage(db, agentSessionId, input) });
-    page.stream.gaps.push(...observedGaps);
-    return page;
+    return await this.withCapturedRead(db => { this.assertRecordReadable(db, agentSessionId); return read(db, observedGaps) });
+  }
+
+  async readCapturedHistory(agentSessionId: string, input: AgentCapturedTimelineRead = {}): Promise<AgentCapturedTimelinePage> {
+    return await this.readPreparedCaptured(agentSessionId, (db, gaps) => {
+      const page = readCapturedPage(db, agentSessionId, input);
+      page.stream.gaps.push(...gaps);
+      return page;
+    });
+  }
+
+  async [readCapturedHistoryOpening](agentSessionId: string, limit: number): Promise<CapturedHistoryOpening> {
+    return await this.readPreparedCaptured(agentSessionId, (db, gaps) => {
+      const opening = readCapturedOpening(db, agentSessionId, limit);
+      if ('page' in opening) {
+        opening.page.stream.gaps.push(...gaps);
+        return opening;
+      }
+      opening.stream.gaps.push(...gaps);
+      return { stream: opening.stream, error: sessionStorageFailure(opening.error, 'read') };
+    });
   }
 
   async hasCapturedActivity(agentSessionId: string, activityId: string): Promise<boolean> {
