@@ -1217,7 +1217,7 @@ export class CtxmuxRunAdapter {
    *
    * A Run that ends between the list and its `status` is dropped rather than failed: `list` is already a
    * best-effort snapshot (the SDK pages it non-atomically), so a Run disappearing mid-walk is a normal
-   * outcome of the walk, not an error to propagate. Every other failure still throws.
+   * outcome of the walk. Recovery can retain other unreadable IDs for exact observation.
    */
   /** One bounded source page; no unrelated Run status is hydrated. */
   async listPage(after: string | null, limit: number): Promise<{ runs: CtxmuxAdapterRun[]; nextCursor: string | null }> {
@@ -1231,18 +1231,21 @@ export class CtxmuxRunAdapter {
     } catch (error) { throw translateCtxmuxError(error) }
   }
 
-  async list(): Promise<CtxmuxAdapterRun[]> {
+  async list(onUnavailable?: (runId: string, error: AgentMuxError) => void): Promise<CtxmuxAdapterRun[]> {
     try {
       const summaries = await this.requireClient().list()
       const runs = await mapWithConcurrency(summaries, RUN_STATUS_CONCURRENCY, async (summary) => {
         try {
           return await this.requireClient().status(summary.id)
         } catch (error) {
-          if (translateCtxmuxError(error).code === 'CTXMUX_run_not_found') {
+          const diagnostic = translateCtxmuxError(error)
+          if (diagnostic.code === 'CTXMUX_run_not_found') {
             if (this.attachments.get(summary.id)?.attachment === null) this.attachments.delete(summary.id)
             return null
           }
-          throw error
+          if (!onUnavailable) throw diagnostic
+          onUnavailable(summary.id, diagnostic)
+          return null
         }
       })
       return runs.flatMap((run) => (run === null ? [] : [this.projectRun(run)]))

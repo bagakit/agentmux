@@ -1972,6 +1972,19 @@ export class AgentMuxClient {
     }
   }
 
+  private listRecoveryRuns(epoch: number, unavailable?: Set<string>): Promise<CtxmuxAdapterRun[]> {
+    return this.kernel.list((runId, error) => {
+      this.assertConnectionEpoch(epoch)
+      if (!this.kernel.isConnected()) throw error
+      unavailable?.add(runId)
+      const session = this.registry.findByRun(runRef(runId))
+      if (session) this.sessionObservationRetries.queue({ session, epoch }, 'run-status')
+      this.publisher.publish({ type: 'agent-error', ...(session && { agentSessionId: session.agentSessionId }),
+        code: 'AGENT_RUN_OBSERVATION_UNCONFIRMED', message: `The original Run status is unconfirmed: ${error.message}. Inspect the same Run to retry.`,
+        evidence: { source: 'run-process', run: runRef(runId), observedAt: Date.now() } })
+    })
+  }
+
   private async open(epoch: number): Promise<void> {
     let phase = 'Runtime connection'
     const observing = (step: string): void => {
@@ -1992,7 +2005,8 @@ export class AgentMuxClient {
       await this.registry.load('local', () => this.assertConnectionEpoch(epoch))
       this.assertConnectionEpoch(epoch)
       observing('Run observation')
-      const runs = await this.withRunSnapshot(null, () => this.kernel.list(), (snapshot, wasRemoved) => {
+      const unavailable = new Set<string>()
+      const runs = await this.withRunSnapshot(null, () => this.listRecoveryRuns(epoch, unavailable), (snapshot, wasRemoved) => {
         this.assertConnectionEpoch(epoch)
         const current = snapshot.filter(run => !wasRemoved(run.runId))
         this.backfillEndedRuns(current)
@@ -2057,7 +2071,8 @@ export class AgentMuxClient {
       this.assertConnectionEpoch(epoch)
       if (handshakeErrors.length > 0) throw handshakeErrors[0]
       observing('pending interaction recovery')
-      await this.recoverPendingInteractionResponses(runs)
+      const observedSessions = this.registry.list().filter(session => !unavailable.has(session.run.runId))
+      await this.recoverPendingInteractionResponses(runs, observedSessions)
       this.assertConnectionEpoch(epoch)
       this.connected = true
       // Native status is semantic evidence, independent of terminal Attachment/PTY traffic.
@@ -2076,7 +2091,7 @@ export class AgentMuxClient {
       this.connectionHealthySince = Date.now()
       void this.messageNotifications.restore()
       void this.moteInputs.restore()
-      this.recovery.restore(this.registry.list())
+      this.recovery.restore(this.registry.list().filter(session => !unavailable.has(session.run.runId)))
       for (const session of this.registry.list()) {
         if (runs.some(run => run.runId === session.run.runId && run.state.type === 'running')) {
           this.queueNativeIdentityCapture(session)
@@ -2350,6 +2365,24 @@ export class AgentMuxClient {
       const run = await this.kernel.status(session.run.runId)
       if (!current()) return false
       this.assertAgentRun(session, run)
+      if (kind === 'run-status') {
+        this.backfillEndedRuns([run])
+        this.runPids.set(run.runId, run.pid)
+        if (run.state.type === 'running') {
+          await this.restoreHookBinding(session)
+          if (!current()) return false
+          await this.ensureTerminalHandshakeOrDegrade(session, run)
+          if (!current()) return false
+          await this.ensureNativeStatusObservation(session)
+          if (!current()) return false
+          this.queueNativeIdentityCapture(session)
+        }
+        await this.recoverPendingInteractionResponses([run], [session])
+        if (!current()) return false
+        this.recovery.restore([session])
+        await this.republishLiveRunState(current, run)
+        return current()
+      }
       if (run.state.type !== 'running') { this.backfillEndedRuns([run]); return false }
       if (kind === 'hook') {
         await this.restoreHookBinding(session)
@@ -2361,6 +2394,10 @@ export class AgentMuxClient {
       return current()
     } catch (error) {
       if (!current()) return false
+      if (kind === 'run-status' && error instanceof AgentMuxError && error.code === 'CTXMUX_run_not_found') {
+        this.recovery.restore([session])
+        return true
+      }
       this.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId,
         code: error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_OBSERVATION_UNCONFIRMED',
         message: `${kind} observation is unconfirmed. ${error instanceof Error ? error.message : String(error)}. The original Session, Run and input remain available; observation will retry.`,
@@ -2392,8 +2429,8 @@ export class AgentMuxClient {
    * 收到一条 `running` 的 process-state，把 `disconnected` 洗回真相。少了这一步，重连后一屏 Agent 会
    * 永远停在「已断开」——重连等于没连。
    */
-  private async republishLiveRunState(isCurrent: () => boolean = () => true): Promise<void> {
-    await this.withRunSnapshot(null, () => this.kernel.list(), async (runs, wasRemoved) => {
+  private async republishLiveRunState(isCurrent: () => boolean = () => true, observed?: CtxmuxAdapterRun): Promise<void> {
+    await this.withRunSnapshot(observed?.runId ?? null, () => observed ? Promise.resolve([observed]) : this.listRecoveryRuns(this.connectionEpoch), async (runs, wasRemoved) => {
       if (!isCurrent()) return
       this.backfillEndedRuns(runs.filter(run => !wasRemoved(run.runId)))
       for (const run of runs) {
@@ -10942,8 +10979,8 @@ export class AgentMuxClient {
     }
   }
 
-  private async recoverPendingInteractionResponses(runs: readonly CtxmuxAdapterRun[]): Promise<void> {
-    for (const session of this.registry.list()) {
+  private async recoverPendingInteractionResponses(runs: readonly CtxmuxAdapterRun[], sessions = this.registry.list()): Promise<void> {
+    for (const session of sessions) {
       const pending = session.pendingInteraction
       if (!pending || session.nativeSourceObservation) continue
       if (isStructuredEvidence(pending.request.evidence)) {
