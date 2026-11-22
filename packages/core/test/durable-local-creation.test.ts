@@ -1,7 +1,7 @@
 import { createServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi, type MockInstance } from 'vitest'
@@ -91,6 +91,31 @@ async function fixture() {
 }
 
 function errno(code: string) { return Object.assign(new Error(`Controlled storage ${code}`), { code }) }
+
+it.runIf(process.platform === 'darwin')('retains an ordinary Run and refreshes the original executable managed release observation', async () => {
+  const f = await fixture()
+  const executable = join(f.root, 'observed-provider'), version = executable + '.version'
+  await writeFile(executable, '#!/bin/sh\nif [ "$1" = "--version" ]; then cat "$PRIVATE_VERSION"; exit $?; fi\nexec "$PRIVATE_NODE" "$@"\n', { mode: 0o700 })
+  const { readCodexManagedLaunchRelease, prepareCodexManagedLaunch } = await import('../src/providers/codex-native-input.js')
+  f.client.providers.replace({ ...f.provider, readManagedLaunchRelease: readCodexManagedLaunchRelease,
+    async prepareManagedLaunch(plan, lifecycleOperationId, context) {
+      const observed = await prepareCodexManagedLaunch({ ...plan, args: [] }, lifecycleOperationId, { ...context, prompt: undefined })
+      return { plan, managedLaunchRelease: observed.managedLaunchRelease }
+    }
+  })
+  const original = await f.create({ commandOverride: executable, env: { PRIVATE_NODE: process.execPath, PRIVATE_VERSION: version } })
+  expect(original.session.managedLaunchRelease, 'version probe errors retain their original reason').toEqual({ state: 'unconfirmed', reason: 'probe-failed' })
+  await writeFile(version, 'private output format')
+  expect((await f.client.refreshAgentSession(f.sid, original.session.run)).managedLaunchRelease).toEqual({ state: 'unconfirmed', reason: 'unrecognized-output' })
+  await writeFile(version, 'codex-cli 0.999.0')
+  expect((await f.client.refreshAgentSession(f.sid, original.session.run)).managedLaunchRelease).toEqual({ state: 'unsupported', release: '0.999.0' })
+  await writeFile(version, 'codex-cli 0.163.0')
+  expect((await f.client.refreshAgentSession(f.sid, original.session.run)).managedLaunchRelease).toEqual({ state: 'supported', release: '0.163.0' })
+  const durable = await f.store.readMetadata(f.sid)
+  expect(durable?.run).toEqual(original.session.run); expect(durable?.nativeActor).toBeUndefined()
+  expect(durable?.managedLaunchRelease).toEqual({ state: 'supported', release: '0.163.0' })
+  expect(f.startPrepared).toHaveBeenCalledOnce(); expect(f.stop).not.toHaveBeenCalled()
+})
 
 it('publishes recovery progress without repeating restored or scheduling the business owners again', async () => {
   const f = await fixture()
