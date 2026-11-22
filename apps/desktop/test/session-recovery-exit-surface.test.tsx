@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import type { Editor } from '@tiptap/core'
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-live-terminal /> }))
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
@@ -69,4 +70,55 @@ it('keeps a healthy Run free of old failure copy and preserves its terminal and 
   expect(dom.container.textContent).not.toContain('Recovery process exited')
   expect(dom.container.textContent).not.toContain('startup request was rejected')
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original unsent draft')
+})
+
+it.each(['connecting', 'unconfirmed'] as const)('keeps one original editor from %s into Activity and through temporary observation loss', async phase => {
+  const session = recoveryExitSession('healthy')
+  const tab = createWorkbenchTab('original-tab', { regionId: 'original-region', workspaceId: 'workspace', kind: 'agent', phase: 'attached', sessionId: session.id })
+  const draft = 'Original unsent draft\nSecond line'
+  const pendingAgentLaunches = phase === 'unconfirmed' ? {
+    [session.id]: { events: [], overflowed: false,
+      created: { ...session.control, providerId: session.providerId, executorId: session.executorId,
+        workspacePath: session.workspacePath, retiredRuns: [], createdAt: session.createdAt, updatedAt: session.updatedAt },
+      projectionFailures: [{ step: 'session' as const, message: 'Original snapshot unavailable' }] }
+  } : {}
+  useAppStore.setState({ sessions: [], pendingAgentLaunches, recoveryCandidates: [],
+    tabs: { [tab.id]: tab }, activeWorkspaceId: 'workspace', viewModes: { [session.id]: 'activity' },
+    timelines: {}, agentComposerDrafts: { [session.id]: draft } })
+  await dom.render(<SessionPane sessionId={session.id} surfaceKind="agent" visible interactiveResize={false}
+    linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'original-group', tabId: tab.id, regionId: 'original-region' }} />)
+
+  const connecting = dom.container.querySelector(`[data-agent-surface-mode="${phase}"]`)!
+  const editor = connecting.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  expect(editor.getAttribute('contenteditable')).toBe('false')
+  expect(editor.editor.getText({ blockSeparator: '\n' })).toBe(draft)
+  const instance = editor.editor
+  await act(async () => useAppStore.setState({ sessions: [session], pendingAgentLaunches: {} }))
+  const activity = dom.container.querySelector('[data-agent-surface-mode="activity"]')!
+  const activeEditor = activity.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  expect(activeEditor.editor === instance, 'the original Tiptap editor instance').toBe(true)
+  expect(activeEditor === editor, 'the original mounted editor DOM').toBe(true)
+  expect(editor.getAttribute('contenteditable')).toBe('true')
+  expect(editor.editor.state.selection.from).toBe(editor.editor.state.doc.content.size - 1)
+
+  await act(async () => { instance.commands.setTextSelection({ from: 2, to: 7 }) })
+  await act(async () => useAppStore.setState({ sessions: [] }))
+  expect(dom.container.querySelector('[data-agent-surface-mode="connecting"] .tiptap') === editor).toBe(true)
+  expect(editor.getAttribute('contenteditable')).toBe('false')
+  await act(async () => useAppStore.setState({ sessions: [session] }))
+  expect(dom.container.querySelector('[data-agent-surface-mode="activity"] .tiptap') === editor).toBe(true)
+  expect(editor.getAttribute('contenteditable')).toBe('true')
+  expect(instance.state.selection).toMatchObject({ from: 2, to: 7 })
+  expect(instance.getText({ blockSeparator: '\n' })).toBe(draft)
+  expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe(draft)
+  expect(useAppStore.getState().sessions[0]?.control).toEqual(session.control)
+  await act(async () => {
+    instance.commands.setTextSelection(instance.state.doc.content.size - 1)
+    instance.commands.insertContent('!')
+  })
+  expect(dom.draft(session.id)).toBe(`${draft}!`)
+  await act(async () => { instance.commands.undo() })
+  expect(dom.draft(session.id)).toBe(draft)
+  expect(api.sessions.recover).not.toHaveBeenCalled()
+  expect(api.sessions.write).not.toHaveBeenCalled()
 })
