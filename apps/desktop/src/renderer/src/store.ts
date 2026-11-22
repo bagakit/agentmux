@@ -7682,7 +7682,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // stay in the existing boot buffer instead of being missed.
       const persistWarning = await ensurePersistHydrated()
       void initializeLauncherState().catch(() => { /* The Launcher owner retains its input and publishes the read issue. */ })
-      await initializeMoteFloatingPreferences().catch(error => get().reportWorkbenchSaveFailure(error, 'local-storage'))
+      void initializeMoteFloatingPreferences().catch(() => { /* The floating owner retains the view and reports the read issue. */ })
       // Capture the original handoff before Core layout/name observations can
       // replace these caches. A name document may already own other targets;
       // absence there must not erase an alias before retainLabels receives it.

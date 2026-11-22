@@ -16,7 +16,7 @@ import { scratchMoteTopics, scratchTopicKind } from '../lib/scratch-topic-snapsh
 import { keepPmoTeamsTopicFloatingPreview, leavePmoTeamsTopicFloatingPreview, pinPmoTeamsTopicFloating,
   createPmoTeamsTopicTargetSelector, requestPmoTeamsTopicFloatingClose, requestPmoTeamsTopicFloatingOpen, PMO_FLOATING_TAB_SLOT_PREFIX,
   readPmoTeamsTopicFloatingState, subscribePmoTeamsTopicFloatingState, pmoTeamsTopicFloatingTargetTopicId,
-  requestAgentConversationFloatingOpen,
+  requestAgentConversationFloatingOpen, initializeMoteFloatingPreferences, moteFloatingPreferencesReady,
   pmoTeamsTopicFloatingAgentIssue, resolvePmoTeamsTopicFloatingSize, editMoteInboxGroups, type PmoTeamsTopicFloatingSize,
   type PmoTeamsTopicFloatingState } from '../lib/pmo-teams-topic-floating'
 import { moteTargetStatusFact, usePmoTeamsTopicTarget } from '../lib/pmo-teams-topic-target'
@@ -1039,7 +1039,9 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       onAvatar={icon => { actionTopicId.current = icon.avatarTarget?.topicId ?? null; setAvatarTarget(icon) }}
       onOpenMoteSpace={openSpace} /> : null}
     <div className="pmo-teams-topic-floating__content">
-    {floating.preferenceIssue ? <div role="status" className="workbench-restore-notice mote-size-notice">{floating.preferenceIssue}</div> : null}
+    {floating.preferenceIssue ? <div role="status" className="workbench-restore-notice mote-size-notice">{floating.preferenceIssue}
+      {!moteFloatingPreferencesReady() ? <Button type="button" onClick={() => void initializeMoteFloatingPreferences().catch(() => {})}>Retry Mote preferences</Button> : null}
+    </div> : null}
     {!showingGroup && !floating.agentTarget && selectedMote?.moteArchive?.state === 'archived' ? <div role="status" className="workbench-restore-notice mote-context-notice" data-mote-archived={selectedMote.id}>
       <span>{selectedMote.title} · Archived. The original work surface remains available.</span>
       <Button type="button" disabled={archive.pending === selectedMote.id} onClick={() => void archive.change(selectedMote, false)}>Restore Mote</Button>
