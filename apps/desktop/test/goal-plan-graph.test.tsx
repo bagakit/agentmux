@@ -419,6 +419,18 @@ describe('Goal plan graph', () => {
     expect(docsRow.querySelector('[data-goal-time-event="Changes requested"]')?.getAttribute('data-goal-time-kind')).toBe('changes')
   })
 
+  it('formats multi-day and multi-hour timeline spans cleanly in the Gantt header', async () => {
+    const day = 86_400_000, hour = 3_600_000
+    const apiAttempt = attempt('api', { preparedAt: 100_000, linkedAt: 100_000 + 2 * day + 5 * hour })
+    seed(goal({
+      alignment: { ...alignment, confirmedAt: 100_000 },
+      plan: plan(nodes, []),
+      delegations: [apiAttempt],
+    }))
+    await dom.render(<GlobalBoardSurface />)
+    expect(graph()!.querySelector('[data-goal-time-span]')?.textContent).toBe('2d 5h span')
+  })
+
   it('takes the reader to the original Supervisor rail with keyboard focus and keeps one original discussion action', async () => {
     seed(goal({}))
     await dom.render(<GlobalBoardSurface />)
