@@ -980,8 +980,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (mode === 'changes') acceptSupplementalUpdates(ref, history, loaded, records)
       else if (previousPosition) {
         if (previousPosition.revisions) await replayInspectedRevisions(ref, port, previousPosition, loaded, records, () => {
-          // A gap retry can start without the failed request's relative base.
-          const { ranges: _ranges, ...absolute } = state
+          // A gap retry starts a complete read independent of the failed expansion policy.
+          const { ranges: _ranges, preserveCurrent: _preservation, ...absolute } = state
           return encode({ ...absolute, viewRevision: view.revision + 1 })
         })
         if (previousPosition.supplemental) await replaySupplementalUpdates(ref, port, previousPosition, loaded, records)
