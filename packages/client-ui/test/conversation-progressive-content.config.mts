@@ -12,7 +12,9 @@ const edits: Record<string, { file: string; from: string; to: string }> = {
   'restore-resumes-follow': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', from: "programmatic === 'restore'", to: 'false' },
   'mount-all': { file: 'packages/client-ui/src/components/ConversationProgressiveBody.tsx', from: 'useState(!work || !heavy)', to: 'useState(true)' },
   'unmount-away': { file: 'packages/client-ui/src/components/ConversationProgressiveBody.tsx', from: '{mounted ? children :', to: '{mounted && active ? children :' },
-  'drop-anchor-compensation': { file: 'packages/client-ui/src/lib/conversation-body-work.ts', from: '  restore(): void {', to: '  restore(): void { return;' },
+  'drop-anchor-compensation': { file: 'packages/client-ui/src/lib/conversation-body-work.ts', from: "  restore(cause?: 'resize', preserveAnchor = true): void {", to: "  restore(cause?: 'resize', preserveAnchor = true): void { return;" },
+  'repeat-body-geometry': { file: 'packages/client-ui/src/components/ConversationReadingCommit.tsx', from: 'if (this.props.bodyCommitted)', to: 'if (captured) this.props.work.restore(); if (this.props.bodyCommitted)' },
+  'restore-stale-body-anchor': { file: 'packages/client-ui/src/lib/conversation-body-work.ts', from: 'this.restore(undefined, captured)', to: 'this.restore()' },
   'drop-controlled-retention': { file: 'packages/client-ui/src/components/NativeProcessObservation.tsx', from: 'const [readOnce, setReadOnce] = useState(expanded)\n  useEffect(() => { if (expanded) setReadOnce(true) }, [expanded])\n  const bodyId', to: 'const [readOnce, setReadOnce] = useState(false)\n  const bodyId' }
 }
 if (mutation && !edits[mutation]) throw new Error('Unknown first-body mutation')

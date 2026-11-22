@@ -8,6 +8,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { api } from '../src/renderer/src/lib/api'
 import * as conversationRecords from '@agentmux/client-ui/conversation-records'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 
@@ -94,4 +95,45 @@ it('initially hidden current and historical reading do not acquire feed geometry
   await render(true)
   expect(host.textContent).toContain('Original retained input')
   expect(source.nativeRead).toHaveBeenCalled(); expect(observerBuilds).toBeGreaterThan(0)
+})
+
+it('samples the original reading tail once for a completed viewport scroll', async () => {
+  await render(true)
+  const feed = host.querySelector<HTMLElement>('.activity-feed')!
+  const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+  expect(tail).not.toBeNull()
+  const measured = vi.spyOn(tail, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 480, 400, 0))
+  vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300))
+  Object.defineProperties(feed, { clientHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, value: 1000 } })
+  feed.scrollTop = 100
+  markProgrammaticReadingScroll(feed)
+  await act(async () => feed.dispatchEvent(new Event('scroll')))
+  expect(measured).toHaveBeenCalledOnce()
+  expect(feed.scrollTop).toBe(100)
+  expect(host.textContent).toContain('Original retained input')
+})
+
+it('pins the accepted captured append once while still following the Activity tail', async () => {
+  await render(true)
+  const feed = host.querySelector<HTMLElement>('.activity-feed')!
+  const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+  const appended = 'Original appended captured body'
+  const height = () => feed.textContent?.includes(appended) ? 1200 : 900
+  vi.spyOn(feed, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300))
+  vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, height() - feed.scrollTop, 400, 0))
+  Object.defineProperties(feed, { clientHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, get: height } })
+  feed.scrollTop = 600
+  markProgrammaticReadingScroll(feed)
+  await act(async () => feed.dispatchEvent(new Event('scroll')))
+  const scroll = vi.spyOn(feed, 'scrollTop', 'set')
+  const accepted = await source.publishCaptured([{ ...records[0]!, id: 'appended-original', content: appended, createdAt: 2, updatedAt: 2 }])
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.resolve() })
+    expect(source.acceptedCaptured(accepted)).toBe(true)
+    expect(feed.textContent).toContain(appended)
+    expect(feed.scrollTop).toBe(900)
+  })
+  expect(scroll.mock.calls).toEqual([[900]])
+  expect(feed.textContent).toContain('Original retained input')
+  expect(source.controls.flatMap(control => control.mock.calls)).toEqual([])
 })

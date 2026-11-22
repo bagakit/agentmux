@@ -137,17 +137,26 @@ it('copies the full far original before mounting and locates only the exact body
 })
 
 it('compensates an above-reader first mount and a later image resize without moving the original record', async () => {
-  await render(); await near([60]); await frame(); await frame()
+  const onLayout = vi.fn()
+  await render({ viewport: () => host, following: () => false, pinToBottom: vi.fn(), onLayout }); await near([60]); await frame(); await frame()
   const original = shell(60), offset = original.getBoundingClientRect().top
+  const text = original.querySelector('strong')!.firstChild!
+  const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, text.textContent!.length)
+  await act(async () => { document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range) })
+  onLayout.mockClear()
   expanded.set(59, 240)
   await near([59]); await frame()
+  expect(onLayout).toHaveBeenCalledOnce()
   expect(original.getBoundingClientRect().top).toBe(offset)
   expect(host.scrollTop).toBe(6240)
   expect(consumeProgrammaticReadingScroll(host)).toBe('restore')
   heights.set(59, 300)
   await act(async () => Sizes.all[0]!.emit())
+  expect(onLayout.mock.calls).toEqual([[undefined, false], ['resize', false]])
   expect(original.getBoundingClientRect().top).toBe(offset)
   expect(host.scrollTop).toBe(6440)
+  expect(document.getSelection()!.getRangeAt(0)).toBe(range)
+  expect(range.startContainer).toBe(original.querySelector('strong')!.firstChild)
 })
 
 it('continues following the tail after an actual first body mount and later resize', async () => {
@@ -163,6 +172,17 @@ it('continues following the tail after an actual first body mount and later resi
   await act(async () => Sizes.all[0]!.emit())
   expect(pinToBottom).toHaveBeenCalledTimes(2)
   expect(host.scrollTop).toBe(host.scrollHeight - host.clientHeight)
+})
+
+it('keeps a later reading position when a body commits before visibility catches up', async () => {
+  await render(); await near([60]); await frame()
+  expect(body(60).dataset.conversationBodyPresented).toBe('true')
+  expect(shell(60).getBoundingClientRect().top).toBe(0)
+  // The user moved, but this body is revealed before the observer delivers the new band.
+  host.scrollTop = 12000
+  await act(async () => body(59).querySelector<HTMLButtonElement>('.conversation-progressive-body__placeholder button')!.click())
+  expect(body(59).dataset.conversationBodyPresented).toBe('true')
+  expect(host.scrollTop).toBe(12000)
 })
 
 it('does no pending work while hidden and ignores disconnected observer callbacks', async () => {
