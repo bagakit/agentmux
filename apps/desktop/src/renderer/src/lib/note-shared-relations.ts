@@ -1,4 +1,5 @@
 import type { NoteSharedOrigin } from '@agentmux/core/note-format'
+import { noteMarkdownStem } from '@agentmux/core/note-format-metadata'
 import { resolveObservedNoteBlock } from '@agentmux/core/notebook-observation'
 import type { NotebookGraphSnapshot } from '../../../shared/notebook-observation'
 import type { NoteFileTarget } from './file-document-consumers'
@@ -49,7 +50,7 @@ export function noteSharedRelations(snapshot: NotebookGraphSnapshot, noteId: str
     .map(reference => ({ reference,
       source: Boolean(origin && source?.status === 'resolved' && reference.source.noteId === source.target.noteId && reference.source.blockId === source.target.blockId && reference.occurrence.kind === 'stored' && reference.occurrence.referenceId === `${origin.operationId}:source`),
       current: reference.source.noteId === current.target.noteId && sameNoteResource(reference.sourceResource, current.target) && reference.occurrence.kind === 'stored' && reference.occurrence.referenceId === current.referenceId,
-      title: snapshot.catalog.pages[reference.source.noteId]?.title ?? reference.sourceResource.path.split('/').at(-1)!.replace(/\.note\.md$/u, '')
+      title: snapshot.catalog.pages[reference.source.noteId]?.title ?? noteMarkdownStem(reference.sourceResource.path.split('/').at(-1)!)
     }))
   return { uses, source: uses.find(use => use.source), documents: new Set(uses.map(use => use.reference.source.noteId)).size }
 }

@@ -3,9 +3,19 @@ export const NOTE_MARKDOWN_SCHEMA = 'agentmux.note.md.v1'
 export const NOTE_FILE_EXTENSION = '.recall.md'
 export const LEGACY_NOTE_FILE_EXTENSION = '.note.md'
 
+function noteMarkdownExtension(path: string) {
+  const lower = path.toLowerCase()
+  if (lower.endsWith(NOTE_FILE_EXTENSION)) return NOTE_FILE_EXTENSION
+  if (lower.endsWith(LEGACY_NOTE_FILE_EXTENSION)) return LEGACY_NOTE_FILE_EXTENSION
+}
+
 export function isNoteMarkdownPath(path: string | undefined): boolean {
-  const lower = path?.toLowerCase()
-  return !!lower && (lower.endsWith(NOTE_FILE_EXTENSION) || lower.endsWith(LEGACY_NOTE_FILE_EXTENSION))
+  return path !== undefined && noteMarkdownExtension(path) !== undefined
+}
+
+export function noteMarkdownStem(fileName: string): string {
+  const extension = noteMarkdownExtension(fileName)
+  return extension ? fileName.slice(0, -extension.length) : fileName
 }
 
 export function isNoteJournalDay(value: unknown): value is string {
