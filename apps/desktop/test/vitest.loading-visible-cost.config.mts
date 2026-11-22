@@ -16,8 +16,10 @@ export default defineConfig({
     let code = snapshots[path] ?? original
     const effective = code, mutant = process.env.AGENTMUX_LOADING_MUTANT
     const changes: Record<string, [string, string, string, number]> = {
-      'hidden-styles': [owners[0]!, '!visible || !inView || document.hidden', '!inView || document.hidden', 1],
-      'reset-elapsed': [owners[0]!, 'useEffect(() => {\n    let inView = true', 'useEffect(() => {\n    const startedAt = Date.now()\n    let inView = true', 1],
+      'hidden-styles': [owners[0]!, '    if (!visible) { setShown(false); return }\n', '', 1],
+      'premature-style': [owners[0]!, 'let inView: boolean | null = view.IntersectionObserver ? null : true', 'let inView: boolean | null = true', 1],
+      'original-window-clock': [owners[0]!, 'const owner = surface.current?.ownerDocument ?? placedDocument ?? document', 'const owner = document', 1],
+      'reset-elapsed': [owners[0]!, 'useEffect(() => {\n    if (!visible)', 'useEffect(() => {\n    const startedAt = Date.now()\n    if (!visible)', 1],
       'connecting-visible': [owners[2]!, '    visible={visible}\n', '', 1],
       'editor-visible': [owners[3]!, 'phase="loading" visible={visible}', 'phase="loading"', 2],
       'terminal-visible': [owners[1]!, '              visible={visible}\n', '', 2]

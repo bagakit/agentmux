@@ -4,6 +4,7 @@ import { act, type ReactNode } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { FullPageLoadingSurface } from '../src/renderer/src/components/FullPageLoadingSurface'
 import { SessionConnectingSurface } from '../src/renderer/src/components/SessionConnectingSurface'
@@ -15,6 +16,8 @@ const baseline = useAppStore.getState()
 let root: Root, container: HTMLDivElement
 beforeEach(() => {
   vi.useFakeTimers(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // happy-dom does not produce native layout/intersection receipts.
+  vi.stubGlobal('IntersectionObserver', undefined)
   container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
   useAppStore.setState({ config: composerConfig, documents: {}, documentIssues: {}, tabs: {}, layouts: {} })
 })
@@ -59,11 +62,107 @@ it('one shown caller keeps animation/clock and reveal keeps the original elapsed
   expect(container.querySelector('.full-page-loading__elapsed')?.textContent, 'Original waiting origin after reveal').toBe('30s')
 })
 
-it('IO, document hidden and disconnected facts short circuit CSS while default app startup keeps its original path', async () => {
+it('the connected waiting Region only reads CSS after browser layout and keeps its original clock', async () => {
+  const intersections = new Map<Element, (visible: boolean) => void>()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private deliver: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      intersections.set(target, isIntersecting => this.deliver([{ target, isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
+    }
+    disconnect() {}
+  })
+  const native = window.getComputedStyle.bind(window)
+  const reads = styleProbe()
+  vi.mocked(window.getComputedStyle).mockImplementation(node => {
+    const style = native(node)
+    return node.matches('.full-page-loading__activity') ? new Proxy(style, { get(target, key) {
+      return key === 'animationPlayState' && node.closest('.workspace-workbench-slot--focus-source, .retained-workbench-parking') ? 'paused' : Reflect.get(target, key)
+    } }) : style
+  })
+  const connecting = (id: string) => <section data-workbench-region-id={id}>
+    <SessionConnectingSurface phase="connect" surfaceKind="agent" visible />
+  </section>
+  await render(<><div className="workspace-workbench-slot">{connecting('first')}</div>{connecting('neighbor')}</>)
+  const first = container.querySelector<HTMLElement>('[data-workbench-region-id="first"]')!
+  const neighbor = container.querySelector<HTMLElement>('[data-workbench-region-id="neighbor"]')!
+  const source = first.parentElement!
+  const elapsed = (region: HTMLElement) => region.querySelector('.full-page-loading__elapsed')?.textContent
+  const layout = (region: HTMLElement) => intersections.get(region.querySelector('.full-page-loading')!)!(true)
+  await act(async () => { source.classList.add('before-first-layout') })
+  expect(reads()).toHaveLength(0)
+  expect(vi.getTimerCount()).toBe(0)
+  expect(container.querySelectorAll('[data-icon-animation="wait"]')).toHaveLength(2)
+  await act(async () => { layout(first); layout(neighbor) })
+  expect(vi.getTimerCount()).toBe(2)
+  await act(async () => { source.classList.add('workspace-workbench-slot--focus-source') })
+  expect(first.querySelector('[data-waiting-visible]')?.getAttribute('data-waiting-visible')).toBe('false')
+  expect(vi.getTimerCount()).toBe(1)
+  await act(async () => vi.advanceTimersByTime(10_000))
+  expect(elapsed(first)).toBe('0s')
+  expect(elapsed(neighbor)).toBe('10s')
+  await act(async () => { source.classList.remove('workspace-workbench-slot--focus-source') })
+  expect(vi.getTimerCount()).toBe(2)
+  expect(elapsed(first)).toBe('10s')
+
+  const parking = document.createElement('div')
+  parking.className = 'retained-workbench-parking'
+  parking.setAttribute('inert', '')
+  parking.setAttribute('aria-hidden', 'true')
+  document.body.append(parking)
+  try {
+    await act(async () => { parking.append(first) })
+    expect(vi.getTimerCount()).toBe(1)
+    await act(async () => vi.advanceTimersByTime(10_000))
+    expect(elapsed(first)).toBe('10s')
+    expect(elapsed(neighbor)).toBe('20s')
+    await act(async () => { source.append(first) })
+    expect(vi.getTimerCount()).toBe(2)
+    expect(elapsed(first)).toBe('20s')
+    expect(reads().length).toBeGreaterThan(0)
+  } finally { await act(async () => { source.append(first); parking.remove() }) }
+})
+
+it('the same waiting Region follows its new presentation document and keeps elapsed time', async () => {
+  const firstDocument = document
+  const frame = firstDocument.createElement('iframe')
+  firstDocument.body.append(frame)
+  const secondDocument = frame.contentDocument!
+  Object.defineProperty(secondDocument.defaultView!, 'IntersectionObserver', { configurable: true, value: undefined })
+  const hidden = vi.spyOn(secondDocument, 'hidden', 'get').mockReturnValue(true)
+  const waiting = (owner: Document) => <DesktopClientUiProvider document={owner}>
+    <section data-workbench-region-id="original"><SessionConnectingSurface phase="connect" surfaceKind="agent" visible /></section>
+  </DesktopClientUiProvider>
+  try {
+    await render(waiting(firstDocument))
+    expect(vi.getTimerCount()).toBe(1)
+    const waitingNode = container.querySelector('.full-page-loading__waiting')
+    await act(async () => {
+      secondDocument.body.append(secondDocument.adoptNode(container))
+      root.render(waiting(secondDocument))
+    })
+    expect(container.querySelector('.full-page-loading__waiting')).toBe(waitingNode)
+    expect(vi.getTimerCount()).toBe(0)
+    await act(async () => vi.advanceTimersByTime(10_000))
+    expect(container.querySelector('.full-page-loading__elapsed')?.textContent).toBe('0s')
+    hidden.mockReturnValue(false)
+    await act(async () => secondDocument.dispatchEvent(new Event('visibilitychange')))
+    expect(vi.getTimerCount()).toBe(1)
+    expect(container.querySelector('.full-page-loading__elapsed')?.textContent).toBe('10s')
+  } finally {
+    await render(null)
+    frame.remove()
+  }
+})
+
+it('app startup waits for the real intersection before reading CSS and stops on hidden or disconnected facts', async () => {
   let deliver: IntersectionObserverCallback = () => {}
   vi.stubGlobal('IntersectionObserver', class { constructor(callback: IntersectionObserverCallback) { deliver = callback } observe() {} disconnect() {} })
   const reads = styleProbe()
   await render(<FullPageLoadingSurface scope="app" phase="loading" title="Startup" detail="Original startup" />)
+  expect(reads()).toHaveLength(0)
+  expect(vi.getTimerCount()).toBe(0)
+  expect(container.querySelector('[data-icon-animation="wait"]')).not.toBeNull()
+  await act(async () => deliver([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver))
   expect(reads().length).toBeGreaterThan(0); expect(vi.getTimerCount()).toBe(1)
   const seen = reads().length
   await act(async () => deliver([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver))
