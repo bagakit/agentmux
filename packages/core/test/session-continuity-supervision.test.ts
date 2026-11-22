@@ -137,7 +137,9 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
 }
 
 it.each(['immediate', 'deferred'] as const)('supervises the original automatic intent with %s exit after a confirmed nonzero recovery exit without replaying its input', async mode => {
-  const f = await fixture(mode), first = await f.recover()
+  const f = await fixture(mode)
+  const observed = vi.spyOn(f.inner.recovery.continuitySupervisor.startupObservations, 'offer')
+  const first = await f.recover()
   expect(first.kind).toBe('resumed')
   await vi.waitFor(() => expect(f.start).toHaveBeenCalledTimes(2), { timeout: 5000 })
   await vi.waitFor(async () => {
@@ -148,6 +150,8 @@ it.each(['immediate', 'deferred'] as const)('supervises the original automatic i
   const current = f.client.agentSession(f.previous.agentSessionId), root = current.continuityOperations!['automatic-root']!
   expect(current.agentSessionId).toBe(f.previous.agentSessionId); expect(current.nativeHandle).toEqual(f.previous.nativeHandle)
   expect(root.supervision).toMatchObject({ attemptCount: 2, attemptLimit: 4, phase: 'observing' })
+  expect(observed.mock.calls.map(([candidate]: any[]) => candidate.dependency))
+    .toEqual(expect.arrayContaining([JSON.stringify(['runtime', 'local']), 'start:' + JSON.stringify(['runtime', 'local'])]))
   for (const [spec] of f.start.mock.calls) expect(f.inner.kernel.originalInvocation(spec).args).toEqual(['-e', f.program, 'original-native'])
   expect(f.input).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
   await f.write(current)
@@ -160,6 +164,7 @@ it('retries a pre-spawn Runtime refusal using a new attempt of the original reco
   await writeFile(join(f.root, 'attempted'), 'yes')
   const reader = await f.hostedReader()
   const start = f.start
+  const observed = vi.spyOn(f.inner.recovery.continuitySupervisor.startupObservations, 'offer')
   start.mockImplementationOnce((_request: unknown, operationId: string) => {
     throw new core.AgentMuxError('The native metadata replacement is occupied.', 'CTXMUX_backend_unavailable', undefined, undefined, undefined,
       { operationId, disposition: 'not_applied' })
@@ -173,6 +178,8 @@ it('retries a pre-spawn Runtime refusal using a new attempt of the original reco
   const root = rootOf(recovered!)
   expect(recovered).toMatchObject({ agentSessionId: f.previous.agentSessionId, nativeHandle: f.previous.nativeHandle })
   expect(root).toMatchObject({ kind: 'unavailable', reason: 'start-not-applied', supervision: { attemptCount: 2 } })
+  expect(observed.mock.calls.map(([candidate]: any[]) => candidate.dependency))
+    .toEqual(expect.arrayContaining([JSON.stringify(['store', 'local']), 'start:' + JSON.stringify(['runtime', 'local'])]))
   expect(recovered!.run).not.toEqual(f.previous.run)
   expect(start).toHaveBeenCalledTimes(2)
   expect(start.mock.calls[1]![1]).not.toBe(start.mock.calls[0]![1])
