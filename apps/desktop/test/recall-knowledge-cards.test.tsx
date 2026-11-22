@@ -281,7 +281,7 @@ it('creates one default Daily per local day and appends different cards to its o
   expect(first.page.noteId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
   expect(second.page.journalDay).toBe(recallDailyAddress(date).day)
   expect(second.page.notebookId).toBe(DEFAULT_NOTEBOOK_ID)
-  expect(second.page.resource.path).toMatch(/^Daily-\d{4}-\d{2}-\d{2}\.note\.md$/u)
+  expect(second.page.resource.path).toMatch(/^Daily-\d{4}-\d{2}-\d{2}\.recall\.md$/u)
   expect(api.files.createPublic).toHaveBeenCalledTimes(1)
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   const content = readNoteDocument(files.get(second.page.resource.path)!)
@@ -780,6 +780,39 @@ it('keeps a lost first capture bound to the minted Note ID as well as the card I
   })
   expect(api.files.createPublic).toHaveBeenCalledTimes(1)
   expect(api.files.writePublic).not.toHaveBeenCalled()
+})
+
+it('checks the same captured card at the confirmed migrated path without another write', async () => {
+  const daily = registerTestDaily(0, 'Already saved in the original journal.')
+  const to = catalog.pages[daily.noteId]!.resource
+  const from = { ...to, path: to.path.replace(/\.recall\.md$/u, '.note.md') }
+  expect(from.path).not.toBe(to.path)
+  files.set(from.path, files.get(to.path)!)
+  files.delete(to.path)
+  await api.notebooks.apply({ expectedRevision: catalog.revision, operationId: 'fixture-old-daily',
+    change: { kind: 'relocate', noteId: daily.noteId, from: to, resource: from } })
+  vi.mocked(api.files.writePublic).mockImplementationOnce(async input => {
+    await originalFiles.write(input)
+    throw new Error('The original reply was lost')
+  })
+  await expect(saveRecallCard(card, catalog.pages[daily.noteId]!)).rejects.toThrow('original reply was lost')
+  const intent = Object.values(workbench.useAppStore.getState().recallCardIntents)[0]!
+  const savedBody = files.get(from.path)!
+  files.set(to.path, savedBody)
+  files.delete(from.path)
+  await api.notebooks.apply({ expectedRevision: catalog.revision, operationId: 'fixture-rename-daily',
+    change: { kind: 'relocate', noteId: daily.noteId, from, resource: to } })
+  await workbench.applyNotesStorageSnapshot({ directory: to.workspacePath, catalogPath: to.workspacePath + '/notebooks.json',
+    resourceChanges: [{ noteId: daily.noteId, from, to }], directoryChanges: [], operation: null,
+    coverage: { resourceChanges: 'retained-committed-operations', directoryChanges: 'retained-committed-operations', conversionIssues: 'latest-directory-observation' } })
+  const eventId = intent.writeAttempt!
+  const history = vi.spyOn(api.files, 'historyPublic').mockResolvedValue({ resource: { ...to, zoneId: workface.zoneId, zonePath: to.workspacePath },
+    result: { status: 'read', noteId: daily.noteId, resource: to, batches: [], hasMore: false,
+      entries: [{ eventId, batchId: eventId, sequence: 1, noteId: daily.noteId, resource: to, originalResource: from,
+        at: date.getTime(), actor, parentEventId: null, status: 'committed', operation: 'edit', baseRevision: revision(serializeNoteDocument(daily.note)), revision: revision(savedBody) }] } })
+  await expect(checkRecallCard(card, intent.operationId)).resolves.toMatchObject({ page: { noteId: daily.noteId, resource: to }, blockId: intent.operationId })
+  expect(history).toHaveBeenCalledWith(expect.objectContaining({ path: to.path, eventId }))
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
 })
 
 it('holds an ambiguous journal day while each original Note remains available for explicit capture', async () => {

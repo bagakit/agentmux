@@ -7,13 +7,16 @@ const { build } = createRequire(resolve('packages/core/package.json'))('esbuild'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as core from '@agentmux/core'
 import { AgentMuxNotesStorage, AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
-import { serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { noteHistoryRevision } from '@agentmux/core/note-history'
+import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { startAgentMuxHost } from '../../host/src/host.js'
 import { ConfigOwner } from '../src/main/config-owner.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { NotesStorageOwner } from '../src/main/notes-storage-owner.js'
+import { createNotebookObservationServices } from '../src/main/notebook-observation-requests.js'
+import { WorkspaceFiles } from '../src/main/workspace-files.js'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state.js'
 import { callOriginalDesktopHost, connectDesktopAgentMuxHost } from '../src/main/desktop-host.js'
 import { desktopRpcMethods } from '../src/main/desktop-rpc-exposure.js'
@@ -32,7 +35,13 @@ afterEach(async () => {
 })
 
 async function fixture(legacy = false) {
-  const original = await rpcOwnerFixture(['original-agent'], core); cleanup.push(original.close)
+  const original = await rpcOwnerFixture(['original-agent'], core, undefined, undefined, async (store, root) => {
+    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockResolvedValueOnce(undefined)
+    try {
+      const runtime = await core.startHeadlessAgentMux({ store, socketPath: join(root, 'initialize.sock') })
+      await runtime.stop()
+    } finally { connect.mockRestore() }
+  }); cleanup.push(original.close)
   const native = original.inner.kernel
   await original.client.dispose()
   const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockImplementationOnce(async function () {
@@ -74,7 +83,11 @@ async function fixture(legacy = false) {
   const layout = createWorkspaceLayout('original-group', [tab.id])
   await spatial.commit({ expectedRevision: 0, graph: { spaces: [{ spaceId, kind: 'folder', name: 'Notes', hostId: 'local', directoryPath: directory, projectId: null }], zones: [{ zoneId, workspaceId: '__notes__', kind: 'directory', hostId: 'local', directoryPath: directory, branch: null }], bindings: [{ spaceId, zoneId }], tabs: [{ tabId: tab.id, workspaceId: '__notes__', zoneId, name: null, regionIds: ['original-region'] }], regions: [{ tabId: tab.id, regionId: 'original-region', kind: 'file', agentSessionId: null, runId: null, execution: null }], layouts: { __notes__: layout }, tabLayouts: { [tab.id]: tab.layout }, resources: { 'region:original-region': { workspaceId: '__notes__', path: notePath }, ['zone:' + zoneId]: { directoryPath: directory } } } })
   owner = new NotesStorageOwner(configOwner, spatial, () => {}, storage)
+  const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }) as never)
+  cleanup.push(() => files.dispose())
+  const observation = createNotebookObservationServices(store, { files, workspace: id => configOwner.current.workspaces.find(item => item.id === id) })
   const desktopOptions: ConstructorParameters<typeof core.AgentMuxControlServer>[0] = { socketPath: desktopPath, exposedMethods: desktopRpcMethods(), forwardingPeer: { authoritySocketPath: path }, coreClients: () => [{ hostId: 'local', client: desktopCore }], notesStorage: owner, notebookStore: store,
+    notebookObservation: observation.owner,
     callOriginalCore: (_host, method, params, context) => callOriginalDesktopHost(desktopCore, method, params, context) }
   let desktop = new core.AgentMuxControlServer(desktopOptions)
   const reopenDesktop = async () => { desktop = new core.AgentMuxControlServer(desktopOptions); await desktop.start() }
@@ -174,10 +187,80 @@ console.log(JSON.stringify({results,resumes,inspections,cwd:process.cwd()}));`)
   expect(value.operation).toMatchObject({ ...request, kind: 'convert', phase: 'committed' })
   expect(value.conversionIssues).toEqual(expect.arrayContaining([expect.objectContaining({ noteId: 'unconvertible' })]))
   expect(await readFile(join(f.directory, 'unconvertible.note.json'), 'utf8')).toContain('Retain these original bytes')
-  expect(await readFile(join(f.directory, 'original.note.md'), 'utf8')).toContain('Original saved body')
+  expect(await readFile(join(f.directory, 'original.recall.md'), 'utf8')).toContain('Original saved body')
   const inspected = await f.cli(['inspect', '--operation-id', request.operationId])
   expect(inspected.code, inspected.stderr).toBe(0); expect(JSON.parse(inspected.stdout).result.operation).toEqual(value.operation)
 
+})
+
+it('changes the Recall filename through the public owner while retaining the exact bytes, history and workface', async () => {
+  const f = await fixture(), noteId = 'original-note'
+  const from = (await f.store.read()).pages[noteId]!.resource, to = { ...from, path: 'original.recall.md' }
+  const content = f.bytes + '\n<!-- A hand-edited comment -->\n', revision = noteHistoryRevision(content)
+  const actor = { kind: 'user' as const, id: 'fixture' }
+  const provenance = { noteId, resource: from, revision, blocks: { 'original-block': { created: { actor, at: 1 }, lastEdited: null } } }
+  await writeFile(join(f.directory, f.notePath), content)
+  await f.store.recordProvenance(provenance)
+  const event = await f.store.recordHistory({ noteId, resource: from, originalResource: from, eventId: 'original-event',
+    batchId: 'original-batch', sequence: 0, status: 'committed', at: 1, actor, operation: 'edit', parentEventId: null,
+    requestFingerprint: 'original-write', content, revision, beforeContent: null, baseRevision: null, provenance })
+  const unregistered = content.replaceAll(noteId, 'shared-original')
+  await writeFile(join(f.directory, 'shared.note.md'), unregistered)
+  const claimName = '.agentmux-reclaim-' + 'a'.repeat(64) + '.note.md'
+  await writeFile(join(f.directory, claimName), unregistered.replaceAll('shared-original', 'reclaim-original'))
+  const blocked = content.replaceAll(noteId, 'blocked-original')
+  await writeFile(join(f.directory, 'blocked.note.md'), blocked)
+  await writeFile(join(f.directory, 'blocked.recall.md'), 'Other original bytes')
+  const plain = 'A plain Markdown document.'
+  await writeFile(join(f.directory, 'plain.md'), plain)
+
+  const request = { operationId: 'recall-filename-upgrade', expectedDirectory: f.directory, directory: f.directory }
+  const result = await f.cli(['change', '--input', '-'], request)
+  expect(result.code, result.stderr).toBe(0)
+  const value = JSON.parse(result.stdout).result
+  expect(value.operation).toMatchObject({ ...request, kind: 'convert', phase: 'committed' })
+  expect(value.resourceChanges).toContainEqual({ noteId, from, to })
+  expect(value.conversionIssues).toEqual([expect.objectContaining({ noteId: 'blocked-original' })])
+  expect(await readFile(join(f.directory, to.path), 'utf8')).toBe(content)
+  await expect(readFile(join(f.directory, from.path))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await readFile(join(f.directory, 'shared.recall.md'), 'utf8')).toBe(unregistered)
+  expect(await readFile(join(f.directory, claimName), 'utf8')).toContain('reclaim-original')
+  expect(await readFile(join(f.directory, 'blocked.note.md'), 'utf8')).toBe(blocked)
+  expect(await readFile(join(f.directory, 'blocked.recall.md'), 'utf8')).toBe('Other original bytes')
+  expect(await readFile(join(f.directory, 'plain.md'), 'utf8')).toBe(plain)
+  expect((await f.store.read()).pages[noteId]!.resource).toEqual(to)
+  expect(await f.store.readProvenance({ ...provenance, resource: to, blockIds: ['original-block'] })).toMatchObject({ status: 'recorded', blocks: provenance.blocks })
+  expect(await f.store.readHistory({ noteId, resource: to, eventId: event.eventId, includeContent: true })).toMatchObject({
+    status: 'read', entries: [{ eventId: event.eventId, batchId: event.batchId, resource: to, originalResource: from, content, revision }]
+  })
+  const viewed = await runCompiledObjectCli(['notebook', 'inspect', '--note', noteId, '--content'], f.env)
+  expect(viewed.code, viewed.stderr).toBe(0)
+  expect(JSON.parse(viewed.stdout).result.content).toMatchObject({ noteId, resource: to, content, revision, blockIds: ['original-block'] })
+  expect((await f.spatial.readForLayout())?.graph.resources['region:original-region']).toMatchObject({ workspaceId: to.workspaceId, path: to.path })
+  const draft = reconcileNotesStorageResources(f.draft as never, value.resourceChanges, value.directoryChanges)
+  const key = to.workspaceId + '\0' + to.path
+  expect(draft.documents[key]?.content).toBe('UNSAVED ORIGINAL DRAFT')
+  expect(draft.dirtyDocuments[key]).toBe(true)
+})
+
+it('resolves a saved include by identity after the shared Markdown filename changes', async () => {
+  const f = await fixture(), noteId = 'original-note', sharedId = 'shared-original', previousPath = 'shared.note.md'
+  const source = newNoteDocument('Original saved body', noteId, 'original-block', 'Original')
+  source.content.content!.push({ type: 'noteInclude', attrs: { blockId: 'include-block', referenceId: 'original-include', noteId: sharedId, path: previousPath } })
+  const original = serializeNoteDocument(source)
+  const shared = serializeNoteDocument({ ...newNoteDocument('Shared evidence', sharedId, 'evidence-block', 'Evidence'), kind: 'shared-block' })
+  await writeFile(join(f.directory, f.notePath), original)
+  await writeFile(join(f.directory, previousPath), shared)
+  const result = await f.cli(['change', '--input', '-'], { operationId: 'rename-shared-resource', expectedDirectory: f.directory, directory: f.directory })
+  expect(result.code, result.stderr).toBe(0)
+  expect(await readFile(join(f.directory, 'original.recall.md'), 'utf8')).toBe(original)
+  expect(await readFile(join(f.directory, 'shared.recall.md'), 'utf8')).toBe(shared)
+  const graph = await runCompiledObjectCli(['notebook', 'graph', '--note', noteId], f.env)
+  expect(graph.code, graph.stderr).toBe(0)
+  expect(JSON.parse(graph.stdout).result).toMatchObject({
+    observations: expect.arrayContaining([expect.objectContaining({ noteId: sharedId, fileIdentity: 'confirmed', resource: expect.objectContaining({ path: 'shared.recall.md' }) })]),
+    references: expect.arrayContaining([expect.objectContaining({ resolution: 'resolved', target: expect.objectContaining({ noteId: sharedId }) })])
+  })
 })
 
 it('a lost Desktop connection after publication is inspected by original operation without replay', async () => {

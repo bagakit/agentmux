@@ -39,7 +39,7 @@ describe('legacy Note preparation for the original storage journal', () => {
     const prepared = prepareLegacyNoteMarkdown(source, legacy, original().noteId)
     expect(legacy).toEqual(before)
     expect(prepared.source).toEqual(source)
-    expect(prepared.destination).toEqual({ ...source, path: 'nested/original.note.md' })
+    expect(prepared.destination).toEqual({ ...source, path: 'nested/original.recall.md' })
     expect(prepared.sourceHash).toBe(hash(legacy))
     expect(prepared.targetHash).toBe(hash(prepared.targetBytes))
     expect(prepared.targetHash).not.toBe(prepared.sourceHash)

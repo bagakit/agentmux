@@ -196,6 +196,7 @@ it('saves dirty previously unanchored source through the real multi-file owner a
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.note-shared-content .note-block-content'), dom.container.textContent ?? '').toHaveLength(2), { timeout: 3000 })
   const names = (await readdir(f.root)).filter(name => name.startsWith('block-')); expect(names).toHaveLength(1)
   const sharedPath = names[0]!, sharedKey = documentKey(f.workspace.id, sharedPath)
+  expect(sharedPath).toMatch(/\.recall\.md$/u)
   expect(await readFile(join(f.root, sharedPath), 'utf8')).toContain('Unsaved Original knowledge')
   expect(await readFile(join(f.root, 'source.note.md'), 'utf8')).not.toContain('Original knowledge')
   const left = f.rich(0, true), right = f.rich(1, true), rightSelection = right.state.selection.from

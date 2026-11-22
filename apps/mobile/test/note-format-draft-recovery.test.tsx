@@ -12,7 +12,7 @@ import { MobileRegionContent } from '../src/navigation/MobileRegionContent'
 import { fixturePath } from '../../desktop/scripts/lib/fixture-values.mjs'
 const oldRevision = 'sha256:' + 'a'.repeat(64), targetRevision = 'sha256:' + 'b'.repeat(64)
 const note = newNoteDocument('Original old Note', 'same-note', 'same-block'), raw = JSON.stringify(note), markdown = serializeNoteDocument(note)
-const resource: FileReadResource = { hostId: 'local', workspaceId: '__notes__', workspacePath: fixturePath('note-format-fixture'), zoneId: 'original-zone', zonePath: fixturePath('note-format-fixture'), path: 'one.note.md' }
+const resource: FileReadResource = { hostId: 'local', workspaceId: '__notes__', workspacePath: fixturePath('note-format-fixture'), zoneId: 'original-zone', zonePath: fixturePath('note-format-fixture'), path: 'one.recall.md' }
 const from = { hostId: resource.hostId, workspaceId: resource.workspaceId, workspacePath: resource.workspacePath, path: 'one.note.json' }
 const change: NotesResourceChange = { noteId: note.noteId, from, to: { ...from, path: resource.path }, conversion: { sourceRevision: oldRevision, targetRevision } }
 const address = (value: FileReadResource) => [JSON.stringify(noteDraftResourceIdentity(value)), note.noteId]
@@ -69,6 +69,26 @@ it('actual MobileNoteFile consumes the public mapping and exposes the preserved 
     expect([...host.querySelectorAll('button')].find(button => button.textContent === '保存原笔记')?.disabled).toBe(true)
     expect(rpc.mock.calls.map(call => call[0])).toEqual(['notebook.inspect'])
     expect(noteDrafts(address(resource)).initial?.attempt?.content).toBe(raw + ' ')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+it('routes canonical Recall Markdown through the editable mobile file region', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const rpc = vi.fn(async (method: string) => {
+    if (method === 'app.snapshot') return { workspaces: [{ workspaceId: resource.workspaceId, hostId: resource.hostId, path: resource.workspacePath }] }
+    if (method === 'file.read') return { resource, result: { status: 'read', document: { path: resource.path, content: markdown, revision: targetRevision } } }
+    if (method === 'notebook.inspect') return { resourceChanges: [] }
+    throw new Error('Unexpected operation: ' + method)
+  })
+  try {
+    await act(async () => root.render(<MobileRegionContent client={{ forwardRpc: rpc } as any} tabId="same-tab" regionId="same-region" zoneId={resource.zoneId} kind="file"
+      file={{ workspaceId: resource.workspaceId, path: resource.path, zoneRelativePath: resource.path }} />))
+    expect(host.textContent).toContain('Original old Note')
+    const edit = [...host.querySelectorAll('button')].find(button => button.textContent === '编辑原笔记')!
+    expect(edit).toBeDefined()
+    await act(async () => edit.click())
+    expect([...host.querySelectorAll('button')].some(button => button.textContent === '保存原笔记')).toBe(true)
+    expect(rpc.mock.calls.map(call => call[0])).toEqual(['app.snapshot', 'file.read', 'notebook.inspect'])
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 it('keeps an unavailable remote legacy Note readable with only its exact conversion issue and an explicit refresh', async () => {

@@ -121,10 +121,10 @@ describe('original local-file Notebook metadata owner', () => {
     expect(await readFile(join(f.directory, f.resource.path), 'utf8')).toBe(f.body)
   })
   it('cuts over an explicit same-directory JSON body with exact revision receipts, backup and trusted historical authors', async () => {
-    const f = await fixture(), legacy = { ...f.resource, path: 'old.note.json' }, source = join(f.directory, legacy.path), raw = '{original legacy bytes retained}', target = join(f.directory, 'old.note.md'), staged = join(f.root, 'staged.md')
+    const f = await fixture(), legacy = { ...f.resource, path: 'old.note.json' }, source = join(f.directory, legacy.path), raw = '{original legacy bytes retained}', target = join(f.directory, 'old.recall.md'), staged = join(f.root, 'staged.md')
     await writeFile(source, raw); await writeFile(staged, f.body)
     await f.store.apply({ expectedRevision: 0, operationId: 'old-page', change: { kind: 'register', noteId: 'original', title: 'Original', resource: legacy } }, { kind: 'user', id: 'owner' })
-    const to = { ...legacy, path: 'old.note.md' }, backup = source + '.original-' + sha(raw).slice(7), change = { noteId: 'original', from: legacy, to, conversion: { sourceRevision: sha(raw), targetRevision: sha(f.body) } }
+    const to = { ...legacy, path: 'old.recall.md' }, backup = source + '.original-' + sha(raw).slice(7), change = { noteId: 'original', from: legacy, to, conversion: { sourceRevision: sha(raw), targetRevision: sha(f.body) } }
     const prepare = vi.fn(async () => ({ files: [{ source, destination: target, hash: sha(raw).slice(7), targetHash: sha(f.body).slice(7), preparedSource: staged, backup }], resourceChanges: [change], provenance: [{ ...f.attribution, resource: to }] }))
     await f.storage.convert({ operationId: 'old-body-format', expectedDirectory: f.directory }, prepare)
     expect(prepare).toHaveBeenCalledTimes(1); expect((await f.store.read()).pages.original?.resource).toEqual(to)
@@ -136,7 +136,7 @@ describe('original local-file Notebook metadata owner', () => {
     expect((await f.storage.inspect()).resourceChanges).toContainEqual(change)
   })
   it('keeps partial conversion issues visible across owners while healthy Notes and writes remain available', async () => {
-    const f = await fixture(), legacy = { ...f.resource, path: 'old.note.json' }, source = join(f.directory, legacy.path), target = { ...legacy, path: 'old.note.md' }, raw = 'original legacy bytes', staged = join(f.root, 'partial-staged.md')
+    const f = await fixture(), legacy = { ...f.resource, path: 'old.note.json' }, source = join(f.directory, legacy.path), target = { ...legacy, path: 'old.recall.md' }, raw = 'original legacy bytes', staged = join(f.root, 'partial-staged.md')
     await writeFile(source, raw); await writeFile(staged, f.body)
     const remote = { hostId: 'remote-host', workspaceId: 'remote-workspace', workspacePath: _newTailFixturePath("remote"), path: 'remote.note.json' }
     let state = await f.store.apply({ expectedRevision: 0, operationId: 'healthy-page', change: { kind: 'register', noteId: 'original', title: 'Original', resource: legacy } }, { kind: 'user', id: 'owner' })
@@ -158,7 +158,7 @@ describe('original local-file Notebook metadata owner', () => {
   })
   it.each(['prepared', 'committed'] as const)('recovers an original %s JSON journal under the same operation identity without overwriting its recorded move', async phase => {
     const f = await fixture(), targetRoot = join(f.root, 'legacy target'); await mkdir(targetRoot)
-    const from = { ...f.resource, path: 'one.note.json' }, oldTo = { ...from, workspacePath: targetRoot }, to = { ...oldTo, path: 'one.note.md' }
+    const from = { ...f.resource, path: 'one.note.json' }, oldTo = { ...from, workspacePath: targetRoot }, to = { ...oldTo, path: 'one.recall.md' }
     const actor = { kind: 'user' as const, id: 'original-owner' }, raw = '{original old body bytes}', source = join(f.directory, from.path), oldTarget = join(targetRoot, oldTo.path), staged = join(f.root, 'prepared-markdown')
     await writeFile(source, raw); await writeFile(oldTarget, raw); await writeFile(staged, f.body)
     let before = applyNotebookChange(emptyNotebookState(), { expectedRevision: 0, operationId: 'original-page', change: { kind: 'register', noteId: 'original', title: 'Original', resource: from } }, actor, 1)

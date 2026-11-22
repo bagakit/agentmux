@@ -5,8 +5,9 @@ import { resolve, relative } from 'node:path'
 import { defaultExclude, defineConfig } from 'vitest/config'
 import original from '../../../../../vitest.config'
 const root = resolve(import.meta.dirname, '../../../../..')
+const fileFormatCatalog = resolve(root, 'packages/editor-extensions/src/catalog.ts')
 const rules: Record<string, readonly [string, string, string]> = {
-  'routing': ['packages/editor-extensions/src/catalog.ts', "path.endsWith(NOTE_FILE_EXTENSION) ? 'note'", "false ? 'note'"],
+  'routing': ['packages/editor-extensions/src/catalog.ts', "isNoteMarkdownPath(lower) ? 'note'", "false ? 'note'"],
   'json-grammar': ['packages/editor-extensions/src/engines/file-json-preview.ts', 'disallowComments: !comments', 'disallowComments: false'],
   'json-precision': ['packages/editor-extensions/src/ui/FileDataPreview.tsx', 'content.slice(node.offset, node.offset + node.length)', 'String(node.value)'],
   'tsv-grammar': ['packages/editor-extensions/src/engines/file-delimited-preview.ts', '{ delimiter, preview:', "{ delimiter: ',', preview:"],
@@ -19,11 +20,14 @@ const rules: Record<string, readonly [string, string, string]> = {
 }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 export default defineConfig({ ...original, root,
-  resolve: { conditions: ['browser', 'import', 'default'] },
+  resolve: { conditions: ['browser', 'import', 'default'], alias: {
+    '@agentmux/editor-extensions/catalog': fileFormatCatalog,
+    '@agentmux/core/note-format-metadata': resolve(root, 'packages/core/src/note-format-metadata.ts')
+  } },
   ssr: { noExternal: ['@agentmux/client-ui'], resolve: { conditions: ['browser', 'import', 'default'] } },
   plugins: [{ name: 'actual-loaded-file-surface-quality', enforce: 'pre', transform(source, id) {
     const path = id.split('?')[0]!
-    if (!path.startsWith(resolve(root, 'apps/desktop/src') + '/')) return
+    if (path !== fileFormatCatalog && !path.startsWith(resolve(root, 'apps/desktop/src') + '/')) return
     let code = source
     const mutation = process.env.AGENTMUX_FILE_SURFACE_MUTATION
     if (mutation) {
