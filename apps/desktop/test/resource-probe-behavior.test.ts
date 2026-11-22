@@ -122,7 +122,6 @@ const READY_LAUNCHER_OWNERS = {
   fileWatchers: 0,
   runtimeSubscriptions: 4,
   terminalViews: 1,
-  terminalBaseAddons: 1,
   terminalListeners: 10,
   sessionAttachmentOwners: 1,
   sessionAttachmentLeases: 1
@@ -131,7 +130,6 @@ const READY_LAUNCHER_OWNERS = {
 /** One mounted Terminal view's worth of owners, added on navigation / new Tab, removed on release. */
 const TERMINAL_VIEW_BUNDLE = {
   terminalViews: 1,
-  terminalBaseAddons: 1,
   terminalListeners: 10,
   sessionAttachmentOwners: 1,
   sessionAttachmentLeases: 1
@@ -154,8 +152,13 @@ type FailurePoint = 'none' | 'terminal-write' | 'cold-observation-failed' | 'loa
   'base-addon-leak' | 'released-tab-retains-base-addon' | 'browser-retains-webgl' |
   'run-observation-unknown' | 'run-observation-wrong-id'
 
-function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; rejectStopIds?: readonly string[]; webgl?: boolean; firstRunAbsent?: boolean }) {
-  const owners: Record<string, number> = { ...READY_LAUNCHER_OWNERS }
+function createWorld(options: {
+  plan: readonly number[]; failAt: FailurePoint; rejectStopIds?: readonly string[]
+  webgl?: boolean; images?: boolean; firstRunAbsent?: boolean
+}) {
+  const terminalImageAddons = Number(options.images === true)
+  const viewOwners = { ...TERMINAL_VIEW_BUNDLE, terminalImageAddons, terminalBaseAddons: 1 + terminalImageAddons }
+  const owners: Record<string, number> = { ...READY_LAUNCHER_OWNERS, ...viewOwners }
   const visibleWebgl = options.webgl ? 1 : 0
   let webglAddons = visibleWebgl
   const launcher: Record<WorkspaceKey, string | null> = { a: null, b: null, c: null }
@@ -236,7 +239,7 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
     if (source.includes(openBrowserSelector)) {
       browserWarmSession = launcher[key]
       launcher[key] = null
-      adjust(TERMINAL_VIEW_BUNDLE, -1)
+      adjust(viewOwners, -1)
       if (options.failAt !== 'browser-retains-webgl') webglAddons = 0
       owners.browserWebContents += 1
       return
@@ -249,11 +252,11 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
         if (options.failAt === 'browser-replacement-run') spawnLauncher(key)
         else launcher[key] = browserWarmSession
         browserWarmSession = null
-        adjust(TERMINAL_VIEW_BUNDLE, 1)
+        adjust(viewOwners, 1)
         return
       }
       spawnLauncher(key)
-      adjust(TERMINAL_VIEW_BUNDLE, 1)
+      adjust(viewOwners, 1)
       return
     }
     if (source.includes('.workbench-tab__close') && openFile && source.includes(openFile.tabId)) {
@@ -270,7 +273,7 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
     if (source.includes('project-rail-row')) {
       visible = key
       spawnLauncher(key)
-      adjust(TERMINAL_VIEW_BUNDLE, 1)
+      adjust(viewOwners, 1)
       webglAddons = options.failAt === 'duplicate-webgl' ? 2 : visibleWebgl
       return
     }
@@ -307,6 +310,7 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
         terminalViews: options.failAt === 'webgl-with-no-view' ? 0 : owners.terminalViews,
         terminalAddons: owners.terminalBaseAddons + webglAddons,
         terminalBaseAddons: owners.terminalBaseAddons,
+        terminalImageAddons: owners.terminalImageAddons,
         terminalWebglAddons: options.failAt === 'unreported-webgl' ? 0 : webglAddons,
         terminalWebglAddonViews: options.failAt === 'unreported-webgl' ? 0 : Math.min(webglAddons, 1),
         terminalListeners: owners.terminalListeners
@@ -404,7 +408,7 @@ function createWorld(options: { plan: readonly number[]; failAt: FailurePoint; r
         const tab = terminalTabs.get(control.runId)
         if (tab && !(options.failAt === 'stop-projection-retained' && stopCount === 2)) terminalTabs.delete(control.runId)
         for (const key of ['a', 'b', 'c'] as const) if (launcher[key] === control.runId) launcher[key] = null
-        if (existed) adjust(TERMINAL_VIEW_BUNDLE, -1)
+        if (existed) adjust(viewOwners, -1)
         if (options.failAt === 'released-tab-retains-base-addon' && stopCount === 1) owners.terminalBaseAddons += 1
         if (options.failAt === 'stop-receipt-missing') return undefined
         return { action: 'terminal-stop', phase: 'settled', outcome: 'applied',
@@ -445,6 +449,7 @@ async function driveProbe(options: {
   failAt?: FailurePoint
   rejectStopIds?: readonly string[]
   webgl?: boolean
+  images?: boolean
   firstRunAbsent?: boolean
 }): Promise<Drive> {
   const directory = await mkdtemp(join(tmpdir(), 'agentmux-resource-probe-behavior-'))
@@ -460,6 +465,7 @@ async function driveProbe(options: {
     failAt: options.failAt ?? 'none',
     rejectStopIds: options.rejectStopIds,
     webgl: options.webgl,
+    images: options.images,
     firstRunAbsent: options.firstRunAbsent
   })
   hoisted.holder.world = world
@@ -552,6 +558,15 @@ describe('desktop resource probe behaviour', () => {
     expect(drive.runReads).toEqual([{ kind: 'terminal-run', runId: 'session-1' }])
   })
 
+  it('counts each image addon through mounting and release with WebGL active', async () => {
+    const drive = await driveProbe({ plan: ASCENDING_PLAN, webgl: true, images: true })
+    expect(drive.resolved).toBe(true)
+    expect(drive.report?.phases.idle.owners).toMatchObject({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalAddons: 3 })
+    expect(drive.report?.phases.browser.owners).toMatchObject({ terminalBaseAddons: 4, terminalImageAddons: 2, terminalAddons: 4 })
+    expect(drive.report?.phases.browserReleased.owners)
+      .toMatchObject({ terminalBaseAddons: 6, terminalImageAddons: 3, terminalAddons: 7 })
+  })
+
   it.each([false, true])('records cold Monaco and verifies each File occurrence with WebGL %s', async webgl => {
     const drive = await driveProbe({ plan: ASCENDING_PLAN, webgl })
     expect(drive.error).toBeNull()
@@ -577,8 +592,8 @@ describe('desktop resource probe behaviour', () => {
     ['unreported-webgl', 'Invalid Terminal addon ownership'],
     ['duplicate-webgl', 'Invalid Terminal addon ownership'],
     ['webgl-with-no-view', 'Invalid Terminal addon ownership'],
-    ['base-addon-leak', 'reusable Terminal promotion in Workspace A'],
-    ['released-tab-retains-base-addon', 'terminal-baseline has unexpected base Terminal addon ownership'],
+    ['base-addon-leak', 'Unexpected base Terminal addon ownership'],
+    ['released-tab-retains-base-addon', 'Unexpected base Terminal addon ownership'],
     ['browser-retains-webgl', 'Browser WebContents and Launcher resource transition']
   ] as const)('rejects unsupported Terminal ownership for %s', async (failAt, expected) => {
     const drive = await driveProbe({ plan: ASCENDING_PLAN, failAt, webgl: true })

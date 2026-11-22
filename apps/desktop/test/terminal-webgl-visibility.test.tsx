@@ -309,13 +309,13 @@ it('releases only the GPU when hidden, parses ordered hidden bytes, and refreshe
   const terminal = fixture.terminals[0]!
   const first = fixture.webgl[0]!
   expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 10 })
-  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 1, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
+  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 1, terminalImageAddons: 0, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
 
   await render(false)
   expect(first.disposed).toHaveBeenCalledOnce()
   expect(first.contextLossDisposed).toHaveBeenCalledOnce()
   expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 1, terminalListeners: 10 })
-  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 1, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
+  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 1, terminalImageAddons: 0, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
   // Split an ANSI parser sequence across separate hidden writes, in byte order.
   await hiddenOutput('\u001b[3', 7)
   await hiddenOutput('1mhidden\u001b[0m', 10)
@@ -351,7 +351,7 @@ it('releases only the GPU when hidden, parses ordered hidden bytes, and refreshe
   expect(fixture.detach).toHaveBeenCalledExactlyOnceWith('attachment-retained')
   expect(fixture.unsubscribe).toHaveBeenCalledOnce()
   expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 0, terminalAddons: 0, terminalListeners: 0 })
-  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 0, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
+  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 0, terminalImageAddons: 0, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
 })
 
 // The actual mounted consumer owns these operations. Only native-leaf work advances
