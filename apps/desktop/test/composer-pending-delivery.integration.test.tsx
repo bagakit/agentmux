@@ -13,6 +13,7 @@ const queued = (operationId: string, runId = 'run-agent-1') => ({operationId, ru
 const strip = () => document.querySelector<HTMLElement>('.composer-pending:not([hidden])')
 const selectedCard = () => [...strip()!.querySelectorAll<HTMLElement>('.composer-pending__card')].find(card => card.dataset.operationId === strip()!.dataset.operationId)!
 const fullText = '[aria-label="全文 · 在 Outbox 查看这条待发消息"]'
+const copiedIcon = '[data-semantic-icon="status.copied"]'
 const pendingStatus = () => selectedCard().querySelector('.composer-pending__state')!.getAttribute('aria-label')
 async function pendingClick(selector: string) {
   await act(async () => selectedCard().querySelector<HTMLButtonElement>(selector)!.click())
@@ -80,29 +81,45 @@ it('describes the earlier dispatch on an old Run independently of current termin
 })
 it('actual later in-flight entry wins the summary, and preparation is not sending; original Outbox actions keep its lock',async()=>{
   useAppStore.setState({agentSteerQueues:{'agent-1':[queued('head'),queued('explicit')]},agentSteerInFlight:{'agent-1':'explicit'},agentSteerInFlightPhase:{'agent-1':'preparing'}})
-  await mount();expect(strip()!.dataset.operationId).toBe('explicit');expect(pendingStatus()).toContain('准备发送');expect(pendingStatus()).not.toContain('发送中');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
+  await mount();expect(strip()!.dataset.operationId).toBe('explicit');expect(pendingStatus()).toContain('准备发送');expect(pendingStatus()).not.toContain('发送中');expect(selectedCard().querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
   await pendingClick(fullText);const panel=dom.container.querySelector('.composer-mailbox')!
-  expect(panel.querySelector('[id$="-outbox-tab"]')!.getAttribute('aria-selected')).toBe('true')
+  expect(panel.querySelector('[id$="-user-tab"]')!.getAttribute('aria-selected')).toBe('true')
   expect(panel.querySelector('[data-record-key="queue:explicit"]')).not.toBeNull()
-  for(const label of ['Move up','Move down','Remove'])expect(panel.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.disabled).toBe(true)
-  expect(panel.textContent).toContain('尚未提交');expect(editor().textContent).toBe('Keep my draft')
-  await act(async()=>useAppStore.setState({agentSteerInFlightPhase:{'agent-1':'submitting'}}));expect(strip()).toBeNull();expect(panel.textContent).toContain('等待投递确认');await dom.click('[aria-label="Close mailbox"]');expect(pendingStatus()).toContain('发送中')
+  const original = panel.querySelector('[data-record-key="queue:explicit"]')!
+  for (const label of ['Move up', 'Move down', '归档这条待发消息']) expect(original.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)?.disabled).toBe(true)
+  expect(original.querySelector('summary')?.textContent).toBe('准备发送')
+  expect(editor().textContent).toBe('Keep my draft')
+  await act(async () => useAppStore.setState({ agentSteerInFlightPhase: { 'agent-1': 'submitting' } }))
+  expect(strip()).toBeNull()
+  const submitting = panel.querySelector('[data-record-key="queue:explicit"] details')!
+  await act(async () => { submitting.setAttribute('open', ''); submitting.dispatchEvent(new Event('toggle')) })
+  expect(submitting.textContent).toContain('等待投递确认')
+  await dom.click('[aria-label="Close mailbox"]')
+  expect(pendingStatus()).toContain('发送中')
 })
 it('pending interaction and changed Run explain waiting while the existing Outbox keeps full text and actions',async()=>{
   useAppStore.setState({sessions:[{...composerSession(),pendingInteraction:{id:'request',kind:'permission',title:'Permission',body:'Confirm',options:[]} as never}],agentSteerQueues:{'agent-1':[{...queued('a'),promptCondition:null}]}})
-  await mount();expect(pendingStatus()).toContain('请求结束后发送');expect(pendingStatus()).not.toContain('先回答');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
+  await mount();expect(pendingStatus()).toContain('请求结束后发送');expect(pendingStatus()).not.toContain('先回答')
+  await pendingClick('.composer-pending__disclosure')
+  expect(selectedCard().querySelector('.composer-pending__details')?.textContent).toContain('原文保留')
   await act(async()=>useAppStore.setState({sessions:[composerSession()],agentSteerQueues:{'agent-1':[queued('old','old-run')]}}))
-  expect(pendingStatus()).toContain('原 Run 不可投递');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
+  expect(pendingStatus()).toContain('原 Run 不可投递')
+  expect(selectedCard().querySelector('.composer-pending__state')?.getAttribute('aria-description')).toContain('不会投递到其他 Run')
 })
 it('unknown delivery is retained and never gets a fabricated successful state',async()=>{
   useAppStore.setState({agentSteerQueues:{'agent-1':[{...queued('unknown'),status:'deferred',promptCondition:{kind:'test'} as never,error:'Original outcome unknown'}]}})
   await mount();expect(pendingStatus()).toContain('发送结果待核实');await pendingClick(fullText)
-  expect(dom.container.textContent).toContain('投递未确认，对话位置暂不可用');expect(dom.container.textContent).not.toContain('尚未发送，暂无对话位置');expect(dom.container.textContent).toContain('Original unknown')
+  const detail = dom.container.querySelector('[data-record-key="queue:unknown"]')!
+  const status = [...detail.querySelectorAll('summary')].find(item => item.textContent === '发送结果待核实')!
+  await act(async () => { status.parentElement!.setAttribute('open', ''); status.parentElement!.dispatchEvent(new Event('toggle')) })
+  expect(detail.textContent).toContain('Original outcome unknown')
+  expect(detail.textContent).not.toContain('原输入已确认')
+  expect(detail.textContent).toContain('Original unknown')
 })
 it('a confirmed captured record explains submission separately from CLI acceptance or reply',async()=>{
   useAppStore.setState({timelines:{'agent-1':{agentSessionId:'agent-1',revision:1,items:[{id:'sent',agentSessionId:'agent-1',kind:'user_message',status:'complete',source:'user',content:'Recorded original',createdAt:1,updatedAt:1}]}}})
   await mount();const panel=dom.container.querySelector('.composer-mailbox')!;await act(async()=>{const e=new Event('toggle');Object.defineProperty(e,'newState',{value:'open'});panel.dispatchEvent(e)})
-  await dom.click('[data-record-key="timeline:sent"].composer-mailbox__row');await dom.click('[aria-label="Message details"]')
+  await dom.click('[id$="-user-tab"]');await dom.click('[data-record-key="timeline:sent"].composer-mailbox__row');await dom.click('[aria-label="Message details"]')
   expect(panel.textContent).toContain('Submission confirmed · CLI acceptance and reply are separate')
 })
 it('read-only and changed Session surfaces retain their own queue and draft without borrowing an active operation',async()=>{
@@ -115,7 +132,8 @@ it('read-only and changed Session surfaces retain their own queue and draft with
 })
 
 it.each([['AGENT_EXECUTION_NOT_REQUESTED','待手动发送'],['AGENT_TURN_END_UNCONFIRMED','等待当轮确认'],['AGENT_PROMPT_SUBMISSION_BUSY','等待前条提交']])('the original deferred reason %s explains the wait without disabling healthy draft input',async(code,label)=>{
-  useAppStore.setState({agentSteerQueues:{'agent-1':[{...queued('wait'),status:'deferred',promptCondition:null,errorCode:code,error:'Original recorded reason'}]}})
+  useAppStore.setState({agentSteerQueues:{'agent-1':[{...queued('wait'),status:'deferred',promptCondition:null,errorCode:code,error:'Original recorded reason',
+    ...(code === 'AGENT_EXECUTION_NOT_REQUESTED' ? { awaitingExplicitSend: true as const } : {})}]}})
   await mount();expect(pendingStatus()).toContain(label);expect(editor().getAttribute('contenteditable')).toBe('true');expect(dom.draft()).toBe('Keep my draft')
 })
 
@@ -131,7 +149,7 @@ it('100 distinct cards are discoverable and middle/tail hover, copy, send and Mo
   for (const index of [0, 49, 99]) {
     await act(async () => cards[index]!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })))
     expect(strip()!.dataset.operationId).toBe(entries[index]!.operationId)
-    expect(strip()!.querySelector('.composer-pending__body')!.textContent).toBe(entries[index]!.text)
+    expect(selectedCard().getAttribute('aria-label')).toBe(`待发 ${index + 1}: ${entries[index]!.text}`)
     await pendingClick('[aria-label="复制这条待发消息"]')
     expect(clipboard).toHaveBeenLastCalledWith(entries[index]!.text)
   }
@@ -145,17 +163,17 @@ it('100 distinct cards are discoverable and middle/tail hover, copy, send and Mo
   expect(dom.draft()).toBe('Keep my draft')
 })
 
-it('keyboard reaches a long queue tail without submitting, and dismissed cards remain discoverable', async () => {
+it('keyboard reaches a long queue tail and returns from its original mailbox without submitting', async () => {
   const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue()
   useAppStore.setState({ agentSteerQueues: { 'agent-1': Array.from({ length: 25 }, (_, index) => queued('key-' + index)) } })
   await mount()
   await act(async () => { selectedCard().focus(); selectedCard().dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
   expect(strip()!.dataset.operationId).toBe('key-24')
   expect(document.activeElement).toBe(selectedCard()); expect(send).not.toHaveBeenCalled()
-  await act(async () => strip()!.querySelector<HTMLButtonElement>('[aria-label="收起待发卡片"]')!.click())
-  expect(strip()!.querySelector('.composer-pending__cards')).toBeNull()
-  expect(strip()!.textContent).toContain('待发 25')
-  await act(async () => strip()!.querySelector<HTMLButtonElement>('.composer-pending__restore')!.click())
+  await pendingClick(fullText)
+  expect(strip()).toBeNull()
+  expect(dom.container.querySelector('[data-record-key="queue:key-24"]')).not.toBeNull()
+  await dom.click('[aria-label="Close mailbox"]')
   expect(strip()!.querySelectorAll('.composer-pending__card')).toHaveLength(25)
   expect(send).not.toHaveBeenCalled(); expect(dom.draft()).toBe('Keep my draft')
 })
@@ -212,7 +230,9 @@ it('editing a nonhead never-admitted card saves through the original queue owner
   await act(async () => strip()!.querySelector<HTMLButtonElement>('[aria-label="保存待发消息"]')!.click())
   expect(save).toHaveBeenLastCalledWith('agent-1', 'edit-tail', entries[1]!.text, 'Edited tail\nFull second line')
   expect(useAppStore.getState().agentSteerQueues['agent-1']).toEqual([entries[0], { ...entries[1], text: 'Edited tail\nFull second line' }])
-  expect(strip()!.querySelector('textarea')).toBeNull();expect(strip()!.querySelector('.composer-pending__body')!.textContent).toBe('Edited tail\nFull second line')
+  expect(strip()!.querySelector('textarea')).toBeNull()
+  const edited = strip()!.querySelector('[data-operation-id="edit-tail"]')!
+  expect(edited.getAttribute('aria-label')).toContain('Edited tail\nFull second line')
   expect(send).not.toHaveBeenCalled();expect(submit).not.toHaveBeenCalled();expect(dom.draft()).toBe('Keep my draft')
 })
 it('a rejected compare-and-swap keeps the local edit draft and original delivery record; IME Escape does not dismiss', async () => {
@@ -243,20 +263,24 @@ it('opening and closing the original Mailbox retains the floating edit draft whi
   expect(strip()!.querySelector('textarea')).toBe(textarea);expect(textarea.value).toBe('Unsaved local edit survives Mailbox');expect(dom.draft()).toBe('Keep my draft')
 })
 
-it('compact rows have three original actions, no native full-text tooltip, and one reader and live announcement', async () => {
+it('compact rows keep original actions and open just one full reader without a native full-text tooltip', async () => {
   useAppStore.setState({agentSteerQueues:{'agent-1':[queued('head'),queued('tail')]}})
   await mount()
   for (const card of strip()!.querySelectorAll('.composer-pending__card')) {
-    expect(card.querySelectorAll('.composer-pending__actions button')).toHaveLength(3)
+    const actions = [...card.querySelectorAll<HTMLButtonElement>('.composer-pending__actions button')].map(button => button.getAttribute('aria-label'))
+    expect(actions).toEqual(card === selectedCard()
+      ? ['归档这条待发消息', '发送这条待发消息', '复制这条待发消息', '全文 · 在 Outbox 查看这条待发消息']
+      : ['发送这条待发消息', '复制这条待发消息', '全文 · 在 Outbox 查看这条待发消息'])
     expect(card.querySelector('.composer-pending__preview')!.hasAttribute('title')).toBe(false)
     expect(card.querySelector('.composer-pending__state')!.getAttribute('aria-label')).toBe('排队中')
     expect(card.querySelector('[role="status"]')).toBeNull()
   }
   await act(async () => strip()!.querySelector('[data-queue-index="1"]')!.dispatchEvent(new PointerEvent('pointermove',{bubbles:true})))
-  expect(strip()!.querySelectorAll('.composer-pending__body')).toHaveLength(1)
-  expect(strip()!.querySelector('.composer-pending__body')!.textContent).toBe('Original tail')
   expect(strip()!.querySelectorAll('[role="status"]')).toHaveLength(1)
-  expect(strip()!.querySelector('.composer-pending__reading-state')!.textContent).toContain('排队中')
+  await pendingClick(fullText)
+  const tail = dom.container.querySelector('[data-record-key="queue:tail"]')!
+  expect(tail.querySelectorAll('.log-turn__body')).toHaveLength(1)
+  expect(tail.querySelector('.log-turn__body')?.textContent).toBe('Original tail')
 })
 
 it('copy shows a visible check only after the real clipboard owner accepts the original full body', async () => {
@@ -266,7 +290,7 @@ it('copy shows a visible check only after the real clipboard owner accepts the o
   const button = selectedCard().querySelector('.composer-pending__copy')!
   expect(write).toHaveBeenCalledExactlyOnceWith('Original copy')
   expect(button.getAttribute('data-copy-state')).toBe('copied')
-  expect(button.querySelector('svg.lucide-check')).not.toBeNull()
+  expect(button.querySelector(copiedIcon)).not.toBeNull()
   expect(strip()!.querySelector('[role="status"]')!.textContent).toBe('已复制待发消息')
   expect(dom.draft()).toBe('Keep my draft')
 })
@@ -277,7 +301,7 @@ it('a real clipboard rejection remains failed through the original feedback owne
   await mount(); await pendingClick('[aria-label="复制这条待发消息"]')
   const button = selectedCard().querySelector('.composer-pending__copy')!
   expect(button.getAttribute('data-copy-state')).toBe('failed')
-  expect(button.querySelector('svg.lucide-check')).toBeNull()
+  expect(button.querySelector(copiedIcon)).toBeNull()
   expect(strip()!.querySelector('[role="status"]')!.textContent).not.toContain('已复制')
   await pendingClick(fullText)
   await dom.click('[id$="-system-tab"]')

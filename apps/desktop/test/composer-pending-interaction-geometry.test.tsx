@@ -153,7 +153,12 @@ it('keeps all original identities traversable in a bounded long queue and preser
   expect(panel().style.left).toBe('auto'); expect(panel().style.right).not.toBe(''); expect(send).not.toHaveBeenCalled()
 })
 it('keeps the exact original copy and request response wiring after the geometric move', async () => {
-  await render('permission'); await act(async () => { panel().querySelector<HTMLButtonElement>('[data-operation-id="original-1"] .composer-pending__copy')!.click() }); expect(copy).toHaveBeenCalledExactlyOnceWith(queue[1]!.text)
+  await render('permission')
+  const row = panel().querySelector('[data-operation-id="original-1"]')!
+  await act(async () => row.querySelector<HTMLButtonElement>('.composer-pending__disclosure')!.click())
+  expect(copy).not.toHaveBeenCalled()
+  await act(async () => row.querySelector<HTMLButtonElement>('.composer-pending__copy')!.click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(queue[1]!.text)
   await act(async () => interaction().querySelector<HTMLButtonElement>('button.is-primary')!.click()); expect(respond).toHaveBeenCalledExactlyOnceWith({ requestId: 'original-permission', kind: 'permission', decision: { outcome: 'selected', optionId: 'allow' } }, { expectedRequest: request('permission'), operationId: expect.any(String) }); expect(send).not.toHaveBeenCalled(); expect(archive).not.toHaveBeenCalled()
 })
 it('releases only its local geometry observers after unmount', async () => {
