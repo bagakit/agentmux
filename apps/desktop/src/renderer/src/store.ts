@@ -7737,14 +7737,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Workbench and an already-running Agent remain usable. Keep those failures scoped to a visible
       // startup notice instead of letting Promise.all turn them into a full-window connection error.
       const configBeforeRead = get().config
-      const demandsBeforeRead = get().demands
-      // Optional readers start independently; only durable projection/config owns publication.
-      const providerRead = api.providers.list({ observation: true }).then(
-        value => ({ status: 'fulfilled', value }) as const,
-        reason => ({ status: 'rejected', reason }) as const)
-      const demandRead = api.demands.list().then(
-        value => ({ status: 'fulfilled', value }) as const,
-        reason => ({ status: 'rejected', reason }) as const)
       const resourceBindingsBeforeRead = get().spaceZoneBindings
       const configRead = await api.config.get()
       const persistedSessionIds = persistedSessionSurfaceIds(get().restoredWorkbench)
@@ -7902,12 +7894,45 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       // Publication releases the boot buffer before any optional reader can wait.
       booting = false
+      const queuedNotesStorage = pendingNotesStorage; pendingNotesStorage = null
+      void (queuedNotesStorage ? Promise.resolve(queuedNotesStorage) : api.notesStorage.inspect())
+        .then(snapshot => {
+          if (!observing) return
+          const current = pendingNotesStorage ?? snapshot; pendingNotesStorage = null
+          return applyNotesStorageSnapshot(current)
+        })
+        .catch(error => { if (observing) get().reportError(new Error('Notes directory view could not reconnect. Your original workface and drafts are kept; refresh the Notes directory in Settings. ' + presentError(error))) })
+      for (const pending of drainSessionMembershipEvents(pendingSessionEvents)) get().applyEvent(pending.event)
+      for (const sessionId of pendingSessionEvents.timelineGaps) void get().resyncTimeline(sessionId)
+      for (const { hostId, warning, observationStep } of pendingSessionEvents.endpointWarnings.values()) {
+        publishRuntimeObservation(state => {
+          const warnings = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, hostId, warning, observationStep)
+          return { runtimeEndpointWarnings: warnings, sessions: projectRuntimeEndpointSessions(state.sessions, warnings) }
+        })
+      }
+      // Catalog observations may finish after the initial Runtime cut. Read their
+      // current diagnostics through the same reader after publishing the workface;
+      // a successful catalog does not broaden recovery authorization.
+      startSessionMembershipResync(undefined, { reportFailure: false, recoverSavedAgents: true })
+      if (!persistWarning) openPersistWrites()
+      // Let the original workface publish and its Run observation begin before
+      // fetching independent metadata for the Provider catalog and Goal index.
+      const demandsBeforeRead = get().demands
+      const providerRead = api.providers.list({ observation: true }).then(
+        value => ({ status: 'fulfilled', value }) as const,
+        reason => ({ status: 'rejected', reason }) as const)
+      const demandRead = api.demands.list().then(
+        value => ({ status: 'fulfilled', value }) as const,
+        reason => ({ status: 'rejected', reason }) as const)
       void providerRead.then(result => {
         if (!observing) return
-        if (result.status === 'fulfilled') set(state => ({ providerCatalog: result.value.catalog,
-          runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings,
-            'Reading Provider catalog', result.value.warnings) }))
-        else {
+        if (result.status === 'fulfilled') {
+          set(state => ({ providerCatalog: result.value.catalog,
+            runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings,
+              'Reading Provider catalog', result.value.warnings) }))
+          // The first Run read may finish before a partial catalog arrives.
+          if (result.value.warnings.length) startSessionMembershipResync(undefined, { reportFailure: false })
+        } else {
           const warning = startupWorkflowWarning('Provider catalog lookup', result.reason,
             'Existing Sessions remain usable; the original Provider directory will be checked automatically when its owner is available.')
           set(state => {
@@ -7936,27 +7961,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
         startupGoalInvalidations = null
       })
-      const queuedNotesStorage = pendingNotesStorage; pendingNotesStorage = null
-      void (queuedNotesStorage ? Promise.resolve(queuedNotesStorage) : api.notesStorage.inspect())
-        .then(snapshot => {
-          if (!observing) return
-          const current = pendingNotesStorage ?? snapshot; pendingNotesStorage = null
-          return applyNotesStorageSnapshot(current)
-        })
-        .catch(error => { if (observing) get().reportError(new Error('Notes directory view could not reconnect. Your original workface and drafts are kept; refresh the Notes directory in Settings. ' + presentError(error))) })
-      for (const pending of drainSessionMembershipEvents(pendingSessionEvents)) get().applyEvent(pending.event)
-      for (const sessionId of pendingSessionEvents.timelineGaps) void get().resyncTimeline(sessionId)
-      for (const { hostId, warning, observationStep } of pendingSessionEvents.endpointWarnings.values()) {
-        publishRuntimeObservation(state => {
-          const warnings = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, hostId, warning, observationStep)
-          return { runtimeEndpointWarnings: warnings, sessions: projectRuntimeEndpointSessions(state.sessions, warnings) }
-        })
-      }
-      // Catalog observations may finish after the initial Runtime cut. Read their
-      // current diagnostics through the same reader after publishing the workface;
-      // a successful catalog does not broaden recovery authorization.
-      startSessionMembershipResync(undefined, { reportFailure: false, recoverSavedAgents: true })
-      if (!persistWarning) openPersistWrites()
       // Keep observing and saving through the original Core spatial owner. A failed first
       // read retains the original preference projection until Core can confirm its document.
       if (ownedSpatial && coreSpatialPersistence === ownedSpatial) {
