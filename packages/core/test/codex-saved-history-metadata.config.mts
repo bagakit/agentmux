@@ -10,6 +10,7 @@ const target = 'packages/providers/src/codex/saved-history.ts'
 const mutations: Record<string, [string, string]> = {
   'drop-time': ['{ startedAt: timestamp }', '{ timestamp }'],
   'drop-message-turn': [' : directTurnId ?? messageTurnId', ' : directTurnId'],
+  'promote-model-context-copy': ['paginated && await retainedModelContext(reader, entry, nativeSessionId)', 'false'],
   'ignore-turn-conflict': ['directTurnId && messageTurnId && directTurnId !== messageTurnId', 'false']
 }
 export default defineConfig({ ...original, root,
