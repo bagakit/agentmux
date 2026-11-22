@@ -21,6 +21,9 @@ import { MoteChatStore, type MoteChatGenerationRow, type MoteChatPersonRow, type
 import { readMoteChatDiagnosis, type MoteChatDiagnosisOwner } from './mote-chat-diagnosis.js'
 import type { MoteGroupInputGuidance, MoteGroupPolicy, MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
 
+const quietIngressSlot = '\0'
+const [quietFrameStart, quietFrameEnd] = renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: quietIngressSlot }).split(quietIngressSlot)
+
 export type { MoteChatPreparedLaunch } from './mote-chat-store.js'
 export type MoteChatCreatedAgent = { executionHostId: string; agentSessionId: string; regionId?: string }
 /** Original Mote preparation and Core creation. The saved input is never recomposed after dispatch. */
@@ -437,8 +440,10 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     return fail('INGRESS_INPUT_OUTSIDE_SCOPE', 'This group accepts only original mentions in its current mode.')
   }
   quietGroupResponse(bindingId: string, text: string): boolean {
-    const ingressId = /^<amux:group-no-reply ingress="([A-Za-z0-9]+)" \/>$/u.exec(text.trim())?.[1]
-    if (!ingressId || !this.store.generationByBinding(bindingId)) return false
+    const wire = text.trim()
+    if (!quietFrameStart || !quietFrameEnd || !wire.startsWith(quietFrameStart) || !wire.endsWith(quietFrameEnd)) return false
+    const ingressId = wire.slice(quietFrameStart.length, -quietFrameEnd.length)
+    if (!/^[A-Za-z0-9]+$/u.test(ingressId) || !this.store.generationByBinding(bindingId)) return false
     const record = this.options.ingress?.()?.readMessage(ingressId)
     return !!record?.input && record.state === 'claimed' && record.group?.mote?.guidance?.reply === 'if-relevant' && record.input.author.bindingId === bindingId
   }
