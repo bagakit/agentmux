@@ -18,6 +18,7 @@ import { ScratchTopics } from '../src/main/scratch-topics'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { FileReadOwner } from '@agentmux/host/file-read-owner'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
+import { categoriesFromSpatial, topicContentZoneId } from '@agentmux/host/topic-categories'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -171,6 +172,15 @@ describe('Knowledge observation presentation keeps authoritative status and orig
     expect(host.querySelector('[aria-label="Knowledge discovery incomplete"]')).toBeNull()
     expect(host.querySelector('.topic-knowledge-results__label')?.textContent).toBe('1 result')
     expect(host.querySelectorAll('.topic-knowledge-row')).toHaveLength(1)
+    expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.inspect')).toHaveLength(1)
+    vi.mocked(api.topics.call).mockClear()
+    vi.mocked(api.topics.call).mockImplementation(async method => method === 'topic.inspect' ? { topic: null, unavailable: [] } as never
+      : { entries: [saved], documents: [], unavailable: [], observation: { unavailable: [] } } as never)
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Search"]')!.click())
+    await settle(() => !host.querySelector('[aria-label="Search history unavailable"]'))
+    expect(vi.mocked(api.topics.call).mock.calls.map(([method]) => method)).toEqual(['topic.knowledge.search'])
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Refresh knowledge"]')!.click())
+    expect(vi.mocked(api.topics.call).mock.calls.map(([method]) => method).sort()).toEqual(['topic.inspect', 'topic.knowledge.search', 'topic.knowledge.search'])
   })
   it('does not fetch hidden panels or react to unrelated Session output', async () => {
     await act(async () => root.render(createElement(TopicKnowledgePanel, { workspace, topic, active: false })))
@@ -184,7 +194,26 @@ describe('Knowledge observation presentation keeps authoritative status and orig
       control: { kind: 'agent', hostId: 'local', agentSessionId: 'unrelated', run: { runId: 'unrelated-run' } } }] }))
     expect(api.topics.call).toHaveBeenCalledTimes(calls)
   })
-  it('shows bounded original Host discovery through the real Files, spatial and Knowledge owners and still reads an exact document', async () => {
+  it('keeps a late metadata failure on the original Topic and leaves the next complete result readable', async () => {
+    let rejectOriginal!: (reason: Error) => void
+    const originalInspection = new Promise<never>((_, reject) => { rejectOriginal = reject })
+    const second = { ...topic, id: 'view:next', title: 'Release notes' }
+    vi.mocked(api.topics.call).mockImplementation(async (method, input) => {
+      const topicId = 'topicId' in input ? input.topicId : null
+      if (method === 'topic.inspect') return topicId === topic.id ? originalInspection : { topic: null, unavailable: [] } as never
+      return { entries: [{ ...saved, topicId, title: topicId === second.id ? 'Next original result' : saved.title }], documents: [], unavailable: [] } as never
+    })
+    await act(async () => root.render(createElement(TopicKnowledgePanel, { workspace, topic })))
+    await settle(() => host.querySelector('.topic-knowledge-row strong')?.textContent === saved.title)
+    await act(async () => root.render(createElement(TopicKnowledgePanel, { workspace, topic: second })))
+    await settle(() => host.querySelector('.topic-knowledge-row strong')?.textContent === 'Next original result')
+    await act(async () => rejectOriginal(new Error('Stale original metadata error')))
+    expect(host.textContent).not.toContain('Stale original metadata error')
+    expect(host.querySelector('.topic-knowledge-results__label')?.textContent).toBe('1 item')
+    await act(async () => host.querySelector<HTMLButtonElement>('.topic-knowledge-row')!.click())
+    expect(host.querySelector('[aria-label="Knowledge detail"]')?.textContent).toContain('Next original result')
+  })
+  it('opens bounded original file results while Topic metadata is pending and after metadata fails', async () => {
     const directory = await realpath(await mkdtemp(join(tmpdir(), 'knowledge-status-'))); roots.push(directory)
     const path = join(directory, 'scratch'); await mkdir(path)
     const resource: WorkspaceRecord = { ...workspace, path }
@@ -200,7 +229,9 @@ describe('Knowledge observation presentation keeps authoritative status and orig
     const created = (await owner.call('topic.create', { topicId: 'view:bounded', title: 'Original bounded documents' })).topic
     for (let index = 0; index < 520; index++) await writeFile(join(created.directoryPath, 'refs', `source-${String(index).padStart(3, '0')}.md`), 'Original readable document ' + index)
     const originalTopic = (await scratch.list(resource)).find(item => item.id === created.topicId)!
-    vi.mocked(api.topics.call).mockImplementation(owner.call.bind(owner))
+    let rejectInspection!: (reason: Error) => void
+    const pendingInspection = new Promise<never>((_, reject) => { rejectInspection = reject })
+    vi.mocked(api.topics.call).mockImplementation((method, params) => method === 'topic.inspect' ? pendingInspection : owner.call(method, params))
     vi.spyOn(api.files, 'readPublic').mockImplementation(publicFiles.read.bind(publicFiles))
     await act(async () => root.render(createElement(TopicKnowledgePanel, { workspace: resource, topic: originalTopic })))
     await settle(() => host.querySelectorAll('[data-document-path]').length === 100)
@@ -214,7 +245,30 @@ describe('Knowledge observation presentation keeps authoritative status and orig
     const openOriginal = host.querySelector<HTMLButtonElement>('[aria-label="Open original file"]')
     expect(openOriginal).not.toBeNull()
     expect(openOriginal!.disabled).toBe(false)
+    await act(async () => rejectInspection(new Error('Metadata observation interrupted.')))
+    await settle(() => !!host.querySelector('[aria-label="Topic details unavailable"]'))
+    const notice = host.querySelector<HTMLDetailsElement>('[aria-label="Topic details unavailable"]')!
+    expect(notice.open).toBe(false)
+    expect(notice.classList.contains('topic-knowledge-notice--error')).toBe(false)
+    await act(async () => notice.querySelector('summary')!.click())
+    expect(notice.open).toBe(true)
+    expect(notice.textContent).toContain('Metadata observation interrupted.')
+    expect(host.querySelector('[aria-label="Refresh knowledge and Topic details"]')).not.toBeNull()
+    expect(host.querySelector('.topic-knowledge-results__label')?.textContent).toBe('100 items shown')
+    expect(host.querySelector('[aria-label="Original document detail"]')?.textContent).toContain('Original readable document')
+    expect(host.querySelectorAll('[data-document-path]')).toHaveLength(100)
     expect(openOriginal!.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('object.file')
     expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.knowledge.ls')).toHaveLength(1)
+    const categories = categoriesFromSpatial((await spatial.read())!.graph)
+    const category = categories.find(item => created.categorySpaceIds.includes(item.spaceId))!
+    expect(created.directoryPath).toBe(originalTopic.physicalDirectoryPath)
+    expect(originalTopic.identityDirectoryPath).toBeTruthy()
+    expect(created.zoneId).toBe(topicContentZoneId(resource, originalTopic))
+    await act(async () => useAppStore.setState({ topicCategories: categories }))
+    vi.mocked(api.topics.call).mockImplementation((method, params) => owner.call(method, params))
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Refresh knowledge and Topic details"]')!.click())
+    await settle(() => host.querySelector('.topic-knowledge-scope')?.getAttribute('title') === originalTopic.title + ' · ' + category.title)
+    expect(host.querySelector('[aria-label="Topic details unavailable"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Original document detail"]')?.textContent).toContain('Original readable document')
   })
 })
