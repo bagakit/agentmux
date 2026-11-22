@@ -3157,7 +3157,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await observeRead(Promise.all([this.sessionWriteTails.get(agentSessionId), this.crossSessionWriteTail]), signal)
   }
   private readonly timelineTails = new Map<string, Promise<void>>()
-  private readonly capturedPreparations = new Map<string, Promise<AgentCapturedTimelinePage['stream']['gaps']>>()
+  private readonly capturedPreparations = new Map<string, Promise<void>>()
   private pendingLockRelease: (() => Promise<void>) | null = null
   /** 已报过的抢救事件（键是隔离文件的内容寻址路径），防同一份坏字节在一次加载里刷多条告警。 */
   private readonly reportedSalvages = new Set<string>()
@@ -4260,7 +4260,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_streams'").get() ? capturedStream(db, id) : undefined
   }
 
-  private async prepareCapturedHistory(id: string, signal?: AbortSignal): Promise<AgentCapturedTimelinePage['stream']['gaps']> {
+  private async prepareCapturedHistory(id: string, signal?: AbortSignal): Promise<void> {
     if (await this.readRecordDeletion(id, signal)) deletedAgentSessionRecord(id)
 
     const pending = this.capturedPreparations.get(id);
@@ -4277,17 +4277,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       finally {
         committed?.close();
       }
+      if (existing?.state === 'ready')
+        return;
       const path = this.timelinePath(id);
-      if (existing?.state === 'ready') {
-        try {
-          const observed = await capturedFileWitness(path);
-          return observed !== null && observed !== existing.source_witness
-            ? [{ code: 'CAPTURED_ORIGINAL_CHANGED_AFTER_HANDOVER', message: 'The preserved original JSONL changed after its acknowledged handover. The original SQLite epoch and accepted facts remain readable; the changed original file is retained for exact repair.' }]
-            : [];
-        } catch (error) {
-          return [{ code: 'CAPTURED_ORIGINAL_OBSERVATION_UNAVAILABLE', message: `The preserved original file could not be observed: ${error instanceof Error ? error.message : String(error)}. Accepted SQLite facts and ordinary input remain available.` }];
-        }
-      }
       const witness = await capturedFileWitness(path);
       await this.enqueue(async () => {
         this.assertRecordReadable(this.db, id)
@@ -4351,7 +4343,6 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         readyCapturedStream(this.db, id, witness, row.revision, gaps);
         this.dirty = true;
       }, signal, id);
-      return [];
     })();
     this.capturedPreparations.set(id, work);
     try {
@@ -4373,31 +4364,50 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await this.enqueue(async () => { this.assertRecordReadable(this.db, id); writeCapturedInputProjection(this.db, id, cut); this.dirty = true }, undefined, id)
   }
 
-  private async readPreparedCaptured<T>(agentSessionId: string, read: (db: DatabaseSync, gaps: AgentCapturedTimelinePage['stream']['gaps']) => T): Promise<T> {
-    await this.timelineTails.get(agentSessionId);
-    await this.sessionWrites(agentSessionId);
-    const observedGaps = await this.prepareCapturedHistory(agentSessionId);
-    return await this.withCapturedRead(db => { this.assertRecordReadable(db, agentSessionId); return read(db, observedGaps) });
+  private async observeCapturedOriginal(id: string, witness: string | null): Promise<AgentCapturedTimelinePage['stream']['gaps']> {
+    try {
+      const observed = await capturedFileWitness(this.timelinePath(id));
+      return observed !== null && observed !== witness
+        ? [{ code: 'CAPTURED_ORIGINAL_CHANGED_AFTER_HANDOVER', message: 'The preserved original JSONL changed after its acknowledged handover. The original SQLite epoch and accepted facts remain readable; the changed original file is retained for exact repair.' }]
+        : [];
+    } catch (error) {
+      return [{ code: 'CAPTURED_ORIGINAL_OBSERVATION_UNAVAILABLE', message: `The preserved original file could not be observed: ${error instanceof Error ? error.message : String(error)}. Accepted SQLite facts and ordinary input remain available.` }];
+    }
+  }
+
+  private async readPreparedCaptured<T>(id: string, read: (db: DatabaseSync) => T) {
+    await this.timelineTails.get(id);
+    await this.sessionWrites(id);
+    // A ready stream, its original-file witness and the bounded body belong to one committed snapshot.
+    const readSnapshot = (requireReady: boolean) => this.withCapturedRead(db => {
+      this.assertRecordReadable(db, id);
+      const stream = this.readCapturedStream(db, id);
+      if (!requireReady && stream?.state !== 'ready') return undefined;
+      return { value: read(db), witness: stream?.source_witness ?? null };
+    });
+    let snapshot = await readSnapshot(false);
+    if (!snapshot) {
+      await this.prepareCapturedHistory(id);
+      // Each page reader already requires a ready stream after handover.
+      snapshot = (await readSnapshot(true))!;
+    }
+    return { value: snapshot.value, gaps: await this.observeCapturedOriginal(id, snapshot.witness) };
   }
 
   async readCapturedHistory(agentSessionId: string, input: AgentCapturedTimelineRead = {}): Promise<AgentCapturedTimelinePage> {
-    return await this.readPreparedCaptured(agentSessionId, (db, gaps) => {
-      const page = readCapturedPage(db, agentSessionId, input);
-      page.stream.gaps.push(...gaps);
-      return page;
-    });
+    const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedPage(db, agentSessionId, input));
+    page.stream.gaps.push(...gaps);
+    return page;
   }
 
   async [readCapturedHistoryOpening](agentSessionId: string, limit: number): Promise<CapturedHistoryOpening> {
-    return await this.readPreparedCaptured(agentSessionId, (db, gaps) => {
-      const opening = readCapturedOpening(db, agentSessionId, limit);
-      if ('page' in opening) {
-        opening.page.stream.gaps.push(...gaps);
-        return opening;
-      }
-      opening.stream.gaps.push(...gaps);
-      return { stream: opening.stream, error: sessionStorageFailure(opening.error, 'read') };
-    });
+    const { value: opening, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedOpening(db, agentSessionId, limit));
+    if ('page' in opening) {
+      opening.page.stream.gaps.push(...gaps);
+      return opening;
+    }
+    opening.stream.gaps.push(...gaps);
+    return { stream: opening.stream, error: sessionStorageFailure(opening.error, 'read') };
   }
 
   async hasCapturedActivity(agentSessionId: string, activityId: string): Promise<boolean> {
@@ -4418,17 +4428,14 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   async loadTimeline(agentSessionId: string): Promise<AgentTimelineSnapshot> {
-    await this.timelineTails.get(agentSessionId);
-    await this.sessionWrites(agentSessionId);
-    let observedGaps: AgentCapturedTimelinePage['stream']['gaps'];
-    try { observedGaps = await this.prepareCapturedHistory(agentSessionId); }
-    catch (error) {
+    try {
+      const { value: snapshot, gaps } = await this.readPreparedCaptured(agentSessionId, db => readRecentCaptured(db, agentSessionId));
+      snapshot.stream!.gaps.push(...gaps);
+      return snapshot;
+    } catch (error) {
       if (error instanceof AgentMuxError && error.code === 'UNKNOWN_AGENT_SESSION') return { agentSessionId, revision: 0, items: [] };
       throw error;
     }
-    const snapshot = await this.withCapturedRead(db => { this.assertRecordReadable(db, agentSessionId); return readRecentCaptured(db, agentSessionId) });
-    snapshot.stream!.gaps.push(...observedGaps);
-    return snapshot;
   }
 
   async applyTimelineMutation(mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<AgentTimelineCommit> {
