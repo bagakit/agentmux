@@ -16,7 +16,7 @@ it('accounts for a connection observation without recording a restored transitio
   const costs = createRendererPerformance(() => 10)
   costs.sessionEvent('connection-observation', 5)
   const { byType } = parseRendererPerformanceSnapshot(costs.snapshot()).sessionEvents
-  expect(byType['connection-observation'].count).toBe(1)
+  expect(byType['connection-observation']).toMatchObject({ count: 1 })
   expect(byType['connection-state'].count).toBe(0)
   expect(byType.unknown.count).toBe(0)
 })
