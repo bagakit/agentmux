@@ -1,4 +1,4 @@
-import { holdSourceOpening } from './helpers/settled-conversation-opening.js'
+import { holdSourceOpening, settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { AgentProvider } from '../src/agent-provider.js'
@@ -228,4 +228,69 @@ it('reuses the accepted native body when an independently opened captured stream
       } finally { await watch.dispose() }
     } finally { await rpc.dispose() }
   } finally { resume.resolve(); await server.stop(); await f.close() }
+})
+
+it('Earlier waits for a native read slot without losing its original Unix cursor', async () => {
+  const rows = Array.from({ length: 6 }, (_, index) => ({
+    type: 'user', uuid: 'original-' + index, sessionId: 'native-main',
+    message: { role: 'user', content: 'Original history ' + index }
+  }))
+  const f = await nativeHistoryFixture('claude', jsonl(rows))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: ref.hostId, client: f.client }] })
+  const blockers = Array.from({ length: 4 }, holdSourceOpening)
+  const background: Promise<unknown>[] = []
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    try {
+      const input = { ...ref, limit: 2, maxBytes: 256 * 1024 }
+      const first = await settledConversationOpening(request => rpc.call('agent.conversation.inspect', request), input)
+      expect(bodies(first)).toEqual(['Original history 5', 'Original history 4'])
+      expect(first.window.navigation.older).toBeTruthy()
+      const cursor = requestRelativeConversationView(first.window.navigation.older!)
+      const accepted = consumeConversationWindowPage(first)
+      if (accepted.kind !== 'complete') throw Error('The original opening must be complete.')
+      const provider = f.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+      let occupied = 0
+      const providerReads = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async request => {
+        if (request.cursor === undefined) await blockers[occupied++]!.promise
+        return await original(request)
+      })
+      for (const _ of blockers) background.push(f.client.sessionHistoryPage(ref.agentSessionId, { limit: 1 }))
+      await vi.waitFor(() => expect(occupied).toBe(4))
+      await expect(f.client.sessionHistoryPage(ref.agentSessionId)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUSY' })
+      const deliveries = vi.spyOn(f.client, 'readAgentConversation')
+      const cancelled = new AbortController()
+      const cancelledRead = rpc.call('agent.conversation.inspect', { ...input, cursor }, { signal: cancelled.signal })
+        .then(() => false, () => true)
+      await vi.waitFor(() => expect(deliveries).toHaveBeenCalledTimes(1))
+      const active = rpc.call('agent.conversation.inspect', { ...input, cursor })
+      const premature = await Promise.race([active.then(page => ({ busy: page.coverage.flatMap(row => row.gaps.map(gap => gap.code)) })), new Promise(resolve => setTimeout(() => resolve(null), 120))])
+      expect(premature).toBeNull()
+      cancelled.abort()
+      expect(await cancelledRead).toBe(true)
+      await vi.waitFor(() => expect(deliveries.mock.calls[0]?.[1]?.signal?.aborted).toBe(true))
+      expect(providerReads).toHaveBeenCalledTimes(4)
+      blockers[0]!.resolve()
+      let earlier = await active
+      expect(earlier.window.id).toBe(first.window.id)
+      expect(earlier.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native'))
+        .toEqual(first.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native'))
+      let frame = consumeConversationWindowPage(earlier, undefined, accepted.snapshot)
+      for (let part = 0; part < 4 && frame.kind === 'pending'; part++) {
+        earlier = await rpc.call('agent.conversation.inspect', { ...input, cursor: earlier.nextCursor! })
+        frame = consumeConversationWindowPage(earlier, frame.pending, accepted.snapshot)
+      }
+      if (frame.kind !== 'complete') throw Error('The original Earlier window must complete after the slot is released.')
+      expect(bodies(frame.snapshot)).toEqual(['Original history 5', 'Original history 4', 'Original history 3', 'Original history 2'])
+      expect(providerReads.mock.calls.slice(4).map(([request]) => request.cursor)).toEqual([expect.any(String)])
+      await rpc.call('agent.conversation.release', { ...ref, view: earlier.window.view! })
+    } finally { await rpc.dispose() }
+  } finally {
+    for (const blocker of blockers) blocker.resolve()
+    await Promise.allSettled(background)
+    await server.stop()
+    await f.close()
+  }
 })

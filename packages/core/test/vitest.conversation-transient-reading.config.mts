@@ -7,6 +7,10 @@ import { candidateModule } from '../../../apps/desktop/scripts/candidate-package
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { owner: string; from: string; to: string }> = {
+  'refuse-queued-history-continuation': { owner: 'packages/core/src/client.ts',
+    from: "const continuation = purpose === 'conversation' && options.cursor !== undefined", to: 'const continuation = false' },
+  'reuse-carrier-cancellation-for-inspect': { owner: 'packages/core/src/public-rpc-service.ts',
+    from: "method === 'agent.conversation.inspect' ? context.openingSignal ?? context.signal : context.signal", to: 'context.signal' },
   'join-all-opening-sources': { owner: 'packages/core/src/conversation-reader.ts',
     from: 'const first = await Promise.race(watched)', to: 'const first = (await Promise.all(watched))[0]!' },
   'omit-late-opening-wakeup': { owner: 'packages/core/src/conversation-reader.ts',
