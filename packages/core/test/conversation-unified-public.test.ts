@@ -2,6 +2,7 @@ import { appendFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { projectConversationTimeline, consumeJsonReadEntry, parseConversationUnit, type ConversationUnit, type JsonReadAssembly,
   type ConversationTimelineReadInput, type AgentConversationReadPage } from '../src/conversation.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
@@ -94,7 +95,7 @@ it('many observations of one unread target retain every original relation and on
   })
   for (let i = 0; i < 100; i++) await observe(i)
   const options = { ...ref, limit: 100, maxBytes: 1024 * 1024 }
-  const opening = (await collect(input => service.call('agent.conversation.inspect', input), options)).pages.at(-1)!
+  const opening = await settledConversationOpening(input => service.call('agent.conversation.inspect', input), options)
   await observe(100)
   await observe(101, second)
   const read = await collect(input => service.call('agent.conversation.changes', {

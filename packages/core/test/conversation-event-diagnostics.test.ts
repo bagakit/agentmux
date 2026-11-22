@@ -6,6 +6,7 @@ import { consumeConversationWindowPage, conversationCoverageWithDiagnostics, req
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 
 vi.mock('node:child_process', async importOriginal => {
@@ -40,7 +41,7 @@ it('streams 101 unrelated unread targets on the original contributions and resol
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
     try {
       const input = { ...ref, limit: 100, maxBytes: 1024 * 1024 }
-      const first = await rpc.call('agent.conversation.inspect', input)
+      const first = await settledConversationOpening(request => rpc.call('agent.conversation.inspect', request), input)
       const opened = consumeConversationWindowPage(first)
       if (opened.kind !== 'complete') throw Error('The original first window did not complete.')
       expect(opened.snapshot.units).toHaveLength(100)
