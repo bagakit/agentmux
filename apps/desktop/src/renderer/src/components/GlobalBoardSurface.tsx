@@ -221,7 +221,7 @@ export function GlobalBoardSurface() {
     if (filtersOpen) { setFiltersOpen(false); queueMicrotask(() => filterRef.current?.focus()) }
     else if (selectedDemand && !['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement).tagName)) closeDetail()
   }}>
-    <div className="goals-layout"><div className="goals-index">
+    <div className="goals-layout"><div className="goals-index" data-goals-density={compactGoals && !selectedDemandId && !tickets ? 'compact' : 'regular'}>
       <header className="goals-page-header">
         {projectedDemands.length && !selectedDemandId ? <img className="goals-page-header__art" src={goalsHeaderArtUrl} alt="" aria-hidden="true" width={139} height={96} draggable={false} onError={event => { event.currentTarget.hidden = true }} /> : null}
         <div className="goals-page-header__title"><span className="goals-page-header__mark" aria-hidden="true"><ThemeObjectGoalIcon size={16} /></span><h1>Goals</h1></div>
