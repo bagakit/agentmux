@@ -276,7 +276,8 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
             observeActor(message.author as APIUser)
           }
         }
-        if (!receiver.signal.aborted && originalSession) saveSession(shard, { ...originalSession, sequence: payload.s })
+        if (!receiver.signal.aborted && originalSession && sessions.get(shard)?.sessionId === originalSession.sessionId)
+          saveSession(shard, { ...originalSession, sequence: payload.s })
       }).catch(() => finish({ automatic: true, reason: 'check-failed' }))
       tails.set(shard, work)
     })
