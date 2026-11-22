@@ -20,13 +20,19 @@ export function compileBrowserTaskBranchObservation(step: BrowserTaskStep, execu
       if (identity(page.url) !== ${JSON.stringify(step.url)}) return fact;
       const snapshotResult = await snapshot({ maxNodes: 1000 });
       const observed = snapshotResult && snapshotResult.observation;
-      if (!observed || observed.scope.kind !== 'page' || observed.scope.document !== null || observed.truncated ||
+      if (!snapshotResult || snapshotResult.navigationId !== page.navigationId || !Array.isArray(snapshotResult.nodes)) return fact;
+      const found = snapshotResult.nodes.some(node => node.role === condition.target.role && node.name === condition.target.name);
+      if (found) {
+        fact.result = 'true';
+      } else {
+        if (!observed || observed.scope.kind !== 'page' || observed.scope.document !== null || observed.truncated ||
           !Number.isSafeInteger(observed.fullObserved) || observed.fullObserved < 1 ||
           !Array.isArray(observed.omittedFrames) || observed.omittedFrames.length ||
-          !Array.isArray(snapshotResult.missingFrames) || snapshotResult.missingFrames.length || !Array.isArray(snapshotResult.nodes)) return fact;
-      if (snapshotResult.nodes.length === 0 || observed.returned !== snapshotResult.nodes.length || observed.scoped !== observed.fullObserved ||
+          !Array.isArray(snapshotResult.missingFrames) || snapshotResult.missingFrames.length) return fact;
+        if (snapshotResult.nodes.length === 0 || observed.returned !== snapshotResult.nodes.length || observed.scoped !== observed.fullObserved ||
           observed.matched !== observed.scoped || observed.returned !== observed.matched) return fact;
-      fact.result = snapshotResult.nodes.some(node => node.role === condition.target.role && node.name === condition.target.name) ? 'true' : 'false';
+        fact.result = 'false';
+      }
     }
     const after = await pageInfo();
     if (!after || after.navigationId !== page.navigationId || identity(after.url) !== identity(page.url)) fact.result = 'unknown';
