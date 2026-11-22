@@ -26,6 +26,12 @@ The same original `working` Agent has controlled Core observations of a fresh wo
 
 The two Electron processes share one private user-data directory. They compare the actual persisted layout choice, original Tabs, split layouts and the unsent draft. Session observations and PTY paint come from the fixture.
 
+## Project Tab workfaces
+
+Run `node apps/desktop/scripts/verify-focus-project-workfaces.mjs --workfaces --evidence <private directory>` for the actual App, Focus type controls and original Tab and Region selection. Check a mixed Agent and Browser Tab, a Terminal, a real Launcher and a File Tab in two exact locations. Filtering combines types, and switching back restores the task scan. An unrelated Session timeline revision keeps the structural directory and visible original row stable. A second Electron process checks the original layout, selection and unsent draft. The probe controls Session and Native I/O, including Browser content. The loaded mutation drops every Region after the first and must fail the mixed Tab assertion.
+
+The dark directory, type menu, narrow light split and restored split are reviewed as complete screenshots. See [Focus behavior](../../../../../docs/design/behavior/focus-context.md#项目内新建-agent-与-tab-工作面) and [Focus presentation](../../../../../docs/design/presentation/focus-context.md#项目新建入口与-tab-工作面).
+
 ## Agent creation relationships
 
 Pass `--creation-relations` to follow a typed, Host-qualified creation record through the actual Focus Cards and Compact list. Select a creator and its child to verify that the same direction runs from the outbound icon ring to an arrow on the inbound icon ring. A shared icon has one dashed ring, and both ring placement and route stay anchored during scrolling. Compact list shows a working child and a completed grandchild, and links to a child in another project through its original row. Folding keeps a permission request visible in Attention. Search can find a child independently. A separate observation with an unconfirmed Runtime keeps its unresolved relationship even when a raw Session ID matches. The second private Electron process restores the original Tabs, layouts, unsent draft and chosen List layout.

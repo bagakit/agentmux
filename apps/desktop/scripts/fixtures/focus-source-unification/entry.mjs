@@ -6,8 +6,9 @@ import { App } from '../../../src/renderer/src/App'
 import { api } from '../../../src/renderer/src/lib/api'
 import { checkpointAgentOperations, restorePersistedUiState, useAppStore } from '../../../src/renderer/src/store'
 import { restorePersistedWorkbench } from '../../../src/renderer/src/lib/workbench-persistence'
-import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
+import { addWorkbenchRegion, createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
+import { workbenchSelectionCatalog } from '../../../src/renderer/src/lib/desktop-focus-navigation'
 import { spaceMountKey } from '../../../src/shared/space-mount'
 import '../../../src/renderer/src/styles/index.css'
 import { prepareTakeoverFeedback } from './feedback.mjs'
@@ -147,6 +148,23 @@ const originalTabs = [tab, ...sessions.filter(item => localTaskScene ? item.id !
  const location = workspaces.find(candidate => candidate.path === item.workspacePath)
  return createWorkbenchTab('tab-'+item.id,{regionId:'region-'+item.id,workspaceId:location.id,kind:'agent',phase:'attached',sessionId:item.id})
 })]
+if (window.__focusWorkfaceScene) {
+ const browser = (regionId, title) => ({ regionId, workspaceId: workspace.id, kind: 'browser',
+  id: regionId+'-browser', browserId: regionId+'-browser', mode:'normal', navigationId:regionId+'-document',
+  profileId:null, title, url:'https://example.invalid/'+regionId, loading:false, canGoBack:false,
+  canGoForward:false, viewport:{width:960,height:720}, error:null, driving:false, appLinkPrompt:null })
+ const file = { regionId:'fixture-file', workspaceId:workspace.id, kind:'file', path:path+'/release-checklist.md' }
+ const launcher = { regionId:'fixture-launcher', workspaceId:workspace.id, kind:'launcher' }
+ const terminal = { regionId:'fixture-terminal', workspaceId:workspace.id, kind:'terminal', phase:'attached', sessionId:'fixture-terminal-session' }
+ const terminalSession = { ...sessions[0], id:terminal.sessionId, kind:'terminal', providerId:null, label:'Release terminal',
+  control:{kind:'terminal',hostId:'local',run:{runId:'original-terminal-run'}} }
+ sessions.push(terminalSession)
+ const mixed = addWorkbenchRegion({ ...tab, name:'Release investigation' }, tab.layout.activeRegionId, 'right', browser('fixture-mixed-browser','Release dashboard'))
+ if (!mixed) throw Error('The mixed workface fixture requires its original split')
+ originalTabs[0] = mixed
+ originalTabs.push(createWorkbenchTab('fixture-file-tab',file), createWorkbenchTab('fixture-launcher-tab',launcher),
+  createWorkbenchTab('fixture-browser-tab',browser('fixture-browser','Documentation portal')), createWorkbenchTab('fixture-terminal-tab',terminal))
+}
 window.presentationLeaves={mounts:[],unmounts:[]}
 api.workspaces.listBranches=async()=>({kind:'not-a-git-repository',hostId:'local',workspacePath:path})
 api.scratch.listTopics=async()=>[]
@@ -204,7 +222,7 @@ useAppStore.setState({loading:false,initialize:async()=>()=>{},config:{...config
  ...(localTaskScene || agentPinsScene ? {focus:{...config.focus,previewTrigger:'keyboard'}} : {})},
  sessions,agentNames:Object.fromEntries(sessions.map(s=>[s.id,s.label])),timelines,
  tabs:restoreWorkbench?{}:Object.fromEntries(originalTabs.map(item => [item.id,item])),
- layouts:restoreWorkbench?{}:Object.fromEntries(workspaces.map((item,index) => [item.id,createWorkspaceLayout(index ? item.id+'-group' : 'ordinary-group',originalTabs.filter(tab => tab.workspaceId === item.id).map(tab => tab.id))])),
+ layouts:restoreWorkbench?{}:Object.fromEntries(workspaces.map((item,index) => [item.id,createWorkspaceLayout(index ? item.id+'-group' : 'ordinary-group',[...originalTabs.filter(tab => tab.workspaceId === item.id).map(tab => tab.id), ...(window.__focusWorkfaceScene && item.id===secondary.id ? ['fixture-file-tab'] : [])])])),
  activeWorkspaceId:workspace.id,mainSurface:'agents',focusView:'list',toolsOpen:false,projectRailOpen:false,agentFocus:{execution:{sessionId:null,history:projectVisits},pmo:{sessionId:null}},agentComposerDrafts:restoreWorkbench?{}:{working:'原未发送草稿',...(window.__taskLayoutScene ? {'region-branch-api':'核对 API 灰度回执的草稿'} : {})},mountedSpaceInputs:{[key]:{target,drafts:{}}},mountedSpaceObservations:{},mountedSpaceSessions:{},selectedSpaceMount:null})
 if(localTaskScene || agentPinsScene){
 
@@ -293,6 +311,29 @@ if (agentPinsScene) {
    useAppStore.getState().togglePinnedItem('focus:agents', JSON.stringify(['host','local','reading']))
   },
  }
+}
+if (window.__focusWorkfaceScene) window.focusWorkfaceProof = {
+ mainSurface: () => useAppStore.getState().mainSurface,
+ topology: () => { const state=useAppStore.getState(); return {tabs:state.tabs,layouts:state.layouts,drafts:state.agentComposerDrafts} },
+ selection: () => useAppStore.getState().workbenchSpaceSelection,
+ history: () => useAppStore.getState().agentFocus.execution.history,
+ checkUnrelatedOutput() {
+  const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state)
+  const row = document.querySelector('[data-focus-workface-tab=ordinary-tab]')
+  let changed = 0
+  const observer = new MutationObserver(records => { changed += records.length })
+  observer.observe(row, { attributes: true, childList: true, characterData: true, subtree: true })
+  useAppStore.setState({ timelines: { ...state.timelines,
+    'branch-api': { ...state.timelines['branch-api'], revision:(state.timelines['branch-api']?.revision ?? 0) + 1 } } })
+  return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+   changed += observer.takeRecords().length
+   observer.disconnect()
+   resolve({ unchangedCatalog: workbenchSelectionCatalog(useAppStore.getState()) === catalog,
+     unchangedRow: row === document.querySelector('[data-focus-workface-tab=ordinary-tab]') && changed === 0 })
+  })))
+ },
+ restored: restoreLayout,
+ async checkpoint() { await checkpointAgentOperations() }
 }
 if(window.__inlineRenameScene)prepareInlineRename({api,useAppStore})
 if(window.__sourceConnectionScene)prepareSourceConnection({api,snapshot,opening,useAppStore})
