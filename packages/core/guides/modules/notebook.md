@@ -31,6 +31,7 @@ Copy a Note as `amux://recall/NOTE_ID?library=LIBRARY_ID` or a saved block as
 with `notebook ls --with-library`. Open a scoped link with `amux app focus --recall URI` or read the
 same library through `notebook inspect --library LIBRARY_ID --note NOTE_ID --content`.
 For a local read in the explicitly selected library, use `notebook inspect --note NOTE_ID --content`.
+If the registered path is missing and the Host finds exactly one file with the Note ID within the original workspace, the content receipt gives the observed path in `resource` and the registered path in `relocatedFrom`. This read leaves the catalog unchanged. Incomplete observations and competing matches cannot confirm a relocation.
 An older link without a library needs a new copy from the confirmed original library.
 If the original library is unavailable, select it or access its authorized Host first.
 A link grants no access and does not change the original file or send input.
