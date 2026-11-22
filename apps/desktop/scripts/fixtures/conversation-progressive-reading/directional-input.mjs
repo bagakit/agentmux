@@ -39,6 +39,7 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
     const head = readingProof.nativeReadingWitness(${JSON.stringify(head)}, true);
     return settled && head?.windowId === settled.id && head.revision === settled.revision && head;
   })()`)
+  await shot('original-readable')
   if (phase === 'restore') return { restored: original }
 
   const agentSessionId = await read('readingProof.ids.sessionId')
