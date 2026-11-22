@@ -6,9 +6,12 @@ import { AgentMuxControlServer, AgentMuxRpcService, LocalExecutionHost, fileUplo
 import { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { emptyNotebookState } from '@agentmux/core/notebook-catalog'
 import { noteContentInCatalogScope, parseNoteContentObservation } from '@agentmux/core/notebook-observation'
-import { detachNoteForwardingDeclarations, newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { detachNoteForwardingDeclarations, newNoteDocument, prepareNoteCopy, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteInlineLinkContent } from '@agentmux/client-ui/note/note-wikilinks'
 import { NotebookObservationOwner } from '@agentmux/host/notebook-observation-owner'
+import { FileReadOwner } from '@agentmux/host/file-read-owner'
+import { NoteFileWriter } from '@agentmux/host/note-file-writer'
+import { recallCopyFiles } from '../src/main/recall-copy-source.js'
 import { NotebookCopyOwner } from '@agentmux/host/notebook-copy-owner'
 import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { WorkspaceFiles } from '../src/main/workspace-files.js'
@@ -51,6 +54,71 @@ describe('original Markdown corpus public consumer',()=>{
     expect(note.note.content.content?.[1]).toMatchObject({ type: 'noteInclude', attrs: { noteId: 'shared-note', path: 'field-notes.recall.md' } })
     expect(note.note.content.content?.[1]?.attrs?.forwardedBlockIds).toBeFalsy()
   })
+  it('publishes exact Recall bytes through the original remote Files owner', async () => {
+    const f = await fixture()
+    const zoneId = 'zone', spaceId = 'space'
+    const local = f.workspace, remote = { ...local, hostId: 'remote' }
+    const files = new NoteFileWriter(f.files, undefined, f.store)
+    const publicFiles = new FileReadOwner({ workspace: id => id === local.id ? local : undefined,
+      catalog: async () => ({ zones: [{ zoneId, workspaceId: local.id, hostId: 'local', directoryPath: local.path, kind: 'directory' }],
+        bindings: [{ zoneId, spaceId }] } as never),
+      files: { read: files.read.bind(files), write: files.write.bind(files), listFiles: f.files.listFiles.bind(f.files) } })
+    const rpc = new AgentMuxRpcService({ files: publicFiles })
+    const original = { hostId: 'local', workspaceId: local.id, workspacePath: local.path, path: '.', zoneId, zonePath: local.path }
+    const mount = { hostId: 'remote', reference: { runtimeId: 'runtime', spaceId }, zoneId, workspaceId: local.id }
+    const resolveSourceFiles = vi.fn(async () => ({ status: 'located' as const, locator: { resource: original, mount } }))
+    const sourceFilesCall = vi.fn(async (_target, method, params) => ({
+      carrierCurrent: true, result: await rpc.call(method, params, { transport: 'unix', principal: { kind: 'user', id: 'original-writer' } })
+    }))
+    const runtime = { resolveSourceFiles, sourceFilesCall } as unknown as Parameters<typeof recallCopyFiles>[0]
+    const host = { id: 'remote', hostname: 'fixture', label: 'Fixture', kind: 'ssh' as const, runtimeId: 'runtime' as never }
+    const copy = recallCopyFiles(runtime, id => id === host.id ? host : undefined, f.files)
+    const originalPath = 'copied/target.recall.md'
+    const originalContent = f.originals['target.recall.md'] + '\n'
+    await writeFile(join(f.root, originalPath), originalContent)
+    const opened = await copy.read(remote, originalPath)
+    expect(opened).toMatchObject({ status: 'read', document: { content: originalContent } })
+    const content = prepareNoteCopy(originalContent, 'new-copy', 'Raw copy')
+    const input = { path: originalPath, content, expectedRevision: fileUploadRevision(Buffer.from(originalContent)),
+      recallCopy: { noteId: 'new-copy', fromNoteId: 'target' } }
+    expect(await copy.write(remote, { ...input, content: content + '\nDifferent body.\n' }))
+      .toMatchObject({ status: 'error', code: 'NOTEBOOK_COPY_SOURCE_CHANGED' })
+    const result = await copy.write(remote, input)
+    expect(result).toMatchObject({ status: 'written', revision: fileUploadRevision(Buffer.from(content)) })
+    expect(await readFile(join(f.root, input.path), 'utf8')).toBe(content)
+    expect(await copy.write(remote, input)).toMatchObject({ status: 'conflict' })
+    const registeredPath = 'copied/source.recall.md'
+    const registered = { hostId: local.hostId, workspaceId: local.id, workspacePath: local.path, path: registeredPath }
+    await f.store.apply({ expectedRevision: 0, operationId: 'register-owned', change: {
+      kind: 'register', noteId: 'source', title: 'Research', resource: registered
+    } }, { kind: 'user', id: 'original-writer' })
+    const registeredBody = f.originals['source.recall.md']
+    expect(await copy.write(remote, { path: registeredPath, content: prepareNoteCopy(registeredBody, 'isolated', 'Independent'),
+      expectedRevision: fileUploadRevision(Buffer.from(registeredBody)), recallCopy: { noteId: 'isolated', fromNoteId: 'source' } }))
+      .toMatchObject({ status: 'error', code: 'NOTEBOOK_COPY_IDENTITY_REGISTERED' })
+    expect(await readFile(join(f.root, registeredPath), 'utf8')).toBe(registeredBody)
+    const created = { path: 'copied/brand-new.recall.md', content, expectedRevision: null, recallCopy: { noteId: 'new-copy' } }
+    expect(await copy.write(remote, created)).toMatchObject({ status: 'written' })
+    expect(await readFile(join(f.root, created.path), 'utf8')).toBe(content)
+    expect(await copy.write(remote, created)).toMatchObject({ status: 'conflict' })
+    const uncertain = { ...created, path: 'copied/lost-receipt.recall.md' }
+    sourceFilesCall.mockImplementationOnce(async (_target, method, params) => ({
+      carrierCurrent: false, result: await rpc.call(method, params, { transport: 'unix', principal: { kind: 'user', id: 'original-writer' } })
+    }))
+    expect(await copy.write(remote, uncertain)).toMatchObject({ status: 'unknown', code: 'NOTEBOOK_COPY_RECEIPT_UNCONFIRMED' })
+    expect(await copy.read(remote, uncertain.path)).toMatchObject({ status: 'read', document: { content } })
+    const importPath = 'copied/import.recall.md'
+    await expect(rpc.call('file.import', { path: importPath, zoneId, spaceId, expectedResource: { ...original, path: importPath },
+      expectedRevision: null, operationId: 'import-as-binary', byteLength: 0, revision: fileUploadRevision(Buffer.alloc(0)), dataBase64: ''
+    }, { transport: 'unix', principal: { kind: 'user', id: 'original-writer' } })).rejects.toMatchObject({
+      code: 'INVALID_CONTROL_REQUEST', message: expect.stringContaining('original text file writer')
+    })
+    resolveSourceFiles.mockResolvedValueOnce({ status: 'located', locator: { resource: { ...original, workspacePath: join(f.root, 'other') }, mount } })
+    const calls = sourceFilesCall.mock.calls.length
+    expect(await copy.write(remote, input)).toMatchObject({ status: 'error', code: 'NOTEBOOK_COPY_SOURCE_UNAVAILABLE' })
+    expect(sourceFilesCall).toHaveBeenCalledTimes(calls)
+  })
+
   it('confirms remote file absence only from the original execution transport', async () => {
     const { root, workspace } = await fixture(), local = new LocalExecutionHost()
     const endpoint: ExecutionHost = { id: 'remote', label: 'Checked Host', kind: 'ssh', run: local.run.bind(local), dispose: async () => {} }
