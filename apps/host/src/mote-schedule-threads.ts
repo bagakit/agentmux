@@ -6,7 +6,7 @@ import { formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { createScheduleHistoryBuckets, moteScheduleInputOperationId, scheduleEventRecapLimit, scheduleHistoryPageSize, type MoteInternalSchedule, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleHistoryEntry, type ScheduleHistoryQuery, type ScheduleHistoryReading } from '@agentmux/core/schedule-rpc'
 
-type Thread = { generation: number; executor: string; sessionId?: string; inputEpoch?: string }
+type Thread = { generation: number; executor: string; preparedOccurrenceAt?: number; sessionId?: string; inputEpoch?: string }
 type Claim = { threadId: string; sessionId: string; run: AgentMuxRunRef; inputEpoch?: string;
   recap: { text: string; truncated: boolean }; accepted?: { runId: string; delivery: 'native-admitted' | 'terminal-confirmed' } }
 type Client = Pick<AgentMuxClient, 'ensureAgentContinuity' | 'inspectAgentCreation' | 'inspectAgentInput' |
@@ -63,12 +63,16 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
       unconfirmed('No configured Mote Executor is currently available. Keep this Thread and review the saved priorities.')
   }
 
-  async function prepareThread(work: MoteInternalSchedule, id: string, executors: () => readonly string[], assertCurrent: () => Promise<void>) {
+  async function prepareThread(work: MoteInternalSchedule, id: string, occurrenceAt: number, executors: () => readonly string[], assertCurrent: () => Promise<void>) {
     let original = thread(id)
     if (original?.sessionId) {
       const source = await client().inspectAgentCreation(original.sessionId)
       if (source.kind === 'agent') {
         await assertCurrent()
+        if (original.preparedOccurrenceAt !== occurrenceAt) {
+          original = { ...original, preparedOccurrenceAt: occurrenceAt }
+          saveThread(id, original)
+        }
         const resumed = await client().ensureAgentContinuity({ agentSessionId: source.agentSessionId, expectedRun: source.run,
           operationId: stable('thread-rejoin', [id, source.agentSessionId, source.run.runId]), trigger: 'input' }, { assertCurrent })
         if (resumed.kind === 'resumed' || resumed.kind === 'reattachable') return resumed.session
@@ -81,7 +85,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
       const executor = await choose(executors, original?.executor)
       const inputEpoch = await client().readAgentInputEpoch()
       await assertCurrent()
-      original = { generation: original ? original.generation + 1 : 0, executor, ...(inputEpoch === undefined ? {} : { inputEpoch }) }
+      original = { generation: original ? original.generation + 1 : 0, executor, preparedOccurrenceAt: occurrenceAt, ...(inputEpoch === undefined ? {} : { inputEpoch }) }
       saveThread(id, original)
     }
     await assertCurrent()
@@ -112,8 +116,15 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
 
   return {
     resource,
-    hasUnpreparedOccurrence(work: MoteInternalSchedule, scheduleId: string, at: number) {
-      try { return !claimAt(scheduleId, at) && !thread(originalThreadId(work, scheduleId, at)) }
+    hasUnpreparedOccurrence(work: MoteInternalSchedule, scheduleId: string, at: number, previous?: MoteWorkPublication) {
+      try {
+        if (claimAt(scheduleId, at)) return false
+        const id = originalThreadId(work, scheduleId, at)
+        const generation = thread(id)
+        // Older records cannot identify an in-flight preparation. Keep the original occurrence.
+        if (generation) return generation.preparedOccurrenceAt !== undefined && generation.preparedOccurrenceAt !== at
+        return previous?.conversationId !== id
+      }
       catch { return false }
     },
     async dispatch(work: MoteInternalSchedule, body: string, tick: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>, report: boolean, expectedPath: string, authorizeNewInput?: () => Promise<void>): Promise<Omit<MoteWorkPublication, 'operationId' | 'occurrenceAt'>> {
@@ -126,10 +137,12 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
       let claim = claimAt(scheduleId, occurrenceAt)
       const threadId = claim?.threadId ?? originalThreadId(work, scheduleId, occurrenceAt)
       if (!claim) {
+        if (previous?.conversationId === threadId && !thread(threadId))
+          return unconfirmed('The saved Thread generation is unavailable. Restore its original Host records to continue this arrangement.')
         const original = await resource(work)
         if (original.path !== expectedPath) return unconfirmed('The original Mote execution directory changed. Keep this arrangement and its Thread.')
         await assertDispatchAllowed()
-        const session = await prepareThread(work, threadId, original.executors, assertDispatchAllowed)
+        const session = await prepareThread(work, threadId, occurrenceAt, original.executors, assertDispatchAllowed)
         if (session.workspacePath !== original.path) return unconfirmed('The Thread execution directory differs from its original Mote resource.')
         claim = { threadId, sessionId: session.agentSessionId, run: session.run, ...(session.inputEpoch ? { inputEpoch: session.inputEpoch } : {}),
           recap: { text: body.slice(0, scheduleEventRecapLimit), truncated: body.length > scheduleEventRecapLimit } }
@@ -177,7 +190,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
       const outcome = deliveryOf(await client().inspectAgentInput({ key: key(claim, operationId) }), claim, operationId)
       return outcome?.state === 'accepted' ? { agentSessionId: claim.sessionId, runId: outcome.accepted.runId } : null
     },
-    async readHistory(query: ScheduleHistoryQuery, signal?: AbortSignal): Promise<ScheduleHistoryReading> {
+    async readHistory(query: ScheduleHistoryQuery, signal?: AbortSignal, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading> {
       const { scheduleId, from, to } = query
       const cursorPrefix = stable('thread-history', [scheduleId, from, to, ...(query.bucketStarts ? [query.bucketStarts] : [])]) + '_'
       const cursor = query.cursor ? Number(query.cursor.slice(cursorPrefix.length)) : to
@@ -187,7 +200,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
       const rows = read(db => db.prepare(
         'SELECT occurrence,body FROM inputs WHERE schedule=? AND accepted=1 AND occurrence>=? AND occurrence<? ORDER BY occurrence DESC LIMIT ?'
       ).all(scheduleId, from, cursor, limit + 1)) ?? []
-      const result: ScheduleHistoryReading = { coverage: 'recorded-inputs', entries: [],
+      const result: ScheduleHistoryReading = { coverage: latest && !claimAt(scheduleId, latest.occurrenceAt)?.accepted ? 'unconfirmed' : 'recorded-inputs', entries: [],
         nextCursor: rows.length > limit ? cursorPrefix + rows[limit - 1]!.occurrence : null }
       const grouped = query.bucketStarts && createScheduleHistoryBuckets(query.bucketStarts, to)
       for (const row of rows.slice(0, limit)) {

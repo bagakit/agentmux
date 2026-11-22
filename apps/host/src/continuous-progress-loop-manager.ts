@@ -830,7 +830,7 @@ export class ContinuousProgressLoopManager {
     try {
       const owner = this.moteWorkOwner
       result = await awaitUntilCancelled(async () => work
-        ? work.kind === 'internal' ? this.moteThreads?.readHistory(query, signal) : owner?.readHistory(work, query, loop.lastMotePublication)
+        ? work.kind === 'internal' ? this.moteThreads?.readHistory(query, signal, loop.lastMotePublication) : owner?.readHistory(work, query, loop.lastMotePublication)
         : this.futureInputs?.readHistory?.(loop, query, context), signal)
     } catch (error) {
       signal.throwIfAborted()
@@ -1506,7 +1506,7 @@ export class ContinuousProgressLoopManager {
     if (now === undefined) checkAt = Math.max(checkAt, this.now())
     if (loop.pendingCompletion && loop.moteWork?.kind === 'internal') {
       const latest = latestAt(loop)
-      if (latest > loop.nextCheckAt && this.moteThreads?.hasUnpreparedOccurrence(loop.moteWork, loopId, loop.nextCheckAt)) {
+      if (latest > loop.nextCheckAt && this.moteThreads?.hasUnpreparedOccurrence(loop.moteWork, loopId, loop.nextCheckAt, loop.lastMotePublication)) {
         const source = loop.subscription ? await this.subscriptionSource(loop) : { action: 'continue' }
         if (!preparingCurrent()) return
         if (source.action === 'continue') {
