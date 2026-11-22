@@ -595,12 +595,102 @@ async function mutationProof(root, original) {
   return { passed: true, count: cases.length, cases }
 }
 
+function assertToolkitStopHelp(text) {
+  assert.match(text, /Performance form takes\s+no execution ID/u)
+  assert.match(text, /cancelPendingLaunch:true/u)
+  assert.match(text, /releasePendingLaunch:true/u)
+}
+
+function assertToolkitWatchHelp(text) {
+  assert.match(text, /Performance `watch` can start sampling/u)
+  assert.match(text, /diagnostics\.captureEnabled/u)
+  assert.match(text, /--failure-evidence/u)
+}
+
+async function readToolkitHelp(directory, root, args) {
+  const { stdout, stderr } = await exec(process.execPath, ['--disable-warning=ExperimentalWarning',
+    join(directory, 'agentmux.js'), '--endpoint', `unix:${join(root, 'absent.sock')}`, ...args],
+  { cwd: root, env: ambientFree })
+  assert.equal(stderr, '')
+  return stdout
+}
+
+async function verifyToolkitHelp(directory, root) {
+  const reads = [
+    [['toolkit', '--help'], text => {
+      assert.match(text, /amux --help toolkit ACTION/u)
+      assert.match(text, /amux toolkit watch <id>/u)
+      assert.doesNotMatch(text, /cancelPendingLaunch|agentmux\.toolkit\.result\.v1|diagnostics\.captureEnabled/u)
+    }],
+    [['toolkit', '--skill'], text => {
+      for (const command of ['toolkit inspect performance', 'system metrics get', 'settings inspect toolkit.performance'])
+        assert(text.includes(command), `Toolkit skill must route ${command}`)
+      assert.match(text, /Agent observation is a Desktop view/u)
+      assert.doesNotMatch(text, /cancelPendingLaunch|capsule runtime inspect/u)
+    }],
+    [['--help', 'toolkit', 'create'], text => {
+      assert.match(text, /"autoStart": false/u)
+      assert.match(text, /agentmux\.toolkit\.result\.v1/u)
+    }],
+    [['--help', 'toolkit', 'install'], text => {
+      assert.match(text, /"kind":"package","packagePath":"PACKAGE_DIRECTORY"/u)
+      assert.match(text, /"autoStart":false/u)
+    }],
+    [['system', '--skill'], text => {
+      assert.match(text, /amux toolkit inspect performance/u)
+      assert.match(text, /system metrics get returns the first bounded frame/u)
+    }],
+    [['--help', 'toolkit', 'inspect'], text => {
+      assert.match(text, /Only Performance accepts --execution-id/u)
+      assert.doesNotMatch(text, /Save requests do not prove disk durability/u)
+    }],
+    [['--help', 'toolkit', 'run'], text => assert.match(text, /\{invocationId,expectedExecutionId\}/u)],
+    [['--help', 'toolkit', 'stop'], assertToolkitStopHelp],
+    [['--help', 'toolkit', 'watch'], assertToolkitWatchHelp]
+  ]
+  for (const [args, verify] of reads) verify(await readToolkitHelp(directory, root, args))
+
+  const { parseAgentMuxCliInvocation } = await import(pathToFileURL(join(directory, 'agentmux-cli-commands.js')).href)
+  const { rpcControlRequest } = await import(pathToFileURL(join(directory, 'rpc-business-codec.js')).href)
+  const watch = await parseAgentMuxCliInvocation(['toolkit', 'watch', 'performance', '--failure-evidence'])
+  assert.equal(watch.command.method, 'toolkit.watch')
+  assert.deepEqual(watch.params, { toolId: 'performance', includeFailureEvidence: true })
+  assert.throws(() => rpcControlRequest('toolkit.stop', { toolId: 'performance', input: { executionId: 'earlier-execution' } }),
+    { code: 'INVALID_CONTROL_REQUEST' })
+  assert.equal(rpcControlRequest('toolkit.stop', { toolId: 'performance' }).toolId, 'performance')
+  const savedStop = rpcControlRequest('toolkit.stop', { toolId: 'saved-tool', input: { executionId: 'earlier-execution' } })
+  assert.equal(savedStop.executionId, 'earlier-execution')
+  return reads.length
+}
+
+async function verifyToolkitMutations(directory, root) {
+  const mutations = [
+    { file: 'agentmux-cli-resource-guide.js', action: 'stop', verify: assertToolkitStopHelp,
+      before: 'return guideText(guideActionsToolkitStop);', after: 'return "";' },
+    { file: 'generated/agentmux-guides.js', action: 'watch', verify: assertToolkitWatchHelp,
+      before: 'Performance `watch` can start sampling', after: 'Performance `watch` only reads existing samples' }
+  ]
+  for (const { file, action, verify, before, after } of mutations) {
+    const path = join(directory, file), original = await readFile(path, 'utf8')
+    await writeFile(path, replaceOnce(original, before, after))
+    try {
+      const help = await readToolkitHelp(directory, root, ['--help', 'toolkit', action])
+      assert.match(help, new RegExp(`Usage: amux toolkit ${action} <id>`, 'u'))
+      assert.doesNotMatch(help, /Performance form takes\s+no execution ID|Performance `watch` can start sampling/u)
+      assert.throws(() => verify(help), { code: 'ERR_ASSERTION' }, `Toolkit ${action} mutation escaped the CLI oracle`)
+    } finally {
+      await writeFile(path, original)
+    }
+  }
+  return mutations.length
+}
+
 async function main() {
   const mode = process.argv[2]
-  if (mode && !['--prepare', '--package-proof', '--source-proof', '--parity'].includes(mode))
-    throw new Error('Use --prepare, --package-proof, --source-proof, --parity, or no arguments')
-  const includeBuilt = !['--source-proof', '--parity'].includes(mode)
-  const inputs = await hashes(includeBuilt)
+  if (mode && !['--prepare', '--package-proof', '--source-proof', '--parity', '--toolkit-proof'].includes(mode))
+    throw new Error('Use --prepare, --package-proof, --source-proof, --parity, --toolkit-proof, or no arguments')
+  const includeBuilt = !['--source-proof', '--parity', '--toolkit-proof'].includes(mode)
+  const inputs = mode === '--toolkit-proof' ? null : await hashes(includeBuilt)
   await exec('npm', ['run', '--ignore-scripts', 'check:guides'], { cwd: core, env: ambientFree, maxBuffer: 8 * 1024 * 1024 })
   if (!mode) {
     const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
@@ -618,6 +708,12 @@ async function main() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-guide-proof-')))
   try {
     const sourceDirectory = await transpileCore(join(root, 'source'))
+    const toolkitHelpReads = await verifyToolkitHelp(sourceDirectory, root)
+    if (mode === '--toolkit-proof') {
+      const toolkitMutations = await verifyToolkitMutations(sourceDirectory, root)
+      process.stdout.write(JSON.stringify({ passed: true, toolkitHelpReads, toolkitMutations }) + '\n')
+      return
+    }
     const sourceOutputs = await capture(sourceDirectory)
     let baseline = { state: 'not-present; package/source parity remains required' }
     if (mode === '--prepare' || mode === '--parity') {
@@ -639,12 +735,12 @@ async function main() {
     const mutations = mode === '--package-proof' ? undefined : await mutationProof(root, sourceOutputs)
     assert.deepEqual(await hashes(includeBuilt), inputs, 'Proof inputs changed during verification')
     const receipt = { schema: 'agentmux.system-guides-verification.v1', passed: true, inputs,
-      sourceOutputSha256: sha(JSON.stringify(sourceOutputs)), baseline, package: packed, browser, mutations }
+      sourceOutputSha256: sha(JSON.stringify(sourceOutputs)), baseline, package: packed, browser, mutations, toolkitHelpReads }
     if (mode === '--prepare') {
       await mkdir(evidence, { recursive: true })
       await writeFile(receiptPath, JSON.stringify(receipt, null, 2) + '\n')
     }
-    process.stdout.write(JSON.stringify({ passed: true, baseline, package: packed, browser, mutations }) + '\n')
+    process.stdout.write(JSON.stringify({ passed: true, baseline, package: packed, browser, mutations, toolkitHelpReads }) + '\n')
   } finally { await rm(root, { recursive: true, force: true }) }
 }
 
