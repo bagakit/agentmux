@@ -85,17 +85,22 @@ it.each([['Mac', { metaKey: true }, { ctrlKey: true }], ['Windows', { ctrlKey: t
     const field = bare.closest('[role="textbox"]') as HTMLElement & {
       editor: { commands: { setTextSelection(range: { from: number; to: number }): boolean } }
     }
-    async function gesture(target: HTMLElement, init: MouseEventInit = {}) {
-      const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init })
-      await act(async () => { target.dispatchEvent(event) })
+    async function gesture(target: HTMLElement, init: MouseEventInit = {}, afterPress?: () => void, releaseX = 0) {
+      const mouse = { bubbles: true, cancelable: true, ...init }
+      const event = new MouseEvent('click', { ...mouse, clientX: releaseX })
+      await act(async () => {
+        target.dispatchEvent(new MouseEvent('mousedown', mouse))
+        afterPress?.()
+        target.dispatchEvent(event)
+      })
       return event.defaultPrevented
     }
     expect(await gesture(bare)).toBe(false)
     expect(await gesture(bare, otherModifier)).toBe(false)
     expect(await gesture(literal, modifier)).toBe(false)
     expect(await gesture(unsafe, modifier)).toBe(false)
-    await act(async () => { field.editor.commands.setTextSelection({ from: 1, to: 4 }) })
-    expect(await gesture(bare, modifier)).toBe(false)
+    const selectWord = () => { field.editor.commands.setTextSelection({ from: 1, to: 4 }) }
+    expect(await gesture(bare, modifier, selectWord, 12)).toBe(false)
     await act(async () => { field.editor.commands.setTextSelection({ from: 1, to: 1 }) })
     expect(openExternal).not.toHaveBeenCalled()
     expect(await gesture(bare, modifier)).toBe(true)

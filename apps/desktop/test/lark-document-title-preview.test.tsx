@@ -13,7 +13,7 @@ import { DesktopLinkTitleProvider, managePersonalLinkPreview } from '../src/rend
 import { api } from '../src/renderer/src/lib/api'
 
 const url = 'https://team.feishu.cn/wiki/OriginalNode'
-const documentUrl = 'https://team.feishu.cn/docx/OriginalDocument'
+const documentUrl = 'https://team.larkoffice.com/docx/OriginalDocument'
 const unsupported = 'https://team.feishu.cn.example.org/wiki/OriginalNode'
 const draft = `See ${url} and ${unsupported} for details.`
 const original = { authorizationId: 'fixture-original', domain: 'open.feishu.cn', expiresAt: Date.now() + 60000 }
@@ -65,7 +65,9 @@ it('projects the same on-demand title in the production setting, conversation ca
   const link = (url: string) => [...host!.querySelectorAll<HTMLElement>('[role="textbox"] [data-composer-link]')].find(item => item.textContent === url)!
   const cardPreview = (container: string) => [...host!.querySelectorAll<HTMLButtonElement>(`#${container} button`)].find(item => item.textContent === 'Preview title')
   const readCalls = () => calls.mock.calls.filter(([, input]) => 'action' in input && input.action === 'read')
-  const altClick = (url: string) => act(async () => { link(url).dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true, cancelable: true })) })
+  const altClick = (url: string) => act(async () => {
+    for (const type of ['mousedown', 'click']) link(url).dispatchEvent(new MouseEvent(type, { altKey: true, bubbles: true, cancelable: true }))
+  })
   expect(button('Turn on previews')).toBeDefined()
   expect(button('Preview title')).toBeUndefined()
   await altClick(url)
