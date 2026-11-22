@@ -20,6 +20,7 @@ import { scheduledDefinitionOperation } from './scheduled-input-source.js'
 import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { matchesScheduleList, type MoteScheduleScope, scheduleRequestDigest, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext } from '@agentmux/core/schedule-rpc'
 import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
+import type { createHostMoteMainReader } from './mote-dialogue.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { createDefaultAgentMuxPluginRegistry, scheduleMatchesSubscription, type AgentMuxPluginRegistry } from '@agentmux/core'
 
@@ -102,6 +103,8 @@ export class ContinuousProgressLoopManager {
   private moteWorkOwner: MoteWorkOwner | undefined
   private moteScheduleScope: ((target: MotePreferencesTarget) => Promise<Omit<Extract<MoteScheduleScope, { status: 'confirmed' }>, 'status'>>) | undefined
   setMoteScheduleScope(read: NonNullable<ContinuousProgressLoopManager['moteScheduleScope']>): void { this.moteScheduleScope = read }
+  private scheduleMainReader: Pick<ReturnType<typeof createHostMoteMainReader>, 'findCurrentMoteMain' | 'assertCurrent'> | undefined
+  setScheduleMainReader(reader: NonNullable<ContinuousProgressLoopManager['scheduleMainReader']>): void { this.scheduleMainReader = reader }
   private moteThreads: ReturnType<typeof createMoteScheduleThreads> | undefined
   setMoteScheduleThreads(owner: ReturnType<typeof createMoteScheduleThreads>): void { this.moteThreads = owner }
   setMoteWorkOwner(owner: MoteWorkOwner): void { this.moteWorkOwner = owner }
@@ -804,42 +807,78 @@ export class ContinuousProgressLoopManager {
     return { scheduleId, from, to, executionScope: 'connected-host',
       ...(result ?? unconfirmedScheduleHistory(query)) }
   }
+
+  private async readScheduleList(query: Exclude<ScheduleParamsMap['schedule.list'], { self: true }>, caller?: AgentMuxRpcCallContext['caller']): Promise<ScheduleResultMap['schedule.list']> {
+    const { target, scope: directory, mote } = query
+    const scope = { executionScope: 'connected-host' as const }
+    if (mote) {
+      if (caller && !await this.moteWorkOwner?.owns(mote, caller))
+        throw new AgentMuxError('This caller cannot read the original Mote arrangements.', 'CONTROL_PERMISSION_DENIED')
+      const reason = 'The original Mote execution directories are unconfirmed.'
+      let moteScope: MoteScheduleScope = { status: 'unconfirmed', reason }
+      try {
+        const fact = await this.moteScheduleScope?.(mote)
+        if (fact) moteScope = { status: 'confirmed', ...fact }
+      } catch (error) {
+        moteScope = { status: 'unconfirmed', reason: error instanceof Error ? error.message : reason }
+      }
+      const candidates = this.scheduler.listMoteSchedules(mote)
+      if (moteScope.status === 'confirmed') {
+        const { hostId } = mote.expectedResource
+        candidates.push(...this.scheduler.listManaged(motePresenceSourceId({ hostId, moteId: moteScope.moteId })))
+        for (const workspacePath of moteScope.directoryPaths) {
+          for (const record of this.scheduler.list({ hostId, workspacePath })) {
+            if (!record.moteWork && !record.managedSource) candidates.push(record)
+          }
+        }
+      }
+      return { ...scope, schedules: candidates.filter(record => matchesScheduleList(record, query, moteScope)), moteScope }
+    }
+    const schedules = this.scheduler.list(target ?? directory).filter(loop => matchesScheduleList(loop, query))
+    const visible = caller ? (await Promise.all(schedules.map(async loop => !loop.moteWork || await this.moteWorkOwner?.owns(loop.moteWork.mote, caller) ? loop : null)))
+      .filter(loop => loop !== null) : schedules
+    return { ...scope, schedules: visible }
+  }
+
+  private async readOwnSchedules(context?: ScheduleOwnerContext): Promise<ScheduleResultMap['schedule.list']> {
+    const target = context?.scheduleViewer
+    if (!target) throw new AgentMuxError('Schedule self requires an authenticated Agent Session.', 'CONTROL_PERMISSION_DENIED')
+    const reader = this.scheduleMainReader
+    const signal = context.signal ?? new AbortController().signal
+    const selected = reader ? await awaitUntilCancelled(() => reader.findCurrentMoteMain(target, signal), signal)
+      : { issue: 'The original Mote role reader is unavailable.' }
+    let issue = selected.issue
+    let mote: MotePreferencesTarget | undefined
+    let list: ScheduleResultMap['schedule.list'] | undefined
+    if (selected.main && reader) {
+      const main = selected.main
+      const reading = await awaitUntilCancelled(() => this.readScheduleList({ mote: main.target }), signal)
+      // The role reader already qualified this exact Session. Recheck the same
+      // role after reading so a handover cannot carry the old Main's authority.
+      try {
+        await awaitUntilCancelled(() => reader.assertCurrent(main, signal), signal)
+        mote = main.target
+        list = reading
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!(error instanceof AgentMuxError) || error.code !== 'MOTE_MAIN_CHANGED') throw error
+        issue = 'The original Mote Main changed while reading. Retry to confirm the current role.'
+      }
+    }
+    list ??= await awaitUntilCancelled(() => this.readScheduleList({ target }, context.caller), signal)
+    await context.assertCurrent?.()
+    signal.throwIfAborted()
+    list.schedules.sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || a.nextCheckAt - b.nextCheckAt)
+    return { ...list, selfScope: { target, ...(mote ? { mote } : {}), ...(issue ? { issue } : {}) } }
+  }
+
   private async callOwned<M extends ScheduleMethod>(method: M, input: ScheduleParamsMap[M], context?: ScheduleOwnerContext, pauseReason: ContinuousProgressPauseReason = 'manual'): Promise<ScheduleResultMap[M]> {
     const params = parseScheduleRpcParams(method, input)
     await this.start()
     const scope = { executionScope: 'connected-host' as const }
     if (method === 'schedule.list') {
       const query = params as ScheduleParamsMap['schedule.list']
-      const { target, scope: directory, mote } = query
-      const caller = context?.caller
-      if (mote) {
-        if (caller && !await this.moteWorkOwner?.owns(mote, caller))
-          throw new AgentMuxError('This caller cannot read the original Mote arrangements.', 'CONTROL_PERMISSION_DENIED')
-        const reason = 'The original Mote execution directories are unconfirmed.'
-        let moteScope: MoteScheduleScope = { status: 'unconfirmed', reason }
-        try {
-          const fact = await this.moteScheduleScope?.(mote)
-          if (fact) moteScope = { status: 'confirmed', ...fact }
-        } catch (error) {
-          moteScope = { status: 'unconfirmed', reason: error instanceof Error ? error.message : reason }
-        }
-        const candidates = this.scheduler.listMoteSchedules(mote)
-        if (moteScope.status === 'confirmed') {
-          const { hostId } = mote.expectedResource
-          candidates.push(...this.scheduler.listManaged(motePresenceSourceId({ hostId, moteId: moteScope.moteId })))
-          for (const workspacePath of moteScope.directoryPaths) {
-            for (const record of this.scheduler.list({ hostId, workspacePath })) {
-              if (!record.moteWork && !record.managedSource) candidates.push(record)
-            }
-          }
-        }
-        const schedules = candidates.filter(record => matchesScheduleList(record, query, moteScope))
-        return { ...scope, schedules, moteScope } as ScheduleResultMap[M]
-      }
-      const schedules = this.scheduler.list(target ?? directory).filter(loop => matchesScheduleList(loop, query))
-      const visible = caller ? (await Promise.all(schedules.map(async loop => !loop.moteWork || await this.moteWorkOwner?.owns(loop.moteWork.mote, caller) ? loop : null)))
-        .filter(loop => loop !== null) : schedules
-      return { ...scope, schedules: visible } as ScheduleResultMap[M]
+      return await (query.self ? this.readOwnSchedules(context) : this.readScheduleList(query, context?.caller)) as ScheduleResultMap[M]
     }
     if (method === 'schedule.inspect') {
       const p = params as ScheduleParamsMap['schedule.inspect']

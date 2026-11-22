@@ -3091,10 +3091,18 @@ export class AgentMuxRpcService {
     if (isScheduleMethod(method)) {
       const scheduleMethod: ScheduleMethod = method
       const input = parseScheduleRpcParams(scheduleMethod, params)
+      const self = scheduleMethod === 'schedule.list' && (input as import('./public-rpc-schedules.js').ScheduleParamsMap['schedule.list']).self
+      const viewer = self ? this.requireCaller(caller) : undefined
+      const scheduleViewer = viewer && { hostId: viewer.hostId, agentSessionId: viewer.agentSessionId,
+        providerId: viewer.session.providerId, workspacePath: viewer.session.workspacePath }
       context.signal?.throwIfAborted()
-      if (!this.ports.schedules && this.ports.callOriginalCore) return await this.ports.callOriginalCore<ScheduleMethod>('local', scheduleMethod, input, context) as AgentMuxRpcResult<M>
+      if (!this.ports.schedules && this.ports.callOriginalCore) {
+        const result = await this.ports.callOriginalCore<ScheduleMethod>('local', scheduleMethod, input, context)
+        return (scheduleViewer ? validateScheduleRpcResult(scheduleMethod, result, input, scheduleViewer) : result) as AgentMuxRpcResult<M>
+      }
       if (!this.ports.schedules && !this.ports.forwardControl) throw new AgentMuxError('The original Host arrangement owner is unavailable. Saved arrangements and Agents are retained.', 'CONTROL_UNAVAILABLE')
-      const scheduleContext: ScheduleCallContext = caller && (scheduleMethod === 'schedule.result.publish' || scheduleMethod === 'schedule.result.read') ? {
+      const scheduleContext: ScheduleCallContext = scheduleViewer ? { ...context, scheduleViewer }
+        : caller && (scheduleMethod === 'schedule.result.publish' || scheduleMethod === 'schedule.result.read') ? {
         ...context,
         scheduleReporter: { hostId: caller.hostId, agentSessionId: caller.agentSessionId, runId: caller.session.run.runId },
         assertCurrent: async () => {
@@ -3110,7 +3118,7 @@ export class AgentMuxRpcService {
         scheduleCreator: { hostId: caller.hostId, agentSessionId: caller.agentSessionId }
       } : context
       const result = this.ports.schedules ? await this.ports.schedules.call<ScheduleMethod>(scheduleMethod, input, scheduleContext) : await this.ports.forwardControl!<ScheduleMethod>(scheduleMethod, input, context)
-      return validateScheduleRpcResult<ScheduleMethod>(scheduleMethod, result, input) as AgentMuxRpcResult<M>
+      return validateScheduleRpcResult<ScheduleMethod>(scheduleMethod, result, input, scheduleViewer) as AgentMuxRpcResult<M>
     }
     if (isObjectAvatarMethod(method)) {
       const avatarMethod: ObjectAvatarMethod = method
