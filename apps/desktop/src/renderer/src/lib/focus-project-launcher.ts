@@ -1,5 +1,5 @@
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
-import { groupIds, groupLeafId, type WorkspaceLayout } from '@agentmux/layout'
+import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { focusWorkspaceProject, type FocusProjectLane } from './focus-project-lanes'
 import type { FocusScanLane } from './focus-collection-lanes'
@@ -7,6 +7,10 @@ import { originalTopicAddress, workspaceZoneId } from '../../../shared/space-add
 import { useLauncherState } from './launcher-state'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
+import { sessionPresentationById } from './session-presentation'
+import { nameMetadataForTab } from './workbench-session-subscriptions'
+import { workbenchTabDisplayName } from './workbench-tab-presentation'
+import { isSessionSurface } from './workbench-surface-kinds'
 import { workspaceProjectId } from './workspace-projects'
 
 export type FocusLauncherTarget = {
@@ -16,8 +20,10 @@ export type FocusLauncherTarget = {
   groupId: string
   hostId: string
   path: string
-  placementLabel: string
-  detail: string
+  context: { id: string; label: string; host: string; path: string }
+  displayLabel?: string
+  layout: WorkspaceLayout['root']
+  paneLabel: string
   activeTab?: string
   saved?: boolean
 }
@@ -26,12 +32,6 @@ export const focusLauncherId = ({ workspaceId, hostId, path, zoneId, displayWork
   `focus-project:${JSON.stringify([hostId, workspaceId, path, zoneId, displayWorkspaceId, groupId])}`
 
 export type FocusLauncherProject = { key: string; name: string; collection?: FocusScanLane['collection'] }
-
-function groupPositions(node: WorkspaceLayout['root'], position: string[] = []): { id: string; label: string }[] {
-  if (node.type === 'leaf') return [{ id: groupLeafId(node), label: position.join(' · ') || 'Main pane' }]
-  const [first, second] = node.direction === 'horizontal' ? ['Left', 'Right'] : ['Top', 'Bottom']
-  return [...groupPositions(node.first, [...position, first]), ...groupPositions(node.second, [...position, second])]
-}
 
 /** Original Core topology supplies the candidates. Config only qualifies their exact resource. */
 export function focusLauncherTargets(project: FocusLauncherProject): FocusLauncherTarget[] {
@@ -52,6 +52,12 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   const tabs = new Map(graph.tabs.map(tab => [tab.tabId, tab]))
   const drafts = useLauncherState.getState().drafts
   const result = new Map<string, FocusLauncherTarget>()
+  const sessionById = sessionPresentationById(state.sessions)
+  const tabNames = new Map<string, string>()
+  const layouts = Object.entries(graph.layouts).map(([workspaceId, layout]) => ({
+    workspaceId, layout, panes: groupIds(layout.root),
+    localPanes: new Set(state.layouts[workspaceId] ? groupIds(state.layouts[workspaceId].root) : [])
+  }))
   for (const zone of graph.zones) {
     const workspace = workspaces.get(zone.workspaceId)
     const topic = topics.get(zone.zoneId)
@@ -62,28 +68,34 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     if (!host) continue
     const ordinary = !project.collection && zone.zoneId === workspaceZoneId(folderSpaceFacts(workspace).space.spaceId, workspace.id)
     if (!project.collection && state.spaceZoneBindings[zone.zoneId]?.contentKind) continue
-    for (const [displayWorkspaceId, layout] of Object.entries(graph.layouts)) {
+    const context = { id: topic ? zone.zoneId : workspace.id, label: topic?.name ?? workspace.branch ?? workspace.name,
+      host: host.label, path: zone.directoryPath }
+    for (const { workspaceId: displayWorkspaceId, layout, panes, localPanes } of layouts) {
       const display = workspaces.get(displayWorkspaceId)
       if (!display || display.closeout) continue
-      const localLayout = state.layouts[displayWorkspaceId]
-      if (!localLayout) continue
-      const localGroups = groupIds(localLayout.root)
-      for (const { id, label: position } of groupPositions(layout.root)) {
+      for (const [index, id] of panes.entries()) {
         const group = layout.groups.find(candidate => candidate.id === id)
-        if (!group || !localGroups.includes(id)) continue
+        if (!group || !localPanes.has(id)) continue
         if (workspace.id !== displayWorkspaceId && !group.tabOrder.some(tabId =>
           tabs.get(tabId)?.zoneId === zone.zoneId && !state.tabs[tabId]?.source)) continue
-        const label = topic?.name ?? workspace.branch ?? workspace.name
-        const placementLabel = [label, displayWorkspaceId !== workspace.id ? display.name : null, position].filter(Boolean).join(' · ')
-        const activeTab = group.activeTabId ? tabs.get(group.activeTabId)?.name : undefined
+        const tabId = group.activeTabId
+        const tab = tabId ? state.tabs[tabId] : undefined
+        if (tab && !tabNames.has(tab.id)) {
+          const sessions = Object.values(tab.regions).flatMap(surface => {
+            const session = isSessionSurface(surface) ? sessionById.get(surface.sessionId) : undefined
+            return session ? [session] : []
+          })
+          tabNames.set(tab.id, workbenchTabDisplayName(tab, sessions, state.agentNames, state.timelines, nameMetadataForTab(state, tab)))
+        }
+        const activeTab = tabId ? tabNames.get(tabId) ?? tabs.get(tabId)?.name : undefined
         const target = { workspaceId: workspace.id, displayWorkspaceId, zoneId: zone.zoneId, groupId: id,
-          hostId: host.id, path: zone.directoryPath, placementLabel,
-          detail: `${host.label} · ${zone.directoryPath}`, ...(activeTab ? { activeTab } : {}) }
+          hostId: host.id, path: zone.directoryPath, context, layout: layout.root,
+          paneLabel: panes.length === 1 ? 'Main pane' : `Pane ${index + 1} of ${panes.length}`,
+          ...(activeTab ? { activeTab } : {}), ...(displayWorkspaceId !== workspace.id ? { displayLabel: display.name } : {}) }
         const key = focusLauncherId(target), draft = drafts[key]
         if (ordinary || topic) result.set(key, target)
         else if (draft && (draft.prompt || draft.names || draft.optionsByProvider || draft.sourceExecution || draft.focusProject || draft.browser || draft.note)) {
-          result.set(key, { ...target, saved: true, placementLabel: `${placementLabel} · Saved setup`,
-            detail: [draft.prompt?.split('\n', 1)[0]?.slice(0, 96), target.detail].filter(Boolean).join(' · ') })
+          result.set(key, { ...target, saved: true })
         }
       }
     }

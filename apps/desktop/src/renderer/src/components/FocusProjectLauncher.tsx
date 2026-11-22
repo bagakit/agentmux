@@ -1,7 +1,8 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import { SelectionField } from '@agentmux/client-ui/components/SelectionField'
+import { SelectionField, type SelectionOption } from '@agentmux/client-ui/components/SelectionField'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { groupLeafId } from '@agentmux/layout'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { defaultFocusLauncherTarget, focusLauncherId, focusLauncherPlacement, focusLauncherTargets, type FocusLauncherProject, type FocusLauncherTarget } from '../lib/focus-project-launcher'
@@ -12,6 +13,35 @@ import { NewTabSurface } from './NewTabSurface'
 
 const Add = semanticIconComponent('action.create')
 const Close = semanticIconComponent('action.close')
+
+function PaneDiagram({ node, pane }: { node: FocusLauncherTarget['layout']; pane: string }) {
+  if (node.type === 'leaf') return <span className="focus-launch-pane__cell" data-destination={groupLeafId(node) === pane || undefined} />
+  return <span className="focus-launch-pane__split" data-direction={node.direction}>
+    <span style={{ flexBasis: `${node.ratio * 100}%` }}><PaneDiagram node={node.first} pane={pane} /></span>
+    <span><PaneDiagram node={node.second} pane={pane} /></span>
+  </span>
+}
+
+function locationOptions(targets: readonly FocusLauncherTarget[]): SelectionOption[] {
+  const contexts = new Map(targets.map(target => [target.context.id, target.context]))
+  const hostCount = new Set(targets.map(target => target.hostId)).size
+  const groups = new Map<string, { group: NonNullable<SelectionOption['group']>; options: SelectionOption[] }>()
+  for (const { id, label, host, path } of contexts.values()) {
+    const sameLabel = [...contexts.values()].filter(context => context.label === label && context.host === host).length > 1
+    const groupLabel = [label, hostCount > 1 ? host : '', sameLabel ? path.split(/[\\/]/u).filter(Boolean).slice(-2).join('/') : '']
+      .filter(Boolean).join(' · ')
+    groups.set(id, { group: { id, label: groupLabel, title: `${host} · ${path}` }, options: [] })
+  }
+  for (const target of targets) {
+    const context = groups.get(target.context.id)!
+    const description = [target.activeTab ? target.paneLabel : null, target.displayLabel, target.saved ? 'Saved setup' : null]
+      .filter(Boolean).join(' · ')
+    context.options.push({ value: focusLauncherId(target), label: target.activeTab ?? target.paneLabel,
+      group: context.group, ...(description ? { description } : {}),
+      icon: <span className="focus-launch-pane"><PaneDiagram node={target.layout} pane={target.groupId} /></span> })
+  }
+  return [...groups.values()].flatMap(group => group.options)
+}
 
 export function FocusProjectLauncherButton({ project, onOpen }: {
   project: FocusLauncherProject
@@ -94,19 +124,14 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
     else update({ ...owner, target: undefined, issue: 'The Launcher was placed in its original Group. Its display is unconfirmed. Check the same location to continue.' })
   }
   const target = opened?.target
-  const compareLocations = opened && new Set(opened.targets.map(candidate => candidate.workspaceId)).size > 1
   const panel = opened ? <section className="focus-project-launcher" aria-label="New Agent Launcher" data-focus-project-launcher="">
     <header className="focus-project-launcher__heading">
       <strong>New Agent</strong>
       {opened.targets.length > 1 ? <div className="focus-project-launcher__location">
         <span>New tab in</span>
-        <SelectionField label="New tab location" placeholder="Choose a project location" appearance="identity"
+        <SelectionField label="New tab location" placeholder="Choose a pane" appearance="identity" menuClassName="focus-launch-location-menu"
           value={target ? focusLauncherId(target) : null}
-          options={opened.targets.map(candidate => ({
-            value: focusLauncherId(candidate), label: candidate.placementLabel,
-            ...((compareLocations || candidate.saved) ? { description: candidate.detail }
-              : candidate.activeTab ? { description: candidate.activeTab } : {})
-          }))}
+          options={locationOptions(opened.targets)}
           onValueChange={id => {
             const candidate = opened.targets.find(item => focusLauncherId(item) === id)
             if (candidate) select(candidate, opened)

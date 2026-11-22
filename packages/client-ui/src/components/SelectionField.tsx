@@ -5,7 +5,7 @@ import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
 import { AnchoredChoice } from './AnchoredChoice.js'
 
-export type SelectionOption = { value: string; label: string; disabled?: boolean; icon?: ReactNode; description?: string; group?: { id: string; label: string } }
+export type SelectionOption = { value: string; label: string; disabled?: boolean; icon?: ReactNode; description?: string; group?: { id: string; label: string; title?: string } }
 export type SelectionFieldProps = {
   id?: string | undefined; label: string; value: string | null; options: readonly SelectionOption[]
   onValueChange(value: string): void; disabled?: boolean; className?: string; menuClassName?: string
@@ -33,7 +33,7 @@ export function SelectionField({ id, label, value, options, onValueChange, disab
   const pendingFocus = useRef(false), typing = useRef({ text: '', at: 0 })
   const needle = query.trim().toLocaleLowerCase()
   const selected = options.find(option => option.value === value)
-  const visible = canSearch && needle ? options.filter(option => [option.label, option.description].join(' ').toLocaleLowerCase().includes(needle)) : options
+  const visible = canSearch && needle ? options.filter(option => [option.group?.label, option.label, option.description].join(' ').toLocaleLowerCase().includes(needle)) : options
   const labelForValue = selected?.label ?? (value === null ? placeholder : undefined) ?? missingOptionLabel
   const description = selected?.description ? selected.label + ' · ' + selected.description
     : selected?.label ?? (value === null && placeholder ? placeholder : missingOptionDescription) ?? labelForValue
@@ -135,7 +135,7 @@ export function SelectionField({ id, label, value, options, onValueChange, disab
       {open && value !== null && !selected && !needle
         ? row({ value, label: labelForValue, ...(missingOptionDescription ? { description: missingOptionDescription } : {}) }, true) : null}
       {open && visible.map((option, index) => <Fragment key={option.value}>
-        {option.group && option.group.id !== visible[index - 1]?.group?.id ? <div className="selection-field__group" role="presentation">{option.group.label}</div> : null}
+        {option.group && option.group.id !== visible[index - 1]?.group?.id ? <div className="selection-field__group" role="presentation" title={option.group.title}>{option.group.label}</div> : null}
         {row(option)}
       </Fragment>)}
     </div>

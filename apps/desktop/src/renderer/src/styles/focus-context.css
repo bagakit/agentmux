@@ -478,6 +478,17 @@
 .focus-project-launcher__location { display: flex; align-items: center; min-width: 0; max-width: 24rem; gap: var(--sp-2); }
 .focus-project-launcher__location > span { flex: none; color: var(--text-3); font-size: var(--fs-micro); }
 .focus-project-launcher__location .selection-field { min-width: 0; min-height: 28px; }
+.focus-launch-location-menu.selection-field__menu { width: min(max(var(--choice-anchor-width), 18rem), 24rem, var(--choice-available-width)); }
+.focus-launch-location-menu .selection-field__group { padding-block: var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-launch-location-menu .selection-field__option { min-height: 36px; }
+.focus-launch-location-menu .selection-field__icon, .focus-project-launcher__location .selection-field__icon { width: auto; height: auto; background: transparent; }
+.focus-launch-pane { width: 28px; height: 20px; display: flex; padding: 1px; border: 1px solid var(--line); border-radius: 4px; flex: none; box-sizing: border-box; }
+.focus-launch-pane__split { display: flex; gap: 1px; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.focus-launch-pane__split[data-direction='vertical'] { flex-direction: column; }
+.focus-launch-pane__split > span { display: flex; min-width: 2px; min-height: 2px; flex: 1 1 0; }
+.focus-launch-pane__split > span:first-child { flex-grow: 0; }
+.focus-launch-pane__cell { display: block; flex: 1; border-radius: 1px; background: var(--line); }
+.focus-launch-pane__cell[data-destination] { background: var(--success); }
 .focus-project-launcher__body { flex: 1; min-height: 0; overflow: auto; }
 .focus-project-launcher__notice { padding: var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
 
