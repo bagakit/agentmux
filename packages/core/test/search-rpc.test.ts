@@ -162,8 +162,11 @@ it('reads the exact frozen Mote for returned user messages through Unix RPC and 
   await save(12, 'unavailable')
   await save(13, 'self')
   await save(14, 'absent')
-  const readOriginal = vi.spyOn(queue, 'readMoteInputObservationSnapshot')
   const initializeIndex = vi.spyOn(queue as unknown as { initializeMoteInputIndex(): void }, 'initializeMoteInputIndex')
+  expect(await queue.readMoteInputObservationSnapshot(confirmed)).toMatchObject({ source })
+  expect(initializeIndex).not.toHaveBeenCalled()
+  initializeIndex.mockRestore()
+  const readOriginal = vi.spyOn(queue, 'readMoteInputObservationSnapshot')
   const input = { mode: 'history', kind: 'user-message', query: 'source case 10', hostId: 'local', agentSessionId, source: 'captured' } as const
   const matching = await f.rpc.call('app.search', input)
   expect(matching.hits).toHaveLength(1)
@@ -189,7 +192,6 @@ it('reads the exact frozen Mote for returned user messages through Unix RPC and 
   const hit = partial.hits[0]!
   if (hit.kind !== 'history') throw new Error('Expected an original history hit')
   expect(hit.page.userMessages![0]).not.toHaveProperty('moteSource')
-  expect(initializeIndex).not.toHaveBeenCalled()
   await f.noControls()
 })
 
