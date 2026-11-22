@@ -254,6 +254,34 @@ async function exercise() {
     const partition = window.webContents.session
     const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
     assert.deepEqual(ids(), [window.id])
+    const readers = async () => (await readFile(join(stateDirectory, 'remote-view-session-readers.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+    async function openDeviceConnectionDetails() {
+      await waitFor("document.querySelector('[aria-label=\"手机设置与连接\"]')", 'device connection settings')
+      await ev("document.querySelector('[aria-label=\"手机设置与连接\"]').click()")
+      await waitFor("document.querySelector('.mobile-drawer-connection')", 'device connection details')
+      await ev("document.querySelector('.mobile-drawer-connection').click()")
+    }
+    async function clickDeviceReconnect() {
+      await waitFor(`Array.from(document.querySelectorAll('[role="dialog"] button')).some(button => button.innerText === '重新连接')`, 'in-band reconnect in the existing device window')
+      await clickText('重新连接')
+    }
+    if (scope === 'explicit-device-retry') {
+      const originalReader = (await readers()).at(-1)
+      const originalId = window.id
+      await openDeviceConnectionDetails()
+      const paused = once(process, 'message')
+      process.send({ pauseSavedCarrier: true })
+      assert.deepEqual((await paused)[0], { savedCarrierPaused: true })
+      await clickDeviceReconnect()
+      const restored = once(process, 'message')
+      process.send({ resumeSavedCarrier: true })
+      assert.deepEqual((await restored)[0], { savedCarrierRestored: true })
+      await waitFor(liveWorkface(new URL(url).host), 'recovered original explicit carrier')
+      assert.deepEqual(ids(), [originalId])
+      assert.deepEqual((await readers()).at(-1), originalReader)
+      console.log('Remote View manually reconnected its original explicit device reader')
+      return
+    }
     if (scope === 'saved-device-carriers') {
       const { connectionOfferUrl } = await import('@agentmux/relay/offer')
       const standbys = [39301, 39302, 39303].map(port => {
@@ -268,7 +296,6 @@ async function exercise() {
           attempted.add(endpoint)
           respond({ cancel: endpoint !== directOffer.relay.endpoint || !directAvailable })
         })
-      const readers = async () => (await readFile(join(stateDirectory, 'remote-view-session-readers.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
       try {
         window.destroy()
         const opening = { expectedRuntimeId: qualifications.runtimeId, deviceLinks: links }
@@ -279,10 +306,7 @@ async function exercise() {
         window = existingMeshDeviceWindow(url)
         const originalId = window.id, originalReader = (await readers()).at(-1)
         assert.equal(originalReader.fence.runtimeId, qualifications.runtimeId)
-        await waitFor("document.querySelector('[aria-label=\"手机设置与连接\"]')", 'device connection settings')
-        await ev("document.querySelector('[aria-label=\"手机设置与连接\"]').click()")
-        await waitFor("document.querySelector('.mobile-drawer-connection')", 'device connection details')
-        await ev("document.querySelector('.mobile-drawer-connection').click()")
+        await openDeviceConnectionDetails()
         const paused = once(process, 'message')
         process.send({ pauseSavedCarrier: true })
         assert.deepEqual((await paused)[0], { savedCarrierPaused: true })
@@ -290,6 +314,8 @@ async function exercise() {
         directAvailable = true
         await clickText('重新连接')
         await waitFor(liveWorkface(directOffer.relay.endpoint), 'an approved standby in the original device window')
+        await waitFor(`document.querySelector('[role="dialog"]')?.innerText.includes(${JSON.stringify(directOffer.relay.endpoint)})`,
+          'connection details report the newly confirmed carrier')
         assert.deepEqual(ids(), [originalId])
         const restored = (await readers()).at(-1)
         assert.deepEqual(restored, originalReader, 'manual retry retains the exact admitted Hosted consumer and Runtime fence')

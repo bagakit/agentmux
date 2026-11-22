@@ -24,7 +24,7 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route', 'paired-device-observation', 'hosted-opening', 'saved-device-carriers'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route', 'paired-device-observation', 'hosted-opening', 'saved-device-carriers', 'explicit-device-retry'].includes(scope), 'Unknown Remote View proof scope')
 const needsNativeRoundTrip = !scope || scope === 'authority'
 const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
 const ignoreExplicitFirstState = mutant === 'ignore-explicit-first-state'
@@ -111,7 +111,7 @@ try {
     external: ['electron'], outfile: join(work, 'preload/remote-view.cjs') })
   const device = await mobileWebFixture({ nativeRecord: true,
     firstStateStallTest: scope === 'first-state-stall' || scope === 'window-reuse',
-    liveContinuityTest: scope === 'live-continuity' || scope === 'saved-device-carriers' })
+    liveContinuityTest: scope === 'live-continuity' || scope === 'saved-device-carriers' || scope === 'explicit-device-retry' })
   cleanups.push(device.close)
   const gateway = await headlessFixture({ cli: true })
   cleanups.push(gateway.cleanup)
@@ -186,6 +186,12 @@ try {
       'Original Gateway listener withdrawn')
     return paused
   }
+  async function restoreGateway(paused) {
+    const restored = await configure(ingress, paused, { ...advertised.configuration,
+      listen: { host: '127.0.0.1', port: gatewayState.gateway.listener.port } }, 'restore-original-ingress')
+    await until(() => ingress.call('mesh.inspect', {}), value => value.activeRevision === restored.revision &&
+      value.network?.routes.some(route => route.serverId === original.serverId), 'Original Gateway route restored')
+  }
   const exited = once(probe, 'exit')
   const approved = once(probe, 'message').then(async ([message]) => {
     assert.match(message.publicKey, /^[a-zA-Z0-9+/]{43}=$/)
@@ -254,12 +260,18 @@ try {
       return
     }
     if (!needsNativeRoundTrip) {
-      const command = scope === 'saved-device-carriers' ? once(probe, 'message') : undefined
+      const command = scope === 'saved-device-carriers' || scope === 'explicit-device-retry' ? once(probe, 'message') : undefined
       probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId })
       if (command) {
         assert.deepEqual((await command)[0], { pauseSavedCarrier: true })
-        await pauseGateway()
+        const paused = await pauseGateway()
+        const resume = scope === 'explicit-device-retry' ? once(probe, 'message') : undefined
         probe.send({ savedCarrierPaused: true })
+        if (resume) {
+          assert.deepEqual((await resume)[0], { resumeSavedCarrier: true })
+          await restoreGateway(paused)
+          probe.send({ savedCarrierRestored: true })
+        }
       }
       return
     }
@@ -276,10 +288,7 @@ try {
     const resume = once(probe, 'message')
     probe.send({ gatewayPaused: true })
     assert.deepEqual((await resume)[0], { resumeGateway: true })
-    const restored = await configure(ingress, paused, { ...advertised.configuration,
-      listen: { host: '127.0.0.1', port: gatewayState.gateway.listener.port } }, 'restore-original-ingress')
-    await until(() => ingress.call('mesh.inspect', {}), value => value.activeRevision === restored.revision &&
-      value.network?.routes.some(route => route.serverId === original.serverId), 'Original Gateway route restored')
+    await restoreGateway(paused)
     probe.send({ gatewayRestored: true })
   })
   await Promise.race([approved, exited.then(() => { throw Error('Device window exited before finishing its fixture checkpoints') })])
