@@ -8,7 +8,8 @@ const changes: Record<string, [string, string]> = {
     "if (opening && 'error' in opening) throw opening.error; const probe = opening ?? { page: await port.captured({ limit: 1 }) }"],
   'lose-captured-opening-error': ['position: { capturedBefore: null, unavailable: [failure] }', 'position: { capturedBefore: null }'],
   'lose-accepted-order': ['previousEventOrder: [...retainedUnits.keys()].reverse()', 'previousEventOrder: []'],
-  'lose-absent-page-source': ['return { older: older.length ? Math.min(...older) : null, newer: newer.length ? Math.max(...newer) : null }', `
+  'collapse-unavailable-history-pages': ['const pages = state.sourcePages', 'const pages = undefined as HistoryPages | undefined'],
+  'lose-absent-page-source': ['const navigation = { older: older.length ? Math.min(...older) : null, newer: newer.length ? Math.max(...newer) : null }', `
     const combined = present.map(page => ({ count: (page.native?.count ?? 0) + (page.captured?.count ?? 0),
       earlier: page.native?.earlier || page.captured?.earlier, newer: page.native?.newer || page.captured?.newer }))
     const first = combined.findIndex(page => page.count), last = combined.length - 1 - [...combined].reverse().findIndex(page => page.count)

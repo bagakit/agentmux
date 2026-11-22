@@ -7,17 +7,17 @@ import { AgentMuxClient } from '../src/client'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc'
-import { consumeConversationWindowPage, projectConversationWindow, requestRelativeConversationView, type ConversationTimelineReadInput, type ConversationWindowAssembly, type AgentConversationReadPage } from '../src/conversation'
+import { consumeConversationWindowPage, projectConversationWindow, requestRelativeConversationView, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot, type AgentConversationReadPage } from '../src/conversation'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close() })
 const rows = (count: number) => Array.from({ length: count }, (_, i) => ({ type: 'user', uuid: 'original-' + i, sessionId: 'native-main',
   timestamp: new Date(i % 2 ? _historyFixtureEpoch(0, 1, 0) : _historyFixtureEpoch(0, 5, 0)).toISOString(), message: { role: 'user', content: 'Original body ' + i } }))
-async function complete(read: (input: ConversationTimelineReadInput) => Promise<AgentConversationReadPage>, input: ConversationTimelineReadInput) {
+async function complete(read: (input: ConversationTimelineReadInput) => Promise<AgentConversationReadPage>, input: ConversationTimelineReadInput, base?: ConversationWindowSnapshot) {
   let pending: ConversationWindowAssembly | undefined, cursor = input.cursor
   for (let i = 0; i < 200; i++) {
-    const page = await read({ ...input, ...(cursor ? { cursor } : {}) }), result = consumeConversationWindowPage(page, pending)
+    const page = await read({ ...input, ...(cursor ? { cursor } : {}) }), result = consumeConversationWindowPage(page, pending, base)
     if (result.kind === 'complete') return result.snapshot
     pending = result.pending; cursor = page.nextCursor!; expect(cursor).toBeTruthy()
   }
@@ -217,6 +217,82 @@ it.each(['native', 'captured'] as const)('recovers the healthy contribution of a
   const returned = new Map(records(snapshot).map(record => [record.id, record]))
   for (const record of head) expect(returned.get(record.id)).toEqual(record)
   expect(f.controls.flatMap(control => control.mock.calls)).toEqual([])
+}, 60000)
+
+it.each([
+  ['native', 'newer'], ['captured', 'newer'], ['native', 'older'], ['captured', 'older'], ['native', 'unvisited'], ['captured', 'unvisited'],
+] as const)('a failed %s history page allows every healthy %s original to be read', async (failed, direction) => {
+  const partial = direction === 'unvisited', count = partial ? 1000 : 800, capturedCount = count + Number(failed === 'captured'), nativeCount = count + Number(failed === 'native')
+  const f = await nativeHistoryFixture('claude', jsonl(rows(nativeCount).map((item, index) => ({
+    ...item, timestamp: new Date(index * 1000 + 100).toISOString(),
+  }))))
+  closes.push(f.close)
+  const store = new AgentMuxMemoryAgentSessionStore()
+  await store.compareAndSwap(null, f.session)
+  const client = f.createClient(() => new AgentMuxClient({ store }))
+  closes.push(() => client.dispose())
+  const input = { hostId: 'local', agentSessionId: f.session.agentSessionId, limit: 100, maxBytes: 4 * 1024 * 1024 }
+  for (let i = 0; i < capturedCount; i++) await store.applyTimelineMutation({ type: 'append', agentSessionId: input.agentSessionId,
+    item: { id: 'captured-' + i, agentSessionId: input.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+      title: 'Captured input', content: 'Captured original ' + i, createdAt: i * 1000, updatedAt: i * 1000 } })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client }] })
+  await server.start(); closes.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
+  const read = (request: ConversationTimelineReadInput) => rpc.call('agent.conversation.inspect', request)
+  let frame = await complete(read, input)
+  const advance = async (side: 'older' | 'newer') => {
+    expect(frame.window.navigation[side]).toBeTruthy()
+    frame = await complete(read, { ...input, cursor: requestRelativeConversationView(frame.window.navigation[side]!) }, frame)
+  }
+  const healthy = () => frame.units.flatMap(unit => unit.records).filter(record => record.original.kind !== failed)
+  const originals = new Map(healthy().map(row => [row.id, row]))
+  for (let page = 0; page < (partial ? 7 : 12) && frame.window.navigation.older; page++) {
+    await advance('older')
+    for (const row of healthy()) originals.set(row.id, row)
+  }
+  expect(Boolean(frame.window.navigation.older)).toBe(partial)
+  expect(originals.size).toBe(partial ? 800 : count)
+  if (direction !== 'newer') {
+    for (let page = 0; page < 12 && frame.window.navigation.newer; page++) await advance('newer')
+    expect(frame.window.navigation.newer).toBeNull()
+  }
+  const start = frame.window, missing = new Set(originals.keys())
+  for (const row of healthy()) missing.delete(row.id)
+  expect(missing.size).toBeGreaterThanOrEqual(199)
+  const reader = failed === 'captured' ? vi.spyOn(store, 'readCapturedHistory') :
+    vi.spyOn(client as unknown as { readSessionHistoryPage: AgentMuxClient['sessionHistoryPage'] }, 'readSessionHistoryPage')
+  reader.mockRejectedValue(Object.assign(Error('The original page is unavailable'), { code: 'CONTROL_UNAVAILABLE' }))
+  try {
+    const seen = new Set(healthy().map(row => row.reference!.source.recordId))
+    for (let page = 0; page < 8 && seen.size < count; page++) {
+      await advance(direction === 'newer' ? 'newer' : 'older')
+      expect(frame.window).toMatchObject({ id: start.id, checkpoint: start.checkpoint })
+      const coverage = frame.coverage.find(source => source.source.kind === failed)
+      expect(coverage?.current).toBe('unavailable')
+      expect(coverage?.gaps[0]?.continuation).toBeTruthy()
+      for (const row of healthy()) {
+        seen.add(row.reference!.source.recordId)
+        if (missing.delete(row.id)) expect(row).toEqual(originals.get(row.id))
+      }
+    }
+    expect(reader.mock.calls.length).toBeGreaterThan(1)
+    for (const call of reader.mock.calls.slice(1)) expect(call).toEqual(reader.mock.calls[0])
+    expect(missing.size).toBe(0)
+    expect(seen.size).toBe(count)
+  } finally { reader.mockRestore() }
+  if (partial) {
+    for (let page = 0; page < 15 && frame.window.navigation.older; page++) await advance('older')
+    expect(frame.window.navigation.older).toBeNull()
+    for (let page = 0; page < 15 && frame.window.navigation.newer; page++) await advance('newer')
+    expect(frame.window.navigation.newer).toBeNull()
+    for (let page = 0; page < 15 && frame.window.navigation.older; page++) await advance('older')
+    expect(frame.window.navigation.older).toBeNull()
+    const retained = new Set(frame.units.flatMap(unit => unit.records.map(row => row.reference!.source.recordId)))
+    for (let i = 0; i < 100; i++) {
+      expect(retained.has('original-' + i)).toBe(true)
+      expect(retained.has('captured-' + i)).toBe(true)
+    }
+  }
 }, 60000)
 
 it.each(['native', 'captured'] as const)('retries the exact evicted live span when its %s source fails', async unavailable => {
