@@ -1080,10 +1080,14 @@ export type AgentSteerQueueEntry = {
 }
 
 /** A missing or frozen condition is not evidence that this message was never submitted. */
-export function agentSteerCanEdit(entry: AgentSteerQueueEntry, inFlightId?: string, ownerKey = entry.directInputControl?.agentSessionId): boolean {
-  return !entry.browserInput && !entry.archived && !entry.inputIntakeStarted && !entry.inputReceipt && entry.promptCondition === null &&
+export function agentSteerCanCancel(entry: AgentSteerQueueEntry, inFlightId?: string, ownerKey = entry.directInputControl?.agentSessionId): boolean {
+  return !entry.archived && !entry.inputIntakeStarted && !entry.inputReceipt && entry.promptCondition === null &&
     entry.operationId !== inFlightId && (!ownerKey || !isAgentInputIntakeWaiting(ownerKey, entry) &&
       !agentSteerDrains.get(ownerKey)?.explicitSteers.has(entry.operationId))
+}
+
+export function agentSteerCanEdit(entry: AgentSteerQueueEntry, inFlightId?: string, ownerKey = entry.directInputControl?.agentSessionId): boolean {
+  return !entry.browserInput && agentSteerCanCancel(entry, inFlightId, ownerKey)
 }
 
 function manualComposerBinding(sessionId: string, text: string, origin?: 'manual', options?: AgentSteerOptions): AgentSteerQueueEntry['directInputBinding'] {
@@ -2036,7 +2040,7 @@ export type AppState = GitReadingActions & {
   /** Queue a steer. `false` means it was refused (empty, not an Agent, or over the size budget) and the caller must keep the draft. */
   enqueueAgentSteer(sessionId: string, text: string, onRejected?: (error: unknown) => void, operationId?: string, origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions): boolean
   moveQueuedAgentSteerToDraft(sessionId: string, operationId: string, expectedText: string, expectedRunId: string, moteDraftKey?: string): Promise<void>
-  archiveAgentSteer(sessionId: string, operationId: string, expectedText: string, archived: boolean): Promise<{ changed: boolean; entry: AgentSteerQueueEntry }>
+  archiveAgentSteer(sessionId: string, operationId: string, expectedText: string, archive: boolean | 'cancel'): Promise<{ changed: boolean; entry: AgentSteerQueueEntry }>
   moveAgentSteer(sessionId: string, operationId: string, direction: 'up' | 'down'): void
   editQueuedAgentSteer(sessionId: string, operationId: string, expectedText: string, nextText: string): void
   sendQueuedAgentSteer(sessionId: string, operationId: string): Promise<'submitted' | 'unconfirmed'>
@@ -14125,9 +14129,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (moteDraftKey) { useLauncherState.getState().clearQueuedInputMove(moteDraftKey, move); await checkpointLauncherState() }
     } catch (error) { get().reportWorkbenchSaveFailure(error); throw error }
   },
-  async archiveAgentSteer(sessionId, operationId, expectedText, archived) {
+  async archiveAgentSteer(sessionId, operationId, expectedText, archive) {
+    const archived = archive !== false
+    const cancelOnly = archive === 'cancel'
     const original = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
-    if (archived && original?.directInputBinding && original.inputIntakeStarted) {
+    if (archived && !cancelOnly && original?.directInputBinding && original.inputIntakeStarted) {
       const control = original.directInputControl, originalSessionId = original.originalMember?.target.agentSessionId ?? sessionId
       if (original.originalMember ? original.originalMember.target.expectedRun.runId !== original.directInputBinding.expectedRun.runId
         : !control || control.agentSessionId !== originalSessionId || control.run.runId !== original.directInputBinding.expectedRun.runId) throw controlFailure(
@@ -14146,6 +14152,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const entry = queue?.find(item => item.operationId === operationId)
       if (!entry) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message is no longer available. No replacement was created.')
       if (entry.text !== expectedText) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message changed. Read its current text before archiving or restoring it.')
+      if (cancelOnly && !entry.archived && (!agentSteerCanCancel(entry, state.agentSteerInFlight[sessionId], sessionId) ||
+          confirmedSteerDelivery(state.timelines[sessionId], state.sessions.find((item): item is Extract<SessionSnapshot, { kind: 'agent' }> => item.kind === 'agent' && item.id === sessionId)?.control, operationId))) {
+        throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', '这条消息可能已经提交。请查看原投递状态。')
+      }
       if (state.agentSteerInFlight[sessionId] === operationId) throw controlFailure('AGENT_PROMPT_SUBMISSION_BUSY', 'This original call is preparing or submitting. Archiving cannot recall Provider input; its original facts are kept.')
       if (!archived && (originalInputDeliveryConfirmed(entry.inputReceipt) || !entry.directInputBinding && confirmedSteerDelivery(state.timelines[sessionId], state.sessions.find((item): item is Extract<SessionSnapshot, { kind: 'agent' }> => item.kind === 'agent' && item.id === sessionId)?.control, operationId))) {
         throw controlFailure('CONTROL_REQUEST_CONFLICT', 'Core confirmed this original input. Its archived record is kept; read the confirmed History instead of restoring it to Pending.')

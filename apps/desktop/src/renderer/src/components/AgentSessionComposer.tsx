@@ -35,7 +35,7 @@ import {
   caretAtLastLine
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
-import { useAppStore, agentSteerCanEdit, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
+import { useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
 import { originalInputDeliveryConfirmed } from '@agentmux/client-ui/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
@@ -560,6 +560,7 @@ export function AgentSessionComposer({
       ...(entry.inputStopReceipt ? { inputStopReceipt: entry.inputStopReceipt } : {}),
       ...(entry.enqueuedAt !== undefined ? { enqueuedAt: entry.enqueuedAt } : {}),
       status: entry.status,
+      cancellable: agentSteerCanCancel(entry, sendingId, ownerKey),
       editable: agentSteerCanEdit(entry, sendingId, ownerKey),
       immediateSend,
       ...(immediateSend && !structuredInput && capabilities?.promptExecution?.immediate === 'terminal-submit' ? { terminalSend: true as const } : {}),
@@ -609,8 +610,8 @@ export function AgentSessionComposer({
         queued={queued}
         archiveOwner={source ? { ownerKey, present: presentQueueEntry }
           : control ? { ownerKey, target: control, present: presentQueueEntry } : undefined}
-        {...(!readOnly ? { onArchiveQueued: async (operationId: string, expectedText: string, archived: boolean) => {
-          await feedback.run(async () => { await archiveAgentSteer(ownerKey, operationId, expectedText, archived) })
+        {...(!readOnly ? { onArchiveQueued: async (operationId: string, expectedText: string, archive: boolean | 'cancel') => {
+          await feedback.run(async () => { await archiveAgentSteer(ownerKey, operationId, expectedText, archive) })
         } } : {})}
         {...(!readOnly && session?.kind === 'agent' ? { onMoveQueuedToDraft: async (operationId: string, expectedText: string) => {
           await feedback.run(async () => { await useAppStore.getState().moveQueuedAgentSteerToDraft(ownerKey, operationId, expectedText, session.control.run.runId, moteDraftKey) })

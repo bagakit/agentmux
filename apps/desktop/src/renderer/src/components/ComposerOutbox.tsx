@@ -38,6 +38,7 @@ export type ComposerQueuedMessage = {
   status: 'queued' | 'restoring' | 'deferred' | 'failed'
   storageWait?: 'waiting' | 'stopped'
   deliverable: boolean
+  cancellable?: boolean
   editable?: boolean
   immediateSend?: boolean
   /** This send targets the current terminal, where the CLI may queue the message. */
@@ -158,7 +159,11 @@ export function queuedMessageLocation(entry: ComposerQueuedMessage) {
 
 export type MoveQueuedMessageToDraft = (id: string, expectedText: string) => Promise<void>
 
-export type ArchiveQueuedMessage = (id: string, expectedText: string, archived: boolean) => Promise<void>
+export type ArchiveQueuedMessage = (id: string, expectedText: string, archive: boolean | 'cancel') => Promise<void>
+
+export function canCancelQueuedSend(entry: ComposerQueuedMessage): boolean {
+  return !entry.archived && entry.cancellable === true && !entry.confirmed && !entry.unconfirmed
+}
 
 function CopyQueuedMessage({ entry, onCopy }: { entry: ComposerQueuedMessage; onCopy(text: string): Promise<boolean> }) {
   const [result, setResult] = useState<{text: string; accepted: boolean} | null>(null)
@@ -243,6 +248,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
         const launchCarried = entry.inputReceipt?.persistence === 'confirmed' && entry.inputReceipt.status === 'launch-carried'
         const continuation = queuedInputContinuationLabel(entry)
         const confirmed = entry.confirmed || launchCarried || historyConfirmed
+        const cancel = canCancelQueuedSend(entry)
         const canSend = !moveToDraft && !launchCarried && !entry.archived && !state.busy && editingId !== entry.id
         const diagnostic = selected ? queuedMessageDiagnostic(entry) : undefined
         const deliveryLabel = diagnostic ? presentMessageDeliveryFailure(diagnostic).title : state.label
@@ -273,12 +279,16 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
               <button key="up" type="button" className="composer-tool" disabled={Boolean(editingId) || state.busy || index===0 || queued[index-1]?.sending || queued[index-1]?.preparing} onClick={() => onMove(entry.id,'up')} title={query ? "Move up in the unfiltered queue" : "Move up"} aria-label="Move up"><ThemeActionMoveUpIcon size={14} /></button>
               <button key="down" type="button" className="composer-tool" disabled={Boolean(editingId) || state.busy || index===queued.length-1 || queued[index+1]?.sending || queued[index+1]?.preparing} onClick={() => onMove(entry.id,'down')} title={query ? "Move down in the unfiltered queue" : "Move down"} aria-label="Move down"><ThemeActionMoveDownIcon size={14} /></button>
             </> : null}
-            {onArchive ? <button key="archive" type="button" className="composer-tool" aria-label={entry.archived ? '恢复为待发' : '归档这条待发消息'}
-              title={entry.archived ? confirmed ? '原输入已有投递回执，可读取原记录；不能重新投递' : '恢复原条目，等待明确发送' : '归档原条目，保留原文和投递记录；不会撤回已经输入的内容'}
+            {onArchive ? <button key="archive" type="button" className={cancel ? 'composer-tool composer-tool--cancel-send' : 'composer-tool'}
+              aria-label={entry.archived ? '恢复为待发' : cancel ? '取消发送' : '归档这条待发消息'}
+              title={entry.archived ? confirmed ? '原输入已有投递回执，可读取原记录；不能重新投递' : '恢复原条目，等待明确发送'
+                : cancel ? '取消发送，原文保留在已归档' : '归档原条目，保留原文和投递记录；不会撤回已经输入的内容'}
               disabled={state.busy || Boolean(editingId) || Boolean(entry.archived && confirmed)} onClick={async () => {
                 setFailure(null)
-                try { await onArchive(entry.id,entry.text,!entry.archived) } catch(error) { setFailure({id:entry.id,text:entry.text,message:presentError(error)}) }
-              }}>{entry.archived ? <ThemeActionRestoreIcon size={14} /> : <ThemeActionArchiveIcon size={14} />}</button> : null}
+                try {
+                  await onArchive(entry.id, entry.text, cancel ? 'cancel' : !entry.archived)
+                } catch(error) { setFailure({id:entry.id,text:entry.text,message:presentError(error)}) }
+              }}>{entry.archived ? <ThemeActionRestoreIcon size={14} /> : cancel ? '取消发送' : <ThemeActionArchiveIcon size={14} />}</button> : null}
             {entry.archived && confirmed && onHistory ? <button key="history" type="button" className="composer-tool" aria-label="读取原记录" title="读取原记录" onClick={() => onHistory(entry.id)}><ReadIcon size={14} aria-hidden="true" /></button> : null}
         </>
         return <li key={entry.id} data-state={entry.status} data-operation-id={entry.id} data-archived={Boolean(entry.archived)}

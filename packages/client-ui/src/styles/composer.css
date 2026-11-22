@@ -169,6 +169,7 @@
 .composer-pending__actions button:hover:enabled::before { background: var(--surface-3); }
 .composer-pending__actions .composer-tool:hover:enabled { background: transparent; }
 .composer-pending__actions button > :is(svg, span) { position: relative; }
+.composer-pending__actions .composer-pending__cancel { width: auto; min-width: 24px; padding-inline: var(--sp-1); font: inherit; }
 .composer-pending__send:hover:enabled { color: var(--green-text); }
 .composer-pending__send:disabled { opacity: .4; cursor: default; }
 .composer-pending__copy[data-copy-state='copied'] { color: var(--success); }
@@ -233,6 +234,7 @@
 .composer-outbox__inline .log-turn__head > .log-turn__actions { flex-wrap: wrap; justify-content: flex-end; }
 .composer-outbox__inline .log-turn__head > .log-turn__actions > .composer-tool { display: inline-flex; align-items: center; justify-content: center; min-width: var(--sp-7); min-height: var(--sp-7); padding: var(--sp-1); }
 .composer-outbox__actions { margin-top: 0; }
+.composer-tool.composer-tool--cancel-send { width: auto; padding-inline: var(--sp-2); white-space: nowrap; }
 .composer-outbox [data-archived="true"] .composer-mailbox__row { color: var(--text-2); }
 .composer-pending__disclosure { padding: 0; border: 0; border-radius: 5px; background: transparent; cursor: pointer; touch-action: manipulation; }
 .composer-pending__disclosure:is(:hover, [aria-expanded='true']) { background: var(--surface-3); color: var(--text); }
