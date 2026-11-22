@@ -42,7 +42,7 @@ it('searches the full original catalogs and preserves all exact Agent locations 
   const agent = page.hits.find(hit => hit.kind === 'object' && hit.target.kind === 'agent')
   expect(agent).toMatchObject({ target: { hostId: 'local', sourceHostId: 'local', agentSessionId: f.session.agentSessionId }, locations: [{ reference: { groupId: 'group-one' } }, { reference: { groupId: 'group-two' } }] })
   const project = await f.rpc.call('app.search', { mode: 'metadata', query: 'original-project-1001' })
-  expect(project.hits).toContainEqual({ kind: 'object', target: { kind: 'project', hostId: 'local', projectId: 'original-project-1001' }, name: 'Project 1001', locations: [] })
+  expect(project.hits).toContainEqual({ kind: 'object', target: { kind: 'project', hostId: 'local', projectId: 'original-project-1001' }, name: 'Project 1001', locations: [], match: { tier: 3, field: 'identity', label: 'ID' } })
   const cli = await runCompiledObjectCli(['app', 'search', '--mode', 'metadata', '--query', 'original-native'], objectCliEnvironment(f.root))
   expect(cli.code, cli.stderr).toBe(0); expect(JSON.parse(cli.stdout).result.hits).toEqual(page.hits)
   for (const args of [['app', 'search', '--help'], ['app', '--help'], ['app', '--skill']]) {
@@ -257,5 +257,41 @@ it('enumerates current and previous native user messages and reopens their exact
   expect(partial.coverage).toMatchObject({ complete: false, completedSources: 1,
     unavailable: [{ source: 'native', hostId: 'local', agentSessionId, nativeSource: current }] })
   expect(f.execute).not.toHaveBeenCalled()
+  await f.noControls()
+})
+
+it('defaults history search to case-insensitive and honors explicit caseSensitive / --case-sensitive with cursor binding', async () => {
+  const f = await fixture(), agentSessionId = f.session.agentSessionId
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: f.captured(10, 'Deploy AlphaService now') })
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: f.captured(11, 'check alphaservice status') })
+
+  // Default (caseSensitive omitted/false): matches both cases
+  const insensitive = await f.rpc.call('app.search', { mode: 'history', query: 'ALPHASERVICE', hostId: 'local', agentSessionId, source: 'captured', limit: 1, scanLimit: 10 })
+  expect(insensitive.hits).toHaveLength(1)
+  expect(insensitive.nextCursor).toBeTypeOf('string')
+  const insensitiveAll = await f.rpc.call('app.search', { mode: 'history', query: 'ALPHASERVICE', hostId: 'local', agentSessionId, source: 'captured', limit: 10, scanLimit: 10 })
+  expect(insensitiveAll.hits).toHaveLength(2)
+
+  // Explicit caseSensitive: true matches only exact casing, and rejects cursor minted without caseSensitive
+  await expect(f.rpc.call('app.search', { mode: 'history', query: 'ALPHASERVICE', caseSensitive: true, hostId: 'local', agentSessionId, source: 'captured', limit: 1, scanLimit: 10, cursor: insensitive.nextCursor! })).rejects.toMatchObject({ code: 'AGENTMUX_SEARCH_SOURCE_CHANGED' })
+  const sensitiveMiss = await f.rpc.call('app.search', { mode: 'history', query: 'ALPHASERVICE', caseSensitive: true, hostId: 'local', agentSessionId, source: 'captured', scanLimit: 10 })
+  expect(sensitiveMiss.hits).toHaveLength(0)
+  const sensitiveHit = await f.rpc.call('app.search', { mode: 'history', query: 'AlphaService', caseSensitive: true, hostId: 'local', agentSessionId, source: 'captured', scanLimit: 10 })
+  expect(sensitiveHit.hits).toHaveLength(1)
+  expect(sensitiveHit.scope.caseSensitive).toBe(true)
+
+  // Compiled CLI exercises --case-sensitive for both app search and agent history, and exposes it in --help
+  const cliInsensitive = await runCompiledObjectCli(['app', 'search', '--mode', 'history', '--query', 'ALPHASERVICE', '--host', 'local', '--session', agentSessionId, '--source', 'captured', '--scan-limit', '10'], objectCliEnvironment(f.root))
+  expect(cliInsensitive.code, cliInsensitive.stderr).toBe(0)
+  expect(JSON.parse(cliInsensitive.stdout).result.hits).toHaveLength(2)
+  const cliSensitive = await runCompiledObjectCli(['app', 'search', '--mode', 'history', '--query', 'AlphaService', '--case-sensitive', '--host', 'local', '--session', agentSessionId, '--source', 'captured', '--scan-limit', '10'], objectCliEnvironment(f.root))
+  expect(cliSensitive.code, cliSensitive.stderr).toBe(0)
+  expect(JSON.parse(cliSensitive.stdout).result.hits).toHaveLength(1)
+  const histSensitive = await runCompiledObjectCli(['agent', 'history', '--host', 'local', '--session', agentSessionId, '--source', 'captured', '--kind', 'text', '--query', 'AlphaService', '--case-sensitive', '--scan-limit', '10'], objectCliEnvironment(f.root))
+  expect(histSensitive.code, histSensitive.stderr).toBe(0)
+  expect(JSON.parse(histSensitive.stdout).result.items).toHaveLength(1)
+  const help = await runCompiledObjectCli(['app', 'search', '--help'], objectCliEnvironment(f.root))
+  expect(help.code, help.stderr).toBe(0)
+  expect(help.stdout).toContain('--case-sensitive')
   await f.noControls()
 })

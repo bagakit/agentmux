@@ -92,4 +92,61 @@ describe('Core original-object metadata search', () => {
     input.catalog.regions[0]!.execution = { hostId: 'host-a', cwd: 'original-resource' }
     expect(searchAgentMuxMetadata(query, input).sessions).toEqual([{ hostId: 'host-a', agentSessionId: 'CaseAgent', kind: 'agent' }])
   })
+
+  it('ranks metadata deterministically across four relevance tiers, exposes match cues, and drops kind/opaque-ID substring noise', () => {
+    const opaqueSpaceId = JSON.stringify(['local', '/topics/mote-home'])
+    const opaqueZoneId = JSON.stringify([opaqueSpaceId, 'home'])
+    const input: AgentMuxSearchMetadata = {
+      sessions: [
+        { agentSessionId: 'ctx-only', hostId: 'host-a', kind: 'agent', title: 'Daily standup', text: ['Idle'], context: [{ label: 'Mote: Mote Hub', value: 'Mote Hub' }], identities: [] },
+        { agentSessionId: 'MoteExactId', hostId: 'host-a', kind: 'agent', title: 'Unrelated title', text: ['Working'], identities: ['MoteExactId'] },
+        { agentSessionId: 'activity-hit', hostId: 'host-a', kind: 'agent', title: 'Sync workflow', text: ['Reviewing Mote schedule'], identities: [] },
+        { agentSessionId: 'sub-title', hostId: 'host-a', kind: 'agent', title: 'Alpha Mote reviewer', text: ['Idle'], identities: [] },
+        { agentSessionId: 'prefix-title', hostId: 'host-a', kind: 'agent', title: 'Mote coordinator', text: ['Idle'], identities: [] },
+        { agentSessionId: 'exact-title', hostId: 'host-a', kind: 'agent', title: 'Mote', text: ['Idle'], identities: [] }
+      ],
+      sources: [],
+      projects: [],
+      catalog: {
+        spaces: [{ spaceId: opaqueSpaceId, kind: 'mote', name: 'Mote Space', hostId: 'host-a', directoryPath: '/topics/mote-home', projectId: null, topicId: 'launcher:pmo' }],
+        zones: [{ zoneId: opaqueZoneId, workspaceId: '__scratch__', kind: 'home', hostId: 'host-a', directoryPath: '/topics/mote-home', branch: null }],
+        bindings: [{ zoneId: opaqueZoneId, spaceId: opaqueSpaceId }],
+        tabs: [
+          { tabId: 'tab-1', zoneId: opaqueZoneId, workspaceId: '__scratch__', name: 'Dashboard', regionIds: ['reg-1'] },
+          { tabId: 'tab-2', zoneId: opaqueZoneId, workspaceId: '__scratch__', name: null, regionIds: ['reg-2'] },
+          { tabId: 'tab-3', zoneId: opaqueZoneId, workspaceId: '__scratch__', name: null, regionIds: ['reg-3'] }
+        ],
+        regions: [
+          { regionId: 'reg-1', tabId: 'tab-1', kind: 'browser', agentSessionId: null, runId: null, execution: null, browserId: 'br-1' },
+          { regionId: 'reg-2', tabId: 'tab-2', kind: 'file', agentSessionId: null, runId: null, execution: null, file: { workspaceId: '__scratch__', path: 'topic--launcher--pmo/MoteNotes.md', zoneRelativePath: 'MoteNotes.md' } },
+          { regionId: 'reg-3', tabId: 'tab-3', kind: 'agent', agentSessionId: 'exact-title', runId: 'run-1', execution: { hostId: 'host-a', cwd: '/topics/mote-home' } }
+        ],
+        locations: [
+          { spaceId: opaqueSpaceId, zoneId: opaqueZoneId, workspaceId: '__scratch__', displayWorkspaceId: '__scratch__', groupId: 'g1', tabId: 'tab-1', regionId: 'reg-1' },
+          { spaceId: opaqueSpaceId, zoneId: opaqueZoneId, workspaceId: '__scratch__', displayWorkspaceId: '__scratch__', groupId: 'g1', tabId: 'tab-2', regionId: 'reg-2' },
+          { spaceId: opaqueSpaceId, zoneId: opaqueZoneId, workspaceId: '__scratch__', displayWorkspaceId: '__scratch__', groupId: 'g1', tabId: 'tab-3', regionId: 'reg-3' }
+        ]
+      }
+    }
+    const ranked = searchAgentMuxMetadata('Mote', input)
+    expect(ranked.sessions.map(s => s.agentSessionId)).toEqual(['exact-title', 'prefix-title', 'sub-title', 'activity-hit', 'MoteExactId', 'ctx-only'])
+    expect(ranked.sessionMatches[JSON.stringify(['host-a', 'agent', 'exact-title'])]).toEqual({ tier: 1, field: 'title' })
+    expect(ranked.sessionMatches[JSON.stringify(['host-a', 'agent', 'activity-hit'])]).toEqual({ tier: 2, field: 'activity', label: 'Activity' })
+    expect(ranked.sessionMatches[JSON.stringify(['host-a', 'agent', 'MoteExactId'])]).toEqual({ tier: 3, field: 'identity', label: 'ID' })
+    expect(ranked.sessionMatches[JSON.stringify(['host-a', 'agent', 'ctx-only'])]).toEqual({ tier: 4, field: 'context', label: 'Mote: Mote Hub' })
+
+    // Exact title Agent ('Mote') -> prefix file ('MoteNotes.md') -> context-only browser ('Dashboard' inside Mote Space)
+    expect(ranked.locations.map(l => l.reference.regionId)).toEqual(['reg-3', 'reg-2', 'reg-1'])
+    expect(ranked.locations[0]!.match).toEqual({ tier: 1, field: 'title' })
+    expect(ranked.locations[1]!.match).toEqual({ tier: 1, field: 'title' })
+    expect(ranked.locations[2]!.match).toEqual({ tier: 4, field: 'context', label: 'Mote: Mote Space' })
+
+    // Plain-text queries must not match raw region.kind or substrings inside JSON opaque space/zone IDs
+    expect(searchAgentMuxMetadata('browser', input).locations).toEqual([])
+    expect(searchAgentMuxMetadata('file', input).locations).toEqual([])
+    expect(searchAgentMuxMetadata('local', input).locations).toEqual([])
+    // Exact full opaque Space/Zone IDs and typed amux:// links still match cleanly
+    expect(searchAgentMuxMetadata(opaqueSpaceId, input).locations).toHaveLength(3)
+    expect(searchAgentMuxMetadata(formatAmuxObjectLink({ kind: 'mote', spaceId: opaqueSpaceId }), input).locations).toHaveLength(3)
+  })
 })
