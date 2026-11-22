@@ -406,13 +406,13 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
     {stateService}
     {issue ? <p className="goals-service" role="status">{issue}</p> : null}
     {projection.nodes.length > 1 ? <div className="goal-plan__assignments" id={assignmentsId} hidden={!showAssignments}>
-      <nav aria-label="Task assignments">
+      {showAssignments ? <nav aria-label="Task assignments">
         {projection.nodes.map(item => <button key={item.node.id} type="button"
           aria-current={open === item.node.id ? 'true' : undefined} onClick={event => toggleNode(item, event.currentTarget)}>
           <GoalPlanMark item={item} /><strong>{item.node.title}</strong>
           <span className="goal-plan__assignment-fact"><NodeExecutor item={item} compact /><span>{goalPlanStateLabel(item)}</span></span>
         </button>)}
-      </nav>
+      </nav> : null}
     </div> : null}
     <div className="goal-plan__workbench">
     <div className="goal-plan__stage">

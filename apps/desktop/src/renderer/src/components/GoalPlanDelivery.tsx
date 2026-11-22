@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { compactReferenceId } from '@agentmux/client-ui/display-name'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { matchesGoalPlanReviewInput, parseGoalPlanReviewInput, type GoalPlanReview, type GoalPlanReviewInput } from '@agentmux/demand/goal-plan'
@@ -45,6 +45,7 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
   draft?: GoalPlanReviewDraft | undefined; onDraft(value: GoalPlanReviewDraft): void; previousDrafts: Readonly<Record<string, GoalPlanReviewDraft>>; onReadGoal(): void; onConfirmed(request: NonNullable<GoalPlanReviewDraft['request']>): void }) {
   const delegation = item.delegation, report = delegation?.report
   const current = draft ?? { command: item.node.check, result: '', evidence: '', note: '' }
+  const [showPrevious, setShowPrevious] = useState(false)
   const request = current.request, submitted = useRef(request), busy = useRef(false), requested = useRef(false), receipt = useRef<HTMLParagraphElement>(null)
   const recorded = originalReview(demand.plan?.reviews, request ?? submitted.current)
   useLayoutEffect(() => {
@@ -124,7 +125,8 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
       <div className="goal-delivery__byline">Report by {author}<span>Attempt {item.attempts}</span></div>
       {context}<GoalPlanThread delegation={delegation} />
     </details>
-    {previous.length ? <details className="goal-delivery__history"><summary>Previous attempts · {previous.length}</summary>{previous.map(attempt => <article key={attempt.operationId} data-goal-delivery-history={attempt.operationId}>
+    {previous.length ? <details className="goal-delivery__history" open={showPrevious} onToggle={event => setShowPrevious(event.currentTarget.open)}>
+      <summary>Previous attempts · {previous.length}</summary>{showPrevious ? previous.map(attempt => <article key={attempt.operationId} data-goal-delivery-history={attempt.operationId}>
       <PreviousAttemptAuthor attempt={attempt} /><DeliveryReport delegation={attempt} />
       {(demand.plan?.reviews ?? []).filter(review => review.delegationOperationId === attempt.operationId).map(review => <div key={review.operationId}>
         <p>{review.verdict === 'pass' ? 'Passed' : 'Changes requested'} by {review.reviewer.id}{review.note ? ` · ${review.note}` : ''}</p>
@@ -135,6 +137,6 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
         {previousDrafts[attempt.operationId]?.issue ? <p className="goals-service">{previousDrafts[attempt.operationId]!.issue}</p> : null}<Button type="button" onClick={onReadGoal}>Read original Goal</Button>
       </details> : null}
       <GoalPlanThread delegation={attempt} />
-    </article>)}</details> : null}
+    </article>) : null}</details> : null}
   </section>
 }
