@@ -27,7 +27,7 @@ export type ConversationReaderPort = {
   committedInput?: boolean
   /** Optional point proof over the acknowledged captured cut, independent of a writer. */
   capturedRecord?(query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>): Promise<AgentCapturedTimelinePage | undefined>
-  captured(input: AgentCapturedTimelineRead): Promise<AgentCapturedTimelinePage>
+  captured(input: AgentCapturedTimelineRead, signal?: AbortSignal): Promise<AgentCapturedTimelinePage>
   capturedOpening?(limit: number, signal?: AbortSignal): Promise<CapturedHistoryOpening>
   nativePage(cursor: string | undefined, limit: number, signal?: AbortSignal): Promise<NativeReadingPage>
   nativeCheckpoint(position?: 'beginning', snapshot?: 'scope' | 'range'): Promise<NativeConversationCheckpoint>
@@ -400,7 +400,7 @@ async function independentOpening(ref: ConversationRef, port: ConversationReader
   const cancel = () => controller.abort(port.signal?.reason)
   port.signal?.addEventListener('abort', cancel, { once: true })
   const signal = controller.signal
-  const originalPort = { ...port, signal, nativePage: (cursor: string | undefined, size: number) => port.nativePage(cursor, size, signal),
+  const originalPort = { ...port, signal, captured: (query: AgentCapturedTimelineRead) => port.captured(query, signal), nativePage: (cursor: string | undefined, size: number) => port.nativePage(cursor, size, signal),
     ...(port.capturedOpening ? { capturedOpening: (size: number) => port.capturedOpening!(size, signal) } : {}) }
   const page = async (source: ConversationSourceRef, position: Position, opening?: CapturedHistoryOpening): Promise<OpeningPage> => {
     const scope = { sources: [source] }
@@ -1093,7 +1093,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     state = { ...ref, version: 1, mode, scope: checkpoint.scope, checkpoint, ...(through ? {through} : {}), ...(source ? { changeSource: source } : {}),
       ...('recover' in input && input.recover ? { recover: input.recover } : {}), position: {} }
   } else if ('anchor' in input && input.anchor) state = { ...ref, version: 1, mode, scope: input.anchor.frontier.frontier.scope, checkpoint: input.anchor.frontier.frontier, anchor: input.anchor, position: {} }
-  else if (!locate && nativeSource(port).kind === 'native' && !('nativeSource' in input && input.nativeSource)) {
+  else if (!locate && nativeSource(port).kind === 'native') {
     first = await independentOpening(ref, port, input.limit ?? 30, committedInput)
     state = { ...ref, version: 1, mode, scope: first.scope, position: first.position, checkpoint: first.checkpoint }
   }

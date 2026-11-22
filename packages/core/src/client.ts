@@ -3771,8 +3771,8 @@ export class AgentMuxClient {
     parseConversationRef({ hostId: input.hostId, agentSessionId: input.agentSessionId })
     options.signal?.throwIfAborted()
     const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
-      !('record' in input && input.record) && !input.nativeSource ? this.store : undefined
-    const held = operation === 'inspect' && openingStore && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
+      !('record' in input && input.record) ? this.store : undefined
+    const held = operation === 'inspect' && openingStore && !('nativeSource' in input && input.nativeSource) && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
       ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal)
       : undefined
     const storedDescriptor = held?.descriptor ?? await this.historyDescriptor(input.agentSessionId, options.signal)
@@ -3810,11 +3810,13 @@ export class AgentMuxClient {
     return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
       ...(fileStore ? { capturedRecord: (query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>) =>
         fileStore[readCommittedCapturedRecord](input.agentSessionId, query, options.signal) } : {}),
-      captured: async query => {
+      captured: async (query, signal = options.signal) => {
         // The opening cut and its bounded page use the same original input
         // journal observation, including any uncertainty at that cut.
-        const cut = committedInput ? undefined : await readInputCut()
+        const cut = committedInput ? undefined : await readInputCut(signal)
+        signal?.throwIfAborted()
         const page = await this.store.readCapturedHistory(input.agentSessionId, query)
+        signal?.throwIfAborted()
         return { ...page, stream: applyInputCut(page.stream, cut) }
       },
       ...(openingStore ? { capturedOpening: async (limit: number, signal = options.signal) => {
