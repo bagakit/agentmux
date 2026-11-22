@@ -92,7 +92,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   active: boolean
   focusOccurrence?: { scheduleId: string; at: number } | undefined
   onOpenRule(scheduleId: string): void
-  onOpenDiscussion(record: ContinuousProgressLoop, occurrence: Pick<ScheduleHistoryEntry, 'agentSessionId'>): void
+  onOpenDiscussion(record: ContinuousProgressLoop, occurrence: Pick<Receipt, 'agentSessionId'>): void
 }) {
   const { from, to } = window
   // Read only the selected period. A new operation in that period refreshes
