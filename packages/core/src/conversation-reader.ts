@@ -217,8 +217,10 @@ async function discover(ref: ConversationRef, port: ConversationReaderPort, open
     return { scope: { sources: coverage.map(c => c.source) }, coverage,
       position: { capturedCut: { epoch: stream.epoch, sequence: stream.sequence, ...(stream.inputJournal ? { inputJournal: stream.inputJournal } : {}) } }, ...(opening ? { opening } : {}) }
   } catch (error) {
-    port.signal?.throwIfAborted(); coverage.push(unavailable({ kind: 'captured' }, error))
-    return { scope: { sources: coverage.map(c => c.source) }, coverage, position: { capturedBefore: null } }
+    port.signal?.throwIfAborted()
+    const failure = unavailable({ kind: 'captured' }, error)
+    coverage.push(failure)
+    return { scope: { sources: coverage.map(c => c.source) }, coverage, position: { capturedBefore: null, unavailable: [failure] } }
   }
 }
 export async function conversationCheckpoint(ref: ConversationRef, port: ConversationReaderPort, nativePosition?: 'beginning', nativeSnapshot?: 'scope' | 'range'): Promise<ConversationCheckpointPage> {
@@ -336,8 +338,10 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       after.unavailable = [...(after.unavailable ?? []).filter(value => value.source.kind !== 'captured'), failure]
     }
   }
-  for (let index = 0; index < coverage.length; index++) if (coverage[index]!.source.kind === 'native-unavailable' || coverage[index]!.source.kind === 'captured' && !state.position.capturedCut)
-    coverage[index] = unresolvedSourceCoverage(coverage[index]!.source)
+  for (const [index, current] of coverage.entries()) {
+    const unresolved = current.source.kind === 'native-unavailable' || current.source.kind === 'captured' && !state.position.capturedCut
+    if (unresolved && !current.gaps.length) coverage[index] = unresolvedSourceCoverage(current.source)
+  }
   return { rows, ...(nativePage ? { nativePage } : {}), batch: { index: 0, offset: 0, after, coverage, end: checkpoint,
     ...(capturedBodyGap ? { capturedBodyGap } : {}),
     more: native !== undefined && after.native !== null || !!state.position.capturedCut && after.capturedBefore !== null } }
