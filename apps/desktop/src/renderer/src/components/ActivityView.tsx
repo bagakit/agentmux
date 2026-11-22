@@ -562,7 +562,7 @@ export function ActivityView({
 
   const returnToLatest = (): void => {
     readAhead.cancel()
-    if (readingWindow.historical || readingWindow.newerOutside || readingWindow.held || readingWindow.error) {
+    if (readingWindow.historical || readingWindow.newerOutside || readingWindow.held || readingWindow.error || readingWindow.loadingEarlier) {
       readingWindow.showCurrent()
     } else jumpToLatest()
   }
@@ -630,11 +630,16 @@ export function ActivityView({
         syncTailPosition()
       } else setAtLoadedTail(isNearBottom(geometry))
       setShowJump(shouldShowJumpToLatest(followRef.current))
-      if (!programmatic && !layoutClamp && direction) requestReadingEdge(direction, el)
+      if (!programmatic && !layoutClamp && direction) {
+        // Returning to the loaded head supersedes an older page that may already
+        // have advanced the Core view. An accepted historical page still uses Newer.
+        if (direction > 0 && followRef.current.following && !readingWindow.historical && !readingWindow.held && readingWindow.loadingEarlier) returnToLatest()
+        else requestReadingEdge(direction, el)
+      }
     }
     el.addEventListener('scroll', handle, { passive: true })
     return () => el.removeEventListener('scroll', handle)
-  }, [feedEl, readingWindow.historical, readingWindow.loading, readingWindow.hasMore, readingWindow.hasNewer, readingWindow.error, readingWindow.coverageLoading, conversationReading?.enabled, readingEnabled])
+  }, [feedEl, readingWindow.historical, readingWindow.loading, readingWindow.hasMore, readingWindow.hasNewer, readingWindow.error, readingWindow.coverageLoading, readingWindow.loadingEarlier, conversationReading?.enabled, readingEnabled])
 
   // The frame's layout effect owns its pin. The shared BodyWork handles later mounted or resized bodies.
   useEffect(() => {
