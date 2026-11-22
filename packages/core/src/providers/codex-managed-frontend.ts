@@ -173,7 +173,7 @@ export async function readCodexConfigurationControl(context: Parameters<typeof o
 }
 
 /** Resolve exactly the endpoint retained by the launch owner before using its credential. */
-export async function originalCodexListener(context: Pick<Parameters<NonNullable<AgentProvider['observeTerminalFrontend']>>[0], 'nativeActor' | 'processId' | 'signal'>) {
+export async function originalCodexListener(context: Pick<Parameters<NonNullable<AgentProvider['observeTerminalFrontend']>>[0], 'nativeActor' | 'processId' | 'signal'>, unconfirmed: () => AgentMuxError = unavailable) {
   const { processId, nativeActor, signal } = context
   const birth = await nativeProcessBirth(processId, signal)
   let original: { processId: number; endpoint: string; birth: string }
@@ -182,22 +182,25 @@ export async function originalCodexListener(context: Pick<Parameters<NonNullable
     const control = await connect(context, 'read-listener', {}, packet => {
       const candidate = packet.listener as Partial<typeof original> | undefined
       if (!candidate || !Number.isSafeInteger(candidate.processId) || candidate.processId! <= 0 || typeof candidate.endpoint !== 'string' ||
-          !/^ws:\/\/127\.0\.0\.1:[1-9]\d*$/u.test(candidate.endpoint) || typeof candidate.birth !== 'string' || !candidate.birth) throw unavailable()
+          !/^ws:\/\/127\.0\.0\.1:[1-9]\d*$/u.test(candidate.endpoint) || typeof candidate.birth !== 'string' || !candidate.birth) throw unconfirmed()
       receipt = { processId: candidate.processId!, endpoint: candidate.endpoint, birth: candidate.birth }
-    }, () => {})
+    }, () => {}).catch(error => {
+      if (error instanceof AgentMuxError && error.code === 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED') throw unconfirmed()
+      throw error
+    })
     control.dispose()
-    if (!receipt) throw unavailable()
+    if (!receipt) throw unconfirmed()
     original = receipt
   } else {
     // Earlier retained actors have no listener receipt. Only their original unambiguous lookup is available.
     const listeners = await nativeProcessTcpListeners(processId, signal)
-    if (listeners.length !== 1) throw unavailable()
+    if (listeners.length !== 1) throw unconfirmed()
     original = { ...listeners[0]!, birth: await nativeProcessBirth(listeners[0]!.processId, signal) }
   }
   const assertCurrent = async (): Promise<void> => {
     const listeners = await nativeProcessTcpListeners(processId, signal)
     if (await nativeProcessBirth(processId, signal) !== birth || await nativeProcessBirth(original.processId, signal) !== original.birth ||
-        (!nativeActor.listenerControl && listeners.length !== 1) || !listeners.some(entry => entry.processId === original.processId && entry.endpoint === original.endpoint)) throw unavailable()
+        (!nativeActor.listenerControl && listeners.length !== 1) || !listeners.some(entry => entry.processId === original.processId && entry.endpoint === original.endpoint)) throw unconfirmed()
   }
   await assertCurrent()
   return { ...original, runBirth: birth, assertCurrent }

@@ -55,7 +55,7 @@ export const prepareCodexNativeInput: NonNullable<AgentProvider['prepareNativeIn
   if (!context.nativeActor) return await prepareCodexDurableQueueInput(context, target.allowIdleQueue ? { ...target, idleOnly: true } : target)
   if (target.providerId !== 'codex' || context.nativeActor.protocolId !== PROTOCOL_ID || target.idleOnly && target.expectedTurnId !== undefined) throw unavailable()
   const { processId, nativeActor, signal } = context
-  const listener = await originalCodexListener({ processId, nativeActor, signal })
+  const listener = await originalCodexListener({ processId, nativeActor, signal }, unavailable)
   const { request: call, dispose } = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_native_input')
   try {
     const assertPresent = async (): Promise<void> => {

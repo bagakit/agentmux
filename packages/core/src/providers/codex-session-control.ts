@@ -15,7 +15,7 @@ export async function connectCodexSessionControl(context: AgentProviderNativeInp
   if (!nativeActor || nativeActor.protocolId !== CODEX_NATIVE_INPUT_PROTOCOL || !nativeSessionId ||
       nativeHandle && (nativeHandle.kind !== 'provider' || nativeHandle.providerId !== 'codex' || nativeHandle.sessionId !== nativeSessionId)) throw unavailable()
   signal.throwIfAborted()
-  const listener = await originalCodexListener({ processId, nativeActor, signal })
+  const listener = await originalCodexListener({ processId, nativeActor, signal }, unavailable)
   const connection = await connectCodexNativeActor(listener.endpoint, nativeActor.token, signal, 'agentmux_native_input')
   let runtimeSessionId: string | undefined
   const readThread = async (): Promise<CodexControlledThread> => {
