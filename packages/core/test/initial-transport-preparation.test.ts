@@ -38,6 +38,7 @@ async function fixture(storePath?: string) {
   const template = new AgentProviderRegistry().get('codex')
   const { providerFork: _fork, nativeConversationInput: _nativeInput, asyncQuestionReply: _questionReply,
     followUpPrompts: _followUpPrompts, ...capabilities } = template.catalog.capabilities
+  let terminalComposer: 'empty' | undefined = 'empty'
   let source = 'source-1', pid = 123, cursor = 0, recheck = true, lostAck = false
   let verifyCount = 0, statusesAfterVerify = 0, finalStatusFault: string | undefined
   let finalVerify: ((count: number, context: AgentProviderPromptExecutionContext) => Promise<void>) | undefined
@@ -60,7 +61,7 @@ async function fixture(storePath?: string) {
     buildArgs: (_, args) => [...args], hook: { rules: [] }, terminalPromptRender: { frameStart: '\x1b[?2026h', frameEnd: '\x1b[?2026l', activeComposer: '>' },
     planPromptInput: (text, context) => ({ kind: 'render-then-submit', payload: text, renderedText: text, submit: '\r',
       ...(context?.execution === 'immediate' ? { prepare: { refresh: '\x1b[I', interrupt: '\x1b', endEvent: 'Interrupt' } } : {}) }),
-    readPromptExecutionEvidence: async () => ({ sourceId: source, id: 'initial', state: 'idle' }),
+    readPromptExecutionEvidence: async () => ({ sourceId: source, id: 'initial', state: 'idle', ...(terminalComposer ? { terminalComposer } : {}) }),
     verifyPromptExecutionTransport: async () => recheck,
     preparePromptExecutionTransport: preparation,
     inspectPromptExecution: snapshot => snapshot.lines[snapshot.cursor.row]?.text.trimEnd() === '>' ? 'idle' : 'unavailable' })
@@ -117,6 +118,7 @@ async function fixture(storePath?: string) {
   const submit = (signal?: AbortSignal, operationId = 'original-send') => client.submitAgentPrompt({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' },
     afterSubmissionId: null, operationId, prompt: 'ORIGINAL_BODY', execution: 'immediate', ...(signal ? { signal } : {}) })
   return { client, owner, store, provider, preparation, entered, release, writes, submit,
+    observeComposer: (value: typeof terminalComposer) => { terminalComposer = value },
     finalVerify: (hook: typeof finalVerify) => { finalVerify = hook },
     finalStatusFault: (kind: string) => { finalStatusFault = kind }, rawDuringFinalStatus: () => rawDuringFinalStatus,
     change: (kind: string) => { if (kind === 'source') source = 'source-other'; if (kind === 'pid') pid++; if (kind === 'cursor') cursor++;
@@ -125,6 +127,28 @@ async function fixture(storePath?: string) {
 }
 
 describe('original immediate transport preparation', () => {
+  it('retains a public submission across unknown composer evidence and rejoins the native receipt once', async () => {
+    const f = await fixture()
+    const display = vi.spyOn(f.provider, 'inspectPromptExecution').mockReturnValue('idle')
+    try {
+      f.release(); f.change('lost-ack')
+      await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
+      const original = (await f.store.readMetadata('prepare'))!.promptCompletionAdmission!
+      expect(original.frameRefresh?.acknowledged).toBe(false)
+      f.observeComposer(undefined)
+      await expect(f.submit(), 'a visible idle composer cannot release original input').rejects.toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
+      expect((await f.store.readMetadata('prepare'))!.terminalPromptSubmission, 'unknown native evidence cannot claim more input').toBeUndefined()
+      expect(f.writes.map(write => write.data)).toEqual(['\x1b[I'])
+      display.mockReturnValue('unavailable'); f.observeComposer('empty')
+      await f.submit()
+      const accepted = (await f.store.readMetadata('prepare'))!.promptCompletionAdmission!
+      expect(accepted.intent).toEqual(original.intent)
+      expect(accepted.frameRefresh).toMatchObject({ ...original.frameRefresh, acknowledged: true })
+      expect(f.writes.map(write => write.data)).toEqual(['\x1b[I', 'ORIGINAL_BODY', '\r'])
+      expect(display).not.toHaveBeenCalled()
+    } finally { await f.close() }
+  })
+
   it.each(['\x1b[?1;2c', '\x1b[1;1R'])('acknowledges preclaim protocol %j before the final verifier and original body complete', async reply => {
     const f = await fixture()
     let entered!: () => void, acknowledged!: () => void

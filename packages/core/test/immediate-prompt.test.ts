@@ -23,7 +23,9 @@ async function fixture(interrupt = '\x1b', endEvent = 'Interrupt', refresh?: str
   const registry = new AgentMuxAgentSessionRegistry(store)
   await registry.put(stored)
   const screen = new AgentTerminalScreen(100, 30)
+  let terminalComposer: 'empty' | 'occupied' = 'empty'
   const draw = async (text = '', busy = true) => {
+    terminalComposer = text ? 'occupied' : 'empty'
     const bytes = Buffer.from(`\x1b[?2026h\x1b[2J\x1b[10;1H${busy ? 'working' : 'idle'}\x1b[15;1H> ${text}\x1b[15;${3+text.length}H\x1b[?2026l`)
     await screen.write({ startByte: screen.throughByte, endByte: screen.throughByte + bytes.length, dataBytes: bytes })
   }
@@ -33,6 +35,7 @@ async function fixture(interrupt = '\x1b', endEvent = 'Interrupt', refresh?: str
   const capabilities = { ...template.catalog.capabilities }
   delete capabilities.providerFork // This execution fixture does not contribute a fork launcher.
   delete capabilities.nativeConversationInput
+  delete capabilities.followUpPrompts
   delete capabilities.asyncQuestionReply
   capabilities.providerResume = false
   capabilities.permission = 'none'
@@ -46,7 +49,7 @@ async function fixture(interrupt = '\x1b', endEvent = 'Interrupt', refresh?: str
     },
     readPromptExecutionEvidence: async () => {
       if (resizeDuringRead && screenEvidence.wait.mock.calls.length) { generation++; resizeDuringRead = false }
-      return native
+      return native && { ...native, terminalComposer }
     },
     inspectPromptExecution: snapshot => {
       const line = snapshot.lines[snapshot.cursor.row]
@@ -173,23 +176,22 @@ describe('explicit Provider-owned non-submitting refresh', () => {
    const settled = normalizeStoredAgentSession(f.registry.get('private-immediate'))
    expect(settled.promptCompletionAdmission!.frameRefresh).toMatchObject({ ...frozen.frameRefresh, acknowledged: true })
    expect(settled.terminalPromptSubmission!.prepare!.interrupt!.inputByteRange.startByte).toBe(Buffer.byteLength(refresh))
-   const finalWait = f.screenEvidence.wait.mock.calls.find(call => call[4].checkpointFrameFence && call[4].requireCompleteFrame)
-   expect(finalWait?.[4]).toMatchObject({ requireCompleteFrame: true, requireFrameAfterBoundary: true })
+   expect(settled.terminalPromptSubmission!.prepare!.barrierReceiptId).toBe('cancelled')
    await f.submit(); expect(f.writes).toHaveLength(4)
   } finally { f.screen.dispose() }
  })
- it('keeps a draft after refresh and permits ordinary input with its current condition', async () => {
+ it('keeps a native draft before refresh and permits ordinary input with its current condition', async () => {
   const f = await fixture('\x1b', 'Interrupt', '\x1b[I')
   try {
    await f.draw('UNAUTHORIZED_DRAFT', true)
-   await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
-   expect(f.writes).toEqual(['\x1b[I']); expect(f.screen.composerText('>')).toBe('UNAUTHORIZED_DRAFT')
-   expect(f.registry.get('private-immediate').promptCompletionAdmission!.frameRefresh!.acknowledged).toBe(true)
+   await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED' })
+   expect(f.writes).toEqual([]); expect(f.screen.composerText('>')).toBe('UNAUTHORIZED_DRAFT')
+   expect(f.registry.get('private-immediate').promptCompletionAdmission).toBeUndefined()
    await f.submit('default', 'ordinary', agentPromptCondition(f.registry.get('private-immediate')))
-   expect(f.writes).toEqual(['\x1b[I', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
+   expect(f.writes).toEqual(['ONLY_AUTHORIZED_MESSAGE', '\r'])
   } finally { f.screen.dispose() }
  })
- it('rejects changed geometry after refresh before emitting interrupt or owned payload', async () => {
+ it('retains the original native receipt and bytes across a layout change during refresh', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amux-actual-refresh-'))
   const database = join(root, 'sessions.sqlite')
   const f = await fixture('\x1b', 'Interrupt', '\x1b[I', new AgentMuxFileAgentSessionStore(database))
@@ -200,23 +202,18 @@ describe('explicit Provider-owned non-submitting refresh', () => {
     if(args[1].data === '\x1b[I' && f.screen.geometryRevision === 0) f.screen.resize(100, 30, f.screen.throughByte, 1)
     return result
    })
-   await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
-   expect(f.writes).toEqual(['\x1b[I'])
-   await f.submit(); expect(f.writes).toEqual(['\x1b[I', '\x1b[I', '\x1b', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
-   expect(f.registry.get('private-immediate').promptCompletionAdmission!.frameRefresh!.resizeRevision).toBe(1)
+   await f.submit()
+   expect(f.writes).toEqual(['\x1b[I', '\x1b', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
    const original = await f.store.readPromptAdmission('private-immediate', { runId: 'private-run' }, 'owned')
-   expect(original!.ptyRefreshHistory).toHaveLength(1)
-   expect(original!.ptyRefreshHistory![0]).toMatchObject({ acknowledged: true, resizeRevision: 0,
+   expect(original!.admission!.frameRefresh).toMatchObject({ acknowledged: true, resizeRevision: 0,
      nativeSourceId: 'private-native', inputByteRange: { startByte: 0, endByte: 3 } })
-   expect(original!.admission!.frameRefresh).toMatchObject({ acknowledged: true, resizeRevision: 1,
-     inputByteRange: { startByte: 3, endByte: 6 } })
    expect(original!.terminalPromptSubmission!.submit.acknowledged).toBe(true)
    const cold = await inspectPromptInSecondProcess(root, { kind: 'prompt', agentSessionId: 'private-immediate',
      expectedRun: { runId: 'private-run' }, submissionId: 'owned' }, database)
    expect(cold.readback.pid).not.toBe(process.pid)
    expect(cold.readback.record).toEqual(original)
    expect(cold.cli).toMatchObject({ ok: true, result: { record: original } })
-   expect(f.writes).toEqual(['\x1b[I', '\x1b[I', '\x1b', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
+   expect(f.writes).toEqual(['\x1b[I', '\x1b', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
   } finally { f.screen.dispose(); await rm(root, { recursive: true, force: true }) }
  })
  it('refuses automatic refresh authorization before any native input', async () => {
@@ -230,40 +227,22 @@ describe('explicit Provider-owned non-submitting refresh', () => {
 })
 
 
-it('rejects a public Runtime resize between native screen observation and admission', async () => {
- const f=await fixture('\x1b', 'Interrupt', '\x1b[I')
+it('keeps original native authorization across a concurrent terminal resize', async () => {
+ const f = await fixture('\x1b', 'Interrupt', '\x1b[I')
  try {
-  f.fault('external-resize'); await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
-  expect(f.writes).toEqual(['\x1b[I']); expect(f.registry.get('private-immediate').terminalPromptSubmission).toBeUndefined()
-  await f.submit('default','ordinary',agentPromptCondition(f.registry.get('private-immediate')))
-  expect(f.writes).toEqual(['\x1b[I', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
+  f.fault('external-resize'); await f.submit()
+  expect(f.writes).toEqual(['\x1b[I', '\x1b', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
+  expect(f.screenEvidence.generation()).toBeGreaterThan(0)
  } finally { f.screen.dispose() }
 })
-
-it('cold interruption recovery carries its durable geometry fence without a second refresh', async () => {
- const f=await fixture('\x1b', 'Interrupt', '\x1b[I')
- try {
-  f.fault('ack'); await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED' })
-  const frozen=f.registry.get('private-immediate')
-  f.screenEvidence.wait.mockImplementation(async (...args: Parameters<AgentScreenEvidenceStore['wait']>) => {
-   if(args[4].timeoutMessage==='Native interruption or empty composer is unconfirmed.') {
-    expect(args[4].checkpointFrameFence).toEqual({outputByte:frozen.terminalPromptSubmission!.outputCursorBytes,resizeRevision:frozen.promptCompletionAdmission!.frameRefresh!.resizeRevision})
-   }
-   if(!args[3](f.screen)) throw new AgentMuxError('private cold frame missing','AGENT_PROMPT_RENDER_TIMEOUT')
-   return f.screen.throughByte
-  })
-  f.restart(); await f.submit(); expect(f.writes).toEqual(['\x1b[I','\x1b','ONLY_AUTHORIZED_MESSAGE','\r'])
- } finally { f.screen.dispose() }
-})
-
 
 it('a different ordinary intent recovers lost harmless refresh ACK and preserves the original unsent intent', async () => {
  const f=await fixture('\x1b', 'Interrupt', '\x1b[I')
  try {
-  await f.draw('UNAUTHORIZED_DRAFT',true); f.fault('refresh-ack')
+  f.fault('refresh-ack')
   await expect(f.submit()).rejects.toMatchObject({code:'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED'})
   expect(f.registry.get('private-immediate').promptCompletionAdmission!.frameRefresh!.acknowledged).toBe(false)
-  f.restart(); await f.submit('default','ordinary',agentPromptCondition(f.registry.get('private-immediate')))
+  await f.draw('UNAUTHORIZED_DRAFT',true); f.restart(); await f.submit('default','ordinary',agentPromptCondition(f.registry.get('private-immediate')))
   expect(f.writes).toEqual(['\x1b[I','ONLY_AUTHORIZED_MESSAGE','\r'])
   expect(f.registry.get('private-immediate').terminalPromptSubmission!.submissionId).toBe('ordinary')
  } finally { f.screen.dispose() }
@@ -276,7 +255,7 @@ describe('retired Native writer declaration', () => {
   // abandoned authorization scheme. Their original bytes are retained in process
   // evidence; actual Native consumption and original draft safety have real tests.
   const template = new AgentProviderRegistry().get('codex')
-  const { providerFork: _fork, nativeConversationInput: _native, asyncQuestionReply: _question, ...capabilities } = template.catalog.capabilities
+  const { providerFork: _fork, nativeConversationInput: _native, asyncQuestionReply: _question, followUpPrompts: _followUp, ...capabilities } = template.catalog.capabilities
   expect(() => defineAgentProvider({ catalog: { ...template.catalog, id: 'no-native-port', resumeStrategy: { kind: 'none' }, capabilities: { ...capabilities, providerResume: false, permission: 'none', promptExecution: { immediate: 'native-steer' as never } }, hookStrategy: { kind: 'none' } },
     hook: { rules: [] }, buildArgs: (_prompt, args) => [...args],
     terminalPromptRender: { frameStart: '\x1b[?2026h', frameEnd: '\x1b[?2026l', activeComposer: '>' },
@@ -293,9 +272,21 @@ describe('retired Native writer declaration', () => {
    f.provider.catalog.capabilities.promptExecution = {immediate: 'terminal-submit'}
    // Only the new plan changes; the coordinator must consume the saved one.
    f.provider.planPromptInput = prompt => ({kind: 'render-then-submit',payload: prompt,renderedText: prompt,submit: '\r'})
+   const native = f.provider.readPromptExecutionEvidence!
+   const presentation = vi.spyOn(f.provider, 'inspectPromptExecution').mockReturnValue('idle')
+   f.provider.readPromptExecutionEvidence = async context => {
+    const { terminalComposer: _hidden, ...observed } = (await native(context))!
+    return observed
+   }
    f.restart()
+   const held = await f.submit().then(() => 'accepted', error => error.code)
+   expect(held, 'an idle screen cannot authorize unknown native composer evidence').toBe('AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED')
+   expect(f.writes).toEqual(['\x1b'])
+   f.provider.readPromptExecutionEvidence = native
+   presentation.mockReturnValue('unavailable')
    const resumed = await f.submit().then(() => true, error => error)
    expect(resumed).toBe(true)
+   expect(presentation).not.toHaveBeenCalled()
    expect(f.writes).toEqual(['\x1b', 'ONLY_AUTHORIZED_MESSAGE', '\r'])
    expect(f.registry.get('private-immediate').promptCompletionAdmission!.intent).toEqual(before)
    await expect(f.submit('default')).rejects.toMatchObject({code: 'AGENT_PROMPT_OPERATION_CONFLICT'})
