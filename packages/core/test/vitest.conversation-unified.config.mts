@@ -12,7 +12,7 @@ const changes: Record<string, [string, string, string]> = {
     '        await port.captured({ limit: 1 })\n        const page = await port.captured({ epoch: cut.epoch, afterSequence: cut.sequence, limit,'],
   'accept-different-captured-upper': ['packages/core/src/conversation-reader.ts', ' || (throughSequence !== undefined && stream.sequence !== throughSequence)', ''],
   'advance-before-complete-unit': ['packages/core/src/conversation-reader.ts', 'frontier: complete ? snapshot.checkpoint : state.checkpoint!', 'frontier: snapshot.checkpoint'],
-  'drop-accepted-window-contributions': ['packages/core/src/conversation-reader.ts', 'const accepted = loaded.rows, records = new Map(view.rows.map(record => [record.id, record]))', 'view.rows = []; const accepted = loaded.rows, records = new Map(view.rows.map(record => [record.id, record]))'],
+  'drop-accepted-window-contributions': ['packages/core/src/conversation-reader.ts', 'let indexed: Map<string, ConversationSourceRecord> | undefined', 'view.rows = []; let indexed: Map<string, ConversationSourceRecord> | undefined'],
   'trust-foreign-window-checkpoint': ['packages/core/src/conversation-changes.ts', 'checkpoint.sourceHostId !== source.hostId || !same(checkpoint.frontier.scope, accepted)', '!same(checkpoint.frontier.scope, accepted)'],
   'repeat-window-original': ['packages/core/src/conversation-changes.ts', 'eventIds.has(unit.event.id) || unit.records.some(record => recordIds.has(record.id))', 'false'],
   'evict-watched-window': ['packages/core/src/conversation-reader.ts', 'this.views.set(view.id, view); return view', 'this.views.set(view.id, view); if (this.views.size > 16) this.views.delete(this.views.keys().next().value!); return view'],
@@ -27,7 +27,7 @@ const changes: Record<string, [string, string, string]> = {
   'import-foreign-host-answer': ['packages/core/src/conversation-questions.ts', 'context?.sourceHostId === page.sourceHostId && context.agentSessionId', 'context?.agentSessionId'],
   'trust-invocation-claim': ['packages/core/src/conversation-changes.ts', "if (!same(relations.filter(relation => relation.kind === 'invocation-member'), records.flatMap(record => conversationInvocationMembers(record))))", 'if (false)'],
   'trust-event-role': ['packages/core/src/conversation-changes.ts', 'e.role !== conversationRecordRole(primary) || ', ''],
-  'cross-session-watch': ['packages/core/src/client-event-publisher.ts', 'this.timelineListeners.get(event.agentSessionId) ?? []', 'new Map([...this.timelineListeners.values()].flatMap(listeners => [...listeners]))'],
+  'cross-session-watch': ['packages/core/src/client-event-publisher.ts', 'this.conversationSourceListeners.get(sourceSession) ?? []', 'new Map([...this.conversationSourceListeners.values()].flatMap(listeners => [...listeners]))'],
   'forge-source-host-receipt': ['packages/core/src/client.ts', 'return { ...await this.store.loadTimeline(agentSessionId), sourceHostId: descriptor.hostId }', "return { ...await this.store.loadTimeline(agentSessionId), sourceHostId: 'local' }"],
   'drop-source-retry-position': ['packages/core/src/conversation-reader.ts', "coverage[coverage.findIndex(c => c.source.kind === 'native')] = failure;", "failure.gaps = failure.gaps.map(({ continuation: _missing, ...gap }) => gap); coverage[coverage.findIndex(c => c.source.kind === 'native')] = failure;"]
 }
