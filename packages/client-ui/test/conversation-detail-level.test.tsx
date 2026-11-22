@@ -24,13 +24,17 @@ function frame(items = [system, peer, answer], snapshots = [snapshot('snapshot',
 let host: HTMLDivElement, root: Root
 const platform: ClientUiPlatform = { copyText: async () => true, overlayContainer: () => document.body, bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
-afterEach(async () => { getSelection()?.removeAllRanges(); await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
+afterEach(async () => { await act(async () => { getSelection()?.removeAllRanges(); root.unmount() }); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 async function draw(level: ConversationDetailLevel, value = frame()) {
   await act(async () => root.render(<ClientUiProvider platform={{ ...platform, conversationDetailLevel: level }}><ConversationView sessionId={sid} executionHostId="local" {...value}
     renderProcess={props => <NativeProcessObservation {...props} compact />} /><textarea aria-label="Original draft" defaultValue="Unsent original" /></ClientUiProvider>))
 }
 function node(id: string) { const row = host.querySelector<HTMLElement>(`[data-native-record-id="${id}"],[data-timeline-id="${id}"]`); expect(row, id).not.toBeNull(); return row! }
 const shown = (node: Element) => !node.closest('[hidden],[inert]')
+async function openUsageProcess() {
+  const usage = [...host.querySelectorAll<HTMLButtonElement>('.wf-head')].find(head => head.textContent?.includes('输出 37 tokens'))!
+  if (usage.getAttribute('aria-expanded') === 'false') await act(async () => usage.click())
+}
 
 it('uses cumulative typed tiers while keeping exact diagnostics, permissions, unknown records and unique readable replies', () => {
   const value = frame([system, peer, answer, item('impostor', { title: 'token_usage_record task_complete agent_state' }),
@@ -50,8 +54,7 @@ it('switches the real shared consumer without hiding turn usage, deleting loaded
   expect(host.textContent).toContain('输出 37 tokens')
   // Unread raw bodies remain lazy. Explicitly read the original carrier before
   // asserting that later preference changes preserve its already-mounted nodes.
-  const usage = [...host.querySelectorAll<HTMLButtonElement>('.wf-head')].find(head => head.textContent?.includes('输出 37 tokens'))!
-  if (usage.getAttribute('aria-expanded') === 'false') await act(async () => usage.click())
+  await openUsageProcess()
   const systemRow = node('system'), peerRow = node('peer'), answerRow = node('answer'), draft = host.querySelector('textarea')!
   draft.value = 'Preserve private unsent edit'
   expect(shown(systemRow), 'raw-system-is-hidden-at-simple').toBe(false); expect(shown(peerRow)).toBe(false)
@@ -69,16 +72,51 @@ it('switches the real shared consumer without hiding turn usage, deleting loaded
   expect(reveal.getAttribute('aria-expanded')).toBe('true')
 })
 
-it('preserves an original open raw body and selected text when a preference would otherwise hide it', async () => {
-  const value = frame([system], [])
+it.each(['within a record', 'across the reader boundary'])('keeps selected raw detail %s when the preference changes', async scope => {
+  const value = frame([system, peer], [])
   await draw('system', value)
+  await openUsageProcess()
   const row = node('system'), head = row.querySelector<HTMLButtonElement>('[data-observation-step-id]')!
   await act(async () => head.click())
   const body = row.querySelector('.log-turn__body')!, text = body.querySelector('p')!.firstChild!
-  const range = document.createRange(); range.selectNodeContents(text)
+  const range = document.createRange()
+  range.selectNodeContents(text)
+  if (scope === 'across the reader boundary') {
+    const before = document.createTextNode('Outside reader')
+    host.prepend(before)
+    range.setStart(before, 0)
+  }
   await act(async () => { getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  const reader = host.querySelector('.conversation-native-thread')!
+  const queries = vi.spyOn(reader, 'querySelectorAll')
   await draw('simple', value)
   expect(shown(row), 'selected-original-remains-readable-after-tier-change').toBe(true)
+  expect(shown(node('peer'))).toBe(false)
   expect(row.querySelector('.log-turn__body')).toBe(body); expect(getSelection()!.getRangeAt(0)).toBe(range)
-  expect(range.startContainer).toBe(text); expect(getSelection()!.toString()).toContain('Original system')
+  expect(range.endContainer).toBe(text); expect(getSelection()!.toString()).toContain('Original system')
+  if (scope === 'within a record') {
+    expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]')).toHaveLength(0)
+  }
+})
+
+it('does no record enumeration for outside selection and keeps local keyboard focus', async () => {
+  const value = frame()
+  await draw('system', value)
+  await openUsageProcess()
+  const row = node('system')
+  const head = row.querySelector<HTMLButtonElement>('[data-observation-step-id]')!
+  const text = document.createTextNode('Outside reader')
+  host.append(text)
+  const range = document.createRange()
+  range.selectNodeContents(text)
+  await act(async () => { head.focus(); getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  const reader = host.querySelector('.conversation-native-thread')!
+  const queries = vi.spyOn(reader, 'querySelectorAll')
+  await draw('simple', value)
+  expect(document.activeElement).toBe(head)
+  expect(getSelection()!.getRangeAt(0)).toBe(range)
+  expect(shown(row)).toBe(true)
+  expect(shown(node('peer'))).toBe(false)
+  expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]'),
+    'outside selection must not enumerate reader records').toHaveLength(0)
 })

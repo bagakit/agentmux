@@ -114,7 +114,7 @@ it('changing the content of a fixed presentation slot does not recheck unchanged
   expect(thread.textContent).toContain('Updated adjacent control')
   expect(selection.getRangeAt(0)).toBe(range)
   expect(range.startContainer).toBe(text)
-  expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]')).toHaveLength(1)
+  expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]')).toHaveLength(0)
 })
 
 it('a held source failure remains an operation service error while displayed coverage stays with its accepted body', async () => {
