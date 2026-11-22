@@ -65,7 +65,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     } catch (error) { options?.signal?.throwIfAborted(); return unknown(error instanceof Error ? error.message : String(error)) }
   }
   private async relocationScope(root: NoteResource, options?: ReadOptions) {
-    const { result, documents } = await readNoteCorpusFiles(this.ports, { workspaceId: root.workspaceId, path: root.path }, options)
+    const { result, documents } = await readNoteCorpusFiles(this.ports, { workspaceId: root.workspaceId, path: root.path }, { ...options, expectedResource: root })
     const byPath = new Map<string, string>()
     const byId = new Map<string, NoteCorpusSource[]>()
     let issue = result.coverage.limited || result.coverage.issues.some(item => item.kind !== 'symlink')
@@ -184,9 +184,9 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     return parseNotebookResolveResult(await this.resolveUsing(state, input, read), input)
   }
   /** One write batch memoizes only its actual candidates; no graph scan or persistent relation cache. */
-  async resolvePending(state: NotebookState, pending: readonly PendingNoteWikiLink[], source?: { resource: NotebookPage['resource']; document: NoteFileDocument }): Promise<ReadonlyMap<string, NoteLinkTarget>> {
+  async resolvePending(state: NotebookState, pending: readonly PendingNoteWikiLink[], source?: { resource: NotebookPage['resource']; document: NoteFileDocument }, options?: NotebookReadOptions): Promise<ReadonlyMap<string, NoteLinkTarget>> {
     const reads = new Map<string, Promise<NoteRead>>()
-    const readRegistered = this.registeredReader(state)
+    const readRegistered = this.registeredReader(state, options)
     const read = (page: NotebookPage) => {
       const key = notebookFingerprint(page.resource)
       let promise = reads.get(key)

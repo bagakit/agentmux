@@ -111,7 +111,7 @@ export function createHostContent(options: {
     const workspace = (id: string) => { const matches = current.workspaces.filter(item => item.id === id); return matches.length === 1 ? matches[0] : undefined }
     const observation = new NotebookObservationOwner({ files, workspace, metadata: notebookStore,
       recoveryRoots: libraryId => selectedNoteRecoveryRoots(libraryId, current.noteRecoveryRoots) })
-    const writer = new NoteFileWriter(files, { state: () => notebookStore.read(), owner: observation }, notebookStore)
+    const writer = new NoteFileWriter(files, { state: () => notebookStore.read(), readLibrary: () => notebookStore.readLibrary(), owner: observation }, notebookStore)
     const guarded = <T>(owner: WorkspaceRecord, input: { path: string }, save: (workspace: WorkspaceRecord) => Promise<T>) => writeOriginalNoteResource(storage, owner, input, save)
     let shared: NoteSharedBlockOwner
     const publicFiles = new FileReadOwner({ effects,

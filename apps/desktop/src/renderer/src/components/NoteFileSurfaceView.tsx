@@ -206,7 +206,12 @@ export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId:
     {originalResource && sharedNote?.status === 'valid' && <RecallOpenLocation noteId={sharedNote.note.noteId} active={presentation.active}
       resource={{ hostId: originalResource.hostId, workspaceId: originalResource.id, workspacePath: originalResource.path, path: surface.path }}
       automatic={config?.notes?.autoConfirmMoves === true}
-      {...(dirty ? { onContinue: () => void useAppStore.getState().saveDocument(tabId, surface.regionId) } : {})} />}
+      {...(dirty ? { onContinue: () => {
+        const latest = useAppStore.getState(), held = latest.tabs[tabId]?.regions[surface.regionId], draft = latest.documents[key]
+        if (held?.kind === 'file' && held.workspaceId === surface.workspaceId && held.path === surface.path &&
+            draft?.revision === document.revision && draft.content === document.content)
+          void latest.saveDocument(tabId, surface.regionId)
+      } } : {})} />}
 
     {document.noteEditing?.shareCleanupIssue && <p className="note-knowledge-notice" role="status">{document.noteEditing.shareCleanupIssue.message}</p>}
     {document.noteEditing?.shareUndo ? <div className="note-knowledge-notice" role="status">{saving ? 'Saving this shared-reference removal…' : sharedUndoIssue && 'message' in sharedUndoIssue ? sharedUndoIssue.message : noteShareUndoRecoveryMessage(document.noteEditing)}

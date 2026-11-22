@@ -3620,6 +3620,19 @@ async function enqueueFileSave(
   const initialSurface = target ?? originalSourceFileSurface(useAppStore.getState(), tabId, regionId) ?? fileSurface(initialTab, regionId)
   if (!initialSurface) return
   const key = fileDocumentKey(initialSurface)
+  const documentAtRequest = useAppStore.getState().documents[key]
+  const location = documentAtRequest?.recallLocation
+  if (location) {
+    try {
+      const { libraryId, state } = await api.notebooks.readLibrary()
+      const page = state.pages[location.noteId]
+      if (libraryId !== location.libraryId || !page || !sameNoteResource(page.resource, location.to)) {
+        useAppStore.getState().reportError(new Error('Update this Note’s file location before saving. Your draft is kept.'))
+        return
+      }
+    } catch (error) { useAppStore.getState().reportError(error); return }
+    if (useAppStore.getState().documents[key] !== documentAtRequest) return
+  }
   // An older Main sharing request keeps its own complete recovery packet. It cannot
   // occupy the current Source text-save slot or become that Source's receipt.
   useAppStore.setState(state => {
@@ -12628,24 +12641,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
   },
   async saveDocument(tabId, regionId) {
-    const state = get(), view = fileSurface(state.tabs[tabId], regionId)
-    if (view && state.recallNoteId && knowledgeSurfacePresented(state.mainSurface, 'recall')) {
-      const key = fileDocumentKey(view), document = state.documents[key], page = useNotebookLibrary.getState().state?.pages[state.recallNoteId]
-      const workspace = state.config?.workspaces.find(item => item.id === view.workspaceId)
-      if (document && !document.readSource && workspace && page && readNoteMarkdownHeader(document.content).noteId === page.noteId) {
-        const resource = { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: view.path }
-        if (!sameNoteResource(page.resource, resource)) {
-          try {
-            const { observeRecallLocation } = await import('./lib/recall-location-review')
-            if (await observeRecallLocation(page.noteId, resource)) {
-              get().reportError(new Error('Update this Note’s file location before saving. Your draft is kept.'))
-              return
-            }
-          } catch (error) { get().reportError(error); return }
-          if (get().documents[key] !== document || fileSurface(get().tabs[tabId], regionId) !== view) return
-        }
-      }
-    }
     await enqueueFileSave(tabId, false, regionId)
   },
   async overwriteDocument(tabId, regionId) {

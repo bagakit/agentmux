@@ -4,6 +4,7 @@ import { noteContentInCatalogScope } from '@agentmux/core/notebook-observation'
 import { fileNavigationSelection, useAppStore, watchFileNavigation } from '../store'
 import { changeNotebook, notebookPageResourceMatches, sameNoteResource } from './notebook-library'
 import { api } from './api'
+import { recallObservedLocation, rememberRecallLocation } from './recall-location-review'
 import { spatialCatalog, zoneContext } from './space-agent-control'
 import { scratchTopicsForConfig, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 import { noteResourceReadParams } from './note-history-target'
@@ -61,7 +62,10 @@ export async function openNotebookPage(page: NotePageTarget, onSelectReference?:
     if (observed.libraryId !== libraryId || observed.actualNoteId !== page.noteId || !noteContentInCatalogScope(state, observed))
       throw unconfirmed()
     const destination = resolveNotebookPageWorkface({ ...page, resource: observed.resource })
-    return openNotebookFile(destination, selected(destination), selectedReference, target, origin, signal)
+    const location = recallObservedLocation(libraryId, observed)
+    const opened = await openNotebookFile(destination, selected(destination), selectedReference, target, origin, signal)
+    if (opened && location) rememberRecallLocation(location)
+    return opened
   })
 }
 

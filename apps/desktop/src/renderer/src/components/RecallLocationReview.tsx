@@ -3,14 +3,14 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
 import { api } from '../lib/api'
 import { sameNoteResource, useNotebookLibrary } from '../lib/notebook-library'
-import { confirmRecallLocation, observeRecallLocation, recallObservedLocation, type RecallLocation } from '../lib/recall-location-review'
+import { confirmRecallLocation, observeRecallLocation, recallObservedLocation, rememberRecallLocation, type RecallLocation } from '../lib/recall-location-review'
 
 function locationText(resource: NoteResource) {
   return `${resource.hostId} · ${resource.workspacePath}/${resource.path}`
 }
 
 function LocationDetails({ location }: { location: RecallLocation }) {
-  return <dl><dt>Registered</dt><dd><code>{locationText(location.from)}</code></dd>
+  return <dl style={{ overflowWrap: 'anywhere' }}><dt>Registered</dt><dd><code>{locationText(location.from)}</code></dd>
     <dt>Found</dt><dd><code>{locationText(location.to)}</code></dd></dl>
 }
 
@@ -28,6 +28,7 @@ export function RecallOpenLocation({ noteId, resource, active, automatic, onCont
     const controller = new AbortController()
     void observeRecallLocation(noteId, { hostId, workspaceId, workspacePath, path }, controller.signal).then(async location => {
       if (controller.signal.aborted || !location) return
+      rememberRecallLocation(location)
       setResult({ key, location })
       if (automatic) {
         try { await confirmRecallLocation(location) }
@@ -72,7 +73,8 @@ export function RecallLocationReview() {
         return location ? [{ location, title: snapshot.catalog.pages[location.noteId]?.title ?? location.noteId }] : []
       })
       setRows(rows); setSelection(rows.map(row => row.location.noteId)); setOutcomes({}); setReady(true)
-      if (snapshot.graph.completeness !== 'complete') setIssue('Some original files could not be confirmed. Check their locations before making changes.')
+      if (snapshot.graph.observations.some(original => original.status !== 'read'))
+        setIssue('Some original files could not be confirmed. Check those locations separately.')
     } catch (error) { setIssue(presentError(error)) }
     finally { setBusy(false) }
   }
@@ -90,13 +92,13 @@ export function RecallLocationReview() {
     {issue && <p role="status">{issue}</p>}
     {ready && !rows.length && <p role="status">No file moves confirmed in this check.</p>}
     {rows.length ? <>
-      <ul>{rows.map(({ location, title }) => <li key={location.noteId}>
+      <button type="button" className="note-text-button" disabled={busy || !selection.some(id => !outcomes[id])} onClick={() => void confirmChecked()}>Update selected locations</button>
+      <ul style={{ overflowY: 'auto', maxHeight: 'min(22rem, 34vh)' }}>{rows.map(({ location, title }) => <li key={location.noteId}>
         <label><input type="checkbox" checked={selection.includes(location.noteId)} disabled={busy || !!outcomes[location.noteId]}
           onChange={event => setSelection(ids => event.target.checked ? [...ids, location.noteId] : ids.filter(id => id !== location.noteId))} /> {title}</label>
         {outcomes[location.noteId] && <span role="status">{outcomes[location.noteId]}</span>}
         <details><summary>File locations</summary><LocationDetails location={location} /></details>
       </li>)}</ul>
-      <button type="button" className="note-text-button" disabled={busy || !selection.some(id => !outcomes[id])} onClick={() => void confirmChecked()}>Update selected locations</button>
     </> : null}
   </details>
 }

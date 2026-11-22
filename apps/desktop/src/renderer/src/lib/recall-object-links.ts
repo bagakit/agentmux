@@ -2,6 +2,7 @@ import { formatAmuxObjectLink, type AmuxRecallLinkTarget, type ScopedAmuxRecallL
 import { DEFAULT_NOTEBOOK_ID, type NoteResource } from '@agentmux/core/notebook-catalog'
 import { noteContentInCatalogScope } from '@agentmux/core/notebook-observation'
 import { api } from './api'
+import { recallObservedLocation, rememberRecallLocation } from './recall-location-review'
 import { copyTextToClipboard } from './clipboard-copy'
 import { sameNoteResource, useNotebookLibrary } from './notebook-library'
 import { openNotebookFile, resolveNotebookPageWorkface } from './recall-notebooks'
@@ -31,7 +32,7 @@ export async function locateRecallLink(target: ScopedAmuxRecallLinkTarget, signa
     throw new Error('The original Note location could not be confirmed. Refresh its Notebook and reopen this link.')
   useNotebookLibrary.setState({ state: catalog, issue: null })
   return resolveNotebookPageWorkface({ noteId: target.noteId, resource: observed.resource,
-    notebookId: page?.notebookId ?? DEFAULT_NOTEBOOK_ID, ...(page?.workface ? { workface: page.workface } : {}) })
+    recallLocation: recallObservedLocation(libraryId, observed), notebookId: page?.notebookId ?? DEFAULT_NOTEBOOK_ID, ...(page?.workface ? { workface: page.workface } : {}) })
 }
 
 export async function openLocatedRecallLink(target: ScopedAmuxRecallLinkTarget, page: Awaited<ReturnType<typeof locateRecallLink>>, signal?: AbortSignal) {
@@ -42,6 +43,7 @@ export async function openLocatedRecallLink(target: ScopedAmuxRecallLinkTarget, 
   const block = target.blockId === undefined ? undefined : { noteId: target.noteId, blockId: target.blockId }
   if (!await openNotebookFile(page, undefined, undefined, block, undefined, signal))
     throw new Error('The original Recall reading position was not opened.')
+  if (page.recallLocation) rememberRecallLocation(page.recallLocation)
 }
 
 export async function copyRecallLink(noteId: string, blockId: string | undefined, original: NoteResource) {

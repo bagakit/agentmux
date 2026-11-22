@@ -573,7 +573,17 @@ export const ORIGINAL_FILE_HOST_CHANGED = {
   message: 'The original SSH connection changed. Restore it in Settings to check this file.'
 } as const
 
+/** Evidence retained with a recovered Recall draft until its catalog address is confirmed. */
+export type RecallLocation = {
+  libraryId: string
+  noteId: string
+  from: import('@agentmux/core/notebook-catalog').NoteResource
+  to: import('@agentmux/core/notebook-catalog').NoteResource
+  revision: string
+}
+
 export type FileDocument = {
+  recallLocation?: RecallLocation
   /** The attached Main file can be re-read but cannot receive external-change notifications. */
   manualObservation?: { hostId: string; workspacePath: string; sshTarget?: WorkspaceSshFileTarget }
   /** Original Source binding acquired by a complete read; physical provenance is readIdentity. */

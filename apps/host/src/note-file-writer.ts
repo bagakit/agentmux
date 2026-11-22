@@ -9,7 +9,7 @@ import type { WorkspaceFileReadResult, WorkspaceFileWriteInput, WorkspaceFileWri
 import type { WorkspaceFiles } from './content-types.js'
 
 import { prepareNoteWikiLinks, bindNoteWikiLink } from '@agentmux/client-ui/note/note-wikilinks'
-import { NOTEBOOK_JOURNAL_SLOT_OCCUPIED, notebookJournalCandidates, type NotebookState } from '@agentmux/core/notebook-catalog'
+import { NOTEBOOK_JOURNAL_SLOT_OCCUPIED, notebookJournalCandidates, type NotebookLibrarySnapshot, type NotebookState } from '@agentmux/core/notebook-catalog'
 import type { NotebookObservationOwner } from './notebook-observation-owner.js'
 import type { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import type { NoteProvenanceSnapshot, NoteBlockProvenance } from '@agentmux/core/note-provenance'
@@ -33,7 +33,7 @@ function blockMetadata(note: NoteDocument): Record<string, NoteBlockProvenance> 
 /** The original Files writer, enriched with Note metadata; neither a content store nor a new save lane. */
 export class NoteFileWriter {
   constructor(private readonly files: Pick<WorkspaceFiles, 'read' | 'write'>,
-    private readonly links?: { state(): Promise<NotebookState>; owner: NotebookObservationOwner },
+    private readonly links?: { state(): Promise<NotebookState>; readLibrary?(): Promise<NotebookLibrarySnapshot>; owner: NotebookObservationOwner },
     private readonly metadata?: Pick<AgentMuxNotebookStore, 'readProvenance' | 'recordProvenance'> & Partial<Pick<AgentMuxNotebookStore, 'readHistory' | 'recordHistory' | 'readHistoryOperation' | 'read' | 'refreshFileTitle' | 'readHistoryBatch' | 'runWithWriteLease'>>) {}
   async history(workspace: WorkspaceRecord, input: Omit<NoteHistoryQuery, 'resource'> & { path: string }) {
     if (!this.metadata?.readHistory) throw new Error('The original Note history owner is unavailable. Original files remain available.')
@@ -217,10 +217,11 @@ export class NoteFileWriter {
       let linked = prepared.note
       if (prepared.pending.length && this.links) {
         try {
-          const targets = await this.links.owner.resolvePending(await this.links.state(), prepared.pending, {
+          const library = await this.links.readLibrary?.()
+          const targets = await this.links.owner.resolvePending(library?.state ?? await this.links.state(), prepared.pending, {
             resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: input.path },
             document: { path: input.path, content: serializeNoteDocument(prepared.note), revision: input.expectedRevision ?? 'pending-create' }
-          })
+          }, library?.libraryId ? { libraryId: library.libraryId } : undefined)
           for (const link of prepared.pending) { const target = targets.get(link.referenceId); if (target) linked = bindNoteWikiLink(linked, { referenceId: link.referenceId, text: link.text, target }) }
         } catch { /* Name observation cannot take away saving; structured unbound queries are retained. */ }
       }

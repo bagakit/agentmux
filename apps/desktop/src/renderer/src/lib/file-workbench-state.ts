@@ -567,7 +567,7 @@ export function reduceDocumentRead(
   return {
     ...state,
     documentObservationGenerations,
-    documents: { ...state.documents, [key]: { ...result.document, ...(result.document.legacyMainNote ?? current.legacyMainNote ? { legacyMainNote: result.document.legacyMainNote ?? current.legacyMainNote } : {}), ...(current.noteConversion ? { noteConversion: current.noteConversion } : {}),
+    documents: { ...state.documents, [key]: { ...result.document, ...(current.recallLocation ? { recallLocation: current.recallLocation } : {}), ...(result.document.legacyMainNote ?? current.legacyMainNote ? { legacyMainNote: result.document.legacyMainNote ?? current.legacyMainNote } : {}), ...(current.noteConversion ? { noteConversion: current.noteConversion } : {}),
       ...(current.noteEditing?.receipt ? { noteEditing: { receipt: current.noteEditing.receipt } } : {}) } },
     dirtyDocuments: { ...state.dirtyDocuments, [key]: false },
     documentGenerations: { ...state.documentGenerations, [key]: (state.documentGenerations[key] ?? 0) + 1 },
@@ -582,7 +582,7 @@ export function reduceDocumentReloaded(state: FileWorkbenchState, workspaceId: s
     ...state,
     ...(state.dirtyDocuments[key] ? { retainedDocumentDrafts: { ...state.retainedDocumentDrafts,
       [key]: [...state.retainedDocumentDrafts?.[key] ?? [], state.documents[key]!] } } : {}),
-    documents: { ...state.documents, [key]: { ...document, ...(state.documents[key]?.noteConversion ? { noteConversion: state.documents[key]!.noteConversion } : {}), ...(state.documents[key]?.noteEditing?.share || state.documents[key]?.noteEditing?.shareUndo ? { noteEditing: { ...document.noteEditing,
+    documents: { ...state.documents, [key]: { ...document, ...(state.documents[key]?.recallLocation ? { recallLocation: state.documents[key]!.recallLocation } : {}), ...(state.documents[key]?.noteConversion ? { noteConversion: state.documents[key]!.noteConversion } : {}), ...(state.documents[key]?.noteEditing?.share || state.documents[key]?.noteEditing?.shareUndo ? { noteEditing: { ...document.noteEditing,
       ...(state.documents[key]?.noteEditing?.share ? { share: state.documents[key]!.noteEditing!.share } : {}), ...(state.documents[key]?.noteEditing?.shareUndo ? { shareUndo: state.documents[key]!.noteEditing!.shareUndo } : {}) } } : {}) } },
     dirtyDocuments: { ...state.dirtyDocuments, [key]: false },
     documentGenerations: { ...state.documentGenerations, [key]: (state.documentGenerations[key] ?? 0) + 1 },

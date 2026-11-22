@@ -32,7 +32,7 @@ export async function readNoteCorpusSources(ports: CorpusPorts, params: NoteCorp
 }
 
 /** Original bytes and traversal coverage before deriving content and relationship indexes. */
-export async function readNoteCorpusFiles(ports: CorpusPorts, params: NoteCorpusParams, options?: { signal?: AbortSignal }): Promise<{ result: NoteCorpusResult; documents: NoteCorpusSource[] }> {
+export async function readNoteCorpusFiles(ports: CorpusPorts, params: NoteCorpusParams, options?: { signal?: AbortSignal; expectedResource?: NoteResource }): Promise<{ result: NoteCorpusResult; documents: NoteCorpusSource[] }> {
   const input = parseNoteCorpusParams(params), signal = options?.signal
   const workspace = ports.workspace(input.workspaceId)
   const maxFiles = input.maxFiles ?? 200, maxDirectories = input.maxDirectories ?? 200, maxBytes = input.maxBytes ?? 4 * 1024 * 1024
@@ -43,6 +43,11 @@ export async function readNoteCorpusFiles(ports: CorpusPorts, params: NoteCorpus
   }
   const issue = (path: string, kind: NoteCorpusResult['coverage']['issues'][number]['kind'], message: string) => result.coverage.issues.push({ path, kind, message })
   signal?.throwIfAborted()
+  const expected = options?.expectedResource
+  if (expected && (!workspace || workspace.hostId !== expected.hostId || workspace.id !== expected.workspaceId || workspace.path !== expected.workspacePath || input.path !== expected.path)) {
+    issue(input.path, 'mapping', 'The selected recovery directory no longer maps to its original Host and path.')
+    return { result, documents: [] }
+  }
   if (!workspace || !ports.files.readDirectory) {
     issue(input.path, 'mapping', 'The exact original Workspace directory reader is unavailable. Its catalog, files and Agents are unchanged.')
     return { result, documents: [] }
