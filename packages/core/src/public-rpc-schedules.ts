@@ -27,10 +27,8 @@ export type ScheduleOccurrenceChange =
   | { kind: 'restore' }
 export type ScheduleOccurrenceEdit = ScheduleMutation & { originalAt: number; change: ScheduleOccurrenceChange }
 
-export function scheduleMatchesOccurrenceEdit(schedule: ContinuousProgressLoop, edit: ScheduleOccurrenceEdit): boolean {
-  const saved = schedule.occurrenceOverrides?.lastEdit
-  return schedule.loopId === edit.scheduleId && schedule.revision === edit.expectedRevision + 1 &&
-    saved?.operationId === edit.operationId && saved.digest === continuousProgressRequestDigest(edit)
+export function scheduleMatchesOccurrenceEdit(saved: ScheduleOccurrenceEdit | undefined, edit: ScheduleOccurrenceEdit): boolean {
+  return saved !== undefined && continuousProgressRequestDigest(saved) === continuousProgressRequestDigest(edit)
 }
 
 export type ScheduleScope = Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>
@@ -216,10 +214,10 @@ export type ScheduleResultMap = {
   'schedule.catalog': { definitions: ScheduleCatalogEntry[]; issues: string[]; executionScope: 'connected-host' }
   'schedule.subscribe': ScheduleReceipt
   'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host'; moteScope?: MoteScheduleScope; selfScope?: ScheduleSelfScope; nextCursor?: string }
-  'schedule.inspect': { schedule: ContinuousProgressLoop | null; executionScope: 'connected-host'; input?: ContinuousProgressInputReading }
+  'schedule.inspect': { schedule: ContinuousProgressLoop | null; executionScope: 'connected-host'; input?: ContinuousProgressInputReading; occurrenceEdit?: ScheduleOccurrenceEdit }
   'schedule.history': ScheduleHistoryPage
   'schedule.create': ScheduleReceipt
-  'schedule.occurrence.edit': ScheduleReceipt
+  'schedule.occurrence.edit': ScheduleReceipt & { occurrenceEdit: ScheduleOccurrenceEdit }
   'schedule.update': ScheduleReceipt
   'schedule.pause': ScheduleReceipt
   'schedule.resume': ScheduleReceipt
@@ -304,15 +302,7 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
   if (method === 'schedule.result.read') return parseScheduleOccurrenceReference(value, code) as ScheduleParamsMap[M]
   if (method === 'schedule.result.publish') return parseScheduleResultPublish(value, code) as ScheduleParamsMap[M]
   if (method === 'schedule.catalog') return rpcRecord(value, [], code) as ScheduleParamsMap[M]
-  if (method === 'schedule.occurrence.edit') {
-    const p = rpcRecord(value, ['scheduleId','expectedRevision','operationId','originalAt','change'], code)
-    string(p.scheduleId, code); string(p.operationId, code); integer(p.expectedRevision, code, 1)
-    occurrenceTime(p.originalAt, code)
-    const change = rpcRecord(p.change, ['kind','at'], code)
-    if (change.kind === 'move') occurrenceTime(change.at, code)
-    else if ((change.kind !== 'skip' && change.kind !== 'restore') || change.at !== undefined) invalid('Choose one occurrence change.', code)
-    return p as ScheduleParamsMap[M]
-  }
+  if (method === 'schedule.occurrence.edit') return parseOccurrenceEdit(value, code) as ScheduleParamsMap[M]
   if (method === 'schedule.subscribe') {
     const p = rpcRecord(value, ['definition', 'target', 'mote', 'timing', 'operationId', 'inputEpoch'], code)
     parseScheduleDestination(p, code)
@@ -352,6 +342,15 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
 function occurrenceTime(value: unknown, code: string): asserts value is number {
   integer(value, code)
   if (!Number.isFinite(new Date(value).getTime())) invalid('The original occurrence time is not representable.', code)
+}
+function parseOccurrenceEdit(value: unknown, code: string): ScheduleOccurrenceEdit {
+  const p = rpcRecord(value, ['scheduleId','expectedRevision','operationId','originalAt','change'], code)
+  string(p.scheduleId, code); string(p.operationId, code); integer(p.expectedRevision, code, 1)
+  occurrenceTime(p.originalAt, code)
+  const change = rpcRecord(p.change, ['kind','at'], code)
+  if (change.kind === 'move') occurrenceTime(change.at, code)
+  else if ((change.kind !== 'skip' && change.kind !== 'restore') || change.at !== undefined) invalid('Choose one occurrence change.', code)
+  return p as ScheduleOccurrenceEdit
 }
 export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   const code = 'CONTROL_PROTOCOL_ERROR'
@@ -438,7 +437,7 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   }
   if (p.occurrenceOverrides !== undefined) {
     if (!supportsScheduleOccurrenceOverrides(p as unknown as ContinuousProgressLoop)) invalid('Occurrence changes require an editable repeating arrangement.', code)
-    const overrides = rpcRecord(p.occurrenceOverrides, ['anchorAt','entries','lastEdit'], code)
+    const overrides = rpcRecord(p.occurrenceOverrides, ['anchorAt','entries'], code)
     occurrenceTime(overrides.anchorAt, code)
     if (!Array.isArray(overrides.entries)) invalid('Occurrence changes must be a list.', code)
     const original = new Set<number>(), moved = new Set<number>()
@@ -452,9 +451,6 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
       if (moved.has(edit.at)) invalid('Two occurrences moved to the same time.', code)
       moved.add(edit.at)
     }
-    const saved = rpcRecord(overrides.lastEdit, ['operationId','digest','expectedRevision'], code)
-    string(saved.operationId, code); integer(saved.expectedRevision, code, 1)
-    if (typeof saved.digest !== 'string' || !/^[a-f0-9]{64}$/u.test(saved.digest)) invalid('The original occurrence change receipt is invalid.', code)
   }
   if (p.pendingCompletion !== undefined) {
     const claim = rpcRecord(p.pendingCompletion, ['id','operationId','condition','inputByte','prompt','agentMuxNote','futureIntent','restoredFrom'], code)
@@ -510,7 +506,8 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
     catalog.issues.forEach(issue => string(issue, code))
     return { ...catalog, definitions } as ScheduleResultMap[M]
   }
-  const p = { ...rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope','nextCursor'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code) }
+  const p = { ...rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope','nextCursor'] : method === 'schedule.inspect' ? ['schedule','executionScope','input','occurrenceEdit'] :
+    method === 'schedule.occurrence.edit' ? ['schedule','executionScope','diskDurability','occurrenceEdit'] : ['schedule','executionScope','diskDurability'], code) }
   if (p.executionScope !== 'connected-host') invalid('The schedule execution scope is unconfirmed.', code)
   let moteScope: MoteScheduleScope | undefined
   let listScope: ExplicitScheduleList | undefined
@@ -545,6 +542,11 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
     if (!reference) invalid('Input observation requires its original saved schedule reference.', code)
     parseContinuousProgressInputReading(p.input, reference)
   }
+  const occurrenceEdit = p.occurrenceEdit === undefined ? undefined : parseOccurrenceEdit(p.occurrenceEdit, code)
+  if (occurrenceEdit && (!p.schedule || (p.schedule as ContinuousProgressLoop).loopId !== occurrenceEdit.scheduleId ||
+      ((p.schedule as ContinuousProgressLoop).revision ?? 0) <= occurrenceEdit.expectedRevision))
+    invalid('Occurrence change receipt belongs to another arrangement.', code)
+  if (method === 'schedule.occurrence.edit' && !occurrenceEdit) invalid('The occurrence change receipt is missing.', code)
   if (method !== 'schedule.list' && method !== 'schedule.inspect' && p.diskDurability !== 'confirmed') invalid('Schedule persistence is unconfirmed.', code)
   const records = method === 'schedule.list' ? p.schedules as ContinuousProgressLoop[] : p.schedule === null ? [] : [p.schedule as ContinuousProgressLoop]
   for (const schedule of records) {
@@ -561,10 +563,10 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
           invalid('Subscription receipt belongs to another definition or target.', code)
       } else if (method === 'schedule.inspect') {
         const request = params as ScheduleParamsMap['schedule.inspect']
-        if (request.scheduleId ? schedule.loopId !== request.scheduleId : ![schedule.creationOperationId, schedule.lastMutation?.operationId, schedule.occurrenceOverrides?.lastEdit.operationId, schedule.pendingCompletion?.operationId, schedule.lastTickId, ...(schedule.lastInputRef ? [agentPromptInputId(schedule.lastInputRef.inputKey)] : [])].includes(request.operationId) && !schedule.guidanceAdoptions?.some(receipt => receipt.operationId === request.operationId)) invalid('Schedule inspection returned another identity.', code)
+        if (request.scheduleId ? schedule.loopId !== request.scheduleId : ![schedule.creationOperationId, schedule.lastMutation?.operationId, occurrenceEdit?.operationId, schedule.pendingCompletion?.operationId, schedule.lastTickId, ...(schedule.lastInputRef ? [agentPromptInputId(schedule.lastInputRef.inputKey)] : [])].includes(request.operationId) && !schedule.guidanceAdoptions?.some(receipt => receipt.operationId === request.operationId)) invalid('Schedule inspection returned another identity.', code)
       } else if (method === 'schedule.occurrence.edit') {
         const edit = params as ScheduleOccurrenceEdit
-        if (!scheduleMatchesOccurrenceEdit(schedule, edit)) invalid('Occurrence change receipt does not match its original request.', code)
+        if (!scheduleMatchesOccurrenceEdit(occurrenceEdit, edit)) invalid('Occurrence change receipt does not match its original request.', code)
       } else {
         const request = params as ScheduleMutation
         if (schedule.loopId !== request.scheduleId || schedule.revision !== request.expectedRevision + 1 || schedule.lastMutation?.operationId !== request.operationId || schedule.lastMutation.action !== method.slice('schedule.'.length)) invalid('Schedule mutation receipt does not match its original request.', code)

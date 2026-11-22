@@ -80,6 +80,10 @@ function regularScheduleAt(record: Readonly<ContinuousProgressLoop>, boundary: n
     : latestCalendarOccurrence(calendar, anchor, boundary)
 }
 
+export function nextRegularScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, boundary: number): number | null {
+  return regularScheduleAt(record, boundary, 1)
+}
+
 export function isRegularScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, at: number): boolean {
   return regularScheduleAt(record, at, 1) === at
 }
@@ -87,7 +91,7 @@ export function isRegularScheduleOccurrence(record: Readonly<ContinuousProgressL
 /** The occurrence cursor and any calendar forecast use the same sparse edits. */
 export function editedScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, boundary: number, direction: 1 | -1): number | null {
   const entries = record.occurrenceOverrides!.entries
-  const adjusted = new Set(entries.map(change => change.originalAt))
+  const adjusted = new Set(entries.flatMap(change => change.at === null ? [change.originalAt] : [change.originalAt, change.at]))
   let regular = regularScheduleAt(record, boundary, direction)
   while (regular !== null && adjusted.has(regular)) regular = regularScheduleAt(record, regular + direction, direction)
   for (const { at } of entries) {
@@ -164,7 +168,7 @@ export function projectScheduleOccurrences(records: readonly Readonly<Continuous
     if (record.lastOccurrenceAt !== undefined) add(record, record.lastOccurrenceAt, 'last-accepted')
     if (!canForecast(record)) continue
     const after = Math.max(now, record.nextCheckAt + 1, window.from)
-    const originalSlots = new Set(edits.map(edit => edit.originalAt))
+    const originalSlots = new Set(edits.flatMap(edit => edit.at === null ? [edit.originalAt] : [edit.originalAt, edit.at]))
     for (const edit of edits) if (edit.at !== null && edit.at >= after)
       add(record, edit.at, 'projected', undefined, edit.originalAt)
     if (record.everyMs !== undefined) {

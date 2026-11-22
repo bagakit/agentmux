@@ -1,12 +1,15 @@
 import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { basename, dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import type { FileHandle } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { mkdtemp, open, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, continuousProgressRequestDigest, durableWriteFile, isAgentSchedule, mintObjectId, parseGoalContinuationLoop, parseScheduleRecord, parseScheduleResultRecord, validateContinuousProgressPause } from '@agentmux/core'
 import type { ContinuousProgressLoop, ScheduleOccurrenceReference, ScheduleResultRecord } from '@agentmux/core'
+import { parseScheduleRpcParams, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
 
 import { validateContinuousProgressTaskSource } from './continuous-progress-task-source.js'
 
@@ -15,9 +18,15 @@ import { validateContinuousProgressTaskSource } from './continuous-progress-task
 const FILE = 'continuous-progress-loops.json'
 const sqliteHeader = Buffer.from('SQLite format 3\0')
 const schema = `CREATE TABLE arrangement_owner (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL);
-  CREATE TABLE arrangements (position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL)`
+  CREATE TABLE arrangements (position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
+  CREATE TABLE occurrence_edits (operation_id TEXT PRIMARY KEY, body TEXT NOT NULL)`
 const upsert = 'INSERT INTO arrangements (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body'
 type SavedLoop = { id: string; body: string }
+type ObservedSource = { digest: string | null; candidate?: string } | { database: string }
+const fileLocks = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
+const sourceConflict = () => new AgentMuxError('The original arrangement source changed. Keep the saved records and review the original storage.', 'SCHEDULE_STORAGE_SOURCE_CHANGED')
+const digest = (raw: Buffer | null) => raw ? createHash('sha256').update(raw).digest('hex') : null
+
 
 function parseLoop(item: ContinuousProgressLoop): ContinuousProgressLoop {
   if (!item || typeof item !== 'object' || !['loopId', 'hostId', 'workspacePath', 'prompt', ...(item.moteWork?.kind === 'internal' ? [] : ['agentSessionId', 'providerId'])].every(key => typeof item[key as keyof ContinuousProgressLoop] === 'string' && (item[key as keyof ContinuousProgressLoop] as string).trim()) ||
@@ -47,9 +56,25 @@ function transaction(db: DatabaseSync, write: () => void) {
   db.exec('COMMIT')
 }
 
-function writeLoops(db: DatabaseSync, records: readonly SavedLoop[]) {
+function writeLoops(db: DatabaseSync, records: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[] = []) {
   const put = db.prepare(upsert)
   for (const { id, body } of records) put.run(id, body)
+  if (edits.length) {
+    const insert = db.prepare('INSERT INTO occurrence_edits VALUES (?, ?) ON CONFLICT(operation_id) DO NOTHING')
+    for (const edit of edits) {
+      const inserted = insert.run(edit.operationId, JSON.stringify(edit))
+      if (!inserted.changes && !isDeepStrictEqual(readOccurrenceEdit(db, edit.operationId), edit))
+        throw new AgentMuxError('This operation ID already identifies another occurrence change.', 'SCHEDULE_OCCURRENCE_OPERATION_CONFLICT')
+    }
+  }
+}
+
+function readOccurrenceEdit(db: DatabaseSync, operationId: string): ScheduleOccurrenceEdit | null {
+  const row = db.prepare('SELECT body FROM occurrence_edits WHERE operation_id=?').get(operationId)
+  if (!row) return null
+  const edit = parseScheduleRpcParams('schedule.occurrence.edit', JSON.parse(String(row.body)))
+  if (edit.operationId !== operationId) throw sourceConflict()
+  return edit
 }
 
 function verifyIdentity(db: DatabaseSync, expected: string | null): string {
@@ -80,6 +105,40 @@ export class ContinuousProgressLoopStore {
     return new ContinuousProgressLoopStore(join(userDataPath, FILE))
   }
   private identity: string | undefined
+  private observed: ObservedSource | undefined
+  private writer: FileHandle | null | undefined
+  private readonly unconfirmed = new Set<string>()
+
+  async claimWriter(): Promise<void> {
+    const handle = await open(this.path + '.writer', 'a+', 0o600)
+    if (!fileLocks.tryLock(handle.fd)) {
+      await handle.close()
+      throw new AgentMuxError('Another Host owns this arrangement store. Use its existing scheduler.', 'SCHEDULE_STORAGE_WRITER_BUSY')
+    }
+    this.writer = handle
+  }
+
+  async releaseWriter(): Promise<void> {
+    const writer = this.writer
+    this.writer = null
+    if (writer) await writer.close()
+  }
+
+  private observeLegacy(raw: Buffer | null): string | null {
+    const hash = digest(raw)
+    if (this.observed && ('database' in this.observed || this.observed.digest !== hash)) throw sourceConflict()
+    this.observed ??= { digest: hash }
+    return hash
+  }
+
+  private verifyDatabase(db: DatabaseSync, marker: string | null): string {
+    const seen = this.observed
+    const expected = seen && ('database' in seen ? seen.database : seen.candidate)
+    if (seen && !expected || expected && marker && marker !== expected) throw sourceConflict()
+    const identity = verifyIdentity(db, expected ?? marker)
+    this.observed = { database: identity }
+    return identity
+  }
 
   private get identityPath(): string { return this.path + '.identity' }
 
@@ -121,11 +180,13 @@ export class ContinuousProgressLoopStore {
     const original = await this.readOriginal()
     if (original !== 'sqlite') {
       if (identity !== null) throw new Error('The original arrangement database is missing or was replaced. Its recovery materials are retained.')
-      return original ? originalLoops(original) : []
+      const loops = original ? originalLoops(original) : []
+      this.observeLegacy(original)
+      return loops
     }
     const db = new DatabaseSync(this.path, { readOnly: true })
     try {
-      verifyIdentity(db, identity)
+      this.verifyDatabase(db, identity)
       return db.prepare('SELECT id, body FROM arrangements ORDER BY position').all().map(row => {
         const loop = parseLoop(JSON.parse(String(row.body)))
         if (loop.loopId !== row.id) throw new Error('A saved arrangement does not match its original identity.')
@@ -135,22 +196,34 @@ export class ContinuousProgressLoopStore {
   }
 
   /** Submit exactly the changed rows, in the order the Host captured them. */
-  async save(loops: readonly ContinuousProgressLoop[]): Promise<void> {
+  async save(loops: readonly ContinuousProgressLoop[], edits: readonly ScheduleOccurrenceEdit[] = []): Promise<void> {
     if (!loops.length) return
     const changes = loops.map(saveLoop)
-    const write = this.writes.then(() => this.commit(changes))
+    const write = this.writes.then(async () => {
+      if (this.writer === null) throw new AgentMuxError('The original arrangement writer has stopped. Retry through its current Host.', 'SCHEDULE_STORAGE_WRITER_BUSY')
+      try {
+        await this.commit(changes, edits)
+        for (const change of changes) this.unconfirmed.delete(change.id)
+      } catch (error) {
+        for (const change of changes) this.unconfirmed.add(change.id)
+        throw error
+      }
+    })
     this.writes = write.catch(() => {})
     await write
   }
 
-  flush(): Promise<void> { return this.writes }
+  async flush(): Promise<readonly string[]> {
+    await this.writes
+    return [...this.unconfirmed]
+  }
 
-  private async commit(changes: readonly SavedLoop[]): Promise<void> {
+  private async commit(changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[]): Promise<void> {
     const known = this.identity ?? await this.readIdentity()
     if (known === null) {
       const original = await this.readOriginal()
       if (original !== 'sqlite') {
-        this.identity = await this.install(original, changes)
+        this.identity = await this.install(original, changes, edits)
         return
       }
     }
@@ -158,7 +231,7 @@ export class ContinuousProgressLoopStore {
     exact.searchParams.set('mode', 'rw')
     const db = new DatabaseSync(exact.href)
     try {
-      const identity = verifyIdentity(db, known)
+      const identity = this.verifyDatabase(db, known)
       // A complete database can be visible after an interrupted rename. The
       // owner receipt confirms the directory before it enables another write.
       if (known === null) await this.confirmIdentity(identity)
@@ -167,14 +240,15 @@ export class ContinuousProgressLoopStore {
         try { await directory.sync() } finally { await directory.close() }
       }
       this.identity = identity
-      transaction(db, () => writeLoops(db, changes))
+      transaction(db, () => writeLoops(db, changes, edits))
     } finally { db.close() }
   }
 
-  private async install(raw: Buffer | null, changes: readonly SavedLoop[]): Promise<string> {
+  private async install(raw: Buffer | null, changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[]): Promise<string> {
     const originals = raw ? originalLoops(raw) : []
+    const sourceDigest = this.observeLegacy(raw)
     const identity = mintObjectId()
-    const sourceDigest = raw ? createHash('sha256').update(raw).digest('hex') : null
+    this.observed = { digest: sourceDigest, candidate: identity }
     if (raw) await durableWriteFile(this.path + '.original-' + sourceDigest, raw, { requireDirectorySync: true })
     const candidateRoot = await mkdtemp(join(dirname(this.path), '.arrangements-'))
     try {
@@ -185,15 +259,26 @@ export class ContinuousProgressLoopStore {
           db.exec(schema)
           db.prepare('INSERT INTO arrangement_owner VALUES (1, ?)').run(identity)
           writeLoops(db, originals.map(saveLoop))
-          writeLoops(db, changes)
+          writeLoops(db, changes, edits)
         })
       } finally { db.close() }
-      if (raw && !(await readFile(this.path)).equals(raw))
-        throw new Error('The original arrangement file changed during import. Its records are retained.')
+      const current = await this.readOriginal()
+      if (current === 'sqlite' || digest(current) !== sourceDigest) throw sourceConflict()
       await durableWriteFile(this.path, await readFile(candidate), { requireDirectorySync: true })
+      this.observed = { database: identity }
       await this.confirmIdentity(identity)
       return identity
     } finally { await rm(candidateRoot, { recursive: true, force: true }) }
+  }
+
+  async readOccurrenceEdit(operationId: string): Promise<ScheduleOccurrenceEdit | null> {
+    const marker = this.identity ?? await this.readIdentity()
+    if (marker === null && await this.readOriginal() !== 'sqlite') return null
+    const db = new DatabaseSync(this.path, { readOnly: true })
+    try {
+      this.verifyDatabase(db, marker)
+      return readOccurrenceEdit(db, operationId)
+    } finally { db.close() }
   }
 
   async readResult(reference: ScheduleOccurrenceReference): Promise<ScheduleResultRecord | null> {

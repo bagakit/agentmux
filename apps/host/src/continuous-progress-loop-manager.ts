@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, mintObjectId, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import { parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
-import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
+import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE, parseAgentScheduleTiming, type AgentScheduleTiming } from '@agentmux/core/schedule'
@@ -136,6 +136,7 @@ export class ContinuousProgressLoopManager {
   private goals: GoalProgressOwner | undefined
   private disposeGoals: (() => void) | undefined
   private readonly mutations = new Map<string, Promise<unknown>>()
+  private readonly pendingOccurrenceEdits = new Map<string, ScheduleOccurrenceEdit>()
   private readonly goalLoops = new Map<string, Set<string>>()
   private goalRevision = -1
   constructor(private readonly store: ContinuousProgressLoopStore, private readonly onTick: LoopTickHandler, private readonly now: (() => number) = Date.now, private readonly observe: LoopObservationProvider, private readonly futureInputs?: FutureProgressInputOwner, goals?: GoalProgressOwner,
@@ -197,10 +198,17 @@ export class ContinuousProgressLoopManager {
     return starting
   }
   private async startOnce(): Promise<void> {
-    // Scheduled work revisits its exact publication key. Native claims need their existing reconciliation path.
-    const loops = (await this.store.load()).map((loop) => (loop.pendingCompletion && loop.status === 'active' && !loop.moteWork ||
-      !isAgentSchedule(loop) && loop.lastMutation?.action !== 'update' && loop.lastMutation?.phase === 'prepared')
-      ? { ...loop, status: loop.status === 'stopped' ? loop.status : 'paused' as const, pause: this.pauseFacts(loop, 'input-unconfirmed'), lastOutcome: 'unknown' as const } : loop)
+    await this.store.claimWriter()
+    let loops: ContinuousProgressLoop[]
+    try {
+      // Scheduled work revisits its exact publication key. Native claims need their existing reconciliation path.
+      loops = (await this.store.load()).map(loop => (loop.pendingCompletion && loop.status === 'active' && !loop.moteWork ||
+        !isAgentSchedule(loop) && loop.lastMutation?.action !== 'update' && loop.lastMutation?.phase === 'prepared')
+        ? { ...loop, status: loop.status === 'stopped' ? loop.status : 'paused', pause: this.pauseFacts(loop, 'input-unconfirmed'), lastOutcome: 'unknown' } : loop)
+    } catch (error) {
+      await this.store.releaseWriter()
+      throw error
+    }
     this.scheduler.restore(loops)
     this.goalLoops.clear()
     for (const loop of loops) this.indexGoalLoop(loop)
@@ -217,6 +225,7 @@ export class ContinuousProgressLoopManager {
     const starting = this.started
     if (!starting) return
     try { await starting } catch { return }
+    if (!this.running) return
     this.running = false
     for (const { controller } of this.activeDeliveries.values()) controller.abort()
     for (const controller of this.initialDeliveries.values()) controller.abort()
@@ -225,7 +234,11 @@ export class ContinuousProgressLoopManager {
     await Promise.allSettled(this.checks.values())
     this.maintenanceController?.abort()
     await Promise.allSettled(this.maintenanceChecks)
-    await this.store.flush()
+    try {
+      const unconfirmed = await this.store.flush()
+      if (unconfirmed.length) process.emitWarning('Saved arrangement changes remain unconfirmed for ' + unconfirmed.join(', '),
+        { code: 'AUTOMATION_UNCONFIRMED' })
+    } finally { await this.store.releaseWriter() }
   }
   list(target?: Readonly<Partial<ContinuousProgressTarget>>): ContinuousProgressLoop[] { return this.scheduler.list(target) }
   listManaged(sourceId: string): ContinuousProgressLoop[] { return this.scheduler.listManaged(sourceId) }
@@ -952,16 +965,18 @@ export class ContinuousProgressLoopManager {
     }
     if (method === 'schedule.inspect') {
       const p = params as ScheduleParamsMap['schedule.inspect']
-      const selected = p.scheduleId ? this.scheduler.get(p.scheduleId) : this.list().find(loop => isAgentSchedule(loop) && (loop.creationOperationId === p.operationId || loop.guidanceAdoptions?.some(value => value.operationId === p.operationId) || loop.lastMutation?.operationId === p.operationId || loop.occurrenceOverrides?.lastEdit.operationId === p.operationId || loop.pendingCompletion?.operationId === p.operationId || loop.lastTickId === p.operationId || loop.lastInputRef && agentPromptInputId(loop.lastInputRef.inputKey) === p.operationId))
+      const occurrenceEdit = p.operationId ? await this.store.readOccurrenceEdit(p.operationId) : null
+      const exact = p.scheduleId ?? occurrenceEdit?.scheduleId
+      const selected = exact ? this.scheduler.get(exact) : this.list().find(loop => isAgentSchedule(loop) && (loop.creationOperationId === p.operationId || loop.guidanceAdoptions?.some(value => value.operationId === p.operationId) || loop.lastMutation?.operationId === p.operationId || loop.pendingCompletion?.operationId === p.operationId || loop.lastTickId === p.operationId || loop.lastInputRef && agentPromptInputId(loop.lastInputRef.inputKey) === p.operationId))
       const schedule = selected && isAgentSchedule(selected) ? selected : null
-      if (schedule?.moteWork) await this.authorizeCaller(schedule, context)
+      if (schedule && (schedule.moteWork || occurrenceEdit)) await this.authorizeCaller(schedule, context)
       let input: ContinuousProgressInputReading | undefined
       if (schedule?.lastInputRef) {
         try { input = await awaitUntilCancelled(async () => await this.futureInputs?.inspectInput?.(schedule), context?.signal ?? new AbortController().signal) }
         catch { /* This one observation is unknown; the original schedule remains. */ }
         input ??= projectContinuousProgressInput(schedule.lastInputRef, null)
       }
-      return { ...scope, schedule, ...(input ? { input } : {}) } as ScheduleResultMap[M]
+      return { ...scope, schedule, ...(input ? { input } : {}), ...(schedule && occurrenceEdit ? { occurrenceEdit } : {}) } as ScheduleResultMap[M]
     }
     if (method === 'schedule.create' || method === 'schedule.subscribe') {
       const original = params as ScheduleParamsMap['schedule.create'] | ScheduleParamsMap['schedule.subscribe']
@@ -1005,8 +1020,9 @@ export class ContinuousProgressLoopManager {
       return { ...scope, schedule: await this.finishScheduleCreation(loop.loopId, context), diskDurability: 'confirmed' } as ScheduleResultMap[M]
     }
     if (method === 'schedule.occurrence.edit') {
-      const schedule = await this.editOccurrence(params as ScheduleOccurrenceEdit, context)
-      return { ...scope, schedule, diskDurability: 'confirmed' } as ScheduleResultMap[M]
+      const occurrenceEdit = params as ScheduleOccurrenceEdit
+      const schedule = await this.scheduleMutation('occurrence-operation:' + occurrenceEdit.operationId, () => this.editOccurrence(occurrenceEdit, context))
+      return { ...scope, schedule, occurrenceEdit, diskDurability: 'confirmed' } as ScheduleResultMap[M]
     }
     if (method === 'schedule.update') {
       const p = params as ScheduleParamsMap['schedule.update'], loop = this.require(p.scheduleId), digest = continuousProgressRequestDigest(p)
@@ -1017,12 +1033,11 @@ export class ContinuousProgressLoopManager {
         if (loop.lastMutation.action !== 'update' || loop.lastMutation.requestDigest !== digest) throw new AgentMuxError('The interval operation changed content.', 'SCHEDULE_OPERATION_CONFLICT')
       } else {
         if (loop.revision !== p.expectedRevision) throw new AgentMuxError('The original schedule revision changed.', 'SCHEDULE_REVISION_CONFLICT')
-        this.patch(loop.loopId, { everyMs: p.everyMs, revision: p.expectedRevision + 1, lastMutation: { operationId: p.operationId, action: 'update', expectedRevision: p.expectedRevision, requestDigest: digest } })
-        const current = this.require(loop.loopId)
-        if (current.occurrenceOverrides && !current.pendingCompletion) {
-          const next = editedScheduleOccurrence(current, Math.min(current.nextCheckAt, this.now()), 1)
-          if (next !== null) this.patch(loop.loopId, { nextCheckAt: next })
-        }
+        const overrides = loop.occurrenceOverrides
+        const anchorAt = overrides ? nextRegularScheduleOccurrence(loop, loop.nextCheckAt) ?? overrides.anchorAt : undefined
+        this.patch(loop.loopId, { everyMs: p.everyMs, revision: p.expectedRevision + 1,
+          ...(overrides && anchorAt !== undefined ? { occurrenceOverrides: { ...overrides, anchorAt } } : {}),
+          lastMutation: { operationId: p.operationId, action: 'update', expectedRevision: p.expectedRevision, requestDigest: digest } })
       }
       const schedule = await this.confirmScheduleSnapshot(loop.loopId)
       for (const listener of this.listeners) listener(this.require(loop.loopId))
@@ -1053,7 +1068,7 @@ export class ContinuousProgressLoopManager {
     else await this.stopLoop(loop.loopId, context)
     this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'settled' } })
     const settled = this.require(loop.loopId)
-    try { await this.store.save([settled]) }
+    try { await this.saveRecords([settled]) }
     catch (error) {
       this.patch(loop.loopId, { lastMutation: { ...mutation, phase: 'prepared' } })
       throw error
@@ -1132,19 +1147,29 @@ export class ContinuousProgressLoopManager {
   private async editOccurrence(edit: ScheduleOccurrenceEdit, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
     const { scheduleId, originalAt, change, expectedRevision, operationId } = edit
     await this.authorizeCaller(this.require(scheduleId), context)
+    const original = await this.store.readOccurrenceEdit(operationId)
     context?.signal?.throwIfAborted()
     await context?.assertCurrent?.()
     const loop = this.require(scheduleId)
-    if (scheduleMatchesOccurrenceEdit(loop, edit)) return await this.confirmScheduleSnapshot(scheduleId)
-    if (loop.occurrenceOverrides?.lastEdit.operationId === operationId || loop.revision !== expectedRevision)
-      throw new AgentMuxError('The arrangement changed. Inspect its current revision before editing this occurrence.', 'SCHEDULE_REVISION_CONFLICT')
+    if (original) {
+      if (!scheduleMatchesOccurrenceEdit(original, edit))
+        throw new AgentMuxError('This operation ID already identifies another occurrence change.', 'SCHEDULE_OCCURRENCE_OPERATION_CONFLICT')
+      return await this.confirmScheduleSnapshot(scheduleId)
+    }
+    const pending = this.pendingOccurrenceEdits.get(scheduleId)
+    if (pending) {
+      if (scheduleMatchesOccurrenceEdit(pending, edit)) return await this.confirmScheduleSnapshot(scheduleId)
+      throw new AgentMuxError('An occurrence change is unconfirmed. Check or retry its original operation.', 'SCHEDULE_OCCURRENCE_PENDING')
+    }
+    if (loop.revision !== expectedRevision)
+      throw new AgentMuxError('The original edit was not applied. Read the current arrangement and submit again.', 'SCHEDULE_REVISION_CONFLICT')
     if (!supportsScheduleOccurrenceOverrides(loop) || loop.status === 'stopped')
       throw new AgentMuxError('Only a retained repeating arrangement with editable timing supports single occurrence changes.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
 
     const entries = loop.occurrenceOverrides?.entries ?? []
     const existing = entries.find(value => value.originalAt === originalAt)
     const effective = existing?.at ?? originalAt
-    const now = this.now()
+    const now = Math.max(this.now(), loop.lastOccurrenceAt ?? -Infinity)
     if ((!existing && !isRegularScheduleOccurrence(loop, originalAt)) || effective <= now ||
         (loop.pendingCompletion && effective === loop.nextCheckAt))
       throw new AgentMuxError('Choose a future occurrence which has not entered preparation.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
@@ -1162,24 +1187,24 @@ export class ContinuousProgressLoopManager {
       ...loop, revision: expectedRevision + 1,
       occurrenceOverrides: {
         anchorAt: loop.occurrenceOverrides?.anchorAt ?? loop.nextCheckAt,
-        entries: retained,
-        lastEdit: { operationId, expectedRevision, digest: continuousProgressRequestDigest(edit) }
+        entries: retained
       }
     }
     if (!loop.pendingCompletion) {
-      const next = editedScheduleOccurrence(edited, Math.min(loop.nextCheckAt, now), 1)
+      const next = editedScheduleOccurrence(edited, Math.max(Math.min(loop.nextCheckAt, now), (loop.lastOccurrenceAt ?? -Infinity) + 1), 1)
       if (next === null) throw new AgentMuxError('The next time could not be calculated. The saved arrangement is retained.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       edited.nextCheckAt = next
     }
+    this.pendingOccurrenceEdits.set(scheduleId, edit)
     this.scheduler.replace(scheduleId, edited)
-    await this.store.save([edited])
+    await this.saveRecords([edited])
     for (const listener of this.listeners) listener(this.require(scheduleId))
     return edited
   }
 
   private async confirmScheduleSnapshot(loopId: string): Promise<ContinuousProgressLoop> {
     const snapshot = this.require(loopId)
-    await this.store.save([snapshot])
+    await this.saveRecords([snapshot])
     return snapshot
   }
   private async finishScheduleCreation(loopId: string, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
@@ -1380,7 +1405,7 @@ export class ContinuousProgressLoopManager {
     }))
     const changed = prepared.flatMap(result => result.status === 'fulfilled' && result.value !== null ? [this.require(result.value)] : [])
     if (!changed.length) return prepared
-    const [persistence] = await Promise.allSettled([this.store.save(changed)])
+    const [persistence] = await Promise.allSettled([this.saveRecords(changed)])
     return prepared.map(result => {
       if (result.status === 'rejected' || result.value === null) return result
       // The deferral already holds in memory; an unsaved write is reported, never turned into a pause.
@@ -1459,7 +1484,19 @@ export class ContinuousProgressLoopManager {
     for (const listener of this.listeners) listener(this.require(loopId))
   }
   private saveLoop(loopId: string): Promise<void> {
-    return this.store.save([this.require(loopId)])
+    return this.saveRecords([this.require(loopId)])
+  }
+
+  private async saveRecords(records: readonly ContinuousProgressLoop[]): Promise<void> {
+    const edits = records.flatMap(record => {
+      const pending = this.pendingOccurrenceEdits.get(record.loopId)
+      return pending ? [pending] : []
+    })
+    if (!edits.length) return this.store.save(records)
+    await this.store.save(records, edits)
+    for (const edit of edits) {
+      if (this.pendingOccurrenceEdits.get(edit.scheduleId) === edit) this.pendingOccurrenceEdits.delete(edit.scheduleId)
+    }
   }
   private deferCheck(loopId: string, now: number): void {
     const waitMs = Math.min((this.deferredChecks.get(loopId)?.waitMs ?? MAINTENANCE_RETRY_MS / 2) * 2, MAINTENANCE_RETRY_LIMIT_MS)
@@ -1468,7 +1505,7 @@ export class ContinuousProgressLoopManager {
   /** No input crossed the boundary. Keep the due work eligible and retry its actual save. */
   private async saveBeforeDispatch(loopId: string, checkAt: number): Promise<void> {
     const saving = this.require(loopId)
-    try { await this.store.save([saving]) }
+    try { await this.saveRecords([saving]) }
     catch (error) {
       const current = this.require(loopId)
       if (current.status === 'active' && isDeepStrictEqual(current, saving)) {
@@ -1968,7 +2005,7 @@ export class ContinuousProgressLoopManager {
       settled.nextCheckAt = this.now() + loop.intervalMs
     }
     this.scheduler.replace(loop.loopId, settled)
-    try { await this.store.save([settled]) }
+    try { await this.saveRecords([settled]) }
     catch (error) {
       if (isDeepStrictEqual(this.scheduler.get(loop.loopId), settled)) this.scheduler.replace(loop.loopId, loop)
       throw error
@@ -2024,7 +2061,7 @@ export class ContinuousProgressLoopManager {
       this.completeScheduledOccurrence(settled, occurrenceAt, Math.max(checkAt, this.now()))
     }
     this.scheduler.replace(loop.loopId, settled)
-    try { await this.store.save([settled]) }
+    try { await this.saveRecords([settled]) }
     catch (error) {
       // A failed settlement keeps the original reference. A later persisted
       // pause or cancellation wins over an older attempted settlement.

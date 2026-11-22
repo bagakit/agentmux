@@ -55,7 +55,6 @@ export type ScheduleOccurrenceOverride = { originalAt: number; at: number | null
 export type ScheduleOccurrenceOverrides = {
   anchorAt: number
   entries: readonly ScheduleOccurrenceOverride[]
-  lastEdit: { operationId: string; digest: string; expectedRevision: number }
 }
 
 export type ContinuousProgressLoop = ContinuousProgressTarget & {
