@@ -46,6 +46,7 @@ async function pendingNavigationScene(width) {
   })()`
   await waitFor(`${strip}?.dataset.positioned === 'true' && ${terminal}`)
   const before = await evaluate(originalFacts)
+  await capture(width, 'pending-navigation-rest')
   let index = 0
   if (!touch) {
     await evaluate(`${card(0)}.focus()`)
@@ -61,7 +62,7 @@ async function pendingNavigationScene(width) {
     assert.equal(await evaluate(`document.activeElement === ${card(index)} && ${card(index)}.dataset.selected === 'true'`), true)
   }
   const fullText = `${card(index)}.querySelector('.composer-pending__more')`
-  assert.equal(await evaluate(`${fullText}.textContent.trim()`), `${index + 1}/3全文`)
+  assert.equal(await evaluate(`${fullText}.textContent.trim()`), `${index + 1}/3`)
   assert.match(await evaluate(`${fullText}.getAttribute('aria-label')`), /^全文/)
   await capture(width, touch ? 'pending-navigation-touch' : 'pending-navigation-keyboard')
   await click(fullText, touch)
@@ -158,29 +159,16 @@ async function pendingDisclosureScene(width, appearance) {
   assert.equal(before.descriptions, 1, 'Exactly one short status owns the disclosure')
   assert.equal(before.duplicate, 0, 'Collapsed row does not repeat the short state or mount a diagnosis')
   assert.equal(await evaluate(`${toggle}.getAttribute('aria-expanded')`), 'false')
+  assert.equal(await evaluate(`${toggle}.textContent.trim()`), '', 'The collapsed status uses one icon')
+  assert.match(await evaluate(`${toggle}.title`), /原消息已保存/)
+  assert.equal(await evaluate(`Boolean(${card}.querySelector('.composer-pending__more svg'))`), true, 'The Outbox action uses its icon')
+  assert.doesNotMatch(await evaluate(`${card}.querySelector('.composer-pending__more').textContent`), /全文/)
   await evaluate(`${toggle}.focus()`)
   await key('Enter', 'Enter', 13)
   await waitFor(`Boolean(${panel})`)
   assert.deepEqual(await evaluate(`${terminal}.getBoundingClientRect().toJSON()`), before.terminal, 'Opening details preserves the terminal rectangle')
   const detail = `${panel}.querySelector('.message-delivery-failure')`
   assert.equal(await evaluate(`${toggle} === document.activeElement`), true)
-  const caret = `${toggle}.querySelector('.composer-pending__caret')`
-  if (width === 640 && appearance === 'dark') {
-    const moving = await evaluate(`(() => {
-      const caret = ${caret}
-      getComputedStyle(caret).transform
-      const animation = caret.getAnimations().find(value => value.transitionProperty === 'transform')
-      if (!animation) return false
-      animation.pause()
-      animation.currentTime = 60
-      return true
-    })()`)
-    assert.equal(moving, true, 'The real status caret has a short transform transition')
-    await capture(width, 'pending-dark-opening', false)
-    await evaluate(`${caret}.getAnimations().forEach(animation => animation.play())`)
-  }
-  if (width === 320) assert.equal(await evaluate(`getComputedStyle(${caret}).transitionDuration`), '0s',
-    'Reduced motion gives the disclosure an immediate caret change')
   assert.match(await evaluate(`${detail}.textContent`), /原消息已保存/)
   assert.equal(await evaluate(`${detail}.querySelectorAll('.message-delivery-failure__heading').length`), 0)
   await capture(width, `pending-${appearance}-expanded`)
@@ -513,7 +501,7 @@ app.whenReady().then(async () => {
         await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: width === 320 ? 'reduce' : 'no-preference' }] })
         await pendingNavigationScene(width)
       }
-      assert.equal(result.frames.length, 4)
+      assert.equal(result.frames.length, 6)
       result.passed = true
       return
     }
@@ -537,7 +525,7 @@ app.whenReady().then(async () => {
         await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: width === 320 ? 'reduce' : 'no-preference' }] })
         await pendingDisclosureScene(width, appearance)
       }
-      assert.equal(result.frames.length, 13)
+      assert.equal(result.frames.length, 12)
       result.passed = true
       return
     }

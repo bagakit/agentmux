@@ -29,6 +29,9 @@ const privateRoot = await mkdtemp(_hygiene_fixturePath("tmp/amx-message-diagnost
 const hash = value => createHash('sha256').update(value).digest('hex'), inputs = {}
 const exports = JSON.parse(await readFile(join(root, 'packages/core/package.json'), 'utf8')).exports
 const aliases = Object.entries(exports).map(([key, value]) => ({ find: new RegExp(`^@agentmux/core${key === '.' ? '' : key.slice(1)}$`), replacement: join(root, 'packages/core', value.import.replace('./dist/', './src/').replace(/\.js$/, '.ts')) }))
+aliases.push({ find: /^@agentmux\/host\/mote-model$/, replacement: join(root, 'apps/host/src/mote-model.ts') })
+const privateXtermModule = process.env.AGENTMUX_DIAGNOSTICS_XTERM_MODULE
+if (privateXtermModule) aliases.push({ find: /^@xterm\/xterm$/, replacement: resolve(privateXtermModule) })
 try {
   await mkdir(directory, { recursive: true })
   await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' }, resolve: { alias: aliases },

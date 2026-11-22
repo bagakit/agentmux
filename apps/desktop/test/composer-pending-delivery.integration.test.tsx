@@ -5,11 +5,15 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { messageDeliveryDiagnostics } from '../src/renderer/src/lib/message-delivery-diagnostics'
+import { startDeliveryAttempt } from '@agentmux/client-ui/delivery-diagnostics'
+import type { AgentInputSubmissionReceipt } from '@agentmux/core'
 const dom = composerDOM()
 const queued = (operationId: string, runId = 'run-agent-1') => ({operationId, runId, text:'Original '+operationId, status:'queued' as const})
 const strip = () => document.querySelector<HTMLElement>('.composer-pending:not([hidden])')
 const selectedCard = () => [...strip()!.querySelectorAll<HTMLElement>('.composer-pending__card')].find(card => card.dataset.operationId === strip()!.dataset.operationId)!
 const fullText = '[aria-label="全文 · 在 Outbox 查看这条待发消息"]'
+const pendingStatus = () => selectedCard().querySelector('.composer-pending__state')!.getAttribute('aria-label')
 async function pendingClick(selector: string) {
   await act(async () => selectedCard().querySelector<HTMLButtonElement>(selector)!.click())
 }
@@ -32,7 +36,7 @@ beforeEach(() => {
 it('retained pending appears outside the original input; empty, confirmed and hidden queues have no slot',async()=>{
   await mount();const original=editor();expect(strip()).toBeNull()
   await act(async()=>useAppStore.setState({agentSteerQueues:{'agent-1':[queued('a')]}}))
-  expect(strip()).not.toBeNull();expect(strip()!.closest('.composer')).toBeNull();expect(strip()!.textContent).toContain('排队中');expect(editor()).toBe(original);expect(dom.draft()).toBe('Keep my draft')
+  expect(strip()).not.toBeNull();expect(strip()!.closest('.composer')).toBeNull();expect(pendingStatus()).toContain('排队中');expect(editor()).toBe(original);expect(dom.draft()).toBe('Keep my draft')
   await mount(false);expect(strip()).toBeNull();await mount();expect(strip()).not.toBeNull()
   await act(async()=>useAppStore.setState({timelines:{'agent-1':{agentSessionId:'agent-1',revision:1,items:[{id:'prompt:a',agentSessionId:'agent-1',kind:'user_message',status:'complete',source:'user',content:'Original a',createdAt:1,updatedAt:1}]}}}))
   expect(strip()).toBeNull();expect(editor()).toBe(original)
@@ -43,25 +47,56 @@ it('direct icon sends the same first actually deliverable operation, never an ol
   await mount();expect(strip()!.dataset.operationId).toBe('next');expect(strip()!.textContent).toContain('Original next');await pendingClick('[aria-label="发送这条待发消息"]')
   expect(send).toHaveBeenCalledTimes(1);expect(send).toHaveBeenLastCalledWith('agent-1','next');expect(dom.draft()).toBe('Keep my draft')
 })
+it('compacts the original queue row and explains a confirmed capacity failure on its status icon', async () => {
+  const seed = startDeliveryAttempt({ hostId: 'local', agentSessionId: 'agent-1', operationId: 'original-capacity' })
+  const failed = Object.assign(new Error('Original journal write failed.'), { code: 'MESSAGE_QUEUE_UNAVAILABLE', storageCapacity: 'disk-full' })
+  const log = await messageDeliveryDiagnostics.failed(seed, failed, 'core-submit', null)
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [{ ...queued('original-capacity'), status: 'deferred',
+    promptCondition: { expectedRun: { runId: 'run-agent-1' }, afterSubmissionId: null }, error: failed.message, errorCode: failed.code, logId: log.record.logId }] } })
+  await mount()
+  const status = selectedCard().querySelector<HTMLButtonElement>('.composer-pending__disclosure')!
+  expect(status.textContent).toBe('')
+  expect(status.title).toContain('目标 Host 磁盘空间不足')
+  expect(status.title).toContain('待核实')
+  const more = selectedCard().querySelector<HTMLButtonElement>(fullText)!
+  expect(more.textContent).toBe('1/1')
+  expect(more.querySelector('svg')).not.toBeNull()
+  await pendingClick('.composer-pending__disclosure')
+  expect(selectedCard().querySelector('.composer-pending__details')!.textContent).toContain('目标 Host 磁盘空间不足')
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('describes the earlier dispatch on an old Run independently of current terminal input', async () => {
+  const key = { kind: 'prompt' as const, agentSessionId: 'agent-1', expectedRun: { runId: 'old-run' }, submissionId: 'old-dispatch' }
+  const ref = { key, waitGeneration: 1 }
+  const inputReceipt: AgentInputSubmissionReceipt = { key, ref, persistence: 'confirmed', status: 'unknown', observation: 'closed',
+    admission: null, control: { ref, state: 'dispatch-authorized', at: 1, gateId: 'old-gate' } }
+  useAppStore.setState({ agentSteerQueues: { 'agent-1': [{ ...queued(key.submissionId, 'old-run'), inputReceipt }] } })
+  await mount()
+  const status = selectedCard().querySelector<HTMLButtonElement>('.composer-pending__disclosure')!
+  expect(status.title).toContain('旧 Run 上的原消息曾进入派发阶段')
+  expect(status.title).toContain('当前终端的新输入有独立回执')
+  expect(editor().getAttribute('contenteditable')).toBe('true')
+})
 it('actual later in-flight entry wins the summary, and preparation is not sending; original Outbox actions keep its lock',async()=>{
   useAppStore.setState({agentSteerQueues:{'agent-1':[queued('head'),queued('explicit')]},agentSteerInFlight:{'agent-1':'explicit'},agentSteerInFlightPhase:{'agent-1':'preparing'}})
-  await mount();expect(strip()!.dataset.operationId).toBe('explicit');expect(strip()!.textContent).toContain('准备发送');expect(strip()!.textContent).not.toContain('发送中');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
+  await mount();expect(strip()!.dataset.operationId).toBe('explicit');expect(pendingStatus()).toContain('准备发送');expect(pendingStatus()).not.toContain('发送中');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
   await pendingClick(fullText);const panel=dom.container.querySelector('.composer-mailbox')!
   expect(panel.querySelector('[id$="-outbox-tab"]')!.getAttribute('aria-selected')).toBe('true')
   expect(panel.querySelector('[data-record-key="queue:explicit"]')).not.toBeNull()
   for(const label of ['Move up','Move down','Remove'])expect(panel.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.disabled).toBe(true)
   expect(panel.textContent).toContain('尚未提交');expect(editor().textContent).toBe('Keep my draft')
-  await act(async()=>useAppStore.setState({agentSteerInFlightPhase:{'agent-1':'submitting'}}));expect(strip()).toBeNull();expect(panel.textContent).toContain('等待投递确认');await dom.click('[aria-label="Close mailbox"]');expect(strip()!.textContent).toContain('发送中')
+  await act(async()=>useAppStore.setState({agentSteerInFlightPhase:{'agent-1':'submitting'}}));expect(strip()).toBeNull();expect(panel.textContent).toContain('等待投递确认');await dom.click('[aria-label="Close mailbox"]');expect(pendingStatus()).toContain('发送中')
 })
 it('pending interaction and changed Run explain waiting while the existing Outbox keeps full text and actions',async()=>{
   useAppStore.setState({sessions:[{...composerSession(),pendingInteraction:{id:'request',kind:'permission',title:'Permission',body:'Confirm',options:[]} as never}],agentSteerQueues:{'agent-1':[{...queued('a'),promptCondition:null}]}})
-  await mount();expect(strip()!.textContent).toContain('请求结束后发送');expect(strip()!.textContent).not.toContain('先回答');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
+  await mount();expect(pendingStatus()).toContain('请求结束后发送');expect(pendingStatus()).not.toContain('先回答');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
   await act(async()=>useAppStore.setState({sessions:[composerSession()],agentSteerQueues:{'agent-1':[queued('old','old-run')]}}))
-  expect(strip()!.textContent).toContain('原 Run 不可投递');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
+  expect(pendingStatus()).toContain('原 Run 不可投递');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
 })
 it('unknown delivery is retained and never gets a fabricated successful state',async()=>{
   useAppStore.setState({agentSteerQueues:{'agent-1':[{...queued('unknown'),status:'deferred',promptCondition:{kind:'test'} as never,error:'Original outcome unknown'}]}})
-  await mount();expect(strip()!.textContent).toContain('投递未确认');await pendingClick(fullText)
+  await mount();expect(pendingStatus()).toContain('发送结果待核实');await pendingClick(fullText)
   expect(dom.container.textContent).toContain('投递未确认，对话位置暂不可用');expect(dom.container.textContent).not.toContain('尚未发送，暂无对话位置');expect(dom.container.textContent).toContain('Original unknown')
 })
 it('a confirmed captured record explains submission separately from CLI acceptance or reply',async()=>{
@@ -73,15 +108,15 @@ it('a confirmed captured record explains submission separately from CLI acceptan
 it('read-only and changed Session surfaces retain their own queue and draft without borrowing an active operation',async()=>{
   useAppStore.setState({sessions:[composerSession(),composerSession('agent-2')],agentComposerDrafts:{'agent-1':'Keep my draft','agent-2':'Other draft'},agentSteerQueues:{'agent-1':[queued('first')],'agent-2':[queued('second','run-agent-2')]},agentSteerInFlight:{'agent-2':'second'},agentSteerInFlightPhase:{'agent-2':'preparing'}})
   await dom.render(<AgentSessionComposer sessionId="agent-1" readOnly />)
-  expect(strip()!.dataset.operationId).toBe('first');expect(strip()!.textContent).toContain('排队中');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
+  expect(strip()!.dataset.operationId).toBe('first');expect(pendingStatus()).toContain('排队中');expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.disabled).toBe(true)
   expect(strip()!.querySelector<HTMLButtonElement>('.composer-pending__send')!.title).toContain('只读');expect(dom.draft()).toBe('Keep my draft')
   await dom.render(<AgentSessionComposer sessionId="agent-2" />)
-  expect(strip()!.dataset.operationId).toBe('second');expect(strip()!.textContent).toContain('准备发送');expect(editor().textContent).toBe('Other draft');expect(dom.draft()).toBe('Keep my draft')
+  expect(strip()!.dataset.operationId).toBe('second');expect(pendingStatus()).toContain('准备发送');expect(editor().textContent).toBe('Other draft');expect(dom.draft()).toBe('Keep my draft')
 })
 
 it.each([['AGENT_EXECUTION_NOT_REQUESTED','待手动发送'],['AGENT_TURN_END_UNCONFIRMED','等待当轮确认'],['AGENT_PROMPT_SUBMISSION_BUSY','等待前条提交']])('the original deferred reason %s explains the wait without disabling healthy draft input',async(code,label)=>{
   useAppStore.setState({agentSteerQueues:{'agent-1':[{...queued('wait'),status:'deferred',promptCondition:null,errorCode:code,error:'Original recorded reason'}]}})
-  await mount();expect(strip()!.textContent).toContain(label);expect(editor().getAttribute('contenteditable')).toBe('true');expect(dom.draft()).toBe('Keep my draft')
+  await mount();expect(pendingStatus()).toContain(label);expect(editor().getAttribute('contenteditable')).toBe('true');expect(dom.draft()).toBe('Keep my draft')
 })
 
 it('100 distinct cards are discoverable and middle/tail hover, copy, send and More retain their original identity', async () => {
@@ -147,7 +182,7 @@ it('moves from the focused pending card despite hover and opens that original fu
   expect(document.activeElement).toBe(middle)
   expect(selectedCard()).toBe(middle)
   const full = middle!.querySelector<HTMLButtonElement>(fullText)!
-  expect(full.textContent).toContain('全文')
+  expect(full.querySelector('svg')).not.toBeNull()
   expect(full.textContent).toContain('2/3')
   await act(async () => full.click())
   const original = dom.container.querySelector('[data-record-key="queue:keyboard-middle"]')!

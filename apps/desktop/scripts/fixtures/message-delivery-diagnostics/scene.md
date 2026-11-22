@@ -19,9 +19,9 @@ node apps/desktop/scripts/capture-message-delivery-diagnostics.mjs
 
 `--only=pending-disclosure` 从原 Message Tool 上方的待发卡片操作同一条 Core 已保存等待记录。640px／320px 分别采集明暗的收起、展开和长资料，窄分屏同时减少动态。用 Enter、Space、鼠标和触摸开合，通过 Escape 从技术区返回同一状态按钮。打开和关闭前后核对两侧草稿、原操作、Session／Run 和终端矩形。复制完整资料经过原 Clipboard owner，并核对保存的技术原文尾部。触摸模式在自身布局内比对几何。
 
-`--repeat-pending-state` 在同一已加载组件中重复短状态，必须在真实界面的唯一状态断言上失败。编译清单保留源码指纹。产品预览只读合成回执，不操作用户 Session。
+`--repeat-pending-state` 在同一已加载组件中重复状态图标，必须在真实界面的唯一状态断言上失败。收起态状态图标可读到悬停说明，Outbox 用邮箱图标和实际序号。编译清单保留源码指纹。产品预览读取合成回执。
 
-`--only=pending-navigation` 在同一 Message Tool 输入区挂载三条待发。640px 深色保持真实鼠标位置，连续用方向键移动并核对焦点与主卡，点击「全文」打开原第二条。320px 浅色用触摸打开正确条目，同时验证 44px 命中和减少动态。两处均比对原队列、双方草稿、Session 与终端几何。
+`--only=pending-navigation` 在同一 Message Tool 输入区挂载三条待发。640px 深色保持真实鼠标位置，连续用方向键移动并核对焦点与主卡，点击带序号的邮箱图标打开原第二条。320px 浅色用触摸打开正确条目，同时验证 44px 命中和减少动态。两处均比对原队列、双方草稿、Session 与终端几何。
 
 ## 诊断摘要与完整资料（density）
 

@@ -86,9 +86,9 @@ module.exports = async function messageFeedback({ win, evaluate, waitFor, visibl
     for (const kind of ['failed', 'unknown', 'waiting']) {
       const original = await evaluate(`identityMenu.messageFeedback(${JSON.stringify(kind)})`)
       await waitFor(visible(`document.querySelector('.composer-pending__card')`)); await painted()
-      const explanation = await evaluate(`(()=>{const card=document.querySelector('.composer-pending__card'),reason=card.querySelector('.composer-pending__reason');return {reasonPresent:!!reason,reasonHeight:reason?.getBoundingClientRect().height??0,label:reason?.textContent,opacity:getComputedStyle(card).opacity}})()`)
-      assert.equal(explanation.reasonPresent,true,'The actual right card exposes its original short state in the main layer')
-      assert.ok(explanation.reasonHeight>1,'The original short state is visibly readable rather than screen-reader-only')
+      const explanation = await evaluate(`(()=>{const card=document.querySelector('.composer-pending__card'),status=card.querySelector('.composer-pending__state');return {icon:Boolean(status?.querySelector('svg')),tip:status?.title,opacity:getComputedStyle(card).opacity}})()`)
+      assert.equal(explanation.icon,true,'The original right card displays its state icon')
+      assert.ok(explanation.tip,'The original state is explained on hover')
       assert.equal(explanation.opacity,'1','Distance material retains stable status and operation ink')
       result.queueExplanations??=[];result.queueExplanations.push({width,kind,...explanation})
       await frame(width, `${kind}-right-card`)
