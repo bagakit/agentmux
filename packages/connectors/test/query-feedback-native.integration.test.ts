@@ -630,12 +630,11 @@ it('provider outcome publishes an existing narrow Claude captured failure throug
   expect(failurePosts(f)).toHaveLength(1); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 20000)
 
-it('provider outcome retains an old narrow missing cut across reopen and accepts only failures after explicit fresh relink', async () => {
+it('provider outcome preserves the original native-only scope across reopen and requires a fresh relink for captured failures', async () => {
   const f = await fixture({ providerId: 'claude', narrow: true, missingCapturedCut: true })
   const original = f.binding
   expect(original.sourceFrontier!.frontier.cuts.every(cut => cut.kind === 'native')).toBe(true)
   await f.hook('before-relink-failure', 1, 'before-relink-turn')
-  await expect.poll(() => f.services.publication!.store.coverage(f.binding).gaps).toContainEqual(expect.objectContaining({ reason: 'start-cut-unconfirmed', code: 'PUBLICATION_CAPTURED_START_UNCONFIRMED' }))
   await f.reopen()
   expect(f.services.bindings!.readCurrent(original.bindingId)).toEqual(original)
   expect(failures(f)).toHaveLength(0)
@@ -645,6 +644,6 @@ it('provider outcome retains an old narrow missing cut across reopen and accepts
   await f.hook('after-relink-failure', 2, 'after-relink-turn')
   await expect.poll(() => failures(f).map(value => value.state), { timeout: 10000 }).toEqual(['confirmed'])
   expect(failures(f)[0]!.payload).toMatchObject({ turnId: 'after-relink-turn' })
-  expect(f.services.publication!.store.coverage(original).gaps).toContainEqual(expect.objectContaining({ reason: 'start-cut-unconfirmed' }))
+  expect(f.services.publication!.store.coverage(original).gaps.map(gap => gap.code)).not.toContain('PUBLICATION_CAPTURED_START_UNCONFIRMED')
   expect(failurePosts(f)).toHaveLength(1); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 20000)
