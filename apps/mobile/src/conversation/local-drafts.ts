@@ -84,8 +84,8 @@ class SessionIntents<T> extends Map<string, T> {
 export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'setItem'>) {
   const drafts = new Map<string, string>(), moteTextSources = new Map<string, string>(), attempts = new Map<string, PromptAttempt>(), responses = new SessionIntents<ResponseAttempt>(), questions = new SessionIntents<MobileQuestionReplyAttempt>(), questionDrafts = new Map<string, AgentSessionHistoryQuestionAnswer[]>()
   const owner = getDeviceWorkface(storage)
-  const state = { drafts, moteTextSources, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, unstoredDraftEdits, recordChanged: false,
-    get saveIssue() { return owner.snapshot().issue },
+  const state = { drafts, moteTextSources, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
+    get saveIssue() { return owner.snapshotIssue() },
     get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision } }
   let baseline: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
   let durableBaseline = baseline
@@ -156,21 +156,23 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     const saved = new Map(durableBaseline.drafts)
     return [...drafts].flatMap(([key, next]) => next === saved.get(key) ? [] : [{ key, expected: saved.get(key), next }])
   }
-  function exportBackup(): string {
-    const current = owner.snapshot().record
-    const record = (current.recordId ?? null) === recordId ? current : originalRecord
-    return JSON.stringify({ schema: 'agentmux.mobile-workface.v1', workface: { ...record, conversation: serialize() } }, null, 2)
-  }
-  function save(): Promise<boolean> {
-    const captured = serialize(), revision = ++saveRevision, expectedRecordId = recordId
-    const capturedTextEdits = new Map([...textEdits].map(([key, value]) => [key, value.intent]))
+  function changesSince(beforeRecord: DraftRecord, captured: DraftRecord): ConversationEdit[] {
     const edits: ConversationEdit[] = []
     for (const bucket of ['drafts', 'attempts', 'responses', 'questions', 'questionDrafts', 'moteTextSources'] as ConversationBucket[]) {
-      const before = new Map<string, ConversationValue>(baseline[bucket] ?? []), after = new Map<string, ConversationValue>(captured[bucket] ?? [])
+      const before = new Map<string, ConversationValue>(beforeRecord[bucket] ?? []), after = new Map<string, ConversationValue>(captured[bucket] ?? [])
       for (const key of new Set([...before.keys(), ...after.keys()])) {
         if (JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key))) edits.push({ bucket, key, expected: before.get(key), next: after.get(key) })
       }
     }
+    return edits
+  }
+  function exportBackup(): string {
+    return owner.exportConversationBackup({ ...originalRecord, conversation: durableBaseline }, changesSince(durableBaseline, serialize()))
+  }
+  function save(): Promise<boolean> {
+    const captured = serialize(), revision = ++saveRevision, expectedRecordId = recordId
+    const capturedTextEdits = new Map([...textEdits].map(([key, value]) => [key, value.intent]))
+    const edits = changesSince(baseline, captured)
     baseline = captured
     let operation: Promise<ConversationCommit>
     try { operation = owner.editConversation(edits, recordId) } catch (error) { operation = Promise.reject(error) }
@@ -228,7 +230,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       else textEdits.set(address, { bucket: edit.bucket, key: edit.key, intent: token, acknowledged: 0 })
     }
     let operation: Promise<ConversationCommit>
-    try { operation = owner.editConversation(edits, recordId) } catch (error) { operation = Promise.reject(error) }
+    try { operation = owner.editConversation(edits, recordId, true) } catch (error) { operation = Promise.reject(error) }
     return acknowledge(operation, revision, expectedRecordId, saved => {
       for (const edit of edits) {
         const values = edit.bucket === 'drafts' ? drafts : moteTextSources
@@ -269,7 +271,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       }
       return true
     }).catch(error => {
-      const issue = owner.snapshot().issue
+      const issue = owner.snapshotIssue()
       if (revision === saveRevision) baseline = durableBaseline
       state.recordChanged = error instanceof DeviceWorkfaceRecordChangedError
       state.canSave = !state.recordChanged && owner.canRetrySave()

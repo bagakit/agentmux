@@ -570,7 +570,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           void draftCopy.copy(draft)
         }}>复制当前草稿</button>
         {local.recordChanged ? <button type="button" onClick={() => {
-          void platform.copyText(local.exportBackup(), error => setCopyNotice(`本页备份未复制：${errorMessage(error)}`))
+          void local.exportCommittedBackup().then(bytes => platform.copyText(bytes, error => setCopyNotice(`本页备份未复制：${errorMessage(error)}`)))
             .then(copied => { if (copied) setCopyNotice('已复制本页备份，包含正文和操作记录。') })
         }}>复制本页保全备份</button> : null}
       </MobileNotice> : null}

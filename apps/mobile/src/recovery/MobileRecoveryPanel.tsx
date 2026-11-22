@@ -21,7 +21,7 @@ export function MobileRecoveryPanel({ onRestored = () => location.reload(), expo
     setExporting(true)
     const active = ++epoch.current
     try {
-      const bytes = getDeviceWorkface().exportBackup(), name = 'agentmux-workface.json'
+      const bytes = await getDeviceWorkface().exportCommittedBackup(), name = 'agentmux-workface.json'
       if (exportFile) await exportFile(name, bytes)
       else {
         const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json' }))
