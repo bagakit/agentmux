@@ -5,6 +5,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
+import { moteChatHostingKey } from '../lib/mote-chat-intent'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { MoteChatHistory } from './MoteChatHistory'
@@ -41,7 +42,7 @@ export function MotePrivateConversations({ scope, active, observe = active, onCo
 }
 
 function PrivateConversations({ target, active, observe, onCount, conversationKind }: { target: MoteChatTarget; active: boolean; observe: boolean; onCount?: ((count: MoteThreadCount) => void) | undefined; conversationKind?: 'group' | undefined }) {
-  const selection = useAppStore(state => state.manualConnectionSelections.lark)
+  const selection = useAppStore(state => state.moteChatHosting[moteChatHostingKey(target)])
   const [source, setSource] = useState<{ owner: ConnectionHostingTarget; configuration: MoteChatConfiguration | null; people: MoteChatPerson[]; peopleIssue: string } | null>(null)
   const [issue, setIssue] = useState(''), [reading, setReading] = useState(false)
   const lifetime = useRef(0)
@@ -50,7 +51,6 @@ function PrivateConversations({ target, active, observe, onCount, conversationKi
     let sameOwner = false
     setReading(true)
     try {
-      if (selection === null) throw Error('原机器人托管 Host 尚未确认，请在 Profile 核对原连接器位置。已读对话仍保留。')
       const owner = selection ?? await api.connections.hostingTarget()
       sameOwner = owner.hostId === previousOwner?.hostId && owner.runtimeId === previousOwner?.runtimeId
       const inspection = await api.moteChat.call('space.mote.chat.inspect', { target }, owner)

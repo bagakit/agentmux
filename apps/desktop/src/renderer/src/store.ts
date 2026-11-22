@@ -94,7 +94,7 @@ import { restoredConnectorServiceIntents, type ConnectorServiceIntent } from './
 import { mailboxNotificationIntentKey, mailboxNotificationSubject, restoredMailboxNotificationIntents, type MailboxNotificationIntent, type MailboxNotificationIntents, type MailboxNotificationFeedbackBySubject, type MailboxNotificationHistoryBySubject } from './lib/mailbox-notification-intent'
 import type { ConnectorServiceObservations } from './lib/connector-service-observation'
 import { restoredMoteConnectionSaveIntents, type MoteConnectionSaveIntent } from './lib/mote-connection-save-intent'
-import { restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
+import { moteChatHostingKey, restoredMoteChatHosting, restoredMoteChatIntents, type MoteChatIntent } from './lib/mote-chat-intent'
 import { defaultNoteCanvasLayout, mergeNoteCanvasLayout, noteCanvasScopeKey, restoreNoteCanvasLayouts, type NoteCanvasLayout, type NoteCanvasScope } from './lib/note-canvas-state'
 import { originalInputCanRejoin, originalInputDeliveryConfirmed, projectInputReceipt as retainInputReceipt } from '@agentmux/client-ui/input-receipt-projection'
 import { restoredCapsuleQuestionEditors, type CapsuleQuestionEditor } from './lib/capsule-question-editors'
@@ -1437,6 +1437,7 @@ export type AppState = GitReadingActions & {
   moteMainCreationReferences: Record<string, MoteMainCreationReference>
   moteConnectionSaveIntents: Record<string, MoteConnectionSaveIntent>
   moteChatIntents: Record<string, MoteChatIntent>
+  moteChatHosting: ReturnType<typeof restoredMoteChatHosting>
   agentComposerDrafts: Record<string, string>
   agentLearningReviewDrafts: Record<string, AgentLearningReviewDraft>
   /** Opaque unrelated/invalid records stay in the original user document until explicitly resolved. */
@@ -4716,6 +4717,7 @@ type PersistedAppState = {
   moteMainCreationReferences?: Record<string, MoteMainCreationReference>
   moteConnectionSaveIntents?: Record<string, MoteConnectionSaveIntent>
   moteChatIntents?: Record<string, MoteChatIntent>
+  moteChatHosting?: ReturnType<typeof restoredMoteChatHosting>
   agentComposerDrafts?: Record<string, string>
   agentLearningReviewDrafts?: Record<string, AgentLearningReviewDraft>
   nodePublicationDrafts?: unknown
@@ -5060,6 +5062,7 @@ function workbenchSaveSources(state: AppState) {
     moteMainCreationReferences: state.moteMainCreationReferences,
     moteConnectionSaveIntents: state.moteConnectionSaveIntents,
     moteChatIntents: state.moteChatIntents,
+    moteChatHosting: state.moteChatHosting,
     agentComposerDrafts: state.agentComposerDrafts,
     agentLearningReviewDrafts: state.agentLearningReviewDrafts,
     nodePublicationDrafts: state.nodePublicationDrafts,
@@ -5985,6 +5988,12 @@ export async function retainBotTaskSelection(scope: BotTaskScope, selection: str
 /** UI owner selection only; each pending request keeps its own independent frozen target. */
 export function selectManualConnectionOwner(channel: ManualConnectionIntent['channel'], target: ManualConnectionIntent['target']): void {
   useAppStore.setState(state => ({ manualConnectionSelections: { ...state.manualConnectionSelections, [channel]: target } }))
+  void saveWorkbenchSelection(false)
+}
+/** An explicit Mote reading choice is shared across workfaces; operational receipts keep their own Host. */
+export function selectMoteChatHostingOwner(target: MoteChatIntent['input']['target'], owner: NonNullable<MoteChatIntent['hostingTarget']>): void {
+  const key = moteChatHostingKey(target)
+  useAppStore.setState(state => ({ moteChatHosting: { ...state.moteChatHosting, [key]: owner } }))
   void saveWorkbenchSelection(false)
 }
 /** Retain only this Settings request/draft; all results remain on the original Host. */
@@ -7167,6 +7176,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   moteMainCreationReferences: {},
   moteConnectionSaveIntents: {},
   moteChatIntents: {},
+  moteChatHosting: {},
   retainedSpatialFocus: null,
   config: null,
   providerCatalog: [],
@@ -15920,7 +15930,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ? current.config!.appearance.spaceObjectIcons : retainedSpaceIconHandoff)
     state.botTaskSelections = restoredBotTaskSelections(state.botTaskSelections)
     const surveyPages = readSurveyPagePreferences(state.surveyPageReferences)
-    return { ...state, recallCardIntents: restoreRecallCardIntents(state.recallCardIntents), moteMainCreationReferences: restoredMoteMainCreationReferences(state.moteMainCreationReferences), agentLearningReviewDrafts: restoredLearningReviewDrafts(state.agentLearningReviewDrafts), manualConnectionIntents: restoredManualConnectionIntents(state.manualConnectionIntents), manualConnectionSelections: restoredManualConnectionSelections(state.manualConnectionSelections), workspaceAgentOrder: restoreWorkspaceAgentOrder(state.workspaceAgentOrder), moteBotRequests: restoredMoteBotRequests(state.moteBotRequests), connectorRoomIntents: restoredConnectorRoomIntents(state.connectorRoomIntents), connectorRoomDrafts: restoredConnectorRoomDrafts(state.connectorRoomDrafts), connectorServiceIntents: restoredConnectorServiceIntents(state.connectorServiceIntents), mailboxNotificationIntents: restoredMailboxNotificationIntents(state.mailboxNotificationIntents), mailboxNotificationFeedback: current.mailboxNotificationFeedback, mailboxNotificationHistory: current.mailboxNotificationHistory, moteConnectionSaveIntents: restoredMoteConnectionSaveIntents(state.moteConnectionSaveIntents), moteChatIntents: restoredMoteChatIntents(state.moteChatIntents), noteCanvasLayouts: restoreNoteCanvasLayouts(state.noteCanvasLayouts), recentMoteAgents: restoredRecentMoteAgents(state.recentMoteAgents), questionReplies: restoredQuestionReplies(state.questionReplies), capsuleQuestionEditors: restoredCapsuleQuestionEditors(state.capsuleQuestionEditors), goalAgentSelectionDrafts: restoredGoalAgentSelectionDrafts(state.goalAgentSelectionDrafts), goalAgentCreationDrafts: restoredGoalAgentCreationDrafts(state.goalAgentCreationDrafts), goalFiniteStartIntents: restoredGoalFiniteStartIntents(state.goalFiniteStartIntents), agentComposerHistory: restoreComposerHistory(state.agentComposerHistory),
+    return { ...state, recallCardIntents: restoreRecallCardIntents(state.recallCardIntents), moteMainCreationReferences: restoredMoteMainCreationReferences(state.moteMainCreationReferences), agentLearningReviewDrafts: restoredLearningReviewDrafts(state.agentLearningReviewDrafts), manualConnectionIntents: restoredManualConnectionIntents(state.manualConnectionIntents), manualConnectionSelections: restoredManualConnectionSelections(state.manualConnectionSelections), workspaceAgentOrder: restoreWorkspaceAgentOrder(state.workspaceAgentOrder), moteBotRequests: restoredMoteBotRequests(state.moteBotRequests), connectorRoomIntents: restoredConnectorRoomIntents(state.connectorRoomIntents), connectorRoomDrafts: restoredConnectorRoomDrafts(state.connectorRoomDrafts), connectorServiceIntents: restoredConnectorServiceIntents(state.connectorServiceIntents), mailboxNotificationIntents: restoredMailboxNotificationIntents(state.mailboxNotificationIntents), mailboxNotificationFeedback: current.mailboxNotificationFeedback, mailboxNotificationHistory: current.mailboxNotificationHistory, moteConnectionSaveIntents: restoredMoteConnectionSaveIntents(state.moteConnectionSaveIntents), moteChatIntents: restoredMoteChatIntents(state.moteChatIntents), moteChatHosting: restoredMoteChatHosting(state.moteChatHosting), noteCanvasLayouts: restoreNoteCanvasLayouts(state.noteCanvasLayouts), recentMoteAgents: restoredRecentMoteAgents(state.recentMoteAgents), questionReplies: restoredQuestionReplies(state.questionReplies), capsuleQuestionEditors: restoredCapsuleQuestionEditors(state.capsuleQuestionEditors), goalAgentSelectionDrafts: restoredGoalAgentSelectionDrafts(state.goalAgentSelectionDrafts), goalAgentCreationDrafts: restoredGoalAgentCreationDrafts(state.goalAgentCreationDrafts), goalFiniteStartIntents: restoredGoalFiniteStartIntents(state.goalFiniteStartIntents), agentComposerHistory: restoreComposerHistory(state.agentComposerHistory),
       agentComposerHistoryNavigation: {}, ...restoreSurveyPinPreferences(restoredPinnedItems(state.pinnedItems), state.pinnedItems), surveyProfileView: readSurveyProfileView(state.surveyProfileView).view, surveyProfileViewReadRecovery: readSurveyProfileView(state.surveyProfileView).recovery, surveyPageReferences: surveyPages.references, surveyPageAddedAt: surveyPageTimes(state.surveyPageAddedAt, surveyPages.references), surveyPageReadRecovery: surveyPages.recovery, surveyOrganization: restoreSurveyOrganization(state.surveyOrganization), surveyZoneSelection: restoredSurveySelection(state.surveyZoneSelection), recallZoneSelection: restoredSurveyZoneSelection(state.recallZoneSelection) }
   },
   partialize: partializeAppState

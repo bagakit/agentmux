@@ -1,6 +1,25 @@
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
 import { readConnectionHostingTarget } from '../../../shared/connection-hosting-target'
 import { parseMoteChatParams, type MoteChatAllocate, type MoteChatConfigure, type MoteChatResultMap } from '@agentmux/core/mote-chat'
+import { parseMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+
+export const moteChatHostingKey = (target: MotePreferencesTarget) =>
+  JSON.stringify([target.spaceId, target.zoneId, target.expectedResource.hostId, target.expectedResource.workspaceId, target.expectedResource.workspacePath])
+
+/** The last explicitly selected reading source for an original Mote. It carries no connector authority. */
+export function restoredMoteChatHosting(value: unknown): Record<string, ConnectionHostingTarget> {
+  const result: Record<string, ConnectionHostingTarget> = {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result
+  for (const [key, raw] of Object.entries(value)) {
+    try {
+      const [spaceId, zoneId, hostId, workspaceId, workspacePath] = JSON.parse(key) as string[]
+      const target = parseMotePreferencesTarget({ spaceId, zoneId, expectedResource: { hostId, workspaceId, workspacePath } })
+      const owner = readConnectionHostingTarget(raw)
+      if (owner && key === moteChatHostingKey(target)) result[key] = owner
+    } catch { /* A malformed client selection does not identify an original Host. */ }
+  }
+  return result
+}
 
 /** Original client input only; configuration, quota and receipts stay with the public chat owner. */
 export type MoteChatIntent = (

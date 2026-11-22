@@ -1,3 +1,4 @@
+import { moteMainAccount } from '@agentmux/core/mote-chat'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConnectorEntityIdentity, ConnectorIdentityField, ConnectorProfileUpdates } from './ConnectorEntityIdentity'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -38,7 +39,7 @@ export function MoteChatPeople({ configuration, hostingTarget, active, refreshRe
   }
   useEffect(() => { if (active) void read(); return () => { lifetime.current++ } }, [active, configuration.revision, refreshRevision])
   return <div className="mote-chat-people" aria-label="Private chat people" aria-busy={reading}>
-    <p className="mote-details__hint">{configuration.creator ? 'The confirmed native creator uses Main and has unlimited access.' : 'Native creator not confirmed. People use separate guest conversations.'} Each guest has their own message allowance; changing a total keeps messages already used.</p>
+    <p className="mote-details__hint">{moteMainAccount(configuration) ? 'The linked account uses Main and has unlimited private chat access.' : 'People use separate guest conversations until you link your account.'} Each guest has their own message allowance; changing a total keeps messages already used.</p>
     <ConnectorProfileUpdates reads={profiles} />
     {people.map(person => <MoteChatPersonRow key={JSON.stringify([hostingTarget, configuration.target, configuration.values.connection, actorKey(person)])} person={person} profileRead={profiles.get(channelMetadataSubjectKey({ kind: 'actor', actor: person.actor }))} configuration={configuration} hostingTarget={hostingTarget} active={active} onSaved={updated => {
       lifetime.current++; setReading(false); setPeople(current => current.map(old => actorKey(old) === actorKey(updated) ? updated : old)); onSaved()
@@ -81,7 +82,7 @@ function MoteChatPersonRow({ person, profileRead, configuration, hostingTarget, 
     finally { if (mounted.current) setBusy(false) }
   }
   return <article className="mote-chat-person" data-mote-chat-person={person.actor.userId}>
-    <ConnectorEntityIdentity identityKey={actorKey(person)} kind="person" profileRead={profileRead} profileIssueSummary="Profile update unconfirmed" name={profile?.name ?? person.name} avatarUrl={profile?.avatarUrl} missingName={person.creator ? 'Bot creator' : 'Chat participant'} />
+    <ConnectorEntityIdentity identityKey={actorKey(person)} kind="person" profileRead={profileRead} profileIssueSummary="Profile update unconfirmed" name={profile?.name ?? person.name} avatarUrl={profile?.avatarUrl} missingName={person.creator ? 'Main account' : 'Chat participant'} />
     <details className="agent-connector-disclosure"><summary>Account details</summary><ConnectorIdentityField identityKey={actorKey(person)} label={person.actor.idType} value={person.actor.userId} /><ConnectorIdentityField identityKey={actorKey(person)} label="App ID" value={person.actor.application.appId} />
       {profileRead?.issue ? <p className="mote-details__hint">{profileRead.issue}</p> : null}
     </details>

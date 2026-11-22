@@ -62,3 +62,8 @@
 .mote-chat-inputs .composer-mailbox__detail { min-width: 0; overflow-wrap: anywhere; }
 .mote-chat-inputs pre { max-width: 100%; overflow: auto; }
 .mote-private-conversations { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding-block: var(--sp-3); }
+
+.mote-main-account, .mote-main-account > [aria-busy] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); min-width: 0; }
+.mote-main-account :where(label, select) { min-width: 0; max-width: 100%; }
+.mote-main-account select { width: 100%; text-overflow: ellipsis; }
+.mote-main-account p { margin: 0; overflow-wrap: anywhere; }

@@ -4,8 +4,8 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { Switch, TextInput } from '@agentmux/client-ui/input'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { MOTE_CHAT_DEFAULT_VALUES, moteChatGroupsEnabled, type MoteChatConfiguration, type MoteChatValues } from '@agentmux/core/mote-chat'
-import type { MoteChatIntentOperation } from '../lib/mote-chat-intent'
+import { MOTE_CHAT_DEFAULT_VALUES, changesMoteMainIdentity, moteChatGroupsEnabled, moteMainAccount, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatValues } from '@agentmux/core/mote-chat'
+import { moteChatHostingKey, type MoteChatIntentOperation } from '../lib/mote-chat-intent'
 import type { MoteChatIntent } from '../lib/mote-chat-intent'
 import type { ConnectionRecord, ConnectionServiceState } from '@agentmux/core/connections'
 import type { ConnectionHostingTarget } from '../../../shared/contracts'
@@ -16,7 +16,7 @@ import { moteDefaultExecutor } from '../lib/mote-quick-preferences'
 import { connectionInitialSetupLabel, connectionNeedsInitialSetup, moteConnectionTarget } from '../lib/mote-connection-default'
 import { submitMoteChatIntent } from '../lib/mote-chat-request'
 import { api } from '../lib/api'
-import { useAppStore } from '../store'
+import { selectMoteChatHostingOwner, useAppStore } from '../store'
 import { SelectionField } from './SelectionField'
 import { SettingsNavigation } from './SettingsNavigation'
 import { MoteChatPeople } from './MoteChatPeople'
@@ -24,6 +24,7 @@ import { checkpointLauncherState, useLauncherState } from '../lib/launcher-state
 import { moteChatDraftKey, restoredMoteChatDraft, type MoteChatDraft } from '../lib/mote-chat-draft'
 import { MoteChatActivity } from './MoteChatActivity'
 import { MoteChatHistory } from './MoteChatHistory'
+import { MoteMainAccount } from './MoteMainAccount'
 import { MoteChatRequests } from './MoteChatRequests'
 import { MoteQuickModeDialog } from './MoteQuickMode'
 
@@ -44,7 +45,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
   const settings = useContext(SettingsNavigation)
   const retainedRequests = useRef(target ? Object.values(useAppStore.getState().moteChatIntents).filter(intent => sameMotePreferencesTarget(intent.input.target, target)) : []).current
   const retainedConfiguration = retainedRequests.filter(intent => intent.method === 'space.mote.chat.configure')
-  const retainedDrafts = retainedConfiguration.filter(intent => intent.method === 'space.mote.chat.configure' && !intent.input.refreshCreator)
+  const retainedDrafts = retainedConfiguration.filter(intent => intent.method === 'space.mote.chat.configure' && !changesMoteMainIdentity(intent.input))
   const retainedDraft = retainedDrafts.length === 1 ? retainedDrafts[0] : undefined
   const retainedFormDrafts = useRef(target ? Object.entries(useLauncherState.getState().drafts).flatMap(([key, entry]) => { const draft = restoredMoteChatDraft(entry.moteChat, key); return draft && sameMotePreferencesTarget(draft.target, target) ? [draft] : [] }) : []).current
   const retainedPolicyDrafts = retainedFormDrafts.filter(draft => draft.kind === 'policy')
@@ -73,8 +74,8 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
   const edited = useRef(openingDraft || retainedDraft ? 1 : 0), lifetime = useRef(0), writing = useRef<string | null>(null), identityWriting = useRef<string | null>(null), mounted = useRef(true)
   const intents = useAppStore(state => state.moteChatIntents)
   const currentIntents = target ? Object.values(intents).filter(intent => intent.method === 'space.mote.chat.configure' && sameMotePreferencesTarget(intent.input.target, target) && hostingKey(intent.hostingTarget) === hostingKey(hostingTarget)) : []
-  const pending = currentIntents.some(intent => intent.method === 'space.mote.chat.configure' && !intent.input.refreshCreator)
-  const identityPending = currentIntents.some(intent => intent.method === 'space.mote.chat.configure' && intent.input.refreshCreator)
+  const pending = currentIntents.some(intent => intent.method === 'space.mote.chat.configure' && !changesMoteMainIdentity(intent.input))
+  const identityPending = currentIntents.some(intent => intent.method === 'space.mote.chat.configure' && changesMoteMainIdentity(intent.input))
   const selected = records.find(record => choice(record) === refChoice(draft.connection))
   const savedConnection = records.find(record => choice(record) === refChoice(configuration?.values.connection ?? null))
   const baseline = configuration?.values ?? MOTE_CHAT_DEFAULT_VALUES
@@ -99,10 +100,12 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     setReading(true); setReadingSource(source ?? null); setIssue(''); setNotice('')
     const originals = [...retainedRequests, ...retainedFormDrafts], editRevision = edited.current, originalOwners = new Map(originals.filter(intent => intent.hostingTarget).map(intent => [hostingKey(intent.hostingTarget), intent.hostingTarget!]))
     const retainedOwner = originals.every(intent => intent.hostingTarget) && originalOwners.size === 1 ? originalOwners.values().next().value : undefined
-    const originalOwner = originalDraft?.hostingTarget ?? hostingTarget ?? openingDraft?.hostingTarget ?? retainedDraft?.hostingTarget ?? retainedOwner
+    const sourceKey = moteChatHostingKey(target)
+    const selectedOwner = useAppStore.getState().moteChatHosting[sourceKey]
+    const originalOwner = originalDraft?.hostingTarget ?? hostingTarget ?? selectedOwner ?? openingDraft?.hostingTarget ?? retainedDraft?.hostingTarget ?? retainedOwner
     let owner: ConnectionHostingTarget
     try {
-      if (!originalDraft && source === undefined && (openingDraft && !openingDraft.hostingTarget || retainedDraft && !retainedDraft.hostingTarget) && !hostingTarget) { setIssue('The original bot hosting Host is not recorded. Your draft and original request are kept. Choose a source to read its own settings separately.'); setReading(false); return }
+      if (!originalDraft && source === undefined && !selectedOwner && (openingDraft && !openingDraft.hostingTarget || retainedDraft && !retainedDraft.hostingTarget) && !hostingTarget) { setIssue('The original bot hosting Host is not recorded. Your draft and original request are kept. Choose a source to read its own settings separately.'); setReading(false); return }
       if (source === undefined && !originalOwner && originals.length) { setIssue('The original bot hosting Host is not recorded or is ambiguous. Original requests are kept. Choose a source to read its own settings separately.'); setReading(false); return }
       owner = source === undefined ? originalOwner ?? await api.connections.hostingTarget() : await api.connections.hostingTarget(source)
     }
@@ -120,10 +123,11 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
         useLauncherState.getState().setMoteChatDraft(moteChatDraftKey(unbound), undefined, unbound.version)
       }
       currentHosting.current = owner; setHostingTarget(owner)
+      if (source !== undefined) selectMoteChatHostingOwner(target, owner)
       setConfiguration(current => !ownerChanged && current && (!chat.value.configuration || current.revision > chat.value.configuration.revision) ? current : chat.value.configuration)
       setReady(true)
       if (ownerChanged) {
-        const requestDrafts = Object.values(useAppStore.getState().moteChatIntents).filter(intent => intent.method === 'space.mote.chat.configure' && !intent.input.refreshCreator && sameMotePreferencesTarget(intent.input.target, target) && hostingKey(intent.hostingTarget) === hostingKey(owner))
+        const requestDrafts = Object.values(useAppStore.getState().moteChatIntents).filter(intent => intent.method === 'space.mote.chat.configure' && !changesMoteMainIdentity(intent.input) && sameMotePreferencesTarget(intent.input.target, target) && hostingKey(intent.hostingTarget) === hostingKey(owner))
         const original = requestDrafts.length === 1 ? requestDrafts[0] : undefined
         if (savedDraft) { usePolicyDraft(savedDraft); edited.current = 1 }
         else if (hostingTarget || originals.length || !edited.current || original) { useValues(original?.method === 'space.mote.chat.configure' ? original.input.values : chat.value.configuration?.values ?? MOTE_CHAT_DEFAULT_VALUES); edited.current = original ? 1 : 0 }
@@ -146,7 +150,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
   // Refresh action reads newer settings; only removing this owner retires it.
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; lifetime.current++; inspected.current = false } }, [])
   const confirmed = (operation: MoteChatIntentOperation, owner: ConnectionHostingTarget | null | undefined, intent?: MoteChatIntent) => {
-    if (owner && intent && !(intent.method === 'space.mote.chat.configure' && intent.input.refreshCreator)) {
+    if (owner && intent && !(intent.method === 'space.mote.chat.configure' && changesMoteMainIdentity(intent.input))) {
       const original = intent.method === 'space.mote.chat.configure' ? { kind: 'policy' as const, target: intent.input.target, hostingTarget: owner }
         : { kind: 'allowance' as const, target: intent.input.target, hostingTarget: owner, connection: operation.configuration.values.connection, actor: intent.input.actor }
       useLauncherState.getState().setMoteChatDraft(moteChatDraftKey(original), undefined, intent.input.operationId)
@@ -154,10 +158,10 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     if (!owner || hostingKey(owner) !== hostingKey(currentHosting.current)) { setNotice('The original request was confirmed on its own hosting Host. Current settings are kept.'); return }
     setConfiguration(current => current && current.revision > operation.configuration.revision ? current : operation.configuration)
     if (operation.action === 'allocate') setAudienceRevision(value => value + 1)
-    if (intent?.method === 'space.mote.chat.configure' && intent.input.refreshCreator) setIdentityFeedback({ kind: 'confirmed', message: 'Original Main identity confirmation recorded for ' + operation.configuration.values.connection?.application.appId + '.' })
+    if (intent?.method === 'space.mote.chat.configure' && changesMoteMainIdentity(intent.input)) setIdentityFeedback({ kind: 'confirmed', message: moteMainAccount(operation.configuration) ? 'Main account confirmed.' : 'Main account unlinked.' })
     else setNotice(operation.action === 'configure' ? 'Original chat settings save confirmed.' : 'Original allowance save confirmed.')
   }
-  async function refreshCreator() {
+  async function saveMainIdentity(mainIdentity?: MoteChatConfigure['mainIdentity']) {
     if (identityWriting.current || identityPending) return
     if (!target || !configuration?.values.connection || !hostingTarget || !savedConnection) { setIdentityFeedback({ kind: 'issue', message: 'Read the saved connection and its original hosting owner before checking Main identity. Your guest settings are kept.' }); return }
     const original = structuredClone(configuration), owner = structuredClone(hostingTarget), operationId = mintObjectId()
@@ -165,10 +169,10 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     try {
       const operation = await submitMoteChatIntent({ method: 'space.mote.chat.configure', phase: 'not-dispatched', hostingTarget: owner, input: {
         operationId, target, expectedRevision: original.revision, expectedConnectionRevision: savedConnection.revision,
-        values: original.values, refreshCreator: true } })
+        values: original.values, ...(mainIdentity === undefined ? { refreshCreator: true } : { mainIdentity }) } })
       if (!mounted.current || hostingKey(currentHosting.current) !== hostingKey(owner)) return
       setConfiguration(current => current && current.revision > operation.configuration.revision ? current : operation.configuration)
-      setIdentityFeedback({ kind: 'confirmed', message: 'Main identity confirmed for ' + original.values.connection!.application.appId + '. Guest settings drafts are kept.' })
+      setIdentityFeedback({ kind: 'confirmed', message: moteMainAccount(operation.configuration) ? 'Main identity confirmed for ' + original.values.connection!.application.appId + '. Guest settings drafts are kept.' : 'Main account unlinked.' })
     } catch (error) {
       if (mounted.current && hostingKey(currentHosting.current) === hostingKey(owner)) setIdentityFeedback({ kind: 'issue', message: 'The original Main identity check was not confirmed. Saved identity, policy and your guest draft are kept. ' + presentError(error) })
     } finally { if (identityWriting.current === operationId) { identityWriting.current = null; if (mounted.current) setIdentityBusy(false) } }
@@ -209,6 +213,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
   }
   const update = (values: MoteChatValues) => { edited.current++; retainPolicy(draftOwner(), values, minutes, strangers); setDraft(values); setNotice('') }
   const savedPolicyDrafts = target ? Object.entries(useLauncherState.getState().drafts).flatMap(([key, entry]) => { const saved = restoredMoteChatDraft(entry.moteChat, key); return saved?.kind === 'policy' && sameMotePreferencesTarget(saved.target, target) ? [saved] : [] }) : []
+  const mainAccount = configuration ? moteMainAccount(configuration) : null
   const savedEnabled = configuration && (configuration.values.enabled || moteChatGroupsEnabled(configuration.values))
   return <section className="mote-private-chat" aria-label="External chat" data-mote-private-chat={scope.topic.id}>
     <header><div><h3><ChatIcon size={15} />External chat</h3><p>Receive private messages and group requests through a saved connection.</p></div><span role="status" data-mote-chat-saved={ready ? savedEnabled ? 'on' : 'off' : 'unknown'}>{ready ? savedEnabled ? 'On' : 'Off' : 'Not confirmed'}</span></header>
@@ -226,8 +231,12 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
     <label className="mote-private-chat__toggle"><span>Allow group requests<small>The first accepted message opens a group Thread. Each group has its own reply mode.</small></span><Switch aria-label="Enable external group chat" checked={moteChatGroupsEnabled(draft)} disabled={saving} onChange={event => update({ ...draft, groupsEnabled: event.target.checked })} /></label>
     <div className="mote-private-chat__executor"><span>Shared Mote Executor<strong title={executorId}>{executorLabel}</strong></span><button ref={executorInvoker} type="button" className="small-button" onClick={() => setExecutorOpen(true)}>Mote preferences</button></div>
     {!executorId ? <p className="mote-details__hint">Choose the shared Executor in Mote preferences before enabling external chat.</p> : null}
-    {configuration?.values.connection ? <section aria-label="Main identity"><div className="mote-private-chat__executor"><span>Main identity<strong>{configuration.creator ? 'Confirmed bot creator' : 'Native creator not confirmed'}</strong></span><button type="button" className="small-button" disabled={identityBusy || identityPending || !savedConnection || !hostingTarget} onClick={() => void refreshCreator()}>{identityBusy ? 'Checking identity…' : configuration.creator ? 'Refresh Main identity' : 'Confirm Main identity'}</button></div>
-      <p className="mote-details__hint">{configuration.creator ? 'Confirmed creator messages go to Main; guests use separate conversations and their own allowance.' : 'Authorized guests use separate conversations and their own allowance; this connection does not identify your own Main.'} Checking uses saved connection {savedConnection?.config.label ?? configuration.values.connection.application.appId}, keeping your guest draft.</p>
+    {configuration?.values.connection ? <section aria-label="Main identity"><div className="mote-private-chat__executor"><span>Your account for Main<strong>{mainAccount ? 'Account linked · ' + mainAccount.userId : 'No account linked'}</strong></span></div>
+      {hostingTarget && savedConnection ? <MoteMainAccount key={JSON.stringify([hostingTarget, configuration.revision])} configuration={configuration} hostingTarget={hostingTarget} botLabel={savedConnection.config.label}
+        busy={identityBusy || identityPending} onChoose={message => void saveMainIdentity(message)} /> : null}
+      {savedConnection?.capabilities?.nativeCreator && configuration.mainIdentity === undefined ? <details className="connector-diagnostics"><summary>Platform creator check</summary>
+        <button type="button" className="small-button" disabled={identityBusy || identityPending || !hostingTarget} onClick={() => void saveMainIdentity()}>{identityBusy ? 'Checking identity…' : mainAccount ? 'Refresh Main identity' : 'Confirm Main identity'}</button>
+      </details> : null}
       {identityPending ? <p role="status" className="mote-details__hint">The original identity request is kept below. Guest settings can still be edited and saved.</p> : null}
       {identityFeedback ? <p role="status" className={identityFeedback.kind === 'issue' ? 'mote-details__issue' : 'mote-private-chat__notice'}>{identityFeedback.message}</p> : null}
     </section> : null}
@@ -237,7 +246,7 @@ function MotePrivateChatPanel({ scope, target: initialTarget, active, reference,
           disabled: !record.config.enabled || connectionNeedsInitialSetup(record), description: `${record.config.application.domain} · ${record.config.application.appId} · ${connectionInitialSetupLabel(record)}${record.config.enabled ? '' : ' · Application paused'}` }))
       ]} onValueChange={value => { const record = records.find(record => choice(record) === value); update({ ...draft, connection: record ? { connectionId: record.config.connectionId, application: structuredClone(record.config.application) } : null }) }} /></label>
       {draft.connection ? <code className="mote-private-chat__app">{draft.connection.application.domain} · {draft.connection.application.appId}</code> : null}
-      <label><span>Guest conversation inactivity<small>After this much inactivity, a guest’s next message starts a new conversation. Confirmed creator messages use Main. This is separate from its heartbeat.</small></span><span className="mote-private-chat__number"><TextInput type="number" min="0" step="any" aria-label="Guest conversation inactivity in minutes" value={minutes} disabled={saving} onChange={event => { edited.current++; retainPolicy(draftOwner(), draft, event.target.value, strangers); setMinutes(event.target.value); setNotice('') }} /><span>minutes</span></span></label>
+      <label><span>Guest conversation inactivity<small>After this much inactivity, a guest’s next message starts a new conversation. Your linked account uses Main. This is separate from its heartbeat.</small></span><span className="mote-private-chat__number"><TextInput type="number" min="0" step="any" aria-label="Guest conversation inactivity in minutes" value={minutes} disabled={saving} onChange={event => { edited.current++; retainPolicy(draftOwner(), draft, event.target.value, strangers); setMinutes(event.target.value); setNotice('') }} /><span>minutes</span></span></label>
       <label><span>New guest allowance<small>Total messages for each new guest. Zero blocks new guests until you explicitly grant an allowance.</small></span><TextInput type="number" min="0" step="1" aria-label="New guest message allowance" value={strangers} disabled={saving} onChange={event => { edited.current++; retainPolicy(draftOwner(), draft, minutes, event.target.value); setStrangers(event.target.value); setNotice('') }} /></label>
     </div>
     <p className="mote-details__hint">A new Agent receives references to the three most recent conversations and can look up older conversations.</p>

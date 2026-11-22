@@ -60,8 +60,6 @@
 .mote-bot-task__content .bot-profile-details code { font-size: var(--fs-meta); user-select: text; }
 .connector-mote-detail .mote-identity-options { margin-top: var(--sp-2); }
 .connector-mote-detail .mote-identity-options > summary { color: var(--text-3); font-size: var(--fs-meta); }
-.connector-mote-detail .mote-identity-management { padding-top: var(--sp-3); }
-.connector-mote-detail .mote-identity-management > p { font-size: var(--fs-meta); color: var(--text-3); line-height: 1.6; }
 .connector-service-control__heading h3 { font-size: var(--fs-body); font-weight: 550; }
 .connector-service-control__heading .settings-group-note, .connector-service-control__setting { font-size: var(--fs-meta); }
 .connector-service-requests { font-size: var(--fs-meta); color: var(--text-3); }

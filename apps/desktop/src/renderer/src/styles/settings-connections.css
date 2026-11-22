@@ -161,7 +161,7 @@
 .connector-first-bot { margin-top: var(--sp-3); }
 .connector-first-bot > summary { color: var(--text-2); font-size: var(--fs-meta); cursor: pointer; }
 .connector-credentials-source button, .connector-setup-help button { display: inline-flex; align-items: center; gap: var(--sp-2); }
-.connector-setup__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5) var(--sp-6); padding: 0; }
+.connector-setup__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5) var(--sp-6); min-width: 0; padding: 0; margin: 0; border: 0; }
 .connector-setup__fields > .connector-platform, .connector-setup__fields > .connector-identity, .connector-setup__fields > .connector-optional { grid-column: 1 / -1; }
 .connector-setup__fields .settings-field { min-width: 0; display: grid; gap: var(--sp-2); align-content: start; }
 .connector-setup__fields .settings-field > span { color: var(--text-2); font-size: var(--fs-body); }

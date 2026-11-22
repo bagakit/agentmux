@@ -86,22 +86,23 @@ function MoteConnectionDialog({ hostingTarget, target, topicId, moteName, onClos
 }
 
 /** The same original preference and operation window in Settings and the Mote dialog. */
-type MoteConnectionPanelProps = { active?: boolean; hostingTarget?: ConnectionHostingTarget | null | undefined; target: MotePreferencesTarget | null; topicId: string; moteName: string; onRead(value: Snapshot): void; onSaved?(): void; createOnOpen?: boolean; inSettings?: boolean; onCreateIntentConsumed?: (() => void) | undefined; onManageConnection?: ((record: ConnectionRecord, hostingTarget: ConnectionHostingTarget) => void) | undefined; onContinueSetup?: ((record: ConnectionRecord, source: ConnectionSetupEnrollmentSource, hostingTarget: ConnectionHostingTarget) => void) | undefined }
+type MoteConnectionPanelProps = { active?: boolean; hostingTarget?: ConnectionHostingTarget | null | undefined; target: MotePreferencesTarget | null; topicId: string; moteName: string; onRead(value: Snapshot): void; onSaved?(): void; createOnOpen?: boolean; suggestedConnection?: ConnectionRecord | undefined; inSettings?: boolean; onCreateIntentConsumed?: (() => void) | undefined; onManageConnection?: ((record: ConnectionRecord, hostingTarget: ConnectionHostingTarget) => void) | undefined; onContinueSetup?: ((record: ConnectionRecord, source: ConnectionSetupEnrollmentSource, hostingTarget: ConnectionHostingTarget) => void) | undefined }
 export function MoteConnectionPanel(props: MoteConnectionPanelProps) {
   return <MoteConnectionPanelBody key={JSON.stringify([props.target, props.hostingTarget])} {...props} />
 }
-function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId, moteName, onRead, onSaved, createOnOpen = false, inSettings = false, onCreateIntentConsumed, onManageConnection, onContinueSetup }: MoteConnectionPanelProps) {
+function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId, moteName, onRead, onSaved, createOnOpen = false, suggestedConnection, inSettings = false, onCreateIntentConsumed, onManageConnection, onContinueSetup }: MoteConnectionPanelProps) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null), [selection, setSelection] = useState(''), fieldId = useId()
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [issue, setIssue] = useState('')
   const [attempt, setAttempt] = useState<{ input: MoteConnectionPreferencesSaveParams; receipt: MoteConnectionPreferencesSaveResult | null } | null>(null)
   const intents = useAppStore(state => state.moteConnectionSaveIntents)
   const originalSaves = Object.values(intents).filter(item => target && sameMotePreferencesTarget(item.input.target, target))
   const retained = originalSaves.filter(item => snapshot && sameHosting(item.hostingTarget, snapshot.hostingTarget))
-  const [choosing, setChoosing] = useState(false)
+  const [managedOpen, setManagedOpen] = useState(createOnOpen)
   const [reviewed, setReviewed] = useState(false), [newChoice, setNewChoice] = useState(false)
   const edited = useRef(false), alive = useRef<object | null>(null), flight = useRef(false), readEpoch = useRef(0)
   const identityOptions = useRef<HTMLDetailsElement>(null)
-  const choose = () => { setChoosing(true); if (identityOptions.current) identityOptions.current.open = true }
+  const choiceArea = useRef<HTMLDivElement>(null)
+  const choose = () => choiceArea.current?.querySelector<HTMLElement>('button')?.focus()
   const settings = useContext(SettingsNavigation)
   useEffect(() => { const token = {}; alive.current = token; void refresh(); return () => { if (alive.current === token) { alive.current = null; readEpoch.current++ } } }, [])
   async function refresh() {
@@ -112,7 +113,11 @@ function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId
       const value = await read(target, hostingTarget === undefined ? snapshot?.hostingTarget : hostingTarget)
       if (!token || alive.current !== token || readEpoch.current !== epoch) return
       setSnapshot(value); onRead(value)
-      if (!edited.current) setSelection(value.saved.values?.connection ? choiceKey(value.saved.values.connection) : '')
+      if (!edited.current) {
+        const suggested = suggestedConnection && value.connections.find(item => choiceKey(item.config) === choiceKey(suggestedConnection.config))
+        const choice = suggested?.config ?? value.saved.values?.connection
+        setSelection(choice ? choiceKey(choice) : '')
+      }
       if (!flight.current) setReviewed(value.saved.status === 'ready')
       setIssue(value.saved.issue ?? (value.saved.values?.connection ? '' : value.connectionIssue) ?? '')
     } catch (error) { if (alive.current === token && readEpoch.current === epoch) setIssue(presentError(error)) }
@@ -145,7 +150,7 @@ function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId
         const current = parseMotePreferencesReadResult({ kind: 'connection', target, status: 'ready',
           source: { resource: result.source!.resource, result: { status: 'read', document: result.source!.document! } }, values: result.source!.values, issue: null }, { kind: 'connection', target })
         // A later explicit read may already have observed another file revision.
-        if (readEpoch.current === epoch) { onRead({ ...snapshot, saved: current }); setSnapshot({ ...snapshot, saved: current }); setSelection(value); setChoosing(false); setAttempt(null); onSaved?.() }
+        if (readEpoch.current === epoch) { onRead({ ...snapshot, saved: current }); setSnapshot({ ...snapshot, saved: current }); setSelection(value); setAttempt(null); onSaved?.() }
         else { setIssue('This choice was saved. The current choice is shown separately.'); void refresh() }
       } else setIssue(result.message ?? 'This choice was not confirmed. Your original save request is kept.')
     } catch (error) { if (alive.current === token) {
@@ -163,41 +168,58 @@ function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId
   useEffect(() => { if ((pending || issue || savedBotIssue) && identityOptions.current) identityOptions.current.open = true }, [pending, issue, savedBotIssue])
   return <div className="mote-connection-panel" data-mote-identity-panel={topicId}>
         <div className="mote-connection-dialog__body">
-          {current && savedBotIssue ? <section className="mote-bot-saved-issue" aria-label="Saved bot needs attention"><strong>Saved bot · {current.application.domain}</strong><code>{current.application.appId}</code><p role="status">{savedBotIssue}</p><Button type="button" onClick={choose}>Review saved bot</Button></section> : null}
-          <MoteBotSetup active={active} hostingTarget={snapshot?.hostingTarget ?? hostingTarget} target={target} topicId={topicId} record={currentChoice?.record ?? null} hasSavedBot={!!current} onChoose={choose} onCurrent={() => void refresh()}
-            createOnOpen={createOnOpen} onCreateIntentConsumed={onCreateIntentConsumed} onContinue={onContinueSetup ?? (settings ? (record, source, hostingTarget) => {
-              onSaved?.()
-              const { connectionId, adapterId, application } = record.config
-              settings.openMoteConnection({ target, topicId, moteName, hostingTarget, connection: { connectionId, adapterId, application }, setup: { connectionId, source } })
-            } : undefined)} />
-          <details ref={identityOptions} className="mote-identity-options"><summary>Identity options</summary>
-          {snapshot ? <details className="mote-bot-existing" open={choosing} onToggle={event => setChoosing(event.currentTarget.open)}><summary>Choose a saved bot</summary><label htmlFor={fieldId}>Chat bot</label><SelectionField id={fieldId} label="Mote chat bot" value={selection} menuClassName="mote-connection-dialog__choices"
-            disabled={busy} onValueChange={value => { edited.current = true; setSelection(value) }}
-            options={[{ value: '', label: 'No default bot' }, ...snapshot.connections.map(item => ({ value: choiceKey(item.config), label: item.config.label,
-              disabled: !item.config.enabled || connectionNeedsInitialSetup(item), description: connectionIdentityObservation(item).label + ' · ' + item.config.application.domain + ' · ' + item.config.application.appId }))]} />
-            {observation ? <p className="mote-details__hint" data-connection-observation><strong>{observation.label}</strong><br />{observation.detail}</p> : null}
-            {current ? <p className="mote-details__hint">Saved bot: {current.application.domain} · {current.application.appId}</p> : null}</details> : null}
+          {current && savedBotIssue ? <p role="status" className="mote-details__issue">{savedBotIssue}</p> : null}
+          {snapshot ? <div ref={choiceArea} className="mote-bot-existing">
+            <label htmlFor={fieldId}>Default for new groups</label>
+            <SelectionField id={fieldId} label="Mote chat bot" value={selection} menuClassName="mote-connection-dialog__choices"
+              disabled={busy} onValueChange={value => { edited.current = true; setSelection(value) }}
+              options={[{ value: '', label: 'No default bot' }, ...snapshot.connections.map(item => ({
+                value: choiceKey(item.config), label: item.config.label,
+                disabled: !item.config.enabled || connectionNeedsInitialSetup(item),
+                description: (settings?.channelPresentation(item.config.application, item.config.adapterId)?.title ?? item.config.application.domain) + ' · ' + connectionIdentityObservation(item).label
+              }))]} />
+            {observation ? <p className="mote-details__hint" data-connection-observation>{observation.label}</p> : null}
+            <div className="mote-bot-actions">
+              <Button type="button" variant="primary" onClick={() => void save()} disabled={busy || pending || snapshot.saved.status !== 'ready' || !selection && !current}>
+                {busy ? 'Saving choice…' : selection ? 'Use this bot' : 'Remove default bot'}
+              </Button>
+              {currentChoice?.record && onManageConnection ? <Button type="button" onClick={() => onManageConnection(currentChoice.record!, snapshot.hostingTarget)}>Manage bot application</Button> : null}
+              {!inSettings && settings && currentChoice?.record ? <Button type="button" onClick={() => {
+                const { connectionId, adapterId, application } = currentChoice.record!.config
+                const channel = settings.channelPresentation(application, adapterId)
+                if (!channel) { setIssue('The original connector settings are not confirmed.'); return }
+                onSaved?.(); settings.openMoteConnection({ target, topicId, moteName, hostingTarget: snapshot.hostingTarget, connection: { connectionId, adapterId, application } })
+              }}>Manage bot</Button> : null}
+            </div>
+          </div> : null}
+          {!inSettings && settings && snapshot ? <SelectionField label="Connect a bot" value="" options={[
+            { value: '', label: 'Connect a bot…' }, ...settings.channelEntries.map(entry => ({ value: entry.section, label: entry.title, icon: <entry.icon size={14} /> }))
+          ]} onValueChange={value => {
+            const entry = settings.channelEntries.find(entry => entry.section === value)
+            if (entry) { onSaved?.(); settings.openMoteConnection({ target, topicId, moteName, hostingTarget: snapshot.hostingTarget, section: entry.section, connect: true }) }
+          }} /> : null}
+          <details open={managedOpen} onToggle={event => setManagedOpen(event.currentTarget.open)} className="mote-identity-options">
+            <summary>{currentChoice?.record?.capabilities?.managedProfile ? 'Create a bot or sync its profile' : 'Create a bot from the Mote profile'}</summary>
+            <MoteBotSetup active={active && managedOpen} hostingTarget={snapshot?.hostingTarget ?? hostingTarget} target={target} topicId={topicId}
+              record={currentChoice?.record?.capabilities?.managedProfile ? currentChoice.record : null} hasSavedBot={!!current}
+              onChoose={choose} onCurrent={() => void refresh()} createOnOpen={createOnOpen} onCreateIntentConsumed={onCreateIntentConsumed}
+              onContinue={onContinueSetup ?? (settings ? (record, source, originalHost) => {
+                onSaved?.()
+                const { connectionId, adapterId, application } = record.config
+                settings.openMoteConnection({ target, topicId, moteName, hostingTarget: originalHost, connection: { connectionId, adapterId, application }, setup: { connectionId, source } })
+              } : undefined)} />
+          </details>
           {loading ? <p role="status" className="mote-details__hint">Reading saved bots…</p> : null}
           {issue ? <p role="status" className="mote-details__issue">{issue}</p> : null}
-          {pending ? <p className="mote-details__hint">The previous save is still unconfirmed. Reading the current choice does not confirm that save.</p> : null}
-          <div className="mote-connection-dialog__secondary">
-            <Button type="button" onClick={() => void refresh()} disabled={loading}>Check current choice</Button>
-            {pending && reviewed && !busy ? <Button type="button" onClick={() => { setAttempt(null); setNewChoice(true); edited.current = true }}>Use current revision for a new choice</Button> : null}
-            {!inSettings && settings && currentChoice?.record ? <Button type="button" onClick={() => {
-              const { connectionId, adapterId, application } = currentChoice.record!.config
-              if (!settings.channelPresentation(application, adapterId)) { setIssue('The original connector settings are not confirmed. Your saved identity is kept.'); return }
-              onSaved?.(); settings.openMoteConnection({ target, topicId, moteName, hostingTarget: snapshot?.hostingTarget ?? hostingTarget ?? null, connection: { connectionId, adapterId, application } })
-            }}>Manage bot</Button> : null}
-            {!inSettings && settings && !currentChoice?.record ? <SelectionField label="Manage connector" value="" options={[{ value: '', label: 'Manage a connector…' }, ...settings.channelEntries.map(entry => ({ value: entry.section, label: entry.title, icon: <entry.icon size={14} /> }))]} onValueChange={value => { const entry = settings.channelEntries.find(entry => entry.section === value); if (entry) { onSaved?.(); settings.openMoteConnection({ target, topicId, moteName, hostingTarget: snapshot?.hostingTarget ?? hostingTarget ?? null, section: entry.section }) } }} /> : null}
-          </div>
-          {originalSaves.length ? <details className="mote-connection-dialog__requests"><summary>Retained save requests</summary>
+          <details ref={identityOptions} className="mote-identity-options"><summary>Choice history and checks</summary>
+            {observation ? <p className="mote-details__hint">{observation.detail}</p> : null}
+            {pending ? <p className="mote-details__hint">The previous save is still unconfirmed. Reading the current choice does not confirm that save.</p> : null}
+            <div className="mote-connection-dialog__secondary">
+              <Button type="button" onClick={() => void refresh()} disabled={loading}>Check current choice</Button>
+              {pending && reviewed && !busy ? <Button type="button" onClick={() => { setAttempt(null); setNewChoice(true); edited.current = true }}>Use current revision for a new choice</Button> : null}
+            </div>
             {originalSaves.map(({ input, phase, hostingTarget }) => <p key={input.operationId}><code>{input.operationId}</code><br />{input.values.connection?.application.appId ?? 'Remove default bot'} · {phase === 'not-dispatched' ? 'Not sent' : 'Result unconfirmed'} · {hostingTarget ? `Bot hosting: ${hostingTarget.hostId}` : 'Original bot hosting owner unconfirmed'}</p>)}
-          </details> : null}
           </details>
-          {current ? <div className="mote-identity-management"><div className="mote-bot-actions">{currentChoice?.record && onManageConnection ? <Button type="button" onClick={() => onManageConnection(currentChoice.record!, snapshot!.hostingTarget)}>Manage bot application</Button> : null}<Button type="button" data-mote-identity-unbind disabled={busy || pending || snapshot?.saved.status !== 'ready'} onClick={() => void save('')}>Unbind identity</Button></div><p className="mote-details__hint">Unbinding removes this Mote’s default identity. The bot and existing groups are kept.</p></div> : null}
         </div>
-        {choosing || pending || attempt ? <footer className="mote-connection-dialog__footer">
-          <Button type="button" variant="primary" onClick={() => void save()} disabled={busy || pending || !snapshot || snapshot.saved.status !== 'ready'}>{busy ? 'Saving choice…' : 'Use this bot'}</Button>
-        </footer> : null}
   </div>
 }

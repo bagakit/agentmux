@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ConnectionActor } from '@agentmux/core/connections'
 import { moteChatGroupLaneKey, type MoteChatGeneration, type MoteChatPerson, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -12,11 +12,11 @@ import { FocusListLine } from './FocusListLine'
 import { MoteSessionConversation } from './MoteSessionConversation'
 import { MoteGroupReplySettings } from './MoteGroupReplySettings'
 import { MoteThreadHeading, type MoteThreadCount } from './MoteThreadNavigation'
+import { SettingsNavigation } from './SettingsNavigation'
 
 const LoadingIcon = semanticIconComponent('status.loading')
 const PersonIcon = semanticIconComponent('object.user')
 const GroupIcon = semanticIconComponent('object.team')
-const externalPlatformName = (domain: string) => domain === 'open.feishu.cn' ? '飞书' : domain === 'open.larksuite.com' ? 'Lark' : domain
 const historyKey = (generation: MoteChatGeneration) => generation.conversationKind === 'group'
   ? moteChatGroupLaneKey(generation.target.spaceId, generation) : generation.generationId
 
@@ -27,6 +27,7 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
   listFirst?: boolean; observe?: boolean; onCount?: ((count: MoteThreadCount) => void) | undefined; conversationKind?: 'group' | undefined; configureGroup?: boolean
 }) {
   const group = conversationKind === 'group', subject = group ? '群聊' : '私聊'
+  const settings = useContext(SettingsNavigation)
   const [generations, setGenerations] = useState<MoteChatGeneration[]>([]), [next, setNext] = useState<string | null>(null)
   const [reading, setReading] = useState(false), [issue, setIssue] = useState('')
   const lifetime = useRef(0)
@@ -67,7 +68,7 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
     const time = at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     return { id: historyKey(generation), title: name + ' · ' + time,
       row: <span data-mote-chat-generation={generation.generationId}><FocusListLine identity={group ? <GroupIcon size={18} /> : <PersonIcon size={18} />} title={name}
-        supporting={<span className="focus-task-list__summary" title={listFirst && !confirmedName ? originalId : undefined}>{externalPlatformName(generation.application.domain)}{listFirst && !confirmedName ? ` · …${originalId.slice(-6)}` : group ? ' · 群聊' : ''}{generation.phase === 'preparing' ? ' · 正在准备' : ''}</span>}
+        supporting={<span className="focus-task-list__summary" title={listFirst && !confirmedName ? originalId : undefined}>{settings?.channelPresentation(generation.application)?.title ?? generation.application.domain}{listFirst && !confirmedName ? ` · …${originalId.slice(-6)}` : group ? ' · 群聊' : ''}{generation.phase === 'preparing' ? ' · 正在准备' : ''}</span>}
         trailing={<time dateTime={at.toISOString()}>{time}</time>} /></span>,
       actions: <>{listFirst ? refresh : null}{group ? null : <OpenConversationAgent generation={generation} />}</>,
       conversation: (visible: boolean) => group

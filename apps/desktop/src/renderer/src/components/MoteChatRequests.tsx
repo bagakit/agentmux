@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { changesMoteMainIdentity } from '@agentmux/core/mote-chat'
 import type { MoteChatIntentOperation } from '../lib/mote-chat-intent'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -27,7 +28,7 @@ export function MoteChatRequests({ target, onConfirmed }: { target: MotePreferen
   if (!retained.length) return null
   return <section className="mote-chat-requests" aria-label="Original chat requests"><h4>Original requests</h4>
     {retained.map(intent => <div key={intent.input.operationId} data-mote-chat-request={intent.input.operationId}>
-      <strong>{intent.method === 'space.mote.chat.configure' ? intent.input.refreshCreator ? 'Main identity' : 'Chat settings' : 'Message allowance'} · result not confirmed</strong>
+      <strong>{intent.method === 'space.mote.chat.configure' ? changesMoteMainIdentity(intent.input) ? 'Main identity' : 'Chat settings' : 'Message allowance'} · result not confirmed</strong>
       <p role="status">{results[intent.input.operationId]?.message ?? (!intent.hostingTarget ? 'The original bot hosting owner is unconfirmed. The original request is kept.' : intent.phase === 'not-dispatched' ? 'Original input retained before dispatch.' : 'The original request and its input are kept.')}</p>
       <div className="mote-chat-actions"><Button type="button" disabled={busy.has(intent.input.operationId) || !intent.hostingTarget} onClick={() => void check(intent)}>{busy.has(intent.input.operationId) ? 'Checking…' : 'Check original request'}</Button>
         {intent.hostingTarget && (intent.phase === 'not-dispatched' || results[intent.input.operationId]?.absent) ? <Button type="button" disabled={busy.has(intent.input.operationId)} onClick={() => void check(intent, true)}>Continue original request</Button> : null}</div>
