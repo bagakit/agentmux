@@ -142,7 +142,9 @@ console.log(session.agentSessionId, creation.initialPrompt)
 
 所有 Provider（包括 Codex）都通过同一个 ctxmux Adapter 运行。`AgentProvider` 在 Core 里生成 Launch / Resume Plan、归一化 Hook 与 Permission，并在 daemon 返回 RunId 后把每次 Hook binding 锁定到这个 Run。Core 的 File Store / Resolver 独占 `agentSessionId`、当前 RunId、Provider 原生 session id / ACP handle，以及全部退役 Run 与 Session 身份；旧 Run、未知的原生 id 和冲突的绑定一律拒绝。Desktop 与 CLI 共用这一个 Store。
 
-Hook 的稳定 binding identity 和随机 bearer 只保存在权限为 `0600` 的 Session 记录里；`createAgent`、`agentSessions`、Resolver、Status、事件和 View 投影都会去掉这两个字段。
+Core 在私有 Session 记录中保留稳定的 Hook binding identity 和随机 bearer，ctxmux 保留的原 Start 环境携带该 Run 的 bearer，用于核对原绑定。公开的创建、查询、事件和 View 投影都会移除这两个字段。Provider 声明原 Run 使用自己的机器观察通道时，创建与恢复保留该绑定且无需 HTTP Hook 监听。
+
+Session 的可选字段 `managedLaunchRelease` 记录 Provider 对启动可执行文件的版本观察。能识别的版本返回 `supported` 或 `unsupported` 和版本号；探测失败、输出无法解析时分别返回 `unconfirmed` 和原因 `probe-failed`、`unrecognized-output`。已保存这项观察的运行中 Session 可以通过 `refreshAgentSession(sid, expectedRun)` 重查原启动命令。版本变化只更新观察，原 Run 的输入能力仍由其当前协议和操作回执确认。
 
 Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作。Provider 原生 Resume 保留 `agentSessionId`，创建新的 ctxmux RunId；Core 保留旧 Run 的退役记录和恢复身份。按恢复合同，退役 Run 仍归原 Agent。裸终端删除核对持久归属；冷 Host 的读取边界详见「恢复机制」（仓库 `docs/architecture/agent-session-recovery.md`）。
 
@@ -153,6 +155,8 @@ Agent 的生命周期通过公开 Core API 和 `amux agent` 对象命令操作�
 ### 事件订阅
 
 `client.onEvent` 只接受同步回调；异步消费者要先把事件复制到自己的有界队列，类型会拒绝返回 Promise 的回调。绕过类型返回了 Promise 的回调只会让这一个订阅退订：传了 `onEvent(callback, { onError })` 时诊断交给 `onError`，否则写到 console，其他观察者收到 `agent-error`。修好回调后重新订阅即可，Agent 和 Runtime 不受影响。监听数量随实际订阅增长，释放函数和 `dispose` 回收订阅，没有固定上限。完整的终端字节请用 Attachment / Replay。
+
+`connection-state` 报告连接边界的失联或恢复。原 Runtime 已连通后，`connection-observation` 报告 Session、Hook 或元数据恢复的阶段与诊断。需要在连接恢复时唤醒业务的消费者使用前者，展示进度的消费者也订阅后者。
 
 还没有读取 Mailbox 的原生 Client 可以用 `onEvent(callback, { observeMessages: true })` 订阅之后的 A2A 消息日志：
 
