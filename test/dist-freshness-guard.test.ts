@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
-import { copyFile, mkdtemp, mkdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
+import { parse, stringify } from 'yaml'
 import { distIsStale, extremeModification, staleDistComplaint, workspaceBuildIdentityPlugin } from '../vitest.dist-freshness.js'
 
 const run = promisify(execFile)
@@ -86,4 +87,51 @@ it('keeps the independent application release timestamp checks recursive', async
   expect(distIsStale(newest!, oldest!)).toBe(true)
   expect(distIsStale(oldest!, newest!)).toBe(false)
   expect(distIsStale(newest!, newest!)).toBe(true)
+})
+
+it('binds the actual importer, reachable dependencies, compiler and shared TypeScript config', async () => {
+  const { root, pkg } = await fixture()
+  const originalLock = parse(await readFile(join(repository, 'pnpm-lock.yaml'), 'utf8'))
+  const typeName = '@types/node'
+  const compiler = originalLock.importers['.'].devDependencies.typescript
+  const nodeTypes = originalLock.importers['.'].devDependencies[typeName]
+  const typesKey = typeName + '@' + nodeTypes.version
+  const nestedKey = 'undici-types@' + originalLock.snapshots[typesKey].dependencies['undici-types']
+  const compilerKey = 'typescript@' + compiler.version
+  const other = originalLock.importers['.'].devDependencies.yaml
+  const otherKey = 'yaml@' + other.version
+  const linked = originalLock.importers['packages/identity'].dependencies['@scure/base']
+  const linkedKey = '@scure/base@' + linked.version
+  const records = (section: 'packages' | 'snapshots') => Object.fromEntries(
+    [typesKey, nestedKey, compilerKey, otherKey, linkedKey].map(key => [key, structuredClone(originalLock[section][key])]))
+  const lock = { lockfileVersion: '9.0', importers: {
+    '.': { devDependencies: { typescript: compiler } },
+    'packages/used': { dependencies: { [typeName]: nodeTypes, '@agentmux/embedded': { specifier: 'workspace:*', version: 'link:../embedded' } } },
+    'packages/embedded': { dependencies: { '@scure/base': linked } },
+    'apps/another': { dependencies: {} as Record<string, { specifier: string; version: string }> }
+  }, packages: records('packages'), snapshots: records('snapshots') }
+  const manifest = JSON.parse(await readFile(join(pkg, 'package.json'), 'utf8'))
+  await writeFile(join(pkg, 'package.json'), JSON.stringify({ ...manifest, dependencies: { [typeName]: nodeTypes.specifier, '@agentmux/embedded': 'workspace:*' } }))
+  const save = () => writeFile(join(root, 'pnpm-lock.yaml'), stringify(lock))
+  await save()
+  const base = join(root, 'tsconfig.base.json')
+  await writeFile(base, JSON.stringify({ compilerOptions: { target: 'ES2022', types: [], skipLibCheck: true } }))
+  await writeFile(join(pkg, 'tsconfig.json'), JSON.stringify({ extends: '../../tsconfig.base.json',
+    compilerOptions: { outDir: 'dist' }, include: ['src/index.ts'] }))
+  await writeFile(join(pkg, 'src/index.ts'), 'export const observed: number = 7\n')
+  await run(process.execPath, [builder, process.execPath, join(repository, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json'], { cwd: pkg })
+  expect(await staleDistComplaint(pkg)).toBeNull()
+  lock.importers['apps/another'].dependencies.yaml = other
+  await save()
+  expect(await staleDistComplaint(pkg), 'another importer added a dependency').toBeNull()
+  for (const key of [typesKey, nestedKey, linkedKey, compilerKey]) {
+    const original = lock.packages[key].resolution.integrity
+    lock.packages[key].resolution.integrity = original.replace(/.$/, 'A')
+    await save()
+    expect(await staleDistComplaint(pkg), key).toContain('sources differ')
+    lock.packages[key].resolution.integrity = original
+  }
+  await save()
+  await writeFile(base, JSON.stringify({ compilerOptions: { target: 'ESNext', types: [], skipLibCheck: true } }))
+  expect(await staleDistComplaint(pkg)).toContain('sources differ')
 })
