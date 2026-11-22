@@ -40,7 +40,7 @@ export function deriveNoteCorpus(originals: readonly { resource: NoteResource; d
   }
   const duplicateNoteIds = [...byId].filter(([, pages]) => pages.length > 1).map(([id]) => id)
   const duplicates = new Set(duplicateNoteIds), titlesKnown = pages.every(page => page.title !== null)
-  const references: NoteCorpusReference[] = knowledge.references.map(reference => {
+  const resolveReference = (reference: Pick<NoteCorpusReference, 'target' | 'mode'>) => {
     let target = reference.target, resolution: NoteCorpusReference['resolution'] = 'unknown', queryText: string | undefined
     if (target.kind === 'unbound') {
       queryText = target.text
@@ -70,13 +70,15 @@ export function deriveNoteCorpus(originals: readonly { resource: NoteResource; d
         resolution = resolveNoteBlock(knowledge, { noteId: target.noteId, blockId }).status
       }
     }
-    return {
+    return { target, resolution, ...(queryText === undefined ? {} : { query: queryText }) }
+  }
+  const references: NoteCorpusReference[] = knowledge.references.map(reference => ({
       source: { noteId: reference.source.note.noteId, blockId: reference.blockId },
       sourceResource: byPath.get(locationKey(reference.source.location))!.resource,
-      revision: reference.source.revision, target, occurrence: reference.occurrence, mode: reference.mode, resolution,
-      ...(queryText === undefined ? {} : { query: queryText })
-    }
-  })
+      revision: reference.source.revision, occurrence: reference.occurrence, mode: reference.mode, ...resolveReference(reference)
+  }))
+  // A use can be authoritative even when we cannot point to a saved source block.
+  const unanchoredUses = knowledge.unanchoredReferences?.map(resolveReference) ?? []
   const hits: NoteCorpusHit[] = []
   let total = 0
   if (query !== undefined) for (const source of knowledge.sources) {
@@ -118,5 +120,5 @@ export function deriveNoteCorpus(originals: readonly { resource: NoteResource; d
       return !cardId
     })
   }
-  return { pages, duplicateNoteIds, references, search: { query: query ?? null, hits, total, truncated: total > hits.length }, invalid: knowledge.invalid }
+  return { pages, duplicateNoteIds, references, unanchoredUses, search: { query: query ?? null, hits, total, truncated: total > hits.length }, invalid: knowledge.invalid }
 }

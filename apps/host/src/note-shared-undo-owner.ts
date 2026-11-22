@@ -34,6 +34,9 @@ export type NoteSharedUndoPorts = {
   afterStage?(stage: 'destination' | 'source' | 'deletion', operationId: string): Promise<void>
 }
 const resourceKey = noteProvenanceResourceKey
+function usesSharedNote({ target, resolution }: Pick<ReturnType<typeof deriveNoteCorpus>['references'][number], 'target' | 'resolution'>, noteId: string) {
+  return target.kind === 'unbound' ? resolution === 'unknown' || resolution === 'ambiguous' : target.noteId === noteId
+}
 const resourceOf = (r: FileReadResource): NoteResource => ({ hostId: r.hostId, workspaceId: r.workspaceId, workspacePath: r.workspacePath, path: r.path })
 const visit = (node: Node): Node[] => [node, ...(node.content ?? []).flatMap(visit)]
 const includes = (note: NoteDocument) => visit(note.content).filter(node => node.type === 'noteInclude')
@@ -289,10 +292,10 @@ export class NoteSharedUndoOwner {
       const graph = deriveNoteCorpus(scan.documents.map(d => resourceKey(d.resource) === resourceKey(resourceOf(request.expectedResource)) ? { ...d, document: { ...d.document, content: destinationContent, revision: noteHistoryRevision(destinationContent) } } : d), true)
       const other = graph.references.some(ref => {
         if (resourceKey(ref.sourceResource) === resourceKey(ownDestination ? resourceOf(request.expectedResource) : sourceEvent.resource) && ref.occurrence.kind === 'stored' && ref.occurrence.referenceId === sourceReferenceId && ref.source.blockId === origin.sourceBlockId) return false
-        return ref.target.kind === 'unbound' ? ref.resolution === 'unknown' || ref.resolution === 'ambiguous' : ref.target.noteId === sharedId
+        return usesSharedNote(ref, sharedId)
       })
       // A remaining occurrence in the same proposed draft is also a use, including newly pasted ones.
-      if (other || includes(note(destinationContent)).some(n => n.attrs?.noteId === sharedId && !(ownDestination && n.attrs.referenceId === sourceReferenceId))) { retain(item, 'other-references', 'Another saved or proposed occurrence still uses this shared Markdown.'); continue }
+      if (other || graph.unanchoredUses.some(ref => usesSharedNote(ref, sharedId)) || includes(note(destinationContent)).some(n => n.attrs?.noteId === sharedId && !(ownDestination && n.attrs.referenceId === sourceReferenceId))) { retain(item, 'other-references', 'Another saved or proposed occurrence still uses this shared Markdown.'); continue }
       sourceContent = automatic.length ? serializeNoteDocument({ ...sourceNote, content: replace(sourceNote.content, sourceReferenceId, structuredClone(note(create.content).content.content ?? []))[0]! }) : observed.result.document.content
       note(sourceContent)
       if (ownDestination && !result.destination) { destinationContent = sourceContent; Object.assign(transferred, create.provenance?.blocks) }
@@ -325,9 +328,9 @@ export class NoteSharedUndoOwner {
     for (const candidate of candidates) if (!candidate.item.retainedReason) {
       const other = graphAfterSave.references.some(ref => {
         if (resourceKey(ref.sourceResource) === resourceKey(candidate.ownDestination ? resourceOf(request.expectedResource) : candidate.originalSource.resource) && ref.source.blockId === note(candidate.create.content).origin!.sourceBlockId && ref.occurrence.kind === 'stored' && ref.occurrence.referenceId === candidate.sourceReferenceId) return false
-        return ref.target.kind === 'unbound' ? ref.resolution === 'unknown' || ref.resolution === 'ambiguous' : ref.target.noteId === candidate.item.noteId
+        return usesSharedNote(ref, candidate.item.noteId)
       })
-      if (other) retain(candidate.item, 'other-references', 'Another current saved occurrence uses this shared file; its original source include is retained where still present.')
+      if (other || graphAfterSave.unanchoredUses.some(ref => usesSharedNote(ref, candidate.item.noteId))) retain(candidate.item, 'other-references', 'Another current saved occurrence uses this shared file; its original source include is retained where still present.')
     }
     if (!await this.unchanged(scan)) for (const candidate of candidates) if (!candidate.item.retainedReason) retain(candidate.item, 'scope-changed', 'The original managed resource scope could not be confirmed after destination save; optional source restoration has not started.')
     const groups = new Map<string, Candidate[]>()

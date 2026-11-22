@@ -21,6 +21,7 @@ export type NoteKnowledge = {
   sources: readonly NoteSource[]
   invalid: readonly { location: NoteLocation; message: string }[]
   references: readonly NoteBacklink[]
+  unanchoredReferences?: readonly Pick<NoteBacklink, 'target' | 'mode'>[]
 }
 export type NoteBlockResolution =
   | { status: 'resolved'; source: NoteSource; block: NoteBlock }
@@ -29,7 +30,7 @@ export type NoteBlockResolution =
 // A cache of the original immutable document, never another content or identity registry.
 // Two displays of the same document share parsing; a content/revision change replaces that document.
 const parsedDocuments = new WeakMap<NoteFileDocument, NoteDocumentRead>()
-const indexedDocuments = new WeakMap<NoteDocument, { blocks: ReadonlyMap<string, NoteBlock>; blockForwardings: readonly NoteBlockForwarding[]; references: Omit<NoteBacklink, 'source'>[] }>()
+const indexedDocuments = new WeakMap<NoteDocument, { blocks: ReadonlyMap<string, NoteBlock>; blockForwardings: readonly NoteBlockForwarding[]; references: Omit<NoteBacklink, 'source'>[]; unanchoredReferences: NonNullable<NoteKnowledge['unanchoredReferences']> }>()
 export function parseNoteFile(document: NoteFileDocument): NoteDocumentRead {
   const cached = parsedDocuments.get(document)
   if (cached) return cached
@@ -44,6 +45,7 @@ export function parseNoteFile(document: NoteFileDocument): NoteDocumentRead {
 /** Derive only from files the original owner has actually read. No discovery or IO at render time. */
 export function noteKnowledge(documents: readonly { location: NoteLocation; document: NoteFileDocument }[], scope: NoteKnowledge['scope'] = 'partial', confirmedIncludes: NonNullable<NoteKnowledge['confirmedIncludes']> = []): NoteKnowledge {
   const sources: NoteSource[] = [], invalid: NoteKnowledge['invalid'][number][] = [], references: NoteBacklink[] = []
+  const unanchoredReferences: NonNullable<NoteKnowledge['unanchoredReferences']>[number][] = []
   const seen = new Set<string>(); let unanchored = false
   for (const { location, document } of documents) {
     if (!isDiscoverableNotePath(location.path)) continue
@@ -72,15 +74,17 @@ export function noteKnowledge(documents: readonly { location: NoteLocation; docu
         if (node.type.name === 'noteInclude' && Array.isArray(node.attrs.forwardedBlockIds)) blockForwardings.push(...node.attrs.forwardedBlockIds.map((id: string) => ({ blockId: id, includeBlockId: blockId, noteId: String(node.attrs.noteId) })))
         blocks.set(blockId, { blockId, content: node.toJSON(), text: noteSemanticText(node), ...list ? { list } : {} })
       })
-      forward.push(...indexNoteReferences(tree).map(reference => ({ ...reference, occurrence: reference.occurrence.kind === 'text' ? { ...reference.occurrence, revision: document.revision } : reference.occurrence })))
-      indexed = { blocks, blockForwardings, references: forward }
+      const unanchored: typeof unanchoredReferences = []
+      forward.push(...indexNoteReferences(tree, read.unanchoredBlockCount ? reference => unanchored.push(reference) : undefined).map(reference => ({ ...reference, occurrence: reference.occurrence.kind === 'text' ? { ...reference.occurrence, revision: document.revision } : reference.occurrence })))
+      indexed = { blocks, blockForwardings, references: forward, unanchoredReferences: unanchored }
       indexedDocuments.set(read.note, indexed)
     }
     const source: NoteSource = { location, note: read.note, revision: document.revision, blocks: indexed.blocks, blockForwardings: indexed.blockForwardings }
     sources.push(source)
     references.push(...indexed.references.map(reference => ({ ...reference, source })))
+    unanchoredReferences.push(...indexed.unanchoredReferences)
   }
-  return { scope: unanchored && scope === 'complete' ? 'partial' : scope, fileScope: invalid.length && scope === 'complete' ? 'partial' : scope, sources, invalid, references, ...(confirmedIncludes.length ? { confirmedIncludes } : {}) }
+  return { scope: unanchored && scope === 'complete' ? 'partial' : scope, fileScope: invalid.length && scope === 'complete' ? 'partial' : scope, sources, invalid, references, ...(unanchoredReferences.length ? { unanchoredReferences } : {}), ...(confirmedIncludes.length ? { confirmedIncludes } : {}) }
 }
 
 /** Compact display text preserves structure without changing canonical indexed text or the original file. */

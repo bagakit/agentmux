@@ -106,27 +106,31 @@ export function bindNoteWikiLink(note: NoteDocument, input: { referenceId: strin
   return changed ? { ...note, content } : note
 }
 /** Read-only occurrence evidence. Raw text has positions, never fabricated persistent IDs. */
-export function indexNoteReferences(tree: ProseMirrorNode): readonly IndexedNoteReference[] {
+export function indexNoteReferences(tree: ProseMirrorNode, unanchored?: (reference: Pick<IndexedNoteReference, 'target' | 'mode'>) => void): readonly IndexedNoteReference[] {
   const references: IndexedNoteReference[] = []
   type Owner = { blockId: string; start: number }
+  function emit(owner: Owner | undefined, reference: Omit<IndexedNoteReference, 'blockId'>) {
+    if (owner) references.push({ blockId: owner.blockId, ...reference })
+    else unanchored?.({ target: reference.target, mode: reference.mode })
+  }
   function visit(node: ProseMirrorNode, absolute: number, owner?: Owner, card?: Owner) {
     if (NOTE_BLOCK_TYPES.some(type => type === node.type.name) && typeof node.attrs.blockId !== 'string') owner = card
     if (typeof node.attrs.blockId === 'string') {
       owner = { blockId: node.attrs.blockId, start: absolute + 1 }
       if (node.type.name === 'noteCard') card = owner
     }
-    if (owner && node.type.name === 'blockReference') references.push({ blockId: owner.blockId, mode: node.attrs.mode, occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: { kind: 'block', ...node.attrs.target } })
-    if (owner && node.type.name === 'noteInclude') references.push({ blockId: owner.blockId, mode: 'embed', occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: { kind: 'page', noteId: node.attrs.noteId } })
+    if (node.type.name === 'blockReference') emit(owner, { mode: node.attrs.mode, occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: { kind: 'block', ...node.attrs.target } })
+    if (node.type.name === 'noteInclude') emit(owner, { mode: 'embed', occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: { kind: 'page', noteId: node.attrs.noteId } })
     if (node.type.name === 'noteLink') {
-      if (owner) references.push({ blockId: owner.blockId, mode: 'link', occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: node.attrs.target === null ? { kind: 'unbound', text: node.attrs.text } : { kind: node.attrs.target.blockId ? 'block' : 'page', ...node.attrs.target } })
+      emit(owner, { mode: 'link', occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: node.attrs.target === null ? { kind: 'unbound', text: node.attrs.text } : { kind: node.attrs.target.blockId ? 'block' : 'page', ...node.attrs.target } })
       return
     }
     if (node.type.name === 'codeBlock') return
-    if (owner && node.inlineContent) {
+    if ((owner || unanchored) && node.inlineContent) {
       const children: JSONContent[] = []
       node.forEach(child => { children.push(child.toJSON()) })
-      const current = owner
-      for (const token of noteWikiTextTokens(children)) references.push({ blockId: current.blockId, mode: 'link', target: { kind: 'unbound', text: token.text }, occurrence: { kind: 'text', from: absolute + 1 + token.from - current.start, to: absolute + 1 + token.to - current.start } })
+      const offset = absolute + 1 - (owner?.start ?? 0)
+      for (const token of noteWikiTextTokens(children)) emit(owner, { mode: 'link', target: { kind: 'unbound', text: token.text }, occurrence: { kind: 'text', from: offset + token.from, to: offset + token.to } })
     }
     node.forEach((child, offset) => visit(child, absolute + (node.type.name === 'doc' ? 0 : 1) + offset, owner, card))
   }
