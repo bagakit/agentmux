@@ -44,10 +44,13 @@ export type ConversationFrontier = ConversationRef & { scope: ConversationScope;
   | { kind: 'captured'; epoch: string; sequence: number; inputJournal?: import('./agent-input-conversation.js').AgentInputJournalCut }
 )[] }
 export type ConversationCheckpoint = ConversationRef & { sourceHostId: string; frontier: ConversationFrontier }
-export function conversationFrontierHasSource(frontier: ConversationFrontier, source: ConversationSourceRef): boolean {
-  return frontier.cuts.some(cut => cut.kind === 'native'
+function cutMatchesSource(cut: ConversationFrontier['cuts'][number], source: ConversationSourceRef): boolean {
+  return cut.kind === 'native'
     ? source.kind === 'native' && cut.checkpoint.source.providerId === source.providerId && cut.checkpoint.source.nativeSessionId === source.nativeSessionId
-    : source.kind === 'captured' && cut.epoch === source.epoch)
+    : source.kind === 'captured' && cut.epoch === source.epoch
+}
+export function conversationFrontierHasSource(frontier: ConversationFrontier, source: ConversationSourceRef): boolean {
+  return frontier.cuts.some(cut => cutMatchesSource(cut, source))
 }
 export type ConversationVersionedAnchor = { record: ConversationItemRef; revision: string; frontier: ConversationCheckpoint }
 export type ConversationTimelineReadInput = ConversationRef & { limit?: number; cursor?: string; maxBytes?: number; record?: ConversationItemRef; anchor?: ConversationVersionedAnchor; view?: string; nativeSource?: { providerId: string; nativeSessionId: string };
@@ -596,6 +599,11 @@ export function parseConversationReadPage(value: unknown, input: ConversationTim
 function changesPage(value: unknown, input: ConversationChangesInput, original?: AgentConversationReadPage): ConversationChangesPage {
   const result = basePage(value, input, true, original), p = rpcRecord(value), checkpoint = parseConversationCheckpoint(p.checkpoint, input)
   if (input.checkpoint.sourceHostId !== result.sourceHostId || checkpoint.sourceHostId !== result.sourceHostId || !same(result.scope, input.checkpoint.frontier.scope) || !same(result.scope, checkpoint.frontier.scope) || !same(result.window.checkpoint, checkpoint) || typeof p.more !== 'boolean') return bad()
+  const source = input.source
+  if (source) {
+    const otherCuts = (frontier: ConversationFrontier) => frontier.cuts.filter(cut => !cutMatchesSource(cut, source))
+    if (!same(otherCuts(input.checkpoint.frontier), otherCuts(checkpoint.frontier))) return bad('A source-specific read moved another original cut.')
+  }
   if (p.update === 'unchanged' && (!input.view || originalRelativeConversationView(input.view) !== result.window.view ||
       !result.window.complete || result.items.length || result.nextCursor !== null || p.more || p.nativeRecoveryRange !== undefined ||
       !same(checkpoint, input.checkpoint))) return bad('Invalid unchanged conversation receipt.')
