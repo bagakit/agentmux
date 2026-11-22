@@ -63,7 +63,7 @@ async function exerciseHost(mutation) {
     const metadata = new AgentMuxNotebookStore(join(temporary, 'notebooks.root.json'))
     const writer = new NoteFileWriter(new OrdinaryWorkspaceFiles(), undefined, metadata)
     const workspace = { id: 'journal', hostId: 'local', path: temporary, name: 'Journal', kind: 'folder' }
-    const path = 'findings.note.md'
+    const path = 'findings.recall.md'
     const person = { kind: 'user', id: 'editor' }
     const agent = { kind: 'agent', id: 'reviewer' }
     const initial = newNoteDocument('First finding', 'original-note', 'first')

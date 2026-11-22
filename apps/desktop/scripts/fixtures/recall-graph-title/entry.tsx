@@ -25,7 +25,7 @@ const notebookId = 'original-research'
 let catalog = await changeNotebook({ kind: 'create', notebookId, name: 'Research notebook' })
 for (const [index, title] of ['A quieter place to think', 'Keep the original work intact', 'A clear next step'].entries()) {
   catalog = await changeNotebook({ kind: 'register', notebookId, noteId: `original-note-${index}`, parentNoteId: null,
-    title, resource: { workspaceId: workspace.id, hostId: workspace.hostId, workspacePath: workspace.path, path: `research/${index}.note.md` } })
+    title, resource: { workspaceId: workspace.id, hostId: workspace.hostId, workspacePath: workspace.path, path: `research/${index}.recall.md` } })
 }
 useAppStore.setState({ recallNotebookId: notebookId, recallNoteId: null, recallSidebarCollapsed: false, recallSidebarWidth: 220,
   mainSurface: 'recall', loading: false, error: null, environmentWarning: undefined, workbenchSaveWarning: null })

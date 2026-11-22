@@ -24,7 +24,7 @@ import type { AppConfig } from '../../../src/shared/contracts'
 export async function start(root: string, notify: (event: unknown) => void, options: { notebook?: boolean } = {}) {
   if (!root.startsWith('/private/tmp/amux-note-t5-') && !root.startsWith('/tmp/amux-note-t5-')) throw Error('An explicit private fixture root is required')
   const workspace = { id: 'fixture-workspace', hostId: 'local', path: join(root, 'workspace'), name: 'Private knowledge', kind: 'folder' as const }
-  const path = 'collaboration.note.md', noteId = 'fixture-note', tabId = 'fixture-tab', regionId = 'fixture-file', groupId = 'fixture-group', zoneId = 'fixture-zone', spaceId = 'fixture-space'
+  const path = 'collaboration.recall.md', noteId = 'fixture-note', tabId = 'fixture-tab', regionId = 'fixture-file', groupId = 'fixture-group', zoneId = 'fixture-zone', spaceId = 'fixture-space'
   await mkdir(workspace.path, { recursive: true }); await mkdir(join(root, 'state'), { recursive: true }); await mkdir(join(root, 'notes'), { recursive: true })
   let config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private fixture' }], executors: {}, workspaces: [workspace],
     appearance: { terminalTheme: 'graphite', appAppearance: 'dark', spaceObjectIcons: {} }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }

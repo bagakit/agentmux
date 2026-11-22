@@ -65,7 +65,7 @@ function desktopSeed(f) {
       tabs: { 'original-tab': { id: 'original-tab', workspaceId: id, titleRegionId: 'original-agent-region',
         layout: { root: { type: 'split', direction: 'horizontal', ratio: 0.5, first: { type: 'leaf', regionId: 'original-agent-region' }, second: { type: 'leaf', regionId: 'original-file-region' } }, activeRegionId: 'original-agent-region' },
         regions: { 'original-agent-region': { regionId: 'original-agent-region', kind: 'agent', phase: 'attached', workspaceId: id, sessionId: sid },
-          'original-file-region': { regionId: 'original-file-region', kind: 'file', workspaceId: id, path: 'original.note.md' } } } },
+          'original-file-region': { regionId: 'original-file-region', kind: 'file', workspaceId: id, path: 'original.recall.md' } } } },
       layouts: { [id]: { root: { type: 'leaf', groupId: 'original-group' }, groups: [{ id: 'original-group', tabOrder: ['original-tab'], activeTabId: 'original-tab', recentTabIds: ['original-tab'] }], activeGroupId: 'original-group' },
         __scratch__: { root: { type: 'leaf', groupId: 'original-scratch-group' }, groups: [{ id: 'original-scratch-group', tabOrder: [], activeTabId: null, recentTabIds: [] }], activeGroupId: 'original-scratch-group' } }
     } } }
@@ -190,7 +190,7 @@ try {
   fixture = await compiledHostFixture(candidate)
   observeCoreErrors()
   const noteDocument = await import(pathToFileURL(join(repository, 'packages/client-ui/dist/note/note-document.js')).href)
-  await writeFile(join(fixture.workspace, 'original.note.md'), noteDocument.serializeNoteDocument(noteDocument.newNoteDocument(
+  await writeFile(join(fixture.workspace, 'original.recall.md'), noteDocument.serializeNoteDocument(noteDocument.newNoteDocument(
     'Original retained Mobile paragraph.', 'original-note', 'original-block', 'Original mobile Note')))
   const seed = desktopSeed(fixture), desktop = await fixture.startDesktop(seed), sid = fixture.original.agentSessionId
   const original = await fixture.sdk.statusAgent(sid), owner = fixture.ready.owner, nativeProcessId = fixture.nativeProcessId
@@ -231,7 +231,7 @@ try {
   let content
   try {
     content = await browser.action('content-after-desktop-exit', readOriginalContent,
-      { workspaceName: 'Original mobile workspace', fileName: 'original.note.md', body: 'Original retained Mobile paragraph.' })
+      { workspaceName: 'Original mobile workspace', fileName: 'original.recall.md', body: 'Original retained Mobile paragraph.' })
   } catch (error) {
     receipt.contentFailure = {}
     try {
@@ -251,7 +251,7 @@ try {
   const note = await browser.action('edit-note-after-desktop-exit', editOriginalNote, { body: editedNoteBody })
   const originalTab = graphBefore.graph.tabs.find(tab => tab.tabId === 'original-tab')
   assert.ok(originalTab.zoneId)
-  const fileScope = { zoneId: originalTab.zoneId, path: 'original.note.md', expectedResource: { hostId: 'local', workspaceId: 'original-workspace', workspacePath: fixture.workspace } }
+  const fileScope = { zoneId: originalTab.zoneId, path: 'original.recall.md', expectedResource: { hostId: 'local', workspaceId: 'original-workspace', workspacePath: fixture.workspace } }
   const savedNote = await fixture.rpc.call('file.read', fileScope)
   assert.equal(savedNote.result.status, 'read'); assert.ok(savedNote.result.document.content.includes(editedNoteBody))
   assert.ok(savedNote.resource)
@@ -271,7 +271,7 @@ try {
   const newDevice = await browser.action('new-connection-original-device', browserState, { page: 'second' })
   sameDevice(newDevice, deviceBefore)
   await browser.action('new-connection-original-content', readOriginalContent,
-    { page: 'second', workspaceName: 'Original mobile workspace', fileName: 'original.note.md', body: editedNoteBody })
+    { page: 'second', workspaceName: 'Original mobile workspace', fileName: 'original.recall.md', body: editedNoteBody })
   const newGoalBody = 'A new Mobile connection saved the same original Goal.'
   await browser.action('new-connection-original-goal', editOriginalGoal, { page: 'second', title: goal.title, description: newGoalBody })
   assert.equal((await fixture.rpc.call('goal.inspect', { goalId: goal.id })).goal.description, newGoalBody)

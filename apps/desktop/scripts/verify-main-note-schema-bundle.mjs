@@ -45,7 +45,7 @@ assert.throws(()=>serializeNoteDocument(duplicate),/missing or duplicated/);
 let saved;const writer=new NoteFileWriter({read(){throw Error('A create does not read another baseline')},async write(workspace,input){saved=input.content;return{status:'written',revision:'proof-revision',content:input.content}}},undefined,
 {async readProvenance(){return null},async recordProvenance(record){return{...record,status:'recorded'}}});
 const result=await writer.write({id:'original-workspace',hostId:'local',name:'Original',kind:'folder',path:process.cwd()},
-{path:'original.note.md',content:raw,expectedRevision:null},{actor:{kind:'user',id:'original-person'}});
+{path:'original.recall.md',content:raw,expectedRevision:null},{actor:{kind:'user',id:'original-person'}});
 assert.equal(result.status,'written');assert.equal(result.noteAttribution.status,'recorded');
 const consumed=readNoteDocument(saved);assert.equal(consumed.status,'valid');
 assert.equal(consumed.note.content.content[0].attrs.blockId,'original-block');
