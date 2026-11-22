@@ -71,7 +71,7 @@ afterEach(async () => {
 })
 
 export type Input = { id: string; body: string; at?: number }
-export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: NOW - HOUR }, { id: 'two', body: BODY }, { id: 'outside', body: 'Outside window', at: NOW - 8 * HOUR }], count = 1, options: { retire?: boolean; native?: boolean; recordsBySource?: (index: number) => Input[]; capturedPerSource?: number } = {}) {
+export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: NOW - HOUR }, { id: 'two', body: BODY }, { id: 'outside', body: 'Outside window', at: NOW - 8 * HOUR }], count = 1, options: { retire?: boolean; native?: boolean; sourceHostId?: string; recordsBySource?: (index: number) => Input[]; capturedPerSource?: number } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.spyOn(Date, 'now').mockReturnValue(NOW)
   const directory = await mkdtemp(join(tmpdir(), 'focus-retired-renderer-'))
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
@@ -79,7 +79,7 @@ export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: N
     const id = `archived-${index}`, path = join(directory, `${id}.jsonl`)
     const values = options.recordsBySource ? options.recordsBySource(index) : index === 0 ? records : [{ id: `other-${index}`, body: `Unfocused source ${index}`, at: NOW - HOUR }]
     await writeFile(path, values.map(item => JSON.stringify({ sessionId: `native-${id}`, uuid: item.id, type: 'user', message: { role: 'user', content: item.body }, ...(item.at === undefined ? {} : { timestamp: new Date(item.at).toISOString() }) })).join('\n') + '\n')
-    const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: id, providerId: 'claude', executorId: 'private-claude', hostId: 'private-host', workspacePath: directory,
+    const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: id, providerId: 'claude', executorId: 'private-claude', hostId: options.sourceHostId ?? 'private-host', workspacePath: directory,
       run: { runId: `not-controlled-${id}` }, retiredRuns: [], createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), hookBindingId: `binding-${id}`, hookToken: 'private-secret',
       ...(options.native === false ? {} : { nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: `native-${id}`, transcriptPath: path } }) }
     await store.compareAndSwap(null, session)

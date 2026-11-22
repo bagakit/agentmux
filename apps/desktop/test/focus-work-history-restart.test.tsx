@@ -3,6 +3,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { act, createElement, useMemo } from 'react'
 import { afterAll, expect, it, vi } from 'vitest'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, projectAgentWorkHistory, type AgentTimelineItem, type AgentTimelineSnapshot } from '@agentmux/core'
+import * as conversationView from '@agentmux/client-ui/use-conversation-view'
 import { join } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fixture, NOW, HOUR } from './fixtures/focus-history-public'
@@ -40,8 +41,8 @@ function session(id = SID, hostId = 'private-host', runId = `not-controlled-${id
 }
 
 type Harness = Awaited<ReturnType<typeof fixture>>
-async function durable(count = 1, native = false, currentSessionId: string | null = null) {
-  const h = await fixture(native ? [{ id: 'kept-native', body: NATIVE_INPUT_BODY, at: NOW - HOUR }] : [], count, { native, retire: false })
+async function durable(count = 1, native = false, { currentSessionId = null, sourceHostId = 'private-host' }: { currentSessionId?: string | null; sourceHostId?: string } = {}) {
+  const h = await fixture(native ? [{ id: 'kept-native', body: NATIVE_INPUT_BODY, at: NOW - HOUR }] : [], count, { native, retire: false, sourceHostId })
   // Project artwork is outside this reading contract. The fixture's Main config deliberately has
   // no workspace catalog; avoid its unrelated unknown-workspace error replacing the read notice.
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
@@ -156,7 +157,7 @@ it('a mounted track observes a same-Host canonical rebind while its old history 
 })
 
 it('a mounted track keeps work history through unknown identity and rereads on a confirmed canonical rebind', async () => {
-  const h = await durable(2, false, SID)
+  const h = await durable(2, false, { currentSessionId: SID })
   const replacement = { ...session('archived-1'), id: SID }
   useAppStore.setState({ timelines: { [SID]: { ...h.raw, revision: h.raw.revision + 100 } } })
   await h.render()
@@ -361,15 +362,29 @@ it('the original Conversation reader Refresh source action can retry a failed mi
 })
 
 it('read-only recovery preserves the pinned original Reader DOM, Range, scroll, draft and a later user focus', async () => {
-  const h = await durable(1, true)
+  // The Desktop route addresses a remote Core whose own Session namespace is local.
+  const h = await durable(1, true, { sourceHostId: 'local' })
   await h.openConversationRead()
+  const useOriginalView = conversationView.useConversationView
+  let inspect: ReturnType<typeof useOriginalView>['inspect'] | undefined
+  vi.spyOn(conversationView, 'useConversationView').mockImplementation((...args) => {
+    const view = useOriginalView(...args)
+    const reference = args[1]
+    if (args[2] && reference?.hostId === h.reference.hostId && reference.agentSessionId === SID) inspect = view.inspect
+    return view
+  })
+  const settleReader = () => h.wait(() => {
+    const reading = inspect?.()
+    expect(reading).toMatchObject({ loading: false, inFlight: false, dirty: false, error: null, observationError: null,
+      snapshot: { hostId: h.reference.hostId, sourceHostId: 'local', agentSessionId: SID }, watch: { binding: false, bound: true, closed: false } })
+    expect(reading!.watch.windowId).toBe(reading!.snapshot!.window.id)
+  })
   useAppStore.setState({ timelines: { [SID]: h.raw } })
   await h.render(); await h.selectSource(SID)
   const originalInput = () => document.querySelector<HTMLButtonElement>('[data-record-source="native"][data-record-raw-id="kept-native"]')
   await h.wait(() => expect(originalInput()?.textContent ?? '').toContain(NATIVE_INPUT_BODY))
   const reads = vi.mocked(api.conversation.readAgentConversation), changes = vi.mocked(api.conversation.readConversationChanges)
-  // The live Reader closes its initial read/watch gap before the test measures unrelated work.
-  await h.wait(() => expect(changes.mock.settledResults[0]?.type).toBe('fulfilled'))
+  await settleReader()
   const readingCounts = () => [...h.counts(), reads.mock.calls.length, changes.mock.calls.length]
   await act(async () => originalInput()!.click())
   await h.wait(() => expect(document.querySelector('.recent-focus__message-body')).not.toBeNull())
@@ -389,12 +404,15 @@ it('read-only recovery preserves the pinned original Reader DOM, Range, scroll, 
   expect(selection.getRangeAt(0)).toBe(range); expect(selection.toString()).toBe(selected)
   expect(body.scrollTop).toBe(23); expect(body.textContent).toBe(beforeText)
   expect(useAppStore.getState().agentComposerDrafts[SID]).toBe(beforeDraft); expect(document.activeElement).toBe(later)
+  // The exact displayed watch has closed its catch-up gap. Only unrelated work follows.
+  await settleReader()
   const before = readingCounts()
   await act(async () => h.bands()[0]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 220)) })
   expect(readingCounts()).toEqual(before)
   const hoverReads = readingCounts()
   await h.render(false)
+  expect(inspect?.().watch.bound).toBe(false)
   const hiddenReads = readingCounts()
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, unrelated: { agentSessionId: 'unrelated', revision: 1, items: [] } } })))
   expect(readingCounts()).toEqual(hiddenReads)
