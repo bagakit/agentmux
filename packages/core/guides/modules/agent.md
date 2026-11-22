@@ -233,11 +233,16 @@ Load only the journey needed now:
   unknown results. A person/device can explicitly continue that same frozen operation via
   agent learning continue --input FILE|-; it grants no new approval or target scope.
   Delivery, saved knowledge and later use remain separate.
-  As proposer, lead with the decision a future reader could make and cite the case
-  that supports it. If only instructions survived, identify the missing execution
-  record. Offer exact wording for a relevant rule or the comparison that would
-  resolve a real uncertainty. As learner, compare the frozen candidate with the
-  closest entry in the approved target. An already covered lesson needs no edit.
+  In a handoff to the person, describe one thing they would recognize: what
+  someone tried, what happened and what to check next time. Use their language
+  for progress updates too. For example, “The backup restored the file but lost
+  the last edit. Open the restored copy and check that edit before relying on it.”
+  If only instructions survived, say which outcome is missing. After a confirmed
+  proposal save, explain what adoption would change. On Desktop they can open
+  Pass on experience on the source Agent to review the draft. Keep identifiers
+  available for lookup. A question about “candidate”
+  usually needs “the draft you can review”, plus its actual status. As learner,
+  compare the approved lesson with the closest entry and leave a match intact.
 - Independent Session communication: amux message --skill for the full shared contract.
 - Create an Agent: amux agent open --help for configured Executor discovery and opening workflow.
   For a new Agent with separate project tools, use --execution-workspace AGENT_WORKSPACE
