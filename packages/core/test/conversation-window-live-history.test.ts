@@ -6,16 +6,18 @@ import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { ConversationReaderState, readAgentConversation as readWindow, readConversationChanges as readWindowChanges, type ConversationReaderPort } from '../src/conversation-reader.js'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 import type { AgentSessionHistoryItem } from '../src/types.js'
-import { consumeConversationWindowPage, projectConversationWindow, type ConversationTimelineReadInput, type ConversationWindowAssembly, type AgentConversationReadPage, type ConversationWindowSnapshot } from '../src/conversation.js'
+import { consumeConversationWindowPage, projectConversationWindow, requestRelativeConversationView, type ConversationTimelineReadInput, type ConversationWindowAssembly, type AgentConversationReadPage, type ConversationWindowSnapshot } from '../src/conversation.js'
 
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close() })
 const rows = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ type: 'user', uuid: 'original-' + (from + i), sessionId: 'native-main',
   message: { role: 'user', content: 'Original body ' + (from + i) } }))
-async function complete(read: (input: ConversationTimelineReadInput) => Promise<AgentConversationReadPage>, input: ConversationTimelineReadInput) {
+async function complete(read: (input: ConversationTimelineReadInput) => Promise<AgentConversationReadPage>, input: ConversationTimelineReadInput, base?: ConversationWindowSnapshot) {
   let pending: ConversationWindowAssembly | undefined, cursor = input.cursor
   for (let i = 0; i < 200; i++) {
-    const page = await read({ ...input, ...(cursor ? { cursor } : {}) }), result = consumeConversationWindowPage(page, pending)
+    const page = await read({ ...input, ...(cursor ? { cursor } : {}) })
+    if (base && !pending) expect(page.update).toEqual({ kind: 'relative', base: { id: base.window.id, revision: base.window.revision } })
+    const result = consumeConversationWindowPage(page, pending, base)
     if (result.kind === 'complete') return result.snapshot
     pending = result.pending; cursor = page.nextCursor!
   }
@@ -25,7 +27,8 @@ const numbers = (snapshot: ConversationWindowSnapshot) => projectConversationWin
 async function session(count: number) {
   const f = await nativeHistoryFixture('claude', jsonl(rows(0, count))); closes.push(f.close)
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, input = { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }
-  const read = (cursor?: string) => complete(value => f.client.readAgentConversation(value), { ...input, ...(cursor ? { cursor } : {}) })
+  const read = (cursor?: string, base?: ConversationWindowSnapshot) => complete(value => f.client.readAgentConversation(value),
+    { ...input, ...(cursor ? { cursor: base ? requestRelativeConversationView(cursor) : cursor } : {}) }, base)
   // Follow live changes the way a following reader does: until the cut stops moving.
   const changes = async (from: ConversationWindowSnapshot) => {
     let snapshot = from
@@ -267,9 +270,16 @@ it('revising evicted native records from the opening and earlier pages keeps the
       expect(positions).toContain(100)
       expect(positions).not.toContain(101)
       expect(gap.continuation).toBeTruthy()
-      frame = await read(gap.continuation!)
+      let slices = 0
+      frame = await complete(async input => {
+        const page = await f.client.readAgentConversation(input)
+        expect(page.update).toBeUndefined()
+        slices++
+        return page
+      }, { hostId: 'local', agentSessionId: f.session.agentSessionId, cursor: gap.continuation!, limit: 100, maxBytes: 4 * 1024 * 1024 })
+      expect(slices).toBeGreaterThan(1)
       retried = true
-    } else if (frame.window.navigation.older) frame = await read(frame.window.navigation.older)
+    } else if (frame.window.navigation.older) frame = await read(frame.window.navigation.older, frame)
     else break
     expect(frame.window.checkpoint).toEqual(checkpoint)
   }
