@@ -2,9 +2,11 @@ import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { AgentSessionControl } from '../../../shared/contracts'
 import type { TakeoverSource } from './session-takeover'
 import type { AgentTakeoverCancellationInput, AgentTakeoverCancellationResult } from '@agentmux/core/agent-takeover'
+import type { SpaceCloseApply, SpaceClosePrepare } from '@agentmux/core/space-close'
+import type { SourceWorkbenchCloseDestination, SourceWorkbenchCloseMember } from '../../../shared/source-workbench-close'
 
 export type AgentOperationSubject = { hostId: string; agentSessionId?: string | undefined; regionId?: string | undefined }
-export type AgentOperationKind = 'stop' | 'takeover' | 'fork'
+export type AgentOperationKind = 'stop' | 'restart' | 'source-close' | 'takeover' | 'fork'
 export type AgentOperationPhase = 'pending' | 'succeeded' | 'partial' | 'retired' | 'failed' | 'unconfirmed' | 'cancelled'
 export type TakeoverCancellation = {
   input: AgentTakeoverCancellationInput
@@ -23,6 +25,9 @@ type OperationBase = {
 }
 export type AgentOperationFeedback = OperationBase & (
   { kind: 'stop'; control: AgentSessionControl; inputCloseout?: true }
+  | { kind: 'restart'; control: AgentSessionControl }
+  | { kind: 'source-close'; close: { destination: SourceWorkbenchCloseDestination; member: SourceWorkbenchCloseMember;
+    onlyMember?: true; prepared: SpaceClosePrepare; apply: SpaceCloseApply; name: string } }
   | { kind: 'takeover'; takeoverSource: TakeoverSource; cancellation?: TakeoverCancellation; cardFeedbackDismissed?: true }
   | { kind: 'fork' }
 )

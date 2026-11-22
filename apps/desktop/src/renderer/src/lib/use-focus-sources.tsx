@@ -474,6 +474,13 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
             state.reportError(Error('This original workface position is unconfirmed or changed. Its Agent and inputs are retained; choose its current exact position before closing.'))
             return
           }
+          if (source) {
+            const scope = Object.keys(state.tabs[reference.tabId]!.regions).length > 1 ? 'region' : 'tab'
+            onCloseOriginal({ destination: { hostId: location.source.hostId, reference: location.source.reference },
+              member: { tabId: location.tabId, regionId: location.regionId, kind: 'agent', agentSessionId: candidate.sid, scope } },
+            focusedContext?.name ?? 'Agent workface')
+            return
+          }
           requestWorkbenchReferenceClose(reference, { keepAgentSessions: true })
           return
         }

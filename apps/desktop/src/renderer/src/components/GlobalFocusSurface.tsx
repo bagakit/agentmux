@@ -5,6 +5,7 @@ import { spaceMountKey } from '../../../shared/space-mount'
 import { originalSourceEntryForSelection } from '../lib/original-space-navigation'
 import { useFocusSources } from '../lib/use-focus-sources'
 import { useSourceWorkbenchClose } from '../hooks/useSourceWorkbenchClose'
+import { FocusSourceCloseFeedback } from './AgentOperationFeedback'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { SpaceSourceReaders } from './SpaceSourceReaders'
 import { FocusScanActions } from './FocusScanActions'
@@ -753,6 +754,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         </div>
       </div>
     </FocusToolbar>
+    <FocusSourceCloseFeedback active={visible} />
     <div ref={focusLayoutRef} className="global-focus-layout">
       <div className="global-board-main global-focus-main" data-agent-reveal={!workfaceScan && agentReveal ? true : undefined}>
       {sourceFacts.readers}

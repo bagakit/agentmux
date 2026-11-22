@@ -103,12 +103,47 @@ export function acceptAgentStopReceipt(operation: Extract<AgentOperationFeedback
   return true
 }
 
+type RestartOperation = Extract<AgentOperationFeedback, { kind: 'restart' }>
+const restartFlights = new Map<string, Promise<void>>()
+
+/** A confirmed restart outlives its confirmation and rereads only its exact original operation. */
+export function restartSessionInBackground(operation: RestartOperation, mode: 'submit' | 'inspect' | 'continue'): Promise<void> {
+  const key = agentOperationKey(operation)
+  const flight = restartFlights.get(key)
+  if (flight) return flight
+  const held = useAppStore.getState().agentOperations[key]
+  if (mode === 'submit' && held || mode === 'continue' && (held?.kind !== 'restart' || !held.canContinue)) return Promise.resolve()
+  const original = beginAgentOperation(operation) as RestartOperation
+  if (mode !== 'inspect') updateAgentOperation(original, { phase: 'pending', canContinue: false, message: undefined })
+  const request = Promise.resolve().then(async () => {
+    try {
+      const result = await useAppStore.getState().restartSession(original.control, original.operationId, mode === 'inspect')
+      updateAgentOperation(original, {
+        phase: result.phase === 'restarted' ? 'succeeded' : result.phase === 'failed' ? 'failed'
+          : (result.phase === 'stopping' || result.phase === 'starting') && !result.canRetry ? 'pending' : 'unconfirmed',
+        canContinue: mode === 'inspect' && result.canRetry && result.phase !== 'failed' && result.phase !== 'restarted',
+        message: result.detail ?? (result.phase === 'not-found' ? '原工作区暂未找到这次重启。会话与草稿已保留。' : undefined)
+      })
+    } catch (error) {
+      updateAgentOperation(original, { phase: 'unconfirmed', canContinue: false, message: presentError(error) })
+    }
+  }).finally(() => restartFlights.delete(key))
+  restartFlights.set(key, request)
+  return request
+}
+
 /** Check reads the exact original owner; it never sends Stop or creates an Agent. */
 export async function inspectAgentOperation(operation: AgentOperationFeedback) {
   const key = agentOperationKey(operation), started = useAppStore.getState().agentOperations[key]
   if (!started) return
   const stillCurrent = () => useAppStore.getState().agentOperations[key] === started
   try {
+    if (operation.kind === 'restart') return await restartSessionInBackground(operation, 'inspect')
+    if (operation.kind === 'source-close') {
+      const { closeSourceWorkbenchInBackground } = await import('./source-workbench-close-background')
+      await closeSourceWorkbenchInBackground(operation, 'inspect')
+      return
+    }
     if (operation.kind === 'stop') {
       const inspected = await api.sessions.inspectStop(operation.control, operation.operationId)
       if (!stillCurrent()) return

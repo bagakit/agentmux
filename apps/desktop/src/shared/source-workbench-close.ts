@@ -16,3 +16,17 @@ export function sourceWorkbenchCloseMemberMatches(record: SpaceCloseReceipt, mem
     owner.regionId === member.regionId && owner.kind === member.kind &&
     (owner.kind !== 'agent' ? member.agentSessionId === null : (binding?.agentSessionId ?? owner.sessionId) === member.agentSessionId))
 }
+
+export function sameSourceCloseTarget(expected: SpaceCloseTarget, actual: SpaceCloseTarget): boolean {
+  return expected.kind !== 'unplaced-tab' && actual.kind !== 'unplaced-tab' &&
+    expected.kind === actual.kind && expected.displayWorkspaceId === actual.displayWorkspaceId &&
+    expected.groupId === actual.groupId && expected.tabId === actual.tabId &&
+    (expected.kind !== 'region' || actual.kind === 'region' && expected.regionId === actual.regionId)
+}
+
+export function assertSourceWorkbenchCloseReceipt(record: SpaceCloseReceipt, request: SpaceClosePrepare,
+  member: SourceWorkbenchCloseMember, onlyMember?: true): void {
+  if (record.operationId !== request.operationId || !sourceWorkbenchCloseMemberMatches(record, member) ||
+    onlyMember && record.plan.projection.surfaces.length !== 1 || !sameSourceCloseTarget(request.target, record.plan.target))
+    throw Object.assign(Error('This original plan contains a changed member or position. Its operation is retained. Return to the workface and close its current position.'), { code: 'SOURCE_CLOSE_REVIEW_REQUIRED' })
+}

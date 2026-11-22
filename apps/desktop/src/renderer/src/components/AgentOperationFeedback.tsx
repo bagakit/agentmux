@@ -5,7 +5,7 @@ import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { useAppStore } from '../store'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
-import { agentOperationKey, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
+import { agentOperationKey, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, restartSessionInBackground, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
 import { stopSessionInBackground } from '../lib/session-stop-background'
 import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
@@ -20,7 +20,8 @@ const CheckIcon = semanticIconComponent('action.refresh')
 const StopIcon = semanticIconComponent('action.stop')
 const CloseIcon = semanticIconComponent('action.close')
 const MoreIcon = semanticIconComponent('action.more')
-const titles = { stop: '停止', takeover: '接手', fork: 'Fork' }
+const RestartIcon = semanticIconComponent('action.restart-session')
+const titles = { stop: '停止', restart: '重启', 'source-close': '关闭', takeover: '接手', fork: 'Fork' }
 // One original result can be read in a card and Header at once. Decoration in
 // either projection must not remove the other projection's open reading surface.
 const readers = new Map<string, Set<object>>()
@@ -63,7 +64,7 @@ function label(operation: Operation) {
   }
   if (operation.phase === 'cancelled') return '已取消接手'
   if (operation.phase === 'pending') return `${titles[operation.kind]}中`
-  if (operation.phase === 'succeeded') return operation.kind === 'stop' ? '已停止' : '已创建'
+  if (operation.phase === 'succeeded') return operation.kind === 'stop' ? '已停止' : operation.kind === 'restart' ? '已重启' : operation.kind === 'source-close' ? '已关闭' : '已创建'
   if (operation.phase === 'partial') return `${titles[operation.kind]}部分完成`
   if (operation.phase === 'retired') return `${titles[operation.kind]}目标已关闭`
   return `${titles[operation.kind]}${operation.phase === 'failed' ? '失败' : '未确认'}`
@@ -81,6 +82,15 @@ export function AgentOperationFeedback({ subject, compact = false, onCardDismiss
   const active = useWorkbenchPresentationActive()
   if (!operations.length) return null
   return <AgentOperationFeedbackBody operations={operations} compact={compact} active={active} onCardDismiss={onCardDismiss} />
+}
+
+export function FocusSourceCloseFeedback({ active }: { active: boolean }) {
+  const originals = useAppStore(state => state.agentOperations)
+  const operations = useMemo(() => Object.values(originals).filter(operation => operation.kind === 'source-close'), [originals])
+  if (!active || !operations.length) return null
+  return <div className="focus-source-close-feedback" aria-label="原工作面关闭反馈">
+    <AgentOperationFeedbackBody operations={operations} compact={false} active={active} onCardDismiss={undefined} />
+  </div>
 }
 
 type Presentation = { compact: NonNullable<FeedbackProps['compact']>; active: boolean; onCardDismiss: FeedbackProps['onCardDismiss'] }
@@ -148,7 +158,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     : checking ? '正在检查' : continuing ? '正在继续接手' : cancelPreparationIssue ? '取消未提交' : label(operation)
   const busy = preparingCancel || checking || continuing || phase === 'pending'
   const status = <><SemanticIcon name={busy ? 'status.loading' : created || phase === 'succeeded' || phase === 'cancelled' ? 'action.confirm' : phase === 'failed' ? 'status.failed' : 'status.unknown'}
-    size={12} {...(visible && busy ? { animation: 'spin' as const } : {})} aria-hidden="true" /><span role="status" data-text={statusText}>{statusText}</span></>
+    size={12} {...(visible && busy ? { animation: 'spin' as const } : {})} aria-hidden="true" /><span role="status" data-text={statusText}>{statusText}</span>{operation.kind === 'source-close' ? <span className="agent-operation-feedback__subject">{operation.close.name}</span> : null}</>
   const onAnimationEnd = (event: { animationName: string }) => {
     if (event.animationName === 'agent-operation-settle') dismissDecoration(operation)
   }
@@ -196,6 +206,12 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       {operation.kind === 'stop' && operation.canContinue && operation.phase !== 'succeeded' ? <Button onClick={() => {
         void stopSessionInBackground({ control: operation.control, operationId: operation.operationId }, { continueOriginal: true })
       }}><StopIcon size={12} />继续同次停止</Button> : null}
+      {operation.kind === 'restart' && operation.canContinue ? <Button disabled={checking} onClick={() => {
+        void restartSessionInBackground(operation, 'continue')
+      }}><RestartIcon size={12} />继续同次重启</Button> : null}
+      {operation.kind === 'source-close' && operation.canContinue ? <Button disabled={checking} onClick={() => {
+        void import('../lib/source-workbench-close-background').then(({ closeSourceWorkbenchInBackground }) => closeSourceWorkbenchInBackground(operation, 'continue'))
+      }}>继续同次关闭</Button> : null}
       {takeover && !cancellation && hasRequest && ['partial', 'unconfirmed', 'failed'].includes(operation.phase) ? <Button className="agent-operation-feedback__quiet" disabled={checking || continuing || preparingCancel} aria-busy={continuing} onClick={() => {
         setContinuing(true)
         void import('../lib/session-takeover').then(({ continueTakeoverOperation }) => continueTakeoverOperation(takeover))
@@ -211,7 +227,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     <NoticeDetails className="agent-operation-feedback__technical" summary="技术信息">
       {operation.kind === 'takeover' && operation.message ? <p>原接手反馈：{operation.message}</p> : null}
       <div className="agent-operation-feedback__reference"><code>{operation.operationId}</code><ContentCopyButton text={operation.operationId} identity={key} label="复制原操作编号" actionLabel="复制" /></div>
-      {operation.kind === 'stop' ? <p>原 Run：{operation.control.run.runId}</p> : null}
+      {operation.kind === 'stop' || operation.kind === 'restart' ? <p>原 Run：{operation.control.run.runId}</p> : null}
       {operation.callerOperationIds?.length ? <p>原请求：{operation.callerOperationIds.join(' · ')}</p> : null}
       {operation.report?.agent ? <p>Agent {operation.report.agent.agentSessionId}</p> : null}
       {cancellation ? <>
@@ -282,10 +298,12 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
       <Dialog.Trigger asChild><button ref={setAnchor} type="button" data-operation-action="details"
         data-region-operation={regionStatus !== undefined ? '' : undefined}
         className={retainedOnly ? 'agent-button' : iconOnly ? 'icon-button agent-operation-feedback__more' : 'agent-operation-feedback__label'} onAnimationEnd={onAnimationEnd}
-        aria-label={retainedOnly ? retainedLabel : `${label(operation)}，查看操作详情`} title={regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
-        {regionStatus !== undefined ? <SemanticIcon name={operation.kind === 'stop' ? 'action.stop' : 'action.fork-conversation'}
+        aria-label={retainedOnly ? retainedLabel : `${label(operation)}${operation.kind === 'source-close' ? '，' + operation.close.name : ''}，查看操作详情`} title={operation.kind === 'source-close' ? operation.close.name : regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
+        {regionStatus !== undefined ? <SemanticIcon name={operation.kind === 'stop' ? 'action.stop' : operation.kind === 'restart' ? 'action.restart-session' : 'action.fork-conversation'}
           size={12} className="agent-operation-feedback__region-glyph" /> : null}
         {retainedOnly ? retainedLabel : iconOnly ? <MoreIcon size={14} /> : status}
+        {operation.kind === 'source-close' ? <SemanticIcon name={open ? 'navigation.up' : 'navigation.down'}
+          size={11} className="agent-operation-feedback__disclosure" aria-hidden="true" /> : null}
       </button></Dialog.Trigger>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Content ref={attach} className="agent-operation-feedback__popover" data-kind={operation.kind} data-phase={feedbackPhase(operation)}
