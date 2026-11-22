@@ -175,7 +175,7 @@ export class WorkspaceMediaStreams {
       this.leases.set(id, lease)
       return { status: 'ready', id, url: `${origin}/${id}/${previewUrlPath(path)}`, kind: lease.kind, mimeType: lease.mimeType, byteLength }
     } catch (error) {
-      await media?.handle.close().catch(() => {})
+      await media?.close().catch(() => {})
       return { status: 'unavailable', code: errorCode(error), message: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -193,7 +193,7 @@ export class WorkspaceMediaStreams {
     lease.fact = { state: 'released' }
     for (const response of lease.responses) response.destroy()
     lease.responses.clear()
-    if (lease.kind !== 'playlist') void lease.media.handle.close().catch(() => {})
+    if (lease.kind !== 'playlist') void lease.media.close().catch(() => {})
   }
 
   /** The original Renderer ended or navigated; pending opens cannot mint leases after this point. */
@@ -350,7 +350,7 @@ export class WorkspaceMediaStreams {
     try {
       if (lease.released) { fail(410, 'This media lease was released.'); return }
       if (await this.serveBytes(lease, path, media, mimeType, request, response, fail)) this.clear(lease, path)
-    } finally { await media.handle.close().catch(() => {}) }
+    } finally { await media.close().catch(() => {}) }
   }
 
   /**

@@ -44,9 +44,9 @@ export class WorkspaceFileSources {
     const generation = this.generations.get(caller) ?? 0
     let file: WorkspaceMediaHandle
     try { file = await this.files.openMediaHandle(workspace, path) } catch (error) { return readFailure(error) }
-    if (this.disposed || generation !== (this.generations.get(caller) ?? 0)) { await file.handle.close(); return released() }
+    if (this.disposed || generation !== (this.generations.get(caller) ?? 0)) { await file.close(); return released() }
     const source: Source = { caller, workspace: { ...workspace }, file, released: false, reads: new Map(), pending: new Set() }
-    if (!this.sameWorkspace(source)) { await file.handle.close(); return failure('changed', 'WORKSPACE_RESOURCE_CHANGED', 'The Workspace resource changed. Reload the original File to read the current resource.') }
+    if (!this.sameWorkspace(source)) { await file.close(); return failure('changed', 'WORKSPACE_RESOURCE_CHANGED', 'The Workspace resource changed. Reload the original File to read the current resource.') }
     const id = randomBytes(32).toString('base64url')
     this.sources.set(id, source)
     return { status: 'ready', id, size: file.byteLength }
@@ -115,7 +115,7 @@ export class WorkspaceFileSources {
     this.sources.delete(id); source.released = true
     for (const controller of source.reads.values()) controller.abort()
     // Host decoders can borrow the descriptor. End their exact operations before closing/reusing its fd.
-    const close = (async () => { await Promise.all(source.pending); await source.file.handle.close() })()
+    const close = (async () => { await Promise.all(source.pending); await source.file.close() })()
     this.closing.add(close)
     try { await close } finally { this.closing.delete(close) }
   }

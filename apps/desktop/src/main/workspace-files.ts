@@ -3,6 +3,7 @@ import { OrdinaryWorkspaceFiles, WorkspaceFileWriteScope, localPathWithin, local
   assertRealPathWithin, assertMutableRelativePath, fileBytesAreBinary, revisionFor, resultError,
   runWorkspaceFileWorker, type WorkspaceFileWorkerRequest as LocalWorkerRequest } from '@agentmux/host/ordinary-files'
 import { gitIgnoredNames } from './workspace-git-ignore.js'
+import { observeLocalFileWrites } from './local-file-write-observation.js'
 import { LOCAL_FILE_LIST_SOURCE } from '@agentmux/host/ordinary-files'
 import type { FileNameListing } from '@agentmux/core'
 import { SCRATCH_WORKSPACE_ID, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
@@ -639,10 +640,11 @@ export type WorkspaceMediaHandleState = 'same' | 'changed' | 'deleted' | 'outsid
 export type WorkspaceMediaHandle = {
   handle: FileHandle
   byteLength: number
+  close(): Promise<void>
   /** Compare the pinned object with the path visible inside the Workspace now. */
   current(): Promise<WorkspaceMediaHandleState>
   /**
-   * Whether the pinned object itself is still as pinned: one fstat, no path walk. A rename leaves the
+   * Whether the pinned object itself is still as pinned: file evidence only, no path walk. A rename leaves the
    * pinned bytes intact; only an in-place write to this object changes what a response is reading.
    */
   unmodified(): Promise<boolean>
@@ -1073,11 +1075,28 @@ export class WorkspaceFiles {
     const located = await confinedMediaTarget(workspace, requestedPath)
     if (located === 'outside-workspace') throw Object.assign(new Error('Path escapes the workspace root'), { code: 'WORKSPACE_PATH_ESCAPE' })
     const handle = await open(located, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    let writes: ReturnType<typeof observeLocalFileWrites>
+    const close = async () => {
+      writes?.close()
+      await handle.close()
+    }
     try {
       const pinned = await handle.stat({ bigint: true })
       if (pinned.isDirectory()) throw Object.assign(new Error('This path is a directory, not a file.'), { code: 'EISDIR' })
       if (!pinned.isFile()) throw Object.assign(new Error('Media playback requires a regular file.'), { code: 'WORKSPACE_MEDIA_NOT_REGULAR' })
+      writes = observeLocalFileWrites(handle.fd)
       const witness = mediaWitness(pinned)
+      const wholeSecondTimes = process.platform === 'darwin' && witness.mtimeNs % 1_000_000_000n === 0n && witness.ctimeNs % 1_000_000_000n === 0n
+      const written = () => {
+        const observed = writes?.written()
+        if (observed === undefined && wholeSecondTimes) {
+          // These times alone cannot distinguish a same-tick write. Keep the original file
+          // and a retryable read issue without pretending that the file changed.
+          throw Object.assign(new Error('This preview cannot check for writes to the original file. Reload to retry, or open the file externally.'),
+            { code: 'WORKSPACE_FILE_WRITE_OBSERVATION_UNAVAILABLE' })
+        }
+        return observed === true
+      }
       const current = async (): Promise<WorkspaceMediaHandleState> => {
         let visible
         try {
@@ -1089,15 +1108,16 @@ export class WorkspaceFiles {
           if (code === 'ENOENT' || code === 'ENOTDIR') return 'deleted'
           throw error
         }
-        return compareMediaWitness(witness, mediaWitness(await handle.stat({ bigint: true })), mediaWitness(visible))
+        const state = compareMediaWitness(witness, mediaWitness(await handle.stat({ bigint: true })), mediaWitness(visible))
+        return state === 'same' && written() ? 'changed' : state
       }
       const state = await current()
       if (state === 'outside-workspace') throw Object.assign(new Error('Path escapes the workspace root'), { code: 'WORKSPACE_PATH_ESCAPE' })
       if (state !== 'same') throw Object.assign(new Error('The file changed while it was opened. Reload to play the current file.'), { code: 'WORKSPACE_FILE_CHANGED_WHILE_READING' })
-      const unmodified = async () => sameMediaContent(witness, mediaWitness(await handle.stat({ bigint: true })))
-      return { handle, byteLength: Number(pinned.size), current, unmodified }
+      const unmodified = async () => sameMediaContent(witness, mediaWitness(await handle.stat({ bigint: true }))) && !written()
+      return { handle, byteLength: Number(pinned.size), current, unmodified, close }
     } catch (error) {
-      await handle.close().catch(() => {})
+      await close().catch(() => {})
       throw error
     }
   }
@@ -1150,7 +1170,7 @@ export class WorkspaceFiles {
         if (attempt >= MEDIA_PLAYLIST_READ_ATTEMPTS) {
           throw Object.assign(new Error('The playlist changed while it was read. The next request reads it again.'), { code: 'WORKSPACE_FILE_CHANGED_WHILE_READING' })
         }
-      } finally { await media.handle.close().catch(() => {}) }
+      } finally { await media.close().catch(() => {}) }
     }
   }
 

@@ -90,7 +90,8 @@
     "fflate": "0.8.3",
     "@xmldom/xmldom": "0.9.12",
     "parse5": "8.0.1",
-    "gifenc": "1.0.3"
+    "gifenc": "1.0.3",
+    "koffi": "3.3.7"
   },
   "devDependencies": {
     "@electron/osx-sign": "2.7.1",
