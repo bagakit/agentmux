@@ -37,7 +37,11 @@ export function provePerformanceOwner(spec) {
     assert.equal(result.numPendingTests, 0)
     if (mutation) {
       assert.equal(child.status, 1)
-      assert.ok(result.testResults.flatMap(suite => suite.assertionResults).some(test => test.status === 'failed' && test.failureMessages.some(message => /AssertionError/u.test(message))), 'must fail an executed assertion')
+      const failures = result.testResults.flatMap(suite => suite.assertionResults.flatMap(test =>
+        test.status === 'failed' ? test.failureMessages : []))
+      assert.ok(failures.some(message => /AssertionError/u.test(message) &&
+        (mutation.expectedAssertion === undefined || message.includes(mutation.expectedAssertion))),
+      `${name} must fail an executed assertion${mutation.expectedAssertion ? ' for ' + mutation.expectedAssertion : ''}`)
       assert.equal(loadedSources[join(root, mutation.path)], sha(mutation.code), 'actual mutant was not loaded')
     } else {
       assert.equal(child.status, 0); assert.equal(result.numFailedTests, 0)
@@ -47,10 +51,10 @@ export function provePerformanceOwner(spec) {
   }
   try {
     run('normal', null, spec.tests)
-    for (const [name, path, before, after, tests] of spec.mutants) {
+    for (const [name, path, before, after, tests, expectedAssertion] of spec.mutants) {
       const source = owners[path]
       assert.equal(source.split(before).length, 2, `mutant anchor must occur once: ${name}`)
-      run(name, { path, code: source.replace(before, after) }, tests ?? spec.mutantTests)
+      run(name, { path, code: source.replace(before, after), expectedAssertion }, tests ?? spec.mutantTests)
     }
     for (const [path, anchor] of spec.callers) {
       const source = readFileSync(join(root,path),'utf8'), count = source.split(anchor).length - 1

@@ -41,7 +41,8 @@ provePerformanceOwner({
       '  bundledAssets(join(dirname(launch.script), "mobile-connection"))\n  if (id !== MOBILE_CONNECTION_TOOL_ID) return null', [isolation]],
     ['settings-ack-depends-on-observer', ipc,
       '      config = saved\n      args.window.setBackgroundColor',
-      '      config = saved\n      toolkit.configurationChanged()\n      args.window.setBackgroundColor', [isolation]]
+      '      config = saved\n      toolkit.configurationChanged()\n      args.window.setBackgroundColor', [isolation],
+      'Toolkit settings save must acknowledge the committed configuration']
   ],
   callers: [
     [ipc, 'openRunPort: () => args.runtime.toolkitRunPort()'],
