@@ -1,6 +1,6 @@
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
-import { latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
+import { editedScheduleOccurrence, latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
 import type { ContinuousProgressLoop } from '../src/continuous-progress-scheduler.js'
 import type { AgentScheduleCalendar } from '../src/agent-schedule.js'
 
@@ -110,4 +110,29 @@ it('finds yearly dates after several consecutive daylight-saving gaps', () => {
   const next = nextCalendarOccurrence(rule, start)
   expect(next).toBe(Date.UTC(2012, 2, 21, 20))
   expect(latestCalendarOccurrence(rule, start, Date.UTC(2012, 5, 1))).toBe(next)
+})
+
+
+it('shares the sparse edits between interval selection and compact calendar preview', () => {
+  const { calendar: _calendar, ...base } = saved()
+  const anchorAt = base.nextCheckAt
+  const minute = 60_000
+  const shifted = anchorAt - 30_000
+  const omitted = anchorAt + 2 * minute
+  const loop: ContinuousProgressLoop = { ...base, nextCheckAt: shifted, everyMs: minute, occurrenceOverrides: {
+    anchorAt, lastEdit: { operationId: 'edit', digest: 'a'.repeat(64), expectedRevision: 2 },
+    entries: [{ originalAt: anchorAt + minute, at: shifted }, { originalAt: omitted, at: null }]
+  } }
+  const to = anchorAt + 4 * minute
+  const projection = projectScheduleOccurrences([loop], { from: shifted, to }, shifted - 1)
+  expect(projection.map(row => [row.at, row.kind, row.originalAt, row.repeat?.count])).toEqual([
+    [shifted, 'next-due', anchorAt + minute, undefined],
+    [anchorAt, 'projected', undefined, 1],
+    [omitted, 'skipped', undefined, undefined],
+    [anchorAt + 3 * minute, 'projected', undefined, 1]
+  ])
+  expect(editedScheduleOccurrence(loop, shifted + 1, 1)).toBe(anchorAt)
+  expect(editedScheduleOccurrence(loop, omitted, -1)).toBe(anchorAt)
+  expect(editedScheduleOccurrence(loop, omitted, 1)).toBe(anchorAt + 3 * minute)
+  expect(projection.reduce((sum, row) => sum + scheduleForecastCount(row, loop, shifted), 0)).toBe(3)
 })

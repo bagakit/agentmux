@@ -64,6 +64,7 @@ async function owner(records: ContinuousProgressLoop[], readHistory?: FutureProg
   vi.spyOn(api.schedule, 'history').mockImplementation(params => rpc.call('schedule.history', params))
   vi.spyOn(api.schedule, 'inspect').mockImplementation(params => rpc.call('schedule.inspect', params))
   vi.spyOn(api.schedule, 'create').mockImplementation(params => rpc.call('schedule.create', params))
+  vi.spyOn(api.schedule, 'editOccurrence').mockImplementation(params => rpc.call('schedule.occurrence.edit', params))
   vi.spyOn(api.schedule, 'pause').mockImplementation(params => rpc.call('schedule.pause', params))
   vi.spyOn(api.schedule, 'resume').mockImplementation(params => rpc.call('schedule.resume', params))
   vi.spyOn(api.schedule, 'cancel').mockImplementation(params => rpc.call('schedule.cancel', params))
@@ -115,6 +116,46 @@ describe('Mote calendar original schedule consumer', () => {
       expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(65)
       expect(api.schedule.list).toHaveBeenLastCalledWith(expect.objectContaining({ mote: moteTarget, cursor: expect.any(String) }))
     } finally { held.resolve() }
+  })
+
+  it('edits, skips and restores the same future occurrence inside the selected calendar period', async () => {
+    const { afterMs: _, ...base } = saved('editable-series', { prompt: 'Review upcoming work', nextCheckAt: now + 300_000 })
+    const record = { ...base, everyMs: 3_600_000 }
+    const calls = await owner([record])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const target = () => dom.container.querySelector<HTMLButtonElement>('[data-calendar-schedule-id="editable-series"]')
+    await vi.waitFor(() => expect(target()).not.toBeNull())
+    await act(async () => target()!.click())
+    const focused = dom.container.querySelector<HTMLButtonElement>('[data-focus-event]')
+    expect(focused).not.toBeNull()
+    await act(async () => focused!.click())
+    const editor = dom.container.querySelector<HTMLElement>('.mote-calendar__occurrence-editor')!
+    expect(editor).not.toBeNull()
+    expect(editor.textContent).toContain('This occurrence')
+    expect(editor.textContent).toContain('Original time')
+    expect(editor.textContent).toContain('UTC')
+    const shifted = record.nextCheckAt + 600_000
+    const local = DateTime.fromMillis(shifted, { zone: 'UTC' }).toFormat("yyyy-MM-dd'T'HH:mm")
+    await edit('Move to', local, editor)
+    const send = vi.mocked(api.schedule.editOccurrence).getMockImplementation()!
+    vi.mocked(api.schedule.editOccurrence).mockImplementationOnce(async params => {
+      await send(params)
+      throw new Error('Lost occurrence confirmation')
+    })
+    await button('Save new time')
+    await vi.waitFor(() => expect(editor.textContent).toContain('Lost occurrence confirmation'))
+    await button('Retry original operation')
+    await vi.waitFor(() => expect(editor.textContent).toContain('Moved to'))
+    const writes = () => calls.mock.calls.filter(([method]) => method === 'schedule.occurrence.edit')
+    expect(writes().slice(0, 2).map(([, input]) => input)).toEqual([writes()[0]![1], writes()[0]![1]])
+    expect(writes()[0]![1]).toMatchObject({ scheduleId: record.loopId, originalAt: record.nextCheckAt, change: { kind: 'move', at: shifted } })
+    await button('Skip once')
+    await vi.waitFor(() => expect(editor.textContent).toContain('This occurrence will be skipped.'))
+    await button('Restore rule time')
+    await vi.waitFor(() => expect(editor.textContent).toContain('Original time restored.'))
+    expect((await fixture!.store.load())[0]).toMatchObject({ loopId: record.loopId, everyMs: record.everyMs,
+      nextCheckAt: record.nextCheckAt, occurrenceOverrides: { entries: [] } })
+    expect(writes().map(([, input]) => (input as { originalAt: number }).originalAt)).toEqual(Array(4).fill(record.nextCheckAt))
   })
 
   it('focuses the calendar arrangement that was clicked', async () => {

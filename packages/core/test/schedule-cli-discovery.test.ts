@@ -16,7 +16,7 @@ const commands = AGENTMUX_CLI_COMMANDS.filter(command => command.method.startsWi
 
 describe('compiled schedule discovery and invocation', () => {
   it('prints one usable syntax with parser-accurate inputs in every discovery surface', async () => {
-    expect(commands).toHaveLength(12)
+    expect(commands).toHaveLength(13)
     const [catalog, surface] = await Promise.all([run(['--help']), run(['schedule', '--help'])])
     expect(catalog.code, catalog.stderr).toBe(0)
     expect(catalog.stdout.split('\n').map(line => line.trim())).toContain('amux schedule')
@@ -24,6 +24,8 @@ describe('compiled schedule discovery and invocation', () => {
     expect(surface.stdout.split('\n').map(line => line.trim())).toContain('amux schedule result')
     const resultSurface = await run(['schedule', 'result', '--help'])
     expect(resultSurface.code, resultSurface.stderr).toBe(0)
+    const occurrence = await run(['schedule', 'occurrence', '--help'])
+    expect(occurrence.code, occurrence.stderr).toBe(0)
     for (const command of commands) {
       let acceptsEmpty = false
       try { await command.parse([]); acceptsEmpty = true } catch (error) {
@@ -32,7 +34,7 @@ describe('compiled schedule discovery and invocation', () => {
       const syntax = 'amux ' + command.method.replaceAll('.', ' ') +
         (command.method === 'schedule.catalog' ? '' : command.method === 'schedule.list'
           ? ' [--self | --data <FILE|->]' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
-      const parent = command.method.startsWith('schedule.result.') ? resultSurface : surface
+      const parent = command.method.startsWith('schedule.result.') ? resultSurface : command.method.startsWith('schedule.occurrence.') ? occurrence : surface
       const lines = parent.stdout.split('\n').map(line => line.trim())
       const prefix = 'amux ' + command.method.replaceAll('.', ' ')
       expect(lines.filter(line => line === prefix || line.startsWith(prefix + ' '))).toEqual([syntax])
@@ -60,7 +62,7 @@ describe('compiled schedule discovery and invocation', () => {
 
   it('rejects missing required data before contacting an owner', async () => {
     const required = commands.filter(command => !['schedule.list', 'schedule.catalog'].includes(command.method))
-    expect(required).toHaveLength(10)
+    expect(required).toHaveLength(11)
     for (const command of required) {
       const result = await run(command.method.split('.'))
       expect(result.code).toBe(1)

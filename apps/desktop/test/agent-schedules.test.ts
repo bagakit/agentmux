@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createScheduleRpcFixture } from './helpers/schedule-rpc-fixture'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { nextCalendarOccurrence, latestCalendarOccurrence } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { readSchedulePlugins } from '../../host/src/schedule-plugins.js'
@@ -107,6 +108,55 @@ it('uses one saved sequence for mixed Mote calendars and rejects a cursor after 
     f.manager.setMoteScheduleScope(async () => ({ moteId: 'mote', directoryPaths: [target.workspacePath] }))
     await expect(f.rpc.call('schedule.list', { mote, cursor: first.nextCursor! })).rejects.toMatchObject({ code: 'SCHEDULE_LIST_SCOPE_CHANGED' })
   } finally { await f.dispose() }
+})
+
+it('saves a single moved or skipped occurrence through the original RPC and recovers the same edits', async () => {
+  const first = 180_000, second = first + 120_000, shifted = first - 30_000
+  const saved: ContinuousProgressLoop = { ...target, loopId: 'original-series', revision: 1, status: 'active',
+    creationOperationId: 'created-original-series', futureIntentId: 'original-series-intent',
+    nextCheckAt: first, intervalMs: 120_000, everyMs: 120_000, prompt: 'Original repeating work' }
+  const f = await createScheduleRpcFixture({ records: [saved] })
+  try {
+    const change = { scheduleId: saved.loopId, expectedRevision: 1, operationId: 'move-first', originalAt: first, change: { kind: 'move' as const, at: shifted } }
+    const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + f.server.path, 'schedule', 'occurrence', 'edit', '--data', '-'],
+      objectCliEnvironment(f.directory), JSON.stringify(change))
+    expect(cli.code, cli.stderr).toBe(0)
+    const moved = JSON.parse(cli.stdout).result
+    expect(moved).toMatchObject({ diskDurability: 'confirmed', schedule: { nextCheckAt: shifted,
+      occurrenceOverrides: { anchorAt: first, entries: [{ originalAt: first, at: shifted }] } } })
+    expect(await f.rpc.call('schedule.occurrence.edit', change)).toEqual(moved)
+    const skip = { scheduleId: saved.loopId, expectedRevision: 2, operationId: 'skip-second', originalAt: second, change: { kind: 'skip' as const } }
+    const skipped = await f.rpc.call('schedule.occurrence.edit', skip)
+    expect(await new ContinuousProgressLoopStore(join(f.directory, 'loops.json')).load()).toEqual([skipped.schedule])
+    expect((await f.rpc.call('schedule.inspect', { operationId: skip.operationId })).schedule).toEqual(skipped.schedule)
+    await expect(f.rpc.call('schedule.occurrence.edit', { ...skip, expectedRevision: 3, operationId: 'move-conflict', change: { kind: 'move', at: shifted } }))
+      .rejects.toMatchObject({ code: 'SCHEDULE_OCCURRENCE_CONFLICT' })
+    const restored = await f.rpc.call('schedule.occurrence.edit', { ...skip, expectedRevision: 3, operationId: 'restore-second', change: { kind: 'restore' } })
+    expect(restored.schedule.occurrenceOverrides?.entries).toEqual([{ originalAt: first, at: shifted }])
+    expect(restored.schedule.nextCheckAt).toBe(shifted)
+  } finally { await f.dispose() }
+})
+
+it('dispatches the rescheduled time once, leaves the next regular time intact and skips the original slot', async () => {
+  const sent: number[] = []
+  const h = await owner(async loop => {
+    sent.push(loop.pendingCompletion?.futureIntent?.occurrenceAt ?? -1)
+    return 'sent'
+  })
+  const { schedule } = await h.manager.call('schedule.create', { target, everyMs: 120_000, operationId: 'original-series-create', prompt: 'Original repeating work' })
+  const first = schedule.nextCheckAt, second = first + 120_000, shifted = first + 30_000
+  await h.manager.call('schedule.occurrence.edit', { scheduleId: schedule.loopId, expectedRevision: 1, operationId: 'move-first', originalAt: first, change: { kind: 'move', at: shifted } })
+  await h.manager.call('schedule.occurrence.edit', { scheduleId: schedule.loopId, expectedRevision: 2, operationId: 'skip-second', originalAt: second, change: { kind: 'skip' } })
+  await h.manager.stop()
+  const restarted = h.reopen()
+  await restarted.start()
+  h.set({ now: first }); await restarted.check(first)
+  expect(sent).toEqual([])
+  h.set({ now: shifted }); await restarted.check(shifted)
+  expect(sent).toEqual([shifted])
+  expect(restarted.inspectLoop(schedule.loopId)).toMatchObject({ lastOccurrenceAt: shifted, nextCheckAt: second + 120_000 })
+  h.set({ now: second }); await restarted.check(second)
+  expect(sent).toEqual([shifted])
 })
 
 describe('civil calendar', () => {

@@ -42,10 +42,11 @@ const workspacePath = new URLSearchParams(location.search).get('workspacePath')
 if (!workspacePath || !workspacePath.includes('/capture-')) throw new Error('An exact private capture workspace is required.')
 const scenario = new URLSearchParams(location.search).get('scenario')
 const discussionFilesProof = scenario === 'discussion-files'
+const occurrenceProof = scenario === 'calendar-occurrences'
 const densityProof = scenario === 'calendar-density'
 const assignmentProof = scenario === 'calendar-assignments'
 const subscriptionProof = scenario === 'calendar-subscriptions'
-const navigationProof = discussionFilesProof || scenario === 'companion-navigation' || densityProof || assignmentProof || subscriptionProof
+const navigationProof = discussionFilesProof || scenario === 'companion-navigation' || densityProof || occurrenceProof || assignmentProof || subscriptionProof
 mountThemeRuntime(window, { appAppearance: 'dark' })
 const workspace: WorkspaceRecord = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: workspacePath, name: 'Motes', kind: 'folder' }
 const rootPath = scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID)
@@ -107,6 +108,10 @@ const groupFixture: MoteGroupSummary | null = assignmentPeer ? {
   ]
 } : null
 function sceneRecords(): ContinuousProgressLoop[] {
+  if (occurrenceProof) {
+    return [make('editable-occurrence', 0, 'Review the next project milestone', Math.floor(now / minute) * minute + 2 * minute,
+      { calendar: undefined, everyMs: day })]
+  }
   if (directFixture && assignmentPeer) {
     const occurrenceAt = now - 2 * minute
     const arranged = (loopId: string, prompt: string, work: NonNullable<ContinuousProgressLoop['moteWork']>, conversationId: string, messageId: string) =>

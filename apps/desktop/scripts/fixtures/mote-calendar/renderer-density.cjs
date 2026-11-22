@@ -4,6 +4,7 @@ const { join } = require('node:path')
 const assert = require('node:assert/strict')
 
 const [html, evidence] = process.argv.slice(2)
+const occurrenceProof = process.argv.includes('--occurrences')
 const assignmentProof = process.argv.includes('--assignments')
 const subscriptionProof = process.argv.includes('--subscriptions')
 assert(evidence?.includes('/capture-'))
@@ -19,7 +20,7 @@ app.whenReady().then(async () => {
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } })
     win.webContents.on('console-message', (_event, info) => { if (info.level === 'error') result.errors.push(info.message) })
-    await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: subscriptionProof ? 'calendar-subscriptions' : assignmentProof ? 'calendar-assignments' : 'calendar-density' } })
+    await win.loadFile(html, { query: { workspacePath: join(evidence, 'workspace'), scenario: occurrenceProof ? 'calendar-occurrences' : subscriptionProof ? 'calendar-subscriptions' : assignmentProof ? 'calendar-assignments' : 'calendar-density' } })
     win.webContents.focus()
     const read = async script => {
       try { return await win.webContents.executeJavaScript(script) }
@@ -110,6 +111,31 @@ app.whenReady().then(async () => {
       await click(locator('.mote-scheduled-threads summary'))
     }
     await click(control('[role="tab"]', 'Calendar'))
+    if (occurrenceProof) {
+      const selection = locator('[data-calendar-schedule-id="editable-occurrence"]')
+      await click(selection)
+      const focused = locator('[data-focus-event]')
+      await click(focused)
+      const editor = locator('.mote-calendar__occurrence-editor')
+      const field = locator('.mote-calendar__occurrence-editor input')
+      await waitFor(`${editor}?.innerText.includes('Original time') && ${field}===document.activeElement`, 'original occurrence and keyboard focus')
+      await settleMotion()
+      await capture('occurrence-editor-dark')
+      win.setContentSize(420, 680)
+      await read(`${editor}.scrollIntoView({block:'start'})`)
+      await waitFor(`${editor}?.getBoundingClientRect().width < innerWidth`, 'narrow occurrence details')
+      await capture('occurrence-editor-narrow')
+      win.setContentSize(1440, 900)
+      await read('window.moteCalendarScene.theme("light")')
+      await capture('occurrence-editor-light')
+      await reach(locator('.mote-calendar__occurrence-editor [aria-label="Close occurrence editor"]'))
+      key('Escape')
+      await waitFor(`!${editor} && ${focused}===document.activeElement`, 'focus returned to the selected event')
+      assert.deepEqual(result.errors, [])
+      result.observations = { originalTime: true, narrow: true, light: true, focusRestored: true }
+      result.passed = true
+      return
+    }
     if (subscriptionProof) {
       const subscribe = control('.mote-calendar__subscribe-tools button', 'Subscribe')
 

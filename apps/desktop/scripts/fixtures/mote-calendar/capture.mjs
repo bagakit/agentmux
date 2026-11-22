@@ -8,7 +8,7 @@ import { runProbeProcess } from '../../probe-process.mjs'
 import { radixOverlayAliases } from '../../../../../packages/client-ui/scripts/radix-overlay-aliases.ts'
 import { bundleIdentityRuntime } from '../../../../../packages/identity/scripts/runtime-bundle.mjs'
 
-const scenarios = { workspace: 'renderer-main.cjs', ideas: 'renderer-main.cjs', 'profile-personality': 'renderer-main.cjs', 'companion-navigation': 'renderer-navigation.cjs', 'discussion-files': 'renderer-discussion-files.cjs', 'calendar-density': 'renderer-density.cjs', 'calendar-assignments': 'renderer-density.cjs', 'calendar-subscriptions': 'renderer-density.cjs', 'floating-navigation': '../mote-surface-repair/context-main.cjs', 'mote-roster': '../mote-surface-repair/context-main.cjs' }
+const scenarios = { workspace: 'renderer-main.cjs', ideas: 'renderer-main.cjs', 'profile-personality': 'renderer-main.cjs', 'companion-navigation': 'renderer-navigation.cjs', 'discussion-files': 'renderer-discussion-files.cjs', 'calendar-density': 'renderer-density.cjs', 'calendar-occurrences': 'renderer-density.cjs', 'calendar-assignments': 'renderer-density.cjs', 'calendar-subscriptions': 'renderer-density.cjs', 'floating-navigation': '../mote-surface-repair/context-main.cjs', 'mote-roster': '../mote-surface-repair/context-main.cjs' }
 const scenario = process.argv.length === 2 ? 'workspace' : process.argv.length === 3 && process.argv[2].startsWith('--scenario=') ? process.argv[2].slice('--scenario='.length) : null
 assert.ok(Object.hasOwn(scenarios, scenario), 'Unknown Mote capture scene: ' + scenario)
 const rendererRunner = scenarios[scenario]
@@ -119,7 +119,7 @@ try {
   receipt.engine = { executable, sha256: sha(await fs.readFile(executable)), version: require('electron/package.json').version,
     override: process.env.ELECTRON_OVERRIDE_DIST_PATH ?? null }
   const logs = []
-  const flags = { 'floating-navigation': ['--calendar-navigation'], 'mote-roster': ['--mote-roster'], ideas: ['--ideas'], 'profile-personality': ['--profile-personality'], 'calendar-assignments': ['--assignments'], 'calendar-subscriptions': ['--subscriptions'] }
+  const flags = { 'floating-navigation': ['--calendar-navigation'], 'mote-roster': ['--mote-roster'], ideas: ['--ideas'], 'profile-personality': ['--profile-personality'], 'calendar-occurrences': ['--occurrences'], 'calendar-assignments': ['--assignments'], 'calendar-subscriptions': ['--subscriptions'] }
   receipt.process = await runProbeProcess(executable, [path.join(fixture, rendererRunner), path.join(compiled, 'index.html'), directory, ...(flags[scenario] ?? [])],
     { cwd: root, env, timeoutMs: 120_000, onLine: line => logs.push(line) })
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n') + '\n')
