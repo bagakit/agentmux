@@ -187,7 +187,7 @@ flowchart LR
 
 [`SessionPane`](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 按实际阅读需求启用 [`useSessionUserMessages`](../../apps/desktop/src/renderer/src/lib/session-user-messages.ts)。共同的 [`useConversationView`](../../packages/client-ui/src/lib/use-conversation-view.ts) 经 Desktop 的 [`conversation-read-api`](../../apps/desktop/src/renderer/src/lib/conversation-read-api.ts)、preload 与 Main 的 [`conversation-read-ipc`](../../apps/desktop/src/main/conversation-read-ipc.ts) 调用公共服务。IPC 只持有 sender trust、取消与观察资源，完整窗口严格校验后才交给呈现。
 
-原 Region 在等待连接、创建已确认但状态待观测、Activity 或 Terminal 就绪时，由 SessionPane 在同一个挂载位置持有主 Composer。各阶段只提供当前输入资格和呈现，原编辑器、草稿和选区随同一 Session 延续。输入资格沿[输入环境判定](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)，阅读、浮出展示和输入各自沿原 owner。
+原 Region 在等待连接、创建已确认但状态待观测、Activity 或 Terminal 就绪时，由 SessionPane 在同一个挂载位置持有主 Composer。恢复状态和操作使用 Region 可伸缩的正文区，窄窗中该区可滚动，输入区保留原位置。各阶段提供当前输入资格和呈现，原编辑器、草稿和选区随同一 Session 延续。输入资格沿[输入环境判定](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)，阅读、浮出展示和输入各自沿原 owner。
 
 - 首次读取同时取得同一页的 changes cut，关闭 read→watch 之间的空隙；短暂的通知合并只唤醒变化读取。
 - 隐藏时取消观察而保留 frame，重新可见时按同一个 view 恢复；卸载或身份切换时显式释放 view。观察断开时，在仍相关的消费者内重开同一个 view，不更换来源，也不重放输入。
@@ -248,6 +248,8 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 - 普通滚动与选区通知复用既有的序列和 placement，不重复计算全窗记录。独立的输入与权限回执由各自 owner 更新，保护不会冻结这些操作事实，也不授予旧卡片当前资格。
 
 [`useConversationReadingSelection`](../../packages/client-ui/src/lib/use-conversation-reading-selection.ts) 把 DOM 中选区的端点与焦点接入 React 提交前的一致性检查：每个候选重新核对真实 DOM，不以 `selectionchange` 已交付为前提；活动的阅读位置只保留一套订阅，停用、换 document 与卸载时释放，快照不持有另一份消息或窗口。没有 DOM 包裹的 [`ConversationReadingCommit`](../../packages/client-ui/src/components/ConversationReadingCommit.tsx) 在 mutation 前让 [`ConversationBodyWork`](../../packages/client-ui/src/lib/conversation-body-work.ts) 采样当前锚点，提交后沿原几何恢复；整帧与首次正文挂载复用这个边界。Desktop 的显式几何端口更新同一个宿主锚点，Current 与贴底意图由宿主持有。
+
+消息呈现提供主正文的角色，BodyWork 用原视口和宿主的跟随意图决定下一次挂载。跟随时，同屏待装入的主正文优先，同级候选优先靠近末尾的正文。读取旧页继续按当前视口调度并保全原锚。所有重正文共用每帧一次的挂载预算，已聚焦的展开入口仍交给原交互处理。
 
 ### 有界读取与方向性补读
 
