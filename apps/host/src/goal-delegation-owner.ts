@@ -298,12 +298,12 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
             existing.message.provenance.source.runtimeId === existing.message.provenance.target.runtimeId)
           if (existing.message) await this.assertReport(input.goalId, saved, report, existing.message)
           else {
-            if (saved.hostId === 'local' && delegationWorkerHostId(saved) === 'local' && context.caller)
-              retainedOnly = await core.retainRetiredLocalReply?.({ caller: context.caller, expectedRun: { runId: authority.runId! },
             const ticket = saved.planNodeId && saved.hostId === 'local' ? formatAmuxObjectLink({ kind: 'goal', goalId: input.goalId, nodeId: saved.planNodeId }) : undefined
             const reply = { operationId: report.operationId, messageId: report.replyMessageId,
               text: formatGoalDelegationReportMessage(input.goalId, saved.operationId, report, ticket),
               application: goalReportApplication(input.goalId, saved.operationId, report) }
+            if (saved.hostId === 'local' && delegationWorkerHostId(saved) === 'local' && context.caller)
+              retainedOnly = await core.retainRetiredLocalReply?.({ caller: context.caller, expectedRun: { runId: authority.runId! },
                 sourceMessageId: saved.sourceMessageId, sourceAuthor: { agentSessionId: saved.ownerAgentSessionId, runId: saved.ownerRunId },
                 threadId: saved.threadId, ...reply }, context) ?? false
             if (!retainedOnly) {
