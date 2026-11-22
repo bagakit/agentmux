@@ -1,6 +1,7 @@
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AgentMuxAgentSession, AgentMuxAgentRuntimeStatus, AgentMuxClientEvent, AgentMuxClientEventListener } from '@agentmux/core'
+import { createGoalReportInbox } from '../src/goal-report-inbox.js'
 import { createGoalRuntime, type GoalExecutionClient } from '../src/goal-runtime.js'
 
 const cleanup: Array<() => void> = []
@@ -125,4 +126,32 @@ it('a planning requester with the same Session ID on another Host neither impers
     expect(JSON.parse(request.context).requester).toMatchObject({ hostId: 'local', runId: 'local-run' })
     expect(read).not.toHaveBeenCalled()
   } finally { owner.dispose(); await rm(directory, { recursive: true, force: true }) }
+})
+
+it('shares one receipt reader on the original Host and releases it when its last report leaves', () => {
+  const f = fixture()
+  f.change([{ hostId: 'remote', client: f.firstRemote.client }])
+  const inbox = createGoalReportInbox(f.runtime, async () => { throw Error('Subscribing does not read mail.') }, { kind: 'user', id: 'person' })
+  const localBaseline = f.local.listeners.size, remoteBaseline = f.firstRemote.listeners.size
+  const first = vi.fn(), second = vi.fn()
+  const stopA = inbox.watch('local', 'report-a', first), stopB = inbox.watch('local', 'report-b', second)
+  expect(f.local.listeners.size).toBe(localBaseline + 1)
+  expect(f.firstRemote.listeners.size).toBe(remoteBaseline)
+  const event = { type: 'agent-message-changed' as const, messageId: 'report-b', sequence: 3, messageSequence: 1,
+    live: false, recordKind: 'a2a-notification-result' as const, senderSessionId: 'worker', recipientSessionId: 'shared-session-id' }
+  for (const read of f.firstRemote.listeners) read(event)
+  for (const read of f.local.listeners) read({ ...event, messageId: 'other' })
+  expect(first).not.toHaveBeenCalled()
+  expect(second).not.toHaveBeenCalled()
+  for (const read of f.local.listeners) read(event)
+  expect(second).toHaveBeenCalledOnce()
+  stopB()
+  for (const read of f.local.listeners) {
+    read({ type: 'agent-message-observation', state: 'available' })
+    read({ type: 'agent-message-observation', state: 'available' })
+  }
+  expect(first).toHaveBeenCalledOnce()
+  expect(second).toHaveBeenCalledOnce()
+  stopA()
+  expect(f.local.listeners.size).toBe(localBaseline)
 })

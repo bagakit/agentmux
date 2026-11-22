@@ -11,8 +11,7 @@ import { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-gl
 const cleanup: CrossHostCleanup = []
 afterEach(async () => { vi.useRealTimers(); for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
-it('collects the original report through the CLI, retires only its unclaimed batch, and preserves peer mail across Core restart', async () => {
-  const h = await crossHostOwner(cleanup, 'collected-mail', ['supervisor', 'worker'])
+async function submitReport(h: Awaited<ReturnType<typeof crossHostOwner>>) {
   const goalId = (await h.call('supervisor', ['goal', 'create', '--title', 'Check retained result', '--session', 'supervisor',
     '--assignees', '["supervisor","worker"]', '--supervisor', 'supervisor', '--risk', 'low', '--confirm', 'user', '--operation-id', 'create-goal'])).goal.id
   const aligned = await h.call(null, ['goal', 'update', '--goal', goalId, '--alignment', '{"summary":"Scope","criteria":[{"id":"criterion","text":"Deliver evidence"}],"openQuestions":[]}'])
@@ -24,6 +23,12 @@ it('collects the original report through the CLI, retires only its unclaimed bat
     operationId: 'report', replyMessageId: 'reply', authorAgentSessionId: 'worker', grounding: { alignmentRevision, summary: 'Evidence delivered.',
       checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['checks/result.log'], note: '' }] },
   } })
+  return { goalId, operationId: source.operationId }
+}
+
+it('collects the original report through the CLI, retires only its unclaimed batch, and preserves peer mail across Core restart', async () => {
+  const h = await crossHostOwner(cleanup, 'collected-mail', ['supervisor', 'worker'])
+  const { goalId, operationId } = await submitReport(h)
   await h.call('worker', ['agent', 'send', '--to-session', 'supervisor', '--operation-id', 'neighbor-op', '--message-id', 'neighbor', '--text', 'An independent request.'])
 
   const journal = new DurableAgentMuxMessageQueue(h.client().agentMessageQueuePath())
@@ -31,7 +36,7 @@ it('collects the original report through the CLI, retires only its unclaimed bat
   const automatic = { agentSessionId: 'supervisor', condition, idle: { completionId: 'completion', inputByte: 0 } }
   const notice = (await journal.prepareNotification({ ...automatic, notificationId: 'first-idle' }))!
   expect(notice.messageIds).toEqual(['reply', 'neighbor'])
-  const collect = { goalId, operationId: source.operationId, collection: { operationId: 'collect', replyMessageId: 'reply' } }
+  const collect = { goalId, operationId, collection: { operationId: 'collect', replyMessageId: 'reply' } }
   const receipt = await h.call('supervisor', ['goal', 'collect', '--input', '-'], collect)
   expect(receipt.notificationSettlement).toEqual({ operationId: 'collect', messageId: 'reply', state: 'confirmed' })
   expect(await journal.readNotification(notice.notificationId)).toMatchObject({ state: 'not-applied', wire: notice.wire })
@@ -49,6 +54,28 @@ it('collects the original report through the CLI, retires only its unclaimed bat
   expect((await read()).envelope).toEqual(saved.envelope)
   expect((await journal.prepareNotification({ ...automatic, notificationId: 'remaining-idle' }))?.messageIds).toEqual(['neighbor'])
   expect((await journal.prepareNotification({ agentSessionId: 'supervisor', condition, notificationId: 'explicit', messageIds: ['reply'] }))?.messageIds).toEqual(['reply'])
+})
+
+it('reconsiders an unplanned delegation when the original Inbox notice is declined', async () => {
+  const h = await crossHostOwner(cleanup, 'delegation-notice', ['supervisor', 'worker'])
+  const core = h.client(), journal = new DurableAgentMuxMessageQueue(core.agentMessageQueuePath())
+  const condition = agentPromptCondition((await h.original.store.readMetadata('supervisor'))!)
+  const reply = core.replyToMessage.bind(core)
+  vi.spyOn(core, 'replyToMessage').mockImplementationOnce(async (...args) => {
+    const receipt = await reply(...args)
+    const prepared = await journal.prepareNotification({ agentSessionId: 'supervisor', condition, notificationId: 'notice',
+      turnEnd: { nativeTurnId: 'turn', hookReceiptId: 'hook' } })
+    expect(prepared?.messageIds).toEqual(['reply'])
+    await journal.recordNotificationResult('notice', 'unconfirmed')
+    return receipt
+  })
+  const { goalId } = await submitReport(h)
+  const inspect = async () => (await h.call('supervisor', ['goal', 'inspect', '--goal', goalId])).goal.delegations[0]
+  expect((await inspect()).attention).toBeUndefined()
+  await journal.recordNotificationResult('notice', 'not-applied')
+  await vi.waitFor(async () => expect((await inspect()).attention).toMatchObject({
+    supervisorAgentSessionId: 'supervisor', supervisorRunId: 'run-supervisor',
+  }), { timeout: 8_000, interval: 50 })
 })
 
 it('keeps an already claimed automatic input and suppresses only a later automatic retry of the original reference', async () => {
@@ -70,7 +97,8 @@ it('keeps an already claimed automatic input and suppresses only a later automat
   expect(await journal.readByMessageId('reply')).toMatchObject({ notification: { state: 'automatic-settled' }, envelope: { body: 'Answer.' } })
 })
 
-it.each(['already covered', 'covered after preparation'] as const)('advances another ready Ticket for a report %s by Inbox', async timing => {
+it.each(['already covered', 'covered after preparation', 'later declined', 'idle queue declined'] as const)('selects Goal work when the Inbox report is %s', async timing => {
+  const declined = timing === 'later declined' || timing === 'idle queue declined'
   const h = await crossHostOwner(cleanup, 'covered-report', ['supervisor', 'worker'])
   const observations = vi.fn()
   const desktop = new AgentMuxControlServer({ socketPath: join(h.original.root, 'absent-desktop.sock'), coreClients: () => [],
@@ -86,7 +114,7 @@ it.each(['already covered', 'covered after preparation'] as const)('advances ano
   const node = { title: 'Reported work', outcome: 'Deliver evidence', dependsOn: [], criterionIds: ['criterion'], check: 'Inspect retained evidence', executor: { hostId: 'local', agentSessionId: 'worker' } }
   const planned = await h.call('supervisor', ['goal', 'plan', 'revise', '--input', '-'], { goalId, revision: {
     operationId: 'plan', expectedRevision: 0, alignmentRevision: 1,
-    nodes: [{ id: 'reported', ...node }, { id: 'ready', ...node, title: 'Independent work', executor: null }],
+    nodes: [{ id: 'reported', ...node }, ...(declined ? [] : [{ id: 'ready', ...node, title: 'Independent work', executor: null }])],
   } })
   await h.call('supervisor', ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
   await h.call('supervisor', ['goal', 'delegate', '--input', '-'], { goalId, intent: {
@@ -95,15 +123,23 @@ it.each(['already covered', 'covered after preparation'] as const)('advances ano
     criterionIds: ['criterion'], planNodeId: planned.plan.nodes[0].id,
   } })
   const core = h.client(), journal = new DurableAgentMuxMessageQueue(core.agentMessageQueuePath())
+  if (timing === 'idle queue declined') {
+    const input = core.providers.get('claude').catalog.capabilities.nativeConversationInput!
+    vi.spyOn(core.providers, 'list').mockReturnValue(core.providers.list().map(provider =>
+      provider.id !== 'claude' ? provider : { ...provider, catalog: { ...provider.catalog, capabilities: {
+        ...provider.catalog.capabilities, nativeConversationInput: { ...input, idleQueue: true },
+      } } }))
+  }
   const previous = (await h.original.store.readMetadata('supervisor'))!
   const condition = agentPromptCondition(previous), originalReply = core.replyToMessage.bind(core)
   const notifyReport = async () => {
     const notice = (await journal.prepareNotification({ agentSessionId: 'supervisor', condition, notificationId: 'already-notified',
-      turnEnd: { nativeTurnId: 'prior-turn', hookReceiptId: 'prior-hook' } }))!
+      ...(timing === 'idle queue declined' ? { idle: { completionId: 'new-idle', inputByte: 0 } }
+        : { turnEnd: { nativeTurnId: 'prior-turn', hookReceiptId: 'prior-hook' } }) }))!
     expect(notice.messageIds).toEqual(['reply'])
-    await journal.recordNotificationResult(notice.notificationId, 'submitted')
+    await journal.recordNotificationResult(notice.notificationId, declined ? 'unconfirmed' : 'submitted')
   }
-  if (timing === 'already covered') {
+  if (timing !== 'covered after preparation') {
     vi.spyOn(core, 'replyToMessage').mockImplementationOnce(async (...args) => {
       const receipt = await originalReply(...args)
       await notifyReport()
@@ -147,7 +183,44 @@ it.each(['already covered', 'covered after preparation'] as const)('advances ano
   await vi.waitFor(() => expect(timers.mock.calls.some(([id, , delay]) => id === goalId && delay > 28_000)).toBe(true),
     { timeout: 8_000, interval: 20 })
   timers.mockClear()
+  const preparation = vi.spyOn(GoalAdvanceObserver.prototype as unknown as {
+    prepareAdvance(...args: unknown[]): Promise<void>
+  }, 'prepareAdvance')
   await vi.advanceTimersByTimeAsync(31_000)
+  if (declined) {
+    await vi.waitFor(() => expect(preparation.mock.settledResults.some(result => result.type === 'fulfilled')).toBe(true),
+      { timeout: 8_000, interval: 20 })
+    expect(submitted).not.toHaveBeenCalled()
+    expect(await journal.readNotification('already-notified')).toMatchObject({ state: 'unconfirmed' })
+    const patrols = vi.spyOn(DemandStore.prototype, 'preparePatrol')
+    if (timing === 'idle queue declined') {
+      const events = core.listMessageEvents.bind(core)
+      vi.spyOn(core, 'listMessageEvents').mockImplementationOnce(async (...args) => {
+        const page = await events(...args)
+        expect(page.messageId).toBe('reply')
+        expect((await core.readMessage({ messageId: 'reply' }))?.notification).toMatchObject({ state: 'pending', automatic: 'idle-queue' })
+        const replacement = await journal.prepareNotification({ agentSessionId: 'supervisor', condition,
+          notificationId: 'replacement', messageIds: ['reply'] })
+        expect(replacement?.messageIds).toEqual(['reply'])
+        await journal.recordNotificationResult('replacement', 'unconfirmed')
+        return page
+      })
+    }
+    preparation.mockClear()
+    await journal.recordNotificationResult('already-notified', 'not-applied', 'The original input was declined.')
+    if (timing === 'idle queue declined') {
+      await vi.waitFor(() => expect(preparation.mock.settledResults.some(result => result.type === 'fulfilled')).toBe(true),
+        { timeout: 8_000, interval: 20 })
+      expect(await journal.readNotification('replacement')).toMatchObject({ state: 'unconfirmed' })
+      expect(patrols.mock.calls.filter(([id, request]) => id === goalId && request.purpose === 'advance')).toHaveLength(0)
+      expect(submitted).not.toHaveBeenCalled()
+      await journal.recordNotificationResult('replacement', 'not-applied')
+    }
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce(), { timeout: 8_000, interval: 20 })
+    expect(submitted.mock.calls[0]![0].agentMuxNote).toContain(planned.ticketLinks[0])
+    expect(submitted.mock.calls[0]![0].agentMuxNote).toContain('amux goal collect')
+    return
+  }
   if (timing === 'covered after preparation') {
     await vi.waitFor(async () => expect(await journal.readNotification('already-notified')).toMatchObject({ state: 'submitted' }), { timeout: 8_000, interval: 20 })
     await vi.waitFor(() => expect(timers.mock.calls.some(([id, , delay]) => id === goalId && delay > 28_000)).toBe(true),
