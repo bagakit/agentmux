@@ -1,4 +1,5 @@
-import { appendFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseRoomBinding } from '@agentmux/core/connections'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../../core/src/agent-session-recovery/continuity-contract.js'
@@ -10,9 +11,13 @@ import { roomBindingFixture, context } from './fixtures/room-binding.js'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
-const legacy = (message: string) => JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message, phase: 'final_answer' } }) + '\n'
-const structured = (id: string, text: string) => JSON.stringify({ type: 'response_item', payload: { type: 'message', id,
-  role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text }] } }) + '\n'
+const row = (value: unknown) => JSON.stringify(value) + '\n'
+const legacy = (message: string) => row({ type: 'event_msg', payload: { type: 'agent_message', message, phase: 'final_answer' } })
+const structured = (id: string | undefined, text: string) => row({ type: 'response_item', payload: { type: 'message', id,
+  role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text }] } })
+const completed = (id: string, ...body: string[]) => row({ type: 'event_msg', payload: { type: 'item_completed', thread_id: 'original-native',
+  turn_id: 'original-turn', item: { type: 'AgentMessage', id, phase: 'final_answer', content: body.map(text => ({ type: 'Text', text })) } } })
+const usage = row({ type: 'event_msg', payload: { type: 'token_count', info: null, rate_limits: null } })
 
 async function fixture() {
   const sent: Array<{ key: string; text: string }> = []
@@ -58,17 +63,19 @@ async function fixture() {
   return { ...f, start, binding, observed, sent, observeWriterEnd }
 }
 
-it('retains the final frame and publishes it exactly once after reopening a closed original source without a completion', async () => {
+it.each([false, true])('retains the complete legacy final across bookkeeping and owner reopen (multipart: %s)', async multipart => {
   const f = await fixture()
   const before = await f.client.sessionHistoryCheckpoint(f.reference.agentSessionId)
-  await appendFile(f.transcript, legacy('The retained conclusion.'))
+  const parts = multipart ? ['The retained ', 'conclusion.'] : ['The retained conclusion.']
+  const finalRows = parts.map(legacy).join(usage)
+  await appendFile(f.transcript, finalRows)
   const waiting = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
   expect(waiting).toMatchObject({ items: [], more: false, checkpoint: before })
   const first = f.start()
   await vi.waitFor(() => expect(first.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'), { timeout: 10_000 })
   expect(f.sent).toEqual([])
   first.close()
-  await appendFile(f.transcript, '{"type":"response_item"')
+  await appendFile(f.transcript, usage + '{"type":"response_item"')
 
   await f.observeWriterEnd()
   const second = f.start()
@@ -76,15 +83,64 @@ it('retains the final frame and publishes it exactly once after reopening a clos
   const [saved] = f.observed(second)
   expect(saved!.reference.source).toMatchObject({ kind: 'native', nativeSessionId: 'original-native', recordId: expect.stringMatching(/^codex-record:/u) })
   const history = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
-  expect(history.items).toMatchObject([{ kind: 'assistant-message', messagePhase: 'final' }])
-  expect(history.items[0]).not.toHaveProperty('turnOutcome')
+  const speeches = history.items.filter(item => item.kind === 'assistant-message')
+  expect(speeches).toMatchObject([{ messagePhase: 'final', contentParts: [{ kind: 'text', text: parts.join('') }] }])
+  expect(speeches[0]).not.toHaveProperty('turnOutcome')
+  expect(history.digests?.[speeches[0]!.id]).toBe(createHash('sha256').update(finalRows.slice(0, -1)).digest('hex'))
   const latest = await f.client.sessionHistoryPage(f.reference.agentSessionId)
-  expect(latest.items.at(-1)).toMatchObject({ id: history.items[0]!.id, kind: 'assistant-message', messagePhase: 'final' })
+  expect(latest.items.filter(item => item.kind === 'assistant-message')).toMatchObject([{ id: speeches[0]!.id, messagePhase: 'final' }])
   second.close()
   const third = f.start()
   await vi.waitFor(() => expect(third.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'), { timeout: 10_000 })
   expect(f.observed(third)).toMatchObject([{ operationId: saved!.operationId, mapping: saved!.mapping }])
   expect(f.sent).toEqual([{ key: saved!.operationId, text: 'The retained conclusion.' }])
+})
+
+it.each(['absent', 'with-id', 'without-id'] as const)('publishes one paginated final in the original room (structured copy: %s)', async copy => {
+  const f = await fixture()
+  const id = 'completed-original', body = 'First part. Second part.'
+  await writeFile(f.transcript, row({ type: 'session_meta', payload: { id: 'original-native', cwd: f.root, history_mode: 'paginated' } }))
+  const before = await f.client.sessionHistoryCheckpoint(f.reference.agentSessionId)
+  await appendFile(f.transcript, completed(id, 'First part. ', 'Second part.') + usage)
+  expect(await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })).toMatchObject({ items: [], checkpoint: before })
+  if (copy !== 'absent') await appendFile(f.transcript, structured(copy === 'with-id' ? id : undefined, body))
+  else await f.observeWriterEnd()
+  const first = f.start()
+  await vi.waitFor(() => expect(f.observed(first)).toMatchObject([{ state: 'confirmed', payload: { kind: 'speech', phase: 'final', text: body } }]))
+  const changes = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
+  const speeches = changes.items.filter(item => item.kind === 'assistant-message')
+  expect(speeches).toMatchObject([{ id: copy === 'without-id' ? expect.stringMatching(/^codex-record:/u) : id, messagePhase: 'final' }])
+  expect(speeches[0]).not.toHaveProperty('turnOutcome')
+  expect(changes.identities?.[speeches[0]!.id]).toBe(copy === 'without-id' ? 'position' : 'protocol')
+  first.close()
+  const reopened = f.start()
+  await vi.waitFor(() => expect(reopened.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'))
+  expect(f.sent.map(item => item.text)).toEqual([body])
+})
+
+it('does not borrow a previous Run exit for new bytes in the same native source', async () => {
+  const f = await fixture()
+  const before = await f.client.sessionHistoryCheckpoint(f.reference.agentSessionId)
+  await f.observeWriterEnd()
+  const original = (await f.store.readMetadata(f.session.agentSessionId))!
+  const provider = f.client.providers.get('codex')
+  const body = 'The resumed writer has the same native source.'
+  const read = vi.fn(async (...args: Parameters<NonNullable<typeof provider.readConversationChanges>>) => {
+    expect(typeof args[0].confirmNativeWriterEnded).toBe('function')
+    const { continuity: _oldContinuity, ...retained } = original
+    await f.store.compareAndSwap(original, { ...retained, run: { runId: 'resumed-original-run' } })
+    await appendFile(f.transcript, legacy(body))
+    return await provider.readConversationChanges!(...args)
+  })
+  f.client.providers.replace({ ...provider, readConversationChanges: read })
+  const changed = await f.client.readSessionHistoryChanges(f.reference.agentSessionId, { checkpoint: before })
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(changed).toMatchObject({ items: [], checkpoint: before })
+  f.client.providers.replace(provider)
+  await appendFile(f.transcript, structured('resumed-copy', body))
+  const owner = f.start()
+  await vi.waitFor(() => expect(f.observed(owner)).toMatchObject([{ state: 'confirmed', reference: { source: { recordId: 'resumed-copy' } } }]))
+  expect(f.sent.map(item => item.text)).toEqual([body])
 })
 
 it('keeps the structured original as the only speech when its adjacent Codex final arrives later', async () => {

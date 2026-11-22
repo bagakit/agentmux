@@ -6,8 +6,11 @@ import base from './vitest.unified-publication.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const provider = 'packages/providers/dist/codex/saved-history.js'
 const mutants = {
-  'drop-final-speech': [provider, "if (savedFinal)\n                kind = 'assistant-message';", 'void savedFinal;'],
-  'advance-past-pending': [provider, "if (frame === 'waiting' && !('through' in context))\n                    return undefined;", "if (frame === 'waiting' && !('through' in context))\n                    return null;"],
+  'drop-final-speech': [provider, "return await reader.atClosedWriterEnd() ? finish() : 'waiting';", "return await reader.atClosedWriterEnd() ? undefined : 'waiting';"],
+  'advance-past-pending': [provider, "if (projection.pending && !('through' in context))\n                    return undefined;", "if (projection.pending && !('through' in context))\n                    return null;"],
+  'drop-paginated-final': [provider, 'const canonical = paginated ? completedFinal(record, nativeSessionId) : undefined;', 'const canonical = undefined;'],
+  'drop-legacy-part': [provider, 'body.push(part);', 'void part;'],
+  'borrow-previous-run': ['packages/core/dist/native-jsonl-history-reader.js', 'return await this.context.confirmNativeWriterEnded();', 'return true;'],
   'drop-sealed-writer-end': ['packages/core/dist/native-source-snapshot.js', '...(writerEnded ? { writerEnded: true } : {})', '...(void writerEnded, {})']
 } as const
 const mutation = process.env.AMUX_NATIVE_FINAL_MUTATION as keyof typeof mutants | undefined
