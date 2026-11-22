@@ -3351,7 +3351,8 @@ export class AgentMuxRpcService {
         : method === 'agent.conversation.inspect' ? parseConversationTimelineReadInput(params) : parseConversationCheckpointInput(params)
       const owners = (await this.clients()).filter(entry => entry.hostId === input.hostId)
       if (owners.length !== 1) throw new AgentMuxError('The exact conversation Host is unavailable or ambiguous.', 'RUNTIME_UNAVAILABLE')
-      const client = owners[0]!.client, options = { ...(context.signal ? { signal: context.signal } : {}) }
+      const signal = method === 'agent.conversation.inspect' ? context.openingSignal ?? context.signal : context.signal
+      const client = owners[0]!.client, options = { ...(signal ? { signal } : {}) }
       // The selected route is external context. Source refs and fragment bytes
       // stay in the original semantic Core namespace, including on a remote Host.
       if (method === 'agent.conversation.checkpoint') {
