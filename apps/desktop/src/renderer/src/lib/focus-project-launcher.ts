@@ -1,3 +1,4 @@
+import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
@@ -25,7 +26,7 @@ export type FocusLauncherTarget = {
   layout: WorkspaceLayout['root']
   paneLabel: string
   activeTab?: string
-  saved?: boolean
+  saved?: { head: string; tail: string }
 }
 
 export const focusLauncherId = ({ workspaceId, hostId, path, zoneId, displayWorkspaceId, groupId }: FocusLauncherTarget) =>
@@ -95,7 +96,9 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
         const key = focusLauncherId(target), draft = drafts[key]
         if (ordinary || topic) result.set(key, target)
         else if (draft && (draft.prompt || draft.names || draft.optionsByProvider || draft.sourceExecution || draft.focusProject || draft.browser || draft.note)) {
-          result.set(key, { ...target, saved: true })
+          const preview = draft.names?.tabName?.trim() || draft.names?.agentName?.trim() ||
+            draft.prompt?.trim().split(/\r?\n/u, 1)[0] || ''
+          result.set(key, { ...target, saved: { head: clampStep(preview, 'head', 24), tail: clampStep(preview, 'tail', 24) } })
         }
       }
     }

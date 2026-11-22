@@ -25,6 +25,17 @@ function PaneDiagram({ node, pane }: { node: FocusLauncherTarget['layout']; pane
 function locationOptions(targets: readonly FocusLauncherTarget[]): SelectionOption[] {
   const contexts = new Map(targets.map(target => [target.context.id, target.context]))
   const hostCount = new Set(targets.map(target => target.hostId)).size
+  const savedPaneKey = (target: FocusLauncherTarget) => JSON.stringify([target.context.id, target.displayWorkspaceId, target.groupId])
+  const savedPanes = new Map<string, { count: number; seen: number; heads: Map<string, number> }>()
+  for (const target of targets) {
+    if (!target.saved) continue
+    const key = savedPaneKey(target)
+    const pane = savedPanes.get(key) ?? { count: 0, seen: 0, heads: new Map<string, number>() }
+    pane.count++
+    const head = target.saved.head
+    pane.heads.set(head, (pane.heads.get(head) ?? 0) + 1)
+    savedPanes.set(key, pane)
+  }
   const groups = new Map<string, { group: NonNullable<SelectionOption['group']>; options: SelectionOption[] }>()
   for (const { id, label, host, path } of contexts.values()) {
     const sameLabel = [...contexts.values()].filter(context => context.label === label && context.host === host).length > 1
@@ -34,9 +45,14 @@ function locationOptions(targets: readonly FocusLauncherTarget[]): SelectionOpti
   }
   for (const target of targets) {
     const context = groups.get(target.context.id)!
-    const description = [target.activeTab ? target.paneLabel : null, target.displayLabel, target.saved ? 'Saved setup' : null]
+    const savedPane = target.saved ? savedPanes.get(savedPaneKey(target)) : undefined
+    const savedLabel = savedPane && (savedPane.count > 1 ? `Saved setup ${++savedPane.seen}` : 'Saved setup')
+    const label = savedLabel ?? target.activeTab ?? target.paneLabel
+    const preview = target.saved && ((savedPane?.heads.get(target.saved.head) ?? 0) > 1 ? target.saved.tail : target.saved.head)
+    const description = [preview, savedLabel ? target.activeTab : null,
+      target.activeTab || savedLabel ? target.paneLabel : null, target.displayLabel]
       .filter(Boolean).join(' · ')
-    context.options.push({ value: focusLauncherId(target), label: target.activeTab ?? target.paneLabel,
+    context.options.push({ value: focusLauncherId(target), label,
       group: context.group, ...(description ? { description } : {}),
       icon: <span className="focus-launch-pane"><PaneDiagram node={target.layout} pane={target.groupId} /></span> })
   }
