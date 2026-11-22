@@ -27,6 +27,14 @@ export function agentNativeTurnEnd(session: Parameters<typeof nativeTurnEndScope
     ? session.nativeTurnEnds!.turns[nativeTurnId] : undefined
 }
 
+/** Only the retained end of the current main turn can qualify as a native interruption. */
+export function agentInterruptedNativeTurn(session: Parameters<typeof agentNativeTurnEnd>[0] & Pick<AgentMuxStoredAgentSession, 'semanticStatus'>) {
+  const status = session.semanticStatus
+  if (status?.state !== 'running' || status.source !== 'native-transcript') return undefined
+  const end = agentNativeTurnEnd(session, status.nativeTurnId)
+  return end?.endReason === 'interrupted' ? end : undefined
+}
+
 export function nativeInteractionEndScopeMatches(session: Pick<AgentMuxStoredAgentSession, 'providerId' | 'run' | 'nativeHandle' | 'nativeInteractionEnds'>): boolean {
   const ends = session.nativeInteractionEnds
   return ends !== undefined && sameRun(ends.run, session.run) && ends.providerId === session.providerId &&

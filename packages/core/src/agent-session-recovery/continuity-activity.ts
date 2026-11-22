@@ -1,5 +1,7 @@
 import { activityEvidenceSupersedes } from '../agent-semantic-state.js'
-import { agentNativeTurnEnd, sameRun } from '../agent-session-identity.js'
+import { nativeTargetSourceUnconfirmed } from '../agent-native-source.js'
+import { agentInterruptedNativeTurn, agentNativeTurnEnd, sameRun } from '../agent-session-identity.js'
+import { nativeInputSourceId } from '../native-input-correlation.js'
 import { isAgentActivityStatusSource } from '../agent-status-freshness.js'
 import type { AgentMuxStoredAgentSession, AgentStatus } from '../types.js'
 
@@ -16,7 +18,7 @@ export function startupIdlePredecessor(session: AgentMuxStoredAgentSession) {
 }
 
 /** Resolve automatic recovery from the ended Run's accepted main activity and its original clock. */
-export function agentContinuityActivity(session: AgentMuxStoredAgentSession): { state: AgentStatus['state']; at: number | undefined } | undefined {
+export function agentContinuityActivity(session: AgentMuxStoredAgentSession): { state: AgentStatus['state'] | 'interrupted'; at: number | undefined } | undefined {
   const { semanticStatus, nativeHandle, recoveryActivity } = session
   const status = semanticStatus && isAgentActivityStatusSource(semanticStatus.source) ? semanticStatus : undefined
   const activity = recoveryActivity && sameRun(recoveryActivity.run, session.run) && nativeHandle?.kind === 'provider' &&
@@ -33,6 +35,25 @@ export function agentContinuityActivity(session: AgentMuxStoredAgentSession): { 
     return { state: activityState, at: endAt ?? activity.observedAt }
   }
   if (!status || (status.state === 'done' && status.idleEvidenceConsumed)) return undefined
+
+  const interruption = agentInterruptedNativeTurn(session)
+  if (interruption && !nativeTargetSourceUnconfirmed(session)) {
+    const admission = session.promptCompletionAdmission
+    const cut = admission?.nativeTurnCut
+    const at = interruption.nativeObservedAt
+    const providerAdmittedTurn = admission?.transport === 'native' && admission.acknowledged &&
+      admission.native.outcome === 'admitted' && admission.native.turnId === status.nativeTurnId &&
+      admission.intent && sameRun(admission.intent.run, session.run) &&
+      nativeHandle?.kind === 'provider' && nativeHandle.providerId === session.providerId &&
+      admission.native.plan.threadId === nativeHandle.sessionId &&
+      admission.native.plan.sourceId === nativeInputSourceId({ providerId: nativeHandle.providerId, nativeSessionId: nativeHandle.sessionId })
+    // A late observation must still refer to a later native turn than the latest claim.
+    const afterClaim = cut && at !== undefined && at > cut.claimedAt
+    if (!admission || status.nativeTurnId !== cut?.previousTurnId && (afterClaim || providerAdmittedTurn)) {
+      return { state: 'interrupted', at }
+    }
+    return undefined
+  }
 
   const sameActivityAt = activityState === status.state && sameTurn &&
     !activityEvidenceSupersedes(status, activity) ? activity?.observedAt : undefined

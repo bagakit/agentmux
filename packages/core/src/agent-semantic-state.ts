@@ -29,6 +29,14 @@ export function invalidateAgentIdleEvidence(
     currentActivityRevision: (status.currentActivityRevision ?? 0) + 1 } }
 }
 
+/** Freeze the preceding native turn and time in the original semantic input admission. */
+export function nativeTurnCutAtInputClaim(session: AgentMuxStoredAgentSession, claimedAt: number) {
+  const status = session.semanticStatus
+  const previousTurnId = status?.source === 'native-transcript' || status?.source === 'native-hook'
+    ? status.nativeTurnId : undefined
+  return { claimedAt, ...(previousTurnId === undefined ? {} : { previousTurnId }) }
+}
+
 /** Compare accepted facts, never clocks or the view revision advanced by children/read projections. */
 export function activityEvidenceSupersedes(
   status: Pick<AgentStatus, 'evidenceRevision'> | undefined,

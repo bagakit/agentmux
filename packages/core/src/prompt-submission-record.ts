@@ -529,6 +529,11 @@ export function normalizePromptCompletionAdmission(value: unknown): NonNullable<
     })() }),
     ...(admission.submissionId === undefined ? {} : { submissionId: string(admission.submissionId, 'promptCompletionAdmission.submissionId') }),
     ...(admission.completionId === undefined ? {} : { completionId: string(admission.completionId, 'promptCompletionAdmission.completionId') }),
+    ...(admission.nativeTurnCut === undefined ? {} : { nativeTurnCut: (() => {
+      const cut = record(admission.nativeTurnCut, 'original native turn cut')
+      return { claimedAt: timestamp(cut.claimedAt, 'original native turn claim time'),
+        ...(cut.previousTurnId === undefined ? {} : { previousTurnId: string(cut.previousTurnId, 'original native turn') }) }
+    })() }),
     ...(admission.restoredFrom === undefined ? {} : { restoredFrom: string(admission.restoredFrom, 'promptCompletionAdmission.restoredFrom') }),
     ...(admission.outputCursorBytes === undefined ? {} : { outputCursorBytes: timestamp(admission.outputCursorBytes, 'prompt admission output boundary') }),
     ...(admission.futureIntent === undefined ? {} : { futureIntent: (() => {

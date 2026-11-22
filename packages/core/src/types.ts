@@ -1239,6 +1239,8 @@ export type AgentMuxAgentSession = {
     /** Logical identity when captured at admission; operationId always binds the Run and bytes. */
     submissionId?: string
     completionId?: string
+    /** At the new claim, seal off older native turn ends from automatic recovery. */
+    nativeTurnCut?: { claimedAt: number; previousTurnId?: string }
     restoredFrom?: string
     futureIntent?: AgentFuturePromptOccurrence
     operationId: string

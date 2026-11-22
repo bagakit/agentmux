@@ -12,7 +12,7 @@ import { agentTurnCompletionIdentity, agentTurnEndBoundary, cloneSession, sameNa
 import { sessionSemanticResumeSourceRuns } from './agent-session-resume-sources.js'
 import { hasSelectedNativeTarget } from './agent-native-source.js'
 import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-state.js'
-import { invalidateAgentIdleEvidence } from './agent-semantic-state.js'
+import { invalidateAgentIdleEvidence, nativeTurnCutAtInputClaim } from './agent-semantic-state.js'
 import { AgentMuxAgentSessionRegistry } from './agent-session-registry.js'
 import type { AgentMuxAgentSessionStore } from './agent-session-store.js'
 import { normalizePromptInputIntent, terminalPromptPhaseOperationIdentity } from './prompt-submission-record.js'
@@ -959,8 +959,10 @@ export class AgentPromptSubmissionCoordinator {
               (stored.promptCompletionAdmission === undefined ? null : stored.promptCompletionAdmission.submissionId) !== admissionIntent.condition.afterSubmissionId))) throw new AgentMuxError(
             'The original message source or predecessor changed before native admission. No input was sent.', 'AGENT_PROMPT_CONDITION_CHANGED')
           if (!isDeepStrictEqual(stored.nativeActor, original.nativeActor) || stored.promptCompletionAdmission?.submissionId === submissionId) throw new AgentMuxError('The original native claim changed before dispatch.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
-          const next: AgentMuxStoredAgentSession = { ...invalidateAgentIdleEvidence(stored), updatedAt: Math.max(stored.updatedAt, Date.now()),
+          const claimedAt = Date.now()
+          const next: AgentMuxStoredAgentSession = { ...invalidateAgentIdleEvidence(stored), updatedAt: Math.max(stored.updatedAt, claimedAt),
             promptCompletionAdmission: { submissionId, operationId: submissionId, inputKey: structuredClone(inputKey),
+              nativeTurnCut: nativeTurnCutAtInputClaim(stored, claimedAt),
               ...(expectedCompletionId === undefined ? {} : { completionId: expectedCompletionId }),
               ...(restoredFrom === undefined ? {} : { restoredFrom }),
               ...(expectedFutureIntent === undefined ? {} : { futureIntent: { ...expectedFutureIntent } }),
@@ -1097,6 +1099,7 @@ export class AgentPromptSubmissionCoordinator {
       const next: AgentMuxStoredAgentSession = { ...invalidateAgentIdleEvidence(current), updatedAt: Math.max(current.updatedAt, observedAt), promptCompletionAdmission: {
         submissionId, inputKey: structuredClone(inputKey), ...(inputDispatch ? { inputDispatch: structuredClone(inputDispatch) } : {}),
         ...(completionId ? { completionId } : {}), ...(restoredFrom === undefined ? {} : { restoredFrom }),
+        nativeTurnCut: nativeTurnCutAtInputClaim(current, observedAt),
         ...(expectedFutureIntent ? { futureIntent: { ...expectedFutureIntent } } : {}), operationId, startByte, endByte, outputCursorBytes: run.latestOutputBytes,
         intent,
         acknowledged: false,
