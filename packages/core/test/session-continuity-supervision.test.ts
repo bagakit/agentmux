@@ -7,6 +7,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import * as Source from '../src/index.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
+import { RecoveryActivity } from '../src/agent-session-recovery/activity.js'
+import { createContinuityInputDelivery } from '../src/agent-session-recovery/input.js'
+import type { AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentMuxAgentResumeInput } from '../src/agent-session-recovery.js'
 import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../src/types.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -686,6 +689,40 @@ it('reports recovery activity for an unknown Start without granting another Star
   expect(f.start).toHaveBeenCalledOnce()
   expect(f.stop).not.toHaveBeenCalled()
   expect(f.input).not.toHaveBeenCalled()
+})
+
+it('reports recovery activity for the exact reconnect action and late child continuation', async () => {
+  const activity = new RecoveryActivity()
+  const f = await fixture()
+  const at = Date.now()
+  const previousRun = f.previous.run, newRun = { runId: 'new-run' }
+  const queue = { waiting: 0, inFlight: 0, capacity: 2, nextCheckAt: null }
+  const original: AgentMuxContinuityOperation = {
+    operationId: 'original-recovery', agentSessionId: f.previous.agentSessionId, trigger: 'startup',
+    kind: 'pending', reason: 'operation-unconfirmed', previousRun, admittedAt: at, observedAt: at, rechecks: 0,
+    policy: core.DEFAULT_AGENT_CONTINUITY_POLICY, evidence: { kind: 'run-running', observedAt: at },
+    initializationRecovery: { actorId: 'actor', lifecycleOperationId: 'initialization', run: previousRun,
+      previousFrontendId: 'old', outputAfterByte: 0,
+      observation: { frontendId: 'old', state: 'detached', backendState: 'running', source: 'managed-process', observedAt: at } },
+    frontendReconnect: { previousFrontendId: 'old', outputAfterByte: 0 }
+  }
+  const newer: AgentMuxContinuityOperation = { ...original, operationId: 'current-manual-operation', trigger: 'manual' }
+  activity.receipt({ ...f.previous, continuity: newer, continuityOperations: { [original.operationId]: original } }, original.operationId)
+  const snapshot = () => activity.snapshot(undefined, { observation: queue, start: queue })
+  expect(snapshot().events.at(-1)).toMatchObject({ action: 'frontend', reason: 'operation-unconfirmed' })
+
+  const resumed: AgentMuxContinuityOperation = { ...original, kind: 'resumed', newRun, reason: 'supervised-retry',
+    interruptedWorking: true, recoveryInputs: { reminder: '', continuation: 'Continue the original work.' },
+    nativeTarget: f.previous.nativeHandle as AgentMuxContinuityOperation['nativeTarget'] & {} }
+  const packet = createContinuityInputDelivery(resumed)!
+  const child: AgentMuxContinuityOperation = { ...resumed, operationId: 'active-attempt', intentOperationId: original.operationId,
+    recoveryDelivery: { ...packet, phase: 'accepted' } }
+  const root: AgentMuxContinuityOperation = { ...original, supervision: {
+    phase: 'observing', reason: 'original-operation', observedAt: at, activeAttemptOperationId: child.operationId, attemptCount: 2, attemptLimit: 4
+  } }
+  activity.receipt({ ...f.previous, continuity: newer, continuityOperations: { [root.operationId]: root, [child.operationId]: child } }, child.operationId)
+  expect(snapshot().events.at(-1)).toMatchObject({ operationId: root.operationId, attemptOperationId: child.operationId,
+    continuation: 'accepted', newRunId: newRun.runId })
 })
 
 it('existing Hosted ensure and actual inspect/refresh CLI expose original process and attempt facts', async () => {

@@ -85,3 +85,27 @@ it('keeps an ended Run, a pending verification and an unconfirmed frontend disti
   const cancelled = rows.find(row => row.textContent?.includes('Cancelled'))!
   expect(cancelled.textContent).toContain('The earlier frontend reconnection is unconfirmed.')
 })
+
+
+it('retains an ended Run beside its unresolved frontend receipt and honors fresh context proof', async () => {
+  const activity = recoveryObservations()
+  const events = activity.events.map(event => {
+    if (event.kind !== 'receipt') return event
+    if (event.status === 'pending') return { ...event, action: 'frontend' as const, phase: 'settled' as const,
+      supervisionReason: 'frontend-backend-ended', process: 'exited' as const }
+    if (event.status === 'resumed') return { ...event, phase: 'settled' as const, supervisionReason: 'context-observed',
+      contextConfirmed: true, hasError: true }
+    return event
+  })
+  vi.spyOn(api.hosts, 'recoveryActivity').mockResolvedValue({ activity: { ...activity, events }, since: activity.coveredFrom })
+  await mount()
+  const rows = [...pane().querySelectorAll<HTMLButtonElement>('.recovery-operation-row')]
+  const ended = rows.find(row => row.textContent?.includes('Original Run ended'))
+  expect(ended).toBeDefined()
+  expect(ended!.textContent).toContain('The earlier frontend reconnection remains unconfirmed.')
+  expect(ended!.textContent).toContain('No retry is scheduled')
+  await act(async () => ended!.click())
+  expect(pane().querySelector('.recovery-waterfall')?.textContent).toContain('Original Run ended · receipt unconfirmed')
+  expect(rows.some(row => row.textContent?.includes('Original conversation restored'))).toBe(true)
+  expect(rows.some(row => row.textContent?.includes('Recovery unavailable'))).toBe(false)
+})
