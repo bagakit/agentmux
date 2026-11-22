@@ -30,7 +30,8 @@ describe('compiled schedule discovery and invocation', () => {
         expect(error).toMatchObject({ code: 'INVALID_CLI_ARGUMENT' })
       }
       const syntax = 'amux ' + command.method.replaceAll('.', ' ') +
-        (command.method === 'schedule.catalog' ? '' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
+        (command.method === 'schedule.catalog' ? '' : command.method === 'schedule.list'
+          ? ' [--self | --data <FILE|->]' : acceptsEmpty ? ' [--data <FILE|->]' : ' --data <FILE|->')
       const parent = command.method.startsWith('schedule.result.') ? resultSurface : surface
       const lines = parent.stdout.split('\n').map(line => line.trim())
       const prefix = 'amux ' + command.method.replaceAll('.', ' ')
@@ -43,6 +44,7 @@ describe('compiled schedule discovery and invocation', () => {
     const guide = await run(['schedule', '--skill'])
     expect(guide.code, guide.stderr).toBe(0)
     expect(guide.stdout).toContain('The scheduler owns schedule identity')
+    expect(guide.stdout).toContain('amux schedule list --self')
     expect(guide.stdout).toContain('amux schedule --help')
     // Help is available offline and does not create state or start a service.
     expect(await readdir(root)).toEqual([])
@@ -56,6 +58,14 @@ describe('compiled schedule discovery and invocation', () => {
       expect(result.code).toBe(1)
       expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_CLI_ARGUMENT' } })
     }
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('keeps self and explicit selectors mutually exclusive before contacting an owner', async () => {
+    const flag = await run(['schedule', 'list', '--self', '--data', '-'], '{}')
+    const json = await run(['schedule', 'list', '--data', '-'], JSON.stringify({ self: true, scope: { hostId: 'local', workspacePath: '/exact/workspace' } }))
+    expect(JSON.parse(flag.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_CLI_ARGUMENT' } })
+    expect(JSON.parse(json.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_CONTROL_REQUEST' } })
     expect(await readdir(root)).toEqual([])
   })
 

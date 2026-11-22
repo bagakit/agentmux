@@ -21,6 +21,7 @@ import { HostMoteQuickPreferences } from '../src/mote-quick-preferences.js'
 import { MoteConnectionPreferences } from '../src/mote-connection-preferences.js'
 import { MoteDialogueStore } from '@agentmux/core/mote-dialogue-store'
 import { MOTE_SUPERVISION_GUIDANCE } from '@agentmux/core/mote-dialogue'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 
 const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
@@ -70,7 +71,9 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   const workspace={id:SCRATCH_WORKSPACE_ID,hostId:'local',name:'Private Mote',path:join(f.root,'scratch'),kind:'folder'};await mkdir(workspace.path)
   const topics=new ScratchTopics(),topic=await topics.ensureMote(workspace,'view:presence-original')
   const configurationPath=join(f.env.AGENTMUX_STATE_DIRECTORY!,'original-configuration.json')
+  const capabilityReceipt = join(f.root, 'private-main-credential.json')
   const configuration={workspaces:[workspace],executors:{codex:{providerId:'codex',label:'Private original',command:resolve(import.meta.dirname,'../../../packages/core/test/fixtures/fake-codex-cli.mjs'),args:[],env:{CODEX_HOME:join(f.root,'home'),AGENTMUX_FAKE_READY_MODE:'before',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_PRESERVE:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(f.root,'native'),AGENTMUX_FAKE_NATIVE_CONTEXT:'Original private main decisions'},injectAgentMuxGuide:false}},appearance:{}}
+  Object.assign(configuration.executors.codex.env, { AGENTMUX_FAKE_CAPABILITY_RECEIPT: capabilityReceipt })
   await writeFile(configurationPath,JSON.stringify(configuration));await writeFile(join(topic.physicalDirectoryPath!,'MOTE.md'),'---\nversion: 1\ndefaults:\n  executorId: codex\n  recovery: on-open\n---\nKeep original user notes.\n')
   const spaceId=directoryIdentity('local',topic.identityDirectoryPath!),zoneId=homeZoneId(spaceId),tabId='original-tab',regionId='original-region',groupId='original-group'
   const target={spaceId,zoneId,expectedResource:{hostId:'local',workspaceId:workspace.id,workspacePath:workspace.path}}
@@ -98,6 +101,20 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   const calendar = await cli(f, ['schedule', 'list'], { mote: target })
   expect(calendar).toMatchObject({ moteScope: { status: 'confirmed', moteId: topic.id,
     directoryPaths: expect.arrayContaining([topic.physicalDirectoryPath]) }, schedules: [expect.objectContaining({ loopId: schedule.loopId })] })
+  const catalog = await second.call('schedule.catalog', {})
+  const definition = catalog.definitions.find(definition => definition.management !== 'mote-heartbeat')!
+  const subscribed = await second.call('schedule.subscribe', { mote: { target }, definition: definition.reference,
+    timing: { everyMs: 86_400_000 }, operationId: 'original-mote-subscription' })
+  const credentials = JSON.parse(await readFile(capabilityReceipt, 'utf8')) as { agentSessionId: string; capability: string }
+  expect(credentials.agentSessionId).toBe(sid)
+  const self = await runCompiledObjectCli(['--endpoint', 'unix:' + f.socketPath, 'schedule', 'list', '--self'],
+    objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: sid, AGENTMUX_AGENT_CAPABILITY: credentials.capability }))
+  expect(self.code, self.stderr).toBe(0)
+  expect(JSON.parse(self.stdout).result).toMatchObject({ selfScope: { target: { agentSessionId: sid }, mote: target },
+    moteScope: { status: 'confirmed' }, schedules: expect.arrayContaining([
+      expect.objectContaining({ loopId: schedule.loopId }),
+      expect.objectContaining({ loopId: subscribed.schedule.loopId, subscription: subscribed.schedule.subscription })
+    ]) })
   const handlers=new Map<string,Function>(), wrongOwner=vi.fn(async()=>{throw new Error('A quick preference cannot be sent through a connector or Renderer writer')})
   registerMotePreferencesIpc({socketPath:join(f.root,'absent-desktop-business.sock'),handleWithEvent:(channel,handler)=>{handlers.set(channel,handler)},assertTrusted:()=>{},runtime:{callOriginalCore:async(hostId:string,method:any,params:any)=>{expect(hostId).toBe('local');return await second.call(method,params)},connectionHostingTarget:wrongOwner,callConnectionHost:wrongOwner} as any})
   expect(await handlers.get('motePreferences:read')!({}, {kind:'quick',target})).toMatchObject({status:'ready',maintenance:{schedule:{loopId:schedule.loopId}}})

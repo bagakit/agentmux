@@ -24,6 +24,8 @@ export function presenceSharedSlices(path,source) {
   })
 }
 export const presenceMutants = {
+  'schedule-self-unscoped': ['apps/host/src/continuous-progress-loop-manager.ts', 'this.readScheduleList({ target }, context.caller)', 'this.readScheduleList({}, context.caller)'],
+  'schedule-self-stale-main': ['apps/host/src/continuous-progress-loop-manager.ts', 'await awaitUntilCancelled(() => reader.assertCurrent(main, signal), signal)', 'signal.throwIfAborted()'],
   'preferences-host': ['packages/core/src/public-rpc-service.ts', "p.kind === 'quick' ? this.ports.moteQuickPreferences", "p.kind === 'quick' ? undefined"],
   'role-generation': ['packages/core/src/mote/preferences.ts', 'conversationRevision: same ? before.conversationRevision', 'conversationRevision: false ? before.conversationRevision'],
   'standing-implicit-trigger': ['packages/core/src/agent-session-recovery/service.ts', "input.trigger === undefined || input.trigger === 'manual'", "input.trigger === 'manual'"],

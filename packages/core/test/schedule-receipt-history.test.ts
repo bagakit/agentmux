@@ -275,15 +275,22 @@ it('a failed optional index upgrade preserves the actual write and recovers on t
   finally { db.close() }
 })
 
-it('declines Agent and unknown principal before opening the original owner and keeps unavailable reads unknown', async () => {
+it('separates reader authority, owner availability, and native history coverage', async () => {
   const f = await fixture('memory')
-  for (const context of [undefined, { ...person, caller: { agentSessionId: f.loop.agentSessionId, capability: 'agent-only' } }]) {
-    for (const query of [scope, { ...scope, bucketStarts: [scope.from] }])
-      await expect(f.manager.call('schedule.history', query, context)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const agent = { ...person, caller: { agentSessionId: f.loop.agentSessionId, capability: 'agent-only' } }
+  const queries = [scope, { ...scope, bucketStarts: [scope.from] }]
+  for (const query of queries) {
+    await expect(f.manager.call('schedule.history', query)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    // A managed Agent can read authorized Mote history. Before the original
+    // owner is ready, the saved arrangement kind cannot be established.
+    await expect(f.manager.call('schedule.history', query, agent)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   }
   expect(f.ownRead).not.toHaveBeenCalled()
   expect(f.source.load).not.toHaveBeenCalled()
   await f.manager.start()
+  for (const query of queries)
+    await expect(f.manager.call('schedule.history', query, agent)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(f.ownRead).not.toHaveBeenCalled()
   f.ownRead.mockRejectedValueOnce(new Error('Disconnected original Session Store'))
   expect(await f.manager.call('schedule.history', scope, person)).toMatchObject({ coverage: 'unconfirmed', entries: [], nextCursor: null })
 })
