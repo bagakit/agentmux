@@ -1,0 +1,221 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, it, vi } from 'vitest'
+import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import type { AgentTimelineItem, AgentTimelineSnapshot, SessionSnapshot } from '../src/shared/contracts'
+
+const presentationId = 'saved-presentation'
+const initial = useAppStore.getState()
+const state = useAppStore.getState
+const observe = () => state().resyncTimeline(presentationId, { observationOnly: true })
+const history = () => state().timelines[presentationId]
+
+afterEach(() => {
+  useAppStore.setState(initial, true)
+  vi.restoreAllMocks()
+})
+
+function session(hostId = 'original-host', agentSessionId = 'original-agent', runId = 'original-run'): Extract<SessionSnapshot, { kind: 'agent' }> {
+  return { kind: 'agent', id: presentationId, hostId, providerId: 'codex', executorId: 'codex',
+    workspacePath: fixturePath('original-workspace'), label: 'Original Agent', createdAt: 1, updatedAt: 1,
+    processState: 'running', status: { state: 'working', source: 'native-hook', observedAt: 1 },
+    capabilities: { terminal: true, timeline: 'complete-events', permission: 'respond', providerResume: true, replyCorrelation: 'none' },
+    latestOutputBytes: 0, control: { kind: 'agent', hostId, agentSessionId, run: { runId } } }
+}
+
+function snapshot(agentSessionId: string, revision: number, id: string): AgentTimelineSnapshot {
+  return { agentSessionId, revision, items: [{ id, agentSessionId, kind: 'user_message', status: 'complete',
+    source: 'user', title: 'Prompt', content: id, createdAt: revision, updatedAt: revision }] }
+}
+
+function pendingHistory() {
+  let resolve!: (value: AgentTimelineSnapshot) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<AgentTimelineSnapshot>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+it.each([
+  { changed: 'Host', outcome: 'success', next: session('new-host') },
+  { changed: 'Host', outcome: 'failure', next: session('new-host') },
+  { changed: 'original Session', outcome: 'success', next: session('original-host', 'new-agent') },
+  { changed: 'original Session', outcome: 'failure', next: session('original-host', 'new-agent') }
+])('starts the replacement $changed read immediately and keeps it after the old $outcome settles', async ({ outcome, next }) => {
+  const original = session()
+  const oldHistory = snapshot(original.control.agentSessionId, 9, 'old-history')
+  const newHistory = snapshot(next.control.agentSessionId, 1, 'new-history')
+  const first = pendingHistory(), second = pendingHistory()
+  const timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(newHistory)
+    .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const reportError = vi.spyOn(state(), 'reportError')
+  useAppStore.setState({ sessions: [original] })
+  const oldRead = observe()
+  useAppStore.setState({ sessions: [next] })
+  const newRead = observe()
+
+  try {
+    expect(timeline.mock.calls).toEqual([[original.control], [next.control]])
+    if (outcome === 'failure') first.reject(new Error('Original history is unavailable'))
+    else first.resolve(oldHistory)
+    await oldRead
+    expect(history()).toBeUndefined()
+    expect(reportError).not.toHaveBeenCalled()
+
+    const joinedRead = observe()
+    expect(timeline).toHaveBeenCalledTimes(2)
+    second.resolve(newHistory)
+    await Promise.all([newRead, joinedRead])
+    expect(history()).toEqual(newHistory)
+  } finally {
+    first.resolve(oldHistory)
+    second.resolve(newHistory)
+    await Promise.all([oldRead, newRead])
+  }
+})
+
+it('rejects a retired read when the same original source is selected again with a new read', async () => {
+  const original = session(), other = session('other-host')
+  const first = pendingHistory(), second = pendingHistory(), third = pendingHistory()
+  const oldHistory = snapshot(original.control.agentSessionId, 9, 'old-history')
+  const newHistory = snapshot(original.control.agentSessionId, 1, 'current-history')
+  vi.spyOn(api.sessions, 'timeline').mockResolvedValue(newHistory)
+    .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise)
+  useAppStore.setState({ sessions: [original] })
+  const oldRead = observe()
+  useAppStore.setState({ sessions: [other] })
+  const intermediateRead = observe()
+  useAppStore.setState({ sessions: [original] })
+  const newRead = observe()
+
+  try {
+    first.resolve(oldHistory)
+    second.resolve(oldHistory)
+    await Promise.all([oldRead, intermediateRead])
+    expect(history()).toBeUndefined()
+    third.resolve(newHistory)
+    await newRead
+    expect(history()).toEqual(newHistory)
+  } finally {
+    first.resolve(oldHistory)
+    second.resolve(oldHistory)
+    third.resolve(newHistory)
+    await Promise.all([oldRead, intermediateRead, newRead])
+  }
+})
+
+it('releases the old observation when the actual Renderer subscription is disposed', async () => {
+  vi.spyOn(useAppStore.persist, 'hasHydrated').mockReturnValue(true)
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
+  const dispose = await state().initialize()
+  const original = session(), { agentSessionId } = original.control
+  const oldHistory = snapshot(agentSessionId, 9, 'old-observation'), newHistory = snapshot(agentSessionId, 1, 'new-observation')
+  const first = pendingHistory(), second = pendingHistory()
+  const timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(newHistory)
+    .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  useAppStore.setState({ sessions: [original] })
+  const oldRead = observe()
+  dispose()
+  const newRead = observe()
+
+  try {
+    expect(timeline.mock.calls).toEqual([[original.control], [original.control]])
+    first.resolve(oldHistory)
+    await oldRead
+    expect(history()).toBeUndefined()
+    second.resolve(newHistory)
+    await newRead
+    expect(history()).toEqual(newHistory)
+  } finally {
+    first.resolve(oldHistory)
+    second.resolve(newHistory)
+    await Promise.all([oldRead, newRead])
+  }
+})
+
+it.each(['success', 'failure'] as const)('keeps the current Run notice when the original read ends in %s', async outcome => {
+  const original = session(), next = session(original.hostId, original.control.agentSessionId, 'new-run')
+  const currentNotice = { run: next.control.run, code: 'CURRENT_RUN_HISTORY_NOTICE', message: 'Current Run history observation is unconfirmed' }
+  const retained = snapshot(original.control.agentSessionId, 2, 'retained-original-history')
+  const pending = pendingHistory()
+  const timeline = vi.spyOn(api.sessions, 'timeline').mockReturnValue(pending.promise)
+  const reportError = vi.spyOn(state(), 'reportError')
+  useAppStore.setState({ sessions: [original] })
+  const originalRead = observe()
+  useAppStore.setState({ sessions: [{ ...next, timelineObservation: currentNotice }] })
+  const joinedRead = observe()
+
+  if (outcome === 'success') pending.resolve(retained)
+  else pending.reject(new Error('Retired Run history error'))
+  await Promise.all([originalRead, joinedRead])
+  expect(timeline.mock.calls).toEqual([[original.control]])
+  expect(history()).toEqual(outcome === 'success' ? retained : undefined)
+  expect(state().sessions).toEqual([{ ...next, timelineObservation: currentNotice }])
+  expect(reportError).not.toHaveBeenCalled()
+})
+
+it.each([
+  { changed: 'original Session', next: session('original-host', 'new-agent'), sourceHostId: 'original-runtime' },
+  { changed: 'confirmed Host', next: session('new-host'), sourceHostId: 'new-runtime' }
+])('accepts the $changed history despite a higher revision cached under the same presentation', async ({ next, sourceHostId }) => {
+  const original = session()
+  const oldHistory = { ...snapshot(original.control.agentSessionId, 9, 'old-history'), sourceHostId: 'original-runtime' }
+  const newHistory = { ...snapshot(next.control.agentSessionId, 1, 'new-history'), sourceHostId }
+  vi.spyOn(api.sessions, 'timeline').mockResolvedValueOnce(oldHistory).mockResolvedValueOnce(newHistory)
+  useAppStore.setState({ sessions: [original] })
+  await observe()
+  expect(history()).toEqual(oldHistory)
+
+  useAppStore.setState({ sessions: [next] })
+  await observe()
+  expect(history()).toEqual(newHistory)
+})
+
+it.each(['original-runtime', undefined])('retains the higher revision when its source Host %s agrees or is unknown', async sourceHostId => {
+  const original = session(), { agentSessionId } = original.control
+  const cached = { ...snapshot(agentSessionId, 9, 'newer-history'), ...(sourceHostId ? { sourceHostId } : {}) }
+  const older = { ...snapshot(agentSessionId, 1, 'older-history'), sourceHostId: 'original-runtime' }
+  vi.spyOn(api.sessions, 'timeline').mockResolvedValue(older)
+  useAppStore.setState({ sessions: [original], timelines: { [presentationId]: cached } })
+
+  await observe()
+  expect(history()).toBe(cached)
+})
+
+it.each(['success', 'failure'] as const)('lets an actual Runtime gap reconcile on the trailing read after observation %s', async outcome => {
+  const original = session(), { agentSessionId, hostId, run } = original.control
+  const queue = [
+    { operationId: 'captured', runId: run.runId, text: 'Captured intent', status: 'queued' as const },
+    { operationId: 'queued', runId: run.runId, text: 'Queued intent', status: 'queued' as const }
+  ]
+  const retained = snapshot(agentSessionId, 3, 'prompt:captured')
+  const flushAgentSteerQueue = vi.fn().mockResolvedValue(undefined)
+  const first = pendingHistory(), trailing = pendingHistory()
+  const timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(retained)
+    .mockReturnValueOnce(first.promise).mockReturnValueOnce(trailing.promise)
+  useAppStore.setState({ sessions: [original], agentSteerQueues: { [presentationId]: queue }, flushAgentSteerQueue })
+  const observation = observe()
+  const gapItem: AgentTimelineItem = { ...retained.items[0]!, id: 'missing-captured-page' }
+  state().applyEvent({ type: 'core', hostId, event: { type: 'agent-timeline', agentSessionId, sourceHostId: hostId,
+    revision: 3, mutation: { type: 'append', agentSessionId, item: gapItem }, evidence: { source: 'user', observedAt: 3, run } } })
+
+  try {
+    expect(timeline).toHaveBeenCalledTimes(1)
+    if (outcome === 'success') first.resolve(retained)
+    else first.reject(new Error('Current Run history is temporarily unavailable'))
+    await vi.waitFor(() => expect(timeline).toHaveBeenCalledTimes(2))
+    expect(history()).toEqual(outcome === 'success' ? retained : undefined)
+    if (outcome === 'failure') expect(state().errorNoticeContext?.subject).toEqual(original.control)
+    expect(state().agentSteerQueues[presentationId]).toBe(queue)
+    expect(flushAgentSteerQueue).not.toHaveBeenCalled()
+
+    trailing.resolve(retained)
+    await observation
+    expect(state().agentSteerQueues[presentationId]).toEqual(queue.slice(1))
+    expect(flushAgentSteerQueue).toHaveBeenCalledExactlyOnceWith(presentationId)
+  } finally {
+    first.resolve(retained)
+    trailing.resolve(retained)
+    await observation
+  }
+})
