@@ -42,7 +42,8 @@ async function fixture() {
   const port = new FileReadOwner({ catalog: async () => ({ zones: [{ zoneId: 'original-zone', workspaceId: workspace.id, kind: 'directory', hostId: 'local', directoryPath: root }], bindings: [] }) as never,
     workspace: () => workspace, files: { read: writer.read.bind(writer), listFiles: files.listFiles.bind(files), write: writer.write.bind(writer) } })
   const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), files: port, notebookStore: store, notebookObservation: services.owner,
-    coreClients: () => [{ hostId: 'local', client: { authorizeRetainedAgentCaller: async () => ({ agentSessionId: actor.id, hostId: 'local', run: { runId: 'original-run' } }) } } as never] })
+    coreClients: () => [{ hostId: 'local', client: { readAgentSession: async (id: string) => id === actor.id ? { agentSessionId: id } : null,
+      authorizeRetainedAgentCaller: async () => ({ agentSessionId: actor.id, hostId: 'local', run: { runId: 'original-run' } }) } } as never] })
   servers.push(server); await server.start()
   const env = objectCliEnvironment(root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path, AGENTMUX_AGENT_SESSION_ID: actor.id, AGENTMUX_AGENT_CAPABILITY: 'original-capability' })
   const cli = async (args: string[], stdin = '') => { const result = await runCompiledObjectCli(args, env, stdin); expect(result.code, result.stderr + result.stdout).toBe(0); return JSON.parse(result.stdout).result }

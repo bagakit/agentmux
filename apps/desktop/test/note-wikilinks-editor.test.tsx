@@ -254,13 +254,30 @@ it('opens a bound ID from the actual Canvas snapshot despite an unavailable glob
   expect(api.notebooks.resolve).not.toHaveBeenCalled()
 })
 
-it('promotes only an explicitly clicked original raw range and stores the chosen same-title target through the real NoteFileView', async () => {
+it('retries the chosen same-title Note and binds only the original raw range in the real NoteFileView', async () => {
   const note = newNoteDocument('Existing [[Shared knowledge]]', 'raw-source', 'raw-block'), catalog = emptyNotebookState()
-  catalog.pages.target = page; catalog.pages.other = { ...page, noteId: 'other', resource: { ...page.resource, path: 'other.recall.md' } }
+  const other = { ...page, noteId: 'other', resource: { ...page.resource, path: 'other.recall.md' } }
+  const chosen = { ...candidate, noteId: other.noteId, resource: other.resource }
+  catalog.pages.target = page; catalog.pages.other = other
   useNotebookLibrary.setState({ state: catalog })
+  let showedCandidates = false
+  let failedChosenRead = false
   vi.mocked(api.notebooks.resolve).mockImplementation(async params => {
     if (params.mode === 'search') return search(params.query)
-    if (!params.select) return { ...lookup(params.text), candidates: [candidate, { ...candidate, noteId: 'other', resource: catalog.pages.other!.resource }], blocks: [], observation: null, result: { status: 'ambiguous', stage: 'page', message: 'Choose the exact same-title original.' } } as NotebookResolveResult
+    if (params.select?.noteId === other.noteId) {
+      if (!failedChosenRead) {
+        failedChosenRead = true
+        throw new Error('The chosen original could not be read.')
+      }
+      return { ...lookup(params.text), candidates: [chosen], blocks: [],
+        observation: { noteId: other.noteId, actualNoteId: other.noteId, resource: other.resource, status: 'read', revision: 'other-revision', blockIds: [] },
+        result: { status: 'resolved', target: { noteId: other.noteId } } }
+    }
+    if (!showedCandidates) {
+      showedCandidates = true
+      return { ...lookup(params.text), candidates: [candidate, chosen], blocks: [], observation: null,
+        result: { status: 'ambiguous', stage: 'page', message: 'Choose the exact same-title original.' } }
+    }
     return lookup(params.text)
   })
   const open = vi.fn()
@@ -273,8 +290,17 @@ it('promotes only an explicitly clicked original raw range and stores the chosen
   await act(async () => host.querySelector('[data-note-wiki-text]')!.dispatchEvent(new MouseEvent('click', { ctrlKey: true, bubbles: true, cancelable: true })))
   await vi.waitFor(() => expect(host.querySelectorAll('.note-link-lookup .note-link-option')).toHaveLength(2))
   expect(links()).toHaveLength(1); const occurrence = links()[0].referenceId
-  await act(async () => (host.querySelector('.note-link-lookup .note-link-option') as HTMLButtonElement).click())
-  await vi.waitFor(() => expect(links()[0]?.target).toEqual({ noteId: 'target' }))
-  expect(links()[0].referenceId).toBe(occurrence); expect(open).toHaveBeenCalledWith(page, undefined, expect.any(AbortSignal))
+  const option = [...host.querySelectorAll<HTMLButtonElement>('.note-link-lookup .note-link-option')].find(button => button.textContent?.includes('other.recall.md'))
+  await act(async () => option!.click())
+  await vi.waitFor(() => expect(host.querySelector('.note-link-lookup')?.textContent).toContain('The chosen original could not be read.'))
+  expect(open).not.toHaveBeenCalled()
+  expect(links()[0]?.target).toBeNull()
+  expect(editor().getText()).toBe('Existing [[Shared knowledge]]')
+  const retry = [...host.querySelectorAll<HTMLButtonElement>('.note-link-lookup button')].find(button => button.textContent === 'Retry original link')
+  await act(async () => retry!.click())
+  await vi.waitFor(() => expect(open).toHaveBeenCalledOnce())
+  expect(open).toHaveBeenCalledWith(other, undefined, expect.any(AbortSignal))
+  expect(api.notebooks.resolve).toHaveBeenLastCalledWith({ mode: 'resolve', text: 'Shared knowledge', select: { noteId: other.noteId } }, { signal: expect.any(AbortSignal) })
+  expect(links()[0]).toMatchObject({ referenceId: occurrence, target: { noteId: other.noteId } })
   expect(readNoteDocument(latest).status).toBe('valid'); expect(editor().getText()).toBe('Existing [[Shared knowledge]]')
 })
