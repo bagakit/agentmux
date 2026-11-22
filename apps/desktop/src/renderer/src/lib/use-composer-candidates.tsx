@@ -20,6 +20,7 @@ import { createFirstPromptSelector } from './session-presentation'
 
 export type ComposerCandidateQuery = { kind: 'command' | 'skill' | 'reference' | 'keyword'; query: string }
 type Resource<T> = { scope: string; value: T[]; loading: boolean; error: string | null }
+export type ComposerSkillDirectory = Pick<Resource<AgentSkill>, 'value' | 'loading' | 'error'>
 const EMPTY: never[] = []
 
 export function skillSourceLabel(skill: AgentSkill): string {
@@ -68,7 +69,8 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
       if (!isCurrent()) return []
       setSkills({ scope, value, loading: false, error: null }); return value
     } catch (error) {
-      if (isCurrent()) setSkills(previous => ({ scope, value: previous?.scope === scope ? previous.value : [], loading: false, error: presentError(error) }))
+      if (!isCurrent()) return []
+      setSkills(previous => ({ scope, value: previous?.scope === scope ? previous.value : [], loading: false, error: presentError(error) }))
       throw error
     }
   }, [scope, sessionId, sessionHostId, runtimeWorkspace?.id, providerId, originalSkills])
@@ -153,5 +155,5 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
     : source?.error ? <span role="status">{kind === 'skill' ? 'Skills' : 'Files'}: {source.error} <button type="button" onClick={() => retry(value => value + 1)}>Retry</button></span> : null
   return { scope, completionConfig: inputConfig, commands: commandCandidates, promptKeywords: keywordCandidates, prompts: shortcuts,
     skills: skillState?.value.map(skillComposerSuggestion) ?? [], references, onCompletionQuery, completionFeedback,
-    loadSkills, insertCandidate }
+    skillDirectory: skillState, loadSkills, insertCandidate }
 }

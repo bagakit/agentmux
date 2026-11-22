@@ -694,7 +694,7 @@ export function NewTabSurface({
           placeholder="What would you like to work on?" /></div>
         <div className="composer__toolbar launcher-tools" onFocusCapture={attachments.claimScreenshotTarget}><div>
           <AgentComposerTools key={completion.scope} layoutControl={false} disabled={busyKind !== null || !workspace}
-            commands={completion.commands} loadSkills={completion.loadSkills}
+            commands={completion.commands} skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills}
             onChooseSkill={skill => { void feedback.run(() => completion.insertCandidate(skillComposerSuggestion(skill))) }}
             onCommand={(_command, candidate) => { void feedback.run(() => completion.insertCandidate(candidate)) }}
             referenceTools={<ComposerReferenceTool disabled={busyKind !== null || !workspace} onSelect={() => { void attachments.chooseFiles() }} label="Reference files for the Agent" />}

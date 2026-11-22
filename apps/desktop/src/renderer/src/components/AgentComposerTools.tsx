@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { composerChoiceReadingProps } from '@agentmux/client-ui/composer-choice-reading'
+import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSkill } from '@agentmux/core'
-import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { SessionViewMode } from '../lib/session-state'
 import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 import { SemanticIcon } from './semantic-icons'
@@ -12,7 +12,7 @@ import { MESSAGE_TOOL_INITIAL_LAYOUT_DEFAULT } from '../../../shared/contracts'
 import { SCREENSHOT_SHORTCUTS } from '../../../shared/screenshot-shortcut'
 import { formatChord } from '../lib/shortcut-cheat-sheet'
 import { isMacPlatform } from '../lib/host-platform'
-import { skillSourceLabel } from '../lib/use-composer-candidates'
+import { skillSourceLabel, type ComposerSkillDirectory } from '../lib/use-composer-candidates'
 
 import { ComposerLayoutToggle, type ComposerToolPhase as ToolDockPhase } from '@agentmux/client-ui/components/ComposerLayoutToggle'
 
@@ -25,7 +25,7 @@ const composerBoundary = (trigger: HTMLButtonElement) => trigger.closest('[data-
 
 export { nextToolDockPhase } from '@agentmux/client-ui/components/ComposerLayoutToggle'
 
-export function AgentComposerTools({ active = true, disabled, commands, loadSkills, onChooseSkill, onCommand, onCapture, runAction, referenceTools, layoutControl = true, viewMode, onViewModeChange }: {
+export function AgentComposerTools({ active = true, disabled, commands, skillDirectory, loadSkills, onChooseSkill, onCommand, onCapture, runAction, referenceTools, layoutControl = true, viewMode, onViewModeChange }: {
   /** Skip only never-presented DOM; hooks and every previously shown tool stay mounted. */
   active?: boolean
   disabled: boolean
@@ -34,16 +34,18 @@ export function AgentComposerTools({ active = true, disabled, commands, loadSkil
   onViewModeChange?: (mode: SessionViewMode) => void
   commands: readonly ComposerSuggestion[]
   referenceTools?: ReactNode
+  skillDirectory: ComposerSkillDirectory | null
   loadSkills(): Promise<AgentSkill[]>
   onChooseSkill(skill: AgentSkill): void
   onCommand(text: string, item: ComposerSuggestion): void
   onCapture?: (mode?: import('../../../shared/screenshot-source').ScreenshotCaptureMode, options?: import('../../../shared/screenshot-source').ScreenshotCaptureOptions) => Promise<void>
   runAction(action: () => void | Promise<void>): Promise<void>
 }) {
-  const [skills, setSkills] = useState<AgentSkill[]>([])
-  const [loading, setLoading] = useState(false)
+  const skills = skillDirectory?.value ?? []
+  const loading = skillDirectory?.loading
+  const error = skillDirectory?.error
+  const hasKnownSkills = skills.length > 0
   const [capturing, setCapturing] = useState(false)
-  const [error, setError] = useState('')
   const discovery = useRef(0)
   useEffect(() => () => { discovery.current++ }, [])
   const [phase, setMode] = useState<ToolDockPhase>(() =>
@@ -51,12 +53,16 @@ export function AgentComposerTools({ active = true, disabled, commands, loadSkil
   const mode = layoutControl ? phase : 'current'
   async function discoverSkills() {
     const request = ++discovery.current
-    setLoading(true); setError('')
-    try { const next = await loadSkills(); if (request === discovery.current) setSkills(next) } catch (cause) {
-      if (request !== discovery.current) return
-      setError(presentError(cause))
-      throw cause
-    } finally { if (request === discovery.current) setLoading(false) }
+    // Closing the menu withdraws this opener’s feedback. The directory owns its read.
+    try { await loadSkills() } catch (cause) {
+      if (request === discovery.current) throw cause
+    }
+  }
+
+  function refreshSkills() {
+    // A retained directory shows its own refresh and retry beside the original choices.
+    if (hasKnownSkills) void loadSkills().catch(() => {})
+    else void runAction(discoverSkills)
   }
 
   async function capture(mode?: import('../../../shared/screenshot-source').ScreenshotCaptureMode, options?: import('../../../shared/screenshot-source').ScreenshotCaptureOptions) {
@@ -92,18 +98,22 @@ export function AgentComposerTools({ active = true, disabled, commands, loadSkil
       boundary={composerBoundary}
       trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a skill" title="Choose a skill">
         <SemanticIcon name="object.skill" size={14} /><span className="composer-tool__label">Skills</span>
-      </button>} onOpenChange={open => { if (open) void runAction(discoverSkills); else discovery.current++ }}>
+      </button>} onOpenChange={open => { if (open) refreshSkills(); else discovery.current++ }}>
       {(query, choose) => {
         const matchingSkills = skills.filter(skill => `${skill.name} ${skill.description} ${skill.source} ${skill.version ?? ''}`.toLocaleLowerCase().includes(query))
         return <>
         <p className="search-choice__hint">Choose a skill to reference</p>
-        {loading ? <div className="search-choice__hint" role="status">Loading skills…</div> : error ? <div className="search-choice__hint" role="status">{error}</div> : skills.length === 0 ? <div className="search-choice__hint" role="status">No skills found in this Agent’s skill folders.</div> : <>
-          {matchingSkills.map(skill =>
+        {loading ? <div className="search-choice__hint" role="status">{hasKnownSkills ? 'Refreshing skills…' : 'Loading skills…'}</div> : null}
+        {error ? <div className="search-choice__hint">
+          <span role="status">{hasKnownSkills ? 'Showing previously read skills. ' : ''}{error}</span>
+          {hasKnownSkills && <> <Button onClick={refreshSkills} aria-label="Retry skill refresh">Retry</Button></>}
+        </div> : null}
+        {!hasKnownSkills && !loading && !error ? <div className="search-choice__hint" role="status">No skills found in this Agent’s skill folders.</div> : null}
+        {matchingSkills.map(skill =>
           <SearchChoiceOption key={skill.path} disabled={disabled} {...composerChoiceReadingProps(`${skill.name}\n${skillSourceLabel(skill)} · ${skill.description}\n${skill.path}`)} onClick={() => choose(() => { void runAction(() => onChooseSkill(skill)) })}>
             <SemanticIcon name={/(^|[\\/])components?([\\/]|$)/i.test(skill.path) ? "object.component" : "object.skill"} size={13} /><span><span data-choice-reading=""><span>{skill.name}</span></span><small data-choice-reading=""><span>{skillSourceLabel(skill)} · {skill.description ? `${skill.description} · ` : ''}{skill.path}</span></small></span>
           </SearchChoiceOption>)}
-          {!matchingSkills.length ? <div className="search-choice__hint" role="status">No matching skills.</div> : null}
-        </>}
+        {hasKnownSkills && !loading && !error && !matchingSkills.length ? <div className="search-choice__hint" role="status">No matching skills.</div> : null}
         </>
       }}
     </SearchChoiceDialog>
