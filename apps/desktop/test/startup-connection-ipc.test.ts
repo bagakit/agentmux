@@ -88,7 +88,7 @@ it('actual preload reads the cached Main connection cut before Renderer startup 
     expect(snapshot).not.toHaveBeenCalled(); expect(client.connect).not.toHaveBeenCalled(); expect(client.writeAgent).not.toHaveBeenCalled()
     snapshot.mockResolvedValue({ sessions: [], recoveryCandidates: [] })
     config.hosts.push({ id: 'remote-reader', kind: 'ssh', hostname: 'reader.invalid', label: 'Reader' })
-    vi.spyOn(controller, 'runtimeBindings').mockReturnValue(new Map([['remote-reader', 'original-runtime']]))
+    const bindings = vi.spyOn(controller, 'runtimeBindings').mockReturnValue(new Map([['remote-reader', 'original-runtime']]))
     const write = Promise.withResolvers<typeof config>()
     const queued = vi.spyOn(ConfigOwner.prototype, 'update').mockReturnValue(write.promise)
     try {
@@ -98,6 +98,11 @@ it('actual preload reads the cached Main connection cut before Renderer startup 
       await vi.waitFor(() => expect(queued).toHaveBeenCalledTimes(1))
       await vi.waitFor(() => expect(membership?.sessions).toEqual([]))
       await reading
+      bindings.mockReturnValue(new Map())
+      const pendingUpdate = queued.mock.calls[0]![0]
+      expect(pendingUpdate(config)).toBe(config)
+      bindings.mockReturnValue(new Map([['remote-reader', 'original-runtime']]))
+      expect(pendingUpdate(config).hosts.at(-1)).toMatchObject({ runtimeId: 'original-runtime' })
       write.reject(new Error('Original binding storage unavailable'))
       await expect(binding).resolves.toEqual([expect.objectContaining({ hostId: 'remote-reader', scope: 'observation', availability: 'connected' })])
       await expect(bridge.api!.sessions.endpointWarnings()).resolves.toEqual(await binding)
