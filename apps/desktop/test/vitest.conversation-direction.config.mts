@@ -15,7 +15,8 @@ const regression = {
   'settle-foreign-read': [reader, 'return current.inFlight === initiated ? settle() : null', 'return settle()'],
   'wait-for-input-projection': [navigation, "{ inputProjection: 'committed' as const }", '{}'],
   'publish-navigation-progress': [reader, 'let releaseProgress = readOptions.progress?.(sourceRead)', 'let releaseProgress: (() => void) | undefined'],
-  'isolate-source-progress': [activity, 'if (sourceRead && submissionReadSources.has(conversationReadSourceKey(sourceRead))) return', 'void sourceRead']
+  'isolate-source-progress': [activity, 'if (sourceRead && submissionReadSources.has(conversationReadSourceKey(sourceRead))) return', 'void sourceRead'],
+  'measure-initial-shell': [activity, 'else if (hasAcceptedFrame || moteConversation) pinToBottom()', 'else pinToBottom()']
 } as const
 if (mutation) assert.ok(Object.hasOwn(regression, mutation), 'Known conversation direction regression')
 export default defineConfig({ ...base,
@@ -40,6 +41,6 @@ export default defineConfig({ ...base,
     }
   }],
   test: { ...base.test, include: ['apps/desktop/test/conversation-reading-state.integration.test.tsx'],
-    testNamePattern: /Activity latest displays|Activity wheel|direction without a cursor|direction superseded by Current|Earlier failure|complete Earlier response|pointer-targeted actual Earlier|new original reading generation|non-destructive Earlier/,
+    testNamePattern: /actual initial shell|Activity latest displays|Activity wheel|direction without a cursor|direction superseded by Current|Earlier failure|complete Earlier response|pointer-targeted actual Earlier|new original reading generation|non-destructive Earlier/,
     passWithNoTests: false }
 })

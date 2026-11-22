@@ -520,6 +520,41 @@ describe('Conversation reading state through current Core and presentation owner
     },
   )
 
+  it('leaves the actual initial shell unmeasured and pins the same feed when its original records arrive', async () => {
+    const f = await fixture([native('initial-tail')])
+    const held = holdNextRead()
+    const originalHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')!.get!
+    const measured: Element[] = []
+    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      if (this.matches('.activity-feed')) measured.push(this)
+      return originalHeight.call(this)
+    })
+
+    await f.render()
+    await wait(() => expect(held.entered()).toBe(true))
+    const feed = host.querySelector<HTMLElement>('.activity-feed')!
+    expect(feed).not.toBeNull()
+    expect(feed.hasAttribute('data-initial-reading')).toBe(true)
+    expect(nativeIds()).toEqual([])
+    expect(measured, 'The waiting shell must not measure the bottom before the original frame arrives').not.toContain(feed)
+    height.mockRestore()
+
+    Object.defineProperty(feed, 'clientHeight', { configurable: true, value: 400 })
+    feed.getBoundingClientRect = () => new DOMRect(0, 0, 500, 400)
+    const originalRect = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.hasAttribute('data-conversation-reading-tail') && feed.contains(this))
+        return new DOMRect(0, 1000 - feed.scrollTop, 500, 0)
+      return originalRect.call(this)
+    })
+    expect(feed.scrollTop).toBe(0)
+    await act(async () => held.release())
+    await wait(() => expect(nativeIds()).toEqual(['initial-tail']))
+    expect(host.querySelector('.activity-feed')).toBe(feed)
+    expect(feed.textContent).toContain('Message body for initial-tail')
+    expect(feed.scrollTop).toBe(600)
+  })
+
   it('hiding an in-flight initial actual Activity read rejects its late frame and reopens the original source', async () => {
     const f = await fixture([native('hidden-stale-page')]),
       held = holdNextRead()
