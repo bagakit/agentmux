@@ -1,6 +1,6 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { Editor } from '@tiptap/core'
+import { Editor } from '@tiptap/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { InlineComposer, documentDraft } from '../src/components/InlineComposer.js'
 import { encodeSemanticReference } from '../src/lib/composer-semantic-reference.js'
@@ -19,6 +19,7 @@ let host: HTMLDivElement | undefined
 afterEach(async () => {
   await act(async () => root?.unmount())
   host?.remove()
+  vi.restoreAllMocks()
   vi.clearAllMocks()
 })
 
@@ -90,4 +91,82 @@ it('preserves the input method event path and colors text past a soft line break
   })
   expect(tokens()).toEqual([['quote-marker', '>'], ['emphasis', '**组字**']])
   expect(documentDraft(editor.getJSON())).toBe('plain\n> **组字**')
+})
+
+it('warms the original editor without replacing its initial saved draft', async () => {
+  const original = '第一行 🪶\nSecond line\n最后一行', late = original + '，刚恢复'
+  const mounted: string[] = [], replacements: Array<{ before: string; after: string }> = []
+  let duringOpening: (() => void) | undefined
+  const mountEditor = Editor.prototype.mount
+  vi.spyOn(Editor.prototype, 'mount').mockImplementation(function (this: Editor, element) {
+    mounted.push(documentDraft(this.getJSON()))
+    this.on('transaction', ({ transaction }) => {
+      if (transaction.docChanged) replacements.push({ before: documentDraft(transaction.before.toJSON()), after: documentDraft(transaction.doc.toJSON()) })
+    })
+    const result = mountEditor.call(this, element)
+    const publishLate = duringOpening
+    duringOpening = undefined
+    publishLate?.()
+    return result
+  })
+  const changed = vi.fn(), selected = vi.fn(), keyDown = vi.fn()
+  let publishDraft: (value: string) => void
+  function Scene({ active, autoFocus }: { active: boolean; autoFocus: boolean }) {
+    const [value, setValue] = useState('Old saved draft')
+    publishDraft = setValue
+    return <ClientUiProvider platform={platform}>
+      <InlineComposer active={active} autoFocus={autoFocus} aria-label="Draft" placeholder="Message" disabled={false} value={value}
+        onValueChange={draft => { changed(draft); setValue(draft) }} onSelectionChange={selected} onKeyDown={keyDown} />
+    </ClientUiProvider>
+  }
+  host = document.createElement('div')
+  document.body.append(host)
+  const outside = host.appendChild(document.createElement('button'))
+  outside.focus()
+  const slot = host.appendChild(document.createElement('div'))
+  root = createRoot(slot)
+  await act(async () => root!.render(<Scene active={false} autoFocus={false} />))
+  expect(slot.querySelector('.composer__editor-fallback')?.textContent).toBe('Old saved draft')
+  expect(mounted).toEqual([])
+
+  await act(async () => {
+    publishDraft(original)
+    duringOpening = () => publishDraft(late)
+    root!.render(<Scene active autoFocus={false} />)
+  })
+  const field = slot.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!, editor = field.editor
+  expect(replacements, 'Only a real draft arriving during opening may replace the already initialized original').toEqual([{ before: original, after: late }])
+  expect(mounted).toEqual([original])
+  expect(documentDraft(editor.getJSON())).toBe(late)
+  expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1)
+  expect(document.activeElement).toBe(outside)
+  expect(changed).not.toHaveBeenCalled()
+
+  const range = { from: 2, to: editor.state.doc.firstChild!.nodeSize + 7 }
+  await act(async () => {
+    editor.view.focus()
+    editor.commands.setTextSelection(range)
+  })
+  expect(editor.state.doc.textBetween(range.from, range.to, '\n')).toBe('一行 🪶\nSecond')
+  await act(async () => root!.render(<Scene active={false} autoFocus={false} />))
+  await act(async () => root!.render(<Scene active autoFocus />))
+  expect(slot.querySelector('[role="textbox"]')).toBe(field)
+  expect(mounted).toEqual([original])
+  expect(editor.state.selection).toMatchObject(range)
+  expect(document.activeElement).toBe(field)
+
+  await act(async () => { editor.commands.insertContent('继续编辑') })
+  expect(changed).toHaveBeenLastCalledWith('第继续编辑 line\n最后一行，刚恢复')
+  await act(async () => { editor.commands.undo() })
+  expect(documentDraft(editor.getJSON())).toBe(late)
+  expect(editor.state.selection).toMatchObject(range)
+  expect(editor.can().undo()).toBe(false)
+
+  await act(async () => {
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+  })
+  expect(selected).toHaveBeenCalledWith(expect.objectContaining({ composing: true }))
+  expect(keyDown).not.toHaveBeenCalled()
+  await act(async () => { field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })) })
 })
