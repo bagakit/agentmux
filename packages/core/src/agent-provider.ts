@@ -535,60 +535,15 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
   ) {
     throw new AgentMuxError('Agent terminal prompt render matcher cannot be empty.', 'INVALID_AGENT_PROVIDER')
   }
-  // 渲染合同的定义期不变式：`terminalPromptRender`（渲染匹配器）与 `planPromptInput` 产出的
-  // `render-then-submit` 两阶段计划必须**同时在场或同时缺席**。
-  //
-  // 为什么必须在此刻响亮地失败——这两者是同一条 prompt 通路的两半，却分居两处声明，谁也不强制对方在场：
-  //   1. 声明了 render-then-submit 却漏了匹配器：readiness 纪元从不被 arm（arm 的两条路——client.ts
-  //      握手期与 native-stop 期——都 gate 在 `terminalPromptRender` 上，`observeReadiness` 自己第一行
-  //      也是 `if (!matcher) return`），于是发往这个 Provider 的**每一条** prompt 都在 `claimPromptReadiness`
-  //      里被 `AGENT_PROMPT_NOT_READY`（reason=epoch-missing）拒掉。没有编译错、没有红测试：一个新接的
-  //      Provider「装上了但一条 prompt 都发不出去」，而所有其它测试照旧全绿。这正是本 lane 要消灭的
-  //      「半成功」——它此前只在**用户**发第一条 prompt 时才现形。
-  //   2. 声明了匹配器却用单阶段计划：readiness 被 arm 却永不被消费（提交走单阶段、不看 readiness），
-  //      屏幕证据观察白做。
-  // 两个方向都判：两处声明各自都可能先落地、后落地。provider-render-conformance.test.ts 早已守了
-  // 「匹配器 ⟹ render-then-submit」一侧；反向那侧（本 lane 的静默杀手）此前无人守。
-  //
-  // 判据用**探针**而非某个声明字段：`planPromptInput` 的返回是运行时才定的联合，无法在类型层表达
-  // 「它到底产哪一种」，探它是唯一诚实的来源（那条 conformance 测试也这么探）。**盲点（务必知道）**：
-  // 只探两个代表性 prompt（单行 / 多行）。一个「按 prompt 内容切换计划种类」的 Provider 本就不被这套
-  // 机制支持——readiness 在不知道 prompt 内容时就已 arm——故这里假定计划种类对一个 Provider 稳定；
-  // 两个探针里只要有一个与匹配器在场不一致就抛。
-  for (const probe of ['probe', 'probe\nsecond-line', 'p'.repeat(801)]) {
-    const plan = definition.planPromptInput?.(probe)
-    if (plan?.kind === 'payload-then-submit' && (!definition.promptPayloadConsumption ||
-        !plan.payload || !plan.payloadText || !plan.submit || !Number.isSafeInteger(plan.minimumSubmitDelayMs) ||
-        plan.minimumSubmitDelayMs < 0 || plan.minimumSubmitDelayMs > 10_000)) {
-      throw new AgentMuxError('Native payload phases require their native consumption contribution and bounded protocol interval.', 'INVALID_AGENT_PROVIDER')
-    }
-  }
-  const producesRenderThenSubmit = (prompt: string): boolean =>
-    (definition.planPromptInput?.(prompt) ?? { kind: 'single-phase' as const }).kind === 'render-then-submit'
-  const hasRenderMatcher = Boolean(definition.terminalPromptRender)
-  for (const probe of ['probe', 'probe\nsecond-line']) {
-    const rendersTwoPhase = producesRenderThenSubmit(probe)
-    if (rendersTwoPhase !== hasRenderMatcher) {
-      throw new AgentMuxError(
-        `${catalogSeed.label} couples its terminal prompt-render matcher and its render-then-submit plan inconsistently; declare both or neither.`,
-        'INVALID_AGENT_PROVIDER',
-        `providerId=${catalogSeed.id} hasRenderMatcher=${hasRenderMatcher} rendersTwoPhase=${rendersTwoPhase}`
-      )
-    }
+  if (definition.terminalPromptRender && !definition.planPromptInput) {
+    throw new AgentMuxError('A terminal prompt-render matcher requires an input planner.', 'INVALID_AGENT_PROVIDER', catalogSeed.id)
   }
   const immediateStrategy = catalogSeed.capabilities.promptExecution?.immediate
-  if (immediateStrategy !== undefined) {
-    if (immediateStrategy !== 'terminal-submit' && immediateStrategy !== 'interrupt-before-input') {
-      throw new AgentMuxError('Provider immediate strategy is invalid.', 'INVALID_AGENT_PROVIDER')
-    }
-    for (const probe of immediateStrategy === 'interrupt-before-input' ? ['probe', 'probe\nsecond-line'] : []) {
-      const plan = definition.planPromptInput?.(probe, { execution: 'immediate' })
-      if (plan?.kind !== 'render-then-submit' ||
-          Boolean(plan.prepare) !== (immediateStrategy === 'interrupt-before-input') ||
-          !definition.readPromptExecutionEvidence) {
-        throw new AgentMuxError('Provider immediate strategy and its native input contribution are inconsistent.', 'INVALID_AGENT_PROVIDER')
-      }
-    }
+  if (immediateStrategy !== undefined && immediateStrategy !== 'terminal-submit' && immediateStrategy !== 'interrupt-before-input') {
+    throw new AgentMuxError('Provider immediate strategy is invalid.', 'INVALID_AGENT_PROVIDER', catalogSeed.id)
+  }
+  if (immediateStrategy === 'interrupt-before-input' && (!definition.planPromptInput || !definition.readPromptExecutionEvidence)) {
+    throw new AgentMuxError('Provider immediate interruption requires input planning and native execution evidence.', 'INVALID_AGENT_PROVIDER', catalogSeed.id)
   }
   const launchOptionDeclarations = definition.launchOptions ?? []
   validateLaunchOptionDeclarations(catalogSeed.id, launchOptionDeclarations)
@@ -757,19 +712,21 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
       return resolveLaunchOptionArgv(catalog.id, launchOptionDeclarations, selections)
     },
     planPromptInput(prompt, context) {
-      if (context?.execution === 'immediate' && catalog.capabilities.promptExecution?.immediate === 'terminal-submit') {
-        // Encode the ordinary current TUI input only. A direct submit grants no
-        // interrupt, clearing, navigation or external machine-channel setup.
-        const plan = definition.planPromptInput?.(prompt) ?? { kind: 'single-phase' as const, data: `${prompt}\r` }
-        if (plan.kind === 'render-then-submit' && plan.prepare) throw new AgentMuxError(
-          'Current terminal input cannot add preparation actions.', 'INVALID_AGENT_PROVIDER')
-        return plan
+      const immediate = context?.execution === 'immediate'
+      const direct = immediate && immediateStrategy === 'terminal-submit'
+      // Direct submission uses the ordinary encoder. It cannot introduce preparation actions.
+      const plan = definition.planPromptInput?.(prompt, direct ? undefined : context) ?? { kind: 'single-phase' as const, data: `${prompt}\r` }
+      if (plan.kind === 'render-then-submit' && !definition.terminalPromptRender) {
+        throw new AgentMuxError('The input plan requires a terminal prompt-render matcher.', 'INVALID_AGENT_PROVIDER', catalog.id)
       }
-      const plan = definition.planPromptInput?.(prompt, context) ?? { kind: 'single-phase' as const, data: `${prompt}\r` }
-      const strategy = catalog.capabilities.promptExecution?.immediate
-      if (context?.execution === 'immediate' &&
-          (!strategy || plan.kind !== 'render-then-submit' ||
-           Boolean(plan.prepare) !== (strategy === 'interrupt-before-input') || strategy === 'interrupt-before-input' && !definition.readPromptExecutionEvidence)) {
+      if (plan.kind === 'payload-then-submit' && (!definition.promptPayloadConsumption || !plan.payload || !plan.payloadText ||
+          !plan.submit || !Number.isSafeInteger(plan.minimumSubmitDelayMs) || plan.minimumSubmitDelayMs < 0 || plan.minimumSubmitDelayMs > 10_000)) {
+        throw new AgentMuxError('The input plan requires native payload consumption and a bounded protocol interval.', 'INVALID_AGENT_PROVIDER', catalog.id)
+      }
+      if (direct && plan.kind === 'render-then-submit' && plan.prepare) {
+        throw new AgentMuxError('Current terminal input cannot add preparation actions.', 'INVALID_AGENT_PROVIDER', catalog.id)
+      }
+      if (immediate && !direct && (immediateStrategy !== 'interrupt-before-input' || plan.kind !== 'render-then-submit' || !plan.prepare)) {
         throw new AgentMuxError(`${catalog.label} has no safe native immediate input plan. The message and healthy Run are retained; ordinary terminal input remains available.`,
           'AGENT_PROMPT_IMMEDIATE_UNSUPPORTED')
       }
