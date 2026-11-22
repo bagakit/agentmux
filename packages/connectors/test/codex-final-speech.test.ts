@@ -5,6 +5,7 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../../core/src/agent-session-re
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
 import type { PublicationAdapter } from '../src/publication-adapter.js'
 import { PublicationHost } from '../src/publication-host.js'
+import { PublicationStore } from '../src/publication-store.js'
 import { roomBindingFixture, context } from './fixtures/room-binding.js'
 
 const cleanup: Array<() => void | Promise<void>> = []
@@ -43,7 +44,18 @@ async function fixture() {
     return owner
   }
   const observed = (owner: PublicationHost) => owner.store.list(binding).filter(operation => operation.payload.kind === 'speech')
-  return { ...f, start, binding, observed, sent }
+  const observeWriterEnd = async () => {
+    const original = (await f.store.readMetadata(f.session.agentSessionId))!
+    const operationId = 'original-continuity'
+    await f.store.compareAndSwapMetadata(original, { ...original, continuity: { operationId, agentSessionId: original.agentSessionId,
+      trigger: 'creation', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: original.run,
+      admittedAt: 1, observedAt: 2, rechecks: 0, kind: 'reattachable', reason: 'original-creation', evidence: { kind: 'run-running', observedAt: 1 },
+      supervision: { phase: 'settled', reason: 'frontend-backend-ended', activeAttemptOperationId: operationId, attemptCount: 1,
+        attemptLimit: 1, observedAt: 2, process: { run: original.run, state: 'interrupted', observedAt: 2 } }
+    } })
+    return original
+  }
+  return { ...f, start, binding, observed, sent, observeWriterEnd }
 }
 
 it('retains the final frame and publishes it exactly once after reopening a closed original source without a completion', async () => {
@@ -58,14 +70,7 @@ it('retains the final frame and publishes it exactly once after reopening a clos
   first.close()
   await appendFile(f.transcript, '{"type":"response_item"')
 
-  const current = (await f.store.readMetadata(f.session.agentSessionId))!
-  const operationId = 'original-continuity'
-  await f.store.compareAndSwapMetadata(current, { ...current, continuity: { operationId, agentSessionId: current.agentSessionId,
-    trigger: 'creation', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: current.run,
-    admittedAt: 1, observedAt: 2, rechecks: 0, kind: 'reattachable', reason: 'original-creation', evidence: { kind: 'run-running', observedAt: 1 },
-    supervision: { phase: 'settled', reason: 'frontend-backend-ended', activeAttemptOperationId: operationId, attemptCount: 1,
-      attemptLimit: 1, observedAt: 2, process: { run: current.run, state: 'interrupted', observedAt: 2 } }
-  } })
+  await f.observeWriterEnd()
   const second = f.start()
   await vi.waitFor(() => expect(f.observed(second)).toMatchObject([{ state: 'confirmed', payload: { kind: 'speech', phase: 'final', text: 'The retained conclusion.' } }]), { timeout: 10_000 })
   const [saved] = f.observed(second)
@@ -90,4 +95,37 @@ it('keeps the structured original as the only speech when its adjacent Codex fin
   await appendFile(f.transcript, structured('structured-original', 'The ordinary answer.'))
   await vi.waitFor(() => expect(f.observed(owner)).toMatchObject([{ state: 'confirmed', reference: { source: { recordId: 'structured-original' } } }]), { timeout: 10_000 })
   expect(f.sent.map(item => item.text)).toEqual(['The ordinary answer.'])
+})
+
+it.each([true, false])('reviews a skipped final using only the writer evidence sealed with its range (closed at capture: %s)', async closedAtCapture => {
+  const f = await fixture()
+  await appendFile(f.transcript, legacy('Original final behind the old cut.'))
+  const { checkpoint } = await f.client.conversationCheckpoint(f.reference)
+  const cuts = checkpoint.frontier.cuts.filter(cut => cut.kind === 'native')
+  const sources = checkpoint.frontier.scope.sources.filter(source => source.kind === 'native')
+  // Reproduce the prior reader's committed end before starting this worker.
+  const saved = new PublicationStore(f.connections.database, f.bindings).checkpoint(f.binding, checkpoint.sourceHostId,
+    { ...checkpoint, frontier: { ...checkpoint.frontier, scope: { sources }, cuts } })
+  const liveBeforeCapture = closedAtCapture ? await f.observeWriterEnd() : undefined
+  const owner = f.start()
+  await vi.waitFor(() => expect(owner.observation(f.binding.bindingId, f.binding.revision).state).toBe('ready'))
+  const input = { connectionId: f.binding.connectionId, bindingId: f.binding.bindingId, bindingRevision: f.binding.revision }
+  const operationId = 'review-original-skipped-final'
+  await owner.recoverSource({ ...input, review: { action: 'prepare', operationId } }, context)
+  await vi.waitFor(() => expect(owner.store.nativeReview(f.binding, operationId)?.state).toBe('ready'), { timeout: 10_000 })
+  expect(owner.store.retainedCheckpoint(f.binding)).toEqual(saved)
+  expect(f.sent).toEqual([])
+  if (liveBeforeCapture) await f.store.compareAndSwapMetadata(await f.store.readMetadata(f.session.agentSessionId), liveBeforeCapture)
+  else await f.observeWriterEnd()
+  owner.close()
+
+  const reopened = f.start()
+  const { review } = await reopened.recoverSource({ ...input, review: { action: 'inspect', operationId } }, context)
+  if (closedAtCapture) {
+    expect(review).toMatchObject({ publicRecords: 1, items: [{ disposition: 'unconfirmed', text: 'Original final behind the old cut.' }] })
+    const approved = await reopened.recoverSource({ ...input, review: { action: 'approve', operationId, digest: review!.digest! } }, context)
+    expect(approved.review?.acceptedDigest).toBe(review!.digest)
+    await vi.waitFor(() => expect(reopened.store.nativeRecovery(f.binding)?.phase).toBe('complete'), { timeout: 10_000 })
+  } else expect(review).toMatchObject({ publicRecords: 0, items: [] })
+  expect(f.sent).toEqual([])
 })
