@@ -1,9 +1,11 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentTimelineItem } from '@agentmux/core'
+import { conversationRevision } from '@agentmux/core/conversation'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
+import { reconcileDeliveredSteers } from '../src/renderer/src/lib/steer-queue-delivery'
 import { useAppStore } from '../src/renderer/src/store'
 
 const initial = useAppStore.getState()
@@ -27,15 +29,31 @@ function message(operationId: string, overrides: Partial<AgentTimelineItem> = {}
 
 function timelineEvent(item: AgentTimelineItem): RuntimeEvent {
   return { type: 'core', hostId: 'local', event: {
-    type: 'agent-timeline', agentSessionId: 's', revision: 1,
+    type: 'agent-timeline', sourceHostId: 'local', agentSessionId: 's', revision: 1,
+    stream: { epoch: 'original-captured-stream', sequence: 1, revision: 1, origin: 'beginning', gaps: [] },
+    position: { id: item.id, firstSequence: 1, sequence: 1, revision: conversationRevision(item) },
     mutation: { type: 'append', agentSessionId: 's', item },
     evidence: { source: 'user', observedAt: 2, run: { runId: 'r' } }
   } }
 }
 
 const queued = { operationId: 'sent-operation', runId: 'r', text: 'same words', status: 'queued' as const }
+const originalCondition = { expectedRun: { runId: 'r' }, afterSubmissionId: null }
 
 describe('pending Outbox converges with durable Core delivery', () => {
+  it.each([
+    ['no original queue', {}],
+    ['archived input', { s: [{ ...queued, archived: true as const }] }],
+    ['input with an original Goal receipt owner', { s: [{ ...queued, goalDispatch: { goalId: 'goal', operationId: 'dispatch' } }] }]
+  ])('skips both history and Session lookup for %s', (_description, agentSteerQueues) => {
+    const readSessions = vi.fn(() => [session()])
+    const readTimelines = vi.fn(() => ({ s: { agentSessionId: 's', revision: 1, items: [message(queued.operationId)] } }))
+    const state = { agentSteerQueues, get sessions() { return readSessions() }, get timelines() { return readTimelines() } }
+    expect(reconcileDeliveredSteers(state, 's')).toBe(state)
+    expect(readSessions).not.toHaveBeenCalled()
+    expect(readTimelines).not.toHaveBeenCalled()
+  })
+
   it('restored successful operations leave pending without submitting again, even if the Run ended', async () => {
     const stopped = { ...session(), processState: 'exited' as const }
     useAppStore.setState({ sessions: [stopped],
@@ -48,11 +66,11 @@ describe('pending Outbox converges with durable Core delivery', () => {
   })
 
   it('preserves an identical-text unsent operation and sends only that remaining operation', async () => {
-    const unsent = { ...queued, operationId: 'new-operation' }
+    const unsent = { ...queued, operationId: 'new-operation', promptCondition: originalCondition }
     useAppStore.setState({ sessions: [session()], agentSteerQueues: { s: [queued, unsent] },
       timelines: { s: { agentSessionId: 's', revision: 1, items: [message(queued.operationId)] } } })
     const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
-    await useAppStore.getState().flushAgentSteerQueue('s')
+    await useAppStore.getState().flushAgentSteerQueue('s', unsent.operationId)
     expect(submit.mock.calls.map((call) => call[2])).toEqual([unsent.operationId])
     expect(useAppStore.getState().agentSteerQueues.s).toBeUndefined()
   })
@@ -70,16 +88,18 @@ describe('pending Outbox converges with durable Core delivery', () => {
   })
 
   it('a delivery event clears pending before its RPC returns; a late rejection cannot revive it', async () => {
-    useAppStore.setState({ sessions: [session()], agentSteerQueues: { s: [queued] } })
+    useAppStore.setState({ sessions: [session()], agentSteerQueues: { s: [{ ...queued, promptCondition: originalCondition }] } })
     let reject!: (error: Error) => void
     const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(() => new Promise<void>((_resolve, fail) => { reject = fail }))
-    const drain = useAppStore.getState().flushAgentSteerQueue('s')
-    await Promise.resolve()
-    expect(submit).toHaveBeenCalledTimes(1)
-    useAppStore.getState().applyEvent(timelineEvent(message(queued.operationId)))
-    expect(useAppStore.getState().agentSteerQueues.s).toBeUndefined()
-    reject(new Error('reply channel disconnected after Core committed delivery'))
-    await drain
+    const drain = useAppStore.getState().flushAgentSteerQueue('s', queued.operationId)
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+    try {
+      useAppStore.getState().applyEvent(timelineEvent(message(queued.operationId)))
+      expect(useAppStore.getState().agentSteerQueues.s).toBeUndefined()
+    } finally {
+      reject(new Error('reply channel disconnected after Core committed delivery'))
+      await drain
+    }
     expect(useAppStore.getState().agentSteerQueues.s).toBeUndefined()
     expect(useAppStore.getState().agentSteerInFlight.s).toBeUndefined()
     expect(submit).toHaveBeenCalledTimes(1)
@@ -107,16 +127,16 @@ describe('pending Outbox converges with durable Core delivery', () => {
 
 
 it.each(['before rejection', 'after rejection', 'snapshot after rejection'] as const)(
-  'continues the tail when durable head delivery arrives %s', async (ordering) => {
-    const tail = { ...queued, operationId: 'tail', text: 'next words' }
-    useAppStore.setState({ sessions: [session()], agentSteerQueues: { s: [queued, tail] }, timelines: {} })
+  'keeps the independently selected tail when durable head delivery arrives %s', async (ordering) => {
+    const tail = { ...queued, operationId: 'tail', text: 'next words', promptCondition: originalCondition }
+    useAppStore.setState({ sessions: [session()], agentSteerQueues: { s: [{ ...queued, promptCondition: originalCondition }, tail] }, timelines: {} })
     let reject!: (error: Error) => void
     const submit = vi.spyOn(api.sessions, 'submitPrompt')
       .mockImplementationOnce(() => new Promise<void>((_resolve, fail) => { reject = fail }))
       .mockResolvedValue(undefined)
-    const drain = useAppStore.getState().flushAgentSteerQueue('s')
-    await Promise.resolve()
-    expect(submit.mock.calls.map((call) => call[2])).toEqual([queued.operationId])
+    const drain = useAppStore.getState().flushAgentSteerQueue('s', queued.operationId)
+    void useAppStore.getState().flushAgentSteerQueue('s', tail.operationId)
+    await vi.waitFor(() => expect(submit.mock.calls.map((call) => call[2])).toEqual([queued.operationId]))
     if (ordering === 'before rejection') useAppStore.getState().applyEvent(timelineEvent(message(queued.operationId)))
     reject(new Error('reply lost after durable delivery'))
     await drain
