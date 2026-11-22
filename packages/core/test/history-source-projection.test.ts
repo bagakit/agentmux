@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore, sessionHistoryMetadata } from '../src/agent-session-store.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { readCapturedHistoryOpening } from '../src/captured-history.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -92,6 +93,77 @@ it('original public history consumes a nonempty durable source without normalizi
     exactSourceBodyParseBytes: bodyParses, otherConsumerBodyParseBytes: otherBodyParses.slice(0, fullReadStart),
     fullMetadataBodyParseBytes: otherBodyParses.slice(fullReadStart) })
   for (const cost of costs) expect(cost, 'Exact history source must not normalize unrelated recovery bodies').toEqual({ fullRecords: 0, continuityOperations: 0, executorBodies: 0 })
+})
+
+async function conversationFixture() {
+  const f = await fixture()
+  const stored = vi.spyOn(f.store, 'readHistorySource')
+  const provider = f.client.providers.get('claude')
+  const realPage = provider.readSessionHistoryPage!.bind(provider)
+  const native = vi.spyOn(provider, 'readSessionHistoryPage')
+  const read = (signal?: AbortSignal) => f.client.readAgentConversation({ hostId: 'local',
+    agentSessionId: f.session.agentSessionId, inputProjection: 'committed' }, signal ? { signal } : {})
+  const relocatedBody = 'Original conversation from the relocated transcript'
+  const moveTranscript = async () => {
+    const path = f.path + '.relocated'
+    await writeFile(path, (await readFile(f.path, 'utf8')).replace(f.body, relocatedBody))
+    await f.store.compareAndSwap(f.session, { ...f.session, updatedAt: 2, nativeHandle: { ...f.session.nativeHandle, transcriptPath: path } })
+  }
+  return { ...f, stored, native, realPage, read, moveTranscript, relocatedBody }
+}
+
+it('reuses the original request locator and keeps fresh checks on both sides of Provider I/O', async () => {
+  const f = await conversationFixture(), controller = new AbortController()
+  const page = await f.read(controller.signal)
+  expect(JSON.stringify(page.items)).toContain(f.body)
+  expect(f.native).toHaveBeenCalledOnce()
+  expect(f.stored).toHaveBeenCalledTimes(3)
+  expect(f.stored.mock.calls[0]).toEqual([f.session.agentSessionId, controller.signal])
+  const [initial, beforeProvider, afterProvider] = f.stored.mock.invocationCallOrder
+  const providerRead = f.native.mock.invocationCallOrder[0]!
+  expect(initial).toBeLessThan(beforeProvider!)
+  expect(beforeProvider).toBeLessThan(providerRead)
+  expect(afterProvider).toBeGreaterThan(providerRead)
+  const providerSignal = f.native.mock.calls[0]![0].signal
+  expect(providerSignal).toBeInstanceOf(AbortSignal)
+  expect(f.stored.mock.calls.slice(1)).toEqual([[f.session.agentSessionId, providerSignal], [f.session.agentSessionId, providerSignal]])
+
+  f.stored.mockClear()
+  expect((await f.client.sessionHistoryPage(f.session.agentSessionId)).items[0]?.id).toBe('original-input')
+  expect(f.stored).toHaveBeenCalledTimes(3)
+  f.assertNoControls()
+})
+
+it('keeps the native Provider off a locator moved while reading the original captured opening', async () => {
+  const f = await conversationFixture()
+  const opening = f.store[readCapturedHistoryOpening].bind(f.store)
+  vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+    const result = await opening(...args)
+    await f.moveTranscript()
+    return result
+  })
+  const page = await f.read()
+  expect(f.native).not.toHaveBeenCalled()
+  expect(page.coverage.find(entry => entry.source.kind === 'native')).toMatchObject({ current: 'unavailable',
+    gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })] })
+  expect(JSON.stringify((await f.read()).items)).toContain(f.relocatedBody)
+  f.assertNoControls()
+})
+
+it('withdraws a real native page when its durable locator moves during Provider I/O', async () => {
+  const f = await conversationFixture()
+  f.native.mockImplementationOnce(async context => {
+    const result = await f.realPage(context)
+    expect(result.items[0]?.id).toBe('original-input')
+    await f.moveTranscript()
+    return result
+  })
+  const page = await f.read()
+  expect(f.native).toHaveBeenCalledOnce()
+  expect(page.coverage.find(entry => entry.source.kind === 'native')).toMatchObject({ current: 'unavailable',
+    gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })] })
+  expect(JSON.stringify(page.items)).not.toContain(f.body)
+  f.assertNoControls()
 })
 
 it('only original current, observed and confirmed previous sources enter the read descriptor', async () => {
