@@ -71,3 +71,5 @@ Session 元数据与历史贡献可以在一次提交中合并：
 Desktop 收到原 Core 结果才改变恢复呈现。Main 到 preload 传递可序列化的回复封套，Renderer 在本 realm 恢复本地传输来源；业务错误码不能伪造传输丢回复。丢回复后只以相同 Session／Run／operation／输入核对一次，最终决策仍归 Core。
 
 已接受创建的显示观测以回执给出的 Host、Session 和 Run 为目标。启动事件缓冲溢出和手动重查使用同一读法。运行投影核对原 Run，历史读取归原 Session，两项各自报告失败。原创建回执与已知显示内容继续保留，其他 Host 和 Session 的历史不参与。
+
+Desktop 启动和历史事件处理共用输入对账入口。只有待核对捕获证据的原输入才访问 Session 和已读的历史记录，并按准确 Session 与操作键匹配。受控输入继续由各自的原回执结算。
