@@ -155,7 +155,7 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
   </article>
  }
 
- return <section className={`focus-search-results${embedded ? ' focus-search-results--embedded' : ''}`} aria-label={embedded ? (sections === 'history' ? 'Recorded conversations' : 'Matching original locations') : 'Search results'} hidden={hidden}>
+ return <section className={`focus-search-results${embedded ? ' focus-search-results--embedded' : ''}`} aria-label="Search results" hidden={hidden}>
   {!embedded ? <header>
    <button type="button" className="focus-search-results__toggle" aria-expanded={!collapsed} aria-label={collapsed ? 'Expand search results' : 'Collapse search results'} onClick={() => setCollapsed(value => !value)}>
     <DisclosureIcon size={12} aria-hidden="true" /><strong>Search results</strong><span>{count}</span>

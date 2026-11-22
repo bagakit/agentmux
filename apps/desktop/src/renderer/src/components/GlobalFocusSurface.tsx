@@ -360,6 +360,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const [historyWindowRequest, setHistoryWindowRequest] = useState<{ at: number; sequence: number }>()
   const [workspaceRatio, setWorkspaceRatio] = useState(0.618)
   const searchRef = useRef<HTMLInputElement | null>(null)
+  const hasHistorySources = useRef(false)
   const startHistorySearch = (trigger?: HTMLButtonElement) => {
     historyOrigin.current = trigger ?? null
     if (trimmedQuery) setManualSegment('history')
@@ -367,8 +368,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }
   const closeHistorySearch = () => {
     restoreHistoryFocus.current = true
+    const wasScoped = historySearch.result?.input.agentSessionId !== undefined
     historySearch.close()
-    if (manualSegment === 'history') setManualSegment(null)
+    if (manualSegment === 'history' && !wasScoped && !hasHistorySources.current) setManualSegment(null)
   }
   useLayoutEffect(() => {
     if (historyOpen || !restoreHistoryFocus.current) return
@@ -792,6 +794,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const contextsMatchCount = filtered.length + filteredRetainedProjects.length + sortedCoordination.length
   const locationsMatchCount = (searchResult?.locations.length ?? 0) + (searchResult?.unplaced.length ?? 0)
   const historySourcesCount = searchResult?.sources.length ?? 0
+  hasHistorySources.current = historySourcesCount > 0
   const historySegmentCount = historySourcesCount + (historyOpen ? historySearch.result!.hits.length : 0)
   const defaultSearchSegment: FocusSearchSegment = contextsMatchCount > 0
     ? 'contexts'
@@ -924,12 +927,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         nameUnplaced={object => object.kind === 'zone' ? searchNames.unplaced.get(object.id) : undefined}
         describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'}
         onSelect={selectSearchLocation} /> : <p className="focus-project-lanes__empty"><span>No open locations or spatial objects match “{trimmedQuery}”.</span></p>) : null}
-      {!workfaceScan && trimmedQuery && activeSearchSegment === 'history' ? (historyOpen ? <FocusHistorySearch embedded search={historySearch} active={taskScanVisible} onClose={closeHistorySearch} /> : <div className="focus-search-history-view">
+      {!workfaceScan ? <FocusHistorySearch embedded={Boolean(trimmedQuery) && activeSearchSegment === 'history'} hidden={Boolean(trimmedQuery) && activeSearchSegment !== 'history'} search={historySearch} active={taskScanVisible} onClose={closeHistorySearch} /> : null}
+      {!workfaceScan && trimmedQuery && activeSearchSegment === 'history' ? <div className="focus-search-history-view" hidden={historyOpen}>
         <div className="focus-search-history-banner">
           <span>Search retained conversation text for “{trimmedQuery}”</span>
           <Button type="button" onClick={event => startHistorySearch(event.currentTarget)}>Search history</Button>
         </div>
-        {searchResult && searchNames && historySourcesCount > 0 ? <FocusSearchLocations embedded hideIssue query={trimmedQuery} sections="history" result={searchResult}
+        {searchResult && searchNames && historySourcesCount > 0 ? <FocusSearchLocations embedded hideIssue hidden={historyOpen} query={trimmedQuery} sections="history" result={searchResult}
           onCopyLink={copySearchLink}
           onRead={(source, trigger, name) => {
             historyOrigin.current = trigger
@@ -939,8 +943,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           nameSource={source => searchNames.sources.get(JSON.stringify([source.hostId, source.agentSessionId]))}
           describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'}
           onSelect={selectSearchLocation} /> : <p className="focus-project-lanes__empty"><span>No recorded conversation names match “{trimmedQuery}”. Search history to scan full conversation text.</span></p>}
-      </div>) : null}
-      {!workfaceScan && !trimmedQuery ? <FocusHistorySearch search={historySearch} active={taskScanVisible} onClose={closeHistorySearch} /> : null}
+      </div> : null}
       {!workfaceScan && !filtering && pmoAttention.length ? <button type="button" className="focus-pmo-attention" onClick={() => openMoteContext(pmoAttention[0]!)}><span className="focus-pmo-attention__identity"><SpaceObjectIcon kind="mote" name={moteIdentity.name} manualIcon={moteIdentity.icon} avatarWorkspaceId={moteIdentity.avatarWorkspaceId} avatarTopicId={moteIdentity.avatarTopicId} avatarObjectKey={moteIdentity.avatarObjectKey} /><span>Mote</span><strong>{moteIdentity.name}</strong><span>· {pmoAttention.length} to review</span></span><span>Open context</span></button> : null}
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? (!workfaceScan && (!trimmedQuery || activeSearchSegment === 'contexts') && <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div>) : <div className="global-board-columns" aria-label="Filtered Focus contexts" hidden={workfaceScan || (Boolean(trimmedQuery) && activeSearchSegment !== 'contexts')}>
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
@@ -950,8 +953,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
                 ? <FocusCreationConnections edges={cardRelations.edges} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">
               <span>No contexts match these local filters.</span>
-              {trimmedQuery && locationsMatchCount > 0 ? <button type="button" className="focus-project-lanes__clear" onClick={() => setManualSegment('locations')}>View {locationsMatchCount} {locationsMatchCount === 1 ? 'location' : 'locations'}</button> : null}
-              {trimmedQuery && historySegmentCount > 0 ? <button type="button" className="focus-project-lanes__clear" onClick={() => setManualSegment('history')}>View History ({historySegmentCount})</button> : null}
+              {trimmedQuery && locationsMatchCount > 0 ? <button type="button" className="focus-project-lanes__switch" onClick={() => setManualSegment('locations')}>View {locationsMatchCount} {locationsMatchCount === 1 ? 'location' : 'locations'}</button> : null}
+              {trimmedQuery && historySegmentCount > 0 ? <button type="button" className="focus-project-lanes__switch" onClick={() => setManualSegment('history')}>View History ({historySegmentCount})</button> : null}
               {filtering ? <button type="button" className="focus-project-lanes__clear" onClick={clearLocalFilters}>Clear filters</button> : null}
             </p> : null}
           </div></WorkbenchPresentationContext.Provider>

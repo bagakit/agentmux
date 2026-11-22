@@ -395,11 +395,16 @@
 .focus-search-result[data-focus-search-result='conversation'] > .focus-search-copy-link { grid-column: 3; }
 .focus-search-result__read.small-button { grid-column: 2; grid-row: 1; margin: 2px 0; }
 .focus-search-history-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.focus-search-history-view[hidden] { display: none; }
 .focus-search-history-banner { flex: none; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); background: var(--surface-1); color: var(--text-2); font-size: var(--fs-meta); }
+.focus-project-lanes__switch { margin-inline-start: var(--sp-2); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
+.focus-project-lanes__switch:hover { background: var(--surface-2); color: var(--text); }
+.focus-project-lanes__switch:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .focus-history-search {
   display: flex; flex: 0 1 auto; flex-direction: column; min-width: 0; min-height: 0; max-height: 60%;
   overflow: hidden; border-bottom: 1px solid var(--line); font-size: var(--fs-meta);
 }
+.focus-history-search[hidden] { display: none; }
 .focus-history-search--embedded { flex: 1 1 auto; max-height: none; border-bottom: 0; }
 .focus-history-search > header {
   display: flex; flex: none; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);

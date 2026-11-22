@@ -94,18 +94,18 @@ const Hit = memo(function Hit({ hit, query, scoped, open, onExpand, active }: { 
   </div> : null}
  </details>
 })
-export function FocusHistorySearch({ search, active = true, embedded = false, onClose }: { active?: boolean; embedded?: boolean; search: ReturnType<typeof useFocusHistorySearch>; onClose(): void }) {
+export function FocusHistorySearch({ search, active = true, embedded = false, hidden = false, onClose }: { active?: boolean; embedded?: boolean; hidden?: boolean; search: ReturnType<typeof useFocusHistorySearch>; onClose(): void }) {
  const { result } = search
  const heading = useRef<HTMLElement>(null)
  const open = Boolean(result)
- useLayoutEffect(() => { if (open) heading.current?.focus({ preventScroll: true }) }, [open])
+ useLayoutEffect(() => { if (open && !hidden) heading.current?.focus({ preventScroll: true }) }, [open, hidden])
  if (!result) return null
  const scoped = result.input.agentSessionId !== undefined
  const name = scoped ? result.label : 'Conversation search'
  const coverage = !result.confirmed ? 'source coverage unconfirmed' : result.remaining
   ? `${result.remaining} source ${result.remaining === 1 ? 'stream' : 'streams'} remaining`
   : `${result.completed} / ${result.total} source streams checked`
- return <section className={`focus-history-search${embedded ? ' focus-history-search--embedded' : ''}`} aria-label="History search results" aria-busy={result.loading} onKeyDown={event => {
+ return <section className={`focus-history-search${embedded ? ' focus-history-search--embedded' : ''}`} aria-label="History search results" aria-busy={result.loading} hidden={hidden} onKeyDown={event => {
   if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
   event.preventDefault(); event.stopPropagation(); onClose()
  }}>
