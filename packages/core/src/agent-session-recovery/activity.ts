@@ -56,10 +56,10 @@ export class RecoveryActivity {
       ...(supervision ? { phase: supervision.phase, attemptCount: supervision.attemptCount, attemptLimit: supervision.attemptLimit } : {}),
       ...(supervision?.process && supervision.process.run.runId === active.newRun?.runId ? { process: supervision.process.state } : {}),
       ...(nextActionAt === undefined ? {} : { nextActionAt }),
-      ...(active.recoveryDelivery ? { continuation: active.recoveryDelivery.phase } : {}),
+      ...(active.recoveryDelivery?.continuation.selected ? { continuation: active.recoveryDelivery.phase } : {}),
       ...(supervision?.observationError?.code || active.errorCode ? { errorCode: supervision?.observationError?.code ?? active.errorCode! } : {}),
-      contextConfirmed: Boolean(active.newRun && supervision?.contextEvidence?.run.runId === active.newRun.runId ||
-        active.newRun && active.recoveryDelivery?.context.newRun.runId === active.newRun.runId),
+      contextConfirmed: Boolean(active.newRun && supervision?.phase === 'settled' && supervision.reason === 'context-observed' &&
+        supervision.contextEvidence?.run.runId === active.newRun.runId),
       hasError: Boolean(active.error || active.errorCode || supervision?.observationError)
     }
     const fingerprint = JSON.stringify(entry)
