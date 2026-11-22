@@ -60,10 +60,6 @@ import type { RevealMailboxMessage } from '../lib/mailbox-message-navigation'
 import { useServiceNotices, type ServiceNoticeItem } from '../lib/use-service-notices'
 import { nativeBindingKey, nativeSourceUnconfirmed } from '../../../shared/agent-native-source'
 
-export type AgentComposerAvailability = {
-  disabled: boolean
-  placeholder: string
-}
 async function originalSkillsUnavailable(): Promise<import('@agentmux/core').AgentSkill[]> {
   throw new Error('The original Skills reader is unconfirmed. Refresh its original reading; your draft is kept.')
 }
@@ -172,14 +168,6 @@ function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined
   } : undefined
 }
 
-
-export function agentComposerAvailability(
-  session: SessionSnapshot | undefined,
-  forceDisabled = false
-): AgentComposerAvailability {
-  const mode = composerSubmitMode(session, forceDisabled)
-  return { disabled: !mode.canSubmit, placeholder: mode.placeholder }
-}
 
 /** Direct Session intent keeps its editor; logical Mote intent publishes to its permanent Host. */
 function SessionComposerSurface({ source, ...props }: AgentComposerProps & {
@@ -372,7 +360,7 @@ export function AgentSessionComposer({
   const reportError = useAppStore.getState().reportError
   // One decision answers three questions the old `availability + isWorking` pair conflated: can the user
   // type, does the surface permit a submit (true while working — that IS steer), and is the primary button
-  // Send or Stop. availability stays for other consumers; this component reads only submitMode.
+  // Send or Stop.
   const submitMode = source && !session
     ? { canType: true, canSubmit: false, primaryAction: 'send' as const, placeholder: 'Original Agent is unconfirmed. Your draft and file tools remain available.' }
     : composerSubmitMode(session, disabled || readOnly)

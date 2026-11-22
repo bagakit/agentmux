@@ -1,13 +1,13 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { browserAnnotationDisplayNumber, type BrowserAnnotation } from '../lib/browser-annotations'
-import { agentComposerAvailability } from './AgentSessionComposer'
+import { composerSubmitMode } from '../lib/composer-submit-mode'
 
 const ThemeActionCreateConversationIcon = semanticIconComponent('action.create-conversation')
 const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
-const ThemeActionSendIcon = semanticIconComponent('action.send')
+const ThemeActionAddToDraftIcon = semanticIconComponent('action.add-to-draft')
 
 
 export function BrowserAnnotationsPanel({
@@ -25,8 +25,9 @@ export function BrowserAnnotationsPanel({
   onClear(): void
   onAddToComposer(sessionId: string, annotations: BrowserAnnotation[]): void
 }) {
-  const eligibleAgents = agentSessions.filter((session) => !agentComposerAvailability(session).disabled)
+  const eligibleAgents = useMemo(() => agentSessions.filter((session) => composerSubmitMode(session).canType), [agentSessions])
   const [targetSessionId, setTargetSessionId] = useState('')
+  const target = eligibleAgents.find(session => session.id === targetSessionId)
   const currentAnnotations = annotations.filter((annotation) => (
     currentNavigationByBrowserId[annotation.browserId] === annotation.navigationId
   ))
@@ -38,7 +39,7 @@ export function BrowserAnnotationsPanel({
 
   return (
     <section className="browser-annotations" aria-label="Browser annotations">
-      <header><ThemeActionCreateConversationIcon size={14} /><span><strong>Element annotations</strong><small>Send current-page notes to an Agent.</small></span></header>
+      <header><ThemeActionCreateConversationIcon size={14} /><span><strong>Element annotations</strong><small>Add current-page notes to an Agent’s draft.</small></span></header>
       {annotations.length === 0 ? (
         <p>Select an element in a Browser tab, then add an annotation.</p>
       ) : (
@@ -72,10 +73,10 @@ export function BrowserAnnotationsPanel({
             <Button
               variant="primary"
               type="button"
-              disabled={!targetSessionId || currentAnnotations.length === 0}
-              onClick={() => onAddToComposer(targetSessionId, currentAnnotations)}
+              disabled={!target || currentAnnotations.length === 0}
+              onClick={() => { if (target) onAddToComposer(target.id, currentAnnotations) }}
             >
-              <ThemeActionSendIcon size={12} /> Add to Composer
+              <ThemeActionAddToDraftIcon size={12} /> Add to Composer
             </Button>
           </div>
         </div>

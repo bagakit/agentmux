@@ -6,7 +6,7 @@ import type { SessionSnapshot } from '../../../shared/contracts'
  * action Send or Stop", so a running Agent — which can be *both* steered and stopped — could only be
  * stopped.
  *
- * - `canType`     — is the textarea writable at all? Mirrors {@link agentComposerAvailability} item-for-item.
+ * - `canType`     — is the draft editable, including local insertions from other workfaces?
  * - `canSubmit`   — does the surface permit a submit attempt? True while `working`, so a mid-turn steer
  *                   goes out, and true while a request card is pending: the caller queues that submit
  *                   until the request ends instead of taking Send away. Whether the draft
@@ -33,9 +33,7 @@ export const SEND_AFTER_REQUEST_ENDS = 'Send after the Agent request ends'
 /**
  * Pure: a Session snapshot and a `forceDisabled` flag in, a decision out. No Store, no Electron, and no
  * `providerId` branching — a Provider's mid-turn readiness is Core's to enforce, not the renderer's to
- * guess. The disabled cases and their placeholders are kept identical to {@link agentComposerAvailability}
- * so the two never disagree about whether the Agent can take input; this only adds the submit/stop axis
- * that availability was never meant to answer.
+ * guess. An editable draft can outlive the original conversation's ability to accept a submission.
  */
 export function composerSubmitMode(
   session: ComposerSubmitTarget | undefined,
