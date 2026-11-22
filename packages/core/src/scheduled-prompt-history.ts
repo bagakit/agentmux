@@ -6,7 +6,7 @@ import { matchesScheduledInputSource, projectContinuousProgressInputFacts } from
 import { agentPromptInputId } from './agent-prompt-condition.js'
 import { AgentMuxError } from './errors.js'
 import { parsePromptSubmissionRecord } from './prompt-submission-record.js'
-import { parseScheduleRpcParams, scheduleEventLabelLimit, scheduleEventRecapLimit, scheduleHistoryPageSize, unconfirmedScheduleHistory, type ScheduleHistoryBucket, type ScheduleHistoryReading, type ScheduleHistoryQuery } from './public-rpc-schedules.js'
+import { createScheduleHistoryBuckets, parseScheduleRpcParams, scheduleEventRecapLimit, scheduleHistoryPageSize, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryQuery } from './public-rpc-schedules.js'
 import { rpcRecord } from './rpc-data.js'
 import type { AgentFuturePromptIntent, AgentPromptSubmissionRecord } from './types.js'
 
@@ -77,9 +77,7 @@ function page(request: ScheduledPromptHistoryRequest, owner: string, session: Ta
   const result: ScheduledPromptHistory = { coverage: intents.size === definitions.length ? 'recorded-inputs' : 'unconfirmed', entries: [],
     nextCursor: rows.length > limit ? cursor.next(rows[limit - 1]!.position) : null }
   const starts = query.bucketStarts
-  const buckets = new Map<number, ScheduleHistoryBucket>()
-  // Rows descend by original occurrence. Walk the supplied civil boundaries only once.
-  let bucketIndex = (starts?.length ?? 0) - 1
+  const grouped = starts && createScheduleHistoryBuckets(starts, query.to)
   for (const row of rows.slice(0, limit)) {
     const original = parsePromptSubmissionRecord(row.readRecord())
     const claim = original.admission, key = claim?.inputKey, futureIntent = claim?.futureIntent
@@ -92,20 +90,8 @@ function page(request: ScheduledPromptHistoryRequest, owner: string, session: Ta
     }
     const { delivery, nativeResult } = projectContinuousProgressInputFacts(original, claim, key)
     const input = claim.intent?.message?.userContent
-    if (starts) {
-      const originalLabel = input?.trimStart().slice(0, scheduleEventLabelLimit).split(/[\r\n\u2028\u2029]/u, 1)[0]?.trimEnd().replace(/[\uD800-\uDBFF]$/u, '') || null
-      const at = futureIntent.occurrenceAt
-      while (bucketIndex > 0 && at < starts[bucketIndex]!) bucketIndex--
-      const from = starts[bucketIndex]!
-      const bucket: ScheduleHistoryBucket = buckets.get(from) ?? { from, to: starts[bucketIndex + 1] ?? query.to, groups: [] }
-      const group = bucket.groups.find(group => group.delivery === delivery && group.nativeState === nativeResult.state)
-      if (group) {
-        group.count++
-        group.firstAt = at
-        if (group.originalLabel !== originalLabel) group.originalLabel = null
-      }
-      else bucket.groups.push({ delivery, nativeState: nativeResult.state, count: 1, originalLabel, firstAt: at, lastAt: at })
-      buckets.set(from, bucket)
+    if (grouped) {
+      grouped.add(futureIntent.occurrenceAt, delivery, nativeResult.state, input)
       continue
     }
     // Only the original user-facing input belongs in this authorized projection.
@@ -114,7 +100,7 @@ function page(request: ScheduledPromptHistoryRequest, owner: string, session: Ta
     result.entries.push({ operationId: agentPromptInputId(key), occurrenceAt: futureIntent.occurrenceAt, runId: original.run.runId, delivery, nativeResult,
       recap: input && excerpt ? { text: excerpt, truncated: input.length > excerpt.length } : null })
   }
-  if (starts) result.buckets = [...buckets.values()].reverse()
+  if (grouped) result.buckets = grouped.finish()
   return result
 }
 

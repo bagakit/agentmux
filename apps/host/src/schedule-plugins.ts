@@ -43,7 +43,7 @@ async function fetchCatalog(url: URL): Promise<string> {
   throw new Error('Schedule resource could not be retrieved')
 }
 
-function registerCatalog(registry: AgentMuxPluginRegistry, text: string): void {
+function registerCatalog(registry: AgentMuxPluginRegistry, text: string): string[] {
   const catalog: unknown = JSON.parse(text)
   if (!Array.isArray(catalog)) throw new Error('Expected a Schedule plugin array')
   const plugins = catalog.map(parseSchedulePluginContribution)
@@ -52,6 +52,7 @@ function registerCatalog(registry: AgentMuxPluginRegistry, text: string): void {
   const registered = new Set(registry.list().map(plugin => plugin.id))
   if (plugins.some(plugin => registered.has(plugin.id))) throw new Error('Schedule plugin ID is already registered')
   for (const plugin of plugins) registry.register(plugin)
+  return plugins.map(plugin => plugin.id)
 }
 
 async function saveCatalog(directory: string, path: string, content: string): Promise<void> {
@@ -65,60 +66,109 @@ async function saveCatalog(directory: string, path: string, content: string): Pr
   }
 }
 
-/** Materialize configured declarative contributions at the original Host. */
-export async function readSchedulePlugins(directory: string) {
+export type SchedulePlugins = {
+  registry: AgentMuxPluginRegistry
+  issues: string[]
+  coverage?: {
+    configConfirmed: boolean
+    sources: ReadonlyMap<string, string>
+    uncertain: ReadonlySet<string>
+    opaqueFailure: boolean
+    configurationChanged(): Promise<boolean>
+  }
+}
+
+async function readConfiguration(path: string): Promise<string | null | undefined> {
+  try { return await readFile(path, 'utf8') }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined }
+}
+
+function contributionEntries(text: string | null | undefined): unknown[] | undefined {
+  if (text === null) return []
+  if (text === undefined) return undefined
+  try {
+    const entries: unknown = JSON.parse(text)
+    return Array.isArray(entries) ? entries : undefined
+  } catch { return undefined }
+}
+
+function retainedConfiguration(text: string | null | undefined): { entries: unknown[]; origins: [string, string][] } | undefined {
+  if (typeof text !== 'string') return undefined
+  try {
+    const value = JSON.parse(text) as { entries: unknown; origins: unknown }
+    if (!Array.isArray(value?.entries) || !Array.isArray(value.origins) || !value.origins.every(
+      pair => Array.isArray(pair) && pair.length === 2 && pair.every(part => typeof part === 'string')
+    )) return undefined
+    return { entries: value.entries, origins: value.origins }
+  } catch { return undefined }
+}
+
+/** Read the configured sources and their last verified copies at the original Host. */
+export async function readSchedulePlugins(directory: string): Promise<SchedulePlugins> {
   const registry = createDefaultAgentMuxPluginRegistry()
   const issues: string[] = []
-  let entries: unknown
-  try {
-    entries = JSON.parse(await readFile(join(directory, 'schedule-plugins.json'), 'utf8'))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      issues.push('The Host could not read schedule-plugins.json. Check the plugin configuration and refresh the catalog.')
-    return { registry, issues }
-  }
-  if (!Array.isArray(entries)) {
-    issues.push('schedule-plugins.json must be an array of Schedule plugins or HTTPS resources.')
-    return { registry, issues }
-  }
+  const cache = join(directory, 'schedule-resource-cache')
+  const configPath = join(directory, 'schedule-plugins.json'), copyPath = join(cache, 'configuration.json')
+  const current = await readConfiguration(configPath)
+  const live = contributionEntries(current)
+  const retainedText = await readConfiguration(copyPath)
+  const retained = retainedConfiguration(retainedText)
+  const entries = live ?? retained?.entries ?? []
+  if (!live) issues.push('The original Schedule plugin configuration is unconfirmed. Check schedule-plugins.json and refresh the catalog.')
 
+  const sources = new Map(retained?.origins), uncertain = new Set<string>()
+  let opaqueFailure = false
   const remotes = new Map<string, { label: string; reading: Promise<string | undefined> }>()
   for (const [index, entry] of entries.entries()) {
     const label = `Schedule entry ${index + 1}`
     try {
       if (entry && typeof entry === 'object' && Object.hasOwn(entry, 'url') && Object.keys(entry).length === 1) {
-        const url = httpsUrl(entry.url)
+        const url = httpsUrl((entry as { url: unknown }).url)
         if (!remotes.has(url.href)) remotes.set(url.href, { label, reading: fetchCatalog(url).catch(() => undefined) })
       } else {
-        registry.register(parseSchedulePluginContribution(entry))
+        const plugin = parseSchedulePluginContribution(entry)
+        registry.register(plugin)
+        sources.set(plugin.id, 'local:' + plugin.id)
       }
     } catch {
+      const id = entry && typeof entry === 'object' && 'id' in entry && typeof entry.id === 'string' ? entry.id : undefined
+      if (id) { sources.set(id, 'local:' + id); uncertain.add('local:' + id) }
+      else opaqueFailure = true
       issues.push(`${label} could not be registered. Check schedule-plugins.json and refresh the catalog.`)
     }
   }
 
-  const cache = join(directory, 'schedule-resource-cache')
   for (const [url, { label, reading }] of remotes) {
-    const path = join(cache, createHash('sha256').update(url).digest('hex') + '.json')
-    let content = await reading
-    if (content !== undefined) {
+    const key = createHash('sha256').update(url).digest('hex')
+    const path = join(cache, key + '.json'), source = 'https:' + key
+    const previous = await readConfiguration(path)
+    const content = await reading
+    try {
+      if (content === undefined) throw new Error('Schedule resource is unavailable')
+      for (const id of registerCatalog(registry, content)) sources.set(id, source)
+      if (content !== previous) {
+        try { await saveCatalog(cache, path, content) }
+        catch { issues.push(`${label} loaded, but its offline copy could not be saved. Check Host storage and refresh the catalog.`) }
+      }
+    } catch {
+      uncertain.add(source)
       try {
-        registerCatalog(registry, content)
+        if (typeof previous !== 'string') throw new Error('No confirmed Schedule copy')
+        for (const id of registerCatalog(registry, previous)) sources.set(id, source)
+        issues.push(`${label} could not be refreshed. Showing its last confirmed definitions. Check the HTTPS resource and refresh the catalog.`)
       } catch {
-        content = undefined
+        opaqueFailure = true
+        issues.push(`${label} could not be refreshed. Check the HTTPS resource and refresh the catalog.`)
       }
     }
-    if (content !== undefined) {
-      try { await saveCatalog(cache, path, content) }
-      catch { issues.push(`${label} loaded, but its offline copy could not be saved. Check Host storage and refresh the catalog.`) }
-      continue
-    }
-    try {
-      registerCatalog(registry, await readFile(path, 'utf8'))
-      issues.push(`${label} could not be refreshed. Showing its last confirmed definitions. Check the HTTPS resource and refresh the catalog.`)
-    } catch {
-      issues.push(`${label} could not be refreshed. Check the HTTPS resource and refresh the catalog.`)
+  }
+  if (live && (live.length || retained)) {
+    const copy = JSON.stringify({ entries: live, origins: [...sources] })
+    if (copy !== retainedText) {
+      try { await saveCatalog(cache, copyPath, copy) }
+      catch { issues.push('The Schedule configuration loaded, but its offline copy could not be saved.') }
     }
   }
-  return { registry, issues }
+  return { registry, issues, coverage: { configConfirmed: live !== undefined, sources, uncertain, opaqueFailure,
+    configurationChanged: async () => await readConfiguration(configPath) !== current } }
 }

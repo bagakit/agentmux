@@ -86,6 +86,29 @@ export type ScheduleHistoryGroup = {
   lastAt: number
 }
 export type ScheduleHistoryBucket = { from: number; to: number; groups: ScheduleHistoryGroup[] }
+/** Aggregate one descending page of original receipts using the caller's civil boundaries. */
+export function createScheduleHistoryBuckets(starts: readonly number[], to: number) {
+  const buckets = new Map<number, ScheduleHistoryBucket>()
+  let bucketIndex = starts.length - 1
+  return {
+    add(at: number, delivery: ScheduleHistoryGroup['delivery'], nativeState: ScheduleHistoryGroup['nativeState'], input?: string) {
+      const originalLabel = input?.trimStart().slice(0, scheduleEventLabelLimit).split(/[\r\n\u2028\u2029]/u, 1)[0]?.trimEnd().replace(/[\uD800-\uDBFF]$/u, '') || null
+      while (bucketIndex > 0 && at < starts[bucketIndex]!) bucketIndex--
+      const from = starts[bucketIndex]!
+      const bucket: ScheduleHistoryBucket = buckets.get(from) ?? { from, to: starts[bucketIndex + 1] ?? to, groups: [] }
+      const group = bucket.groups.find(group => group.delivery === delivery && group.nativeState === nativeState)
+      if (group) {
+        group.count++
+        group.firstAt = at
+        if (group.originalLabel !== originalLabel) group.originalLabel = null
+      }
+      else bucket.groups.push({ delivery, nativeState, count: 1, originalLabel, firstAt: at, lastAt: at })
+      buckets.set(from, bucket)
+    },
+    finish: () => [...buckets.values()].reverse()
+  }
+}
+
 export type SchedulePublicationBucket = { from: number; to: number; count: number; firstAt: number; lastAt: number }
 export type ScheduleHistoryPage = Pick<ScheduleHistoryQuery, 'scheduleId' | 'from' | 'to'> & {
   executionScope: 'connected-host'

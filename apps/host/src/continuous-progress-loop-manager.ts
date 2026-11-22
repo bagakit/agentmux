@@ -22,7 +22,8 @@ import { matchesScheduleList, type MoteScheduleScope, scheduleRequestDigest, typ
 import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
 import type { createHostMoteMainReader } from './mote-dialogue.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
-import { createDefaultAgentMuxPluginRegistry, scheduleMatchesSubscription, type AgentMuxPluginRegistry } from '@agentmux/core'
+import { createDefaultAgentMuxPluginRegistry, scheduleMatchesSubscription } from '@agentmux/core'
+import type { SchedulePlugins } from './schedule-plugins.js'
 
 export type LoopTickOutcome = 'sent' | 'skipped' | 'unknown' | 'not-applied'
 export type LoopTickHandler = (loop: ContinuousProgressLoop, operationId: string, isCurrent: () => boolean, signal: AbortSignal, onDispatch?: () => void, authority?: AgentMuxRpcCallContext) => Promise<LoopTickOutcome>
@@ -93,12 +94,14 @@ export type MaintenanceSourceDecision = { action: 'continue' } | { action: 'paus
 export const MAINTENANCE_RETRY_MS = 1_000, MAINTENANCE_RETRY_LIMIT_MS = 60_000
 /** Background maintenance runs beside due occurrences. Its owner joins only exact in-flight targets; `now` is the scheduler's own clock. */
 export type MaintenanceSourceOwner = { maintain(now: number, signal: AbortSignal): Promise<void>; qualify(loop: ContinuousProgressLoop): Promise<MaintenanceSourceDecision> }
-type SchedulePlugins = { registry: AgentMuxPluginRegistry; issues: string[] }
+const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
+const SCHEDULE_CATALOG_REFRESH_MS = 60_000
 
 /** Host owner: scheduler and durable store stay together; renderer only observes results. */
 export class ContinuousProgressLoopManager {
   private schedulePlugins: SchedulePlugins | undefined
   private schedulePluginRefresh: Promise<SchedulePlugins> | undefined
+  private schedulePluginsObservedAt = 0
   private maintenanceOwner: MaintenanceSourceOwner | undefined
   private moteWorkOwner: MoteWorkOwner | undefined
   private moteScheduleScope: ((target: MotePreferencesTarget) => Promise<Omit<Extract<MoteScheduleScope, { status: 'confirmed' }>, 'status'>>) | undefined
@@ -135,7 +138,7 @@ export class ContinuousProgressLoopManager {
   private readonly goalLoops = new Map<string, Set<string>>()
   private goalRevision = -1
   constructor(private readonly store: ContinuousProgressLoopStore, private readonly onTick: LoopTickHandler, private readonly now: (() => number) = Date.now, private readonly observe: LoopObservationProvider, private readonly futureInputs?: FutureProgressInputOwner, goals?: GoalProgressOwner,
-    private readonly readPlugins: () => Promise<SchedulePlugins> = async () => ({ registry: createDefaultAgentMuxPluginRegistry(), issues: [] })) {
+    private readonly readPlugins: () => Promise<SchedulePlugins> = async () => ({ registry: officialSchedulePlugins, issues: [] })) {
     this.scheduler = new ContinuousProgressScheduler({ now })
     if (goals) this.setGoalOwner(goals)
   }
@@ -766,8 +769,40 @@ export class ContinuousProgressLoopManager {
     if (!refresh && this.schedulePlugins) return this.schedulePlugins
     return this.schedulePluginRefresh ??= this.readPlugins().then(plugins => {
       this.schedulePlugins = plugins
+      this.schedulePluginsObservedAt = this.now()
       return plugins
     }).finally(() => { this.schedulePluginRefresh = undefined })
+  }
+
+  private async currentSchedulePluginCatalog(): Promise<SchedulePlugins> {
+    const plugins = await this.getSchedulePlugins()
+    if (this.schedulePluginRefresh) return await this.schedulePluginRefresh
+    if (plugins.coverage && (this.now() - this.schedulePluginsObservedAt >= SCHEDULE_CATALOG_REFRESH_MS ||
+        await plugins.coverage.configurationChanged())) return await this.getSchedulePlugins(true)
+    return plugins
+  }
+
+  private async offeredScheduleDefinition(reference: ScheduleParamsMap['schedule.subscribe']['definition']) {
+    const official = officialSchedulePlugins.scheduleDefinition(reference)
+    if (official) return official
+    const plugins = await this.currentSchedulePluginCatalog()
+    return plugins.coverage?.configConfirmed === false ? undefined : plugins.registry.scheduleDefinition(reference)
+  }
+
+  private async subscriptionSource(loop: ContinuousProgressLoop): Promise<MaintenanceSourceDecision> {
+    const definition = loop.subscription!.definition
+    if (definition.source === 'official') {
+      if (officialSchedulePlugins.scheduleDefinition(definition.reference)) return { action: 'continue' }
+    } else {
+      const plugins = await this.currentSchedulePluginCatalog()
+      const { coverage } = plugins
+      if (coverage?.configConfirmed !== false && plugins.registry.scheduleDefinition(definition.reference))
+        return { action: 'continue' }
+      const origin = coverage?.sources.get(definition.reference.pluginId)
+      if (coverage ? !coverage.configConfirmed || (origin ? coverage.uncertain.has(origin) : coverage.opaqueFailure) : plugins.issues.length > 0)
+        return { action: 'defer', reason: 'The original Schedule plugin could not be confirmed. Check its Host catalog. The original occurrence is retained.' }
+    }
+    return { action: 'pause', reason: 'The original Schedule definition is unavailable. Restore its exact plugin version and resume this subscription.' }
   }
 
   private async scheduleMutation<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -795,7 +830,7 @@ export class ContinuousProgressLoopManager {
     try {
       const owner = this.moteWorkOwner
       result = await awaitUntilCancelled(async () => work
-        ? work.kind === 'internal' ? this.moteThreads?.readHistory(query) : owner?.readHistory(work, query, loop.lastMotePublication)
+        ? work.kind === 'internal' ? this.moteThreads?.readHistory(query, signal) : owner?.readHistory(work, query, loop.lastMotePublication)
         : this.futureInputs?.readHistory?.(loop, query, context), signal)
     } catch (error) {
       signal.throwIfAborted()
@@ -913,8 +948,7 @@ export class ContinuousProgressLoopManager {
           if (!scheduleMatchesSubscription(existing, request)) throw new AgentMuxError('This operation belongs to another arrangement or definition. Inspect the original operation.', 'SCHEDULE_OPERATION_CONFLICT')
           return { ...scope, schedule: await this.finishScheduleCreation(existing.loopId, context), diskDurability: 'confirmed' } as ScheduleResultMap[M]
         }
-        const { registry } = await this.getSchedulePlugins()
-        const definition = registry.scheduleDefinition(request.definition)
+        const definition = await this.offeredScheduleDefinition(request.definition)
         if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable. Read the Host catalog again. Existing arrangements and Agents are retained.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
         this.assertSubscribableDefinition(definition.entry)
         subscription = { definition: definition.entry, requestDigest: continuousProgressRequestDigest(request) }
@@ -1014,8 +1048,7 @@ export class ContinuousProgressLoopManager {
     let prompt: string, timing: AgentScheduleTiming
     let subscription: ContinuousProgressLoop['subscription']
     if ('definition' in request) {
-      const { registry } = await this.getSchedulePlugins()
-      const definition = registry.scheduleDefinition(request.definition)
+      const definition = await this.offeredScheduleDefinition(request.definition)
       if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
       this.assertSubscribableDefinition(definition.entry)
       prompt = definition.prompt
@@ -1446,30 +1479,43 @@ export class ContinuousProgressLoopManager {
     const preparingCurrent = () => this.running && !controller.signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
     if (loop.managedSource && !await this.admitMaintenance(loop, checkAt, controller.signal, preparingCurrent)) return
     if (loop.subscription && !loop.pendingCompletion) {
-      const { registry, issues } = await this.getSchedulePlugins()
+      const source = await this.subscriptionSource(loop)
       if (!preparingCurrent()) return
-      if (!registry.scheduleDefinition(loop.subscription.definition.reference)) {
-        const reason = issues.length
-          ? 'The original Schedule plugin could not be confirmed. Check the Host catalog. The original occurrence is retained.'
-          : 'The original Schedule definition is unavailable. Restore its exact plugin version and resume this subscription.'
-        if (!issues.length) this.pauseWithReason(loopId, 'source-changed')
-        if (loop.lastDecision !== reason || !issues.length) {
-          this.patch(loopId, { lastDecision: reason })
-          await this.persist(loopId)
+      if (source.action !== 'continue') {
+        if (source.action === 'pause') await this.pauseForSource(loop, source)
+        else {
+          this.deferCheck(loopId, checkAt)
+          if (loop.lastDecision !== source.reason) {
+            this.patch(loopId, { lastDecision: source.reason })
+            await this.persist(loopId)
+          }
         }
         return
       }
     }
     if (!preparingCurrent()) return
+    const latestAt = (current: ContinuousProgressLoop) => current.calendar
+      ? latestCalendarOccurrence(current.calendar, current.nextCheckAt, checkAt)
+      : current.everyMs !== undefined ? latestIntervalOccurrence(current.nextCheckAt, checkAt, current.everyMs) : current.nextCheckAt
     const refreshLatest = () => {
       const current = this.require(loopId)
       if (current.pendingCompletion) return
-      const latest = current.calendar ? latestCalendarOccurrence(current.calendar, current.nextCheckAt, checkAt)
-        : current.everyMs !== undefined ? latestIntervalOccurrence(current.nextCheckAt, checkAt, current.everyMs) : current.nextCheckAt
+      const latest = latestAt(current)
       if (latest !== current.nextCheckAt) this.patch(loopId, { nextCheckAt: latest, lastDecision: 'Missed older occurrences; only the latest due occurrence is eligible.' })
     }
     if (now === undefined) checkAt = Math.max(checkAt, this.now())
-    refreshLatest()
+    if (loop.pendingCompletion && loop.moteWork?.kind === 'internal') {
+      const latest = latestAt(loop)
+      if (latest > loop.nextCheckAt && this.moteThreads?.hasUnpreparedOccurrence(loop.moteWork, loopId, loop.nextCheckAt)) {
+        const source = loop.subscription ? await this.subscriptionSource(loop) : { action: 'continue' }
+        if (!preparingCurrent()) return
+        if (source.action === 'continue') {
+          const { pendingCompletion: _preparation, ...unprepared } = loop
+          this.scheduler.replace(loopId, { ...unprepared, nextCheckAt: latest, lastOutcome: 'skipped',
+            lastDecision: 'Missed unprepared occurrences; only the latest due occurrence is eligible.' })
+        }
+      }
+    } else refreshLatest()
     if (loop.moteWork) return await this.runMoteWork(this.require(loopId), checkAt, deliveryState)
     // A read-only probe can avoid a durable claim only for confirmed busy input.
     // Everything else still follows the original claim and final admission fence.
@@ -1705,6 +1751,15 @@ export class ContinuousProgressLoopManager {
           this.require(loopId).pendingCompletion?.operationId !== operationId) throw new AgentMuxError(
         'This original Mote occurrence is no longer active.', 'CONTROL_REQUEST_CONFLICT')
     }
+    let sourceDecision: Exclude<MaintenanceSourceDecision, { action: 'continue' }> | undefined
+    const authorizeNewInput = loop.subscription ? async () => {
+      const source = await this.subscriptionSource(loop)
+      await assertCurrent()
+      if (source.action !== 'continue') {
+        sourceDecision = source
+        throw new AgentMuxError(source.reason, 'SCHEDULE_DEFINITION_UNAVAILABLE')
+      }
+    } : undefined
     this.patch(loopId, { pendingCompletion: { id: operationId, operationId }, lastTickId: operationId, lastTickAt: checkAt })
     await this.saveLoops()
     try {
@@ -1712,7 +1767,7 @@ export class ContinuousProgressLoopManager {
       delivery.inputStarted = true
       const occurrence = { scheduleId: loopId, occurrenceAt, operationId, ...(loop.lastMotePublication ? { previous: loop.lastMotePublication } : {}) }
       const publication = moteWork.kind === 'internal'
-        ? await threads!.dispatch(moteWork, loop.prompt, occurrence, assertCurrent, Boolean(loop.subscription), loop.workspacePath)
+        ? await threads!.dispatch(moteWork, loop.prompt, occurrence, assertCurrent, Boolean(loop.subscription), loop.workspacePath, authorizeNewInput)
         : await owner!.dispatch(moteWork, loop.prompt, occurrence, assertCurrent)
       const { pendingCompletion: _, ...settled } = this.require(loopId)
       const status = settled.status
@@ -1725,7 +1780,11 @@ export class ContinuousProgressLoopManager {
     } catch (error) {
       const current = this.require(loopId)
       const lastDecision = error instanceof Error ? error.message : String(error)
-      if (moteWork.kind === 'internal' && error instanceof AutomaticInputNotDispatchedError && current.status === 'active') {
+      if (sourceDecision && current.status === 'active') {
+        if (sourceDecision.action === 'pause') this.pauseWithReason(loopId, 'source-changed')
+        else this.deferCheck(loopId, checkAt)
+        this.patch(loopId, { lastDecision: sourceDecision.reason })
+      } else if (moteWork.kind === 'internal' && error instanceof AutomaticInputNotDispatchedError && current.status === 'active') {
         const { pendingCompletion: _, ...settled } = current
         const { lastOccurrenceAt } = settled
         this.completeScheduledOccurrence(settled, occurrenceAt, checkAt)
