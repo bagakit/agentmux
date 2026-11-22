@@ -53,6 +53,8 @@ Focus 卡片、Agents 列表与 Agent Region 的右键／More 沿同一共享 Ag
 
 Conversation history 与 Session details 相邻；其后先是派生动作组（Take over、Fork current conversation、Pass on experience，再按保存顺序列用户动作，末尾以低强调的 Customize… 进入设置），再是会话生命周期组（Restart Session、Stop Agent），Stop 位于该组末项并保留原确认与后果说明。官方动作各用自己的语义图标，用户动作共用自定义派生图标；两组之间仅一条分隔。首层优先常用动作，长说明、连接设置与维护等低频内容按需收纳，不为每项扩展增加常驻组头或把菜单拉成整页资料。分组之间仅作必要分隔，不为实现片段插入横线或叠加分隔线两侧与组内的重复留白；原始 ID、目录与原生来源不支配首层宽度和高度。具体能力与扩展边界只见[共享菜单行为](../behavior/agent-capabilities-and-messaging.md#共享-agent-菜单)。Focus 顶栏的 Tab 操作入口沿[Focus 操作栏](focus-context.md#操作栏与原工作面)表达不同作用域。
 
+Take over 与 Pass on experience 使用同一张 Derived 页面样式。顶部展示原 Agent 与去向，随后是动作标题、当前步骤和统一的关闭入口；正文承载各自的选择、审阅和回执。启动新 Agent 的控件标作 Executor，进入已创建的 Agent 使用会话名称或角色。
+
 终端正文右键先呈现紧凑的 Copy、Paste、Select all、Find 等正文工具，命中的路径、选区提示与输出操作就近可读，再衔接相关 Agent／Region 动作；常用复制与原生上下文的视觉优先级高于会话维护，不机械复刻 More 的整份顺序与内容密度。双列正文工具保每格自己的图标与文字，首列图标沿普通菜单项的图标列起排，文字基线、行距与后续菜单一致；不为工具块另设一套左右内边距，也不把双列文字工具强行改成无文字图标行。共享能力不依靠另一个终端菜单覆盖，终端专属工具也不常驻到 More。身份摘要、组名与分隔保持克制，不把正文右键变成第二份 Agent 管理面。实际目标、只读与未知资格及原动作后果沿[行为合同](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
 
 分屏与排列直接在一级菜单呈现下节的 `New region`、`Layout` 共享两行控件与说明，不再经过 `Split and layout` 子菜单。复制对象链接同样留在一级，用一行紧凑图标动作表达准确的 `Copy Agent Link`、`Copy Region Link`，复用共享行的对齐、命中区、hover／键盘说明和完整可访问名称；它们复制既有 amux 对象链接，不另造 ID 格式或用显示名替代身份。常用动作尽量扁平，可变多目标选择、低频资料、连接设置与维护通过清楚入口按需展开；Check native source、Refresh observation 及其检查状态与失败提示在原维护入口可读可操作，不常驻铺开长说明。详情面保留完整 Session、Host、cwd、原生来源、观察原因、候选与原确认，字段可换行阅读；来源异常继续在原 Header 明确可辨。候选审阅、取消或确认替换详情行时，键盘焦点留在原详情子菜单，继续可选择下一动作。主菜单和子菜单受实际窗口约束，鼠标路径连续，键盘、触控及返回焦点沿原菜单协议；以共享紧凑工具行和按需内容控制首层高度，不用长列表、多层嵌套或裁切换密度。业务与身份边界见[Agent Region 关闭与身份入口](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
