@@ -136,7 +136,7 @@ it('public create retains after-replace directory sync uncertainty for the same 
     directoryDurability.failure = null
     const confirmed = await f.service.call('agent.progress.create', input, context)
     expect(confirmed).toMatchObject({ diskDurability: 'confirmed', loop: { loopId: first.loopId, status: 'paused', creationOperationId: input.operationId, prompt: input.prompt } })
-    expect(directoryDurability.fileSyncs).toBe(1); expect(directoryDurability.renames).toBe(1)
+    expect(directoryDurability.fileSyncs).toBe(2); expect(directoryDurability.renames).toBe(1)
     expect(directoryDurability.directorySyncs).toBe(3); expect(directoryDurability.confirmedDirectorySyncs).toBe(1); expect(directoryDurability.directoryCloses).toBe(3)
     expect(await independentlyReadLoops(f.root, 'directory-sync')).toEqual([confirmed.loop])
     expect(f.statusAgent).toHaveBeenCalledTimes(1); expect(f.submitAgentPrompt).not.toHaveBeenCalled()

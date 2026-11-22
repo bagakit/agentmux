@@ -39,6 +39,21 @@ describe('ContinuousProgressLoopStore', () => {
     } finally { await rm(dir, { recursive: true, force: true }) }
   })
 
+  it('keeps a confirmed store identity when the original JSON reappears at its live address', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
+    try {
+      const path = join(dir, 'loops.json'), store = new ContinuousProgressLoopStore(path)
+      const original = JSON.stringify([loop('old')])
+      await writeFile(path, original)
+      await store.save([loop('new')])
+      await writeFile(path, original)
+      const reopened = new ContinuousProgressLoopStore(path)
+      await expect(reopened.load()).rejects.toThrow('missing or was replaced')
+      await expect(reopened.save([loop('unrelated')])).rejects.toThrow()
+      expect(await readFile(path, 'utf8')).toBe(original)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  })
+
   it('preserves the exact source when import cannot confirm unique identities', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agentmux-loop-'))
     try {
