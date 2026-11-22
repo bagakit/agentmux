@@ -21,7 +21,7 @@ async function host() {
   return { root, path, user, saved: async () => JSON.parse((await user.read())!) }
 }
 async function fixture(importOld = false,
-  heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts'; enter: () => void; release: Promise<void> },
+  heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts' | 'agentBookmarks'; enter: () => void; release: Promise<void> },
   values = auxiliaryUserValues()) {
   const f = await host()
   const { api } = await import('../src/renderer/src/lib/api')
@@ -105,8 +105,12 @@ async function coldLauncher() {
 it('actual root and all five consumers import exact original bytes into the same native document', async () => {
   const f = await fixture(true)
   const { GlobalGoalPatrolControl } = await import('../src/renderer/src/components/GlobalGoalPatrolControl')
-  await render(h(GlobalGoalPatrolControl))
-  await vi.waitFor(() => expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation'))
+  const { AgentInformationPreviewHost } = await import('../src/renderer/src/components/AgentInformationPreview')
+  await render(h('div', null, h(GlobalGoalPatrolControl), h(AgentInformationPreviewHost)))
+  await act(async () => {
+    await vi.waitFor(() => expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation'))
+    await vi.waitFor(() => expect(f.bookmarks.agentBookmarks.get().bookmarks[0]?.excerpt).toBe('Original protected excerpt'))
+  })
   expect(await f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
   expect((await f.saved()).desktopFragments).toEqual(f.values.fragments)
   for (const key of Object.keys(f.values.legacy)) expect(localStorage.getItem(key)).toBeNull()
@@ -277,6 +281,70 @@ it('actual bookmark retry reopens the same failed native read and merges current
   expect(agentBookmarks.get().bookmarks.map(item => item.agentSessionId)).toEqual(['original-retained-agent', 'new-user-pin'])
   expect(agentBookmarks.get().persistenceIssue).toBeNull()
   expect(JSON.parse((await f.saved()).desktopFragments.agentBookmarks).bookmarks).toHaveLength(2)
+})
+
+it('bookmark recovery is independent of opening the workbench and keeps exact early edits', async () => {
+  const entered = barrier(), release = barrier(), values = auxiliaryUserValues()
+  const [source] = JSON.parse(values.fragments.agentBookmarks).bookmarks
+  const retained = (agentSessionId: string) => ({ ...source, agentSessionId, key: JSON.stringify(['local', agentSessionId]) })
+  const original = retained('original-agent'), moved = retained('moved-agent'), closed = retained('closed-agent')
+  values.fragments.agentBookmarks = JSON.stringify({ version: 1, bookmarks: [original, moved, closed, source] })
+  const startup = fixture(false, { name: 'agentBookmarks', enter: entered.resolve, release: release.promise }, values)
+  try {
+    const phase = await Promise.race([startup.then(() => 'workbench'), entered.promise.then(() => 'bookmarks')])
+    expect(phase, 'bookmarks must not block original workbench startup').toBe('workbench')
+    const f = await startup
+    expect(f.store.getState().loading).toBe(false)
+    expect(f.store.getState().activeWorkspaceId).toBe(f.config.workspaces[0].id)
+    const { AgentInformationPreviewHost } = await import('../src/renderer/src/components/AgentInformationPreview')
+    const { agentInformationPreview } = await import('../src/renderer/src/lib/agent-information-preview')
+    const { agentContextForSession } = await import('../src/renderer/src/lib/focus-context')
+    const surface = await render(h('section', null, h('input', { 'aria-label': 'Original input' }), h(AgentInformationPreviewHost)))
+    await entered.promise
+    expect(surface.querySelector('.agent-bookmarks-issue')).toBeNull()
+    const input = surface.querySelector('input')!, anchor = surface.ownerDocument.createElement('button')
+    surface.append(anchor)
+    const context = { ...agentContextForSession(f.session, undefined, 'Original Agent', undefined, null),
+      recap: { text: 'Reading while recovery is pending', source: 'Last assistant message', origin: 'timeline' as const } }
+    await act(async () => agentInformationPreview.show({ token: {}, id: 'early-original-reading', anchor, context, enterReading: false,
+      keepOpen() {}, openWorkface() {}, restoreFocus() {} }))
+    const reader = document.querySelector<HTMLElement>('.agent-information-reader')!
+    expect(reader.textContent).toContain('Reading while recovery is pending')
+    const held = reader.querySelector<HTMLElement>('.agent-information-reader__reading')!
+    await act(async () => {
+      held.scrollTop = 37
+      reader.querySelector<HTMLButtonElement>('button[aria-label="Pin Agent bookmark"]')!.click()
+    })
+    expect(held.textContent).toContain('Reading while recovery is pending')
+    const bookmarks = f.bookmarks.agentBookmarks, changedBounds = { x: 115, y: 140, width: 390, height: 320 }
+    const pendingBounds = { x: 10, y: 12, width: 470, height: 450 }
+    const pin = (agentSessionId: string) => bookmarks.pin({ hostId: 'local', agentSessionId, presentationId: 'current-placement',
+      label: 'New visible reading', workspaceName: 'Original', bounds: pendingBounds })
+    await act(async () => {
+      pin(moved.agentSessionId); bookmarks.setBounds(moved.key, changedBounds)
+      bookmarks.remove(closed.key); pin('new-agent')
+      input.value = 'Original input in use'; input.focus()
+    })
+    expect((await f.saved()).desktopFragments.agentBookmarks).toBe(values.fragments.agentBookmarks)
+    await act(async () => release.resolve())
+    await vi.waitFor(() => {
+      const saved = bookmarks.get().bookmarks
+      expect(saved.find(item => item.key === original.key)?.bounds).toEqual(original.bounds)
+      expect(saved.find(item => item.key === original.key)?.presentationId).toBe(original.presentationId)
+      expect(saved.find(item => item.key === moved.key)).toEqual({ ...moved, bounds: changedBounds })
+      expect(saved.find(item => item.key === closed.key)).toBeUndefined()
+      expect(saved.find(item => item.agentSessionId === 'new-agent')?.bounds).toEqual(pendingBounds)
+      expect(saved.find(item => item.key === source.key)).toEqual(source)
+    })
+    const reading = [...document.querySelectorAll<HTMLElement>('.agent-information-reader')].find(node => node.dataset.bookmarkKey === original.key)
+    expect(reading).toBe(reader); expect(held.textContent).toContain('Reading while recovery is pending')
+    expect(held.scrollTop).toBe(37)
+    expect(document.activeElement).toBe(input); expect(input.value).toBe('Original input in use')
+    await vi.waitFor(async () => {
+      expect(JSON.parse((await f.saved()).desktopFragments.agentBookmarks).bookmarks).toEqual(bookmarks.get().bookmarks)
+    })
+    await f.prepareRendererUpdate('quit')
+  } finally { release.resolve(); await startup.catch(() => undefined) }
 })
 
 it('a repaired original native fragment can be reread in place without replacing current root or neighboring data', async () => {
