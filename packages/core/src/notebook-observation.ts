@@ -7,11 +7,12 @@ import type { NotebookResolveParams, NotebookResolveResult } from './note-links.
 import { parseNoteWikiQuery } from './note-links.js'
 import { parseNoteProvenanceSnapshot, noteProvenanceResourceKey, type NoteProvenanceSnapshot } from './note-provenance.js'
 import { fileUploadRevision } from './public-rpc-files.js'
+import { readNoteMarkdownHeader } from './note-format.js'
 export type NoteBlockForwarding = { blockId: string; includeBlockId: string; noteId: string }
 
 /** Original file observations, never another Note body or relationship store. */
 export type NoteContentObservation = { noteId: string; resource: NoteResource; libraryId?: string | null; kind?: 'shared-block'; fileIdentity?: 'confirmed' | 'unknown' | 'ambiguous' } & (
-  | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot }
+  | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot; relocatedFrom?: NoteResource }
   | { status: 'missing' | 'unknown' | 'invalid' | 'identity-mismatch'; message: string; revision?: string; actualNoteId?: string })
 export type NoteContentMetadata = NoteContentObservation extends infer O ? O extends NoteContentObservation ? Omit<O, 'content' | 'noteProvenance' | 'libraryId'> : never : never
 export type NotebookGraphParams = { notebookId?: string; noteId?: string; maxBytes?: number }
@@ -66,9 +67,18 @@ export function resolveObservedNoteBlock(sources: readonly { noteId: string; act
     current = { noteId: forward.noteId, blockId: current.blockId }
   }
 }
-/** Catalog entries pin exact resources. Unregistered shared bytes come from the original Files discovery owner; unknown observations contain no body. */
+const sameNoteWorkspace = (a: NoteResource, b: NoteResource): boolean =>
+  a.hostId === b.hostId && a.workspaceId === b.workspaceId && a.workspacePath === b.workspacePath
+
+/** Validate a content receipt against the exact catalog used for the read. */
 export function noteContentInCatalogScope(state: NotebookState, observation: NoteContentObservation): boolean {
   const page = state.pages[observation.noteId]
+  if (observation.status === 'read' && observation.relocatedFrom) {
+    const target = noteProvenanceResourceKey(observation.resource)
+    return Boolean(page && noteProvenanceResourceKey(page.resource) === noteProvenanceResourceKey(observation.relocatedFrom) &&
+      sameNoteWorkspace(page.resource, observation.resource) && page.resource.path !== observation.resource.path &&
+      !Object.values(state.pages).some(other => other.noteId !== page.noteId && noteProvenanceResourceKey(other.resource) === target))
+  }
   if (page) return noteProvenanceResourceKey(page.resource) === noteProvenanceResourceKey(observation.resource)
   return observation.status === 'read' ? observation.kind === 'shared-block' : true
 }
@@ -123,10 +133,17 @@ export function parseNoteContentObservation(value: unknown, includeContent = tru
   return protocolResult(() => validateNoteContentObservation(value, includeContent))
 }
 function validateNoteContentObservation(value: unknown, includeContent: boolean): NoteContentObservation | NoteContentMetadata {
-  const p = object(value, ['noteId', 'resource', 'libraryId', 'kind', 'fileIdentity', 'status', 'revision', 'content', 'actualNoteId', 'blockIds', 'blockForwardings', 'unanchoredBlockCount', 'noteProvenance', 'message'])
-  id(p.noteId); resource(p.resource); if (p.kind !== undefined && p.kind !== 'shared-block') bad('The original Note content kind is invalid.')
+  const p = object(value, ['noteId', 'resource', 'libraryId', 'kind', 'fileIdentity', 'status', 'revision', 'content', 'actualNoteId', 'blockIds', 'blockForwardings', 'unanchoredBlockCount', 'noteProvenance', 'message', 'relocatedFrom'])
+  id(p.noteId); const observedResource = resource(p.resource)
+  if (p.kind !== undefined && p.kind !== 'shared-block') bad('The original Note content kind is invalid.')
   if (p.libraryId !== undefined && (!includeContent || p.libraryId !== null && !isNotebookAddressId(p.libraryId))) bad('The original Notes library observation is invalid.')
   if (p.fileIdentity !== undefined && (p.kind !== 'shared-block' || p.status !== 'read' || typeof p.fileIdentity !== 'string' || !['confirmed','unknown','ambiguous'].includes(p.fileIdentity))) bad('The shared file identity observation is invalid.')
+  if (p.relocatedFrom !== undefined) {
+    const from = resource(p.relocatedFrom)
+    const header = typeof p.content === 'string' ? readNoteMarkdownHeader(p.content) : null
+    if (!includeContent || p.status !== 'read' || typeof p.content !== 'string' || from.path === observedResource.path || !sameNoteWorkspace(from, observedResource) ||
+        header?.status !== 'valid' || header.noteId !== p.noteId) bad('The relocated content must confirm the same original Note and Workspace.')
+  }
   if (p.status === 'read') {
     if (p.unanchoredBlockCount !== undefined) count(p.unanchoredBlockCount)
     id(p.revision); id(p.actualNoteId); if (p.noteId !== p.actualNoteId) bad('A confirmed Note body belongs to another identity.')

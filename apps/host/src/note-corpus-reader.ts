@@ -18,6 +18,21 @@ export async function readNoteCorpus(ports: CorpusPorts, params: NoteCorpusParam
 }
 /** Same bounded file observation, with its original bytes for an in-call graph consumer. No second scan. */
 export async function readNoteCorpusSources(ports: CorpusPorts, params: NoteCorpusParams, options?: { signal?: AbortSignal }): Promise<{ result: NoteCorpusResult; documents: NoteCorpusSource[] }> {
+  const { result, documents } = await readNoteCorpusFiles(ports, params, options)
+  const complete = result.coverage.issues.length === 0 && !result.coverage.limited
+  const derived = deriveNoteCorpus(documents, complete, params.query, params.limit ?? 30)
+  for (const invalid of derived.invalid) result.coverage.issues.push({ path: invalid.location.path, kind: 'invalid', message: invalid.message })
+  result.pages = derived.pages
+  result.duplicateNoteIds = derived.duplicateNoteIds
+  result.references = derived.references
+  result.search = derived.search
+  result.scope.completeness = result.coverage.issues.length === 0 && !result.coverage.limited && !result.duplicateNoteIds.length && result.pages.every(p => p.title !== null && p.unanchoredBlockCount === 0)
+    ? 'complete' : result.pages.length ? 'partial' : 'unknown'
+  return { result: parseNoteCorpusResult(result, params), documents }
+}
+
+/** Original bytes and traversal coverage before deriving content and relationship indexes. */
+export async function readNoteCorpusFiles(ports: CorpusPorts, params: NoteCorpusParams, options?: { signal?: AbortSignal }): Promise<{ result: NoteCorpusResult; documents: NoteCorpusSource[] }> {
   const input = parseNoteCorpusParams(params), signal = options?.signal
   const workspace = ports.workspace(input.workspaceId)
   const maxFiles = input.maxFiles ?? 200, maxDirectories = input.maxDirectories ?? 200, maxBytes = input.maxBytes ?? 4 * 1024 * 1024
@@ -30,7 +45,7 @@ export async function readNoteCorpusSources(ports: CorpusPorts, params: NoteCorp
   signal?.throwIfAborted()
   if (!workspace || !ports.files.readDirectory) {
     issue(input.path, 'mapping', 'The exact original Workspace directory reader is unavailable. Its catalog, files and Agents are unchanged.')
-    return { result: parseNoteCorpusResult(result, input), documents: [] }
+    return { result, documents: [] }
   }
   const original = { ...workspace }, pending = isNoteRecoveryPath(input.path) ? [] : [input.path], documents: NoteCorpusSource[] = []
   const current = () => { const w = ports.workspace(input.workspaceId); return w?.hostId === original.hostId && w.path === original.path }
@@ -85,14 +100,5 @@ export async function readNoteCorpusSources(ports: CorpusPorts, params: NoteCorp
       } catch (error) { signal?.throwIfAborted(); issue(path, 'unreadable', error instanceof Error ? error.message : String(error)) }
     }
   }
-  const complete = result.coverage.issues.length === 0 && !result.coverage.limited
-  const derived = deriveNoteCorpus(documents, complete, input.query, input.limit ?? 30)
-  for (const invalid of derived.invalid) issue(invalid.location.path, 'invalid', invalid.message)
-  result.pages = derived.pages
-  result.duplicateNoteIds = derived.duplicateNoteIds
-  result.references = derived.references
-  result.search = derived.search
-  result.scope.completeness = result.coverage.issues.length === 0 && !result.coverage.limited && !result.duplicateNoteIds.length && result.pages.every(p => p.title !== null && p.unanchoredBlockCount === 0)
-    ? 'complete' : result.pages.length ? 'partial' : 'unknown'
-  return { result: parseNoteCorpusResult(result, input), documents }
+  return { result, documents }
 }

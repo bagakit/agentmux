@@ -1,5 +1,6 @@
 import { formatAmuxObjectLink, type AmuxRecallLinkTarget, type ScopedAmuxRecallLinkTarget } from '@agentmux/core/sharing'
 import { DEFAULT_NOTEBOOK_ID, type NoteResource } from '@agentmux/core/notebook-catalog'
+import { noteContentInCatalogScope } from '@agentmux/core/notebook-observation'
 import { api } from './api'
 import { copyTextToClipboard } from './clipboard-copy'
 import { sameNoteResource, useNotebookLibrary } from './notebook-library'
@@ -26,7 +27,7 @@ export async function locateRecallLink(target: ScopedAmuxRecallLinkTarget, signa
   signal?.throwIfAborted()
   if (libraryId !== observed.libraryId) throw new Error('The selected Notes library changed. Reopen the original library and try this same link.')
   const page = catalog.pages[target.noteId]
-  if (page && !sameNoteResource(page.resource, observed.resource) || !page && observed.fileIdentity !== 'confirmed')
+  if (!noteContentInCatalogScope(catalog, observed) || !page && observed.fileIdentity !== 'confirmed')
     throw new Error('The original Note location could not be confirmed. Refresh its Notebook and reopen this link.')
   useNotebookLibrary.setState({ state: catalog, issue: null })
   return resolveNotebookPageWorkface({ noteId: target.noteId, resource: observed.resource,
@@ -47,10 +48,12 @@ export async function copyRecallLink(noteId: string, blockId: string | undefined
   const report = useAppStore.getState().reportError
   try {
     const target: AmuxRecallLinkTarget = { kind: 'recall', noteId, ...(blockId === undefined ? {} : { blockId }) }
-    const { libraryId, resource } = blockId === undefined ? await api.notebooks.readLibrary().then(library => ({
-      libraryId: library.libraryId, resource: library.state.pages[noteId]?.resource
-    })) : await readRecallLinkTarget(target)
-    if (!libraryId) throw new Error('The original Notes library could not be confirmed. Open it and retry copying this link.')
+    const library = blockId === undefined ? await api.notebooks.readLibrary() : undefined
+    if (library && !library.libraryId) throw new Error('The original Notes library could not be confirmed. Open it and retry copying this link.')
+    const registered = library?.state.pages[noteId]?.resource
+    const { libraryId, resource } = library?.libraryId && registered && sameNoteResource(original, registered)
+      ? { libraryId: library.libraryId, resource: registered }
+      : await readRecallLinkTarget({ ...target, ...(library?.libraryId ? { libraryId: library.libraryId } : {}) })
     if (!resource || !sameNoteResource(original, resource))
       throw new Error('The saved address belongs to another Note resource. Reopen the original Note before copying the link.')
     return await copyTextToClipboard(formatAmuxObjectLink({ ...target, libraryId }), report)
