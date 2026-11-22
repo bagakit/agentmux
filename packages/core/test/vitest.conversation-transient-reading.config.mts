@@ -7,6 +7,8 @@ import { candidateModule } from '../../../apps/desktop/scripts/candidate-package
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { owner: string; from: string; to: string }> = {
+  'retain-prior-intent-on-earlier-adoption': { owner: 'packages/client-ui/src/lib/use-conversation-view.ts',
+    from: 'current.attempt.background = false\n      current.intent++', to: 'current.attempt.background = false' },
   'omit-active-transient-binding': { owner: 'packages/core/src/client.ts',
     from: 'const active = this.activeNativeHistoryBinding(agentSessionId, source)', to: 'const active = undefined' },
   'omit-view-watch-source-qualification': { owner: 'packages/core/src/client.ts',

@@ -195,16 +195,6 @@ it('hidden abandons automatic demand without refilling it on retained-window res
   expect(f.calls).toHaveLength(2)
 })
 
-it('explicit Earlier supersedes a delayed automatic page and its late reply cannot replace the accepted frame', async () => {
-  const f = await fixture(); f.block(1); await f.render(Infinity)
-  await wait(() => expect(f.blocked()).toBe(true))
-  await act(async () => f.current().readEarlier())
-  await wait(() => { expect(f.current().page?.items).toHaveLength(200); expect(f.current().loading).toBe(false) })
-  const accepted = f.current().page
-  await act(async () => f.release()); await pause()
-  expect(f.current().page).toBe(accepted); expect(f.calls).toHaveLength(3)
-})
-
 function foldedReadingGeometry(host: HTMLElement) {
   const feed = host.querySelector<HTMLElement>('.activity-feed')!
   Object.defineProperties(feed, { clientHeight: { configurable: true, value: 200 }, scrollHeight: { configurable: true, value: 200 } })
@@ -215,6 +205,120 @@ function foldedReadingGeometry(host: HTMLElement) {
   })
   return feed
 }
+
+function controlledPaint() {
+  let sequence = 0
+  const pending = new Map<number, FrameRequestCallback>()
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { pending.set(++sequence, callback); return sequence })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(frame => { pending.delete(frame) })
+  return () => act(async () => {
+    const paint = [...pending.values()]; pending.clear()
+    for (const callback of paint) callback(performance.now())
+  })
+}
+
+it.each(['earlier', 'newer'] as const)('a real %s gesture has priority before optional ruler coverage', async direction => {
+  const f = await fixture({ total: 150 }), paint = controlledPaint()
+  const inspect = vi.mocked(api.conversation.readAgentConversation)
+  const sample = () => inspectConversationConsumers(f.reference).consumers[0]
+  await f.activity()
+  await wait(() => {
+    expect(f.host.querySelector('[data-native-record-id="original-149"]')?.textContent ?? '').toContain('Original body 149')
+    expect(sample()).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true } })
+  })
+  expect(f.calls, 'A readable original first frame does not start optional work before paint').toHaveLength(1)
+  await paint()
+  expect(inspect.mock.calls.some(([input]) => input.preserveCurrent), 'The paint opportunity precedes the optional request').toBe(false)
+  const feed = foldedReadingGeometry(f.host)
+  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: direction === 'earlier' ? -40 : 40 })))
+  if (direction === 'earlier') {
+    await wait(() => expect(f.host.querySelector('[data-native-record-id="original-0"]')).not.toBeNull())
+    expect(inspect.mock.calls.find(([input]) => input.cursor)?.[0].preserveCurrent).toBeUndefined()
+  }
+  await paint(); await paint()
+  expect(f.calls).toHaveLength(direction === 'earlier' ? 2 : 1)
+  expect(inspect.mock.calls.some(([input]) => input.preserveCurrent), 'Physical direction cancels unsent ruler coverage').toBe(false)
+})
+
+it('an Earlier gesture that adopted an optional full-window failure continues through its original cursor', async () => {
+  const f = await fixture({ total: 150 })
+  const read = f.client.readAgentConversation.bind(f.client), requests: Parameters<typeof read>[0][] = []
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  closes.push(release)
+  vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
+    requests.push(input)
+    if (input.preserveCurrent) {
+      await held
+      throw new AgentMuxError('The original retained head exceeds the optional budget', 'AGENT_CONVERSATION_WINDOW_FULL')
+    }
+    return read(input, options)
+  })
+  await f.activity()
+  await wait(() => expect(requests.filter(input => input.preserveCurrent)).toHaveLength(1))
+  const original = f.host.querySelector('[data-native-record-id="original-149"]')!
+  const feed = foldedReadingGeometry(f.host)
+  await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
+  const reading = () => inspectConversationConsumers(f.reference).consumers[0]
+  expect(reading()?.directionalReadPending).toBe(true)
+  expect(requests.filter(input => input.cursor)).toHaveLength(1)
+  await act(async () => release())
+  await wait(() => {
+    expect(f.host.querySelector('[data-native-record-id="original-0"]')).not.toBeNull()
+    expect(reading()?.directionalReadPending).toBe(false)
+  })
+  const continuation = requests.filter(input => input.cursor)
+  expect(continuation).toHaveLength(2)
+  expect(continuation[1]).toMatchObject({ cursor: continuation[0]!.cursor })
+  expect(continuation[1]!.preserveCurrent).toBeUndefined()
+  expect(f.host.querySelector('[data-native-record-id="original-149"]')).toBe(original)
+})
+
+it.each(['coverage', 'user direction'] as const)('live invalidation respects who owns a completed Earlier reply held during %s', async owner => {
+  const f = await fixture({ total: 230 })
+  const read = vi.mocked(api.conversation.readAgentConversation), original = read.getMockImplementation()!
+  const sample = () => inspectConversationConsumers(f.reference).consumers[0]!
+  let hold!: () => void, completedCoverage = 0, signal: AbortSignal | undefined
+  const held = new Promise<void>(resolve => { hold = resolve })
+  closes.push(hold)
+  read.mockImplementation(async (...args) => {
+    const page = await original(...args)
+    if (args[0].preserveCurrent && page.window.complete) {
+      completedCoverage++
+      if (completedCoverage === 1) { signal = args[1]?.signal; await held }
+    }
+    return page
+  })
+  await f.activity()
+  await wait(() => {
+    expect(completedCoverage).toBe(1)
+    expect(sample()).toMatchObject({ accepted: { recordCount: 100 }, watch: { bound: true } })
+  })
+  const accepted = sample().accepted!, heldCalls = read.mock.calls.length
+  if (owner === 'user direction') {
+    const feed = foldedReadingGeometry(f.host)
+    await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -40 })))
+    expect(sample().directionalReadPending).toBe(true)
+    expect(read.mock.calls).toHaveLength(heldCalls)
+  }
+  await act(async () => f.appendCaptured('Original independent append'))
+  if (owner === 'user direction') {
+    await wait(() => expect(sample().dirty).toBe(true))
+    expect(signal?.aborted, 'A true source invalidation cannot supersede the adopted user direction').toBe(false)
+    expect(read.mock.calls).toHaveLength(heldCalls)
+    await act(async () => hold())
+    await wait(() => { expect(f.host.textContent).toContain('Original independent append'); expect(sample().inFlight).toBe(false) })
+    expect(sample().accepted?.id).toBe(accepted.id)
+    expect(f.host.querySelector('[data-native-record-id="original-0"]')).not.toBeNull()
+    expect(completedCoverage, 'Continuation fragments are one optional page and the next page belongs to explicit direction').toBe(1)
+    expect(f.calls.map(({ cursor }) => cursor)).toEqual([undefined, 'original-page:130', 'original-page:30'])
+  } else {
+    await wait(() => expect(f.host.textContent).toContain('Original independent append'))
+    expect(signal?.aborted).toBe(true)
+    expect(sample().accepted?.id).not.toBe(accepted.id)
+    await act(async () => hold())
+  }
+})
 
 it('one upward demand passes three folded pages and stops at original EOF without renewing on repaint', async () => {
   const f = await fixture({ total: 1000, process: true })

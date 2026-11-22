@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client.js'
@@ -13,6 +14,7 @@ import { desktopConversationReadBridge } from './helpers/conversation-read-bridg
 import { activityReadingProps } from './helpers/activity-reading-props'
 import { api } from '../src/renderer/src/lib/api'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
+import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 
 vi.setConfig({ testTimeout: 30_000 })
 beforeEach(() => {
@@ -37,7 +39,9 @@ function delayDiscovery() {
   } }
 }
 
-async function fixture(options: { currentFirst?: boolean; capturedOnly?: boolean; beforeRender?(native: Awaited<ReturnType<typeof transientHistoryFixture>>): Promise<void> | void } = {}) {
+type RetainedControl = { hostId: string; agentSessionId: string; kind: 'agent'; run: { runId: string } }
+async function fixture(options: { currentFirst?: boolean; capturedOnly?: boolean; beforeRender?(native: Awaited<ReturnType<typeof transientHistoryFixture>>): Promise<void> | void;
+  render?(control: RetainedControl): ReactNode } = {}) {
   const native = await transientHistoryFixture({ ...(options.capturedOnly ? { capturedOnly: true } : {}) }), core = native.client
   await options.beforeRender?.(native)
   const originalSessions = await native.store.loadMetadata()
@@ -80,7 +84,7 @@ async function fixture(options: { currentFirst?: boolean; capturedOnly?: boolean
   const { createClientUiRoot } = await import('./helpers/client-ui-render')
   const reading = () => inspectConversationConsumers(control).consumers[0]
   const host = document.createElement('div'); document.body.append(host); const root = createClientUiRoot(host)
-  await act(async () => root.render(<ActivityView {...activityReadingProps({ control })} displayState="done" />))
+  await act(async () => root.render(options.render ? options.render(control) : <ActivityView {...activityReadingProps({ control })} displayState="done" />))
   return { ...native, originalSessions, core, client, control, service, host, currentWatch, historyPage, reading,
     close: async () => { await act(async () => root.unmount()); host.remove(); for (const close of bridgeCloses.reverse()) await close(); await client.dispose(); await service.dispose() }
   }
@@ -253,4 +257,67 @@ it.each([false, true])('shows original captured records before native discovery 
     expect(await f.store.loadMetadata()).toEqual(f.originalSessions)
     expect(f.input).not.toHaveBeenCalled()
   } finally { delayed.release(); releaseNewWatch(); await f.close() }
+})
+
+it('a late native discovery cannot replace activated Earlier after it takes over an original captured page', async () => {
+  let current!: ReturnType<typeof useConversationView>
+  let receipt: ReturnType<typeof current.readDirection> = null
+  function MountedReader({ control }: { control: RetainedControl }) {
+    current = useConversationView(api.conversation, control, true, { identity: control.run.runId })
+    return <>{current.reading?.captured.items.map(item => <p key={item.id}>{item.content}</p>)}
+      <button onClick={() => { receipt = current.snapshot ? current.readDirection('older', current.snapshot) : null }}>Earlier</button>
+      <button onClick={() => { void current.refresh() }}>Current</button></>
+  }
+  const delayed = delayDiscovery()
+  const f = await fixture({ capturedOnly: true, render: control => <MountedReader control={control} />, beforeRender: async native => {
+    delayed.hold(native)
+    for (let index = 0; index < 105; index++) {
+      const agentSessionId = native.retained.agentSessionId
+      await native.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { id: `held-captured-${index}`, agentSessionId,
+        kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Captured original', content: `Captured original (${index})`,
+        createdAt: index + 1, updatedAt: index + 1 } })
+    }
+  } })
+  const inspect = vi.mocked(api.conversation.readAgentConversation), read = inspect.getMockImplementation()!
+  let releaseEarlier!: () => void, earlierSignal: AbortSignal | undefined
+  const held = new Promise<void>(resolve => { releaseEarlier = resolve })
+  inspect.mockImplementation(async (...args) => {
+    const page = await read(...args)
+    if (args[0].preserveCurrent && page.window.complete) { earlierSignal = args[1]?.signal; await held }
+    return page
+  })
+  try {
+    await waitOriginal(() => {
+      expect(f.discover).toHaveBeenCalledOnce()
+      expect(current.inspect()).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true } })
+      expect(f.host.textContent).toContain('Captured original (104)')
+    })
+    const opened = current.snapshot!
+    expect(opened.scope.sources.some(source => source.kind === 'native')).toBe(false)
+    expect(opened.window.navigation.older).toBeTruthy()
+    await act(async () => { void current.earlier(100, { preserveCurrent: true, background: true }) })
+    await waitOriginal(() => expect(earlierSignal).toBeDefined())
+    const issued = inspect.mock.calls.length
+    const [earlier, latest] = f.host.querySelectorAll('button')
+    await act(async () => earlier!.click())
+    expect(receipt).not.toBeNull()
+    expect(inspect.mock.calls).toHaveLength(issued)
+    await act(async () => delayed.release())
+    await waitOriginal(() => expect(current.observationError).toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' }))
+    expect(earlierSignal!.aborted).toBe(false)
+    expect(current.snapshot).toBe(opened)
+    expect(f.historyPage).not.toHaveBeenCalled()
+    expect(inspect.mock.calls).toHaveLength(issued)
+    await act(async () => releaseEarlier())
+    const completed = await receipt!
+    expect(completed?.snapshot?.window.id).toBe(opened.window.id)
+    expect(completed?.snapshot?.scope).toEqual(opened.scope)
+    await waitOriginal(() => expect(f.host.textContent).toContain('Captured original (0)'))
+    await act(async () => latest!.click())
+    await waitOriginal(() => expect(current.snapshot?.scope.sources).toContainEqual({ kind: 'native', ...f.source }))
+    expect(current.snapshot?.window.id).not.toBe(opened.window.id)
+    expect(f.historyPage).toHaveBeenCalled()
+    expect(f.input).not.toHaveBeenCalled()
+    expect(await f.store.loadMetadata()).toEqual(f.originalSessions)
+  } finally { delayed.release(); releaseEarlier(); await f.close() }
 })

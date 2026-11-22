@@ -14,6 +14,11 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'apps/desktop/src/renderer/src/components/ActivityView.tsx', 'apps/desktop/src/renderer/src/components/ConversationReadingRuler.tsx'].includes(path)) return
     const mutation = process.env.AGENTMUX_COVERAGE_BATCH_MUTATION
     const edits: Record<string, [string, string]> = {
+      'before-coverage-paint': ['frame = owner.requestAnimationFrame(() => {\n        const current = view.inspect()',
+        'frame = ((advance: () => void) => { advance(); return 0 })(() => {\n        const current = view.inspect()'],
+      'ignore-direction-priority': ['current.attempt.background = false', 'void current.attempt.background'],
+      'ignore-coverage-direction': ['readingWindow.cancelCoverage()', 'void 0'],
+      'stop-on-coverage-budget': ["receipt = await view.readDirection('older', original)", 'return null'],
       'linear-anchor-scan': ['if (visibleShells) {', 'if (false && visibleShells) {'],
       'unbounded-batch': ['    coverageDemand.current.remaining--', '    void 0'],
       'repaint-refill': ['const coverageDemand = useRef({ key, duration: coverageDuration, remaining: 2 })', 'const coverageDemand = { current: { key, duration: coverageDuration, remaining: 2 } }'],
@@ -32,8 +37,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     let code = source
     const edit = mutation ? edits[mutation] : undefined
     const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand'].includes(mutation ?? '') ? ahead
-      : mutation === 'native-only-demand' ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
-      : ['ignore-request-limit', 'tiny-frozen-packets'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
+      : ['native-only-demand', 'ignore-coverage-direction'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
+      : ['ignore-request-limit', 'tiny-frozen-packets', 'ignore-direction-priority'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
     if (edit && path === target) {
       if (source.split(edit[0]).length !== 2) throw new Error('Coverage batch mutation must match exactly once')
       code = source.replace(edit[0], edit[1])
