@@ -944,7 +944,7 @@ export class ContinuousProgressLoopManager {
       if (method === 'schedule.subscribe') {
         const request = params as ScheduleParamsMap['schedule.subscribe']
         await this.authorizeCaller(request.target!, context)
-        const existing = this.list().find(loop => loop.creationOperationId === request.operationId)
+        const existing = this.scheduler.findCreation(request.operationId)
         if (existing) {
           if (!scheduleMatchesSubscription(existing, request)) throw new AgentMuxError('This operation belongs to another arrangement or definition. Inspect the original operation.', 'SCHEDULE_OPERATION_CONFLICT')
           return { ...scope, schedule: await this.finishScheduleCreation(existing.loopId, context), diskDurability: 'confirmed' } as ScheduleResultMap[M]
@@ -960,7 +960,7 @@ export class ContinuousProgressLoopManager {
       }
       if (p.checkIn && (context?.caller || !context?.principal || !['user','device'].includes(context.principal.kind))) throw new AgentMuxError('Quiet follow-up requires explicit opt-in from the authenticated user or device. Existing arrangements and manual input remain available.', 'SCHEDULE_CHECK_IN_OPT_IN_REQUIRED')
       if (p.managedSource && context?.caller) throw new AgentMuxError('Standing maintenance requires the original person/device configuration owner.', 'CONTROL_PERMISSION_DENIED')
-      const existing = this.list().find(loop => loop.creationOperationId === p.operationId)
+      const existing = this.scheduler.findCreation(p.operationId)
       if (method === 'schedule.create' && (!existing?.moteWork || !context?.moteWork)) await this.authorizeCaller(p.target, context)
       if (existing) {
         if (existing.subscription || !scheduleMatchesCreation(existing, p) || !isDeepStrictEqual(existing.moteWork, context?.moteWork)) throw new AgentMuxError('Schedule operation was reused with conflicting target or content. Inspect the original operation.', 'SCHEDULE_OPERATION_CONFLICT')
