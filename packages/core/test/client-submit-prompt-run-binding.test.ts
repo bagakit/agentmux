@@ -51,7 +51,7 @@ function deferred() {
 
 async function fixture(singlePhase = false, durable = false) {
   const template = new AgentProviderRegistry().get('codex')
-  const { providerFork: _fork, promptExecution: _immediate, nativeConversationInput: _nativeInput, asyncQuestionReply: _question, ...capabilities } = template.catalog.capabilities
+  const { providerFork: _fork, promptExecution: _immediate, nativeConversationInput: _nativeInput, asyncQuestionReply: _question, followUpPrompts: _followUp, ...capabilities } = template.catalog.capabilities
   const generic = defineAgentProvider({
     catalog: { ...template.catalog, capabilities: { ...capabilities, providerResume: false }, resumeStrategy: { kind: 'none' }, id: 'generic', label: 'Generic', executable: 'generic', expectedProcess: 'generic', hookStrategy: { kind: 'native', installation: 'unmanaged' } },
     hook: template.hook,
