@@ -154,7 +154,7 @@ Browser restoring、Agent Terminal attach 和 Terminal restoring 共享 Region �
 
 普通接手在准确来源 Region 的当前画面中央呈现初始 Launcher 共用的 Agent 选择区域，保留原内容作工作上下文，不使用独立 Dialog、全局遮罩或 captured / native 来源下拉框。Focus 卡片有唯一已确认位置时先导航到该 Region 再就地展开；无位置或多位置时同一区域覆盖 Focus 工作区一侧，并在其中显式选择目的地。用户的新 Agent 派生动作复用同一区域：标题为动作名，起点行显示「原 Agent → 动作名」，指令以三行内的引用块预览，悬停可读全文，默认 Agent 排在候选首位并获初始焦点。身份、材料与提交保护只见[《接手原会话的工作》](../behavior/session-recovery.md#接手原会话的工作)；候选的头像、名称、选中反馈与可用性表达沿[《初始 Launcher 的现代工作台密度》](spaces-and-layout.md#初始-launcher-的现代工作台密度)，不另画一套普通 Executor select。
 
-普通接手页与[初始 Launcher](spaces-and-layout.md#初始-launcher-的现代工作台密度)沿用同一主题横幅、内容宽度和 Executor 阵容。标题直接说明接手动作；来源、资源目的地与可展开的展示位置各就其位，执行配置紧邻启动说明。先前操作的记录可在主选择区下方查看。
+普通接手页与[初始 Launcher](spaces-and-layout.md#初始-launcher-的现代工作台密度)沿用同一内容宽度和 Executor 阵容，页首采用[派生工作面的主题变体](agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级)。标题直接说明接手动作；来源、资源目的地与可展开的展示位置各就其位，执行配置紧邻启动说明。先前操作的记录可在主选择区下方查看。
 
 同一 Takeover 选择区域显示准确来源与明确新去向，并以紧凑文字标注 Promotion、转岗或普通接手。性质与未知资格沿[流转合同](../behavior/session-recovery.md#takeover-的流转性质与派生关系)。Promotion 优先呈现已有 Motes。选定已有 Mote 后显示该目标的 Executor，并就地说明点击 Agent 即开始接手、建立 Thread。另建 Mote 使用共享 Executor 选择字段。触发器显示所选头像与配置名，沿用原会话时标明来源。浮层在原工作面内呈现候选头像、配置名和可用性，选择标记在行尾。提交前可清除已有 Mote 的选择并回到新建路径。提交后的核对面显示原目标和已确认的工作，打开接收 Agent 是独立动作，目标暂不可见时保留原面并说明状态。两条路径消费原接手与恢复流程。来源和目标的同名对象以必要的原归属消歧，未知结果固定原请求并提供检查，原位置与输入持续保留。
 

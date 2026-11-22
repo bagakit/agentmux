@@ -53,7 +53,7 @@ Focus 卡片、Agents 列表与 Agent Region 的右键／More 沿同一共享 Ag
 
 Conversation history 与 Session details 相邻；其后先是派生动作组（Take over、Fork current conversation、Pass on experience，再按保存顺序列用户动作，末尾以低强调的 Customize… 进入设置），再是会话生命周期组（Restart Session、Stop Agent），Stop 位于该组末项并保留原确认与后果说明。官方动作各用自己的语义图标，用户动作共用自定义派生图标；两组之间仅一条分隔。首层优先常用动作，长说明、连接设置与维护等低频内容按需收纳，不为每项扩展增加常驻组头或把菜单拉成整页资料。分组之间仅作必要分隔，不为实现片段插入横线或叠加分隔线两侧与组内的重复留白；原始 ID、目录与原生来源不支配首层宽度和高度。具体能力与扩展边界只见[共享菜单行为](../behavior/agent-capabilities-and-messaging.md#共享-agent-菜单)。Focus 顶栏的 Tab 操作入口沿[Focus 操作栏](focus-context.md#操作栏与原工作面)表达不同作用域。
 
-Take over 与 Pass on experience 使用同一张 Derived 页面样式。页首交代动作和来源，提供统一的关闭入口；各流程在选择或审阅去向时展示准确目标，正文承载当前步骤和回执。普通接手布局见[接手的中央 Agent 选择](session-recovery.md#接手的中央-agent-选择)。启动新 Agent 的控件标作 Executor，进入已创建的 Agent 使用会话名称或角色。
+Take over 与 Pass on experience 使用同一张 Derived 页面样式。新建 Session 的 Launcher 与派生页采用同一品牌主题下的两幅横图，前者表达起点，后者用延续或分出的形态表达承接；已有专属晋升图的流程沿用其主题。页首交代动作和来源，提供统一的关闭入口；各流程在选择或审阅去向时展示准确目标，正文承载当前步骤和回执。普通接手布局见[接手的中央 Agent 选择](session-recovery.md#接手的中央-agent-选择)。启动新 Agent 的控件标作 Executor，进入已创建的 Agent 使用会话名称或角色。
 
 终端正文右键先呈现紧凑的 Copy、Paste、Select all、Find 等正文工具，命中的路径、选区提示与输出操作就近可读，再衔接相关 Agent／Region 动作；常用复制与原生上下文的视觉优先级高于会话维护，不机械复刻 More 的整份顺序与内容密度。双列正文工具保每格自己的图标与文字，首列图标沿普通菜单项的图标列起排，文字基线、行距与后续菜单一致；不为工具块另设一套左右内边距，也不把双列文字工具强行改成无文字图标行。共享能力不依靠另一个终端菜单覆盖，终端专属工具也不常驻到 More。身份摘要、组名与分隔保持克制，不把正文右键变成第二份 Agent 管理面。实际目标、只读与未知资格及原动作后果沿[行为合同](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
 
