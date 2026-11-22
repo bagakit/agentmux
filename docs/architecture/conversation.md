@@ -187,6 +187,8 @@ flowchart LR
 
 [`SessionPane`](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 按实际阅读需求启用 [`useSessionUserMessages`](../../apps/desktop/src/renderer/src/lib/session-user-messages.ts)。共同的 [`useConversationView`](../../packages/client-ui/src/lib/use-conversation-view.ts) 经 Desktop 的 [`conversation-read-api`](../../apps/desktop/src/renderer/src/lib/conversation-read-api.ts)、preload 与 Main 的 [`conversation-read-ipc`](../../apps/desktop/src/main/conversation-read-ipc.ts) 调用公共服务。IPC 只持有 sender trust、取消与观察资源，完整窗口严格校验后才交给呈现。
 
+原 Region 在等待连接、创建已确认但状态待观测、Activity 或 Terminal 就绪时，由 SessionPane 在同一个挂载位置持有主 Composer。各阶段只提供当前输入资格和呈现，原编辑器、草稿和选区随同一 Session 延续。输入资格沿[输入环境判定](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)，阅读、浮出展示和输入各自沿原 owner。
+
 - 首次读取同时取得同一页的 changes cut，关闭 read→watch 之间的空隙；短暂的通知合并只唤醒变化读取。
 - 隐藏时取消观察而保留 frame，重新可见时按同一个 view 恢复；卸载或身份切换时显式释放 view。观察断开时，在仍相关的消费者内重开同一个 view，不更换来源，也不重放输入。
 - 首次普通 latest 从已保存来源读取，完整帧经过 `beforeCommit` 接纳后才启动当前来源发现及同一 view 的实时观察。观察沿已接纳切点补齐间隙，独立于用户翻页；建立失败时保留正文并重连。显式 Current 仍先核对当前来源，Core 的 `activeNativeHistoryBinding` 可从准确观察资源借用尚未保存的 locator。固定 view、cursor 和记录定位各沿原来源，定位的 prepared／cancel／admission 事务保持，临时观察随原操作释放。
