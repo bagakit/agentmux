@@ -186,6 +186,37 @@ describe('original schedule owner', () => {
     expect((await inspect()).lastOccurrenceAt).toBe(latestReuse.nextCheckAt)
   })
 
+  it('requires the current Main at Mote subscription commit and reads back the exact creator receipt', async () => {
+    const h = await owner(), arrived = deferred(), release = deferred()
+    const mote = { spaceId: 'selected-mote', zoneId: 'selected-home', expectedResource: {
+      hostId: target.hostId, workspaceId: 'selected-workspace', workspacePath: target.workspacePath } }
+    let main = 'first-main'
+    h.manager.setMoteWorkOwner({
+      owns: async (_mote, caller) => caller.agentSessionId === main,
+      dispatch: async () => { throw new Error('Saving a subscription starts no input') },
+      readHistory: async () => ({ coverage: 'recorded-publications', entries: [], nextCursor: null })
+    })
+    h.manager.setMoteScheduleThreads(createMoteScheduleThreads({
+      path: join(h.dir, 'threads.sqlite'),
+      resource: async () => { arrived.resolve(); await release.promise; return { path: target.workspacePath, executors: () => [] } },
+      launch: async () => { throw new Error('Saving a subscription starts no Thread') },
+      client: () => { throw new Error('Saving a subscription starts no Session') }
+    }))
+    const actor = (id: string) => ({ caller: { agentSessionId: id, capability: 'fixture' },
+      scheduleCreator: { hostId: target.hostId, agentSessionId: id } })
+    const { definitions } = await h.manager.call('schedule.catalog', {})
+    const request = { mote: { target: mote }, definition: definitions[0]!.reference, operationId: 'main-subscribe' }
+    const pending = h.manager.call('schedule.subscribe', request, actor(main))
+    await arrived.promise
+    main = 'successor'
+    release.resolve()
+    await expect(pending).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    const admitted = await h.manager.call('schedule.subscribe', request, actor(main))
+    main = 'later'
+    expect(await h.manager.call('schedule.subscribe', request, actor('successor'))).toEqual(admitted)
+    await expect(h.manager.call('schedule.subscribe', request, actor('first-main'))).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  })
+
   it('checks subscription authority for new Thread actions and reconciles an accepted claim read-only', async () => {
     const h = await owner()
     const path = join(h.dir, 'threads.sqlite')

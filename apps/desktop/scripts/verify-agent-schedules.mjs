@@ -108,6 +108,8 @@ if (moteThreadTask) subscriptionMutations.push({
   filter: 'recovers their original Thread', name: 'mote-dedicated-thread-identity'
 })
 if (moteThreadTask) subscriptionMutations.push(
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'await assertMain()\n      return this.scheduler.createSchedule',
+    to: 'return this.scheduler.createSchedule', filter: 'requires the current Main at Mote subscription commit', name: 'former-main-authors-subscription' },
   { file: 'apps/host/src/mote-schedule-threads.ts', from: 'const limit = scheduleHistoryPageSize(query)',
     to: 'const limit = query.bucketStarts ? 255 : scheduleHistoryPageSize(query)', filter: 'pages original Thread history', name: 'thread-history-wrong-page-budget' },
   { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'Boolean(loop.subscription), loop.workspacePath, authorizeNewInput)',
