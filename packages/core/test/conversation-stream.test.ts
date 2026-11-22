@@ -53,6 +53,25 @@ it('coalesces only an exact late relation while retaining both original contribu
   expect(next.order.crossSource).toBe('partial')
 })
 
+it('recomputes an event version when a notice gains a confirmed origin without replacing its original', () => {
+  const key = { kind: 'prompt' as const, agentSessionId: sid, expectedRun: { runId: 'original-run' }, submissionId: 'notification' }
+  const input = accepted(projectConversationTimeline({ agentSessionId: sid, executionHostId: hostId, historyPage: {
+    agentSessionId: sid, source, nextCursor: null, items: [{ id: 'native-input', kind: 'user-message', turnId: 'original-turn',
+      contentParts: [{ kind: 'text', text: 'Original notification' }], conversation: {
+        adoptedInput: { key, purpose: 'a2a-notification' }, nativeInput: { source, semanticItemId: 'native-input',
+          turnId: 'original-turn', clientCorrelation: 'amux-input-v1.notification' }
+      } }]
+  } }))
+  const original = input.records[0]!, before = projectConversationStream(input).events[0]!
+  const retained = new Map([[before.id, { event: before, records: [original] }]])
+  expect(projectConversationStream(input, retained).events[0]).toBe(before)
+  const origin = { hostId, agentSessionId: sid, source: { kind: 'captured' as const, recordId: 'captured-origin' } }
+  const next = projectConversationStream({ ...input, noticeOrigins: new Map([[original.id, origin]]) }, retained)
+  expect(next.records[0]).toBe(original)
+  expect(next.events[0]!.revision).not.toBe(before.revision)
+  expect(next.events[0]!.relations).toContainEqual({ kind: 'same-event', from: origin, to: original.reference })
+})
+
 it('lets a newly confirmed relationship take precedence over the retained event order', () => {
   const firstNative = { id: 'native-first', kind: 'user-message' as const, startedAt: fixtureEpoch(0, 0, 300), contentParts: [{ kind: 'text' as const, text: 'First original' }] }
   const secondNative = { ...firstNative, id: 'native-second', startedAt: fixtureEpoch(0, 0, 400) }

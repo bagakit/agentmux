@@ -37,6 +37,9 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-b
       if (code.split(target).length !== 2) throw Error('Missing unique original Reader budget check: ' + target)
       code = code.replace(target, observation)
     }
+    const measureEntry = 'const entryBytes = (entry: ConversationUnitEntry) => {'
+    if (code.split(measureEntry).length !== 2) throw Error('Missing unique original entry accounting')
+    code = code.replace(measureEntry, measureEntry + '\n      observeBudgetEntry(entry)')
     code = `function observedBudgetStringify(final: boolean, value: { items: readonly ConversationUnitEntry[] }) {
       const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
       if (probe) {
@@ -48,10 +51,14 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-b
       }
       return JSON.stringify(value)
     }
+    function observeBudgetEntry(entry: ConversationUnitEntry) {
+      const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
+      if (probe && entry.kind === 'item') probe.wholeMeasurements++
+    }
     function observedWireEntryBytes(entry: ConversationUnitEntry) {
       const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
       if (probe) {
-        if (entry.kind === 'item') probe.wholeMeasurements++
+        if (entry.kind === 'item') probe.wholeSerializations++
         else if (entry.kind === 'fragment' && entry.dataBase64.length) probe.fragmentPayloadMeasurements++
       }
       return Buffer.byteLength(JSON.stringify(entry))

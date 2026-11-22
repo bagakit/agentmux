@@ -44,7 +44,7 @@ async function collect(read: (cursor?: string) => Promise<AgentConversationReadP
 }
 function observe() {
   const cost = { trialEntries: 0, trials: 0, finalEntries: 0, finalChecks: 0, finalWholeEntries: 0,
-    wholeMeasurements: 0, fragmentPayloadMeasurements: 0, fragmentBuffers: 0, fragmentDigests: 0 }
+    wholeMeasurements: 0, wholeSerializations: 0, fragmentPayloadMeasurements: 0, fragmentBuffers: 0, fragmentDigests: 0 }
   Reflect.set(globalThis, '__amuxPageBudgetCost', cost)
   return cost
 }
@@ -69,6 +69,7 @@ it.each([4, 24])('an original public %i-unit page does not re-encode each accept
   expect(result.pages[0]!.items.every(entry => entry.kind === 'item')).toBe(true)
   expectLinearPages('whole-' + count, result.pages, cost)
   expect(cost.wholeMeasurements, 'Whole entries must be measured exactly once').toBe(cost.finalWholeEntries)
+  expect(cost.wholeSerializations, 'Whole entries must reuse exact original body sizes when accounting for the page').toBe(0)
   expect(cost.fragmentBuffers, 'Whole entries must not prepare any fragment bytes').toBe(0)
   expect(cost.fragmentDigests, 'Whole entries must not compute fragment digests').toBe(0)
 })
