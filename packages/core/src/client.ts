@@ -3274,7 +3274,7 @@ export class AgentMuxClient {
       try {
         const run = await this.requireCurrentAgentRun(session)
         if (run.state.type === 'running') {
-          const original = await this.providerNativeContext(session, run)
+          const original = await this.providerNativeContext(session, run, true)
           if (original.command) release = await observeRelease(original.command, original.env ?? {}, original.workspacePath)
         }
       } catch {
@@ -13279,14 +13279,14 @@ export class AgentMuxClient {
       : { command: invocation.program ?? this.providers.get(session.providerId).executable, args: invocation.args }
   }
 
-  private async providerNativeContext(session: AgentMuxAgentSession, run?: CtxmuxAdapterRun): Promise<AgentProviderPromptExecutionContext> {
+  private async providerNativeContext(session: AgentMuxAgentSession, run?: CtxmuxAdapterRun, observeLaunchEnvironment = false): Promise<AgentProviderPromptExecutionContext> {
     const stored = await this.store.readMetadata(session.agentSessionId)
     if (!stored || !sameRun(stored.run, session.run)) throw new AgentMuxError('Original initialization source changed.', 'STALE_AGENT_SESSION')
     if (run && !sameRun(session.run, { runId: run.runId })) throw new AgentMuxError('Original native observation names another Run.', 'STALE_AGENT_SESSION')
     let options: { commandOverride?: string; args?: readonly string[]; env?: Readonly<Record<string, string | undefined>> } | undefined
     // A complete original Start is stronger than logical launch overrides.
     // An explicit transcript locator already stands independently of an environment root.
-    if (run?.lifecycleOperationId && (stored.managedLaunchRelease || stored.nativeHandle?.kind === 'provider' && !stored.nativeHandle.transcriptPath)) {
+    if (run?.lifecycleOperationId && (observeLaunchEnvironment || stored.nativeHandle?.kind === 'provider' && !stored.nativeHandle.transcriptPath)) {
       const operationId = run.lifecycleOperationId
       let retained: Awaited<ReturnType<CtxmuxRunAdapter['inspectRetainedStart']>> = null, runtimeId: string | undefined
       try {
