@@ -5,7 +5,7 @@ import { guideText } from './guide-text.js'
 import { AGENTMUX_NOTE_GUIDE } from './agentmux-cli-note-guide.js'
 import { AGENTMUX_CLI_COMMANDS, type AgentMuxCliCommand } from './agentmux-cli-commands.js'
 import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE } from './agentmux-cli-browser-guide.js'
-import { AGENTMUX_SETTINGS_RESOURCE_GUIDE, AGENTMUX_TOOLKIT_GUIDE, AGENTMUX_GOAL_CREATE_GUIDE } from './agentmux-cli-resource-guide.js'
+import { AGENTMUX_SETTINGS_RESOURCE_GUIDE, toolkitGuide, AGENTMUX_GOAL_CREATE_GUIDE } from './agentmux-cli-resource-guide.js'
 import { AGENT_OPEN_WORKFLOW, NATIVE_RESUME_GUIDE, GIT_GUIDE, DEVICE_GUIDE, GOAL_ACTIVITY_GUIDE } from './agentmux-cli-shared-guides.js'
 import { AGENT_EXECUTION_GUIDE } from './agent-execution-guide.js'
 import { agentMuxBaseSkill, agentMuxCliModuleCatalog, agentMuxModuleSkillEntry } from './agentmux-cli-module-skills.js'
@@ -48,6 +48,7 @@ export function agentMuxCommandHelp(path: string): string | null {
   const conversation = /^space\.mote\.(group|direct)(\.|$)/u.test(path)
   const moduleEntry = agentMuxModuleSkillEntry(conversation ? 'mote' : path.split('.')[0]!)
   const moduleGuide = moduleEntry ? `Module guide (local, read-only): ${moduleEntry}\nParameters and legal values below come from this version's command registration.` : ''
+  const isToolkit = path === 'toolkit' || path.startsWith('toolkit.')
   const guide = path === 'system.endpoint' ? ENDPOINT_GUIDE
     : path === 'capsule.open' ? CAPSULE_OPEN_GUIDE
     : path === 'notebook' ? AGENTMUX_NOTE_GUIDE
@@ -62,8 +63,7 @@ export function agentMuxCommandHelp(path: string): string | null {
     : path === 'agent.execution' ? AGENT_EXECUTION_GUIDE
     : path === 'agent.open' ? `${AGENT_OPEN_WORKFLOW}\nBefore choosing a destination read amux space --skill. Native resume/fork also requires amux agent native --help.`
     : path === 'space.mv' || path === 'file.open' || path === 'browser.open' ? 'Before choosing or changing a work surface, read amux space --skill. Selection, presentation and input focus are separate receipts.'
-    : path === 'toolkit' ? AGENTMUX_TOOLKIT_GUIDE
-    : path.startsWith('toolkit.') ? 'Read amux toolkit --help for discovery, exact typed inputs and retained operation results.'
+    : isToolkit ? toolkitGuide(path)
     : path === 'settings' ? AGENTMUX_SETTINGS_RESOURCE_GUIDE
     : path.startsWith('settings.') ? 'Read amux settings --help for configuration ownership and compare-and-save conditions.'
     : path === 'goal.create' ? AGENTMUX_GOAL_CREATE_GUIDE
@@ -79,9 +79,13 @@ export function agentMuxCommandHelp(path: string): string | null {
     : path === 'browser.targets' ? AGENTMUX_BROWSER_TARGET_GUIDE : ''
   const children = list(path, selected)
   const operations = children ? `\n\nSubcommands:\n${children}` : ''
-  if (!exact) return `${path.replaceAll('.', ' ')}${operations}\n\n${moduleGuide}\n\n${COMMON}\n\n${guide}`
+  const details = exact ? `${exact.details ?? ''}\n\n` : ''
+  const body = isToolkit
+    ? [exact?.details, guide, exact && 'Module guide: amux toolkit --skill'].filter(Boolean).join('\n\n')
+    : `${details}${moduleGuide}\n\n${COMMON}\n\n${guide}`
+  if (!exact) return `${path.replaceAll('.', ' ')}${operations}\n\n${body}`
   const flags = Object.entries(exact.flags ?? {}).map(([name, kind]) => name + (kind === 'boolean' ? '' : ' VALUE')).join(' ')
-  return `${exact.summary}\n\nUsage: ${syntax(exact)}${flags ? '\n\nRegistered options: ' + flags : ''}${operations}\n\n${exact.details ?? ''}\n\n${moduleGuide}\n\n${COMMON}\n\n${guide}${path === 'browser.run' ? '\n\n' + AGENTMUX_BROWSER_PROGRAM_GUIDE : ''}`
+  return `${exact.summary}\n\nUsage: ${syntax(exact)}${flags ? '\n\nRegistered options: ' + flags : ''}${operations}\n\n${body}${path === 'browser.run' ? '\n\n' + AGENTMUX_BROWSER_PROGRAM_GUIDE : ''}`
 }
 
 export const AGENTMUX_CLI_SKILL = agentMuxBaseSkill()

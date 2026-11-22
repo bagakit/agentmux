@@ -271,10 +271,12 @@ function settings(method: string, usage: string, summary: string, positionalData
       return parseSettingsCommand([...prefix, ...expandCliOptionAssignments(args, selector ? 0 : positionalData)])
     } }
 }
-function toolkit(action: string, usage: string, summary: string, positionalData = 1): AgentMuxCliCommand {
+function toolkit(action: string, usage: string, summary: string, options: { positionalData?: number; details?: string } = {}): AgentMuxCliCommand {
+  const { positionalData = 1, details } = options
   return { method: `toolkit.${action}`, usage, summary, positionalData,
     ...(action === 'install' ? { rpcMethod: 'toolkit.create' } : {}),
-    ...(action === 'watch' ? { stream: true } : {}), details: SAVE_NOTICE,
+    ...(action === 'watch' ? { stream: true } : {}),
+    ...(details ? { details } : {}),
     parse: async args => (await parseToolkitCommand([action, ...expandCliOptionAssignments(args, positionalData, ['--evaluate', '--capture-failure', '--failure-evidence'])])).params }
 }
 function goal(method: string, usage: string, summary: string, specs: FlagSpec, build: (f: Flags) => Record<string, unknown>, write = false, details?: string): AgentMuxCliCommand {
@@ -1838,18 +1840,29 @@ The receipt identifies route=supervisor for new planning requests and route=disc
   empty('system.metrics.get', 'Read the first bounded metrics frame; sources may still be pending.'),
   empty('system.metrics.app-memory.inspect', 'Read retained Electron application-process working-set peaks (rssKib); sampling gaps remain unknown. Reading does not start sampling.'),
   { ...empty('system.metrics.watch', 'Watch source-timed metrics; frame count is not source sample count. Slow readers end without an unbounded queue.'), stream: true },
-  toolkit('ls', '', 'List original saved Toolkit resources.', 0),
-  toolkit('inspect', '<id> [--execution-id ID] [--failure-evidence]', 'Inspect current facts; Performance accepts an exact retained execution ID and explicit failure evidence.'),
-  toolkit('create', '<id> --input <file|->', 'Create a saved tool; an enabled TUI loads and starts its shell command.'),
-  toolkit('install', '<id> --path <absolute-directory> [--cwd <directory>]', 'Install a local package with automatic execution enabled. It can run as soon as it is installed. To install without running it, use toolkit create with autoStart:false. Cwd accepts an absolute path or Host home shorthand; omitted cwd defaults to ~/.agentmux.'),
-  toolkit('update', '<id> --input <file|->', 'Update {changes,expected?}; source edits affect the next run, enabling a TUI loads it.'),
-  toolkit('delete', '<id> [--input <file|->]', 'Delete a saved tool with original expected-field checks.'),
-  toolkit('action', '<id> <action-id> --input <file|->', 'Run a saved action against its exact original result/admission baseline.', 2),
-  toolkit('script', '<id>', 'Read the original tool script; do not execute it.'),
-  toolkit('evaluate', '<id> [--input <file|->]', 'Evaluate the declared display program; service captures its independent baseline once.'),
-  toolkit('run', '<id> [--input <file|->]', 'Admit one execution. Performance recovery input {invocationId,expectedExecutionId} explicitly starts a new read-only observation when the original creation has no confirmed Run, retaining the old unknown; reuse the invocation after an unknown reply.'),
-  toolkit('stop', '<id> [--input <file|->]', 'Stop the exact admitted execution or observation. The local user may pass {executionId,cancelPendingLaunch:true} for an original no-Run TUI launch. If inspect reports retirement-unavailable, {executionId,releasePendingLaunch:true} preserves the unknown launch and restores manual Run. Use only one flag. These pending-launch actions never start a process or stop a late original Run.'),
-  toolkit('watch', '<id> [--evaluate] [--capture-failure] [--failure-evidence]', 'Follow results; --evaluate evaluates the declared display program once per reader cycle. Tools without display stay passive.')
+  toolkit('ls', '', 'List built-in and user tools exposed by the Toolkit service.', { positionalData: 0 }),
+  toolkit('inspect', '<id> [--execution-id ID] [--failure-evidence]', 'Read tool state and results.', {
+    details: 'Only Performance accepts --execution-id for a retained execution and --failure-evidence for retained failure material. Read amux --help toolkit watch for the evidence fields.'
+  }),
+  toolkit('script', '<id>', 'Read a tool’s script source.'),
+  toolkit('watch', '<id> [--evaluate] [--capture-failure] [--failure-evidence]', 'Follow tool results. Performance can start sampling.'),
+  toolkit('run', '<id> [--input <file|->]', 'Run a saved tool or hold a manual Performance observation.'),
+  toolkit('stop', '<id> [--input <file|->]', 'Stop a saved execution or the current Performance observation.'),
+  toolkit('evaluate', '<id> [--input <file|->]', 'Run a declared display program.', {
+    details: 'Input can pin {invocationId,expectedRevision,expectedLatestExecutionId}. The service captures this baseline in the display lane. Inspect reports its state, admission and confirmed results independently of the main execution.'
+  }),
+  toolkit('action', '<id> <action-id> --input <file|->', 'Run a declared action against a captured result.', {
+    positionalData: 2,
+    details: 'Input pins {invocationId,expectedRevision,sourceExecutionId,expectedAdmissionExecutionId}. Use null for expectedAdmissionExecutionId when idle. A changed definition, result or admission rejects the request. A repeated confirmed invocation returns its retained result.'
+  }),
+  toolkit('create', '<id> --input <file|->', 'Save a tool definition. An enabled tool with autostart can run immediately.'),
+  toolkit('install', '<id> --path <absolute-directory> [--cwd <directory>]', 'Install a local script package with autostart enabled.'),
+  toolkit('update', '<id> --input <file|->', 'Edit a saved tool configuration.', {
+    details: 'Input is {changes,expected?}, with expected values for changed fields. Set autoStart:false for manual execution. A source edit applies to the next execution. Changing an enabled tool into autostart, or enabling a tool with autostart, can run it. Set display:null to remove a display script. The owner assigns the revision.'
+  }),
+  toolkit('delete', '<id> [--input <file|->]', 'Delete a saved tool configuration.', {
+    details: 'Optional input is {expected}, with all saved editable fields. An active or unconfirmed execution blocks deletion.'
+  })
 ]
 
 export function agentMuxCliArguments(argv: readonly string[]): { args: string[]; endpoint?: string; sourceHost?: string } {
