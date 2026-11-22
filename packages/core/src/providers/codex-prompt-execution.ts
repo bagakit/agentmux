@@ -1,4 +1,3 @@
-import type { AgentPromptPreparationWaitReason } from '../prompt-preparation.js'
 import type { AgentCapabilities, AgentPromptExecutionContext, AgentTerminalScreenSnapshot } from '../types.js'
 
 /** Codex's ordinary bottom pane, not its transcript or a historical prompt.
@@ -6,7 +5,7 @@ import type { AgentCapabilities, AgentPromptExecutionContext, AgentTerminalScree
  * viewport above the complete status/composer/footer group before using Escape.
  * Placeholder spans are dim; actual draft cells (including after the cursor) are not.
  */
-function inspectCodexPromptPane(screen: AgentTerminalScreenSnapshot, _strategy: NonNullable<AgentCapabilities['promptExecution']>['immediate'] = 'interrupt-before-input'): AgentPromptExecutionContext | AgentPromptPreparationWaitReason {
+export function inspectCodexPromptExecution(screen: AgentTerminalScreenSnapshot, _strategy: NonNullable<AgentCapabilities['promptExecution']>['immediate'] = 'interrupt-before-input'): AgentPromptExecutionContext {
   const { lines, cursor, cols, rows } = screen
   if (cols < 50 || rows < 16 || cursor.row < 8 || cursor.row >= rows - 1) return 'unavailable'
   if (lines.some(line => /^\s*• (?:Messages to be submitted|Queued messages|Rejected messages|Pending questions)/u.test(line.text))) return 'unavailable'
@@ -66,15 +65,4 @@ function inspectCodexPromptPane(screen: AgentTerminalScreenSnapshot, _strategy: 
   // not establish idle. Core also checks the native end/initial readiness evidence.
   if (!/to interrupt/u.test(status) && !/pending|queued|↳|approval|question|hook/iu.test(status)) return 'idle'
   return 'unavailable'
-}
-
-/** Input eligibility remains strict; temporary states explain the refusal only. */
-export function inspectCodexPromptExecution(screen: AgentTerminalScreenSnapshot, strategy: NonNullable<AgentCapabilities['promptExecution']>['immediate'] = 'interrupt-before-input'): AgentPromptExecutionContext {
-  const context = inspectCodexPromptPane(screen, strategy)
-  return context === 'context-compaction' || context === 'native-busy' ? 'unavailable' : context
-}
-
-export function inspectCodexPromptPreparationWait(screen: AgentTerminalScreenSnapshot, strategy: NonNullable<AgentCapabilities['promptExecution']>['immediate'] = 'interrupt-before-input'): AgentPromptPreparationWaitReason | undefined {
-  const context = inspectCodexPromptPane(screen, strategy)
-  return context === 'context-compaction' || context === 'native-busy' ? context : undefined
 }

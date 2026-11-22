@@ -11,7 +11,7 @@ import { createCodexNativeCatalog } from '@agentmux/providers/codex/native-catal
 import { assertNativeCatalogPath, nativeCatalogFiles, nativeCatalogIssue, readNativeCatalogFile } from './native-session-catalog-files.js'
 import { AgentMuxError } from '../errors.js'
 import { createCodexPromptTransportPreparation } from './codex-prompt-transport-preparation.js'
-import { inspectCodexPromptExecution, inspectCodexPromptPreparationWait } from './codex-prompt-execution.js'
+import { inspectCodexPromptExecution } from './codex-prompt-execution.js'
 import { observeCodexSessionStatus } from './codex-session-status.js'
 import { prepareCodexManagedLaunch, prepareCodexNativeInput, readCodexManagedLaunchRelease } from './codex-native-input.js'
 import { normalizeNativeSessionId } from '../agent-native-locator.js'
@@ -55,7 +55,6 @@ export function createCodexProvider(defineAgentProvider: ProviderFactory): Agent
     observeTerminalFrontend: observeCodexTerminalFrontend,
     reconnectTerminalFrontend: reconnectCodexTerminalFrontend,
     inspectPromptExecution: inspectCodexPromptExecution,
-    inspectPromptPreparationWait: inspectCodexPromptPreparationWait,
     verifyPromptExecutionTransport,
     preparePromptExecutionTransport: createCodexPromptTransportPreparation(verifyPromptExecutionTransport),
     readPromptExecutionEvidence: readCodexPromptExecutionEvidence,
