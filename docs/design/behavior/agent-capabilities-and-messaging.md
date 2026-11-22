@@ -134,7 +134,9 @@ DeepSeek Harness、Kiro CLI 和 Oh My Pi 各有自己的 Provider 身份及原�
 
 AGY 的 ACP 握手按原生机器标识和响应结构判定可用通道，探测与实际 Run 使用同一判定。回执保留原生版本号，支持的消息结构进入当前协议实现。AGY 的 Terminal 输入用原生粘贴协议传送多行正文，字节投递与原生接纳分别披露。原生单选问题使用问答入口，答案按原选项 ID 回到原请求。回合回包确认对应原生请求报告的终态。明确拒绝后保留已有输出并标记该次失败，当前 Session 此后的原生工具更新、输出与待答请求仍可观察。
 
-AGY 的 ACP 明确拒绝或取消时，原输入回执保留原请求的终态，恢复原 Session 并更换 Run 后仍可查阅。终态和投递 ACK 分别记录。普通 `end_turn` 只表明协议请求结束，AGY 的执行成功仍以独立的原生证据确认。
+AGY 的 ACP 回报明确拒绝、取消或同一请求 ID 的 JSON-RPC 错误时，原输入回执保留原请求的终态，恢复原 Session 并更换 Run 后仍可查阅。终态和投递 ACK 分别记录。普通 `end_turn` 只表明协议请求结束，AGY 的执行成功仍以独立的原生证据确认。
+
+ACP 的 Activity 写入在存储提交时核对原 Session 与其当前 Run。同一 Run 的输入回执或其他 Session 元数据更新可以与 Activity 各自完成。切换 Run 后，旧 Run 的到达事件不得改写当前 Activity。
 
 运行中 Provider 模式设置沿原 Core／Provider 的姿态意图 owner，公开准确 Session、预期 Run、原控制／mode 声明与其修订、原 operation。读取复用同一 Provider catalog，不另存模式表；设置由原传输认证的人或设备发起，managed Agent不能自授权限。动作复用 Provider 的原生 plan、Core 输入串行与用户优先边界，不通过 prompt 或客户端硬编码按键模拟。原字节 ACK／派发结果不冒称当前模式已被原生协议确认；没有机器观测时 current mode 明确未知。丢回执沿原 ID 只读查询，不重新输入，不影响同 Session 已有健康能力。
 
