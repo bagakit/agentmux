@@ -74,7 +74,7 @@ export async function inspectRuntimeApplicationPayload(repositoryRoot) {
   await dependencies(demand, demandTarget)
   for (const name of ['@agentmux/git', '@agentmux/capsule', '@agentmux/identity', '@bufbuild/protobuf', '@noble/hashes', 'react', 'react-dom', 'fflate',
     'parse5', '@xmldom/xmldom', 'tldts', 'luxon', 'zod', 'ws', 'yaml']) await dependency(desktop, name, join('node_modules', ...name.split('/')))
-  for (const name of ['fs-native-extensions', '@larksuiteoapi/node-sdk', '@discordjs/ws', '@discordjs/rest', 'discord-api-types', 'https-proxy-agent', 'undici']) {
+  for (const name of ['fs-native-extensions', '@larksuiteoapi/node-sdk', '@discordjs/ws', '@discordjs/rest', 'discord-api-types', 'https-proxy-agent', 'undici', 'acorn', 'parse5']) {
     await dependency(connectors, name, join('node_modules', ...name.split('/')))
   }
   for (const name of ['koffi', 'proxy-from-env']) await dependency(join(repositoryRoot, 'apps/host'), name, join('node_modules', name))
