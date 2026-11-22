@@ -116,7 +116,7 @@
 .mobile-command-menu__list { display: grid; gap: 2px; }
 .mobile-command-menu__empty { margin: 4px 6px; font-size: var(--fs-meta); color: var(--text-3); }
 .mobile-reading-action { align-self: center; padding: 4px 10px; border: 0; background: var(--surface-1); color: var(--text-muted); font-size: var(--fs-meta); min-height: 44px; border-radius: 8px; }
-.mobile-reading-latest { flex: none; }
+.mobile-conversation__reader > .mobile-reading-latest { position: absolute; inset-inline-end: var(--sp-3); inset-block-end: var(--sp-2); min-height: 44px; }
 .mobile-send-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-width: 0; margin: 3px 4px 0; color: var(--text-muted); font-size: var(--fs-meta); line-height: 1.4; }
 .mobile-send-status--collapsed { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px; border-radius: var(--mobile-radius-sm); background: var(--surface-1); }
 .mobile-send-status__collapsed-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-meta); color: var(--text-2); }

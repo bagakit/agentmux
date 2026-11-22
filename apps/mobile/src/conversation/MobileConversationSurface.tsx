@@ -8,6 +8,7 @@ import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
+import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { DeliveryLogDetails } from '@agentmux/client-ui/components/DeliveryLogDetails'
 import { initFollowState, onContentChange, onScroll, shouldShowJumpToLatest } from '@agentmux/client-ui/activity-autoscroll'
 import { currentAgentSemanticStatus, nativeTargetSourceUnconfirmed } from '@agentmux/core/agent-status'
@@ -618,13 +619,13 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             {...(reading.page ? nativeReadingProps : readingProps)} />} />
           : !reading.reading ? <p className="mobile-conversation__empty">暂无已确认的对话内容，可发送消息或查看 Terminal。</p> : null}
       </div>
-        {toolbarTarget ? createPortal(conversationTools, toolbarTarget) : null}
-      </div>
-      {(jump || reading.newerAvailable || reading.olderWindow) && <button className="mobile-reading-action mobile-reading-latest" onClick={() => {
+      {(jump || reading.newerAvailable || reading.olderWindow) && <ConversationLatestButton className="mobile-reading-latest" onClick={() => {
         gesture.cancel(); follow.current = initFollowState(); presentationIntent.current++; setJump(false)
         if (reading.olderWindow || reading.newerAvailable) void reading.returnToLatest()
         else if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
-      }}>回到最新</button>}
+      }} />}
+        {toolbarTarget ? createPortal(conversationTools, toolbarTarget) : null}
+      </div>
       {request && requestKey ? <div className="mobile-conversation__interaction">
         <AgentInteractionCard key={requestKey} request={request} labels={mobileInteractionLabels} disabled={responseDisabled}
           getMoteSource={() => moteSource}
