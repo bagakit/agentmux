@@ -178,6 +178,8 @@ it('visible inactive recovery is retained while never-visible and genuinely diff
   try {
     await draw(false); expect(destinationA.children).toHaveLength(0)
     await draw(true); expect(destinationA.textContent).toContain('Original retained Session'); expect(destinationA.textContent).toContain('Original recovery service · original-source')
+    expect(destinationA.querySelector('.agent-surface')!.hasAttribute('data-agent-header-placement')).toBe(false)
+    expect(destinationA.querySelector('.agent-region-header-home')).toBeNull()
     const body = destinationA.querySelector('[role="status"]')!
     await draw(false); expect(destinationA.querySelector('[role="status"]')).toBe(body)
     await draw(true); expect(destinationA.querySelector('[role="status"]')).toBe(body)

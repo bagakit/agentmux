@@ -37,13 +37,25 @@ it('keeps the author and body primary while original identity, project and sourc
   expect(host.querySelector('.log-turn__who')?.textContent).toBe('Original reader')
   expect(host.querySelector('.log-turn > .log-turn__meta')).toBeNull()
   expect(host.querySelector('.log-turn__sender-id')).toBeNull()
+  const head = host.querySelector('.log-turn__head')!
+  expect(head.hasAttribute('data-sender-identity')).toBe(false)
   const text = body.firstChild!, range = document.createRange(); range.selectNodeContents(text); getSelection()!.addRange(range)
   await click(host, 'button[aria-label="Message details"]')
   const info = host.querySelector('.conversation-input-details__body')!
   expect(info.textContent).toContain('reading-agent'); expect(info.textContent).toContain('Original project')
+  expect(info.querySelector('.log-turn__sender-id')).not.toBeNull()
+  expect(head.hasAttribute('data-sender-identity')).toBe(false)
   expect(info.querySelector('[data-conversation-source="native"]')?.textContent).toBe('原生对话')
   expect(host.querySelector('.log-turn__text p')).toBe(body)
   expect(range.startContainer).toBe(text); expect(getSelection()!.toString()).toBe('Keep the original readable answer.')
+})
+
+it('uses the sender heading layout for an original Agent ID shown in the speech heading', async () => {
+  await draw(<ConversationMessage messageId="original-answer" conversationSessionId="reading-agent"
+    speaker={{ role: 'agent', id: 'reading-agent' }} name="Original reader" content="Original readable answer." />)
+  const head = host.querySelector('.log-turn__head')!
+  expect(head.querySelector('.log-turn__identity .log-turn__sender-id code')?.textContent).toBe('reading-agent')
+  expect(head.hasAttribute('data-sender-identity')).toBe(true)
 })
 
 it.each(['failed', 'unverified'] as const)('keeps %s and an unread related source outside the normal provenance disclosure', async status => {

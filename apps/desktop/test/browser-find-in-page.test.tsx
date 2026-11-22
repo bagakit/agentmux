@@ -149,6 +149,7 @@ describe('BrowserPane find row', () => {
       expect(pane.input(), 'the row is not shown before it is asked for').toBeNull()
       await pane.openWithKeyboard()
       expect(document.activeElement).toBe(pane.input())
+      expect(pane.input()!.closest('.browser-find__field')!.hasAttribute('data-agent-controlled')).toBe(false)
       await pane.type('needle')
       expect(find).toHaveBeenCalledExactlyOnceWith('browser-1', 'needle', { forward: true, newSession: true })
       await pane.settle()
@@ -262,6 +263,7 @@ describe('BrowserPane find row', () => {
     try {
       await pane.openWithKeyboard()
       expect(pane.input()!.disabled).toBe(true)
+      expect(pane.input()!.closest('.browser-find__field')!.hasAttribute('data-agent-controlled')).toBe(true)
       expect(pane.button('Next match').disabled).toBe(true)
       expect(pane.button('Previous match').disabled).toBe(true)
       expect(pane.count()).toBe('Take control to search')

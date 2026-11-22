@@ -10,6 +10,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { formatRegionAddress } from '../src/renderer/src/lib/agent-address'
+import { workbenchSessionStageHostId, type WorkbenchViewTarget } from '../src/renderer/src/lib/workbench-presentation'
 import { openAgentHistory } from './helpers/agent-history-menu'
 
 const paint = vi.hoisted(() => ({ mounts: {} as Record<string, number>, refresh: vi.fn(async () => {}) }))
@@ -189,6 +190,7 @@ it('keeps a read-only SessionPane Header local even if a presentation target exi
     visible interactiveResize={false} readOnly headerPortalTargetId="focus-workspace-slot-header" linkOrigin={{ workspaceId, tabGroupId: 'header-group', tabId, regionId }} /></>))
   expect(container.querySelector('#focus-workspace-slot-header')!.childElementCount).toBe(0)
   const header = container.querySelector('.agent-surface .agent-region-header'); expect(header).not.toBeNull()
+  expect(header!.closest('.agent-surface')?.getAttribute('data-agent-header-placement')).toBe('local')
   expect(header!.querySelector('strong')!.textContent).toBe(name); expect(header!.textContent).toContain('Read-only')
   expect(container.querySelectorAll('.composer')).toHaveLength(0)
 })
@@ -234,12 +236,37 @@ it('keeps the local Header until a delayed controlled Focus slot arrives, then m
     headerPortalTargetId="delayed-focus-header" linkOrigin={{workspaceId,tabId,regionId}} />))
   const header = container.querySelector('.agent-region-header'), paintNode = container.querySelector('[data-terminal-paint]')
   expect(header).not.toBeNull(); expect(header!.querySelector('strong')!.textContent).toBe(name)
+  const surface = header!.closest('.agent-surface')!
+  const trigger = header!.querySelector<HTMLButtonElement>('.agent-region-header__more')!
+  expect(surface.getAttribute('data-agent-header-placement')).toBe('local')
+  await act(async () => trigger.focus())
   const slot=document.createElement('div');slot.id='delayed-focus-header'
   await act(async () => { container.append(slot); await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(slot.querySelector('.agent-region-header')).toBe(header)
+  expect(document.activeElement).toBe(trigger)
+  expect(surface.getAttribute('data-agent-header-placement')).toBe('external')
   expect(container.querySelector('.agent-region-header-home')!.children).toHaveLength(0)
   expect(container.querySelector('[data-terminal-paint]')).toBe(paintNode)
   expect(paint.mounts).toEqual({ [sessionIds[0]!]: 1 })
+})
+
+it('keeps Header insets scoped to each mounted presentation of the same Session', async () => {
+  const target: WorkbenchViewTarget = { hostId: 'activity-projection', active: true, visible: true, headerPortalTargetId: 'activity-header',
+    reference: { displayWorkspaceId: workspaceId, groupId: 'header-group', tabId, regionId } }
+  await act(async () => root.render(<>
+    <div id={workbenchSessionStageHostId(target, regionId)} />
+    <div id={target.headerPortalTargetId} />
+    <SessionPane sessionId={sessionIds[0]!} surfaceKind="agent" visible interactiveResize={false}
+      linkOrigin={{ workspaceId, tabId, regionId }} presentations={[target]} renderPresentationFrame={content => content} />
+  </>))
+  const primary = container.querySelector('.agent-surface:not([data-session-presentation])')!
+  const secondary = container.querySelector('[data-session-presentation].agent-surface')!
+  const moved = container.querySelector('#activity-header .agent-region-header')!
+  expect(primary.querySelector('.agent-region-header')).not.toBeNull()
+  expect(moved).not.toBeNull()
+  expect(secondary.querySelector('.agent-region-header')).toBeNull()
+  expect(primary.getAttribute('data-agent-header-placement')).toBe('local')
+  expect(secondary.getAttribute('data-agent-header-placement')).toBe('external')
 })
 
 it('keeps a durable Region identity and original connecting surface when its Session is unobserved', async () => {
@@ -250,6 +277,7 @@ it('keeps a durable Region identity and original connecting surface when its Ses
   expect(region().querySelector('.agent-region-header__name')!.textContent).toBe(name)
   expect(region().querySelector('.agent-region-header')!.getAttribute('data-agent-session-id')).toBe(sessionIds[0])
   expect(region().querySelector('[data-agent-surface-mode="connecting"]')).not.toBeNull()
+  expect(region().querySelector('[data-agent-surface-mode="connecting"]')!.getAttribute('data-agent-header-placement')).toBe('local')
   expect(region().querySelector('[role="status"]')).not.toBeNull()
   expect(useAppStore.getState().tabs).toBe(before.tabs)
   expect(useAppStore.getState().sessions.map(session => session.id)).toEqual([sessionIds[1]])

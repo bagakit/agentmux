@@ -30,6 +30,9 @@ it('a custom work body keeps its heading, explanation, action and details withou
     details={{ summary: 'Original facts', content: <p>Exact source remains available.</p> }} />))
   expect(container.querySelector('.surface-state__title')?.textContent).toBe('Original work')
   expect(container.querySelector('.surface-state__description')?.textContent).toBe('The original scope is retained.')
+  const surfaceContent = container.querySelector('.surface-state__content')!
+  expect(surfaceContent.hasAttribute('data-identity-column')).toBe(false)
+  expect(surfaceContent.querySelector('.surface-state__identity')).toBeNull()
   const input = container.querySelector<HTMLInputElement>('[aria-label="Work draft"]')!
   expect(input.value).toBe('Unsent request')
   expect(input.closest('[role="status"], [role="alert"], [aria-live]')).toBeNull()
@@ -48,6 +51,7 @@ it.each(['surface', 'inline'] as const)('the real service notice supplies %s geo
     actions={<button onClick={retry}>Open original location</button>} />))
   const surface = container.querySelector(`.service-window > .surface-state--${layout}`)
   expect(surface).not.toBeNull()
+  expect(surface!.querySelector('.surface-state__content[data-identity-column] > .surface-state__identity')).not.toBeNull()
   for (const fact of Object.values(notice.notice)) expect(surface!.textContent).toContain(fact)
   expect(surface!.closest('[role="status"]')?.getAttribute('aria-live')).toBe('polite')
   expect(surface!.querySelector('.surface-state__activity')).toBeNull()
