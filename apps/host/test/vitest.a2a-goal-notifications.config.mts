@@ -4,6 +4,11 @@ import original from './vitest.goal-cross-host.config.mts'
 export default defineConfig({ ...original, plugins: [...(original.plugins ?? []), {
   name: 'a2a-settled-reference-mutation', enforce: 'pre', transform(source, id) {
     const mutation = process.env.AGENTMUX_TEST_A2A_SETTLEMENT_MUTATION
+    if (mutation === 'borrowed-reminder-accepts-callback' && id.endsWith('/apps/host/src/goal-runtime.ts')) {
+      const branch = 'if (isLocalInputOwner(hostId, client))'
+      if (source.split(branch).length !== 2) throw new Error('The reminder input owner mutation anchor must be unique.')
+      return { code: source.replace(branch, "if (hostId === 'local')"), map: null }
+    }
     if (mutation === 'report-dedup-is-group-wide' && id.endsWith('/packages/demand/src/goal-patrol.ts')) {
       const branch = "  if (originalReport) return JSON.stringify([target.hostId, target.agentSessionId, originalReport])"
       if (source.split(branch).length !== 2) throw new Error('The report scope mutation anchor must be unique.')

@@ -47,6 +47,24 @@ function fixture() {
     } }
 }
 
+it.each([false, true])('submits the original reminder with its local input authority (borrowed=%s)', async borrowed => {
+  const f = fixture(), submit = vi.fn().mockResolvedValue('submitted')
+  Object.assign(f.local.client, { submitFutureMessageReminder: submit,
+    ...(borrowed ? { runtimeOwnerIdentity: () => ({ runtimeId: 'runtime' }) } : {}) })
+  const request = { target: { messageId: 'report', sourceMessageId: 'assignment', agentSessionId: 'shared-session-id',
+    runId: 'local-run', operationId: 'remind' }, condition: { expectedRun: { runId: 'local-run' }, afterSubmissionId: null },
+    intent: { intentId: 'future', occurrenceAt: 1000, inputByte: 2 } }
+  const { signal } = new AbortController()
+  const authorize = vi.fn(async () => {})
+  await f.runtime.submitFutureMessageReminder('local', request, signal, authorize)
+  expect(authorize).toHaveBeenCalledOnce()
+  if (borrowed) expect(submit).toHaveBeenCalledExactlyOnceWith(request)
+  else expect(submit).toHaveBeenCalledExactlyOnceWith(request, { requestSignal: signal, assertCurrent: authorize })
+  authorize.mockRejectedValueOnce(new Error('Original report authority changed'))
+  await expect(f.runtime.submitFutureMessageReminder('local', request, signal, authorize)).rejects.toThrow('Original report authority changed')
+  expect(submit).toHaveBeenCalledTimes(1)
+})
+
 it('subscribes a later original remote lease and keeps the same Session ID scoped to its Host', async () => {
   const f = fixture()
   expect(f.local.listeners.size).toBe(1); expect(f.firstRemote.listeners.size).toBe(0)
