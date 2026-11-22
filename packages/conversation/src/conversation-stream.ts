@@ -413,6 +413,28 @@ export type ConversationStreamInput<Record extends ConversationSourceRecord = Co
   nativeSource?: AgentSessionHistorySource
   sourceHostConflict?: true
   inputAdoption?: ConversationInputAdoptionEvidence
+  /** Oldest-first event IDs from the same reading window. Source order and accepted associations take precedence. */
+  previousEventOrder?: readonly string[]
+}
+
+/** Keep the accepted overlap when the current clocks propose a different interleaving. */
+function retainedEventChain(ordered: readonly string[], previous: readonly string[], forward: ReadonlyMap<string, ReadonlySet<string>>): string[] | undefined {
+  const prior = new Map(previous.map((id, index) => [id, index]))
+  const retained = ordered.filter(id => prior.has(id))
+  if (!retained.some((id, index) => index > 0 && prior.get(retained[index - 1]!)! > prior.get(id)!)) return
+
+  // A new association can add a real path between two previously independent events.
+  // Across every hard edge the latest predecessor rank is nondecreasing. Equal ranks
+  // keep their current topological order, so the retained chain cannot introduce a cycle.
+  const latestPredecessor = new Map<string, number>()
+  for (const id of ordered) {
+    const rank = Math.max(prior.get(id) ?? -1, latestPredecessor.get(id) ?? -1)
+    latestPredecessor.set(id, rank)
+    for (const next of forward.get(id) ?? []) {
+      if (rank > (latestPredecessor.get(next) ?? -1)) latestPredecessor.set(next, rank)
+    }
+  }
+  return retained.sort((left, right) => latestPredecessor.get(left)! - latestPredecessor.get(right)!)
 }
 
 /** One semantic owner over accepted original records. No IO, state or input authority. */
@@ -520,8 +542,33 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     }
     return id
   }
-  for (const [id, degree] of incoming) if (!degree) push(id)
-  while (ready.length) { const id = pop(); ordered.push(id); for (const next of forward.get(id) ?? []) { const count = incoming.get(next)! - 1; incoming.set(next, count); if (!count) push(next) } }
+  const orderAvailable = () => {
+    for (const [id, degree] of incoming) if (!degree) push(id)
+    while (ready.length) {
+      const id = pop()
+      ordered.push(id)
+      for (const next of forward.get(id) ?? []) {
+        const count = incoming.get(next)! - 1
+        incoming.set(next, count)
+        if (!count) push(next)
+      }
+    }
+  }
+  orderAvailable()
+  const retained = input.previousEventOrder?.length && native.length && captured.length
+    ? retainedEventChain(ordered, input.previousEventOrder, forward) : undefined
+  if (retained) {
+    for (let index = 1; index < retained.length; index++) {
+      const before = retained[index - 1]!, successors = forward.get(before) ?? new Set<string>()
+      successors.add(retained[index]!)
+      forward.set(before, successors)
+    }
+    // New events still take the first position their original sources and clocks allow.
+    for (const id of incoming.keys()) incoming.set(id, 0)
+    for (const successors of forward.values()) for (const next of successors) incoming.set(next, incoming.get(next)! + 1)
+    ordered.length = 0
+    orderAvailable()
+  }
   if (ordered.length !== groups.size) for (const [id, group] of groups) if (incoming.get(id)) {
     for (const record of group) gap(record, 'CONVERSATION_ORDER_CONFLICT', 'The accepted source sequences conflict after association; original records remain readable and cross-source order is partial.')
     ordered.push(id)

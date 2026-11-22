@@ -244,7 +244,8 @@ function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'
   preserveCurrent: boolean, retainedUnits: ReadonlyMap<string, CompleteUnit>) {
   const source = accepted.sources.find((value): value is Extract<ConversationSourceRef, { kind: 'native' }> => value.kind === 'native')
   const timeline = projectConversationStream({ agentSessionId: ref.agentSessionId, reference: ref, records: rows,
-    scope: accepted, coverage, inputAdoption, ...(source ? { nativeSource: source } : {}) })
+    scope: accepted, coverage, inputAdoption, ...(retainedUnits.size ? { previousEventOrder: [...retainedUnits.keys()].reverse() } : {}),
+    ...(source ? { nativeSource: source } : {}) })
   const records = new Map(timeline.records.map(record => [record.id, record]))
   const units = timeline.events.map(event => {
     const originals = event.recordIds.map(id => records.get(id)!)
