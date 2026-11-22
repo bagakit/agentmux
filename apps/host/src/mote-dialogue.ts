@@ -6,7 +6,7 @@ import { moteMainCreatedReference, moteMainBindingDefaults } from '@agentmux/cor
 import { createHash } from 'node:crypto'
 import type { ConversationCheckpoint } from '@agentmux/core/mote-dialogue'
 import type { MoteMainTransitionMarker } from '@agentmux/core/mote-preferences'
-import { AgentMuxError, spatialCatalog, type AgentMuxSpatialGraph, type AgentMuxSpatialStateStore, type DispatchObservation } from '@agentmux/core'
+import { AgentMuxError, spatialCatalog, type AgentMuxSpatialStateStore, type DispatchObservation } from '@agentmux/core'
 import { moteMainRoleRevision, observeMoteWorkSource, type MoteMainReader, type MoteMainSnapshot, type MoteSupervisionObservation } from '@agentmux/core/mote-dialogue'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { AgentMuxRpcFilesOwner } from '@agentmux/core/files'
@@ -16,6 +16,7 @@ import { readOriginalMoteConfiguration } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { homeZoneId } from './mote-model.js'
 import { createHostMoteHandson } from './mote-handson.js'
+import { createMoteMainObservation } from './mote-main-observation.js'
 
 /** One original MOTE reader for dialogue, maintenance and input adapters. Reading never creates history. */
 export function createHostMoteMainReader(options: {
@@ -23,25 +24,25 @@ export function createHostMoteMainReader(options: {
   spatial: AgentMuxSpatialStateStore
   files: AgentMuxRpcFilesOwner
 }) {
-  async function readRoleSources(graph: AgentMuxSpatialGraph | undefined) {
-    const homes = new Map(graph?.bindings.filter(binding => binding.zoneId === homeZoneId(binding.spaceId)).map(binding => [binding.spaceId, binding.zoneId]))
-    const motes = new Map(graph?.spaces.filter(space => space.kind === 'mote').map(space => [space.spaceId, space]))
-    const configuration = motes.size ? await readOriginalMoteConfiguration(options.configurationPath) : null
-    const workspaces = configuration && typeof configuration === 'object' && 'workspaces' in configuration && Array.isArray(configuration.workspaces)
-      ? configuration.workspaces.filter(workspace => workspace && typeof workspace === 'object' &&
-        workspace.id === SCRATCH_WORKSPACE_ID && typeof workspace.hostId === 'string' && typeof workspace.path === 'string') : []
-    return { motes, homes, workspaces }
-  }
-  async function readRole(target: MotePreferencesTarget, sources: Awaited<ReturnType<typeof readRoleSources>>, signal?: AbortSignal): Promise<MoteMainSnapshot> {
+  const roles = createMoteMainObservation()
+  async function readCurrentMoteMain(target: MotePreferencesTarget, signal?: AbortSignal): Promise<MoteMainSnapshot> {
     const snapshot: MoteMainSnapshot = { target, identity: null, status: 'unconfirmed', resource: null,
       documentRevision: null, roleRevision: null, current: null, issue: null }
     try {
       signal?.throwIfAborted()
-      const space = sources.motes.get(target.spaceId)
-      if (!space?.topicId || space.hostId !== target.expectedResource.hostId || sources.homes.get(space.spaceId) !== target.zoneId)
+      const graph = (await options.spatial.read())?.graph
+      signal?.throwIfAborted()
+      const space = graph?.spaces.find(space => space.spaceId === target.spaceId && space.kind === 'mote')
+      if (!space?.topicId || space.hostId !== target.expectedResource.hostId || target.zoneId !== homeZoneId(space.spaceId) ||
+        !graph?.bindings.some(binding => binding.spaceId === space.spaceId && binding.zoneId === target.zoneId))
         throw new Error('The original Mote resource identity is unconfirmed. Its saved references and healthy work remain available.')
       snapshot.identity = { hostId: space.hostId, moteId: space.topicId }
-      const matches = sources.workspaces.filter(workspace => workspace.id === target.expectedResource.workspaceId &&
+      const configuration = await readOriginalMoteConfiguration(options.configurationPath)
+      signal?.throwIfAborted()
+      const workspaces = configuration && typeof configuration === 'object' && 'workspaces' in configuration && Array.isArray(configuration.workspaces)
+        ? configuration.workspaces : []
+      const matches = workspaces.filter(workspace => workspace && typeof workspace === 'object' &&
+        workspace.id === SCRATCH_WORKSPACE_ID && workspace.id === target.expectedResource.workspaceId &&
         workspace.hostId === target.expectedResource.hostId && workspace.path === target.expectedResource.workspacePath)
       if (matches.length !== 1) throw new Error('The original Mote Files resource is unconfirmed. Keep the original target and retry discovery.')
       const file = await readMoteQuickModeSource(options.files, target)
@@ -61,41 +62,8 @@ export function createHostMoteMainReader(options: {
       return snapshot
     }
   }
-  const unconfirmedMain = (target: MotePreferencesTarget, issue: unknown): MoteMainSnapshot => ({
-    target, identity: null, status: 'unconfirmed', resource: null, documentRevision: null, roleRevision: null,
-    current: null, issue: issue instanceof Error ? issue.message : String(issue)
-  })
-  async function readCurrentMoteMain(target: MotePreferencesTarget, signal?: AbortSignal): Promise<MoteMainSnapshot> {
-    try { return await readRole(target, await readRoleSources((await options.spatial.read())?.graph), signal) }
-    catch (error) { signal?.throwIfAborted(); return unconfirmedMain(target, error) }
-  }
-  /** Read registered role sources, including a Main with no current display occurrence. */
-  async function findCurrentMoteMain(agent: { hostId: string; agentSessionId: string }, signal?: AbortSignal):
-    Promise<{ main?: MoteMainSnapshot; issue?: string }> {
-    let sources: Awaited<ReturnType<typeof readRoleSources>>
-    try { sources = await readRoleSources((await options.spatial.read())?.graph) }
-    catch { signal?.throwIfAborted(); return { issue: 'The original Mote role sources could not be read.' } }
-    const matches: MoteMainSnapshot[] = []
-    let incomplete = false
-    const spaces = [...sources.motes.values()]
-    for (let offset = 0; offset < spaces.length; offset += 8) {
-      const readings = await Promise.all(spaces.slice(offset, offset + 8).map(space => {
-        const homes = sources.workspaces.filter(home => home.hostId === space.hostId)
-        if (homes.length !== 1) return undefined
-        const { id: workspaceId, hostId, path: workspacePath } = homes[0]!
-        return readRole({ spaceId: space.spaceId, zoneId: homeZoneId(space.spaceId),
-          expectedResource: { hostId, workspaceId, workspacePath } }, sources, signal)
-      }))
-      for (const main of readings) {
-        if (main?.status !== 'ready') incomplete = true
-        else if (main.current?.hostId === agent.hostId && main.current.sessionId === agent.agentSessionId) matches.push(main)
-      }
-      if (matches.length > 1) return { issue: 'This Session is the current Main of multiple Motes. Select an exact Mote.' }
-    }
-    return { ...(matches[0] ? { main: matches[0] } : {}), ...(incomplete ? { issue: 'Some original Mote roles could not be confirmed.' } : {}) }
-  }
   const tails=new Map<string,Promise<void>>()
-  return { readCurrentMoteMain, findCurrentMoteMain, async withRole<T>(target:MotePreferencesTarget,work:()=>Promise<T>):Promise<T> {
+  return { readCurrentMoteMain, roles, async withRole<T>(target:MotePreferencesTarget,work:()=>Promise<T>):Promise<T> {
     const key=JSON.stringify([target.spaceId,target.zoneId,target.expectedResource.hostId,target.expectedResource.workspaceId,target.expectedResource.workspacePath]),prior=tails.get(key)??Promise.resolve();let release!:()=>void
     const next=new Promise<void>(done=>{release=done});tails.set(key,next);await prior
     try{return await work()}finally{release();if(tails.get(key)===next)tails.delete(key)}
@@ -103,7 +71,7 @@ export function createHostMoteMainReader(options: {
     const current = await readCurrentMoteMain(original.target, signal)
     if (original.status !== 'ready' || current.status !== 'ready' || !original.identity ||
       current.identity?.hostId !== original.identity.hostId || current.identity.moteId !== original.identity.moteId ||
-      current.roleRevision !== original.roleRevision || !sameMoteDefaultConversation(current.current ?? undefined, original.current ?? undefined))
+      current.resource?.zonePath !== original.resource?.zonePath || current.roleRevision !== original.roleRevision || !sameMoteDefaultConversation(current.current ?? undefined, original.current ?? undefined))
       throw new AgentMuxError('The exact original Mote role changed or is unconfirmed. Retain its original operations; no later Agent was controlled.', 'MOTE_MAIN_CHANGED')
   } }
 }

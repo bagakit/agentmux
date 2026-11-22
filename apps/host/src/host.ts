@@ -217,7 +217,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       return matches[0]!.client
     }
   }) : undefined
-  if (configurationPath && content?.files && moteMain && automation) motePresence = createHostMotePresence({ configurationPath, spatial: spatialState, files: content.files, main: moteMain, schedules: automation.progress, ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}),
+  if (configurationPath && content?.files && moteMain && automation) motePresence = createHostMotePresence({ configurationPath, spatial: spatialState, files: content.files, main: moteMain, roles: moteMain.roles, schedules: automation.progress, ...(options.connections?.subscribeClients ? { subscribeClients: options.connections.subscribeClients } : {}),
     clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(options.connections?.clients?.() ?? [])] })
   const moteQuickPreferences = content?.files && moteMain ? new HostMoteQuickPreferences({ files: content.files, main: moteMain,
     ...(moteDialogue ? { recordMainSource: moteDialogue.recordMainSource, prepareMainSource:moteDialogue.prepareMainSource } : {}),

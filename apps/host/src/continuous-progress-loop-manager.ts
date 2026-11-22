@@ -103,7 +103,7 @@ export class ContinuousProgressLoopManager {
   private moteWorkOwner: MoteWorkOwner | undefined
   private moteScheduleScope: ((target: MotePreferencesTarget) => Promise<Omit<Extract<MoteScheduleScope, { status: 'confirmed' }>, 'status'>>) | undefined
   setMoteScheduleScope(read: NonNullable<ContinuousProgressLoopManager['moteScheduleScope']>): void { this.moteScheduleScope = read }
-  private scheduleMainReader: Pick<ReturnType<typeof createHostMoteMainReader>, 'findCurrentMoteMain' | 'assertCurrent'> | undefined
+  private scheduleMainReader: Pick<ReturnType<typeof createHostMoteMainReader>, 'roles' | 'assertCurrent'> | undefined
   setScheduleMainReader(reader: NonNullable<ContinuousProgressLoopManager['scheduleMainReader']>): void { this.scheduleMainReader = reader }
   private moteThreads: ReturnType<typeof createMoteScheduleThreads> | undefined
   setMoteScheduleThreads(owner: ReturnType<typeof createMoteScheduleThreads>): void { this.moteThreads = owner }
@@ -845,28 +845,35 @@ export class ContinuousProgressLoopManager {
     if (!target) throw new AgentMuxError('Schedule self requires an authenticated Agent Session.', 'CONTROL_PERMISSION_DENIED')
     const reader = this.scheduleMainReader
     const signal = context.signal ?? new AbortController().signal
-    const selected = reader ? await awaitUntilCancelled(() => reader.findCurrentMoteMain(target, signal), signal)
-      : { issue: 'The original Mote role reader is unavailable.' }
-    let issue = selected.issue
+    const selected = reader?.roles.forAgent(target)
+    let issue = selected ? selected.issue : 'The original Mote role reader is unavailable.'
     let mote: MotePreferencesTarget | undefined
     let list: ScheduleResultMap['schedule.list'] | undefined
-    if (selected.main && reader) {
-      const main = selected.main
+    if (selected?.targets && selected.targets.size > 1)
+      issue = 'This Session is the current Main of multiple Motes. Select an exact Mote.'
+    else if (selected?.targets && reader) {
+      const main = selected.targets.values().next().value!
       const reading = await awaitUntilCancelled(() => this.readScheduleList({ mote: main.target }), signal)
       // The role reader already qualified this exact Session. Recheck the same
       // role after reading so a handover cannot carry the old Main's authority.
       try {
         await awaitUntilCancelled(() => reader.assertCurrent(main, signal), signal)
-        mote = main.target
-        list = reading
+        await context.assertCurrent?.()
+        if (selected.isCurrent()) {
+          mote = main.target
+          list = reading
+          issue = selected.coverageIssue()
+        } else issue = 'The observed Mote role scope changed while reading. Retry to confirm it.'
       } catch (error) {
         signal.throwIfAborted()
         if (!(error instanceof AgentMuxError) || error.code !== 'MOTE_MAIN_CHANGED') throw error
-        issue = 'The original Mote Main changed while reading. Retry to confirm the current role.'
+        issue = 'The original Mote Main changed or could not be reconfirmed. Retry to confirm the current role.'
       }
     }
-    list ??= await awaitUntilCancelled(() => this.readScheduleList({ target }, context.caller), signal)
-    await context.assertCurrent?.()
+    if (!list) {
+      list = await awaitUntilCancelled(() => this.readScheduleList({ target }, context.caller), signal)
+      await context.assertCurrent?.()
+    }
     signal.throwIfAborted()
     list.schedules.sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active') || a.nextCheckAt - b.nextCheckAt)
     return { ...list, selfScope: { target, ...(mote ? { mote } : {}), ...(issue ? { issue } : {}) } }

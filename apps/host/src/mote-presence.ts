@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { watch, type FSWatcher } from 'node:fs'
 import { dirname, basename } from 'node:path'
-import { spatialCatalog, AgentMuxError, type AgentMuxSpatialStateStore } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxSpatialStateStore, type AgentMuxSpatialGraph } from '@agentmux/core'
 import { DEFAULT_MOTE_PRESENCE, motePresenceSourceId, type MotePreferencesTarget, type MotePresenceReading, type MoteQuickPreferencesSaveParams, type MoteQuickPreferencesSaveResult } from '@agentmux/core/mote-preferences'
 import type { ConnectionEnrollmentCallContext } from '@agentmux/core/connections'
 import { MOTE_SUPERVISION_GUIDANCE, moteHeartbeatFaultPause, type MoteMainReader, type MoteMainSnapshot } from '@agentmux/core/mote-dialogue'
@@ -20,6 +20,7 @@ import { readMoteQuickModeSource, moteQuickModeDefaults } from './mote-quick-mod
 import { readOriginalMoteConfiguration } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { homeZoneId } from './mote-model.js'
+import { createMoteMainObservation } from './mote-main-observation.js'
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const heartbeat = getAmuxProtocolTemplate('official-schedules', 'mote-heartbeat')
@@ -34,27 +35,44 @@ export const moteGuidanceRevision = () => 'sha256:' + digest([MOTE_SUPERVISION_G
 const key = (target: MotePreferencesTarget) => JSON.stringify(target)
 
 /** Mote policy adapts original files/roles to the one Host scheduler. No timer or input queue lives here. */
+function originalRoleMappings(graph: AgentMuxSpatialGraph) {
+  const zones = new Map(graph.zones.map(zone => [zone.zoneId, zone]))
+  const bound = new Set(graph.bindings.filter(binding => binding.zoneId === homeZoneId(binding.spaceId)).map(binding => binding.spaceId))
+  return graph.spaces.filter(space => space.kind === 'mote' && space.hostId === 'local').map(space => {
+    const zoneId = homeZoneId(space.spaceId)
+    const zone = bound.has(space.spaceId) ? zones.get(zoneId) : undefined
+    return { spaceId: space.spaceId, zoneId,
+      mapping: JSON.stringify([space.topicId, zone?.kind, zone?.hostId, zone?.workspaceId, zone?.directoryPath]) }
+  })
+}
+
 export function createHostMotePresence(options: {
   configurationPath: string; spatial: AgentMuxSpatialStateStore; files: AgentMuxRpcFilesOwner
   main: MoteMainReader; schedules: ContinuousProgressLoopManager
+  roles?: ReturnType<typeof createMoteMainObservation>
   clients(): readonly { hostId: string; client: GoalExecutionClient }[]
   subscribeClients?(listener: () => void): () => void
 }) {
   const targets = new Map<string, MotePreferencesTarget>(), dirty = new Set<string>()
-  const sourceTargets = new Map<string,string>(), executionTargets = new Map<string,Set<string>>(), targetExecutions = new Map<string,string>()
-  const executionKey = (hostId: string, sid: string) => JSON.stringify([hostId,sid])
+  const sourceTargets = new Map<string,string>()
+  const roles = options.roles ?? createMoteMainObservation()
   const readings = new Map<string, MotePresenceReading>(), watchers = new Map<string, { path: string; watcher: FSWatcher }>()
   // An unconfirmed Mote is read again after a doubling wait, not on every scheduler tick. Any change event reads it at once.
   const retries = new Map<string, { at: number; waitMs: number }>()
   const targetChecks = new Map<string, Promise<void>>()
   let discovering: Promise<void> | undefined
   let discovery = true, closed = false, watching: FSWatcher | undefined, serviceIssue: string | undefined
+  let discoveryRevision = 0, watchRetryAt = 0
+  const rediscover = () => { discoveryRevision++; roles.invalidateTargets(); discovery = true }
   const exact = (hostId: string) => {
     const matches = options.clients().filter(value => value.hostId === hostId)
     if (matches.length !== 1) throw new AgentMuxError('The exact original Mote execution Host is unavailable or ambiguous.', 'CONTROL_UNAVAILABLE')
     return matches[0]!.client
   }
-  const invalidate = (target: MotePreferencesTarget) => { const id = key(target); targets.set(id, target); dirty.add(id) }
+  const invalidate = (target: MotePreferencesTarget) => {
+    roles.invalidate(target)
+    const id = key(target); targets.set(id, target); dirty.add(id)
+  }
   async function qualifyHeartbeatSource(source: MoteHeartbeatSource, main: MoteMainSnapshot, context: MoteDialogueCallContext) {
     const loop = options.schedules.inspectLoop(source.scheduleId), caller = context.caller
     if (!main.identity || !loop?.managedSource || motePresenceSourceId(main.identity) !== loop.managedSource.sourceId || loop.managedSource.revision !== source.mainRoleRevision ||
@@ -101,12 +119,39 @@ export function createHostMotePresence(options: {
       qualify, { principal: actor, ...(context.signal ? { signal: context.signal } : {}), ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {}) })
   }
   async function discover(signal?: AbortSignal) {
-    const [configuration, state] = await Promise.all([readOriginalMoteConfiguration(options.configurationPath), options.spatial.read()])
-    if (closed || signal?.aborted) return
-    const workspaces = configuration && typeof configuration === 'object' && 'workspaces' in configuration && Array.isArray(configuration.workspaces) ? configuration.workspaces : []
-    const homes = workspaces.filter(value => value && typeof value === 'object' && value.id === SCRATCH_WORKSPACE_ID && value.hostId === 'local' && typeof value.path === 'string')
-    if (homes.length !== 1 || !state) throw new Error('The original Mote configuration or spatial source is unconfirmed.')
-    for (const space of spatialCatalog(state.graph).spaces) if (space.kind === 'mote' && space.hostId === homes[0].hostId) invalidate({ spaceId: space.spaceId, zoneId: homeZoneId(space.spaceId), expectedResource: { hostId: homes[0].hostId, workspaceId: homes[0].id, workspacePath: homes[0].path } })
+    const revision = discoveryRevision
+    const state = await options.spatial.read()
+    const current = () => !closed && !signal?.aborted && revision === discoveryRevision
+    if (!current()) return
+    if (!state) throw new Error('The original Mote topology is unconfirmed.')
+    const mappings = originalRoleMappings(state.graph)
+    const sources: { target: MotePreferencesTarget; mapping: string }[] = []
+    if (mappings.length) {
+      const configuration = await readOriginalMoteConfiguration(options.configurationPath)
+      if (!current()) return
+      const workspaces = configuration && typeof configuration === 'object' && 'workspaces' in configuration && Array.isArray(configuration.workspaces) ? configuration.workspaces : []
+      const homes = workspaces.filter(value => value && typeof value === 'object' && value.id === SCRATCH_WORKSPACE_ID && value.hostId === 'local' && typeof value.path === 'string')
+      if (homes.length !== 1) throw new Error('The original Mote workspace is unconfirmed.')
+      const home = homes[0]
+      const expectedResource = { hostId: home.hostId, workspaceId: home.id, workspacePath: home.path }
+      for (const { spaceId, zoneId, mapping } of mappings) sources.push({ mapping, target: { spaceId, zoneId, expectedResource } })
+    }
+    const { changed, removed } = roles.setTargets(sources, !mappings.length || !!watching)
+    const retired = new Set(removed.map(key))
+    for (const id of retired) {
+      watchers.get(id)?.watcher.close()
+      watchers.delete(id)
+      targets.delete(id)
+      dirty.delete(id)
+      readings.delete(id)
+      retries.delete(id)
+    }
+    if (retired.size) for (const [source, owner] of sourceTargets) if (retired.has(owner)) sourceTargets.delete(source)
+    for (const target of changed) {
+      const id = key(target)
+      targets.set(id, target)
+      dirty.add(id)
+    }
   }
   /** Confirmed role or preference changes pause the arrangement; anything not yet readable only skips this occurrence. */
   async function qualify(loop: ContinuousProgressLoop): Promise<MaintenanceSourceDecision> {
@@ -125,29 +170,38 @@ export function createHostMotePresence(options: {
   }
   async function reconcile(target: MotePreferencesTarget, signal: AbortSignal) {
     const id = key(target)
+    const observe = roles.begin(target)
+    const targetIsObserved = () => !closed && !signal.aborted && targets.has(id)
     const assertOpen = () => { signal.throwIfAborted(); if (closed) throw new Error('The original Mote maintenance owner was closed.') }
     const read = <T>(task: () => Promise<T>) => awaitUntilCancelled(task, signal)
     try {
       const main = await read(() => options.main.readCurrentMoteMain(target))
-      if (main.status !== 'ready' || !main.identity || !main.resource || !main.roleRevision) throw new Error(main.issue ?? 'The original main role is unconfirmed.')
+      if (!targetIsObserved()) return
+      if (main.status !== 'ready' || !main.identity || !main.resource || !main.roleRevision) {
+        roles.invalidate(target)
+        throw new Error(main.issue ?? 'The original main role is unconfirmed.')
+      }
       if (watchers.get(id)?.path !== main.resource.zonePath) {
         watchers.get(id)?.watcher.close(); watchers.delete(id)
         try {
-          const watcher = watch(main.resource.zonePath, (_event, name) => { if (name === null || String(name) === 'MOTE.md') dirty.add(id) })
-          watcher.on('error', error => { readings.set(id, { status: 'unconfirmed', schedule: readings.get(id)?.schedule ?? null, issue: 'Observing original Mote settings failed: ' + String(error) }); dirty.add(id) })
+          const watcher = watch(main.resource.zonePath, (_event, name) => { if (name === null || String(name) === 'MOTE.md') invalidate(target) })
+          watcher.on('error', error => {
+            watcher.close()
+            watchers.delete(id)
+            readings.set(id, { status: 'unconfirmed', schedule: readings.get(id)?.schedule ?? null, issue: 'Observing original Mote settings failed: ' + String(error) })
+            invalidate(target)
+          })
           watchers.set(id, { path: main.resource.zonePath, watcher })
-        } catch (error) { if (closed || signal.aborted) return; readings.set(id, { status: 'unconfirmed', schedule: null, issue: 'Original Mote settings watcher is unavailable: ' + String(error) }) }
+        } catch (error) { if (!targetIsObserved()) return; readings.set(id, { status: 'unconfirmed', schedule: null, issue: 'Original Mote settings watcher is unavailable: ' + String(error) }) }
       }
       const { mode } = await read(() => readMoteQuickModeSource(options.files, target))
       const preference = moteQuickModeDefaults(mode).presence ?? DEFAULT_MOTE_PRESENCE, sourceId = motePresenceSourceId(main.identity)
-      sourceTargets.set(sourceId,id)
-      const previous = targetExecutions.get(id), next = main.current ? executionKey(main.current.hostId,main.current.sessionId) : undefined
-      if (previous !== next) {
-        if (previous) { const entries = executionTargets.get(previous); entries?.delete(id); if (!entries?.size) executionTargets.delete(previous) }
-        targetExecutions.delete(id)
-        if (next) { const entries = executionTargets.get(next) ?? new Set<string>(); entries.add(id); executionTargets.set(next,entries); targetExecutions.set(id,next) }
-      }
-      await read(() => options.main.assertCurrent(main)); assertOpen()
+      try { await read(() => options.main.assertCurrent(main)) }
+      catch (error) { roles.invalidate(target); throw error }
+      assertOpen()
+      if (!targets.has(id)) return
+      observe(main, watchers.has(id))
+      sourceTargets.set(sourceId, id)
       const arrangements = options.schedules.listManaged(sourceId)
       // Rebinding revokes only future actions. Claimed/unknown records stay on their original target.
       for (const loop of arrangements) if (loop.status !== 'stopped' && (loop.managedSource!.revision !== main.roleRevision || !preference.enabled || !main.current)) {
@@ -200,11 +254,24 @@ export function createHostMotePresence(options: {
       const operationId = 'mote-maintain-' + digest([sourceId, main.roleRevision, observed.session.run])
       const recovered = await awaitUntilCancelled(() => { assertExecutionCurrent(); return client.ensureAgentContinuity({ agentSessionId: original.agentSessionId, expectedRun: observed.session.run, operationId, trigger: 'standing-maintenance', standingIntent: { ...loop!.managedSource!, intentId: loop!.futureIntentId!, operationId: loop!.currentDefinition?.operationId ?? loop!.creationOperationId! }, policy: { continuationEnabled: false, reminderMode: 'off' } }) }, signal)
       if (recovered.kind !== 'resumed' && recovered.kind !== 'reattachable') throw new Error(`Original maintenance recovery is ${recovered.kind}; inspect ${operationId}.`)
-    } catch (error) { if (closed || signal.aborted) return; readings.set(id, { status: 'unconfirmed', schedule: readings.get(id)?.schedule ?? null, issue: String(error) }) }
+    } catch (error) { if (!targetIsObserved()) return; readings.set(id, { status: 'unconfirmed', schedule: readings.get(id)?.schedule ?? null, issue: String(error) }) }
+  }
+  function observeConfiguration(now: number) {
+    if (watching || now < watchRetryAt) return
+    watchRetryAt = now + MAINTENANCE_RETRY_MS
+    try {
+      const watcher = watch(dirname(options.configurationPath), (_event, name) => {
+        if (name === null || String(name) === basename(options.configurationPath)) rediscover()
+      })
+      watching = watcher
+      watcher.on('error', () => { watcher.close(); watching = undefined; rediscover() })
+      rediscover()
+    } catch { /* Discovery reports coverage without a configuration watcher. */ }
   }
   const releaseScheduler = options.schedules.setMaintenanceOwner({ qualify, async maintain(now, signal) {
     if (closed || signal.aborted) return
     serviceIssue = undefined
+    observeConfiguration(now)
     // Discovery is shared source work; existing exact targets continue while its next read is held.
     if (discovery && !discovering) {
       discovery = false
@@ -222,7 +289,7 @@ export function createHostMotePresence(options: {
       if (targetChecks.has(id)) continue
       const checking = (async () => {
         const reading = readings.get(id)
-        if (reading?.status === 'unconfirmed' && now >= (retries.get(id)?.at ?? now)) dirty.add(id)
+        if ((reading?.status === 'unconfirmed' || !watchers.has(id)) && now >= (retries.get(id)?.at ?? now)) dirty.add(id)
         const loop = reading?.schedule && options.schedules.inspectLoop(reading.schedule.loopId)
         // A headless Run may not publish output events. Observe only this original active main.
         if (loop?.status === 'active' && !dirty.has(id)) {
@@ -237,8 +304,8 @@ export function createHostMotePresence(options: {
         }
         if (closed || signal.aborted || !dirty.delete(id)) return
         await reconcile(target, signal)
-        if (closed || signal.aborted) return
-        if (readings.get(id)?.status !== 'unconfirmed') { retries.delete(id); return }
+        if (closed || signal.aborted || !targets.has(id)) return
+        if (readings.get(id)?.status !== 'unconfirmed' && watchers.has(id)) { retries.delete(id); return }
         const waitMs = Math.min((retries.get(id)?.waitMs ?? MAINTENANCE_RETRY_MS / 2) * 2, MAINTENANCE_RETRY_LIMIT_MS)
         retries.set(id, { at: now + waitMs, waitMs })
       })().finally(() => { if (targetChecks.get(id) === checking) targetChecks.delete(id) })
@@ -253,9 +320,8 @@ export function createHostMotePresence(options: {
   })
   let spatialSignature: string | undefined
   const releaseSpatial = options.spatial.subscribe(state => {
-    const motes = state.graph.spaces.filter(value => value.kind === 'mote'), ids = new Set(motes.map(value => value.spaceId)), homes = new Set(motes.map(value => homeZoneId(value.spaceId)))
-    const signature = JSON.stringify([motes.map(value => [value.spaceId,value.topicId,value.hostId,value.directoryPath]), state.graph.zones.filter(value => homes.has(value.zoneId)), state.graph.bindings.filter(value => ids.has(value.spaceId))])
-    if (signature !== spatialSignature) { spatialSignature = signature; discovery = true }
+    const signature = JSON.stringify(originalRoleMappings(state.graph))
+    if (signature !== spatialSignature) { spatialSignature = signature; rediscover() }
   })
   const events = new Map<string, { client: GoalExecutionClient; release(): void }>()
   function subscribeClients() {
@@ -267,7 +333,7 @@ export function createHostMotePresence(options: {
       if (event.type === 'connection-state') { for (const id of targets.keys()) dirty.add(id); return }
       if (event.type !== 'process-state' && event.type !== 'agent-session') return
       const sid = event.type === 'agent-session' ? event.session.agentSessionId : event.agentSessionId
-      if (sid) for (const id of executionTargets.get(executionKey(hostId,sid)) ?? []) dirty.add(id)
+      if (sid) for (const main of roles.forAgent({ hostId, agentSessionId: sid }).targets?.values() ?? []) dirty.add(key(main.target))
     }) })
   }
   let releaseClients: (() => void) | undefined
@@ -282,7 +348,6 @@ export function createHostMotePresence(options: {
   }, async start() {
       try {
         subscribeClients(); releaseClients = options.subscribeClients?.(() => { subscribeClients(); for (const id of targets.keys()) dirty.add(id) })
-        try { watching = watch(dirname(options.configurationPath), (_event,name) => { if (name === null || String(name) === basename(options.configurationPath)) discovery = true }); watching.on('error', () => { discovery = true }) } catch { discovery = true }
         await options.schedules.start()
       } catch (error) { serviceIssue = 'Starting original Mote maintenance is unconfirmed. The Host, Agents and manual input remain available. Inspect the original schedule owner: ' + String(error) }
     },
