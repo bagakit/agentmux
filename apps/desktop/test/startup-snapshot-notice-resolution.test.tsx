@@ -517,8 +517,12 @@ it.each([false, true])('startup observation metadata diagnosis preserves explici
     expect(useAppStore.getState().error).toBe(f.warning)
     expect(useAppStore.getState().agentSteerQueues[ids[0]!]![0]!.operationId).toBe('original-explicit')
   } else {
-    expect(submit, 'A failed metadata observation must not take an existing healthy input capability').toHaveBeenCalledExactlyOnceWith(
-      complete().sessions[0]!.control, 'Actual original input', 'original-explicit', condition, { allowUncertainTurn: true }, false, undefined, undefined, undefined, undefined, undefined)
+    expect(submit, 'A failed metadata observation must not take an existing healthy input capability').toHaveBeenCalledTimes(1)
+    const [target, text, operation, binding, choice, authorHuman, ...context] = submit.mock.calls[0]!
+    expect([target, text, operation, binding, choice, authorHuman]).toEqual([
+      complete().sessions[0]!.control, 'Actual original input', 'original-explicit', condition, { allowUncertainTurn: true }, false
+    ])
+    expect(context.every(value => value === undefined)).toBe(true)
   }
   f.retained()
 })
