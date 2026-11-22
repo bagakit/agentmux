@@ -31,7 +31,7 @@ Provider 解释原生初始化、会话创建／恢复及前台连接协议，�
 
 Supervisor 从已持久化的启动回执取得候选键和受阻依赖，交给独立的 [Resurge](../../packages/resurge/README.md)（`@agentmux/resurge`）。每个队列共用一个定时器，在依赖组间轮转，完成反馈只改变同组节奏。首次 Start 准入前，初始观察若因 Runtime 状态未知而暂停，Supervisor 会在 Session 串行区外通过 ctxmux SDK 的可取消连接重新读取原 Run。进入恢复事务后，Core 仍在原 Store 核对回执与原生绑定。公共观察消费同一回执。Resurge 与 Cadence 无依赖。
 
-[Recovery activity](../../packages/core/src/agent-session-recovery/activity.ts) 由原 Core 消费 Resurge 的计数和排队事件，以及同一恢复 owner 已发布的状态回执。它按进程保留有界的近期观测，返回覆盖起点和截断状态。进程重启后的持久事实仍由原 Session Store 提供。Desktop、`agent.recovery.activity` 和 `amux agent recovery activity` 读取同一限定 Host 的快照，响应只带观测元数据，包括操作标识、时间、阶段、计数和诊断码。
+[Recovery activity](../../packages/core/src/agent-session-recovery/activity.ts) 由原 Core 消费 Resurge 的计数和排队事件，以及同一恢复 owner 已发布的状态回执。它按进程保留有界的近期观测，返回覆盖起点和截断状态。进程重启后的持久事实仍由原 Session Store 提供。观察器失败不占用或改变恢复名额。原尝试及其监督各自保留结果和原因，监督通过提交的原 operation ID 报告进展，取消后仍能看到先前尚未确认的动作。Desktop、`agent.recovery.activity` 和 `amux agent recovery activity` 读取同一限定 Host 的快照，响应只带观测元数据，包括操作标识、时间、阶段、计数和诊断码。
 
 原 Run 已确认结束或丢失后，Core 可将当前主 turn 的原生中断计入最近活动。它核对原 Run、Provider、完整原生来源和 turn，并使用 Provider 记录的原时间；后续语义输入在原领取回执记录前序 turn 和领取时间，防止迟到或重复读取的旧中断重新获得资格。准确的 Provider 输入准入回执也能将新 turn 归到原输入。是否发送续行仍由独立的中断核对和原输入回执决定。
 
