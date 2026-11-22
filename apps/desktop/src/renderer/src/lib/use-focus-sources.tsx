@@ -456,7 +456,7 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
           if (!reference) {
             onCloseOriginal({ destination: { hostId: location.source.hostId, reference: location.source.reference }, onlyMember: true,
               member: { tabId: location.tabId, regionId: location.regionId, kind: 'agent', agentSessionId: candidate.sid,
-                scope: location.member.tab.regionIds.length === 1 ? 'tab' : 'region' } }, focusedContext?.name ?? 'Agent workface')
+                scope: location.member.tab.regionIds.length === 1 ? 'tab' : 'region' } }, location.member.tab.name ?? focusedContext?.name ?? 'Agent workface')
             return
           }
           const current = state.tabs[reference.tabId]?.regions[reference.regionId], source = sourceRegionProjectionReference(current)
@@ -478,7 +478,7 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
             const scope = Object.keys(state.tabs[reference.tabId]!.regions).length > 1 ? 'region' : 'tab'
             onCloseOriginal({ destination: { hostId: location.source.hostId, reference: location.source.reference },
               member: { tabId: location.tabId, regionId: location.regionId, kind: 'agent', agentSessionId: candidate.sid, scope } },
-            focusedContext?.name ?? 'Agent workface')
+              location.member.tab.name ?? focusedContext?.name ?? 'Agent workface')
             return
           }
           requestWorkbenchReferenceClose(reference, { keepAgentSessions: true })

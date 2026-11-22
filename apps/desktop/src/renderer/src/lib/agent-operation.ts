@@ -27,7 +27,7 @@ export type AgentOperationFeedback = OperationBase & (
   { kind: 'stop'; control: AgentSessionControl; inputCloseout?: true }
   | { kind: 'restart'; control: AgentSessionControl }
   | { kind: 'source-close'; close: { destination: SourceWorkbenchCloseDestination; member: SourceWorkbenchCloseMember;
-    onlyMember?: true; prepared: SpaceClosePrepare; apply: SpaceCloseApply; name: string } }
+    onlyMember?: true; prepared: SpaceClosePrepare; apply: SpaceCloseApply; name: string; sourceName?: string } }
   | { kind: 'takeover'; takeoverSource: TakeoverSource; cancellation?: TakeoverCancellation; cardFeedbackDismissed?: true }
   | { kind: 'fork' }
 )
@@ -94,6 +94,8 @@ export function persistedAgentOperations(operations: AgentOperationReferences): 
 /** A restored reference proves an earlier intent, not a still-running operation. */
 export function restoredAgentOperations(operations: AgentOperationReferences | undefined): AgentOperationReferences {
   return Object.fromEntries(Object.entries(operations ?? {}).map(([key, operation]) => {
+    if (operation.kind === 'source-close' && (operation.phase === 'failed' || operation.phase === 'partial'))
+      return [key, { ...operation, canContinue: false }]
     if (operation.kind === 'takeover' && operation.cancellation) {
       const result = operation.cancellation.result
       return [key, { ...operation, canContinue: false,

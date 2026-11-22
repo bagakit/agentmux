@@ -13,6 +13,13 @@
 .focus-source-close-feedback { flex: none; padding-inline: var(--sp-2); border-bottom: 1px solid var(--line); }
 .focus-source-close-feedback .agent-operation-feedback__label { max-width: 100%; }
 .focus-source-close-feedback .agent-operation-feedback__label > [role='status'] { flex: none; }
+.status-source-close-feedback { min-width: 0; width: min(38ch, 40vw); }
+.status-source-close-feedback > .agent-operation-feedback { flex-wrap: nowrap; justify-content: safe end; overflow-x: auto; scrollbar-width: none; }
+.status-source-close-feedback .agent-operation-feedback__item { flex: 0 0 auto; }
+.status-source-close-feedback .agent-operation-feedback__quick-actions { min-width: 0; max-width: 100%; }
+.status-source-close-feedback .agent-operation-feedback__label { max-width: 100%; height: 22px; }
+.status-source-close-feedback .agent-operation-feedback__label:focus-visible { outline-offset: -2px; }
+.status-source-close-feedback .agent-operation-feedback__label > [role='status'] { flex: none; }
 .agent-operation-feedback__subject { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-operation-feedback__label > .agent-operation-feedback__disclosure { color: var(--text-muted); }
 .agent-operation-feedback__item[data-phase='pending'] .agent-operation-feedback__label > [role='status']::after {

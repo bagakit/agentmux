@@ -178,6 +178,35 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
     }
     return record
   }
+  /** An explicit inspection can confirm the exact current ledger without writing it or applying its plan. */
+  private async confirmStoredReceipt(record: SpaceCloseReceipt, context: SpaceCloseContext): Promise<void> {
+    const id = record.operationId
+    if (record.diskDurability === 'confirmed' || this.observed.has(id) || this.writes.has(id) ||
+        (record.phase !== 'settled' && !(record.phase === 'prepared' && record.outcome === 'prepared' &&
+          this.boundPorts && same(record.plan.authority, this.boundPorts.authority())))) return
+    const path = this.path(id), version = this.observationVersions.get(id)
+    try {
+      await context.assertCurrent?.()
+      context.signal?.throwIfAborted()
+      const handle = await open(path, 'r')
+      let image: string
+      try {
+        image = await handle.readFile('utf8')
+        const stored = parseSpaceCloseReceipt(JSON.parse(image))
+        if (!same({ ...stored, diskDurability: 'unconfirmed' }, record)) return
+        if (record.phase === 'prepared' && await this.exists(path + '.apply')) return
+        await handle.sync()
+      } finally { await handle.close() }
+      await syncDirectory(this.directory)
+      const current = await readFile(path, 'utf8')
+      if (current !== image || this.observationVersions.get(id) !== version ||
+          (record.phase === 'prepared' && await this.exists(path + '.apply'))) return
+      this.acknowledgedImages.set(id, hash(image))
+      record.diskDurability = 'confirmed'
+    } catch (error) {
+      record.issue ??= 'The original close was read; confirming its current saved receipt failed: ' + String(error)
+    }
+  }
   private save(record: SpaceCloseReceipt, initial = false): Promise<void> {
     const id = record.operationId, version = (this.observationVersions.get(id) ?? 0) + 1
     this.observationVersions.set(id, version); record.updatedAt = Math.max(record.updatedAt, Date.now()); record.diskDurability = 'unconfirmed'; this.observed.set(id, structuredClone(record))
@@ -270,7 +299,8 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
       return record
     }
     await context.assertCurrent?.(); context.signal?.throwIfAborted()
-    if (!same(record.plan.authority, this.ports.authority())) throw unavailable('The original workface document was replaced. Its prepared plan remains readable.')
+    if (!same(record.plan.authority, this.ports.authority())) throw new AgentMuxError(
+      'The original workface document changed. This plan was not applied. Review the current position to close it.', 'WORKBENCH_CLOSE_DOCUMENT_CHANGED')
     // wx is the exact durable at-most-once apply claim, never an expiring lease.
     if (!await this.marker(this.path(input.operationId) + '.apply', { planDigest: record.planDigest, approvedBy: context.actor, decisions: input.decisions })) {
       const original = await this.read(input.operationId)
@@ -407,6 +437,7 @@ export class WorkbenchCloseOwner implements SpaceClosePort {
           if (changed) await this.save(querying)
         } finally { lease.release() }
       }
+      if (context.actor.kind !== 'agent') await this.confirmStoredReceipt(operation, context)
     }
     return { operation } as SpaceCloseResults[M]
   }

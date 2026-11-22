@@ -27,7 +27,10 @@ export function useWorkbenchTabsClose() {
       const { group, workspaceId, regionId } = request
       if (!state.tabs[tabId] || group && !state.checkTabClose(workspaceId, group.id, tabId, regionId)) continue
       if (group && requiresSourceWorkbenchClose(state, tabId, regionId)) {
-        if (!await sourceClose.request({ displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId: regionId ?? state.tabs[tabId]!.layout.activeRegionId }, regionId ? 'region' : 'tab', request.subject)) return
+        const more = remaining.length > 0
+        const applied = await sourceClose.request({ displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId: regionId ?? state.tabs[tabId]!.layout.activeRegionId },
+          regionId ? 'region' : 'tab', request.subject, more)
+        if (more && !applied) return
         continue
       }
       try {

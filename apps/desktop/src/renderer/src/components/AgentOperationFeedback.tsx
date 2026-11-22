@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
@@ -21,7 +22,7 @@ const StopIcon = semanticIconComponent('action.stop')
 const CloseIcon = semanticIconComponent('action.close')
 const MoreIcon = semanticIconComponent('action.more')
 const RestartIcon = semanticIconComponent('action.restart-session')
-const titles = { stop: '停止', restart: '重启', 'source-close': '关闭', takeover: '接手', fork: 'Fork' }
+const titles = { stop: '停止', restart: '重启', 'source-close': '关闭视图', takeover: '接手', fork: 'Fork' }
 // One original result can be read in a card and Header at once. Decoration in
 // either projection must not remove the other projection's open reading surface.
 const readers = new Map<string, Set<object>>()
@@ -63,8 +64,17 @@ function label(operation: Operation) {
     return operation.phase === 'partial' ? 'Mote 已建立' : 'Mote 准备待核对'
   }
   if (operation.phase === 'cancelled') return '已取消接手'
+  if (operation.kind === 'source-close') {
+    switch (operation.phase) {
+      case 'pending': return '视图关闭中'
+      case 'succeeded': return '视图已关闭'
+      case 'partial': return '视图部分关闭'
+      case 'failed': return '视图关闭失败'
+      default: return '视图关闭待核对'
+    }
+  }
   if (operation.phase === 'pending') return `${titles[operation.kind]}中`
-  if (operation.phase === 'succeeded') return operation.kind === 'stop' ? '已停止' : operation.kind === 'restart' ? '已重启' : operation.kind === 'source-close' ? '已关闭' : '已创建'
+  if (operation.phase === 'succeeded') return operation.kind === 'stop' ? '已停止' : operation.kind === 'restart' ? '已重启' : '已创建'
   if (operation.phase === 'partial') return `${titles[operation.kind]}部分完成`
   if (operation.phase === 'retired') return `${titles[operation.kind]}目标已关闭`
   return `${titles[operation.kind]}${operation.phase === 'failed' ? '失败' : '未确认'}`
@@ -84,12 +94,11 @@ export function AgentOperationFeedback({ subject, compact = false, onCardDismiss
   return <AgentOperationFeedbackBody operations={operations} compact={compact} active={active} onCardDismiss={onCardDismiss} />
 }
 
-export function FocusSourceCloseFeedback({ active }: { active: boolean }) {
-  const originals = useAppStore(state => state.agentOperations)
-  const operations = useMemo(() => Object.values(originals).filter(operation => operation.kind === 'source-close'), [originals])
-  if (!active || !operations.length) return null
-  return <div className="focus-source-close-feedback" aria-label="原工作面关闭反馈">
-    <AgentOperationFeedbackBody operations={operations} compact={false} active={active} onCardDismiss={undefined} />
+export function SourceCloseFeedback({ active, placement }: { active: boolean; placement: 'focus-toolbar' | 'status-bar' }) {
+  const operations = useAppStore(useShallow(state => Object.values(state.agentOperations).filter(operation => operation.kind === 'source-close')))
+  if (!operations.length) return null
+  return <div className={placement === 'focus-toolbar' ? 'focus-source-close-feedback' : 'status-source-close-feedback'} aria-label="原工作面关闭反馈">
+    <AgentOperationFeedbackBody operations={operations} compact={placement === 'status-bar'} active={active} onCardDismiss={undefined} />
   </div>
 }
 
@@ -187,7 +196,11 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       {canContinueCancel ? '继续取消' : cancelPreparationIssue || cancellation?.dispatch === 'not-submitted' ? '重试取消' : '取消接手'}
     </Button> : null}
   </> : null
+  const close = operation.kind === 'source-close' ? operation.close : undefined
+  const closeTarget = close?.prepared.target
   const detail = <div className="agent-operation-feedback__detail">
+    {close ? <p><strong>{closeTarget?.kind === 'region' ? '原分屏' : '原标签页'}</strong> · {close.name}
+      {close.sourceName && close.sourceName !== close.name ? <><br />{close.sourceName}</> : null}</p> : null}
     {takeover ? <p className="agent-operation-feedback__summary">{phase === 'cancelled' ? '原会话与草稿已保留。'
       : created ? cancellation?.result?.initialInput === 'held' ? '新 Agent 已创建。尚未发送的接手步骤已撤销。' : '新 Agent 已保留。首条输入按原回执核对。'
       : cancellation?.pending ? '等待原工作区确认取消。'
@@ -227,6 +240,11 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     <NoticeDetails className="agent-operation-feedback__technical" summary="技术信息">
       {operation.kind === 'takeover' && operation.message ? <p>原接手反馈：{operation.message}</p> : null}
       <div className="agent-operation-feedback__reference"><code>{operation.operationId}</code><ContentCopyButton text={operation.operationId} identity={key} label="复制原操作编号" actionLabel="复制" /></div>
+      {close && closeTarget && closeTarget.kind !== 'unplaced-tab' ? <>
+        <p>原主机 {close.destination.hostId} · Runtime {close.destination.reference.runtimeId}</p>
+        <p>工作区 {closeTarget.displayWorkspaceId} · 分组 {closeTarget.groupId}<br />
+          标签页 {closeTarget.tabId}{closeTarget.kind === 'region' ? ` · 分屏 ${closeTarget.regionId}` : ''}</p>
+      </> : null}
       {operation.kind === 'stop' || operation.kind === 'restart' ? <p>原 Run：{operation.control.run.runId}</p> : null}
       {operation.callerOperationIds?.length ? <p>原请求：{operation.callerOperationIds.join(' · ')}</p> : null}
       {operation.report?.agent ? <p>Agent {operation.report.agent.agentSessionId}</p> : null}

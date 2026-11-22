@@ -57,6 +57,7 @@ import { ProjectRail } from './components/ProjectRail'
 import { SurfaceToolDock } from './components/SurfaceToolDock'
 import { WorkspaceWorkbench as WorkspaceWorkbenchView } from './components/WorkspaceWorkbench'
 import { WorkbenchCloseRequests } from './hooks/useWorkbenchTabsClose'
+import { SourceCloseFeedback } from './components/AgentOperationFeedback'
 import { executionFocusSessionId } from './lib/agent-focus'
 import { executionFocusPresentation, mainFocusPresentation } from './lib/focus-tab-projection'
 import { api } from './lib/api'
@@ -1059,6 +1060,7 @@ function DesktopApp() {
       <footer className="window-status-bar">
         <div className="window-status-bar__surface-switch"><SurfaceSwitch settingsOpen={settingsOpen} onCloseSettings={closeSettings} /></div>
         <div className="window-status-bar__right">
+          {!focusVisible ? <SourceCloseFeedback active placement="status-bar" /> : null}
           <WorkbenchWindowNotices />
           <GlobalSystemNotices nativeOverlayWarning={nativeOverlayWarning} />
           <WindowUtilityBar toolkit={<ToolkitStatusBar />} />
