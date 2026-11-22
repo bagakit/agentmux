@@ -71,6 +71,24 @@ it('actual MobileNoteFile consumes the public mapping and exposes the preserved 
     expect(noteDrafts(address(resource)).initial?.attempt?.content).toBe(raw + ' ')
   } finally { await act(async () => root.unmount()); host.remove() }
 })
+it('keeps an exact device draft reachable when the original Recall body has invalid anchors', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = { noteId: note.noteId, draft: markdown, expectedRevision: oldRevision,
+    attempt: { content: markdown, expectedRevision: oldRevision, phase: 'unknown' as const } }
+  localStorage.setItem(key(resource), JSON.stringify(original))
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  const rpc = vi.fn(async () => ({ resourceChanges: [] }))
+  const malformed = markdown + '\n^extra-anchor\n'
+  try {
+    await act(async () => root.render(<MobileNoteFile rpc={rpc as any} params={{ zoneId: resource.zoneId, path: resource.path, expectedResource: resource }}
+      read={{ resource, result: { status: 'read', document: { path: resource.path, content: malformed, revision: targetRevision } } }} />))
+    expect(host.querySelector('summary')?.textContent).toBe('查看保留的设备草稿')
+    expect([...host.querySelectorAll('pre')].map(node => node.textContent)).toEqual([markdown, malformed])
+    expect(host.textContent).toContain('原保存结果有待核对')
+    expect(rpc.mock.calls).toEqual([['notebook.inspect', { noteId: note.noteId }]])
+    expect(JSON.parse(localStorage.getItem(key(resource))!)).toEqual(original)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
 it('routes canonical Recall Markdown through the editable mobile file region', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)

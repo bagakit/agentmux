@@ -86,6 +86,18 @@ it('reuses each original candidate once per save batch, including page, heading 
   const links = nodes(parsed(await readFile(join(f.root, 'source.recall.md'), 'utf8')), 'noteLink'); expect(links).toHaveLength(4); expect(links.every(link => link.attrs!.target)).toBe(true)
 })
 
+it('uses the current Markdown title before persisting a new binding from a stale catalog name', async () => {
+  const f = await fixture()
+  await writeFile(join(f.root, 'target.recall.md'), json({ ...f.target, title: 'Renamed externally' }))
+  const state = await f.store.read()
+  const observed = await f.services.owner.resolve(state, { mode: 'resolve', text: 'Research' })
+  expect(observed).toMatchObject({ result: { status: 'unknown', stage: 'original' } })
+  expect((await f.save('[[Research]]')).status).toBe('written')
+  const source = parsed(await readFile(join(f.root, 'source.recall.md'), 'utf8'))
+  expect(nodes(source, 'noteLink')[0]?.attrs?.target).toBeNull()
+  expect(await f.services.owner.resolve(state, { mode: 'resolve', text: 'Research', select: { noteId: 'target' } })).toMatchObject({ result: { status: 'resolved', target: { noteId: 'target' } } })
+})
+
 it('keeps stable bound IDs through title and heading changes instead of retargeting an old label to a new page', async () => {
   const f = await fixture(); await f.save('[[Research #Decision]]')
   const source = await f.files.read(f.workspace, 'source.recall.md'); if (source.status !== 'read') throw Error('Missing original source')

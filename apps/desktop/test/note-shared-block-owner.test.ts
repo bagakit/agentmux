@@ -334,6 +334,21 @@ it('removes one saved occurrence while a second occurrence or a new bound link s
   const linked=await removal(g,undefined,n=>n.content.content!.push({type:'blockReference',attrs:{blockId:'new-ref-block',referenceId:'new-link',target:{noteId:'shared-note',blockId:'source-block'},mode:'reference'}}))
   expect(await g.port.undoShare(linked,{actor:person})).toMatchObject({status:'committed',collections:[{retainedReason:{code:'other-references'}}]})
 })
+it('retains shared Markdown used by a hand-written paragraph without a block anchor', async () => {
+  const f = await fixture()
+  expect((await f.port.share(f.params, { actor: person })).status).toBe('committed')
+  const sharedPath = join(f.directory, 'block-shared.recall.md')
+  const shared = await readFile(sharedPath, 'utf8')
+  const link = 'See [[Shared]]<!--amux-ref:original-use;query=Shared;target=note:shared%2Dnote-->'
+  const raw = '---\nschema: agentmux.note.md.v1\nnote-id: other-note\ntitle: Other Note\n---\n\n' + link + '\n'
+  const originalPath = join(f.directory, 'external.recall.md')
+  await writeFile(originalPath, raw)
+  expect(await f.port.undoShare(await removal(f), { actor: person })).toMatchObject({ status: 'committed',
+    collections: [{ retainedReason: { code: 'other-references' }, deletion: null }] })
+  expect(await readFile(sharedPath, 'utf8')).toBe(shared)
+  expect(await readFile(originalPath, 'utf8')).toBe(raw)
+})
+
 it('preserves shared Markdown after a later ABA body edit or a locally dirty shared draft', async () => {
   const f=await fixture();await f.port.share(f.params,{actor:person});const path=join(f.directory,'block-shared.recall.md'), original=await readFile(path,'utf8')
   const saved=await f.writer.write(f.workspace,{path:'block-shared.recall.md',expectedRevision:noteHistoryRevision(original),content:original.replace('One original knowledge source','Temporary edit')},{actor:person});if(saved.status!=='written')throw Error('fixture')
