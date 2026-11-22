@@ -24,6 +24,7 @@ import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-m
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { deliverContinuousProgress } from '../src/continuous-progress-delivery.js'
 import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../../../packages/core/src/types.js'
+import type { ContinuousProgressLoop } from '@agentmux/core'
 
 const closes: (() => unknown | Promise<unknown>)[] = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
@@ -135,17 +136,28 @@ async function restored(providerId: 'codex' | 'grok' = 'codex', options: { missi
   return { root, core, store, runtime, manager, loop, resumed, old, send, start, provider, inner, transcriptPath, originalEnv, verifyNative,
     advance: () => { now = loop.nextCheckAt; return now }, changeByte: () => { byte++ },
     loseNextAck: () => { loseAck = true }, replaceSupervisor: () => { supervisor = 'different-supervisor' },
-    reopenManager: async () => { await manager.stop(); const reopened = openManager(); closes.push(() => reopened.stop()); await reopened.start(); return reopened } }
+    reopenManager: async (saved?: readonly ContinuousProgressLoop[]) => {
+      await manager.stop()
+      if (saved) await clockStore.save(saved)
+      const reopened = openManager()
+      closes.push(() => reopened.stop())
+      await reopened.start()
+      return reopened
+    } }
 }
 
-it('the original Goal Loop uses the proved restored idle boundary before the new Run completes a turn', async () => {
+it.each(['active', 'source-paused'] as const)('the original Goal Loop uses the proved restored idle boundary from %s without manual resume', async state => {
   const f = await restored('codex', { goalLoop: true })
-  const paused = await f.manager.goalAction('original-goal', f.loop.loopId, 'pause', f.loop.revision!, 'pause-original')
-  const resumed = f.manager.goalAction('original-goal', paused.loopId, 'resume', paused.revision!, 'resume-original')
-  await expect(resumed).resolves.toMatchObject({ status: 'active' })
-  expect((await resumed).pause).toBeUndefined()
-  await f.manager.check(f.advance(), f.loop.loopId)
-  const settled = f.manager.inspectLoop(f.loop.loopId)!
+  const manager = state === 'active' ? f.manager : await f.reopenManager([{ ...f.loop, status: 'paused', lastOutcome: 'skipped',
+    lastTickId: 'original-skipped-tick', lastTickAt: f.loop.nextCheckAt - f.loop.intervalMs,
+    pause: { reason: 'source-changed', episodeId: 'original-source-pause', pausedAt: f.loop.nextCheckAt - 1 },
+    lastDecision: 'An old diagnostic is retained until the Goal is checked.' }])
+  await vi.waitFor(() => expect(manager.inspectLoop(f.loop.loopId)).toMatchObject({ status: 'active', nextCheckAt: f.loop.nextCheckAt,
+    revision: f.loop.revision, initialDelivery: f.loop.initialDelivery }))
+  expect(manager.inspectLoop(f.loop.loopId)?.pause).toBeUndefined()
+  expect(f.send).not.toHaveBeenCalled()
+  await manager.check(f.advance(), f.loop.loopId)
+  const settled = manager.inspectLoop(f.loop.loopId)!
   expect(settled, settled.lastDecision).toMatchObject({ status: 'active', lastOutcome: 'sent', initialDelivery: { condition: { expectedRun: f.old.run } } })
   expect(f.send).toHaveBeenCalledTimes(1)
   const key = { kind: 'prompt' as const, agentSessionId: f.old.agentSessionId, expectedRun: f.resumed.run, submissionId: settled.lastTickId! }
@@ -162,7 +174,7 @@ it('the original Goal Loop uses the proved restored idle boundary before the new
   for (const changed of [retry, { ...retry, expectedInputByte: 17, expectedRestoredFromRunId: 'foreign-run' }])
     await expect(f.core.submitAgentPrompt(changed)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
   expect(f.core.agentSession(f.old.agentSessionId).semanticStatus).toBeUndefined()
-  await f.manager.check(settled.nextCheckAt, f.loop.loopId)
+  await manager.check(settled.nextCheckAt, f.loop.loopId)
   expect(f.send).toHaveBeenCalledTimes(1)
 })
 

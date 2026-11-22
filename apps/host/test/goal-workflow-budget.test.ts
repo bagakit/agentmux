@@ -1,7 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError } from '@agentmux/core'
 import { DemandStore } from '@agentmux/demand'
+import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 
 const cleanup: CrossHostCleanup = []
@@ -86,6 +88,29 @@ async function originalContinuation(name: string) {
   }
   return { host, args, inspect, input, turn, expectedRun, operationId, goalId: goal.id, currentVersion: confirmed.goal.updatedAt }
 }
+
+it.each(['original Supervisor', 'manual pause', 'withdrawn Supervisor'] as const)('a source-paused Goal Loop is requalified through the real Host with %s', async state => {
+  const f = await originalContinuation('goal-requalify')
+  await f.turn('done')
+  const { continuation } = await f.host.call(null, f.args)
+  expect(continuation.status).toBe('active')
+  if (state === 'manual pause') await f.host.call(null, ['goal', 'continuation-action', '--goal', f.goalId, '--loop', continuation.loopId,
+    '--action', 'pause', '--revision', String(continuation.revision), '--operation-id', 'original-user-pause'])
+  if (state === 'withdrawn Supervisor') await f.host.call(null, ['goal', 'update', '--goal', f.goalId, '--clear-supervisor'])
+  await f.host.stop()
+  const store = ContinuousProgressLoopStore.forUserData(dirname(f.host.configurationPath))
+  const [saved] = await store.load()
+  expect(saved?.loopId).toBe(continuation.loopId)
+  if (state === 'original Supervisor') await store.save([{ ...saved!, status: 'paused', lastOutcome: 'skipped',
+    pause: { reason: 'source-changed', episodeId: 'original-source-pause', pausedAt: Date.now() } }])
+  await f.host.start()
+  const status = state === 'original Supervisor' ? 'active' : 'paused'
+  const read = await f.inspect()
+  expect(read.goalContinuations).toMatchObject([{ loopId: saved!.loopId, creationOperationId: f.operationId, status,
+    nextCheckAt: saved!.nextCheckAt, revision: saved!.revision, initialDelivery: saved!.initialDelivery }])
+  expect((await store.load())[0]?.status).toBe(status)
+  expect(f.host.native.input).toHaveBeenCalledTimes(1)
+})
 
 it('original Goal continuation initial input waits while busy and autonomously admits once after Host and Core reopen', async () => {
   const f = await originalContinuation('goal-initial-wait')
