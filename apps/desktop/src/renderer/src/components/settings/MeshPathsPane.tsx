@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { HostConfig } from '../../../../shared/contracts'
@@ -9,6 +9,7 @@ import { savedMeshDevices } from '../../lib/saved-mesh-devices'
 import { MeshNetworkMap } from './MeshNetworkMap'
 import { MeshLocationsPanel, type MapAnnotationTarget } from './MeshLocationsPanel'
 import { meshPeerLabel, meshTopologyModel } from './mesh-topology'
+import { SettingsRefreshButton, useSettingsObservation, useSettingsObservationActive } from './SettingsObservation'
 import { useAppStore } from '../../store'
 import './mesh-paths.css'
 
@@ -33,30 +34,27 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
   const [snapshot, setSnapshot] = useState<MeshNetworkInspection>(), source = useRef<MeshNetworkInspection | undefined>(undefined)
   const [settings, setSettings] = useState<MeshNetworkSettings>()
   const [settingsIssue, setSettingsIssue] = useState('')
-  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
-  useEffect(() => { const changed = () => setVisible(document.visibilityState !== 'hidden'); document.addEventListener('visibilitychange', changed); return () => document.removeEventListener('visibilitychange', changed) }, [])
-  const [issue, setIssue] = useState(''), [busy, setBusy] = useState(false), [revision, setRevision] = useState(0)
-  useEffect(() => {
-    if (!active || !visible) return
-    const controller = new AbortController()
-    setBusy(true)
-    const options = { signal: controller.signal, ...(separateRuntimeId ? { separateRuntimeId } : {}) }
-    void api.mesh.call('mesh.inspect', {}, options).then(next => {
-      if (controller.signal.aborted) return
+  const observing = useSettingsObservationActive(active)
+  const [issue, setIssue] = useState(''), [revision, setRevision] = useState(0)
+  const observe = useCallback(async (signal: AbortSignal) => {
+    const options = { signal, ...(separateRuntimeId ? { separateRuntimeId } : {}) }
+    const network = api.mesh.call('mesh.inspect', {}, options).then(next => {
+      if (signal.aborted) return
       if (source.current && source.current.owner.runtimeId !== next.owner.runtimeId) throw Error('Another Core answered this network read. The original network view is retained.')
+      if (source.current) setRevision(value => value + 1)
       source.current = next; setSnapshot(next); setIssue('')
     }).catch(cause => {
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
       setIssue(cause instanceof Error ? cause.message : String(cause))
     })
-      .finally(() => { if (!controller.signal.aborted) setBusy(false) })
-    void api.mesh.call('settings.mesh.inspect', {}, options).then(next => {
-      if (!controller.signal.aborted) { setSettings(next); setSettingsIssue('') }
-    }).catch(cause => { if (!controller.signal.aborted) setSettingsIssue(cause instanceof Error ? cause.message : String(cause)) })
-    return () => { controller.abort(); setBusy(false) }
-  }, [active, visible, revision, separateRuntimeId])
+    const configuration = api.mesh.call('settings.mesh.inspect', {}, options).then(next => {
+      if (!signal.aborted) { setSettings(next); setSettingsIssue('') }
+    }).catch(cause => { if (!signal.aborted) setSettingsIssue(cause instanceof Error ? cause.message : String(cause)) })
+    await Promise.all([network, configuration])
+  }, [separateRuntimeId])
+  const { reading: busy, refresh } = useSettingsObservation(observing, observe)
   const [geographicVisible, setGeographicVisible] = useState(true)
-  const observedLocations = useMeshDeviceLocations(hosts, active && visible && geographicVisible, revision,
+  const observedLocations = useMeshDeviceLocations(hosts, observing && geographicVisible, revision,
     !meshLocationValue(locations, 'local'), snapshot?.network?.networkId)
   const sameOwner = !snapshot || snapshot.owner.runtimeId === settings?.owner.runtimeId
     && snapshot.owner.ownerInstanceId === settings.owner.ownerInstanceId
@@ -74,7 +72,7 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
   const editHost = (id: string) => editLocation(targets.find(t => t.field === 'meshMapLocations' && t.key === id))
   const editPeer = (id: string) => editLocation(targets.find(t => t.field === 'meshNetworkMapLocations' && networkId && t.key === meshPeerLocationKey(networkId, id)))
   const actions = <><Button type="button" aria-expanded={editingLocation !== undefined} onClick={() => { const local = hosts.find(host => host.kind === 'local'); if (local) editHost(local.id) }}>My map annotations</Button>
-    <Button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>{busy ? 'Reading…' : 'Refresh network'}</Button></>
+    <SettingsRefreshButton label="Refresh network" reading={busy} onRefresh={refresh} /></>
   const network = issue || !snapshot ? 'Unknown' : { active: 'Active', disabled: 'Disabled', starting: 'Starting', unavailable: 'Unavailable' }[snapshot.apply.state]
   const connected = !issue && snapshot?.network
     ? snapshot.network.peers.filter(peer => peer.state === 'connected').length : undefined
@@ -92,7 +90,7 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
       <MeshLocationsPanel targets={targets} peerLocations={peerLocations} locations={locations} active={active} editing={editingLocation} onEdit={editLocation} />
     </div>
     <MeshNetworkMap devices={devices} onSavedDevice={onSavedDevice} onEndpointLocation={id => editLocation(targets.find(t => t.field === 'meshNetworkMapLocations' && t.key === id))}
-      onGeographicViewChange={setGeographicVisible} observedLocations={observedLocations} snapshot={snapshot} active={active && visible} actions={actions} localClient
+      onGeographicViewChange={setGeographicVisible} observedLocations={observedLocations} snapshot={snapshot} active={observing} actions={actions} localClient
       hosts={savedHosts} locations={locations} onLocation={editHost} onPeerLocation={editPeer} peerLocations={peerLocations} onDevice={onDevice} onGateway={onGateway} savedTargets={savedTargets} savedIssue={savedIssue} reading={busy && !snapshot} stale={Boolean(issue && snapshot)} />
   </section>
 }

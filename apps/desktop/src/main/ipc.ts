@@ -1142,7 +1142,11 @@ export async function registerIpc(args: {
     })
   })
   handleWithEvent('mesh:resolveDeviceLink', (_event, url: string) => resolvePinnedMeshDeviceLink(url))
-  const nodePublishingReads = registerNodePublishingIpc({ handle: handleWithEvent, deviceLocation: readMeshDeviceLocation, readDevice: readMeshDeviceNode, call: callUserRpc, owner: (target, method, params, context) => args.runtime.callNodeOwner(target, method, params, context) })
+  const nodePublishingReads = registerNodePublishingIpc({ handle: handleWithEvent, deviceLocation: readMeshDeviceLocation, readDevice: readMeshDeviceNode, call: callUserRpc, owner: (target, method, params, context) => {
+    if (!target.separateMeshIdentity) return args.runtime.callNodeOwner(target, method, params, context)
+    if (!args.meshIdentity) throw new Error('The separate local Mesh identity is unavailable.')
+    return args.meshIdentity.node(target.expectedRuntimeId, method, params, context)
+  } })
   const hostRouteReads = registerHostRoutesIpc({ handle: handleWithEvent, call: (target, method, params, signal) => args.runtime.callHostRoute(target, method, params, signal) })
   const hostRuntimeReads = registerHostRuntimeObservationIpc({ handle: handleWithEvent,
     call: callUserRpc })

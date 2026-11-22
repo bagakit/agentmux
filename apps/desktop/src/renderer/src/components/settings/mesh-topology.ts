@@ -11,6 +11,7 @@ export type MeshTopologyPeer = {
   epoch: number | null
   neighbors: string[]
   endpoints: string[]
+  publication?: NonNullable<Network['publishedNodes']>[number]
 }
 export type MeshTopologyEdge = { id: string; source: string; target: string; rttMs: number; reverseRttMs: number }
 export type MeshTopologyModel = {
@@ -22,7 +23,7 @@ export type MeshTopologyModel = {
 export type MeshTopologySelection = { kind: 'peer' | 'route' | 'circuit'; id: string }
 export const shortMeshIdentity = (value: string) => value.length > 24 ? `${value.slice(0, 10)}…${value.slice(-6)}` : value
 export const meshRtt = (value: number | null) => value === null ? 'RTT not observed' : `${Math.round(value)} ms`
-export const meshPeerState = (peer: MeshTopologyPeer) => ({ local: 'This Core', connected: 'Authenticated', connecting: 'Connecting', disconnected: 'Disconnected', advertised: 'Advertised', unobserved: 'Not observed' })[peer.state]
+export const meshPeerState = (peer: MeshTopologyPeer) => ({ local: 'This Core', connected: 'Authenticated', connecting: 'Connecting', disconnected: 'Disconnected', advertised: 'Advertised', unobserved: peer.publication ? 'Reported by gateway' : 'Not observed' })[peer.state]
 export const meshTopologySource = (snapshot?: MeshNetworkInspection) => JSON.stringify([snapshot?.owner.runtimeId ?? null, snapshot?.owner.ownerInstanceId ?? null, snapshot?.network?.networkId ?? null])
 const edgeId = (a: string, b: string) => JSON.stringify([a, b].sort())
 
@@ -32,6 +33,7 @@ export function meshTopologyModel(snapshot?: MeshNetworkInspection): MeshTopolog
   if (!network) return { peers: [], edges: [], routes: [], circuits: [] }
   const own = network.identity?.peerId, direct = new Map(network.peers.map(peer => [peer.peerId, peer]))
   const records = new Map(network.records.map(record => [record.originPeerId, record]))
+  const publications = new Map(network.publishedNodes?.map(node => [node.peerId, node]))
   const ids = new Set<string>([...(own ? [own] : []), ...network.peers.map(peer => peer.peerId), ...records.keys()])
   const neighbors = new Map<string, Map<string, Network['records'][number]['neighbors'][number]>>()
   for (const record of network.records) {
@@ -50,8 +52,8 @@ export function meshTopologyModel(snapshot?: MeshNetworkInspection): MeshTopolog
     adjacent.set(neighbor.peerId, [...(adjacent.get(neighbor.peerId) ?? []), record.originPeerId])
   }
   const peers = [...ids].map((id): MeshTopologyPeer => {
-    const record = records.get(id), peer = direct.get(id)
-    return { id, own: id === own, observed: Boolean(record), state: id === own ? 'local' : peer?.state ?? (record ? 'advertised' : 'unobserved'), ingress: record?.advertisedIngress ?? [], rttMs: peer?.rttMs ?? null, epoch: id === own ? network.identity!.epoch : record?.epoch ?? null, neighbors: (adjacent.get(id) ?? []).sort(), endpoints: record?.publishers.map(publisher => publisher.serverId) ?? [] }
+    const record = records.get(id), peer = direct.get(id), publication = publications.get(id)
+    return { id, own: id === own, observed: Boolean(record), state: id === own ? 'local' : peer?.state ?? (record ? 'advertised' : 'unobserved'), ingress: record?.advertisedIngress ?? [], rttMs: peer?.rttMs ?? null, epoch: id === own ? network.identity!.epoch : record?.epoch ?? null, neighbors: (adjacent.get(id) ?? []).sort(), endpoints: record?.publishers.map(publisher => publisher.serverId) ?? [], ...(publication ? { publication } : {}) }
   }).sort((a, b) => Number(b.own) - Number(a.own) || a.id.localeCompare(b.id))
   return { peers, edges, routes: network.routes, circuits: network.circuits }
 }
@@ -66,4 +68,4 @@ export function meshSelectionExists(model: MeshTopologyModel, selected: MeshTopo
   return selected.kind === 'peer' ? model.peers.some(peer => peer.id === selected.id) : selected.kind === 'route' ? model.routes.some(route => route.serverId === selected.id) : model.circuits.some(circuit => circuit.circuitId === selected.id)
 }
 export function meshPathEdges(path: readonly string[]) { return new Set(path.slice(1).map((id, index) => edgeId(path[index]!, id))) }
-export function meshPeerLabel(peer: MeshTopologyPeer) { return peer.own ? 'This Core' : peer.ingress[0]?.endpoint ?? shortMeshIdentity(peer.id) }
+export function meshPeerLabel(peer: MeshTopologyPeer) { return peer.publication?.displayName || (peer.own ? 'This Core' : peer.ingress[0]?.endpoint ?? shortMeshIdentity(peer.id)) }

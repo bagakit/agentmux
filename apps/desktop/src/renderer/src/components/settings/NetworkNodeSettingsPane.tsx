@@ -11,6 +11,7 @@ import { HostRuntimePanel } from './HostRuntimePanel'
 import { nodePublicationTarget, useNodePublicationReporter } from './NodePublicationObservation'
 import { NodeShareAddress } from './NodeShareAddress'
 import { SelectionField } from '../SelectionField'
+import { separateNodePublicationPrefix } from '../SettingsNavigation'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { NodeOwnerTarget } from '../../../../shared/node-publishing'
 import type { SettingsPaneProps } from './settings-catalog'
@@ -21,17 +22,30 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest }: S
   const publication = useNodePublicationReporter()
   const locals = config.hosts.filter(host => host.kind === 'local')
   const local = locals.length === 1 ? locals[0] : undefined
+  const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId)
+  const separateChoice = local && separateRuntimeId ? `mesh:${separateRuntimeId}` : null
+  const [meshName, setMeshName] = useState<{ runtimeId: string; displayName?: string }>()
+  const separateLabel = meshName?.runtimeId === separateRuntimeId && meshName?.displayName
+    ? `${meshName.displayName} · Separate Mesh identity` : 'Separate Mesh identity · This device'
+  const requestedMesh = navigationRequest?.field?.startsWith(separateNodePublicationPrefix)
+    ? navigationRequest.field.slice(separateNodePublicationPrefix.length) : undefined
+  const startingTarget = requestedMesh === undefined ? navigationRequest?.hostId : `mesh:${requestedMesh}`
   const fieldId = useId(), labelId = `node-to-manage-label-${fieldId}`, hintId = `node-to-manage-hint-${fieldId}`
-  const [selected, setSelected] = useState(navigationRequest?.hostId ?? local?.id ?? '')
-  useEffect(() => { if (navigationRequest) setSelected(navigationRequest.hostId ?? local?.id ?? '') }, [navigationRequest, local?.id])
-  const host = config.hosts.find(item => item.id === selected)
-  const route = host ? JSON.stringify((({ label: _label, ...value }) => value)(host)) : ''
+  const [selected, setSelected] = useState(startingTarget ?? local?.id ?? '')
+  useEffect(() => { if (navigationRequest) setSelected(startingTarget ?? local?.id ?? '') }, [navigationRequest, startingTarget, local?.id])
+  const selectedMeshRuntime = selected === separateChoice ? separateRuntimeId : null
+  const host = selected.startsWith('mesh:') ? (selectedMeshRuntime ? local : undefined) : config.hosts.find(item => item.id === selected)
+  const route = host ? JSON.stringify([selectedMeshRuntime, (({ label: _label, ...value }) => value)(host)]) : ''
   const [identity, setIdentity] = useState<{ route: string; target?: NodeOwnerTarget; error?: string }>()
   const [refresh, setRefresh] = useState(0)
-  useEffect(() => { if (active && host) publication?.select(nodePublicationTarget(host)) }, [active, route, publication])
+  useEffect(() => { if (active && host && !selectedMeshRuntime) publication?.select(nodePublicationTarget(host)) }, [active, route, publication])
   useEffect(() => {
     if (!active || !host) return
     const controller = new AbortController()
+    if (selectedMeshRuntime) {
+      setIdentity({ route, target: { hostId: host.id, expectedRuntimeId: selectedMeshRuntime, separateMeshIdentity: true } })
+      return
+    }
     if (host.kind === 'ssh' && host.runtimeId) {
       setIdentity({ route, target: { hostId: host.id, expectedRuntimeId: host.runtimeId } })
       return () => controller.abort()
@@ -46,20 +60,22 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest }: S
     return () => controller.abort()
   }, [route, active, refresh, publication])
   const target = identity?.route === route ? identity.target : undefined
-  return <div className="settings-pane-stack network-node-settings" data-settings-host={host?.id}>
-    <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={hintId} value={selected} missingOptionLabel="Original saved Host unavailable" missingOptionDescription="Select an original saved Host; no replacement target is selected automatically." options={config.hosts.map(item => ({ value: item.id, label: `${item.label} · ${item.kind === 'local' ? 'This device' : 'Remote Host'} · ${item.id}` }))} onValueChange={setSelected} /><small id={hintId}>{host ? `${host.id}${target ? ` · Runtime ${target.expectedRuntimeId}` : ' · Identity not confirmed'}` : 'Select an original saved Host; no replacement target is selected automatically.'}</small></label>
-    {host && target ? <NodePublicationEditor key={route + target.expectedRuntimeId} host={host} target={target} active={active} /> : <section className="network-node-section"><p role="status">{identity?.route === route && identity.error ? identity.error : host ? 'Reading the selected Node identity…' : 'The requested saved Host is unavailable. Original drafts are retained.'}</p><button type="button" className="small-button" onClick={() => setRefresh(value => value + 1)}>Refresh Node identity</button></section>}
+  return <div className="settings-pane-stack network-node-settings" data-settings-host={host?.id} data-settings-field={requestedMesh === undefined ? undefined : navigationRequest?.field}>
+    <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={hintId} value={selected} missingOptionLabel="Original Node unavailable" missingOptionDescription="Select an original Node." options={[...config.hosts.map(item => ({ value: item.id, label: `${item.label} · ${item.kind === 'local' ? 'This device' : 'Remote Host'} · ${item.id}` })), ...(separateChoice ? [{ value: separateChoice, label: separateLabel }] : [])]} onValueChange={setSelected} /><small id={hintId}>{host ? `${selectedMeshRuntime ? 'Separate Mesh identity' : host.id}${target ? ` · Runtime ${target.expectedRuntimeId}` : ' · Identity not confirmed'}` : 'Select an original Node.'}</small></label>
+    {host && target ? <NodePublicationEditor key={route + target.expectedRuntimeId} host={host} target={target} active={active} onMeshName={setMeshName} /> : <section className="network-node-section"><p role="status">{identity?.route === route && identity.error ? identity.error : host ? 'Reading the selected Node identity…' : 'The requested saved Host is unavailable. Original drafts are retained.'}</p><button type="button" className="small-button" onClick={() => setRefresh(value => value + 1)}>Refresh Node identity</button></section>}
   </div>
 }
 
 /** Core owns publication. Each mounted editor retains exactly one original Runtime. */
-function NodePublicationEditor({ host, target, active }: { host: HostConfig; target: NodeOwnerTarget; active: boolean }) {
-  const publication = useNodePublicationReporter()
+function NodePublicationEditor({ host, target, active, onMeshName }: { host: HostConfig; target: NodeOwnerTarget; active: boolean; onMeshName(node: NodeSettings['node']): void }) {
+  const reporter = useNodePublicationReporter()
+  const publication = target.separateMeshIdentity ? undefined : reporter
   const publicationTarget = nodePublicationTarget(host, target.expectedRuntimeId)
   const publicationRead = useRef<AbortController | null>(null)
   const publicationVisible = useRef(active)
   publicationVisible.current = active
   const report = (next: NodeSettings) => {
+    if (target.separateMeshIdentity) onMeshName(next.node)
     publicationRead.current?.abort()
     if (!publication) return
     // Only Core knows which configured folders are actually published after exclusions.
@@ -208,9 +224,16 @@ function NodePublicationEditor({ host, target, active }: { host: HostConfig; tar
   const map = draft?.mapLocation ?? { coordinates: '', label: '', estimatePublicEgress: false }
   return <>
     <section className="network-node-section" data-settings-field="publishing" aria-label="Node publishing">
-      <header><div><h3>Publish {host.label}</h3><p>Review the full publication policy on this Node. Saving re-confirms all listed folders; existing owner access stays independent.</p></div><button type="button" className="small-button" disabled={busy} onClick={() => void inspect(operation, operation ? observed?.node.runtimeId : undefined)}>Refresh</button></header>
+      <header><div><h3>Publish {observed?.node.displayName || (target.separateMeshIdentity ? 'Separate Mesh identity' : host.label)}</h3><p>Review the full publication policy on this Node. Saving re-confirms all listed folders; existing owner access stays independent.</p></div><button type="button" className="small-button" disabled={busy} onClick={() => void inspect(operation, operation ? observed?.node.runtimeId : undefined)}>Refresh</button></header>
       {observed ? <NodeShareAddress node={observed.node} /> : null}
       {draft ? <>
+        <FormRow className="network-node-field" layout="stacked" label="Device name">
+          {field => <TextInput {...field} name="displayName" value={draft.displayName ?? ''} maxLength={96} onChange={event => patch({ displayName: event.target.value })} />}
+        </FormRow>
+        <FormRow className="network-node-switch" label="Publish name and approximate location to Mesh"
+          description="Admitted Mesh participants can discover this profile. Device access is approved separately.">
+          {field => <Switch {...field} name="shareMeshProfile" checked={draft.shareMeshProfile === true} onChange={event => patch({ shareMeshProfile: event.target.checked })} />}
+        </FormRow>
         <FormRow className="network-node-field" layout="stacked" label="Node alias"
           description="A readable locator. Original Runtime identity remains unchanged.">
           {field => <TextInput {...field} name="alias" value={draft.alias} onChange={event => patch({ alias: event.target.value })} placeholder="Optional lowercase name" />}
@@ -253,10 +276,23 @@ function NodePublicationEditor({ host, target, active }: { host: HostConfig; tar
         <div className="network-node-save"><span role="status">{busy ? 'Reading or saving publication…' : editIssue ? 'Saved publication edit unavailable' : edit?.pending?.phase === 'in-flight' ? 'Original save is in progress' : operation ? 'Original save needs confirmation' : dirty ? 'Publication: unsaved changes' : 'Publication saved'}</span><button type="button" className="primary-button" disabled={busy || !dirty || Boolean(operation) || Boolean(newer) || Boolean(editIssue)} onClick={() => void savePolicy()}>Save publication</button></div>
       </> : <p role="status">{busy ? 'Reading this node…' : 'Publication has not been observed.'}</p>}
       {error || editIssue ? <p className="network-node-feedback" role="status">{error || editIssue}</p> : null}
-      {newer ? <><details className="network-node-identities" data-publication-review><summary>Review saved publication</summary><dl><dt>Node alias</dt><dd>{newer.policy.alias || 'No alias'}</dd><dt>System resources</dt><dd>{newer.policy.shareResources ? 'Shared' : 'Not shared'}</dd><dt>Map location</dt><dd>{[newer.policy.mapLocation?.label, newer.policy.mapLocation?.coordinates, newer.policy.mapLocation?.estimatePublicEgress && 'Internet estimate enabled'].filter(Boolean).join(' · ') || 'No declared location'}</dd><dt>Shared folders</dt><dd className="network-node-path-review">{newer.policy.allowedPaths.join('\n') || 'No shared folders'}</dd><dt>Excluded paths</dt><dd className="network-node-path-review">{newer.policy.deniedPaths.join('\n') || 'No excluded paths'}</dd><dt>Landing folder</dt><dd>{newer.policy.defaultPath || 'Not set'}</dd><dt>Policy revision</dt><dd>{newer.policyRevision}</dd></dl></details><div className="network-node-save"><button type="button" className="small-button" onClick={() => void useSaved(newer)}>Use saved publication</button><button type="button" className="small-button" onClick={() => void useSaved(newer, true)}>Keep my publication draft</button></div></> : null}
+      {newer ? <>
+        <details className="network-node-identities" data-publication-review><summary>Review saved publication</summary><dl>
+          <dt>Device name</dt><dd>{newer.policy.displayName || 'No device name'}</dd>
+          <dt>Mesh profile</dt><dd>{newer.policy.shareMeshProfile ? 'Shared' : 'Private'}</dd>
+          <dt>Node alias</dt><dd>{newer.policy.alias || 'No alias'}</dd>
+          <dt>System resources</dt><dd>{newer.policy.shareResources ? 'Shared' : 'Not shared'}</dd>
+          <dt>Map location</dt><dd>{[newer.policy.mapLocation?.label, newer.policy.mapLocation?.coordinates, newer.policy.mapLocation?.estimatePublicEgress && 'Internet estimate enabled'].filter(Boolean).join(' · ') || 'No declared location'}</dd>
+          <dt>Shared folders</dt><dd className="network-node-path-review">{newer.policy.allowedPaths.join('\n') || 'No shared folders'}</dd>
+          <dt>Excluded paths</dt><dd className="network-node-path-review">{newer.policy.deniedPaths.join('\n') || 'No excluded paths'}</dd>
+          <dt>Landing folder</dt><dd>{newer.policy.defaultPath || 'Not set'}</dd>
+          <dt>Policy revision</dt><dd>{newer.policyRevision}</dd>
+        </dl></details>
+        <div className="network-node-save"><button type="button" className="small-button" onClick={() => void useSaved(newer)}>Use saved publication</button><button type="button" className="small-button" onClick={() => void useSaved(newer, true)}>Keep my publication draft</button></div>
+      </> : null}
       {operation ? <button type="button" className="small-button" disabled={busy} onClick={() => void inspect(operation, operation ? observed?.node.runtimeId : undefined)}>Inspect original save</button> : null}
       {saved ? <details className="network-node-identities"><summary>Original node identity</summary><dl><dt>Runtime</dt><dd>{saved.node.runtimeId}</dd><dt>Core instance</dt><dd>{saved.node.ownerInstanceId}</dd><dt>Policy revision</dt><dd>{saved.policyRevision}</dd></dl><button type="button" className="small-button" disabled={busy || Boolean(operation)} onClick={() => { if (observed) void useSaved(observed) }}>Use saved settings</button></details> : null}
     </section>
-    <details className="network-node-section" data-settings-field="monitoring" open={monitor} onToggle={event => setMonitor(event.currentTarget.open)}><summary>Service status <span>Private owner observation · {host.label}</span></summary><HostRuntimePanel host={host} committed={host} ownerTarget={target} active={active && monitor} /></details>
+    {!target.separateMeshIdentity ? <details className="network-node-section" data-settings-field="monitoring" open={monitor} onToggle={event => setMonitor(event.currentTarget.open)}><summary>Service status <span>Private owner observation · {host.label}</span></summary><HostRuntimePanel host={host} committed={host} ownerTarget={target} active={active && monitor} /></details> : null}
   </>
 }

@@ -8,6 +8,7 @@ import { MeshNetworkSettings } from './MeshNetworkSettings'
 import { NetworkNodeSettingsPane } from './NetworkNodeSettingsPane'
 import { saveConfigSlice } from './save-config-slice'
 import type { SettingsPaneProps } from './settings-catalog'
+import { separateNodePublicationPrefix } from '../SettingsNavigation'
 import './cluster-settings.css'
 
 const tabs = [
@@ -21,7 +22,7 @@ type NodeTab = typeof tabs[number]['id']
 const gatewayFields = new Set(['mesh-configuration', 'mesh-link', 'mesh-device-approval', 'mesh-separate-gateway'])
 
 function nodeTab(field?: string): NodeTab {
-  if (!field || field === 'publishing' || field === 'monitoring') return 'publishing'
+  if (!field || field === 'publishing' || field === 'monitoring' || field.startsWith(separateNodePublicationPrefix)) return 'publishing'
   if (gatewayFields.has(field)) return 'mesh-configuration'
   if (field === 'incoming') return 'incoming'
   return 'mesh-devices'

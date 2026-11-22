@@ -6,6 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxControlSocketPath, inspectSemanticRuntimeIdentity, type AgentMuxRpcParams } from '@agentmux/core'
 import { parseMeshNetworkResult, type MeshNetworkMethod, type MeshNetworkParams, type MeshOwner } from '@agentmux/core/mesh-network'
 import { ensureDesktopHost } from './desktop-host.js'
+import type { NodeOwnerMethod } from '../shared/node-publishing.js'
 
 async function ensurePrivateDirectory(path: string): Promise<void> {
   await mkdir(path, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error })
@@ -83,6 +84,18 @@ export function localMeshIdentity(originalUserData: string) {
           runtimeFence = { runtimeId, ownerInstanceId: owner.ownerInstanceId }
         }
         return parseMeshNetworkResult(method, await rpc.call(method, params as AgentMuxRpcParams<M>, { signal, runtimeFence }), params, runtimeFence)
+      } finally { await rpc.dispose() }
+    },
+    async node<M extends NodeOwnerMethod>(runtimeId: string, method: M, params: AgentMuxRpcParams<M>, { signal }: { signal: AbortSignal }) {
+      if ('target' in params) throw new AgentMuxError('The Node request already has a target.', 'INVALID_CONTROL_REQUEST')
+      const scope = await localMeshIdentityNamespace(originalUserData)
+      const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
+      try {
+        const { owner } = await rpc.call('runtime.owner.identity', { expectedRuntimeId: runtimeId }, { signal })
+        if (owner.runtimeId !== runtimeId || owner.availability !== 'connected') {
+          throw new AgentMuxError('The selected Mesh identity is unconfirmed. Check this identity again.', 'RUNTIME_OWNER_MISMATCH')
+        }
+        return await rpc.call(method, params, { signal, runtimeFence: { runtimeId, ownerInstanceId: owner.ownerInstanceId } })
       } finally { await rpc.dispose() }
     }
   }

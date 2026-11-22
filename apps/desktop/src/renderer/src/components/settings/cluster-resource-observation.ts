@@ -6,7 +6,7 @@ import { confirmNodeResources, readSavedHostResources, type HostResourceRead } f
 import type { SavedDevice } from '../../lib/saved-mesh-devices'
 
 type RelaySource = Pick<HostRouteEdge, 'edgeId' | 'label'> & { runtimeId: string }
-export type ClusterMachine = { id: string; label: string; runtimeId?: string; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }
+export type ClusterMachine = { id: string; label: string; runtimeId?: string; separateMeshIdentity?: true; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }
 type ResourceCarrier = { kind: 'host' | 'relay' | 'device'; id: string }
 export type ClusterResourceRead = { reply: NodeResources; access: 'private' | 'published'; carrier: ResourceCarrier; privateIssue?: string; earlierIssue?: string }
 export function clusterHostKey({ label: _label, ...host }: HostConfig): string { return JSON.stringify(host) }
@@ -15,11 +15,11 @@ function pairedLinks(machine: ClusterMachine): string[] {
   return [...new Set(machine.devices.flatMap(device => device.routes.map(route => route.url)))]
 }
 export function clusterMachineKey(machine: ClusterMachine): string {
-  return JSON.stringify([machine.hosts.map(clusterHostKey), machine.relays.map(relay => relay.edgeId), pairedLinks(machine)])
+  return JSON.stringify([machine.hosts.map(clusterHostKey), machine.relays.map(relay => relay.edgeId), pairedLinks(machine), machine.separateMeshIdentity])
 }
 
 /** Associate only unique, already pinned routes. An unbound Host keeps its own row. */
-export function clusterMachines(hosts: readonly HostConfig[], edges: readonly HostRouteEdge[], devices: readonly SavedDevice[] = []): ClusterMachine[] {
+export function clusterMachines(hosts: readonly HostConfig[], edges: readonly HostRouteEdge[], devices: readonly SavedDevice[] = [], separateMeshRuntime?: string | null): ClusterMachine[] {
   const rows = new Map<string, ClusterMachine>()
   function row(runtimeId: string | undefined, kind: string, key: string, label: string) {
     const id = JSON.stringify(runtimeId ? ['runtime', runtimeId] : [kind, key])
@@ -33,6 +33,8 @@ export function clusterMachines(hosts: readonly HostConfig[], edges: readonly Ho
   for (const host of hosts) {
     const item = row(host.kind === 'ssh' ? host.runtimeId : undefined, 'host', host.id, host.label)
     item.hosts.push(host)
+    if (host.kind === 'local' && separateMeshRuntime)
+      row(separateMeshRuntime, 'local-mesh', separateMeshRuntime, 'Separate Mesh identity').separateMeshIdentity = true
   }
   for (const edge of edges) {
     if (edge.kind !== 'relay' || edge.runtimeId === undefined) continue
@@ -87,6 +89,10 @@ export async function observeClusterResources(machine: ClusterMachine, port: Des
       port.call('node.resources', { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId }, signal)))
   }
   const runtimeId = machine.runtimeId
+  if (machine.separateMeshIdentity && runtimeId) candidates.unshift(async () => {
+    const reply = await port.owner({ hostId: 'local', expectedRuntimeId: runtimeId, separateMeshIdentity: true }, 'settings.node.resources', {}, signal)
+    return { reply: confirmNodeResources(reply, runtimeId), access: 'private', carrier: { kind: 'host', id: machine.id } }
+  })
   if (runtimeId) for (const link of pairedLinks(machine)) {
     candidates.push(published({ kind: 'device', id: link }, runtimeId, () =>
       port.readDevice({ link, method: 'node.resources', expectedRuntimeId: runtimeId }, signal)))

@@ -30,7 +30,7 @@ function MeshPeer({ data }: NodeProps<PeerNode>) {
   return <><MeshPorts type="target" />
     <button type="button" className="mesh-explorer-node nopan" data-peer-state={peer.state} data-shared-local={sharedLocal || undefined} data-on-path={data.onPath || undefined} data-dimmed={data.dimmed || undefined} aria-pressed={data.selected} onClick={() => data.onSelect(peer.id)}>
       <span className="mesh-explorer-node__kind" title={data.locationHint ? 'Estimated from public egress · ' + data.locationHint : undefined}><span className="mesh-explorer-node__socket" aria-hidden="true" />{data.locationHint ?? (sharedLocal ? 'LOCAL DEVICE' : peer.own ? 'THIS CORE' : peer.ingress.length ? 'GATEWAY INGRESS' : 'PEER')}{data.selected ? <span aria-label="Selected">✓</span> : null}</span>
-      <strong title={peer.id}>{sharedLocal ? 'This device' : meshPeerLabel(peer)}</strong>
+      <strong title={peer.id}>{sharedLocal && !peer.publication?.displayName ? 'This device' : meshPeerLabel(peer)}</strong>
       <span className="mesh-explorer-node__state">{sharedLocal ? 'Saved links · Relay' : meshPeerState(peer)}{peer.rttMs === null ? '' : ` · ${meshRtt(peer.rttMs)}`}</span>
     </button><MeshPorts type="source" /></>
 }
@@ -130,7 +130,8 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
       if (manual) result.set(id, { ...manual, source: 'annotation' })
       else if (observed) result.set(id, observed)
     }
-    if (localClient) add(SAVED_CLIENT_ID, meshLocationValue(locations, 'local'), observedLocations?.get(SAVED_CLIENT_ID))
+    if (localClient) add(SAVED_CLIENT_ID, meshLocationValue(locations, 'local'),
+      model.peers.find(peer => peer.id === sharedPeerId)?.publication?.location ?? observedLocations?.get(SAVED_CLIENT_ID))
     for (const host of hosts) {
       const id = savedHostId(host.id)
       add(id, meshLocationValue(locations, host.id), observedLocations?.get(id))
@@ -139,7 +140,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     if (networkId) for (const peer of model.peers) {
       if (peer.id === sharedPeerId) continue
       const id = `relay:${peer.id}`
-      add(id, meshLocationValue(peerLocations, meshPeerLocationKey(networkId, peer.id)), observedLocations?.get(id))
+      add(id, meshLocationValue(peerLocations, meshPeerLocationKey(networkId, peer.id)), peer.publication?.location ?? observedLocations?.get(id))
     }
     return result
   }, [devices, hosts, localClient, locations, peerLocations, observedLocations, networkId, model.peers, sharedPeerId])
@@ -171,7 +172,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
   const byId = useMemo(() => new Map(model.peers.map(peer => [peer.id, peer])), [model.peers])
   const needle = query.trim().toLocaleLowerCase()
   const matches = (values: readonly string[]) => !needle || values.some(value => value.toLocaleLowerCase().includes(needle))
-  const peers = model.peers.filter(peer => matches([peer.id, ...peer.ingress.map(item => item.endpoint), ...peer.endpoints]))
+  const peers = model.peers.filter(peer => matches([peer.id, meshPeerLabel(peer), ...peer.ingress.map(item => item.endpoint), ...peer.endpoints]))
   const routes = model.routes.filter(route => matches([route.serverId, ...route.path, ...route.advertisedIngress.map(item => item.endpoint)]))
   const circuits = model.circuits.filter(circuit => matches([circuit.circuitId, circuit.serverId, ...circuit.path]))
   const matchedPeers = new Set([...peers.map(peer => peer.id), ...routes.flatMap(route => route.path), ...circuits.flatMap(circuit => circuit.path)])
