@@ -13,6 +13,7 @@ export type MobileConversationStatus = {
   readingIssue: string | null
   agentIssue: string | null
   connection: MobileConnection
+  retryReading: (() => Promise<void>) | null
   refresh(): Promise<unknown>
 }
 export function mobileConversationStatusLabel(status: MobileConversationStatus | null) {
@@ -40,10 +41,11 @@ export function MobileConversationStatusDetails({ status, onConnection }: {
       {status.connection.issue ? <NoticeDetails scrollOnOpen={false} summary="连接详情"><p>{connectionIssue}</p></NoticeDetails> : null}
       <button type="button" className="mobile-text-button" onClick={onConnection}>查看连接</button></div> : null}
     {status.readingIssue ? <div className="mobile-session-diagnostic__source"><h4>对话记录</h4><p>暂时未能更新记录，已读内容会保留。</p>
-      <NoticeDetails scrollOnOpen={false} summary="读取详情"><p>{status.readingIssue}</p></NoticeDetails></div> : null}
+      <NoticeDetails scrollOnOpen={false} summary="读取详情"><p>{status.readingIssue}</p></NoticeDetails>
+      {status.retryReading && <button type="button" className="mobile-text-button" onClick={status.retryReading}>重试原读取</button>}</div> : null}
     {status.agentIssue ? <div className="mobile-session-diagnostic__source"><h4>Agent 最近报告</h4><p>{status.agentIssue}</p></div> : null}
     {status.metadata.issue ? <NoticeDetails scrollOnOpen={false} className="mobile-session-diagnostic__source" summary="对话信息详情"><p>{status.metadata.issue}</p></NoticeDetails> : null}
-    <button type="button" className="mobile-text-button" onClick={() => { void status.refresh() }}>重新读取对话</button>
+    <button type="button" className="mobile-text-button" onClick={() => { void status.refresh() }}>{status.retryReading ? '读取当前记录' : '重新读取对话'}</button>
     <NoticeDetails scrollOnOpen={false} summary="对话身份"><code>{status.agentSessionId}</code></NoticeDetails>
   </section>
 }

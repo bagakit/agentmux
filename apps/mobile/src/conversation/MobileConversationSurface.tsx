@@ -203,8 +203,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     session: reading.id === agentSessionId && reading.metadataClient === client ? reading.session : null,
     metadata: reading.id === agentSessionId && reading.metadataClient === client ? reading.metadata : { state: 'loading', issue: null },
     readingIssue: [memberIssue, reading.id === agentSessionId && reading.metadataClient === client ? reading.notice : null].filter(Boolean).join('\n') || null,
-    agentIssue: reading.id === agentSessionId && reading.metadataClient === client ? reading.agentIssue : null, connection, refresh: refreshConversation
-  }), [client, agentSessionId, reading.id, reading.metadataClient, reading.session, reading.metadata, reading.notice, reading.agentIssue, memberIssue, connection, refreshConversation])
+    agentIssue: reading.id === agentSessionId && reading.metadataClient === client ? reading.agentIssue : null, connection, refresh: refreshConversation,
+    retryReading: reading.id === agentSessionId && reading.metadataClient === client ? reading.retryReading : null
+  }), [client, agentSessionId, reading.id, reading.metadataClient, reading.session, reading.metadata, reading.notice, reading.retryReading, reading.agentIssue, memberIssue, connection, refreshConversation])
   useLayoutEffect(() => { onStatusChange?.(conversationStatus) }, [onStatusChange, conversationStatus])
   const mainObservation = useRef<MobileMoteMainInput | undefined>(undefined)
   const moteMain = moteDirectAgent ? undefined : retainMobileMoteMain(mainObservation.current,
@@ -616,9 +617,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       </div>
       {(jump || reading.newerAvailable || reading.olderWindow) && <button className="mobile-reading-action mobile-reading-latest" onClick={() => {
         follow.current = initFollowState(); presentationIntent.current++; setJump(false)
-        if (reading.olderWindow || reading.newerAvailable) void reading.refresh()
+        if (reading.olderWindow || reading.newerAvailable) void reading.returnToLatest()
         else if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
-      }}>{reading.newerAvailable ? '有新回复 · 回到最新' : '回到最新'}</button>}
+      }}>回到最新</button>}
       {request && requestKey ? <div className="mobile-conversation__interaction">
         <AgentInteractionCard key={requestKey} request={request} labels={mobileInteractionLabels} disabled={responseDisabled}
           getMoteSource={() => moteSource}

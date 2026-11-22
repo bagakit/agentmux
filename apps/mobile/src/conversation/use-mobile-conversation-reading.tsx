@@ -18,7 +18,7 @@ const emptyReading: Reading = {
   readProcessDetail: async () => { throw new Error('还没确认对话的来源。') },
   held: false, acceptHeld: () => {}, page: null, timeline: null, projection: null, readError: null,
   readActivity: { sourceRead: null, loading: false }, pageOwner: null, answerContext: null, reading: false,
-  olderWindow: false, capturedHasMore: false, newerAvailable: false, refresh: async () => {}, older: unavailable, newer: unavailable, hasNewer: false
+  olderWindow: false, capturedHasMore: false, newerAvailable: false, refresh: async () => {}, retryReading: null, returnToLatest: async () => {}, older: unavailable, newer: unavailable, hasNewer: false
 }
 function sameReading(a: Reading | null, b: Reading) {
   return a !== null && (Object.keys(b) as Array<keyof Reading>).every(key => key === 'readActivity'
