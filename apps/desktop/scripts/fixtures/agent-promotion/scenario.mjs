@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { durableWriteFile } from '@agentmux/core'
 import { directoryIdentity, homeZoneId } from '@agentmux/host/mote-model'
 import { moteDirectoryName } from '../../../../host/src/mote-directory-identity.mjs'
+import { connectAgentMuxRpc } from '../../../../../packages/core/src/public-rpc-client.js'
 const [root, mode = 'baseline', helper] = process.argv.slice(2)
 const repository = resolve(import.meta.dirname, '../../../../..'), loader = new URL('./source-loader.mjs', import.meta.url)
 const registration = `import { register } from 'node:module'; register(${JSON.stringify(loader.href)}, ${JSON.stringify(import.meta.url)});`
@@ -74,6 +75,8 @@ async function assertMain(receipt) {
   assert.deepEqual(after.regions.filter(region => tabs.has(region.tabId)).map(region => region.agentSessionId), [source.sessionId])
   assert.equal(await readFile(recordPath, 'utf8'), recordBytes, 'No original record rewrite or migration')
 }
+let roundTrippedHome
+const homeKey = 'zone:' + record.zoneId
 try {
   await configure(false); await start()
   if (mode === 'baseline') {
@@ -95,6 +98,39 @@ try {
     assert.equal((await apply({ ...input, title: 'Changed intent' }, false)).error.code, 'AGENT_PROMOTION_OPERATION_CONFLICT')
     await stop(); await unlink(join(root, 'fail-spatial')); await start()
   }
+  if (mode === 'baseline' || mode === 'home') {
+    const fault = join(root, 'fail-completion')
+    await writeFile(fault, '')
+    const interrupted = (await apply()).promotion
+    assert.equal(interrupted.state, 'partial')
+    assert.equal(interrupted.unavailable[0]?.code, 'EIO')
+    await unlink(fault)
+
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(root, 'rpc.sock') } })
+    try {
+      const { state } = await rpc.call('space.state', {})
+      const home = state.graph.resources[homeKey]
+      const zone = state.graph.zones.find(zone => zone.zoneId === record.zoneId)
+      assert.deepEqual(home, { spaceId: record.moteSpaceId, workspaceId: workspace.id, topicId, contentKind: 'mote' })
+      assert.equal(zone?.directoryPath, directoryPath)
+      roundTrippedHome = { ...home, directoryPath: zone.directoryPath, retainedMetadata: { label: 'Keep the original home descriptor' } }
+      const saveHome = async descriptor => {
+        const { state } = await rpc.call('space.state', {})
+        state.graph.resources[homeKey] = descriptor
+        await rpc.call('space.commit', { expectedRevision: state.revision, graph: state.graph })
+      }
+      for (const mismatch of [{ directoryPath: project }, { spaceId: 'other-space' }, { workspaceId: 'project' }, { topicId: 'other-topic' }, { contentKind: 'topic' }]) {
+        await saveHome({ ...roundTrippedHome, ...mismatch })
+        const conflict = (await apply()).promotion
+        assert.equal(conflict.state, 'partial', JSON.stringify({ mismatch, conflict }))
+        assert.equal(conflict.unavailable[0]?.code, 'AGENT_PROMOTION_IDENTITY_CONFLICT')
+        const { state } = await rpc.call('space.state', {})
+        assert.deepEqual(state.graph.resources[homeKey], { ...roundTrippedHome, ...mismatch })
+        await assert.rejects(readFile(recordPath + '.complete', 'utf8'), { code: 'ENOENT' })
+      }
+      await saveHome(roundTrippedHome)
+    } finally { rpc.dispose() }
+  }
   if (mode === 'baseline' || mode === 'ack') {
     await writeFile(join(root, 'fail-completion-sync'), '')
     const partial = (await apply()).promotion; assert.equal(partial.state, 'partial'); assert.equal(partial.diskDurability, 'unconfirmed')
@@ -103,6 +139,10 @@ try {
   }
   const complete = (await apply()).promotion
   await assertMain(complete)
+  if (roundTrippedHome) {
+    const { graph } = JSON.parse(await readFile(join(root, 'spatial.json'), 'utf8'))
+    assert.deepEqual(graph.resources[homeKey], roundTrippedHome)
+  }
   if (mode === 'baseline') assert.equal(await readFile(join(record.directoryPath, 'SOUL.md'), 'utf8'), '# Authored while pending\nKeep this original content.\n')
   const marker = await readFile(recordPath + '.complete', 'utf8'); assert.equal(marker, input.operationId + '\n')
   if (mode === 'baseline' || mode === 'history') {
