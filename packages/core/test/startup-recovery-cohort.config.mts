@@ -17,6 +17,7 @@ export default { ...base, plugins: [{
       return code.replace(guard, '    if (standing)')
     }
     const edits = {
+      'block-earlier-recovery': ['/recovery-scheduler/src/index.ts', 'candidate.notBefore === undefined ? now + this.schedule.quietIntervalMs : now', 'candidate.notBefore ?? now + this.schedule.quietIntervalMs'],
       'drop-start-capacity-fence': ['/agent-session-recovery/continuity-attempt.ts', "if (result.kind === 'pending' && result.reason === 'start-capacity') assertStartupStartState(value)", "if (false) assertStartupStartState(value)"],
       'drop-start-capacity': ['/agent-session-recovery/continuity-attempt.ts', "if (needsPermit && !release) return pending('start-capacity', evidence)", "if (false) return pending('start-capacity', evidence)"],
       'drop-observation': ['/agent-session-recovery/supervisor.ts', 'if (startup) this.startupObservations.offer(', 'if (false) this.startupObservations.offer('],
@@ -29,4 +30,4 @@ export default { ...base, plugins: [{
     if (code.split(edit[1]).length !== 2) throw new Error('Missing unique startup recovery mutation: ' + mutation)
     return code.replace(edit[1], edit[2])
   }
-}], test: { ...base.test, include: ['packages/core/test/startup-recovery-cohort.test.ts', 'packages/core/test/startup-recovery-start-capacity.test.ts'], testTimeout: 35_000 } }
+}], test: { ...base.test, include: ['packages/core/test/startup-recovery-cohort.test.ts', 'packages/core/test/startup-recovery-start-capacity.test.ts', 'packages/recovery-scheduler/test/recovery-scheduler.test.ts'], testTimeout: 35_000 } }
