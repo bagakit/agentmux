@@ -126,20 +126,24 @@ Mote 提供可理解、可纠正、接得上工作的长期合作体验。合作
 
 | 类型 | 原关系与 Agent 接续 |
 | --- | --- |
-| 内部 | Mote 内的独立工作或交流。Main 是默认逻辑会话，承接 Main 的 Agent 沿原角色设置与历史流转。 |
+| 内部 | Mote 内的独立工作或交流。Main 是默认逻辑会话，沿原角色设置与历史流转。晋升到已有 Mote 会增加工作 Thread，原接手回执保留晋升来源和已确认的来源项目。晋升新建 Mote 时，接手 Agent 担任初始 Main。 |
 | Club | 准确 Mote 在原 [Club](#内置群聊与-mote-群内视角) 的成员会话。进入与接续沿原成员关系和已授权群操作。 |
 | 外部 | 准确 Mote 对连接器原对象的会话。私聊与群聊等子类型按连接器已确认支持的能力发现，原路由决定 Agent 的创建、复用及输入对象。 |
-| Handson | Mote 发起且明确关联一个 Project 的工作 Thread。项目侧持有实际执行工作面，Mote 侧关联同一个 AgentSession。已有委派沿原记录读取。 |
+| Handson | 从 Mote 发起项目工作。在所选 Project 启动新 Agent，项目工作面与 Mote Thread 接续同一 AgentSession。 |
 
-Settings 的 Mote 分组提供 Threads 设置，汇聚各类 Thread 的原创建和复用策略、现有默认值与原配置入口。Thread 类型旁可直接打开该 Mote 的对应工作面。配置仍由各自 owner 保存，具体 Project、Club 或外部会话由发起或关联 Thread 的明确操作选定。浏览或保存设置只操作当次配置。Thread 类型按该条协作关系确认。晋升接手在目标 Mote 内按内部工作 Thread 读取，原创建回执另记晋升来源及已确认的来源项目。新建 Mote 的初始 Main 沿默认内部入口访问。Promotion 的准入和设置见[伙伴从哪里来](companions-from-work.md#promotion-配置与允许开关)。
+Settings 的 Mote → Threads 说明各类 Thread 如何创建或接续，并提供对应工作面与原设置入口。默认值由各自的配置入口读取和保存，具体 Project、Club 或外部会话在发起或关联 Thread 时选定。浏览设置不会创建工作。Thread 类型按实际协作关系确认。晋升的受理、完成和配置见[普通 Agent 进入 Mote](companions-from-work.md#普通-agent-进入-mote)。
 
 桌面浮窗和完整 Mote Space 以同一个 Threads 页签进入分类目录。内部从同一逻辑 Main 和原空间成员查找可续接的会话，Club 和外部分别进入原会话，Handson 进入原项目关系。委派记录在目录内单列，保留原事件、任务和回报的查阅入口。设置、Focus 与项目侧的原链接直接打开准确分类和目标；明确返回沿同一分类恢复先前列表和选中项。分类切换只改变呈现，原会话身份、已读内容、草稿和健康 Run 由原 owner 保持。
 
 #### Handson 的项目关系与接续
 
-在 Mote 的 Threads 中明确选择 Handson、准确 Project 和接手 Agent，提交后沿同一原工作发起建立关联。可选 Project 的执行目录由 Mote 所在 Runtime 的原空间 owner 核对，同一显示 Workspace、名字或目录相近不能确定归属。项目工作面和 Mote Thread 消费同一 AgentSession、原 Host／Run、会话历史及恢复事实。Mote Thread 沿原 Project、执行 Zone 和 AgentSession 定位当前工作面。改变显示分组或 Tab 位置后仍可在原执行 Zone 中打开。项目侧的该 Agent 可反查准确来源 Mote 与 Thread。对同一 Session 上的多条关系分别保存和显示准确对象。两侧读取和输入均沿原 Session、Dispatch 和对端的授权。原工作源、目标、已确认创建和关联的回执分别保留；缺失显示地址或读取暂不可用时保留可核对引用与健康 Run。对结果未知的同一次提交检查原操作，沿既有受理规则继续，不能换目标或再发一次首条任务。
+用户在 Mote 的 Threads → Handson 选择项目位置与 Executor，填写 Thread 名称和首次任务。提交后在所选 Project 的执行 Zone 启动新 Agent，并将它关联到发起方 Mote。项目位置由 Mote 所在 Runtime 的空间 owner 核对。桌面与公共 `space mote dialogue handson open` 使用[同一创建与查询入口](../../../packages/core/guides/modules/mote.md)。
 
-Handson 的原 owner 对准确提交保留已受理或明确未受理的决定。已确认未受理时保留草稿，允许改选后发起新的操作。结果未知时保留原意图，检查或重试只沿同一次操作；空列表和读取失败不能证明未受理。Agent 已确认时会话可继续读，首条输入和关联回执各按原 owner 核对。项目的当前 Agent 工作面只从已确认的关系提供返回 Mote Thread 的动作。
+草稿保留标题、项目、Executor 和首条任务原文。首次保存失败且确认请求尚未发出时，用户可修改草稿后重新提交。请求已发出且结果未知时，保留完整原请求。检查只读同一操作，明确重试仍使用原操作身份。空列表或读取失败保留未知。原 owner 确认未受理后允许改选项目，以新操作提交保留的任务。
+
+项目工作面与 Mote Thread 读取同一 AgentSession、Host、Run、历史及恢复事实。创建、首次输入和关联分别确认。Agent 已确认即可继续读取。两侧输入沿原 Session、Dispatch 和对端授权。显示地址缺失或读取暂不可用时保留已确认的工作、引用和健康 Run。
+
+从 Mote 按原 Project、执行 Zone 和 AgentSession 定位，Tab 或分组移动后仍可打开。项目 Agent 可从已确认关系返回准确的 Mote 和 Thread，同一 Session 的多条关系分别可查。
 
 外部与 Handson 共同按已确认关系表达对端身份、当前状态和原对象的进入动作。外部的双向可发现范围由原连接器与授权证明；Project 侧的双向索引沿原工作关联读取。对端对象是工作资料还是会话的参与关系沿原用途区分。
 
