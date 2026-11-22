@@ -3782,8 +3782,11 @@ export class AgentMuxClient {
     const history = descriptor.history
     const matches = (handle: AgentNativeSessionHandle | undefined) => handle?.kind === 'provider' && handle.providerId === selected?.providerId && handle.sessionId === selected.nativeSessionId
     const previous = selected && !matches(history?.nativeHandle) && matches(history?.previousNativeHandle)
-    const acceptedViewOnly = input.view && !input.cursor && !('checkpoint' in input) && !input.anchor && !('record' in input && input.record) && !input.nativeSource
-    if (selected && !matches(history?.nativeHandle) && !previous && !acceptedViewOnly) throw new AgentMuxError('The exact original native source is not retained by this Session. Its displayed records and Run are unchanged.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
+    // Ordinary changes validate the signed view and its accepted cut before each source reads.
+    // The native binding still checks its exact target; captured can advance independently.
+    const acceptedView = input.view && ('checkpoint' in input ? !input.through && !input.recover :
+      !input.cursor && !input.anchor && !input.record && !input.nativeSource)
+    if (selected && !matches(history?.nativeHandle) && !previous && !acceptedView) throw new AgentMuxError('The exact original native source is not retained by this Session. Its displayed records and Run are unchanged.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
     const sourceOptions = previous ? { nativeSource: 'previous' as const } : {}
     if (previous && history) descriptor = { ...descriptor, history: { ...history, nativeHandle: history.previousNativeHandle! } }
     const source = selected ?? (descriptor.history?.nativeHandle?.kind === 'provider'
