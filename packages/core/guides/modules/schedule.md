@@ -53,6 +53,15 @@ schedule and grant no control authority. The SDK schedule-calendar projection
 estimates occurrences in a finite visible window. Original inputs and delivery receipts
 come from the scheduler and input owners.
 
+## Edit one planned occurrence
+
+Use `amux schedule occurrence edit --data -` with the current `scheduleId` and
+`expectedRevision`, a new `operationId`, and `originalAt` in Unix milliseconds.
+For a moved occurrence keep using its original rule time. Set `change` to
+`{kind:"move",at}`, `{kind:"skip"}`, or `{kind:"restore"}`. The Host saves the
+exception with the original arrangement. Future dates stay computed from its rule.
+When confirmation is lost, retain the exact request and inspect its operation ID.
+
 ## Discover and subscribe
 
 Use `schedule catalog` to read official and configured external definitions on the connected Host. The
