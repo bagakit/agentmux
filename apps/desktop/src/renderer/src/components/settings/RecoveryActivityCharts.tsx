@@ -28,7 +28,7 @@ export function RecoveryActivityCharts({ snapshot, filter, onFilter }: {
   const visiblePage = Math.min(groupPage, Math.max(0, Math.ceil(heat.rows.length / 8) - 1))
   const selectedSlice = (index: number) => Boolean(filter && filter.from < at(index + 1) && filter.to > at(index))
   const toggle = (index: number, group?: string) => onFilter(selectedSlice(index) && filter?.group === group ? null
-    : { from: at(index), to: at(index + 1), ...(group ? { group } : {}) })
+    : { from: at(index), to: at(index + 1) + (index === columns - 1 ? 1 : 0), ...(group ? { group } : {}) })
   const hasQueueHistory = snapshot.events.some(event => event.kind === 'queue')
   const budget = Math.max(snapshot.queues.observation.capacity, snapshot.queues.start.capacity)
   const max = Math.max(1, budget, ...series.flatMap(line => line.points.map(point => point[1])))

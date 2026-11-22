@@ -7,9 +7,8 @@ export type ActivityFilter = { from: number; to: number; group?: string }
 export type RecoveryTrace = { key: string; agentSessionId: string; operationId: string; events: RecoveryActivityEvent[]; receipt?: ReceiptEvent }
 export type RecoveryState = { label: string; follows: string; tone: 'clear' | 'waiting' | 'unknown' | 'quiet'; severity: number }
 
-export const clockTime = (at: number) => new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit', minute: '2-digit', second: '2-digit'
-}).format(at)
+const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+export const clockTime = (at: number) => clock.format(at)
 
 export const elapsed = (ms: number) => ms > 0 && ms < 1000 ? `${ms} ms` : readableSettingsDuration(Math.max(ms, 0))
 
@@ -25,12 +24,30 @@ export function groupLabel(key: string): string {
   return 'Recovery dependency'
 }
 
+const actionLabels: Record<ReceiptEvent['action'], string> = {
+  start: 'Start', frontend: 'frontend reconnection', initialization: 'Provider initialization'
+}
+
+function finishedReceipt(receipt: ReceiptEvent): string | undefined {
+  if (receipt.phase !== 'settled') return
+  if (receipt.supervisionReason === 'frontend-normal-exit') return 'Frontend finished'
+  if (receipt.status === 'reattachable' && receipt.supervisionReason === 'frontend-backend-ended') return 'Original Run ended'
+  if (receipt.supervisionReason === 'normal-exit') return 'Run finished'
+}
+
+function unconfirmedOperation(receipt: ReceiptEvent): boolean {
+  return receipt.status === 'starting' || receipt.reason === 'operation-unconfirmed' ||
+    receipt.supervisionReason === 'original-operation-unconfirmed'
+}
+
 export function recoveryStage(event: RecoveryActivityEvent): string {
   if (event.kind === 'receipt') {
+    const finished = finishedReceipt(event)
+    if (finished) return finished
     if (event.phase === 'cancelled') return 'Automatic recovery cancelled'
     if (event.phase === 'retry-wait') return 'Retry scheduled'
     if (event.phase === 'paused') return 'Automatic recovery paused'
-    if (event.status === 'starting' || event.reason === 'operation-unconfirmed') return 'Start result unconfirmed'
+    if (unconfirmedOperation(event)) return `Result unconfirmed · ${actionLabels[event.action]}`
     if (event.continuation === 'accepted') return 'Continuation accepted'
     if (event.status === 'resumed') return event.contextConfirmed ? 'Original context confirmed' : 'Recovery Run admitted'
     if (event.status === 'reattachable') return 'Original Run available'
@@ -53,6 +70,9 @@ const reasonLabels: Record<string, string> = {
   'recent-activity': 'The Session has recent confirmed activity.',
   'supervised-retry': 'Core retried the original recovery operation.',
   'normal-exit': 'The Run exited normally.',
+  'frontend-normal-exit': 'The frontend exited normally.',
+  'frontend-backend-ended': 'The original backend stopped.',
+  'explicit-control': 'The original recovery intent changed through its control action.',
   'exit-outcome-unverified': 'The Run ended and Core could not confirm the exit outcome.',
   'context-unconfirmed': 'Core could not confirm the original conversation on this Run.',
   'provider-unavailable': 'The original Provider is unavailable.',
@@ -73,8 +93,8 @@ const reasonLabels: Record<string, string> = {
   'active-delay': 'The saved policy schedules a later recovery check.',
   'not-active': 'There is no qualifying recent activity.',
   'resume-disabled': 'The saved policy leaves recovery after exit on demand.',
-  'operation-unconfirmed': 'The original Start result is unknown.',
-  'original-operation-unconfirmed': 'The original Start result is unknown.',
+  'operation-unconfirmed': 'The result of the original operation is unknown.',
+  'original-operation-unconfirmed': 'The result of the original operation is unknown.',
   'frontend-reconnected': 'The frontend reconnected to the original Run.'
 }
 
@@ -88,17 +108,27 @@ export function recoveryState(trace: RecoveryTrace, observedAt: number): Recover
   const { receipt } = trace
   const next = receipt?.nextActionAt !== undefined && receipt.nextActionAt > observedAt
     ? `Eligible to check again at ${clockTime(receipt.nextActionAt)}. Available capacity determines when it runs.` : undefined
-  const startUnknown = receipt?.status === 'starting' || receipt?.reason === 'operation-unconfirmed' || receipt?.reason === 'original-operation-unconfirmed'
+  const awaitingReceipt = receipt && unconfirmedOperation(receipt)
+  const action = receipt ? actionLabels[receipt.action] : 'operation'
+  const reason = receipt?.supervisionReason ?? receipt?.reason
   if (receipt?.phase === 'cancelled' || receipt?.reason === 'intent-cancelled') {
-    return state('Cancelled', startUnknown
-      ? 'The earlier Start is unconfirmed. No further automatic attempt is scheduled.'
-      : 'The original Session is retained. No further automatic attempt is scheduled.', startUnknown ? 'unknown' : 'quiet', startUnknown ? 5 : 2)
+    return state('Cancelled', awaitingReceipt
+      ? `The earlier ${action} is unconfirmed. No further automatic attempt is scheduled.`
+      : 'The original Session is retained. No further automatic attempt is scheduled.', awaitingReceipt ? 'unknown' : 'quiet', awaitingReceipt ? 5 : 2)
   }
-  if (startUnknown) {
-    const follows = receipt?.phase === 'paused'
-      ? 'Automatic checks are paused. Open the original Session to inspect the unresolved Start.'
-      : next ?? 'Core checks the original Start receipt before another Start can qualify.'
+  if (receipt && awaitingReceipt) {
+    const follows = receipt.phase === 'paused'
+      ? `Automatic checks are paused. Open the original Session to inspect the unresolved ${action}.`
+      : next ?? `Core checks the original ${action} receipt before another attempt can qualify.`
     return state('Result unconfirmed', follows, 'unknown', 5)
+  }
+  const finished = receipt && finishedReceipt(receipt)
+  if (finished) return state(finished, 'No retry is scheduled for this operation. Open the original Session to see available actions.', 'quiet', 2)
+  if (receipt?.phase === 'observing' && receipt.hasError && receipt.supervisionReason &&
+      ['runtime-unverified', 'lifecycle-unverified', 'provider-unverified'].includes(receipt.supervisionReason) &&
+      (receipt.newRunId || receipt.status === 'reattachable')) {
+    const prior = receipt.process === 'running' ? 'The last observed Run state was running. ' : ''
+    return state('Run verification pending', prior + (next ?? recoveryReason(receipt.supervisionReason) ?? 'Open the original Session to inspect the observation.'), 'unknown', 5)
   }
   const queues = new Map<string, QueueEvent>()
   for (const event of trace.events) if (event.kind === 'queue') queues.set(`${event.lane}:${event.dependency}`, event)
@@ -116,11 +146,10 @@ export function recoveryState(trace: RecoveryTrace, observedAt: number): Recover
     return state('Waiting to retry', next ?? 'The retry is eligible. Core will recheck the original target and capacity.', 'waiting', 4)
   }
   if (receipt?.phase === 'paused') {
-    return state('Automatic recovery paused', recoveryReason(receipt.reason) ?? 'Open the original Session to inspect its receipt and available recovery action.', receipt.hasError ? 'unknown' : 'quiet', 3)
+    return state('Automatic recovery paused', recoveryReason(reason ?? receipt.reason) ?? 'Open the original Session to inspect its receipt and available recovery action.', receipt.hasError ? 'unknown' : 'quiet', 3)
   }
   if (receipt?.status === 'reattachable' && !receipt.hasError) return state('Original Run available', 'The original Run can reconnect using the same Session.', 'clear', 0)
   if (receipt?.status === 'resumed' && !receipt.hasError) {
-    if (receipt.phase === 'settled' && receipt.reason === 'normal-exit') return state('Run finished', 'The recovery Run exited normally. No retry is scheduled.', 'quiet', 2)
     if (receipt.continuation === 'unknown') return state('Continuation unconfirmed', 'The original input receipt remains available for review. Unknown input is not resent.', 'unknown', 5)
     if (receipt.contextConfirmed) return state('Original conversation restored',
       receipt.continuation === 'accepted' ? 'The original continuation has an accepted input receipt.' : 'You can return to the original Session.', 'clear', 0)

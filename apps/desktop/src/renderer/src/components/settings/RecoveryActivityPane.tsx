@@ -38,7 +38,7 @@ function RecoveryReceipt({ trace, observedAt, onOpen }: { trace: RecoveryTrace; 
       return <li key={event.sequence}>
         <time>{clockTime(event.at)}</time>
         <div><strong>{recoveryStage(event)}</strong>
-          <small>{event.kind === 'queue' ? groupLabel(event.dependency) : recoveryReason(event.reason) ?? event.reason}
+          <small>{event.kind === 'queue' ? groupLabel(event.dependency) : recoveryReason(event.supervisionReason ?? event.reason) ?? recoveryReason(event.reason) ?? event.reason}
             {event.kind === 'queue' && event.waitedMs !== undefined ? ` · Queued ${elapsed(event.waitedMs)}` : ''}</small>
         </div>
         <i aria-hidden="true" className={`recovery-waterfall-${event.kind === 'receipt' ? 'receipt' : event.lane}`}
@@ -93,8 +93,8 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
       .sort((a, b) => b.state.severity - a.state.severity || b.trace.events.at(-1)!.sequence - a.trace.events.at(-1)!.sequence)
   }, [snapshot])
   const visible = filter && snapshot ? traces.filter(({ trace }) => trace.events.some(event =>
-    event.at >= filter.from && event.at <= filter.to &&
-    (!filter.group || event.kind === 'queue' && event.dependency === filter.group))) : traces
+    event.at >= filter.from && event.at < filter.to &&
+    (!filter.group || event.kind === 'queue' && event.dependency === filter.group && event.waitedMs !== undefined))) : traces
   const results = traces.reduce((counts, row) => {
     if (row.state.label === 'Original Run available') counts.attached++
     if (row.state.label === 'Original conversation restored') counts.restored++
@@ -125,7 +125,7 @@ export function RecoveryActivityPane({ hosts, active, onOpen }: {
     {!snapshot || !checking || !starts ? !report?.error ? <p className="recovery-coverage" role="status">{hostId ? 'Reading recovery activity from the original Host…' : 'No recovery Host is configured.'}</p> : null : <>
       <div className="recovery-activity-summary">
         <div className="recovery-summary-copy">
-          <h2>{waiting || inFlight ? 'Recovery is in progress' : 'No queue work is active'}</h2>
+          <h2>{report?.error ? 'Recovery activity unavailable' : waiting || inFlight ? 'Recovery is in progress' : 'No queue work is active'}</h2>
           <p>{report?.error ? 'Current progress is unconfirmed. The snapshot below is the last available observation.' : inFlight ? 'Core is checking the original Sessions and Starts. When a check or Start finishes, the next eligible Session can advance.'
             : waiting ? nextWake !== undefined && nextWake > snapshot.observedAt
               ? `The queue wakes by ${clockTime(nextWake)} to recheck eligibility. Dependencies and capacity determine when each Session advances.`
