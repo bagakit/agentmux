@@ -139,14 +139,12 @@ export function createRelayRouter(options: RelayRouterOptions) {
         [...url.searchParams.keys()].some(key => !['role', 'connectionId', 'serverId', 'v'].includes(key) || url.searchParams.getAll(key).length !== 1)) { reject(socket); return }
       if (role === 'server' && !await options.authorizePublisher(request, serverId)) { reject(socket); return }
       if (disposed || socket.destroyed || role === 'server' && !options.acceptsServer(serverId)) { reject(socket); return }
-      let route = routes.get(serverId)
-      if (!route) { route = { pairs: new Map() }; routes.set(serverId, route) }
+      const route = routes.get(serverId)
       // A data socket must attach to this original server's original pair.
-      const pair = id ? route.pairs.get(id) : undefined
-      if (role === 'server' && id && !pair || role === 'client' && route.pairs.size >= 128) { reject(socket); return }
+      const pair = id ? route?.pairs.get(id) : undefined
+      if (role === 'server' && id && !pair || role === 'client' && route && route.pairs.size >= 128) { reject(socket); return }
       if (options.publisherCollision === 'reject' && role === 'server' &&
-          (id ? pair?.data?.readyState === WebSocket.OPEN : route.control?.readyState === WebSocket.OPEN)) { reject(socket, 409); return }
-      const original = route
+          (id ? pair?.data?.readyState === WebSocket.OPEN : route?.control?.readyState === WebSocket.OPEN)) { reject(socket, 409); return }
       ;(role === 'server' ? publishers : clients).handleUpgrade(request, socket, head, ws => {
         if (disposed) { ws.close(1001, 'Relay stopped'); return }
         let alive = true, drained = 0
@@ -159,24 +157,27 @@ export function createRelayRouter(options: RelayRouterOptions) {
         ws.once('close', () => clearInterval(heartbeat))
         ws.on('error', () => ws.terminate())
         if (role === 'server' && !id) {
+          const original: Publisher = route ?? { pairs: new Map() }
+          routes.set(serverId, original)
           original.control?.close(4001, 'Control replaced'); original.control = ws
           original.generation = mintObjectId(); options.publisherChanged?.(serverId, original.generation)
           notify(original, { type: 'sync', connectionIds: [...original.pairs.keys()] })
           ws.on('message', data => { try { if (JSON.parse(data.toString()).type === 'ping') send(ws, JSON.stringify({ type: 'pong' })) } catch { ws.close(4002, 'Invalid control frame') } })
           ws.once('close', () => {
             if (original.control !== ws) return
+            routes.delete(serverId)
             original.control = undefined; original.generation = undefined; options.publisherChanged?.(serverId, null)
             for (const key of [...original.pairs.keys()]) drop(original, key)
           })
           return
         }
-        if (role === 'server' && id) {
-          const current = pair!
+        if (role === 'server' && id && pair && route) {
+          const current = pair
           current.data?.close(4001, 'Data replaced'); current.data = ws; clearTimeout(current.timer)
           for (const frame of current.pending) forward(current.client, ws, frame.data, frame.binary)
           current.pending = []; current.bytes = 0
           ws.on('message', (data, binary) => { if (current.data === ws) forward(ws, current.client, data, binary) })
-          ws.once('close', () => { if (current.data === ws) drop(original, id) })
+          ws.once('close', () => { if (current.data === ws) drop(route, id) })
           return
         }
         acceptClient(serverId, ws, { address: request.socket.remoteAddress?.replace(/^::ffff:/u, ''), ...(request.headers['user-agent'] ? { userAgent: request.headers['user-agent'] } : {}) })
