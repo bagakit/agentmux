@@ -141,7 +141,7 @@ it.each([false, true])('renders saved Markdown in the real NoteReader (Graph exc
   const render = vi.fn(({ code }: MarkdownDiagramInput) => <figure>{code}</figure>)
   const platform = { renderMarkdownDiagram: render } as unknown as ClientUiPlatform
   const raw = serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'reader-note', content: content('drawio', '<mxGraphModel />') })
-  await act(async () => root.render(<ClientUiProvider platform={platform}><NoteReader content={raw} path="original.note.md" workspaceId="notes" revision="saved" {...excerpt ? { blockIds: ['original-code'] } : {}} /></ClientUiProvider>))
+  await act(async () => root.render(<ClientUiProvider platform={platform}><NoteReader content={raw} path="original.recall.md" workspaceId="notes" revision="saved" {...excerpt ? { blockIds: ['original-code'] } : {}} /></ClientUiProvider>))
   expect(source()).not.toBeNull()
   expect(source().hidden).toBe(true)
   const author = container.querySelector<HTMLButtonElement>('[data-author-block="original-code"]')!

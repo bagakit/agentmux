@@ -7,10 +7,10 @@ import { AGENTMUX_RPC_MAX_MESSAGE_BYTES, rpcEncode } from '../src/public-rpc-fra
 const digest = (body: string) => fileUploadRevision(new TextEncoder().encode(body))
 const body = (noteId: string, text = 'Ordinary Markdown') => `---\nschema: agentmux.note.md.v1\nnote-id: ${noteId}\n---\n\n${text}\n`
 function fixture() {
-  const root = fixturePath('shared-notes'), base: FileReadResource = { hostId: 'local', workspaceId: 'notes', workspacePath: root, zoneId: 'zone', zonePath: root, path: 'source.note.md' }
+  const root = fixturePath('shared-notes'), base: FileReadResource = { hostId: 'local', workspaceId: 'notes', workspacePath: root, zoneId: 'zone', zonePath: root, path: 'source.recall.md' }
   const request = (path: string, noteId: string, operationId: string): FileWriteParams => ({ zoneId: 'zone', path, expectedResource: { ...base, path }, content: body(noteId), baseContent: body(noteId), expectedRevision: digest(body(noteId)), operationId })
-  const source = request('source.note.md', 'source', 'source-draft'), destination = request('destination.note.md', 'destination', 'destination-save')
-  const params: FileShareParams = { operationId: 'batch-original', destination, promotions: [{ operationId: 'promotion-original', source, sourceNoteId: 'source', sourceBlockId: 'source-block', referenceId: 'occurrence', shared: { zoneId: 'zone', path: 'shared.note.md', expectedResource: { ...base, path: 'shared.note.md' }, noteId: 'shared' } }] }
+  const source = request('source.recall.md', 'source', 'source-draft'), destination = request('destination.recall.md', 'destination', 'destination-save')
+  const params: FileShareParams = { operationId: 'batch-original', destination, promotions: [{ operationId: 'promotion-original', source, sourceNoteId: 'source', sourceBlockId: 'source-block', referenceId: 'occurrence', shared: { zoneId: 'zone', path: 'shared.recall.md', expectedResource: { ...base, path: 'shared.recall.md' }, noteId: 'shared' } }] }
   const written = (resource: FileReadResource, content: string, eventId: string): FileWriteResult => ({ resource, result: { status: 'written', content, revision: digest(content), noteHistory: { status: 'committed', eventId, batchId: eventId } } })
   const result: FileShareResult = { operationId: params.operationId, status: 'committed', promotions: [{ operationId: params.promotions[0]!.operationId,
     shared: written(params.promotions[0]!.shared.expectedResource, body('shared'), fileShareCreateOperation(params.promotions[0]!)), source: written(source.expectedResource, body('source'), fileShareSourceOperation(params, source)) }], destination: written(destination.expectedResource, body('destination'), destination.operationId!) }
@@ -20,7 +20,7 @@ it('pins all original save resources, baseline bytes and operation identities th
   const { params, result } = fixture()
   expect(parseFileShareParams(params)).toBe(params); expect(parseFileShareResult(result, params)).toBe(result)
   const wrongOperation = structuredClone(result); wrongOperation.operationId = 'another-batch'; expect(() => parseFileShareResult(wrongOperation, params)).toThrow()
-  const wrongTarget = structuredClone(result); wrongTarget.promotions[0]!.shared!.resource!.path = 'foreign.note.md'; expect(() => parseFileShareResult(wrongTarget, params)).toThrow()
+  const wrongTarget = structuredClone(result); wrongTarget.promotions[0]!.shared!.resource!.path = 'foreign.recall.md'; expect(() => parseFileShareResult(wrongTarget, params)).toThrow()
   const missingPhase = structuredClone(result); missingPhase.promotions[0]!.source = null; expect(() => parseFileShareResult(missingPhase, params)).toThrow('each original resource receipt')
   const unknownHistory = structuredClone(result); if (unknownHistory.destination!.result.status !== 'written') throw Error('Expected written fixture')
   unknownHistory.destination!.result.noteHistory!.status = 'unconfirmed'; expect(() => parseFileShareResult(unknownHistory, params)).toThrow('each original resource receipt')

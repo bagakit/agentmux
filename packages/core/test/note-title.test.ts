@@ -5,7 +5,7 @@ import { noteTitleEventId, noteTitleIntentFingerprint, parseNoteFileTitle, parse
 import { parseFileWriteResult } from '../src/public-rpc-files.js'
 import { noteHistoryRevision } from '../src/note-history.js'
 
-const resource = { hostId:'host',workspaceId:'notes',workspacePath:_historyFixturePath("private/notes"),path:'original.note.md' }
+const resource = { hostId:'host',workspaceId:'notes',workspacePath:_historyFixturePath("private/notes"),path:'original.recall.md' }
 const intent = { operationId:'rename-B',noteId:'note',resource,title:'B',actor:{kind:'agent' as const,id:'agent'} }
 const revision = noteHistoryRevision('original body')
 describe('original file title contracts',()=>{
@@ -24,7 +24,7 @@ describe('original file title contracts',()=>{
   })
   it('isolates title event identity/fingerprint and freezes caller-owned intent before awaits',()=>{
     const original=structuredClone(intent),parsed=parseNoteTitleIntent(original)
-    original.title='later';original.resource.path='later.note.md'
+    original.title='later';original.resource.path='later.recall.md'
     expect(parsed).toEqual(intent);expect(noteTitleEventId('rename-B')).not.toBe('rename-B')
     expect(noteTitleIntentFingerprint(intent)).not.toBe(noteTitleIntentFingerprint({...intent,title:'C'}))
     expect(noteTitleEventId('rename-B')).toBe(noteTitleEventId('rename-B'))
@@ -52,6 +52,6 @@ it('binds written title projections to the canonical Note and exact original res
   const result={status:'written',revision:noteHistoryRevision(content),content,noteTitleProjection:projection}
   expect(parseFileWriteResult({resource:file,result},params)).toEqual({resource:file,result})
   expect(()=>parseFileWriteResult({resource:file,result:{...result,noteTitleProjection:{...projection,noteId:'other-note'}}},params)).toThrow('Note identity')
-  expect(()=>parseFileWriteResult({resource:file,result:{...result,noteTitleProjection:{...projection,resource:{...resource,path:'other.note.md'}}}},params)).toThrow('file write')
+  expect(()=>parseFileWriteResult({resource:file,result:{...result,noteTitleProjection:{...projection,resource:{...resource,path:'other.recall.md'}}}},params)).toThrow('file write')
 
 })

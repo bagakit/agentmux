@@ -36,7 +36,7 @@ afterEach(async () => { fault.link = ''; fault.rename = ''; fault.competingRoot 
 it('reopens saved original catalog, author and complete historical body using readable library files only', async () => {
   const root = await mkdtemp(join(tmpdir(), 'note-files-authority-')); roots.push(root)
   const path = join(root, 'notebooks.root.json'), store = new AgentMuxNotebookStore(path)
-  const resource = { hostId: 'local', workspaceId: 'original', workspacePath: root, path: 'original.note.md' }
+  const resource = { hostId: 'local', workspaceId: 'original', workspacePath: root, path: 'original.recall.md' }
   const actor = { kind: 'user' as const, id: 'original-person' }, content = 'Original saved knowledge\n', revision = noteHistoryRevision(content)
   let state = await store.apply({ expectedRevision: 0, operationId: 'register-original', change: { kind: 'register', noteId: 'original-note', resource, title: 'Original' } }, actor)
   state = await store.apply({ expectedRevision: state.revision, operationId: 'follow-original', change: { kind: 'follow', noteId: 'original-note' } }, actor)
@@ -58,7 +58,7 @@ it('reopens saved original catalog, author and complete historical body using re
 async function originalSql() {
   const directory = await mkdtemp(join(tmpdir(), 'note-original-sql-')); roots.push(directory)
   const sql = join(directory, 'notebooks.sqlite'), path = join(directory, 'notebooks.root.json')
-  const resource = { hostId: 'local', workspaceId: '__notes__', workspacePath: directory, path: 'original.note.md' }, actor = { kind: 'user' as const, id: 'original-person' }
+  const resource = { hostId: 'local', workspaceId: '__notes__', workspacePath: directory, path: 'original.recall.md' }, actor = { kind: 'user' as const, id: 'original-person' }
   const content = '---\nschema: agentmux.note.md.v1\nnote-id: original-note\n---\n\nOriginal saved text\n\n^original\n'
   const revision = noteHistoryRevision(content), provenance = { noteId: 'original-note', resource, revision, blocks: { original: { created: { actor, at: 1 }, lastEdited: { actor, at: 2 } } } }
   const state = applyNotebookChange(emptyNotebookState(), { expectedRevision: 0, operationId: 'original-register', change: { kind: 'register', noteId: 'original-note', resource, title: 'Original' } }, actor, 1)
@@ -118,7 +118,7 @@ it('never replaces a different root that appears at the first publication bounda
 })
 it('isolates exact history and author reads from a damaged catalog and unrelated metadata, with no SQL or historical body scans', async () => {
   const f = await originalSql(), store = new AgentMuxNotebookStore(f.path); await store.read()
-  const otherResource = { ...f.resource, path: 'other.note.md' }
+  const otherResource = { ...f.resource, path: 'other.recall.md' }
   await store.recordProvenance({ ...f.provenance, noteId: 'other-note', resource: otherResource })
   await changeOriginalMetadata(f.path, 'other-note', otherResource, value => { value.provenance = '{corrupt unrelated attribution}' })
   const root = JSON.parse(await readFile(f.path, 'utf8'))
@@ -134,28 +134,28 @@ it('isolates exact history and author reads from a damaged catalog and unrelated
 })
 it('preserves independently confirmed creators when historical author metadata belongs to another original', async () => {
   const f = await originalSql(), store = new AgentMuxNotebookStore(f.path); await store.read()
-  await changeOriginalMetadata(f.path, f.event.noteId, f.resource, value => { value.history[0].provenance.resource.path = 'foreign.note.md' })
+  await changeOriginalMetadata(f.path, f.event.noteId, f.resource, value => { value.history[0].provenance.resource.path = 'foreign.recall.md' })
   expect(await store.readProvenance({ ...f.provenance, blockIds: ['original'] })).toMatchObject({ status: 'unconfirmed', blocks: { original: { created: f.provenance.blocks.original.created, lastEdited: null } } })
   await expect(store.readHistoryOperation(f.event.eventId)).rejects.toMatchObject({ code: 'NOTEBOOK_READ_UNCONFIRMED' })
 })
 it('keeps catalog and author resources together when root replacement fails, and does not rewrite historical blobs', async () => {
   const f = await originalSql(), store = new AgentMuxNotebookStore(f.path); const before = await store.read(), rootBytes = await readFile(f.path), blob = await readFile(historicalBodyPath(f.path, f.revision))
   fault.rename = f.path
-  await expect(store.apply({ expectedRevision: before.revision, operationId: 'interrupted-move', change: { kind: 'relocate', noteId: f.event.noteId, from: f.resource, resource: { ...f.resource, path: 'moved.note.md' } } }, f.actor)).rejects.toMatchObject({ code: 'EIO' })
+  await expect(store.apply({ expectedRevision: before.revision, operationId: 'interrupted-move', change: { kind: 'relocate', noteId: f.event.noteId, from: f.resource, resource: { ...f.resource, path: 'moved.recall.md' } } }, f.actor)).rejects.toMatchObject({ code: 'EIO' })
   expect(await readFile(f.path)).toEqual(rootBytes); expect(await store.read()).toEqual(before)
   expect(await store.readHistoryOperation(f.event.eventId)).toEqual(f.event)
   expect(await readFile(historicalBodyPath(f.path, f.revision))).toEqual(blob)
 })
 it('keeps operation ambiguity authoritative even when the events belong to distinct original resources', async () => {
   const f = await originalSql(), store = new AgentMuxNotebookStore(f.path); await store.read()
-  const foreign = { ...f.resource, path: 'foreign.note.md' }
+  const foreign = { ...f.resource, path: 'foreign.recall.md' }
   const { provenance: _provenance, ...event } = f.event
   await store.recordHistory({ ...event, sequence: 0, noteId: 'foreign-note', resource: foreign })
   await expect(new AgentMuxNotebookStore(f.path).readHistoryOperation(f.event.eventId)).rejects.toMatchObject({ code: 'NOTE_HISTORY_OPERATION_CONFLICT' })
 })
 it('opens a selected library copied to a new physical location without the old path or profile, retaining external addresses and original operation identities', async () => {
   const f = await originalSql(), store = new AgentMuxNotebookStore(f.path); let state = await store.read()
-  const external = { hostId: 'local', workspaceId: 'external', workspacePath: '/not-this-library', path: 'external.note.md' }
+  const external = { hostId: 'local', workspaceId: 'external', workspacePath: '/not-this-library', path: 'external.recall.md' }
   state = await store.apply({ expectedRevision: state.revision, operationId: 'external-register', change: { kind: 'register', noteId: 'external-note', resource: external, title: 'External' } }, f.actor)
   const destination = await mkdtemp(join(tmpdir(), 'note-copied-library-')); roots.push(destination)
   await cp(f.directory, destination, { recursive: true }); await rm(f.directory, { recursive: true })
@@ -284,8 +284,8 @@ it.each([{ damage: 'metadata', remainingSource: false }, { damage: 'body', remai
   const store = new AgentMuxNotebookStore(undefined, owner); const catalog = await store.read()
   const secondBody = f.content.replace('note-id: original-note', 'note-id: second-note')
   if (remainingSource) {
-    await writeFile(join(f.directory, 'second.note.md'), secondBody)
-    await store.apply({ expectedRevision: catalog.revision, operationId: 'second-original', change: { kind: 'register', noteId: 'second-note', title: 'Second', resource: { ...f.resource, path: 'second.note.md' } } }, f.actor)
+    await writeFile(join(f.directory, 'second.recall.md'), secondBody)
+    await store.apply({ expectedRevision: catalog.revision, operationId: 'second-original', change: { kind: 'register', noteId: 'second-note', title: 'Second', resource: { ...f.resource, path: 'second.recall.md' } } }, f.actor)
   }
   const target = f.directory + '-moved'; roots.push(target)
   fault.clearLocation = locator
@@ -293,7 +293,7 @@ it.each([{ damage: 'metadata', remainingSource: false }, { damage: 'body', remai
   const location = JSON.parse(await readFile(locator, 'utf8')), operation = location.operations['original-move'], snapshot = await readFile(operation.database.snapshotPath)
   expect(location.pending).toBe('original-move'); expect(JSON.parse(await readFile(f.path, 'utf8')).schema).toBe('agentmux.notebook.moved.v1')
   await expect(readFile(join(f.directory, f.resource.path))).rejects.toMatchObject({ code: 'ENOENT' })
-  if (remainingSource) await writeFile(join(f.directory, 'second.note.md'), secondBody)
+  if (remainingSource) await writeFile(join(f.directory, 'second.recall.md'), secondBody)
   if (damage === 'metadata') await rm(join(target, 'notebooks.root.json'))
   else await rm(join(target, f.resource.path))
   await expect(new AgentMuxNotesStorage(locator, target).resume()).rejects.toThrow()

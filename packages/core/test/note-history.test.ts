@@ -14,7 +14,7 @@ afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { rec
 it('imports original v1 metadata without changing catalog, original SQL bytes or library identity', async () => {
   const root = await mkdtemp(join(tmpdir(), 'note-history-schema-')); roots.push(root)
   const store = new AgentMuxNotebookStore(join(root, 'notebooks.sqlite'))
-  const resource = { hostId: 'local', workspaceId: 'original-workspace', workspacePath: root, path: 'original.note.md' }
+  const resource = { hostId: 'local', workspaceId: 'original-workspace', workspacePath: root, path: 'original.recall.md' }
   const state = applyNotebookChange(emptyNotebookState(), { expectedRevision: 0, operationId: 'register-original', change: { kind: 'register', noteId: 'original-note', title: 'Original', resource } }, { kind: 'user', id: 'original-person' }, 1)
   const incarnation = 'original-v1-incarnation', sqlPath = join(root, 'notebooks.sqlite')
   await legacySqliteFixture(sqlPath, { incarnation, state, provenance: [] }, 1)
@@ -30,7 +30,7 @@ it('imports original v1 metadata without changing catalog, original SQL bytes or
   expect((await store.readHistory({ noteId: event.noteId, resource, eventId: saved.eventId, includeContent: true })).entries).toEqual([expect.objectContaining({ eventId: event.eventId, content })])
 })
 it('keeps timeline content opt-in and tied to one exact event', () => {
-  const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("notes"), path: 'original.note.md' }
+  const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("notes"), path: 'original.recall.md' }
   expect(() => parseNoteHistoryQuery({ noteId: 'original-note', resource, includeContent: true })).toThrow(/exact history event/)
   expect(parseNoteHistoryQuery({ noteId: 'original-note', resource, includeContent: true, eventId: 'original-event' })).toMatchObject({ eventId: 'original-event', includeContent: true })
 })

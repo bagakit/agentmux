@@ -16,7 +16,7 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-valu
 
 
 const hash = (content: string) => fileUploadRevision(new TextEncoder().encode(content))
-const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("fixture"), zoneId: 'zone', zonePath: _historyFixturePath("fixture"), path: 'page.note.md' }
+const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("fixture"), zoneId: 'zone', zonePath: _historyFixturePath("fixture"), path: 'page.recall.md' }
 const baseContent = '\uFEFFOriginal 中文\r\nSecond paragraph\n'
 const params: FileWriteParams = { zoneId: resource.zoneId, path: resource.path, expectedResource: resource, baseContent,
   operationId: 'original-edit', expectedRevision: hash(baseContent), content: 'Proposed 中文\r\nSecond paragraph\n' }
@@ -39,7 +39,7 @@ describe('original Note edit public write contract', () => {
       { ...plain(), baseContent }, { ...plain(), operationId: 'half-operation' }, { ...params, baseContent: baseContent.trim() },
       { ...params, baseContent: null }, { ...params, operationId: '' }, { ...params, operationId: ['original-edit'] },
       { ...params, operationId: 'other\noperation' }, { ...params, actor: { kind: 'agent', id: 'forged' } },
-      { ...params, expectedRevision: null }, { ...params, expectedResource: { ...resource, path: 'other.note.md' } },
+      { ...params, expectedRevision: null }, { ...params, expectedResource: { ...resource, path: 'other.recall.md' } },
       { ...params, responseId: 'Not business authority' }
     ]) expect(() => parseFileWriteParams(invalid)).toThrowError(expect.objectContaining({ code: 'INVALID_CONTROL_REQUEST' }))
     const creation = { ...plain(), expectedRevision: null }

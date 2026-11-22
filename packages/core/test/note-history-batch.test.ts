@@ -11,7 +11,7 @@ const clean: string[] = []
 afterEach(async () => { for (const path of clean.splice(0)) await rm(path, { recursive: true, force: true }) })
 it('reads the complete indexed batch beyond a timeline page without inflating intermediate historical bodies', async () => {
   const root = await mkdtemp(join(tmpdir(), 'note-full-batch-')); clean.push(root)
-  const store = new AgentMuxNotebookStore(join(root, 'notebooks.root.json')), resource = { hostId: 'local', workspaceId: 'original', workspacePath: root, path: 'original.note.md' }
+  const store = new AgentMuxNotebookStore(join(root, 'notebooks.root.json')), resource = { hostId: 'local', workspaceId: 'original', workspacePath: root, path: 'original.recall.md' }
   let before = 'Original before\n'
   for (let index = 0; index < 205; index++) {
     const content = `Original version ${index}\n`
@@ -20,7 +20,7 @@ it('reads the complete indexed batch beyond a timeline page without inflating in
       parentEventId: index ? `event-${index - 1}` : null, baseRevision: noteHistoryRevision(before), beforeContent: before, content, revision: noteHistoryRevision(content) })
     before = content
   }
-  await store.recordHistory({ eventId: 'foreign-event', sequence: 0, batchId: 'original-batch', noteId: 'foreign-note', resource: { ...resource, path: 'foreign.note.md' }, originalResource: { ...resource, path: 'foreign.note.md' },
+  await store.recordHistory({ eventId: 'foreign-event', sequence: 0, batchId: 'original-batch', noteId: 'foreign-note', resource: { ...resource, path: 'foreign.recall.md' }, originalResource: { ...resource, path: 'foreign.recall.md' },
     actor: { kind: 'agent', id: 'other-agent' }, at: _historyFixtureEpoch(0, 0, 1), status: 'committed', operation: 'edit', requestFingerprint: 'foreign', parentEventId: null, baseRevision: null, beforeContent: null, content: 'Foreign\n', revision: noteHistoryRevision('Foreign\n') })
   const page = await store.readHistory({ noteId: 'original-note', resource, limit: 200 })
   expect(page.entries).toHaveLength(200); expect(page.hasMore).toBe(true)

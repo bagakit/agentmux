@@ -18,9 +18,9 @@ import type { AgentMuxRpcFilesOwner } from '../src/public-rpc-files.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
-const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("fixture"), zoneId: 'zone', zonePath: _historyFixturePath("fixture/notes"), path: 'notes/page.note.md' }
+const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("fixture"), zoneId: 'zone', zonePath: _historyFixturePath("fixture/notes"), path: 'notes/page.recall.md' }
 const original = { hostId: resource.hostId, workspaceId: resource.workspaceId, workspacePath: resource.workspacePath, path: resource.path }
-const params: FileHistoryParams = { zoneId: 'zone', path: 'page.note.md', expectedResource: resource, noteId: 'original-note', limit: 2 }
+const params: FileHistoryParams = { zoneId: 'zone', path: 'page.recall.md', expectedResource: resource, noteId: 'original-note', limit: 2 }
 const records: NoteHistoryRecord[] = [2, 1].map(sequence => ({ eventId: `event-${sequence}`, sequence, batchId: 'batch-agent', parentEventId: sequence === 2 ? 'prior-committed-event' : null, noteId: params.noteId,
   resource: original, originalResource: { ...original, workspacePath: _historyFixturePath("before-move") }, status: sequence === 2 ? 'committed' : 'unconfirmed', at: _historyFixtureEpoch(0, 1, 0) + sequence,
   actor: { kind: 'agent', id: 'author-agent' }, operation: 'edit', requestFingerprint: 'private-fingerprint', baseRevision: noteHistoryRevision('before'),
@@ -45,7 +45,7 @@ describe('exact original Note history public contract', () => {
     expect(parseFileHistoryParams({ ...params, before: 4, eventId: 'event-2', includeContent: true })).toMatchObject(params)
     for (const invalid of [
       { ...params, actor: { kind: 'agent', id: 'spoofed' } }, { ...params, expectedResource: original },
-      { ...params, expectedResource: { ...resource, path: 'notes/another.note.md' } }, { ...params, noteId: '' },
+      { ...params, expectedResource: { ...resource, path: 'notes/another.recall.md' } }, { ...params, noteId: '' },
       { ...params, path: '../escape.md' }, { ...params, limit: 0 }, { ...params, limit: 201 }, { ...params, before: 0 },
       { ...params, before: 1.5 }, { ...params, eventId: 'wrong\nevent' }, { ...params, includeContent: 'true' }, { ...params, includeContent: true }
     ]) expect(() => parseFileHistoryParams(invalid)).toThrowError(expect.objectContaining({ code: 'INVALID_CONTROL_REQUEST' }))
@@ -77,8 +77,8 @@ describe('exact original Note history public contract', () => {
   })
   it('rejects another Note, mapping, event, status, sequence, batch membership or revision', () => {
     const mutations: Array<(value: any) => void> = [
-      v => { v.resource.zonePath = _historyFixturePath("fixture/rebound"); v.resource.path = 'rebound/page.note.md' },
-      v => { v.result.noteId = 'another-note' }, v => { v.result.resource.path = 'notes/another.note.md' },
+      v => { v.resource.zonePath = _historyFixturePath("fixture/rebound"); v.resource.path = 'rebound/page.recall.md' },
+      v => { v.result.noteId = 'another-note' }, v => { v.result.resource.path = 'notes/another.recall.md' },
       v => { v.result.entries[0].noteId = 'another-note' }, v => { v.result.entries[0].resource.hostId = 'another-host' },
       v => { delete v.result.entries[0].originalResource }, v => { v.result.entries[0].status = 'saved' },
       v => { delete v.result.entries[0].parentEventId }, v => { v.result.entries[0].parentEventId = 'event-2' },

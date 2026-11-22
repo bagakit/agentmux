@@ -5,10 +5,10 @@ import { fileShareUndoStageOperation, parseFileShareUndoParams, parseFileShareUn
 const digest = (text: string) => fileUploadRevision(new TextEncoder().encode(text))
 function fixture() {
   const root = fixturePath('shared-undo'), content = '---\nschema: agentmux.note.md.v1\nnote-id: destination\n---\n\nOrdinary draft input remains.\n'
-  const resource: FileReadResource = { hostId: 'local', workspaceId: 'notes', workspacePath: root, zoneId: 'zone', zonePath: root, path: 'destination.note.md' }
+  const resource: FileReadResource = { hostId: 'local', workspaceId: 'notes', workspacePath: root, zoneId: 'zone', zonePath: root, path: 'destination.recall.md' }
   const params: FileShareUndoParams = { destination: { zoneId: 'zone', path: resource.path, expectedResource: resource, content, baseContent: content, expectedRevision: digest(content), operationId: 'undo-operation' }, referenceIds: ['saved-occurrence'] }
   const written: FileWriteResult = { resource, result: { status: 'written', content, revision: digest(content), noteHistory: { status: 'committed', eventId: 'undo-operation', batchId: 'undo-operation' } } }
-  const shared = { ...resource, path: 'shared.note.md' }, eventId = fileShareUndoStageOperation('undo-operation', 'delete', 'shared-note')
+  const shared = { ...resource, path: 'shared.recall.md' }, eventId = fileShareUndoStageOperation('undo-operation', 'delete', 'shared-note')
   const result: FileShareUndoResult = { operationId: 'undo-operation', status: 'committed', destination: written, collections: [{ noteId: 'shared-note', referenceIds: ['saved-occurrence'], resource: shared, source: written, deletion: { resource: shared, result: { status: 'deleted', noteHistory: { status: 'committed', eventId, batchId: eventId } } } }] }
   return { params, result }
 }
@@ -35,7 +35,7 @@ it('preserves safe pre-preparation conflicts and original unconfirmed deletion d
   const { params, result } = fixture(), item = result.collections[0]!
   result.status = 'unknown'; item.deletion!.result = { status: 'conflict', code: 'CHANGED', message: 'The exact shared file changed before deletion preparation.' }
   expect(parseFileShareUndoResult(result, params)).toEqual(result)
-  item.deletion!.result = { status: 'unknown', retainedPath: '.agentmux-reclaim-original.note.md', noteHistory: { status: 'unconfirmed', eventId: fileShareUndoStageOperation(params.destination.operationId!, 'delete', item.noteId), reason: 'The original preparation result is unknown.' } }
+  item.deletion!.result = { status: 'unknown', retainedPath: '.agentmux-reclaim-original.recall.md', noteHistory: { status: 'unconfirmed', eventId: fileShareUndoStageOperation(params.destination.operationId!, 'delete', item.noteId), reason: 'The original preparation result is unknown.' } }
   expect(parseFileShareUndoResult(result, params)).toEqual(result)
 })
 

@@ -31,7 +31,7 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'note-sqlite-')); roots.push(root)
   const directory = join(root, 'notes'); await mkdir(directory)
   const storage = new AgentMuxNotesStorage(join(root, 'notes-location.json'), directory), store = new AgentMuxNotebookStore(undefined, storage)
-  const resource = { hostId: 'local', workspaceId: '__notes__', workspacePath: directory, path: 'one.note.md' }
+  const resource = { hostId: 'local', workspaceId: '__notes__', workspacePath: directory, path: 'one.recall.md' }
   const body = '---\nschema: agentmux.note.md.v1\nnote-id: original\n---\n\nOriginal text\n\n^block\n'
   await writeFile(join(directory, resource.path), body)
   const attribution: NoteProvenanceWrite = { noteId: 'original', resource, revision: sha(body), blocks: { block: { created: creator, lastEdited: creator } } }
@@ -45,7 +45,7 @@ describe('original local-file Notebook metadata owner', () => {
     expect(await fresh.readProvenance({ ...f.attribution, blockIds: ['block'] })).toMatchObject({ status: 'recorded', blocks: f.attribution.blocks })
     const query = { ...f.attribution, revision: sha('new unsaved external body'), blockIds: ['block', 'new-block'] }
     expect(await fresh.readProvenance(query)).toMatchObject({ status: 'unconfirmed', blocks: { block: { created: creator, lastEdited: null }, 'new-block': { created: null, lastEdited: null } } })
-    expect(await fresh.readProvenance({ ...query, resource: { ...f.resource, path: 'other.note.md' } })).toMatchObject({ status: 'unconfirmed', blocks: { block: { created: null, lastEdited: null } } })
+    expect(await fresh.readProvenance({ ...query, resource: { ...f.resource, path: 'other.recall.md' } })).toMatchObject({ status: 'unconfirmed', blocks: { block: { created: null, lastEdited: null } } })
     const next = { ...f.attribution, revision: query.revision, blocks: { block: { created: null, lastEdited: { actor: { kind: 'user' as const, id: 'human-editor' }, at: _newTailFixtureEpoch(0, 0, 20) } } } }
     const result = await fresh.recordProvenance(next)
     expect(result.blocks.block).toEqual({ created: creator, lastEdited: next.blocks.block.lastEdited })
@@ -101,7 +101,7 @@ describe('original local-file Notebook metadata owner', () => {
     const f = await fixture(); await f.store.recordProvenance(f.attribution)
     const manifest = JSON.parse(await readFile(f.store.path, 'utf8'))
     for (let i = 0; i < 200; i++) {
-      const noteId = 'unrelated-' + i, resource = { ...f.resource, path: noteId + '.note.md' }
+      const noteId = 'unrelated-' + i, resource = { ...f.resource, path: noteId + '.recall.md' }
       const bytes = '{malformed unrelated attribution', hash = digest(bytes)
       await writeFile(join(f.store.path + '.files', 'metadata', hash + '.json'), bytes)
       manifest.originals[digest(JSON.stringify([noteId, noteProvenanceResourceKey(resource)]))] = { noteId, resource, metadata: hash }

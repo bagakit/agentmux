@@ -18,7 +18,7 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-valu
 
 
 const hash = (content: string) => fileUploadRevision(new TextEncoder().encode(content))
-const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("fixture"), zoneId: 'zone', zonePath: _historyFixturePath("fixture"), path: 'page.note.md' }
+const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: _historyFixturePath("fixture"), zoneId: 'zone', zonePath: _historyFixturePath("fixture"), path: 'page.recall.md' }
 const original = { hostId: resource.hostId, workspaceId: resource.workspaceId, workspacePath: resource.workspacePath, path: resource.path }
 const body = (text: string, noteId = 'original-note') => `---\nschema: agentmux.note.md.v1\nnote-id: ${noteId}\n---\n${text}\n`
 const common = { zoneId: resource.zoneId, path: resource.path, expectedResource: resource, noteId: 'original-note', expectedRevision: hash(body('current')), operationId: 'new-history-action' }
@@ -45,7 +45,7 @@ describe('explicit original Note restore and selective undo public actions', () 
       for (const invalid of [
         { ...input, content: body('replacement') }, { ...input, baseContent: body('base') }, { ...input, actor: { kind: 'agent', id: 'forged' } },
         { ...input, eventIds: ['page-window'] }, { ...input, operationId: '' }, { ...input, operationId: ['array'] }, { ...input, expectedRevision: null },
-        { ...input, expectedResource: { ...resource, path: 'other.note.md' } }, { ...input, noteId: '' }, { ...input, responseId: 'forged' }
+        { ...input, expectedResource: { ...resource, path: 'other.recall.md' } }, { ...input, noteId: '' }, { ...input, responseId: 'forged' }
       ]) expect(() => parse(invalid)).toThrowError(expect.objectContaining({ code: 'INVALID_CONTROL_REQUEST' }))
     }
     const { eventId: _event, ...missingEvent } = restore, { batchLastEventId: _tail, ...missingTail } = undo

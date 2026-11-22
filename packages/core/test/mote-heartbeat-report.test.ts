@@ -169,7 +169,7 @@ it('a declared partial work page retains its cursor and a foreign Mote coverage 
   await expect(f.service.call('space.mote.dialogue.heartbeat.report', foreign, f.caller)).rejects.toMatchObject({ code: 'MOTE_DIALOGUE_SOURCE_UNCONFIRMED' })
 })
 it('a committed original Note event is separate from file observation and a foreign event stays unconfirmed', async () => {
-  const f = await fixture(), path = 'Scoped proposal.note.md', content = '---\nschema: agentmux.note.md.v1\nnote-id: original-proposal\n---\nOriginal proposal\n\n^original-block\n'
+  const f = await fixture(), path = 'Scoped proposal.recall.md', content = '---\nschema: agentmux.note.md.v1\nnote-id: original-proposal\n---\nOriginal proposal\n\n^original-block\n'
   const absent = await f.rpc.call('file.read', { ...f.target, path })
   expect((await f.service.call('file.create', { ...f.target, path, expectedResource: absent.resource!, expectedRevision: null, content }, f.caller)).result.status).toBe('written')
   const read = await f.rpc.call('file.read', { ...f.target, path }); if (read.result.status !== 'read') throw Error('Original Note is unreadable')

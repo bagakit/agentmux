@@ -113,7 +113,7 @@ it('keeps oversized preview failure local while its complete source and adjacent
 
 it('uses the real saved NoteReader for readonly Graph HTML examples, with transient preview and preserved source', async () => {
   const raw = serializeNoteDocument({ schema: 'agentmux.note.v1', noteId: 'saved-static', content: content('html', '<b>Saved original</b>') })
-  await mount(<NoteReader content={raw} workspaceId="original-notes" path="original.note.md" revision="r1" blockIds={['original-static']} />)
+  await mount(<NoteReader content={raw} workspaceId="original-notes" path="original.recall.md" revision="r1" blockIds={['original-static']} />)
   expect(container.querySelector('iframe')).toBeNull(); expect(source().hidden).toBe(false)
   expect(source().closest('[contenteditable]')?.getAttribute('contenteditable')).toBe('false')
   await click('Preview HTML')

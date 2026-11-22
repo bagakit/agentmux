@@ -23,7 +23,7 @@ afterEach(async () => { io.enabled = false; io.reads = []; vi.restoreAllMocks();
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'note-creator-batch-')); roots.push(root)
   const store = new AgentMuxNotebookStore(join(root, 'notebooks.root.json'))
-  const resource = { hostId: 'local', workspaceId: 'original-workspace', workspacePath: root, path: 'original.note.md' }
+  const resource = { hostId: 'local', workspaceId: 'original-workspace', workspacePath: root, path: 'original.recall.md' }
   const ids = Array.from({ length: 64 }, (_, i) => 'block-' + i)
   const expected = Object.fromEntries(ids.map((id, i) => [id, author(i < 22 ? 'later-confirmed' : i < 43 ? 'first-known' : 'introduced-later')]))
   for (let version = 0; version < 3; version++) {

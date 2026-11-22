@@ -13,7 +13,7 @@ const actor = { kind: 'agent' as const, id: 'original-agent' }
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'note-metadata-move-')); roots.push(root)
   const store = new AgentMuxNotebookStore(join(root, 'notebooks.root.json'))
-  const resource = { hostId: 'local', workspaceId: 'original', workspacePath: root, path: 'original.note.md' }, destination = { ...resource, path: 'moved.note.md' }
+  const resource = { hostId: 'local', workspaceId: 'original', workspacePath: root, path: 'original.recall.md' }, destination = { ...resource, path: 'moved.recall.md' }
   const noteId = 'original-note', content = 'Original knowledge\n', revision = noteHistoryRevision(content)
   const provenance = { noteId, resource, revision, blocks: { original: { created: { actor, at: _historyFixtureEpoch(0, 0, 1) }, lastEdited: { actor, at: _historyFixtureEpoch(0, 0, 1) } } } }
   let state = await store.apply({ expectedRevision: 0, operationId: 'register', change: { kind: 'register', noteId, resource, title: 'Original' } }, actor)
