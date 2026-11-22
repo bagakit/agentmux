@@ -24,6 +24,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import * as storeModule from '../src/renderer/src/store'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { goalDiscussionBindingKey, readGoalDiscussionBinding } from '@agentmux/host/goal-discussion-bindings'
+import * as discussionOwner from '@agentmux/host/goal-discussion-bindings'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { workbenchProjectionSlotId } from '../src/renderer/src/lib/workbench-projection'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
@@ -401,18 +402,25 @@ describe('current mapped Goal project links through the original mounted Pane', 
   })
   it('has positive context/render/read work, then no work amplification from unrelated Goal and Session updates', async () => {
     const context = vi.spyOn(projectOwner, 'goalProjectContext')
+    const associations = vi.spyOn(discussionOwner, 'goalDiscussionGoalsForRecipient')
     seed('Read src/a.ts.'); await mount(); expect(buttons()).toHaveLength(1); await click(buttons()[0]!)
     expect(context.mock.calls.length).toBeGreaterThan(0); expect(commits).toBeGreaterThan(0)
+    expect(associations.mock.calls.length).toBeGreaterThan(0)
     expect(vi.mocked(api.files.read).mock.calls).toEqual([[project.id, 'src/a.ts']])
     const baseline = { context: context.mock.calls.length, commits, reads: vi.mocked(api.files.read).mock.calls.length }
+    const associationReads = associations.mock.calls.length
     await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, unrelated: { ...state.demands.unrelated!, title: 'Other Goal changed' } },
       sessions: [...state.sessions, agent('unrelated', _hygiene_fixturePath("other/project"))], timelines: { ...state.timelines, unrelated: { agentSessionId: 'unrelated', revision: 2, items: [] } } })))
     await flush()
     expect({ context: context.mock.calls.length, commits, reads: vi.mocked(api.files.read).mock.calls.length }).toEqual(baseline)
+    expect(associations.mock.calls.length, 'unchanged original Goal association queries').toBe(associationReads)
     await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, goal: goal('goal', 'unknown-now') } })))
     expect(commits).toBeGreaterThan(baseline.commits)
     expect(context.mock.calls.length).toBeGreaterThan(baseline.context)
     expect(buttons()).toEqual([]); expect(container.textContent).toContain('unconfirmed')
+    await act(async () => { canonicalGraph = { ...canonicalGraph!, resources: {} }; useAppStore.setState(state => ({ demands: { ...state.demands } })) })
+    expect(associations.mock.calls.length).toBeGreaterThan(associationReads)
+    expect(container.textContent).toContain('The Goal association for this PMO Tab is unavailable.')
   })
 })
 
