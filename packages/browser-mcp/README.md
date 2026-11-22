@@ -57,7 +57,7 @@ implement a second MCP protocol.
 
 The three tools are:
 
-- `browser_discover`: exact targets plus the endpoint's advertised or unknown method availability.
+- `browser_discover`: reads method availability and targets independently. A failed target read returns the known method catalog and a typed `targetError`. A failed catalog read returns `availability: 'unknown'`, the SDK's candidate methods, a typed `methodError`, and any confirmed targets. A confirmed empty target directory retains its original coverage.
 - `browser_call`: an original Browser RPC method and its original business parameters.
 - `browser_follow`: an explicit operation ID and optional original sequence, returning a bounded
   observation window with the unmodified initial Gap and ordered events. Window expiry,
