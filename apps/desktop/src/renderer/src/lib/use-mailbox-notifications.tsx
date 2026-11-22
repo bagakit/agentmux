@@ -207,10 +207,12 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
     const submitted = Boolean(submittedNotice(message, attempts))
     const canNotify = message.notification?.state !== 'inbox-only' && !(placement === 'sent-list' && submitted)
     const showHistory = placement !== 'sent-list'
+    const automaticStopped = message.notification?.state === 'automatic-settled'
     const recent = attempts[0]
     const attempt = recent && (showHistory || !settled(recent.state)) ? recent : undefined
     if (!canNotify && !attempt && !showHistory) return null
-    const notifyLabel = submitted || placement === 'received' && recent ? 'Notify again' : recent ? 'Send separate notification' : 'Notify now'
+    const notifyLabel = recent && !settled(recent.state) ? 'Send separate notification' : submitted ? 'Notify again'
+      : automaticStopped ? 'Send manual reminder' : 'Notify now'
     const target = `${recipientName} (${message.envelope.recipientSessionId}) on ${reference.hostId}`
     const inspectButton = (item: Attempt, earlier = false) => <button key={`${item.operationId}:${earlier ? 'earlier' : 'inspect'}`} type="button" className="composer-tool" data-mailbox-notification-action={earlier ? 'earlier' : 'inspect'}
       aria-label={earlier ? 'Read earlier receipts' : item.state === 'unchecked' ? 'Check receipt' : 'Refresh receipt'}
@@ -233,9 +235,15 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
       if (previous?.state !== 'submitted') recorded.set(event.notificationId, event)
     }
     const readHistory = (continuation?: MailboxNotificationFeedback['older']) => { void readEvents(historyTarget, continuation).catch(() => {}) }
+    const notifyButton = canNotify ? <button key="notify" type="button" className="composer-tool composer-mailbox__notify" data-mailbox-notification-action="notify"
+      aria-label={`${notifyLabel}: ${recipientName}`} title={`Send a notification to ${target} using this saved message reference`}
+      aria-disabled={attempts.some(item => item.sending)} onClick={() => void notify(message, refresh)}>
+      <SendIcon size={14} aria-hidden="true" /><span>{notifyLabel}</span></button> : null
+    const showNotifyInDetails = automaticStopped && showHistory
     const journalDetails = <details className="composer-mailbox__notification-journal" onToggle={event => {
         if (event.currentTarget.open && !useAppStore.getState().mailboxNotificationHistory[subject]?.[mailboxNotificationScope(historyTarget)]) readHistory()
-      }}><summary>Notification history</summary>
+      }}><summary>{showNotifyInDetails ? 'Reminder options' : 'Notification history'}</summary>
+        {showNotifyInDetails ? notifyButton : null}
         <p>Original notification records for this message. They do not confirm reading or task acceptance.</p>
         {[...recorded.values()].reverse().map(event => <section key={event.notificationId} data-notification-history-operation={event.notificationId}>
           <p>Notification: {event.state === 'not-applied' ? 'not applied' : event.state}</p><p>Operation <code>{event.notificationId}</code></p>
@@ -250,11 +258,9 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
     return <div className="composer-mailbox__notification-controls" data-notification-operation={attempt?.operationId}>
       <div className="composer-mailbox__notification-actions">
         {attempt && !settled(attempt.state) ? inspectButton(attempt) : null}
-        {canNotify ? <button key="notify" type="button" className="composer-tool composer-mailbox__notify" data-mailbox-notification-action="notify"
-          aria-label={`${notifyLabel}: ${recipientName}`} title={`${notifyLabel === 'Notify now' ? 'Notify' : 'Send a separate notification to'} ${target} using this saved message reference`}
-          aria-disabled={attempts.some(item => item.sending)} onClick={() => void notify(message, refresh)}>
-          <SendIcon size={14} aria-hidden="true" /><span>{notifyLabel}</span></button> : null}
-        {placement === 'received' && (canNotify || attempt && !settled(attempt.state)) ? <span className="composer-mailbox__notification-target" title={target}>To {recipientName}</span> : null}
+        {showNotifyInDetails ? null : notifyButton}
+        {placement === 'received' && (canNotify && !showNotifyInDetails || attempt && !settled(attempt.state)) ?
+          <span className="composer-mailbox__notification-target" title={target}>To {recipientName}</span> : null}
       </div>
       {attempt ? <div className="composer-mailbox__action-feedback composer-mailbox__notification-feedback" role="status">
         {attempt.reason ? <p className="composer-mailbox__notification-reason" title={attempt.reason}>{attempt.reason}</p> : null}
