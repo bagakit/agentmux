@@ -545,7 +545,8 @@ export class AgentSessionRunLifecycle {
       const withoutPreviousNativeActor = { ...current }
       delete (withoutPreviousNativeActor as Partial<AgentMuxStoredAgentSession>).nativeActor
       delete (withoutPreviousNativeActor as Partial<AgentMuxStoredAgentSession>).managedHooks
-      const nativeSession = { ...withoutPreviousNativeActor, ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}), ...(managedLaunch?.nativeActor ? { nativeActor: managedLaunch.nativeActor } : {}) }
+      delete (withoutPreviousNativeActor as Partial<AgentMuxStoredAgentSession>).managedLaunchRelease
+      const nativeSession = { ...withoutPreviousNativeActor, ...(managedLaunch?.managedLaunchRelease ? { managedLaunchRelease: managedLaunch.managedLaunchRelease } : {}), ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}), ...(managedLaunch?.nativeActor ? { nativeActor: managedLaunch.nativeActor } : {}) }
       if (managedLaunch?.managedHooks !== false) await this.ports.hooks.requireHookIngressOwner()
       if (restartReservation) {
         if (!matchesProviderNativeSessionTarget(restartReservation.restart?.nativeTarget, current.nativeHandle)) throw new AgentMuxError('The original restart native target changed.', 'AGENT_RESTART_CONFLICT')

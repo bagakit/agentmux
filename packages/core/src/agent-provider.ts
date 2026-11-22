@@ -173,6 +173,7 @@ export type AgentProviderPreparedPromptTransport = Readonly<{
 export type AgentProviderSessionStatusContext = AgentProviderPromptExecutionContext & { signal: AbortSignal }
 export type AgentProviderManagedLaunch = {
   plan: AgentLaunchPlan
+  managedLaunchRelease?: import('./types.js').AgentManagedLaunchRelease
   nativeActor?: AgentPrivateNativeActor
   /** The original launch has its own machine observation channel. */
   managedHooks?: false
@@ -284,6 +285,7 @@ export type AgentProvider = {
   /** Original executable has already been probed; this final plan also enters original lifecycle preparation. */
   prepareToolExecutionLaunch?: import('./agent-tool-execution.js').PrepareAgentToolExecutionLaunch
   prepareExecutionHelper?: import('./agent-execution-helper.js').AgentExecutionHelperLaunch
+  readManagedLaunchRelease?(command: string, env: Readonly<Record<string, string | undefined>>, workspacePath: string): Promise<import('./types.js').AgentManagedLaunchRelease>
   prepareManagedLaunch?(plan: AgentLaunchPlan, lifecycleOperationId: string, context: { kind: 'create' | 'resume' | 'fork'; workspacePath: string; invocationArgs: readonly string[]; prompt?: string; launchOptions?: import('./agent-launch-option.js').LaunchOptionSelection; originalResume?: { nativeHandle: AgentNativeSessionHandle; launchOptions?: import('./agent-launch-option.js').LaunchOptionSelection } }): Promise<AgentProviderManagedLaunch>
   /** Encode replies from an exact Provider-read record; no caller-supplied display text. */
   planQuestionReply?(record: AgentSessionHistoryItem, answers: readonly AgentSessionHistoryQuestionAnswer[]): string
@@ -370,6 +372,7 @@ export type AgentProviderDefinition = {
   ) => string[]
   prepareToolExecutionLaunch?: AgentProvider['prepareToolExecutionLaunch']
   prepareExecutionHelper?: AgentProvider['prepareExecutionHelper']
+  readManagedLaunchRelease?: AgentProvider['readManagedLaunchRelease']
   prepareManagedLaunch?: AgentProvider['prepareManagedLaunch']
   planQuestionReply?: AgentProvider['planQuestionReply']
   prepareNativeInput?: AgentProvider['prepareNativeInput']
@@ -610,6 +613,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     hook: definition.hook,
     ...(definition.prepareToolExecutionLaunch ? { prepareToolExecutionLaunch: definition.prepareToolExecutionLaunch } : {}),
     ...(definition.prepareExecutionHelper ? { prepareExecutionHelper: definition.prepareExecutionHelper } : {}),
+    ...(definition.readManagedLaunchRelease ? { readManagedLaunchRelease: definition.readManagedLaunchRelease } : {}),
     ...(definition.prepareManagedLaunch ? { prepareManagedLaunch: definition.prepareManagedLaunch } : {}),
     ...(definition.launchOptionsForReopen ? { launchOptionsForReopen: definition.launchOptionsForReopen } : {}),
     ...(definition.planQuestionReply ? { planQuestionReply: definition.planQuestionReply } : {}),

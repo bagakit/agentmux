@@ -1,6 +1,6 @@
 import { parseRecoveryInformation } from './agent-information.js'
 import { parseAgentCreationCancellation, parseAgentCreationCancellationRecord, type AgentCreationCancellation } from './agent-creation-cancellation.js'
-import { MAX_ID_BYTES, MAX_PATH_BYTES, record, string, timestamp, positiveInteger, runRef, normalizeSessionHistoryMetadata, launchOptionSelection, nativeHandle, nativeConfirmation, nativeConfirmationMatchesSession, parseAgentCreationFact, normalizeAgentSession, normalizeInteractionOperationReceipt } from './agent-session-codec.js'
+import { parseManagedLaunchRelease, MAX_ID_BYTES, MAX_PATH_BYTES, record, string, timestamp, positiveInteger, runRef, normalizeSessionHistoryMetadata, launchOptionSelection, nativeHandle, nativeConfirmation, nativeConfirmationMatchesSession, parseAgentCreationFact, normalizeAgentSession, normalizeInteractionOperationReceipt } from './agent-session-codec.js'
 import { agentLifecycleOperationIdentity } from './agent-session-identity.js'
 import { parseCreationResolveInput, parseCreationResolution, type AgentMuxCreationResolveInput, type AgentMuxCreationResolution } from './agent-creation-resolution.js'
 import { activityEvidenceSupersedes } from './agent-semantic-state.js'
@@ -142,7 +142,7 @@ type AgentMuxLifecycleReservationBase = {
 /** Prepared before start; no Run or input is invented for this durable creation seed. */
 export type AgentMuxPreparedCreation = Pick<AgentMuxStoredAgentSession,
   'kind' | 'agentSessionId' | 'providerId' | 'executorId' | 'hostId' | 'workspacePath' | 'hookBindingId' | 'hookToken' |
-  'managedHooks' | 'capabilityHash' | 'createdAt' | 'updatedAt' | 'toolExecution' | 'creation' | 'forkedFrom' | 'nativeHandle' | 'launchOptions' | 'nativeActor' | 'initialInput' | 'executorInvocation'>
+  'managedHooks' | 'managedLaunchRelease' | 'capabilityHash' | 'createdAt' | 'updatedAt' | 'toolExecution' | 'creation' | 'forkedFrom' | 'nativeHandle' | 'launchOptions' | 'nativeActor' | 'initialInput' | 'executorInvocation'>
 
 /** Private exact Start material. Never project this onto a public Agent Session. */
 export type AgentMuxPreparedAgentDispatch = { prepared: PreparedRun; runtime: AgentMuxCreationRuntime }
@@ -1249,7 +1249,7 @@ function assertInitialInputWrite(previous: AgentMuxStoredAgentSession | null, ne
 function normalizePreparedCreation(value: unknown): AgentMuxPreparedCreation {
   const p = record(value, 'prepared creation')
   if (p.kind !== 'agent' || Object.keys(p).some(key => !['kind', 'agentSessionId', 'providerId', 'executorId', 'hostId', 'workspacePath',
-    'hookBindingId', 'hookToken', 'managedHooks', 'capabilityHash', 'createdAt', 'updatedAt', 'toolExecution', 'creation', 'forkedFrom', 'nativeHandle', 'launchOptions', 'nativeActor', 'initialInput', 'executorInvocation'].includes(key))) throw new AgentMuxError('Invalid no-Run creation seed.', 'INVALID_AGENT_SESSION_STORE')
+    'hookBindingId', 'hookToken', 'managedHooks', 'managedLaunchRelease', 'capabilityHash', 'createdAt', 'updatedAt', 'toolExecution', 'creation', 'forkedFrom', 'nativeHandle', 'launchOptions', 'nativeActor', 'initialInput', 'executorInvocation'].includes(key))) throw new AgentMuxError('Invalid no-Run creation seed.', 'INVALID_AGENT_SESSION_STORE')
   const creation = parseAgentCreationFact(p.creation), forkedFrom = p.forkedFrom === undefined ? undefined : parseAgentForkSource(p.forkedFrom)
   const initialInput = p.initialInput === undefined ? undefined : normalizeInitialInput(p.initialInput, String(p.agentSessionId))
   if (!creation.intentDigest || creation.resolution || creation.createdRun || creation.initialInputKey || creation.persistence || creation.failure ||
@@ -1260,6 +1260,7 @@ function normalizePreparedCreation(value: unknown): AgentMuxPreparedCreation {
     executorId: string(p.executorId, 'executorId'), hostId: string(p.hostId, 'hostId'), workspacePath: string(p.workspacePath, 'workspacePath', MAX_PATH_BYTES),
     ...(p.toolExecution === undefined ? {} : { toolExecution: parseAgentToolExecutionBinding(p.toolExecution) }),
     ...storedHookMode(p.managedHooks),
+    ...(p.managedLaunchRelease === undefined ? {} : { managedLaunchRelease: parseManagedLaunchRelease(p.managedLaunchRelease) }),
     hookBindingId: string(p.hookBindingId, 'hookBindingId'), hookToken: string(p.hookToken, 'hookToken'), capabilityHash: string(p.capabilityHash, 'capabilityHash'),
     createdAt: timestamp(p.createdAt, 'createdAt'), updatedAt: timestamp(p.updatedAt, 'updatedAt'), creation, ...(forkedFrom ? { forkedFrom } : {}),
     ...(p.nativeHandle === undefined ? {} : { nativeHandle: nativeHandle(p.nativeHandle) }),

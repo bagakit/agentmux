@@ -16,6 +16,15 @@ const unavailable = () => new AgentMuxError('The exact native actor input servic
 
 const { nativeServerConfig, nativeResumePlan } = createCodexManagedLaunchSyntax(isCodexManagedHookConfig)
 
+const managedReleases = new Set(['0.163.0', '0.165.0', '0.171.0', '0.172.0'])
+export const readCodexManagedLaunchRelease: NonNullable<AgentProvider['readManagedLaunchRelease']> = async (command, env, workspacePath) => {
+  const version = await runProcess(command, ['--version'], { env, cwd: workspacePath, timeoutMs: 2_000, maxOutputBytes: 4096 }).catch(() => null)
+  if (!version || version.exitCode !== 0 || version.stderr) return { state: 'unconfirmed', reason: 'probe-failed' }
+  const release = /^codex-cli (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/u.exec(version.stdout.trim())?.[1]
+  if (!release || release.length > 128) return { state: 'unconfirmed', reason: 'unrecognized-output' }
+  return { state: managedReleases.has(release) ? 'supported' : 'unsupported', release }
+}
+
 export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManagedLaunch']> = async (plan, lifecycleOperationId, context) => {
   if (process.platform !== 'darwin' || context.kind === 'fork') return { plan }
   const prepared = context.kind === 'resume' ? nativeResumePlan(plan.args, context.prompt) : undefined
@@ -24,14 +33,12 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   const creation = context.kind === 'create' ? nativeServerConfig(carriesPrompt ? plan.args.slice(0, -2) : plan.args) : undefined
   if (!prepared && !creation) return { plan }
   const { serverConfig, frontendArgs } = (prepared ?? creation)!
-  // The version is the native CLI's stable version command, not a terminal screen or readiness guess.
-  const version = await runProcess(plan.command, ['--version'], { env: plan.env, timeoutMs: 2_000, maxOutputBytes: 4096 }).catch(() => null)
-  if (!version || version.exitCode !== 0 || version.stderr) return { plan }
-  const release = version.stdout.trim()
-  const requiresMaterializedHistory = release === 'codex-cli 0.171.0' || release === 'codex-cli 0.172.0'
-  if (!requiresMaterializedHistory && release !== 'codex-cli 0.163.0' && release !== 'codex-cli 0.165.0') return { plan }
+  const managedLaunchRelease = await readCodexManagedLaunchRelease(plan.command, plan.env, context.workspacePath)
+  if (managedLaunchRelease.state !== 'supported') return { plan, managedLaunchRelease }
+  const release = managedLaunchRelease.release
+  const requiresMaterializedHistory = release === '0.171.0' || release === '0.172.0'
   // The first admitted prompt materializes the rollout that these TUI releases join.
-  if (context.kind === 'create' && (release === 'codex-cli 0.165.0' || requiresMaterializedHistory && !carriesPrompt)) return { plan }
+  if (context.kind === 'create' && (release === '0.165.0' || requiresMaterializedHistory && !carriesPrompt)) return { plan }
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
     initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   const managed: CodexManagedRunPlan = { command: plan.command, serverConfig, frontendArgs,

@@ -1192,7 +1192,13 @@ export type AgentMuxAgentCreationInspection = AgentMuxAgentSession |
     /** Exact Native read only; this does not grant Session or input qualification. */
     observation?: { runtimeId: string; retainedRun: AgentMuxRunRef } }
 
+export type AgentManagedLaunchRelease =
+  | { state: 'supported' | 'unsupported'; release: string }
+  | { state: 'unconfirmed'; reason: 'probe-failed' | 'unrecognized-output' }
+
 export type AgentMuxAgentSession = {
+  /** Last observation of the launch executable's managed release support. */
+  managedLaunchRelease?: AgentManagedLaunchRelease
   /** Restore-cut fence only; never a new Session identity or input permission. */
   inputEpoch?: string
   inputRestoration?: { operationId: string; sourceSHA256: string; reason: 'restored-snapshot' }

@@ -842,6 +842,19 @@ export function parseAgentCreationFact(value: unknown): NonNullable<AgentMuxAgen
     ...(creation.persistence === undefined ? {} : { persistence: 'unconfirmed' as const }), ...(failure ? { failure } : {}) }
 }
 
+export function parseManagedLaunchRelease(value: unknown): import('./types.js').AgentManagedLaunchRelease {
+  const source = record(value, 'managed launch release')
+  if (Object.keys(source).length === 2) {
+    if ((source.state === 'supported' || source.state === 'unsupported') && typeof source.release === 'string') {
+      return { state: source.state, release: string(source.release, 'managed release', 128) }
+    }
+    if (source.state === 'unconfirmed' && (source.reason === 'probe-failed' || source.reason === 'unrecognized-output')) {
+      return { state: source.state, reason: source.reason }
+    }
+  }
+  throw new AgentMuxError('Invalid managed launch release observation.', 'INVALID_AGENT_SESSION_STORE')
+}
+
 export function normalizeAgentSession(value: unknown, projection: 'stored' | 'public' = 'stored'): AgentMuxAgentSession {
   const source = record(value, 'Agent Session')
   if (source.kind !== 'agent') {
@@ -885,6 +898,7 @@ export function normalizeAgentSession(value: unknown, projection: 'stored' | 'pu
     ...(source.terminalHandshake === undefined
       ? {}
       : { terminalHandshake: terminalHandshake(source.terminalHandshake, currentRun) }),
+    ...(source.managedLaunchRelease === undefined ? {} : { managedLaunchRelease: parseManagedLaunchRelease(source.managedLaunchRelease) }),
     ...(source.terminalCapability === undefined
       ? {}
       : { terminalCapability: terminalCapability(source.terminalCapability, currentRun) }),

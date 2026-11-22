@@ -13,7 +13,7 @@ import { AgentMuxError } from '../errors.js'
 import { createCodexPromptTransportPreparation } from './codex-prompt-transport-preparation.js'
 import { inspectCodexPromptExecution, inspectCodexPromptPreparationWait } from './codex-prompt-execution.js'
 import { observeCodexSessionStatus } from './codex-session-status.js'
-import { prepareCodexManagedLaunch, prepareCodexNativeInput } from './codex-native-input.js'
+import { prepareCodexManagedLaunch, prepareCodexNativeInput, readCodexManagedLaunchRelease } from './codex-native-input.js'
 import { normalizeNativeSessionId } from '../agent-native-locator.js'
 import { inspectCodexHookActivation, withCodexLaunchHooks } from './codex-hook-services.js'
 import { codexMainNativeRecord } from '@agentmux/providers/codex/native-record-role'
@@ -44,6 +44,7 @@ export function createCodexProvider(defineAgentProvider: ProviderFactory): Agent
     interaction: createNumberedTerminalInteractionProtocol(interaction),
     prepareToolExecutionLaunch: (plan, context) => prepareCodexToolExecutionLaunch(plan, { workspacePath: context.binding.workspacePath, url: context.url }, { launchWorkspacePath: context.launchWorkspacePath, ...(context.invocation ? { invocation: context.invocation } : {}) }),
     prepareExecutionHelper: prepareCodexExecutionHelper,
+    readManagedLaunchRelease: readCodexManagedLaunchRelease,
     prepareManagedLaunch: prepareCodexManagedLaunch,
     prepareNativeInput: prepareCodexNativeInput,
     readInformation: readCodexInformation,

@@ -3268,6 +3268,25 @@ export class AgentMuxClient {
     if (await this.acp.refreshPendingInteraction(agentSessionId, session.run)) {
       session = await this.registry.refresh(agentSessionId, session.run)
     }
+    const observeRelease = this.providers.get(session.providerId).readManagedLaunchRelease
+    if (session.managedLaunchRelease && observeRelease) {
+      let release: import('./types.js').AgentManagedLaunchRelease | undefined
+      try {
+        const run = await this.requireCurrentAgentRun(session)
+        if (run.state.type === 'running') {
+          const original = await this.providerNativeContext(session, run)
+          if (original.command) release = await observeRelease(original.command, original.env ?? {}, original.workspacePath)
+        }
+      } catch {
+        release = { state: 'unconfirmed', reason: 'probe-failed' }
+      }
+      if (release && !isDeepStrictEqual(release, session.managedLaunchRelease)) {
+        const observed = release
+        session = await this.updateExactAgentSession(agentSessionId, session.run, current => ({
+          ...current, managedLaunchRelease: observed, updatedAt: Math.max(current.updatedAt + 1, Date.now())
+        }))
+      }
+    }
     const observationTarget = { session, epoch: this.connectionEpoch }
     this.sessionObservationRetries.prune(observationTarget)
     this.hookNativeWitnesses.delete(session.run.runId)
@@ -7056,6 +7075,7 @@ export class AgentMuxClient {
           ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}),
           workspacePath: input.workspacePath, hookBindingId: hookBinding.bindingId, hookToken: hookBinding.endpoint.token,
           ...(managedLaunch?.nativeActor ? { nativeActor: managedLaunch.nativeActor } : {}),
+          ...(managedLaunch?.managedLaunchRelease ? { managedLaunchRelease: managedLaunch.managedLaunchRelease } : {}),
           ...(initialInput ? { initialInput } : {}),
           ...(executorInvocation ? { executorInvocation: executorInvocation.value } : {}),
           capabilityHash: hashAgentCapability(invocationCapability), createdAt: preparedAt, updatedAt: preparedAt,
@@ -7141,14 +7161,15 @@ export class AgentMuxClient {
         agentSessionId,
         providerId: input.providerId,
         executorId,
-        ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}),
         hostId: 'local',
         workspacePath: input.workspacePath,
         run: runRef(run.runId),
         retiredRuns: [],
+        ...(managedLaunch?.managedHooks === false ? { managedHooks: false as const } : {}),
         hookBindingId: hookBinding.bindingId,
         hookToken: hookBinding.endpoint.token,
         ...(managedLaunch?.nativeActor ? { nativeActor: managedLaunch.nativeActor } : {}),
+        ...(managedLaunch?.managedLaunchRelease ? { managedLaunchRelease: managedLaunch.managedLaunchRelease } : {}),
         ...(boundInitialInput ? { initialInput: boundInitialInput } : {}),
         ...(executorInvocation ? { executorInvocation: executorInvocation.value } : {}),
         // 只存 hash：raw 凭证已随 env 进了受管进程，Core 这边不再留明文。
@@ -13265,7 +13286,7 @@ export class AgentMuxClient {
     let options: { commandOverride?: string; args?: readonly string[]; env?: Readonly<Record<string, string | undefined>> } | undefined
     // A complete original Start is stronger than logical launch overrides.
     // An explicit transcript locator already stands independently of an environment root.
-    if (run?.lifecycleOperationId && stored.nativeHandle?.kind === 'provider' && !stored.nativeHandle.transcriptPath) {
+    if (run?.lifecycleOperationId && (stored.managedLaunchRelease || stored.nativeHandle?.kind === 'provider' && !stored.nativeHandle.transcriptPath)) {
       const operationId = run.lifecycleOperationId
       let retained: Awaited<ReturnType<CtxmuxRunAdapter['inspectRetainedStart']>> = null, runtimeId: string | undefined
       try {
