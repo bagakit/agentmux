@@ -6,6 +6,7 @@ import base from '../vitest.config'
 import { workspaceSourceExport } from '../../../packages/core/test/helpers/workspace-source-export.mjs'
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.TOPICS_NAVIGATION_MUTATION ?? 'baseline', trace = process.env.TOPICS_NAVIGATION_LOADED
 const changes: Record<string, { file: string; from: string; to: string; target: string }> = {
+  'stale-knowledge-copy': { file: '/src/topics/MobileTopicKnowledge.tsx', from: 'useContentCopyAction(draft, copyText)', to: 'useContentCopyAction(draft.entryId, copyText)', target: 'delayed clipboard' },
   'sticky-source': { file: '/src/topics/topics-navigation.ts', from: 'const active = visit({ ...state, sources: sourcesForTarget(state, intent.scope), context:', to: 'const active = visit({ ...state, sources: state.sources, context:', target: 'actual App leaves original Source A' },
   'forget-scope': { file: '/src/topics/topics-navigation.ts', from: "case 'mode': return visit({ ...state,", to: "case 'mode': return visit({ ...state, positions: new Map(state.positions).set(intent.scope, emptyKnowledgePosition()),", target: 'retains canonical positions for every visited scope' },
   'metadata-navigates': { file: '/src/topics/topics-navigation.ts', from: '  if (observation.type === \'source-content\') {', to: "  if (observation.type === 'draft-key') return { ...state, context: { ...state.context, topicId: observation.scope, mode: 'knowledge' } }\n  if (observation.type === 'source-content') {", target: 'late original metadata cannot navigate' },

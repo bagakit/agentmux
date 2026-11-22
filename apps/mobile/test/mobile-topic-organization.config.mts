@@ -7,6 +7,7 @@ import { workspaceSourceExport } from '../../../packages/core/test/helpers/works
 
 const root = resolve(import.meta.dirname, '..'), repository = resolve(root, '../..')
 const variants = {
+  'stale-management-copy': ['useContentCopyAction(draft, copyText)', 'useContentCopyAction(draft?.newId, copyText)'],
   'optimistic-management-record': ['}, undefined, false)\n  }\n  /** One exact Mote file', '}, undefined, true)\n  }\n  /** One exact Mote file'],
   'unretained-management': ["if (!valid() || retained !== 'saved')", "if (!valid() || retained === 'conflict')"],
   'late-management-owner': ['start.rpc(method, input, context, fence)', 'start.rpc(method, input, context)'],

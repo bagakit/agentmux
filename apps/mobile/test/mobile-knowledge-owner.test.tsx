@@ -2,6 +2,7 @@ import { ClientUiProvider } from '@agentmux/client-ui/platform'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { KnowledgeTestSurface } from './topics-navigation-fixture'
 import './mobile-lan-crypto.setup'
+import { deferred } from './conversation-fixture'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -309,6 +310,28 @@ it('offline restore uses the explicit full draft key even beside another runtime
   expect(writes(view)).toHaveLength(0); expect(stored().attempts[0]?.input).toEqual(original.attempts[0]?.input)
   const count = view.forwardRpc.mock.calls.length; await view.render(true, false, reference)
   expect(view.forwardRpc.mock.calls).toHaveLength(count)
+})
+
+it.each(['success', 'failure'] as const)('keeps a delayed clipboard %s with the original Knowledge draft', async result => {
+  const view = await mount({ restored: true, offline: true })
+  const deviceWrites = vi.spyOn(getDeviceWorkface(), 'editKnowledgeDraft')
+  const first = deferred<void>()
+  view.writeText.mockImplementationOnce(() => first.promise)
+  await view.edit('Original A')
+  await view.click('复制知识草稿和原请求')
+  const a = JSON.parse(view.writeText.mock.calls[0]![0])
+  expect(a).toMatchObject({ topicId, entryId, content: 'Original A' })
+  await view.edit('Current B')
+  await act(async () => { if (result === 'success') first.resolve(); else first.reject(new Error('Old clipboard failed')) })
+  expect(view.element.textContent).not.toContain('已复制正文和原请求。')
+  expect(view.element.textContent).not.toContain('草稿和原请求没有复制')
+  await view.click('复制知识草稿和原请求')
+  expect(JSON.parse(view.writeText.mock.calls[1]![0])).toEqual({ ...a, content: 'Current B' })
+  expect(view.element.textContent).toContain('已复制正文和原请求。')
+  await view.edit('Current C')
+  expect(view.element.textContent).not.toContain('已复制正文和原请求。')
+  expect(writes(view)).toEqual([])
+  expect(deviceWrites).not.toHaveBeenCalled()
 })
 
 it('a legacy draft stays editable and copyable and requires a named original source and explicit adoption across reload', async () => {

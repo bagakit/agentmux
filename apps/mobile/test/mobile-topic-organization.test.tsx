@@ -403,6 +403,33 @@ it('device read failure retains the usable original form and reports the unconfi
 }, 15000)
 
 
+it.each(['success', 'failure'] as const)('keeps a delayed clipboard %s with the original management draft', async result => {
+  const first = deferred<void>(), writeText = vi.fn(async (_text: string) => {}).mockImplementationOnce(() => first.promise)
+  const f = await app(true, { clipboard: { writeText } })
+  await choose(await menu(f.topics), '重命名分类')
+  const editor = form(f.topics)!, field = editor.querySelector('input')!
+  const device = vi.spyOn(getDeviceWorkface(), 'editTopicOrganizationDraft').mockRejectedValue(new Error('Device save unavailable'))
+  try {
+    await fill(field, 'Original A')
+    await wait(() => expect(editor.textContent).toContain('重试设备保存'))
+    await choose(editor, '复制管理内容')
+    const a = JSON.parse(writeText.mock.calls[0]![0])
+    expect(a).toMatchObject({ title: 'Original A', action: { kind: 'category-rename' } })
+    await fill(field, 'Current B')
+    await act(async () => { if (result === 'success') first.resolve(); else first.reject(new Error('Old clipboard failed')) })
+    expect(editor.textContent).not.toContain('已复制本页管理内容。')
+    expect(editor.textContent).not.toContain('复制未确认，本页的原管理内容保留。')
+    const deviceCalls = device.mock.calls.length
+    await choose(editor, '复制管理内容')
+    expect(JSON.parse(writeText.mock.calls[1]![0])).toEqual({ ...a, title: 'Current B' })
+    expect(editor.textContent).toContain('已复制本页管理内容。')
+    expect(device).toHaveBeenCalledTimes(deviceCalls)
+    await fill(field, 'Current C')
+    expect(editor.textContent).not.toContain('已复制本页管理内容。')
+    expect(f.writes()).toEqual([])
+  } finally { device.mockRestore() }
+})
+
 it('never dispatches an unretained management request and a later lost reply stays pending across another reload', async () => {
   const lost = deferred<void>(), clipboard = { writeText: vi.fn(async (_text: string) => {}) }
   const f = await app(true, { lost: { method: 'topic.category.rename', reply: lost.promise }, clipboard })
