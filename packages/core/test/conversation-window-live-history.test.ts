@@ -286,3 +286,36 @@ it('revising evicted native records from the opening and earlier pages keeps the
   expect({ failed, retried }).toEqual({ failed: true, retried: true })
   expect([...returned].sort((a, b) => a - b)).toEqual(updatedIds)
 }, 60000)
+
+it('recovers a gap from a preserved older expansion through a normal full-window retry', async () => {
+  const { f, read, changes, append } = await session(100)
+  const opened = await read()
+  await append(100, 1101)
+  const live = await changes(opened)
+  expect(numbers(live).slice(0, 2)).toEqual([1, 2])
+  await appendFile(f.path, jsonl([{ ...rows(0, 1)[0], message: { role: 'user', content: 'Revised first original' } }]))
+  const revised = await changes(live)
+  const upper = revised.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')!.checkpoint.cursor
+  const provider = f.client.providers.get('claude'), nativeChanges = provider.readConversationChanges!.bind(provider)
+  const suspended = vi.spyOn(provider, 'readConversationChanges').mockImplementation(async context => {
+    if (context.through === upper) throw new AgentMuxError('Original correction unavailable', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
+    return nativeChanges(context)
+  })
+  const input = { hostId: 'local', agentSessionId: f.session.agentSessionId, limit: 100, maxBytes: 4 * 1024 * 1024 }
+  const retained = await complete(value => f.client.readAgentConversation(value),
+    { ...input, cursor: requestRelativeConversationView(revised.window.navigation.older!), preserveCurrent: true }, revised)
+  expect(numbers(retained)).toEqual(numbers(revised))
+  const gap = retained.coverage.find(source => source.source.kind === 'native')?.gaps.find(value => value.record?.source.recordId === 'original-0')
+  expect(gap?.continuation).toBeTruthy()
+  suspended.mockRestore()
+  let slices = 0
+  const restored = await complete(async value => {
+    const page = await f.client.readAgentConversation(value)
+    expect(page.update).toBeUndefined()
+    slices++
+    return page
+  }, { ...input, cursor: gap!.continuation! })
+  expect(slices).toBeGreaterThan(1)
+  expect(restored.window.checkpoint).toEqual(revised.window.checkpoint)
+  expect(projectConversationWindow(restored).historyPage!.items[0]).toMatchObject({ id: 'original-0', contentParts: [{ text: 'Revised first original' }] })
+}, 60000)
