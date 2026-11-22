@@ -38,6 +38,7 @@ export type GoalProgressOwner = {
 /** In-process producer context for the original managed schedule. Public schedule.create cannot set it. */
 type ScheduleOwnerContext = ScheduleCallContext & { managedScheduleNote?: string }
 type MoteWorkOwner = {
+  withRole?: ReturnType<typeof createHostMoteMainReader>['withRole']
   dispatch(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, body: string, occurrence: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }>
   readHistory(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, query: ScheduleHistoryQuery, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading>
   owns(mote: MotePreferencesTarget, caller: NonNullable<AgentMuxRpcCallContext['caller']>): Promise<boolean>
@@ -1033,15 +1034,22 @@ export class ContinuousProgressLoopManager {
     const work: MoteInternalSchedule = { kind: 'internal', mote: route.target, thread: route.thread ?? 'reuse' }
     if (!context?.caller && (!context?.principal || !['user', 'device'].includes(context.principal.kind)))
       throw new AgentMuxError('Scheduling for a Mote requires its original authorized person or Main.', 'CONTROL_PERMISSION_DENIED')
-    if (context?.caller && !await this.moteWorkOwner?.owns(work.mote, context.caller))
-      throw new AgentMuxError('Only the authenticated Main can schedule work for this Mote.', 'CONTROL_PERMISSION_DENIED')
+    const assertMain = async () => {
+      if (context?.caller && !await this.moteWorkOwner?.owns(work.mote, context.caller))
+        throw new AgentMuxError('Only the authenticated Main can schedule work for this Mote.', 'CONTROL_PERMISSION_DENIED')
+    }
     const existing = this.scheduler.findCreation(request.operationId)
     const scope = { executionScope: 'connected-host' as const, diskDurability: 'confirmed' as const }
     if (existing) {
+      const creator = existing.createdByAgent
+      const originalCreator = context?.caller && creator?.agentSessionId === context.caller.agentSessionId &&
+        isDeepStrictEqual(creator, context.scheduleCreator)
+      if (!originalCreator) await assertMain()
       const same = 'definition' in request ? scheduleMatchesSubscription(existing, request) : !existing.subscription && scheduleMatchesCreation(existing, request)
       if (!same) throw new AgentMuxError('The original operation belongs to another arrangement.', 'SCHEDULE_OPERATION_CONFLICT')
       return { ...scope, schedule: await this.confirmScheduleSnapshot(existing.loopId) }
     }
+    await assertMain()
     const owner = this.moteThreads
     if (!owner) throw new AgentMuxError('The original Mote Thread owner is unavailable.', 'CONTROL_UNAVAILABLE')
     const resource = await owner.resource(work)
@@ -1063,12 +1071,17 @@ export class ContinuousProgressLoopManager {
     const nextDue = timing.calendar ? nextCalendarOccurrence(timing.calendar, now) : now + (timing.afterMs ?? timing.everyMs!)
     if (nextDue === null || !Number.isSafeInteger(nextDue) || !Number.isFinite(new Date(nextDue).getTime()))
       throw new AgentMuxError('Choose a representable future occurrence.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
-    await context?.assertCurrent?.()
-    const saved = this.scheduler.createSchedule({ hostId: work.mote.expectedResource.hostId, workspacePath: resource.path,
-      agentSessionId: '', providerId: '', moteWork: work, prompt, nextDue, operationId: request.operationId,
-      creationRequestDigest: scheduleRequestDigest(request), ...timing,
-      ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}),
-      ...(subscription ? { subscription } : {}) })
+    const commit = async () => {
+      await context?.assertCurrent?.()
+      await assertMain()
+      return this.scheduler.createSchedule({ hostId: work.mote.expectedResource.hostId, workspacePath: resource.path,
+        agentSessionId: '', providerId: '', moteWork: work, prompt, nextDue, operationId: request.operationId,
+        creationRequestDigest: scheduleRequestDigest(request), ...timing,
+        ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}),
+        ...(subscription ? { subscription } : {}) })
+    }
+    const saved = context?.caller && this.moteWorkOwner?.withRole
+      ? await this.moteWorkOwner.withRole(work.mote, commit) : await commit()
     return { ...scope, schedule: await this.confirmScheduleSnapshot(saved.loopId) }
   }
 

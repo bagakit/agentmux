@@ -263,6 +263,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   if (moteDirect && moteGroups && moteMain && moteGroupStore && moteDirectStore) {
     const main = moteMain
     automation?.progress.setMoteWorkOwner({
+      withRole: main.withRole,
       dispatch: (work, body, operationId, assertCurrent) => work.kind === 'group'
         ? moteGroups.dispatchWork(work, body, operationId, assertCurrent) : moteDirect.dispatchWork(work, body, operationId, assertCurrent),
       readHistory: (work, query, latest) => (work.kind === 'group' ? moteGroupStore : moteDirectStore).scheduledHistory(query, latest),
