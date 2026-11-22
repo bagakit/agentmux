@@ -21,7 +21,7 @@ export function mobilePresentationIndex(rows: readonly MobileAgentPresentation[]
       if (hostId === undefined) return hosts && hosts.size > 1 ? undefined : row ?? undefined
       const exact = byHost.get(JSON.stringify([hostId, id]))
       if (exact) return exact
-      return row && row.hostId === undefined && (!hosts?.size || hosts.size === 1 && hosts.has(hostId)) ? row : undefined
+      return hostId !== null && row && row.hostId === undefined && (!hosts?.size || hosts.size === 1 && hosts.has(hostId)) ? row : undefined
     }
   }
 }
