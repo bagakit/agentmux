@@ -106,6 +106,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## 投递
 
+私聊诊断沿现有 `space.mote.chat.diagnose` 返回准确原入站的可选 `reply`。仅原人或设备读取此有界、无正文的投影，来源为同一 Connector 上该入站最近保存的显式回复及其原 Outbox。分片数来自原操作，已确认数量来自平台回执。群的发布窗口维持原归属。
+
 `connection.reply` 和 `connection.reply.inspect` 以原外部输入的 Core MID 和操作 ID 寻址。原收件 Agent 提交显式正文，Core 验证原收件身份和托管路由，原 Connector 沿[单请求回复授权](../design/behavior/conversation-channels.md#消息对应与独立交付)处理。当前范围为 Mote 创建者私聊的 Main。调用结果包含原 MID、操作 ID、完整有序的分片操作 ID 和已观察的分片投递。只有 ID 而无观察时，该分片仍待核对。查询只读，仅返回调用者可核对的原操作。查询失败不能证明回复未施效。冻结的 `space.mote.chat` 回复和查询仍指向同一操作。
 
 方法：`connection.delivery.inspect/ls/retry`、`connection.delivery.source.recover`。合同：[connection-delivery-contract](../../packages/core/src/connection-delivery-contract.ts)。行为要求见[共同来源与双向交付](../design/behavior/conversation-channels.md#共同来源与双向交付)。
