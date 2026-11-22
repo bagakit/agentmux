@@ -298,6 +298,8 @@ Mote 对象菜单的人格与资料编辑绑定被操作 Mote 的准确 Host、�
 
 公共能力复用 schedule list/inspect/create/pause/resume/cancel；Mote 的安排视图统一通过原 Host 的 `schedule.list {mote}` 读取，控制仍针对原完整对象。Host 以明确的 Mote 归属为准；普通 Session 安排凭原 Host 和已确认的 Mote 执行目录归属。系统托管的主动照看凭稳定来源归属。目录身份无法确认时，保留最近确认的目录安排并提供重试，明确归属的安排继续更新。原生 Session 控件沿准确执行目标查询。民用时间及只读发生项投影由 Core 同一可复用算法持有，宿主和客户端共用，不在 Renderer 重写 DST、月末或倒计时规则。会议、个人日程同步及正向秒表不因这一日历入口自动加入；呈现与窄面规则见[同主题日历呈现](../presentation/motes-and-coordination.md#mote-安排日历)。
 
+Agent 可沿同一日程列表自查。原 Host 以认证的 Session 查询，确认它当前是唯一可辨的 Mote Main 时读取该持久 Mote 的 Calendar。主角色接任后，新 Main 读同一 Mote 的安排。角色来自原设置，打开的位置、执行目录与安排创建者均不能确认主角色。角色来源未确认或多重匹配时保留准确 Session 的结果并标明范围缺口；Mote 角色已确认、目录归属未确认时仍返回可读的原 Mote 安排。自查为只读，不改变历史与控制权限。命令与回执示例见 [schedule 指南](../../../packages/core/guides/modules/schedule.md#read-your-own-schedule)。
+
 #### 日程订阅
 
 Mote Calendar 提供日程目录和已订阅项。日程订阅、普通安排和 Ideas 定时工作归属发起它们的准确 Mote。目录项展示用途与默认周期。用户可直接订阅该原定义版本与默认设置，也可在原条目调整时间、时区和 Thread 组织方式后保存。保存确认后，目录项显示已订阅并可打开原安排。结果未知时保留原请求并提供核对和同一请求重试。默认在主对话下建立并持续复用该安排的独立内部 Thread，也可为每次触发建立一个新 Thread。保存和浏览不会启动 Agent。主对话可打开每项安排最近一次确认的工作 Thread，较早发生项沿 Calendar 打开。目录、可见性、暂停、继续和取消各自独立。取消后仍可核对原发生项、工作 Thread 和报告。
