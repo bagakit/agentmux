@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement as h } from 'react'
+import { act, createElement as h, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -20,15 +20,17 @@ async function host() {
   const path = join(root, 'workbench-user-state.json'), user = new WorkbenchUserStateStore(path)
   return { root, path, user, saved: async () => JSON.parse((await user.read())!) }
 }
-async function fixture(importOld = false, patrolRead?: { enter: () => void; release: Promise<void> }) {
-  const f = await host(), values = auxiliaryUserValues()
+async function fixture(importOld = false,
+  heldRead?: { name: 'globalGoalPatrolOperation' | 'moteAvatarSaveDrafts'; enter: () => void; release: Promise<void> },
+  values = auxiliaryUserValues()) {
+  const f = await host()
   const { api } = await import('../src/renderer/src/lib/api')
   const { useAppStore: store, prepareRendererUpdate } = await import('../src/renderer/src/store')
   const { desktopUserDocument: document, desktopUserFragments } = await import('../src/renderer/src/lib/desktop-user-state')
-  if (patrolRead) {
+  if (heldRead) {
     const load = desktopUserFragments.load
     const gated: typeof load = async (name, validate) => {
-      if (name === 'globalGoalPatrolOperation') { patrolRead.enter(); await patrolRead.release }
+      if (name === heldRead.name) { heldRead.enter(); await heldRead.release }
       return load(name, validate)
     }
     vi.spyOn(desktopUserFragments, 'load').mockImplementation(gated)
@@ -105,19 +107,19 @@ it('actual root and all five consumers import exact original bytes into the same
   const { GlobalGoalPatrolControl } = await import('../src/renderer/src/components/GlobalGoalPatrolControl')
   await render(h(GlobalGoalPatrolControl))
   await vi.waitFor(() => expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe('original-patrol-operation'))
+  expect(await f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
   expect((await f.saved()).desktopFragments).toEqual(f.values.fragments)
   for (const key of Object.keys(f.values.legacy)) expect(localStorage.getItem(key)).toBeNull()
   expect(f.launcher.useLauncherState.getState().drafts['original-launcher']?.prompt).toBe('Original unsent prompt')
   expect(f.bookmarks.agentBookmarks.get().bookmarks[0]?.excerpt).toBe('Original protected excerpt')
   expect(f.floating.readPmoTeamsTopicFloatingState()?.size).toEqual({ width: 680, height: 460 })
-  expect(f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
   const native = new WorkbenchUserStateStore(f.path)
   expect(JSON.parse((await native.read())!).desktopFragments).toEqual(f.values.fragments)
 })
 
 it('opens the original workbench while the original patrol reader waits for demand', async () => {
   const entered = barrier(), release = barrier()
-  const startup = fixture(false, { enter: entered.resolve, release: release.promise })
+  const startup = fixture(false, { name: 'globalGoalPatrolOperation', enter: entered.resolve, release: release.promise })
   try {
     const phase = await Promise.race([startup.then(() => 'workbench'), entered.promise.then(() => 'patrol')])
     expect(phase, 'patrol must not block original workbench startup').toBe('workbench')
@@ -134,6 +136,44 @@ it('opens the original workbench while the original patrol reader waits for dema
     await vi.waitFor(() => expect(control.textContent).toContain('Check this review'))
     expect(f.patrol.globalGoalPatrolSnapshot()?.operationId).toBe(f.values.fragments.globalGoalPatrolOperation)
     expect(execute).not.toHaveBeenCalled()
+  } finally {
+    release.resolve()
+    await startup
+  }
+})
+
+it('opens the workbench while the original avatar request waits for its editor', async () => {
+  const entered = barrier(), release = barrier(), values = auxiliaryUserValues()
+  values.fragments.moteAvatarSaveDrafts['unrelated-corrupt-slot'] = 'Keep these opaque bytes'
+  const startup = fixture(false, { name: 'moteAvatarSaveDrafts', enter: entered.resolve, release: release.promise }, values)
+  try {
+    const phase = await Promise.race([startup.then(() => 'workbench'), entered.promise.then(() => 'avatar')])
+    expect(phase, 'avatar must not block original workbench startup').toBe('workbench')
+    const f = await startup
+    expect(f.store.getState().loading).toBe(false)
+    expect(f.store.getState().activeWorkspaceId).toBe(values.avatar.target.workspaceId)
+    const read = vi.spyOn(f.api.moteAvatars, 'read').mockRejectedValue(new Error('Original avatar observation unavailable'))
+    const save = vi.spyOn(f.api.moteAvatars, 'save')
+    const { SpaceIconPicker } = await import('../src/renderer/src/components/SpaceIconPicker')
+    const original = { key: values.avatar.target.objectKey, name: 'Original Mote', kind: 'mote' as const, avatarTarget: values.avatar.target }
+    const neighbor = { ...original, key: 'neighbor-object', name: 'Neighbor Mote', avatarTarget: { ...original.avatarTarget, topicId: 'neighbor-topic', objectKey: 'neighbor-object' } }
+    let choose!: (target: typeof original) => void
+    function Editor() {
+      const [target, setTarget] = useState(original)
+      choose = setTarget
+      return h(SpaceIconPicker, { target, onClose() {} })
+    }
+    await render(h(Editor))
+    await entered.promise
+    expect(read).not.toHaveBeenCalled()
+    await act(async () => choose(neighbor))
+    await act(async () => release.resolve())
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith({ target: neighbor.avatarTarget }))
+    await act(async () => choose(original))
+    await vi.waitFor(() => expect(read).toHaveBeenLastCalledWith({ target: original.avatarTarget, operationId: values.avatar.operationId }))
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(save).not.toHaveBeenCalled()
+    expect((await f.saved()).desktopFragments.moteAvatarSaveDrafts).toEqual(values.fragments.moteAvatarSaveDrafts)
   } finally {
     release.resolve()
     await startup
@@ -294,7 +334,7 @@ it('actual avatar keep awaits native ACK, preserves exact target/body and refuse
   await Promise.race([hold.entered, pending]); expect(admitted).toBe(false)
   hold.release(); await pending; expect(admitted).toBe(true)
   await expect(f.avatar.keepMoteAvatarSaveDraft({ ...f.values.avatar, operationId: 'other-operation' })).rejects.toThrow('Another original')
-  expect(f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
+  expect(await f.avatar.readMoteAvatarSaveDraft(f.values.avatar.target)).toEqual(f.values.avatar)
   await f.avatar.retireMoteAvatarSaveDraft(f.values.avatar)
   expect((await f.saved()).desktopFragments.moteAvatarSaveDrafts).toEqual({})
 })
