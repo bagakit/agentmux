@@ -240,6 +240,20 @@ function timelineRowOutcome(events: readonly TimelineEvent[]): TimelineEventKind
   return 'recorded'
 }
 
+function formatTimelineSpan(ms: number): string {
+  const days = Math.floor(ms / 86_400_000)
+  if (days >= 1) {
+    const hours = Math.floor((ms % 86_400_000) / 3_600_000)
+    return hours ? `${days}d ${hours}h` : `${days}d`
+  }
+  const hours = Math.floor(ms / 3_600_000)
+  if (hours >= 1) {
+    const minutes = Math.floor((ms % 3_600_000) / 60_000)
+    return minutes ? `${hours}h ${minutes}m` : `${hours}h`
+  }
+  return formatDuration(ms)
+}
+
 function inlineMilestoneTag(points: readonly { event: TimelineEvent; position: number; lane: number }[], hasBar: boolean) {
   if (hasBar || !points.length) return null
   const latest = points.at(-1)!
@@ -401,7 +415,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     <header className="goal-execution-time__header">
       <div className="goal-execution-time__title">
         <h3>Execution timeline</h3>
-        {hasTimes && span > 0 ? <span className="goal-execution-time__window" data-goal-time-span>{formatDuration(span)} span</span> : null}
+        {hasTimes && span > 0 ? <span className="goal-execution-time__window" data-goal-time-span>{formatTimelineSpan(span)} span</span> : null}
       </div>
       {hasObserved || hasPlanned || hasParticipant ? <div className="goal-execution-time__legend">
         {hasObserved ? <span className="goal-execution-time__key goal-execution-time__key--live">Observed</span> : null}
