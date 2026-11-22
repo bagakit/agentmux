@@ -23,6 +23,12 @@ it.each(['extract', 'learn'] as const)('starts the actual %s producer task in th
   expect(stored.initialInput!.prompt).toContain(task.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'))
   expect(stored.initialInput!.prompt).not.toContain('No request yet.')
   expect(stored.initialInput!.message).toEqual({ systemContext: expect.stringContaining(task) })
+  if (stage === 'extract') {
+    expect(stored.initialInput!.message.systemContext).toContain('lead with the strongest lesson')
+    expect(stored.initialInput!.message.systemContext).toContain('show proposed wording and its intended home')
+    expect(stored.initialInput!.message.systemContext).toContain('the uncertainty it could resolve')
+    expect(stored.initialInput!.message.systemContext).toContain('amux agent --skill')
+  }
   expect(h.started[0].args).toContain(stored.initialInput!.prompt)
   expect((await h.store.loadTimeline(input.agentSessionId)).items.filter(item => item.kind === 'user_message')).toEqual([])
   expect((await h.client.createAgentWithDelivery(input)).session.run).toEqual(result.session.run)
