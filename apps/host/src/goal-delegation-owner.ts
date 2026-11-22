@@ -267,7 +267,8 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       }
     }
     let notificationSettlement: GoalDelegationResult['notificationSettlement']
-    if (method === 'goal.report' || method === 'goal.collect') {
+    const reportReceipt = method === 'goal.report' || method === 'goal.collect'
+    if (reportReceipt) {
       const request = input as GoalDelegationParamsMap['goal.report'] | GoalDelegationParamsMap['goal.collect']
       const saved = await this.demands.inspectDelegation(input.goalId, request.operationId)
       if (!saved) throw new AgentMuxError('The original delegation is unavailable. Do not replace its identity.', 'CONTROL_UNAVAILABLE')
@@ -287,7 +288,6 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
         if (saved.report) {
           if (!sameGoalDelegationReport(saved.report, report))
             throw new AgentMuxError('The original worker report is frozen. Read it before continuing.', 'CONTROL_REQUEST_CONFLICT')
-          replaySavedReceipt = true
         } else {
           const core = this.requireCore()
           const existing = await core.call(delegationWorkerHostId(saved), 'message.read', { hostId: delegationWorkerHostId(saved), operationId: report.operationId }, context)
@@ -335,7 +335,6 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           throw new AgentMuxError('Only the original responsibility owner or current Supervisor can collect this report.', 'CONTROL_PERMISSION_DENIED')
         if (saved.collection) {
           await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor)
-          replaySavedReceipt = true
         } else {
           const { communication: observed, syncIssue } = await this.readDispatch(saved, context, authority, goal)
           this.assertSource(saved, observed.source, input.goalId)
@@ -368,11 +367,13 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     }
     const goal = await this.demands.get(input.goalId)
     if (!goal) throw new AgentMuxError('The original Goal is unavailable. Original Sessions and input remain available.', 'CONTROL_UNAVAILABLE')
-    const quiet = replaySavedReceipt || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.delegation.prepare' || method === 'goal.plan' || method === 'goal.plan.revise' || method === 'goal.plan.review'
+    const quiet = reportReceipt || replaySavedReceipt || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.delegation.prepare' || method === 'goal.plan' || method === 'goal.plan.revise' || method === 'goal.plan.review'
     const { status, ...plan } = hostGoalResult(goal, owner)
-    const reviewing = new Set(plan.planState?.nodes.filter(node => node.state === 'review').map(node => node.attempt?.delegationOperationId))
-    const observations = quiet ? undefined
-      : await Promise.all((goal.delegations ?? []).map(delegation => this.observeDelegation(input.goalId, delegation, context, authority, goal, reviewing.has(delegation.operationId))))
+    let observations: GoalDelegationObservation[] | undefined
+    if (!quiet) {
+      const reviewing = new Set(plan.planState?.nodes.filter(node => node.state === 'review').map(node => node.attempt?.delegationOperationId))
+      observations = await Promise.all((goal.delegations ?? []).map(delegation => this.observeDelegation(input.goalId, delegation, context, authority, goal, reviewing.has(delegation.operationId))))
+    }
     const startObservations = quiet || !this.readStart ? undefined
       : await Promise.all((goal.dispatches ?? []).filter(start => start.execution === 'finite').map(start => this.readStart!(goal, start)))
     const address = owner && goal.plan ? hostGoalAddress(goal, owner) : undefined
@@ -384,7 +385,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       ...(startObservations ? { dispatches: goal.dispatches ?? [], startObservations } : {}),
       ...(observations ? { observations } : {}),
       ...(goal.progressUpdates ? { progressUpdates: goal.progressUpdates } : {}),
-      ...(goal.patrols ? { patrols: goal.patrols, ...(this.patrol ? { patrolObservations: await this.patrol.observe(goal) } : {}) } : {}),
+      ...(goal.patrols ? { patrols: goal.patrols, ...(!reportReceipt && this.patrol ? { patrolObservations: await this.patrol.observe(goal) } : {}) } : {}),
       diskDurability: 'confirmed' }
     if (this.responsibility && !quiet) result.responsibility = await this.responsibility.observe(goal, result)
     return result as GoalDelegationResultMap[M]
