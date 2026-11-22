@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -10,6 +11,7 @@ import { standalonePatternDocs, supportedExamples, supportedExportMap } from '..
 import { writeNotices } from './licenses.mjs'
 
 const pkg = resolve(import.meta.dirname, '../..')
+const root = resolve(pkg, '../..')
 const source = join(pkg, 'src')
 const require = createRequire(import.meta.url)
 const { build } = await import(pathToFileURL(createRequire(require.resolve('vitest')).resolve('vite')).href)
@@ -153,7 +155,7 @@ export async function stagePortableArchive(directory, { mutateScroll = false } =
   for (const id of moduleIds) {
     if (internal(id, source)) continue
     const owner = installedPackageRoot(id)
-    assert.ok(owner && internal(owner, resolve(pkg, '../..')) && !/\/node_modules\/@agentmux\//u.test(owner), 'A portable runtime needs an unapproved module')
+    assert.ok(owner && internal(owner, root) && !/\/node_modules\/@agentmux\//u.test(owner), 'A portable runtime needs an unapproved module')
     packageRoots.add(owner)
   }
   const overlay = {}
@@ -178,15 +180,27 @@ export async function stagePortableArchive(directory, { mutateScroll = false } =
   const lucide = installedPackageRoot(require.resolve('lucide-react'))
   assert.equal((await readPackage('lucide-react')).version, '0.468.0', 'Verify the embedded glyph provenance')
   packageRoots.add(lucide)
-  const patchDirectory = resolve(pkg, '../../patches')
+  const patchDirectory = join(root, 'patches')
   const patches = {}
-  for (const file of (await readdir(patchDirectory)).filter(name => name.endsWith('.patch'))) {
+  const patchedInputs = {}
+  for (const file of (await readdir(patchDirectory)).filter(name => name.endsWith('.patch')).sort()) {
     const id = file.slice(0, -'.patch'.length).replace('__', '/')
     const separator = id.lastIndexOf('@')
     const packageName = id.slice(0, separator), version = id.slice(separator + 1)
-    for (const root of packageRoots) {
-      if (!root.endsWith('/node_modules/' + packageName)) continue
-      if (JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version === version) patches[id] = digest(await readFile(join(patchDirectory, file)))
+    for (const owner of packageRoots) {
+      if (!owner.endsWith('/node_modules/' + packageName) ||
+        JSON.parse(await readFile(join(owner, 'package.json'), 'utf8')).version !== version) continue
+      const patch = join(patchDirectory, file)
+      const check = spawnSync('git', ['apply', '--reverse', '--check', '--no-index', '--directory=' + relative(root, owner), patch],
+        { cwd: root, encoding: 'utf8' })
+      assert.ifError(check.error)
+      assert.equal(check.status, 0, 'Installed ' + id + ' does not match the declared archive patch ' + file +
+        '. Install the locked dependencies in a clean checkout.\n' + check.stderr)
+      patches[id] = digest(await readFile(patch))
+      const inputs = moduleIds.filter(input => installedPackageRoot(input) === owner).sort()
+      const loaded = await Promise.all(inputs.map(async input => [relative(owner, input), digest(await readFile(input))]))
+      const owners = patchedInputs[id] ??= []
+      owners.push(Object.fromEntries(loaded))
     }
   }
   const provenance = await writeNotices(directory, packageRoots, await readFile(glyphPath), patches)
@@ -196,7 +210,7 @@ export async function stagePortableArchive(directory, { mutateScroll = false } =
     files: ['dist', 'docs', 'examples', 'THIRD_PARTY_NOTICES.md', 'PROVENANCE.json'],
     exports: distribution, dependencies: await declarationDependencies(dist), peerDependencies: manifest.peerDependencies
   }, null, 2) + '\n')
-  return { overlay, provenance, ...(scrollMutation ? { scrollMutation: {
+  return { overlay, provenance, patchedInputs, ...(scrollMutation ? { scrollMutation: {
     package: 'react-remove-scroll-bar', originalSHA256: scrollMutation.originalSHA256, alteredSHA256: scrollMutation.alteredSHA256
   } } : {}) }
 }
