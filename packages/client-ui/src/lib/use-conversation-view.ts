@@ -19,7 +19,7 @@ export type ConversationSourceRead = { reference: ConversationRef; nativeSource:
 export type ConversationReadProgress = (sourceRead: ConversationSourceRead | null) => (() => void) | undefined
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'>
 type ViewReadOptions = ConversationReadOptions & { background?: boolean; progress?: ConversationReadProgress; sourceSupplement?: {
-  source: CurrentSourceObservation; capturedKey: string; transfer(): void
+  source: CurrentSourceObservation; capturedKey: string; recoverNativeCut: boolean; transfer(): void
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
 type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean; operation: Operation; selection: Selection;
@@ -342,18 +342,19 @@ export function useConversationView(client: ConversationViewClient | null, refer
           accepted.scope.sources.length !== seed.scope.sources.length || !accepted.scope.sources.every(value =>
             seed.scope.sources.some(original => conversationSourceKey(value) === conversationSourceKey(original)))) return
         const original = seed.scope.sources.find(value => value.kind === 'native')
-        if (original && conversationSourceKey(original) === conversationSourceKey(next)) return
+        const sameNative = Boolean(original && conversationSourceKey(original) === conversationSourceKey(next))
+        if (sameNative && accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return
         const captured = seed.scope.sources.find(value => value.kind === 'captured')
         const capturedKey = captured ? conversationSourceKey(captured) : null
-        if (!original && capturedKey && source.intent === current.intent && !current.historical && !current.held &&
+        if ((!original || sameNative) && capturedKey && source.intent === current.intent && !current.historical && !current.held &&
           discovered.scope.sources.some(value => conversationSourceKey(value) === capturedKey)) {
-          // Use the page and cut of the newly confirmed source through normal
-          // admission. Discovery cannot supply the visible records or selection.
+          // Source identity can be known before the original page supplies its cut.
+          // Use the same admission in both cases; the observer supplies no records.
           await read('latest', { nativeSource: { providerId: next.providerId, nativeSessionId: next.nativeSessionId } }, false,
-            { sourceSupplement: { source, capturedKey, transfer() { transferred = true } } })
+            { sourceSupplement: { source, capturedKey, recoverNativeCut: sameNative, transfer() { transferred = true } } })
           return
         }
-        reportSourceNotice('The current native conversation differs from this window. Read Current to switch sources; the original records are retained.')
+        if (!sameNative) reportSourceNotice('The current native conversation differs from this window. Read Current to switch sources; the original records are retained.')
       } finally {
         await watch
         if (!transferred) source.dispose()
@@ -528,6 +529,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             reportSourceNotice('The captured conversation changed while opening the current native source. The original records are retained; read Current to switch.')
             return
           }
+          if (supplement?.recoverNativeCut && !complete.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return
           if (selection.record && !complete.units.some(unit => unit.records.some(record => record.id === conversationRecordId(selection.record!))))
             throw Object.assign(new Error('The requested original record is absent from this complete location window. The displayed window is retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           note({ phase: 'assembly-complete', attemptId: attempt.id, operation: kind, ...conversationDiagnosticFrame(complete) })
