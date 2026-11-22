@@ -3,7 +3,7 @@ import {
   type BrowserStepEvidenceRead,
   BROWSER_RESULT_MAX_READ_BYTES,
   type BrowserResultArtifactChunk,
-  type BrowserResultArtifactReference,
+  sameBrowserResultArtifact,
   type BrowserResultReadOptions,
   type BrowserDownloadChunk,
   type BrowserDownloadReadOptions,
@@ -40,11 +40,6 @@ export interface BrowserOutcomeHost {
 
 function sameRun(a: BrowserOutcomeAssetRun, b: BrowserOutcomeAssetRun): boolean {
   return a.runId === b.runId && a.assetId === b.assetId && a.version === b.version
-}
-function sameArtifact(a: BrowserResultArtifactReference, b: BrowserResultArtifactReference): boolean {
-  return a.kind === b.kind && a.id === b.id && a.workspaceId === b.workspaceId && a.browserId === b.browserId &&
-    a.operationId === b.operationId && a.navigationId === b.navigationId && a.format === b.format &&
-    a.byteLength === b.byteLength && a.capturedAt === b.capturedAt && a.maxReadBytes === b.maxReadBytes
 }
 function sameSource(a: BrowserStructuredSource, b: BrowserStructuredSource): boolean {
   return a.workspaceId === b.workspaceId && a.browserId === b.browserId && a.operationId === b.operationId &&
@@ -118,7 +113,7 @@ async function fieldCondition(registration: BrowserOutcomeRegistration,
     const chunk = await host.readStepResult(operationId, sequence, { offset, maxBytes: BROWSER_RESULT_MAX_READ_BYTES })
     const bytes = Buffer.from(chunk.data, 'base64')
     const end = offset + bytes.length
-    if (!sameArtifact(chunk.reference, artifact) || chunk.encoding !== 'base64' || chunk.offset !== offset ||
+    if (!sameBrowserResultArtifact(chunk.reference, artifact) || chunk.encoding !== 'base64' || chunk.offset !== offset ||
         chunk.totalBytes !== artifact.byteLength || chunk.returnedBytes !== bytes.length || bytes.length < 1 ||
         bytes.length > BROWSER_RESULT_MAX_READ_BYTES || end > artifact.byteLength || bytes.toString('base64') !== chunk.data ||
         chunk.nextOffset !== (end < artifact.byteLength ? end : null)) throw new Error('Incomplete result continuation')

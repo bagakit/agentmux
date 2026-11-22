@@ -36,6 +36,7 @@ export type {
   BrowserRegisteredOutcomeCriterion,
 } from './model/browser-outcome-criteria.js'
 export {
+  sameBrowserResultArtifact,
   BROWSER_RESULT_INLINE_BYTES,
   BROWSER_RESULT_MAX_BYTES,
   BROWSER_RESULT_MAX_READ_BYTES,

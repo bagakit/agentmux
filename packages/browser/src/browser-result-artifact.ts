@@ -5,7 +5,7 @@ import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { durableWriteFile, DurableWriteError } from '@agentmux/core'
 import {
-  BROWSER_RESULT_MAX_BYTES, BROWSER_RESULT_MAX_READ_BYTES,
+  sameBrowserResultArtifact, BROWSER_RESULT_MAX_BYTES, BROWSER_RESULT_MAX_READ_BYTES,
   type BrowserResultArtifactChunk, type BrowserResultArtifactReference,
   type BrowserResultContext, type BrowserResultCurrentOwner, type BrowserResultReadOptions
 } from './model/browser-result-artifact.js'
@@ -19,13 +19,6 @@ const storedId = (value: unknown): value is string => isObjectId(value) || typeo
 const SCHEMA = 'agentmux.browser-result-artifact'
 type Metadata = { schema: string; reference: BrowserResultArtifactReference; chunks: string[] }
 const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
-
-function sameReference(a: BrowserResultArtifactReference, b: BrowserResultArtifactReference): boolean {
-  return a.kind === b.kind && a.id === b.id && a.workspaceId === b.workspaceId &&
-    a.browserId === b.browserId && a.operationId === b.operationId &&
-    a.navigationId === b.navigationId && a.format === b.format &&
-    a.byteLength === b.byteLength && a.capturedAt === b.capturedAt && a.maxReadBytes === b.maxReadBytes
-}
 
 /** Fixed allocation and no symlink following, including when the producer is a script process. */
 async function readBounded(path: string, limit: number): Promise<Buffer> {
@@ -134,7 +127,7 @@ export class BrowserResultArtifactStore {
     }
     const metadataBytes = await readBounded(join(this.directory, `${reference.id}.json`), MAX_METADATA_BYTES)
     const metadata = JSON.parse(metadataBytes.toString('utf8')) as Metadata
-    if (metadata.schema !== SCHEMA || !metadata.reference || !sameReference(metadata.reference, reference) ||
+    if (metadata.schema !== SCHEMA || !metadata.reference || !sameBrowserResultArtifact(metadata.reference, reference) ||
         !Number.isSafeInteger(reference.byteLength) || reference.byteLength < 1 || reference.byteLength > BROWSER_RESULT_MAX_BYTES ||
         reference.maxReadBytes !== BROWSER_RESULT_MAX_READ_BYTES || !Array.isArray(metadata.chunks) ||
         metadata.chunks.length !== Math.ceil(reference.byteLength / CHUNK_BYTES)) {

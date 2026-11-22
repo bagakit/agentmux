@@ -22,6 +22,13 @@ export type BrowserResultArtifactReference = Omit<BrowserResultContext, 'workspa
   maxReadBytes: number
 }
 
+export function sameBrowserResultArtifact(a: BrowserResultArtifactReference, b: BrowserResultArtifactReference): boolean {
+  return a.kind === b.kind && a.id === b.id && a.workspaceId === b.workspaceId &&
+    a.browserId === b.browserId && a.operationId === b.operationId &&
+    a.navigationId === b.navigationId && a.format === b.format &&
+    a.byteLength === b.byteLength && a.capturedAt === b.capturedAt && a.maxReadBytes === b.maxReadBytes
+}
+
 export type BrowserResultReadOptions = { offset?: number; maxBytes?: number }
 export type BrowserResultCurrentOwner = Pick<BrowserResultContext, 'workspaceId' | 'browserId'>
 export type BrowserResultArtifactChunk = {
