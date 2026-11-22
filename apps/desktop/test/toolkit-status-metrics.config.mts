@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { relative } from 'node:path'
-import base from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import base from '../scripts/lib/vitest-desktop-source.mts'
 
 const mutations: Record<string, { path: string; before: string; after: string }> = {
   layout: {

@@ -14,7 +14,7 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^
 const mutationNames = ['offline-first-key', 'offline-all-first-site', 'offline-stale-target', 'offline-automatic-clear', 'offline-forget-original', 'offline-receipt-regress']
 const specs = ['apps/desktop/scripts/verify-browser-offline-cache-reclaim.mjs', 'apps/desktop/scripts/probe-process.mjs',
   ...['performance-reclaim', 'performance-workbench', 'v8-profile-analysis', 'performance-capture', 'vitest.performance-reading'].map(name => `apps/desktop/test/${name}.config.mts`),
-  'apps/desktop/scripts/fixtures/performance-panel/vitest.config.mts', 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts', 'vitest.setup.ts',
+  'apps/desktop/scripts/fixtures/performance-panel/vitest.config.mts', 'apps/desktop/scripts/lib/vitest-desktop-source.mts', 'vitest.setup.ts',
   ...['core', 'relay', 'demand', 'client-ui', 'identity', 'diagnostic-evidence'].map(name => `packages/${name}/package.json`),
   'apps/host/package.json', 'apps/desktop/package.json', 'pnpm-lock.yaml']
 const specification = { node: process.versions.node, platform: process.platform, arch: process.arch,

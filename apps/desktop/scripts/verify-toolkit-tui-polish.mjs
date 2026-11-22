@@ -66,7 +66,7 @@ if (mode === '--editor') {
     'apps/desktop/src/renderer/src/styles/toolkit-tui.css',
     'apps/desktop/test/toolkit-tui-popover.test.tsx', 'apps/desktop/test/toolkit-tui-popover.config.mts',
     'apps/desktop/test/toolkit-tui-ui.test.tsx', 'apps/desktop/test/toolkit-tui-ui.config.mts',
-    'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+    'apps/desktop/scripts/lib/vitest-desktop-source.mts',
     'apps/desktop/test/helpers/composer-dom-fixture.tsx',
     'apps/desktop/src/renderer/src/components/toolkit/use-toolkit-script-observation.ts']
   const inputs = Object.fromEntries(await Promise.all(sources.map(async file => [file, hash(await readFile(resolve(root, file)))])))

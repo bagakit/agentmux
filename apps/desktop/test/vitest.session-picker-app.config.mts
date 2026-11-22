@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { defineConfig } from 'vitest/config'
-import source from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import source from '../scripts/lib/vitest-desktop-source.mts'
 const mutation = process.env.AGENTMUX_PICKER_APP_MUTATION
 const changes: Record<string, [string, string]> = {
   'unobserved-location': ['quickSwitcher: quickSwitchVisible', 'quickSwitcher: quickSwitchOpen'],

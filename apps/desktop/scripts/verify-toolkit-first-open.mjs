@@ -30,7 +30,7 @@ if (process.argv.includes('--run')) {
     'apps/desktop/test/toolkit-first-open.config.mts', 'apps/desktop/test/toolkit-tui-ui.config.mts',
     'apps/desktop/test/fixtures/terminal-observation-bridge.ts', 'apps/desktop/test/helpers/composer-dom-fixture.tsx',
     'apps/desktop/test/helpers/isolate-core-environment.ts', 'apps/desktop/test/helpers/local-runtime-connector.ts',
-    'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+    'apps/desktop/scripts/lib/vitest-desktop-source.mts',
     'packages/core/test/helpers/headless-runtime-fixture.ts', 'packages/core/test/fixtures/headless-runtime-worker.mjs',
     'packages/core/src/hosted-client.ts', 'packages/core/src/public-rpc-client.ts', 'packages/core/src/hosted-value.ts',
     'packages/core/src/runtime-observation-codec.ts', 'packages/core/src/client.ts',

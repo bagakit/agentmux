@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { relative } from 'node:path'
-import base from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import base from '../scripts/lib/vitest-desktop-source.mts'
 const editor = 'apps/desktop/src/renderer/src/components/settings/ToolkitToolEditor.tsx'
 const picker = 'apps/desktop/src/renderer/src/components/toolkit/ToolkitIconPicker.tsx'
 const edits = {

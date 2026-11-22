@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import overview from '../apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts'
+import overview from '../apps/desktop/scripts/lib/vitest-desktop-source.mts'
 
 const scope = process.env.AMUX_PROTOCOL_SCOPE ?? 'reader'
 const tests = {

@@ -10,7 +10,7 @@ await fs.rm(path.join(output, 'receipt.json'), { force: true })
 const sha = value => createHash('sha256').update(value).digest('hex')
 const names = { probe: 'apps/desktop/scripts/probe-process.mjs', cases: 'apps/desktop/test/probe-process-identity.test.ts' }
 const sourceFiles = [...Object.values(names), 'apps/desktop/scripts/lib/fixture-values.mjs',
-  'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts', 'apps/desktop/scripts/verify-probe-cleanup-observation.mjs']
+  'apps/desktop/scripts/lib/vitest-desktop-source.mts', 'apps/desktop/scripts/verify-probe-cleanup-observation.mjs']
 const pins = async () => Object.fromEntries(await Promise.all(sourceFiles.map(async file => [file, sha(await fs.readFile(path.join(root, file)))])))
 const before = await pins(), text = Object.fromEntries(await Promise.all(Object.entries(names).map(async ([key, file]) => [key, await fs.readFile(path.join(root, file), 'utf8')])))
 const unknownTest = 'private probe cleanup identity keeps a persistent unknown PID explicit and never signals it after the bounded reobservation'
@@ -29,7 +29,7 @@ for (const variant of [{ id: 'baseline' }, ...variants]) {
   const report = path.join(output, variant.id + '.json'), loaded = path.join(output, variant.id + '.loaded.json'), config = path.join(output, variant.id + '.config.mts')
   await fs.rm(report, { force: true }); await fs.rm(loaded, { force: true })
   const plugin = file ? `plugins:[{name:'actual-cleanup-observation-mutation',enforce:'pre',load(id){if(id.split('?')[0]!==${JSON.stringify(path.join(root, file))})return;const current=readFileSync(id.split('?')[0],'utf8');if(current!==${JSON.stringify(original)})throw Error('Candidate drift');const code=${JSON.stringify(changed)};writeFileSync(${JSON.stringify(loaded)},JSON.stringify({original:${JSON.stringify(sha(original))},loaded:${JSON.stringify(sha(changed))}}));return code}}],` : ''
-  await fs.writeFile(config, `import {readFileSync,writeFileSync} from 'node:fs';import base from ${JSON.stringify(path.join(root, 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts'))};export default {...base,${plugin}test:{...base.test,include:${JSON.stringify([names.cases])}}}\n`)
+  await fs.writeFile(config, `import {readFileSync,writeFileSync} from 'node:fs';import base from ${JSON.stringify(path.join(root, 'apps/desktop/scripts/lib/vitest-desktop-source.mts'))};export default {...base,${plugin}test:{...base.test,include:${JSON.stringify([names.cases])}}}\n`)
   let log = ''
   const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', config, '--reporter=json', '--outputFile=' + report], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', chunk => { log += chunk }); child.stderr.on('data', chunk => { log += chunk })

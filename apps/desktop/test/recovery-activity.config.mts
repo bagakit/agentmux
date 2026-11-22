@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import base from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import base from '../scripts/lib/vitest-desktop-source.mts'
 
 const mutation = process.env.RECOVERY_ACTIVITY_DROP_FILTER_FILE
 const pane = fileURLToPath(new URL('../src/renderer/src/components/settings/RecoveryActivityPane.tsx', import.meta.url))

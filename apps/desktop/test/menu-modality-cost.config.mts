@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import source from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import source from '../scripts/lib/vitest-desktop-source.mts'
 
 // This slice consumes the real menu dependency and source UI adapters. It does
 // not load shared Core dist while independent Core work is being qualified.

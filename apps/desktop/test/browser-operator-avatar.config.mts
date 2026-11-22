@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import base from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import base from '../scripts/lib/vitest-desktop-source.mts'
 const root = resolve(import.meta.dirname, '../../..'), client = resolve(root, 'packages/client-ui')
 const exports = JSON.parse(readFileSync(resolve(client, 'package.json'), 'utf8')).exports
 const aliases = Object.entries(exports).sort(([left], [right]) => right.length - left.length).flatMap(([key, spec]) => {

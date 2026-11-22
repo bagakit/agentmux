@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { relative } from 'node:path'
-import base from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import base from '../scripts/lib/vitest-desktop-source.mts'
 
 const mutations = {
   admission: { file: 'apps/desktop/src/shared/toolkit-preferences.ts', before: 'TOOLKIT_ICON_OPTIONS.map(option => option.value)', after: "TOOLKIT_ICON_OPTIONS.map(option => option.value).filter(value => value !== 'hard-drive')" },

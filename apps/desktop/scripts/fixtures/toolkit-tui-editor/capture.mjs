@@ -12,7 +12,7 @@ export async function captureToolkitEditor({ evidence, mutation = null }) {
   const fixture = import.meta.dirname, root = path.resolve(fixture, '../../../../..')
   const require = createRequire(path.join(root, 'apps/desktop/package.json'))
   const { build, loadConfigFromFile } = await import(pathToFileURL(require.resolve('vite')))
-  const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, path.join(fixture, '../settings-overview/vitest.config.mts'), root)
+  const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, path.join(fixture, '../../lib/vitest-desktop-source.mts'), root)
   const privateRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'amx-toolkit-editor-'))
   await fs.mkdir(evidence, { recursive: true })
   const hash = value => createHash('sha256').update(value).digest('hex')

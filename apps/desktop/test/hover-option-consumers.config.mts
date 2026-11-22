@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config'
-import source from '../scripts/fixtures/settings-overview/vitest.config.mts'
+import source from '../scripts/lib/vitest-desktop-source.mts'
 
 const names = ['NotebookSelector', 'SpaceCreateMenu', 'TopicCategoryMenu', 'TopicContextMenu']
 export default defineConfig({

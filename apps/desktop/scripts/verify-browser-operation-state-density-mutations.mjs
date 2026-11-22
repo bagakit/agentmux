@@ -21,7 +21,7 @@ assert.ok(status.length > 0 && source.split(status).length === 2)
 await verifyRendererSourceMutations({
   name: 'browser-operation-state-density-mutations',
   ...(process.env.AGENTMUX_DENSITY_EVIDENCE_ROOT ? { evidenceRoot: process.env.AGENTMUX_DENSITY_EVIDENCE_ROOT } : {}),
-  owningConfig: process.env.AGENTMUX_DENSITY_CONFIG ?? 'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts',
+  owningConfig: process.env.AGENTMUX_DENSITY_CONFIG ?? 'apps/desktop/scripts/lib/vitest-desktop-source.mts',
   tests: ['apps/desktop/test/browser-operation-state-density.test.tsx'],
   sources: [component, pane, 'apps/desktop/src/renderer/src/styles/browser-operation-surface.css',
     'apps/desktop/scripts/lib/fixture-values.mjs', 'apps/desktop/test/helpers/client-ui-render.tsx'],

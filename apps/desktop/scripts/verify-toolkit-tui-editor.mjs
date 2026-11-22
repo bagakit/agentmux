@@ -17,7 +17,7 @@ const files = ['apps/desktop/src/renderer/src/components/settings/ToolkitToolEdi
   'apps/desktop/src/shared/config-edit.ts', 'packages/core/src/toolkit.ts', 'apps/desktop/src/main/config-owner.ts', 'apps/desktop/src/main/config-store.ts', 'apps/desktop/src/main/toolkit-config.ts',
   'apps/desktop/src/renderer/src/components/settings/use-toolkit-drafts.ts', 'apps/desktop/src/renderer/src/components/settings/ToolkitSettingsPane.tsx',
   'apps/desktop/src/renderer/src/components/settings/ToolkitWorkingDirectoryField.tsx', 'apps/desktop/src/shared/toolkit-preferences.ts',
-  'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts', 'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'vitest.setup.ts',
+  'apps/desktop/scripts/lib/vitest-desktop-source.mts', 'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'vitest.setup.ts',
   'packages/core/package.json', 'pnpm-lock.yaml', 'apps/desktop/test/monaco-theme.test.ts', 'apps/desktop/test/toolkit-tui-editor.config.mts', 'apps/desktop/scripts/verify-toolkit-tui-editor.mjs']
 const inputs = Object.fromEntries(await Promise.all(files.map(async file => [file, hash(await fs.readFile(path.join(root, file)))])))
 const result = { status: 'running', inputs, results: [], native: [] }

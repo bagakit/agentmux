@@ -51,7 +51,7 @@ if (scope === 'join') {
   const directory = relative(root, mkdtempSync(resolve(root, `${folder}/${scope}-`)))
   const inputs = {}
   for (const file of ['scripts/verify-amux-protocol-cards.mjs', 'test/vitest.amux-protocol-cards.config.mts',
-    'apps/desktop/scripts/fixtures/settings-overview/vitest.config.mts', 'packages/core/src/amux-protocol-definition.ts',
+    'apps/desktop/scripts/lib/vitest-desktop-source.mts', 'packages/core/src/amux-protocol-definition.ts',
     'vitest.setup.ts', 'packages/core/package.json', 'packages/client-ui/package.json',
     'packages/client-ui/src/styles/conversation-protocol.css', 'packages/client-ui/src/styles/conversation-message.css']) inputs[file] = sha(readFileSync(resolve(root, file)))
   if (scope === 'settings') inputs['apps/desktop/src/renderer/src/styles/settings-amux-protocols.css'] = sha(readFileSync(resolve(root, 'apps/desktop/src/renderer/src/styles/settings-amux-protocols.css')))
