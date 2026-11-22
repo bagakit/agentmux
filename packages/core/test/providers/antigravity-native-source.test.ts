@@ -349,6 +349,36 @@ it('full-only file creation recovers compact truncation and invalidates without 
   expect(await readFile(f.path)).toEqual(compactBefore); expect(await readFile(f.storePath)).toEqual(f.before); observed.dispose()
 })
 
+it('replays the original paired history pages when the full transcript appears after opening', async () => {
+  const f = await fixture([assistant(0, 'First preview'), assistant(1, 'Second preview')]
+    .map(item => ({ ...item, truncated_fields: ['content'] })))
+  const opened = await f.client.sessionHistoryPage(SID, { limit: 1 })
+  expect(opened.nextCursor).toBeTruthy()
+  expect(opened.replayCursor).toBeTruthy()
+  await writeFile(f.full, jsonl([assistant(0, 'First complete answer'), assistant(1, 'Second complete answer')]))
+  const [replay, older, reopened] = await Promise.all([
+    f.client.sessionHistoryPage(SID, { limit: 1, cursor: opened.replayCursor! }),
+    f.client.sessionHistoryPage(SID, { limit: 1, cursor: opened.nextCursor! }),
+    f.client.sessionHistoryPage(SID, { limit: 2 })
+  ])
+  expect(replay.items).toEqual(opened.items)
+  expect(older.items[0]?.contentParts[0]).toMatchObject({ text: 'First preview' })
+  expect(older.changesCursor).toBe(opened.changesCursor)
+  expect(reopened.items.map(item => item.contentParts[0])).toMatchObject([{ text: 'First complete answer' }, { text: 'Second complete answer' }])
+})
+
+it('finds an earlier compact record whose full body is physically newer than the latest compact record', async () => {
+  const f = await fixture([assistant(0, 'First preview'), assistant(1, 'Second preview')]
+    .map(item => ({ ...item, truncated_fields: ['content'] })))
+  await writeFile(f.full, jsonl([assistant(1, 'Second full body'), assistant(0, 'First full body')]))
+  const opening = await f.client.sessionHistoryPage(SID, { limit: 1 })
+  expect(opening.items[0]?.contentParts[0]).toMatchObject({ text: 'Second full body' })
+  expect(opening.nextCursor).toBeTruthy()
+  const older = await f.client.sessionHistoryPage(SID, { limit: 1, cursor: opening.nextCursor! })
+  expect(older.items[0]?.contentParts[0]).toMatchObject({ text: 'First full body' })
+  expect(older.changesCursor).toBe(opening.changesCursor)
+})
+
 it('full append through an already-open writer refreshes recovered fields and disposal cancels both exact sources', async () => {
   const f = await fixture([{ ...assistant(0, 'cut'), truncated_fields: ['content'] }]), events: AgentSessionHistoryObservation[] = []
   await writeFile(f.full, jsonl([assistant(99, 'unrelated full step')]))
@@ -430,4 +460,65 @@ it('an existing full file without the truncated step keeps its exact compact con
   const page = await f.client.sessionHistoryPage(SID)
   expect(page.items).toHaveLength(1)
   expect(page.items[0]!.contentParts).toEqual([{ kind: 'text', text: 'Kept compact body', contentEligibility: 'public' }, { kind: 'text', text: '[Antigravity truncated fields: omitted fields content]', contentEligibility: 'public' }])
+})
+
+it('revises the already-visible compact record after a companion-only write', async () => {
+  const f = await fixture([user(0, 'Earlier question'), { ...assistant(1, 'Retained preview'), truncated_fields: ['content'] }])
+  const ref = { hostId: 'local', agentSessionId: SID }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start(); cleanups.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanups.push(() => rpc.dispose())
+  const opened = await rpc.call('agent.conversation.inspect', { ...ref, limit: 1 })
+  const initial = consumeConversationWindowPage(opened)
+  if (initial.kind !== 'complete') throw Error('An accepted original opening is required')
+  expect(opened.window.id).toBeTruthy()
+  expect(projectConversationWindow(initial.snapshot).records.map(row => row.rawId)).toEqual([NATIVE + ':1'])
+  const notices = vi.fn()
+  const observed = await rpc.subscribe('agent.conversation.watch', { ...ref, view: opened.window.view }, { onInitial() {}, onEvent: notices })
+  cleanups.push(() => observed.dispose())
+  const compact = await readFile(f.path)
+  await writeFile(f.full, jsonl([assistant(1, 'Late full answer')]))
+  await vi.waitFor(() => expect(notices).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'snapshot', data: expect.objectContaining({ kind: 'invalidated', source: { kind: 'native', ...SOURCE } })
+  })))
+  const updated = await rpc.call('agent.conversation.changes', { ...ref, checkpoint: opened.window.checkpoint, view: opened.window.view })
+  const next = consumeConversationWindowPage(updated)
+  if (next.kind !== 'complete') throw Error('The original window must complete after invalidation')
+  expect(await readFile(f.path)).toEqual(compact)
+  expect(updated.window.id).toBe(opened.window.id)
+  expect(projectConversationWindow(next.snapshot).records.map(row => [row.rawId, row.content])).toEqual([[NATIVE + ':1', 'Late full answer']])
+  const frozen = await rpc.call('agent.conversation.inspect', { ...ref, cursor: opened.window.replay! })
+  const old = consumeConversationWindowPage(frozen)
+  if (old.kind !== 'complete') throw Error('The frozen original window must still complete')
+  expect(projectConversationWindow(old.snapshot).records.map(row => row.content)).toEqual(
+    projectConversationWindow(initial.snapshot).records.map(row => row.content))
+  await rename(f.full, f.full + '.retained')
+  expect(updated.window.navigation.older).toBeTruthy()
+  let page = await rpc.call('agent.conversation.inspect', { ...ref, cursor: updated.window.navigation.older!, limit: 1 })
+  let older = consumeConversationWindowPage(page, undefined, next.snapshot)
+  if (older.kind === 'pending') {
+    expect(page.nextCursor).toBeTruthy()
+    page = await rpc.call('agent.conversation.inspect', { ...ref, cursor: page.nextCursor!, limit: 1 })
+    older = consumeConversationWindowPage(page, older.pending, next.snapshot)
+  }
+  if (older.kind !== 'complete') throw Error('Expected the earlier primary record')
+  expect(projectConversationWindow(older.snapshot).records.map(row => [row.rawId, row.content])).toEqual([
+    [NATIVE + ':0', 'Earlier question'], [NATIVE + ':1', 'Late full answer']
+  ])
+})
+
+it('keeps primary appends readable when an already-open window cannot read the supplemental write', async () => {
+  const f = await fixture([{ ...assistant(0, 'Retained preview'), truncated_fields: ['content'] }])
+  const ref = { hostId: 'local', agentSessionId: SID }
+  const opened = await f.client.readAgentConversation(ref)
+  await writeFile(f.full, 'Invalid supplemental JSON\n')
+  await appendFile(f.path, jsonl([assistant(1, 'Healthy primary append')]))
+  const updated = await f.client.readConversationChanges({ ...ref, checkpoint: opened.window.checkpoint, view: opened.window.view! })
+  const accepted = consumeConversationWindowPage(updated)
+  if (accepted.kind !== 'complete') throw Error('Expected the primary append in the original live window')
+  expect(updated.window.id).toBe(opened.window.id)
+  expect(projectConversationWindow(accepted.snapshot).records.map(row => row.rawId)).toEqual([NATIVE + ':0', NATIVE + ':1'])
+  expect(updated.coverage).toContainEqual(expect.objectContaining({ source: { kind: 'native', ...SOURCE },
+    gaps: expect.arrayContaining([expect.objectContaining({ code: 'AGENT_CONVERSATION_SUPPLEMENT_UNAVAILABLE' })]) }))
 })
