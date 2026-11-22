@@ -4,7 +4,7 @@
 
 本入口实际挂载 `WorkspaceWorkbench → SessionPane → AgentSessionComposer → SessionMailbox → ComposerOutbox` 与产品 CSS。在每格约 640px 的正常双分屏、320px 的窄双分屏中，键盘打开 Mailbox 的 Outbox，选择原失败消息；查看简洁原因、状态和下一步，再打开技术详情，执行完整诊断复制失败、重试与成功，并保留原草稿与邻侧工作面。覆盖本次准备失败、原操作结果未知、旧通用失败、正在整理上下文的退避等待与尝试耗尽；另覆盖没有旧 error/log 的首次等待，确保只有一段进度且不造失败面板。
 
-`--only=observer` 从 Inputs 打开 Core 已保存的原记录。正文先读，随后是唯一的“已保存 · 等待确认”入口。Enter 原位打开原因和下一步，接回与停止各有文字按钮。Space 收起并保留焦点。完整资料复制保留原 key/ref、control、admission、错误及日志。原 Store 边界提供回执。Native 接纳和 RPC 生命周期需用各自原链路验收。`--repeat-outbox-status` 重复同一层的短状态，真实 Renderer 必须在唯一状态检查上失败。
+`--only=observer` 从 Inputs 打开 Core 已保存的原记录。正文在视觉和阅读顺序中先于工具，时间与工具共用一行，未记录作者可从原详情读取。短状态“已保存 · 等待确认”只出现一次。Enter 原位打开原因和下一步，接回与停止各有文字按钮。Space 收起并保留焦点。完整资料复制保留原 key/ref、control、admission、错误及日志。窄栏同时验证减少动态，原 Store 边界提供回执。Native 接纳和 RPC 生命周期由各自原链路验收。`--lead-with-outbox-tools` 恢复旧阅读顺序，`--repeat-outbox-status` 重复短状态，两者分别在对应的实际 Renderer 断言上失败。
 
 `--only=journal-wait` 从 Inputs 选择只有 journal、没有本地队列项的原记录。640 px 深色用键盘，320 px 浅色用受控触摸进入短状态。查验原因、三个原等待操作和技术资料的次序。明确点击停止，在回执返回前收起，收到同 ref 和代次的回执后再打开。保留原焦点、草稿、Session 和终端几何。原 journal 和停止回执由私有 API 提供，真实 Runtime/Core 资格沿挂载消费测试核对。
 
