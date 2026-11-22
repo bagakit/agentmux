@@ -113,6 +113,10 @@ type RuntimeHost = {
   operationRevision: number
 }
 
+function usesDesktopExecutorTemplate(host: HostConfig, session: { creation?: { executorRevision?: string; executorInvocationDigest?: string } }): boolean {
+  return host.kind !== 'ssh' && session.creation?.executorRevision === undefined && session.creation?.executorInvocationDigest === undefined
+}
+
 type PreparedRuntimeHost = {
   id: string
   executionHost: ExecutionHost
@@ -1056,11 +1060,9 @@ export class RuntimeController {
           throw Object.assign(new Error(`Executor “${id}” is used by an admitted launch. Keep this template until its launch completes.`), { code: 'SETTING_RESOURCE_IN_USE' })
         }
       }
-      // Each original Runtime owns retained Session references, regardless of Run state.
-      // Retired History is an independent descriptor, not a current Session reference.
-      const sessions = (await Promise.all([...this.hosts].map(async ([hostId]) => {
-        const client = this.hosts.get(hostId)!.client
-        return (await client.sessionHistorySources()).flatMap(descriptor => descriptor.state === 'active' && descriptor.history ? [descriptor.history] : [])
+      const sessions = (await Promise.all([...this.hosts.values()].filter(host => host.config.kind !== 'ssh').map(async host => {
+        return (await host.client.sessionHistorySources()).flatMap(descriptor =>
+          descriptor.state === 'active' && descriptor.history && usesDesktopExecutorTemplate(host.config, descriptor.history) ? [descriptor.history] : [])
       }))).flat()
       for (const id of changed) {
         const references = sessions.filter((session) => session.executorId === id)
@@ -1580,7 +1582,7 @@ export class RuntimeController {
     session: { executorId: AgentExecutorId; providerId: AgentProviderId; creation?: { executorRevision?: string; executorInvocationDigest?: string } }): Pick<AgentMuxAgentResumeInput, 'commandOverride' | 'args' | 'env'> {
     const host = this.hosts.get(hostId)
     if (!host || host.client !== client) throw new AgentMuxError('The original Runtime Host connection changed. Keep its Session and retry through the current connection.', 'CONTROL_UNAVAILABLE')
-    if (host.config.kind === 'ssh' || session.creation?.executorRevision !== undefined || session.creation?.executorInvocationDigest !== undefined) return {}
+    if (!usesDesktopExecutorTemplate(host.config, session)) return {}
     const executor = requireSessionExecutor(config, session)
     return { commandOverride: executor.command, args: executor.args, env: executor.env }
   }
