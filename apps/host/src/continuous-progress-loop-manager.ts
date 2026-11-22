@@ -161,17 +161,21 @@ export class ContinuousProgressLoopManager {
   private async applyGoalSource(loop: ContinuousProgressLoop, source: GoalProgressDecision | { action: 'defer'; reason: string }): Promise<void> {
     if (loop.status === 'stopped' || source.action === 'defer') return
     if (source.action === 'continue') {
-      if (loop.status !== 'paused' || loop.pause?.reason !== 'goal-wait' && loop.pause?.reason !== 'input-unconfirmed' ||
+      const reason = loop.pause?.reason
+      // The original Goal decides whether its source still authorizes this Loop.
+      // Core qualifies the current Run separately when the next tick is claimed.
+      if (loop.status !== 'paused' || reason !== 'goal-wait' && reason !== 'input-unconfirmed' && reason !== 'source-changed' ||
           loop.initialDelivery?.state !== 'confirmed' || loop.pendingCompletion || loop.lastOutcome === 'unknown') return
       const { pause: _, ...resumed } = loop
-      this.scheduler.replace(loop.loopId, { ...resumed, status: 'active', nextCheckAt: this.now() + loop.intervalMs, lastDecision: source.reason })
+      const nextCheckAt = reason === 'source-changed' ? loop.nextCheckAt : this.now() + loop.intervalMs
+      this.scheduler.replace(loop.loopId, { ...resumed, status: 'active', nextCheckAt, lastDecision: source.reason })
       await this.persist(loop.loopId)
     } else if (loop.status === 'active' || source.action === 'stop' || this.initialDeliveries.has(loop.loopId) ||
         loop.pause?.reason === 'goal-wait' && source.pauseReason !== 'goal-wait' ||
         loop.pause?.reason === 'input-unconfirmed' && !loop.pendingCompletion ||
         loop.initialDelivery?.state !== 'confirmed' && loop.pause?.reason === 'preparation') {
       await this.pauseForSource(loop, source)
-    } else if (loop.pause?.reason === 'goal-wait' && loop.lastDecision !== source.reason) {
+    } else if ((loop.pause?.reason === 'goal-wait' || loop.pause?.reason === 'source-changed') && loop.lastDecision !== source.reason) {
       this.patch(loop.loopId, { lastDecision: source.reason })
       await this.persist(loop.loopId)
     }
