@@ -5,7 +5,7 @@ export type RecoveryCandidate = Readonly<{
   notBefore?: number
 }>
 
-export type RecoveryCheck = 'waiting' | 'finished' | 'progress' | 'stalled'
+export type RecoveryCheck = 'waiting' | 'deferred' | 'finished' | 'progress' | 'stalled'
 
 export type RecoveryQueueOptions = Readonly<{
   concurrency: number
@@ -15,7 +15,7 @@ export type RecoveryQueueOptions = Readonly<{
 }>
 
 type Group = {
-  waiting: Map<string, RecoveryCandidate>
+  waiting: Map<string, { candidate: RecoveryCandidate; due: number }>
   active: boolean
   interval?: number
   nextCheckAt: number
@@ -114,27 +114,29 @@ export class RecoveryQueue {
   private group(dependency: string, now: number, initialDelay = 0): Group {
     const existing = this.groups.get(dependency)
     if (existing && (existing.active || existing.waiting.size || existing.nextCheckAt > now)) return existing
-    const group = { waiting: new Map<string, RecoveryCandidate>(), active: false, nextCheckAt: now + initialDelay }
+    const group: Group = { waiting: new Map(), active: false, nextCheckAt: now + initialDelay }
     this.groups.set(dependency, group)
     return group
   }
 
-  private addWaiting(group: Group, candidate: RecoveryCandidate): void {
-    const due = candidate.notBefore ?? 0
+  private addWaiting(group: Group, candidate: RecoveryCandidate, due = candidate.notBefore ?? 0): void {
     if (!group.waiting.size) group.earliestDue = due
     else if (group.earliestDue !== undefined) group.earliestDue = Math.min(group.earliestDue, due)
-    group.waiting.set(candidate.key, candidate)
+    group.waiting.set(candidate.key, { candidate, due })
   }
 
   private removeWaiting(group: Group, candidate: RecoveryCandidate): void {
-    if (group.waiting.delete(candidate.key) && (candidate.notBefore ?? 0) === group.earliestDue) group.earliestDue = undefined
+    const entry = group.waiting.get(candidate.key)
+    if (!entry) return
+    group.waiting.delete(candidate.key)
+    if (entry.due === group.earliestDue) group.earliestDue = undefined
   }
 
   private dueAt(group: Group): number {
     if (group.earliestDue !== undefined) return group.earliestDue
     let earliest = Infinity
-    for (const candidate of group.waiting.values()) {
-      earliest = Math.min(earliest, candidate.notBefore ?? 0)
+    for (const { due } of group.waiting.values()) {
+      earliest = Math.min(earliest, due)
       if (earliest === 0) break
     }
     group.earliestDue = earliest
@@ -154,8 +156,8 @@ export class RecoveryQueue {
       if (!hasCapacity) continue
       const at = Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group))
       if (at <= now) {
-        for (const candidate of group.waiting.values()) {
-          if ((candidate.notBefore ?? 0) <= now) return { ready: { candidate, group }, at }
+        for (const { candidate, due } of group.waiting.values()) {
+          if (due <= now) return { ready: { candidate, group }, at }
         }
       }
       next = Math.min(next, at)
@@ -199,11 +201,13 @@ export class RecoveryQueue {
     this.active--
     group.active = false
     if (this.closed) return
-    const interval = group.interval ?? this.schedule.quietIntervalMs
-    group.interval = result === 'progress'
-      ? Math.max(this.schedule.progressIntervalMs, Math.ceil(interval / 2))
-      : result === 'waiting' || result === 'stalled' ? this.schedule.quietIntervalMs : interval
-    group.nextCheckAt = Date.now() + group.interval
+    if (result !== 'deferred') {
+      const interval = group.interval ?? this.schedule.quietIntervalMs
+      group.interval = result === 'progress'
+        ? Math.max(this.schedule.progressIntervalMs, Math.ceil(interval / 2))
+        : result === 'waiting' || result === 'stalled' ? this.schedule.quietIntervalMs : interval
+      group.nextCheckAt = Date.now() + group.interval
+    }
     if (wasFull) this.wake()
     else if (group.waiting.size) this.wakeBy(Math.max(group.nextCheckAt, this.nextDispatchAt, this.dueAt(group)))
     else this.wakeBy(group.nextCheckAt)
@@ -221,6 +225,7 @@ export class RecoveryQueue {
     } finally {
       if (this.current(candidate)) {
         if (outcome === 'waiting') this.addWaiting(group, candidate)
+        else if (outcome === 'deferred') this.addWaiting(group, candidate, Date.now() + (group.interval ?? this.schedule.quietIntervalMs))
         else this.candidates.delete(candidate.key)
       }
       this.complete(group, outcome)
