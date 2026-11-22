@@ -1,7 +1,7 @@
 {
-  "name": "@agentmux/recovery-scheduler",
+  "name": "@agentmux/resurge",
   "version": "0.1.0",
-  "description": "Bounded, dependency-scoped recovery scheduling",
+  "description": "A dependency-aware recovery queue",
   "license": "UNLICENSED",
   "type": "module",
   "exports": {

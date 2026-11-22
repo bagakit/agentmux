@@ -743,12 +743,12 @@ importers:
       '@agentmux/providers':
         specifier: workspace:*
         version: link:../providers
-      '@agentmux/recovery-scheduler':
-        specifier: workspace:*
-        version: link:../recovery-scheduler
       '@agentmux/relay':
         specifier: workspace:*
         version: link:../relay
+      '@agentmux/resurge':
+        specifier: workspace:*
+        version: link:../resurge
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
@@ -1025,15 +1025,6 @@ importers:
         specifier: ^5.9.0
         version: 5.9.3
 
-  packages/recovery-scheduler:
-    devDependencies:
-      '@types/node':
-        specifier: ^24.0.0
-        version: 24.13.3
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.3
-
   packages/relay:
     dependencies:
       '@agentmux/identity':
@@ -1055,6 +1046,15 @@ importers:
       '@types/ws':
         specifier: ^8.5.8
         version: 8.18.1
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+
+  packages/resurge:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.13.3
       typescript:
         specifier: ^5.9.0
         version: 5.9.3

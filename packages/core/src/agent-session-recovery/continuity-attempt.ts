@@ -866,7 +866,7 @@ export async function performAgentContinuity(
     (context.startPermit?.dependency !== dependency || context.startPermit.operationId !== receipt.operationId)
   const release = needsPermit && !startupObservation ? supervisor.tryStartupStart(dependency) : undefined
   if (needsPermit && !release) return pending('start-capacity', evidence)
-  let outcome: import('@agentmux/recovery-scheduler').RecoveryCheck = 'waiting'
+  let outcome: import('@agentmux/resurge').RecoveryCheck = 'waiting'
   try {
     receipt.kind = 'starting'; receipt.reason = admission?.kind === 'resume' ? admission.reason : 'explicit-request'; receipt.evidence = evidence
     // An explicit re-entry may continue its own unfinished manual request after

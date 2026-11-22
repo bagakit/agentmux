@@ -1,4 +1,4 @@
-import { RecoveryScheduler, type RecoveryCandidate, type RecoveryCheck } from '@agentmux/recovery-scheduler'
+import { RecoveryQueue, type RecoveryCandidate, type RecoveryCheck } from '@agentmux/resurge'
 import { optionalInputEpoch } from '../agent-prompt-condition.js'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -120,9 +120,9 @@ export class AgentSessionContinuitySupervisor {
   private readonly reobservations = new Set<string>()
   private readonly watchErrors = new Map<string, { run: string; error: AgentMuxError }>()
   private readonly observationController = new AbortController()
-  private readonly startupObservations = new RecoveryScheduler(startupObservationSchedule,
+  private readonly startupObservations = new RecoveryQueue(startupObservationSchedule,
     candidate => this.sampleStartup(candidate), (candidate, error) => this.deps.failed(candidate.key, error))
-  private readonly startupStarts = new RecoveryScheduler(startupStartSchedule,
+  private readonly startupStarts = new RecoveryQueue(startupStartSchedule,
     candidate => this.dispatchStartupStart(candidate), (candidate, error) => this.deps.failed(candidate.key, error))
   private disposed = false
   constructor(private readonly deps: Dependencies) {}

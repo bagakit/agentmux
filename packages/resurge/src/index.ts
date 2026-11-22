@@ -7,7 +7,7 @@ export type RecoveryCandidate = Readonly<{
 
 export type RecoveryCheck = 'waiting' | 'finished' | 'progress' | 'stalled'
 
-export type RecoverySchedule = Readonly<{
+export type RecoveryQueueOptions = Readonly<{
   concurrency: number
   dispatchIntervalMs: number
   quietIntervalMs: number
@@ -22,7 +22,7 @@ type Group = {
 }
 
 /** In-memory scheduling only. A callback must settle when its actual check releases resources. */
-export class RecoveryScheduler {
+export class RecoveryQueue {
   private readonly candidates = new Map<string, RecoveryCandidate>()
   private readonly groups = new Map<string, Group>()
   private active = 0
@@ -32,7 +32,7 @@ export class RecoveryScheduler {
   private closed = false
 
   constructor(
-    private readonly schedule: RecoverySchedule,
+    private readonly schedule: RecoveryQueueOptions,
     private readonly check: (candidate: RecoveryCandidate) => Promise<RecoveryCheck>,
     private readonly failed: (candidate: RecoveryCandidate, error: unknown) => void
   ) {}
