@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -37,7 +37,10 @@ const rpcMutations: Record<string, [string, string]> = {
 }
 beforeAll(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'amux-initialization-')))
-  worker = join(root, 'worker.mjs')
+  const workerDirectory = join(root, 'worker')
+  await mkdir(workerDirectory)
+  await symlink(new URL('../dist', import.meta.url), join(root, 'dist'), 'dir')
+  worker = join(workerDirectory, 'worker.mjs')
   await build({ entryPoints: [new URL('../src/providers/codex-managed-run.ts', import.meta.url).pathname], outfile: worker,
     bundle: true, platform: 'node', format: 'esm', target: 'node24',
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
@@ -71,7 +74,7 @@ afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }
 async function rows(path: string): Promise<any[]> { return await readFile(path, 'utf8').then(text => text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)), () => []) }
 
 async function fixture(options: { accountFailure?: boolean; accountInternalErrors?: number; authRequired?: boolean; readGate?: 'initialize' | 'account/read'; nativeGate?: boolean; nativeError?: boolean;
-  settledError?: -32600 | -32602; postLoad?: boolean; transportClose?: boolean; wrongPolicy?: boolean; wrongTarget?: boolean; malformed?: boolean; resume?: boolean } = {}) {
+  settledError?: -32600 | -32602; extraListener?: boolean; postLoad?: boolean; transportClose?: boolean; wrongPolicy?: boolean; wrongTarget?: boolean; malformed?: boolean; resume?: boolean } = {}) {
   const directory = await realpath(await mkdtemp(join(root, 'case-')))
   const executable = join(directory, 'native'), log = join(directory, 'rpc.jsonl'), events = join(directory, 'frontends.jsonl'), heartbeat = join(directory, 'heartbeat.json')
   const fail = join(directory, 'account-failure'), gate = join(directory, 'native-gate'), readGate = join(directory, 'read-gate'), rejected = join(directory, 'native-rejected'), loaded = join(directory, 'loaded.json')
@@ -87,14 +90,20 @@ const {appendFileSync,existsSync,writeFileSync}=require('node:fs');const args=pr
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('app-server')){
  setInterval(()=>writeFileSync(${JSON.stringify(heartbeat)},JSON.stringify({pid:process.pid,time:Date.now()})),40);
- let effective, accountReads=0;const server=new WebSocketServer({port:0,host:'127.0.0.1'});
+ let extra, effective, accountReads=0;const server=new WebSocketServer({port:0,host:'127.0.0.1'});
  server.on('connection',(socket,req)=>{if(req.headers.authorization!=='Bearer '+process.env.${CODEX_NATIVE_TOKEN_ENV})process.exit(9);
  socket.on('message',async bytes=>{const r=JSON.parse(String(bytes));appendFileSync(${JSON.stringify(log)},JSON.stringify({...r,receivedAt:performance.now()})+String.fromCharCode(10));if(!Object.hasOwn(r,'id'))return;
  const reply=result=>socket.send(JSON.stringify({jsonrpc:'2.0',id:r.id,result}));
  const error=(code,message)=>socket.send(JSON.stringify({jsonrpc:'2.0',id:r.id,error:{code,message}}));
  if(r.method==='initialize')while(existsSync(${JSON.stringify(connectionGate)}))await new Promise(resolve=>setTimeout(resolve,10));
  if(r.method===${JSON.stringify(options.readGate ?? '')})while(existsSync(${JSON.stringify(readGate)}))await new Promise(resolve=>setTimeout(resolve,10));
- if(r.method==='initialize')return reply({});
+ if(r.method==='initialize'){
+   if(${Boolean(options.extraListener)}&&!extra){
+     extra=require('node:net').createServer(socket=>{socket.destroy();appendFileSync(${JSON.stringify(join(directory, 'unexpected-connection'))},'connected')});
+     await new Promise(resolve=>extra.listen(0,'127.0.0.1',resolve));
+   }
+   return reply({});
+ }
  if(r.method==='account/read'){
   if(++accountReads<=${options.accountInternalErrors ?? 0})return error(-32603,'Private workspace routing discovery timed out');
   if(${Boolean(options.authRequired)})return reply({account:existsSync(${JSON.stringify(fail)})?null:{type:'apiKey'},requiresOpenaiAuth:true});
@@ -132,7 +141,7 @@ if(args.includes('app-server')){
     await rm(codexFrontendSocketPath(token), { force: true }); await rm(directory, { recursive: true, force: true })
   })
   const context = { processId: child.pid!, nativeActor: { protocolId: 'codex-app-server-v2-0.163', actorId, token, lifecycleOperationId,
-    frontendControl: true as const, initializationControl: true as const, launch: { command: executable, args: [] } },
+    frontendControl: true as const, listenerControl: true as const, initializationControl: true as const, launch: { command: executable, args: [] } },
     nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: sid },
     assertCurrent: async () => { expect(child.exitCode).toBeNull(); expect(child.signalCode).toBeNull() },
     workspacePath: directory, signal: new AbortController().signal }
@@ -145,8 +154,8 @@ if(args.includes('app-server')){
     catch { return false }
   }, { timeout: 6000 }).toBe(true)
   cleanups.push(async () => observer?.dispose())
-  const wait = async (check: (value: AgentTerminalFrontendObservation) => boolean) => {
-    try { await expect.poll(() => latest !== undefined && check(latest), { timeout: 6000 }).toBe(true) }
+  const wait = async (check: (value: AgentTerminalFrontendObservation) => boolean, timeout = 6000) => {
+    try { await expect.poll(() => latest !== undefined && check(latest), { timeout }).toBe(true) }
     catch (cause) { throw new Error(JSON.stringify({ latest, stderr, methods: (await rows(log)).map(row => row.method), exitCode: child.exitCode }), { cause }) }
     return latest!
   }
@@ -382,6 +391,16 @@ it.runIf(process.platform === 'darwin')('freezes an exact post-launch plan witho
   expect(JSON.stringify(plan)).not.toContain('ORIGINAL_INITIAL_PROMPT'); expect(plan.args).toBeUndefined()
   const unsupported = { ...original, args: ['--profile', 'original-profile', '--', 'ORIGINAL_INITIAL_PROMPT'] }
   expect(await prepareCodexManagedLaunch(unsupported, 'profile-original', { kind: 'create', prompt: 'ORIGINAL_INITIAL_PROMPT' })).toEqual({ plan: unsupported })
+})
+
+it('rejoins the original managed frontend while an independent loopback listener is present', async () => {
+  const f = await fixture({ resume: true, extraListener: true })
+  const detached = await f.wait(frontend => frontend.state === 'detached', 30000)
+  const recovered = await reconnectCodexTerminalFrontend(f.context, { operationId: 'same-backend', expectedFrontendId: detached.frontendId,
+    target: { kind: 'native-session', nativeSessionId: sid } })
+  expect(recovered.frontendId).not.toBe(detached.frontendId)
+  expect((await rows(f.log)).some(packet => packet.method === 'thread/resume')).toBe(true)
+  await expect(readFile(join(f.directory, 'unexpected-connection'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('validates initialization source identity, native confirmation and original failure fields', () => {
