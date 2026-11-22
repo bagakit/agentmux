@@ -128,7 +128,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     binding: ConversationWindowSnapshot | null; failures: Map<string, Error>; pending: PendingFrame | null; invalidations: number; unavailable: number;
     note(event: ConversationDiagnosticEvent): void; flush(trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release'): void;
     retireFirstViewWatch(replacementViewId: string): void;
-    attempt: ReadAttempt | null; diagnosticWatchId: string | null } | null>(null)
+    intent: number; attempt: ReadAttempt | null; diagnosticWatchId: string | null } | null>(null)
   const retained = useRef<RetainedFrame | null>(null)
   const replaceRetained = useCallback((next: Omit<RetainedFrame, 'releaseView'> | null) => {
     const previous = retained.current
@@ -154,7 +154,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const note = (event: ConversationDiagnosticEvent) => recorder?.record(event)
     const flush = (trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release') => recorder?.flush(trigger)
     let attempts = 0, watches = 0, sampledInvalidations = 0
-    let currentIntent = 0, sourceNotice: Error | null = null
+    let sourceNotice: Error | null = null
     let firstViewWatch: { viewId: string; controller: AbortController } | null = null
     const retireFirstViewWatch = (replacementViewId: string) => {
       if (firstViewWatch && firstViewWatch.viewId !== replacementViewId) firstViewWatch.controller.abort()
@@ -166,7 +166,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       timer: null as ReturnType<typeof setTimeout> | null, retryTimer: null as ReturnType<typeof setTimeout> | null, retryDelay: 100,
       historical: parked?.historical ?? false, dirty: false, held: Boolean(parked?.pending), pending: parked?.pending ?? null,
       binding: null as ConversationWindowSnapshot | null, failures: new Map<string, Error>(), invalidations: 0, unavailable: 0,
-      note, flush, retireFirstViewWatch, attempt: null as ReadAttempt | null, diagnosticWatchId: null as string | null }
+      note, flush, retireFirstViewWatch, intent: 0, attempt: null as ReadAttempt | null, diagnosticWatchId: null as string | null }
     owner.current = current
     note({ phase: 'consumer-started' })
     setState(value => value.snapshot?.hostId === reference.hostId && value.snapshot.agentSessionId === reference.agentSessionId
@@ -342,7 +342,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         if (original && conversationSourceKey(original) === conversationSourceKey(next)) return
         const captured = seed.scope.sources.find(value => value.kind === 'captured')
         const capturedKey = captured ? conversationSourceKey(captured) : null
-        if (!original && capturedKey && source.intent === currentIntent && !current.historical && !current.held &&
+        if (!original && capturedKey && source.intent === current.intent && !current.historical && !current.held &&
           discovered.scope.sources.some(value => conversationSourceKey(value) === capturedKey)) {
           // Use the page and cut of the newly confirmed source through normal
           // admission. Discovery cannot supply the visible records or selection.
@@ -383,7 +383,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         deferred(kind, 'in-flight'); return current.inFlight
       }
       if (kind !== 'latest' && !current.snapshot || kind === 'older' && !current.snapshot?.window.navigation.older || kind === 'newer' && !current.snapshot?.window.navigation.newer) return Promise.resolve()
-      if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement) currentIntent++
+      if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement) current.intent++
       if (kind === 'latest' && sourceNotice) { sourceNotice = null; reportObservationError(watchError(current.failures)) }
       // An explicit navigation replaces only the related read, never its Run or
       // accepted frame. A late superseded reply cannot bind or commit a window.
@@ -470,7 +470,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (isCurrent()) reportObservationError(errorOf(error))
             return undefined
           })
-          return { ready, intent: currentIntent, detachFromRead, dispose: () => {
+          return { ready, intent: current.intent, detachFromRead, dispose: () => {
             detachFromRead()
             if (sourceHandle) sourceHandle.dispose()
             else sourceController.abort()
@@ -707,6 +707,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const readDirection = useCallback((direction: 'older' | 'newer', displayed: ConversationWindowSnapshot) => {
     const current = owner.current
     if (!current || current.snapshot !== displayed || current.held) return null
+    if (current.inFlight) {
+      if (direction !== 'older' || current.attempt?.operation !== 'older' || !current.attempt.background || current.attempt.superseded) return null
+      // The original page may already have advanced this view at Core. An
+      // explicit Earlier consumes that receipt before using its next cursor.
+      current.attempt.background = false
+      current.intent++
+      return settle()
+    }
     const initiated = operation.current(direction)
     // A read with no cursor returns immediately without replacing the pending operation.
     return current.inFlight === initiated ? settle() : null

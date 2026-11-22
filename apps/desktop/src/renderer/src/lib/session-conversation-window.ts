@@ -43,7 +43,8 @@ function remainingReadLimit(snapshot: ConversationWindowSnapshot | null): number
 /** DOM reading state over complete frames from the one public backend Reader. */
 export function useSessionConversationWindow(reading: ConversationReading | undefined,
   beforeCommit: (frame: ReturnType<typeof projectConversationWindow>, intent: ConversationReadingIntent, beforeRecordId?: string) => boolean,
-  coverageDuration = 24 * 3_600_000) {
+  coverageDuration = 24 * 3_600_000,
+  coverageDocument: Document | null = typeof document === 'undefined' ? null : document) {
   const presentationIntent = useRef(0)
   const boundary = useRef<string | null>(null)
   const intent = useRef<ConversationReadingIntent>('seed')
@@ -108,20 +109,32 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   useEffect(() => {
     if (view.error || view.held || !reading?.enabled || bindingChanged) { coverageDemand.current.remaining = 0; return }
     if (!coverageDemand.current.remaining || view.loading || !page) return
-    if (!view.hasMore) { coverageDemand.current.remaining = 0; return }
-    const times = nativeMetadata.flatMap(item => item.startedAt === undefined ? [] : [item.startedAt])
-    if (coverageDuration !== Infinity && (!times.length || Math.max(...times) - Math.min(...times) >= coverageDuration)) { coverageDemand.current.remaining = 0; return }
-    const limit = remainingReadLimit(view.snapshot)
-    if (limit <= 0 || view.snapshot?.window.outside.newer) {
-      coverageDemand.current.remaining = 0; return
-    }
-    coverageDemand.current.remaining--
-    // Background coverage only adds older context. It must never evict the newest
-    // records the reader is watching, so a full window ends the batch instead.
-    intent.current = 'coverage'; void view.earlier(limit, { preserveCurrent: true, background: true })
-  }, [page, nativeMetadata, view.loading, view.held, view.hasMore, view.error, reading?.enabled, bindingChanged, coverageDuration])
+    if (!view.hasMore || view.snapshot?.window.outside.newer) { coverageDemand.current.remaining = 0; return }
+    const owner = coverageDocument?.defaultView
+    if (!coverageDocument || !owner) return
+    // Let the accepted shell paint before optional work. The existing Reader
+    // still owns the scope, live work and the next physical page.
+    let frame = owner.requestAnimationFrame(() => {
+      frame = owner.requestAnimationFrame(() => {
+        const current = view.inspect()
+        if (coverageDocument.visibilityState === 'hidden' || !coverageDemand.current.remaining ||
+          current.snapshot !== view.snapshot || current.inFlight || current.dirty) return
+        const times = nativeMetadata.flatMap(item => item.startedAt === undefined ? [] : [item.startedAt])
+        const limit = remainingReadLimit(current.snapshot)
+        if (limit <= 0 || (coverageDuration !== Infinity && (!times.length || Math.max(...times) - Math.min(...times) >= coverageDuration))) {
+          coverageDemand.current.remaining = 0; return
+        }
+        coverageDemand.current.remaining--
+        intent.current = 'coverage'
+        void view.earlier(limit, { preserveCurrent: true, background: true })
+      })
+    })
+    return () => owner.cancelAnimationFrame(frame)
+  }, [page, nativeMetadata, view.loading, view.held, view.hasMore, view.error, view.snapshot, view.inspect, view.earlier,
+    reading?.enabled, bindingChanged, coverageDuration, coverageDocument])
+  const cancelCoverage = () => { coverageDemand.current.remaining = 0 }
   const selectSource = (source?: AgentSessionHistorySource) => {
-    intent.current = 'current'; boundary.current = null; coverageDemand.current.remaining = 0
+    intent.current = 'current'; boundary.current = null; cancelCoverage()
     if (source) void view.selectSource(source); else void view.refresh()
   }
   const readErrorCode = view.errorOperation ? (view.error as (Error & { code?: string }) | null)?.code : undefined
@@ -137,15 +150,22 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       (stalled?.id !== window.id || stalled?.revision !== window.revision) &&
       !acceptedViewExpired && (view.errorOperation !== operation || coverageFull))
   }
+  const coverageLoading = view.loading && view.operation === 'older' && intent.current === 'coverage'
   const prepareDirection = (direction: ReadingDirection): Promise<ConversationWindowSnapshot | null> | null => {
     const original = view.snapshot
-    if (!original || view.loading || !canReadDirection(direction)) return null
+    const takingCoverage = coverageLoading && direction === 'earlier'
+    cancelCoverage()
+    if (!original || (view.loading && !takingCoverage) || !canReadDirection(direction)) return null
     const operation = direction === 'earlier' ? 'older' : 'newer'
     const pending = view.readDirection(operation, original)
     if (!pending) return null
-    coverageDemand.current.remaining = 0
     markNavigation(operation)
-    return pending.then(receipt => {
+    return pending.then(async receipt => {
+      if (takingCoverage && receipt?.snapshot === original && (receipt.error as Error & { code?: string } | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL') {
+        // Only the optional preservation constraint failed. Its original cursor
+        // still permits the user's explicit navigation beyond the kept head.
+        receipt = await view.readDirection('older', original)
+      }
       if (!receipt?.snapshot) return null
       const accepted = receipt.snapshot
       if (accepted === original || accepted.window.id !== original.window.id) return null
@@ -159,6 +179,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       return null
     })
   }
+  const readEarlier = () => { if (!prepareDirection('earlier')) void navigate('older') }
   const error = (automaticReadError || coverageFull ? null : view.error?.message) ?? view.observationError?.message ?? (bindingChanged ? 'Native source changed. The original window is retained; explicitly open Current source or Previous source.' : null)
   const currentOutside = Boolean(view.snapshot?.window.navigation.newer || view.newerAvailable || view.held)
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
@@ -166,15 +187,15 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const previousRecord = nativeMetadata[boundaryIndex - 1]
   return { page, projection, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
     captured: projection?.captured.items ?? null, capturedLoading: view.loading, capturedHasMore: view.hasMore,
-    readCapturedEarlier: () => { coverageDemand.current.remaining = 0; void navigate('older') },
+    readCapturedEarlier: readEarlier,
     historical: view.historical || previousSource || bindingChanged, hasEarlierNavigation: Boolean(boundary.current) || previousSource,
-    previousSource, coverageLoading: view.loading && view.operation === 'older' && intent.current === 'coverage', loading: view.loading, error, automaticReadError,
+    previousSource, coverageLoading, loading: view.loading, error, automaticReadError,
     held: view.held, loadingEarlier: view.loading && view.operation === 'older' && intent.current === 'earlier',
     historyBoundary: boundary.current && boundaryIndex > 0 ? { beforeRecordId: boundary.current,
       recordedAt: previousRecord?.completedAt ?? previousRecord?.startedAt } : null,
     currentOutside, newerOutside: currentOutside, hasNewer: view.hasNewer, hasMore: view.hasMore,
-    readEarlier: () => { coverageDemand.current.remaining = 0; void navigate('older') }, readNewer: () => { coverageDemand.current.remaining = 0; void navigate('newer') },
-    canReadDirection, prepareDirection,
+    readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
+    canReadDirection, prepareDirection, cancelCoverage,
     retryLabel: expiredHistorical ? 'Read current records' : 'Retry',
     retry: () => {
       if (expiredHistorical) {
@@ -183,9 +204,9 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       } else void view.retry()
     }, showLatestAutomatically: () => { if (view.held) view.acceptHeld(); else if (!view.error && !view.historical && view.newerAvailable) void navigate('changes') },
     selectRecord: (record: ConversationItemRef, readOptions?: ConversationReadOptions) => {
-      intent.current = 'record'; boundary.current = null; coverageDemand.current.remaining = 0
+      intent.current = 'record'; boundary.current = null; cancelCoverage()
       return view.selectRecord(record, readOptions)
     },
-    showCurrent: () => { coverageDemand.current.remaining = 0; void navigate('latest') },
+    showCurrent: () => { cancelCoverage(); void navigate('latest') },
     showCurrentSource: () => selectSource(currentSource), showPreviousSource: () => selectSource(handleSource(reading?.nativeSourceFacts?.nativeConfirmation?.previousNativeHandle)) }
 }

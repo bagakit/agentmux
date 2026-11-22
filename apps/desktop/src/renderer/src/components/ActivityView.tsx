@@ -230,7 +230,7 @@ export function ActivityView({
       followRef.current = { ...followRef.current, following: true }
     }
     return true
-  }, RULER_WINDOWS[rulerWindow])
+  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null)
   function readEarlierRecords(): void {
     readAhead.cancel()
     followRef.current = { ...followRef.current, following: false }
@@ -304,7 +304,7 @@ export function ActivityView({
   const readAhead = useConversationReadAhead({
     identity: JSON.stringify([sessionId, conversationReading?.identity, conversationReading?.reference.hostId, nativeHistoryPage?.source]),
     active: readingActive,
-    loading: readingWindow.loading,
+    loading: readingWindow.loading && !readingWindow.coverageLoading,
     frame: readingWindow.snapshot,
     canRead: readingWindow.canReadDirection,
     nearEdge: direction => Boolean(feedEl && feedEl.clientHeight > 0 && readingEdgeIsNear(direction, feedEl, 0, 3)),
@@ -526,6 +526,7 @@ export function ActivityView({
   }
   const requestReadingEdge = (direction: number, el: HTMLElement, delta = 0): void => {
     if (!readingActive || !direction) return
+    readingWindow.cancelCoverage()
     const edge = direction < 0 ? 'earlier' : 'newer'
     if (!readingWindow.canReadDirection(edge) || !readingEdgeIsNear(edge, el, delta)) {
       readAhead.cancel(); return
