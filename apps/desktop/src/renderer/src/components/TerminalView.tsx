@@ -143,6 +143,10 @@ function terminalWrite(terminal: Terminal, data: string | Uint8Array): Promise<v
   return new Promise((resolve) => terminal.write(data, resolve))
 }
 
+function reportError(error: unknown): void {
+  useAppStore.getState().reportError(error)
+}
+
 const MAX_PENDING_OUTPUT_EVENTS = 256
 const MAX_PENDING_OUTPUT_BYTES = 512 * 1024
 
@@ -394,9 +398,7 @@ function TerminalViewOwner({
   const processStateRef = useRef(session.processState)
   processStateRef.current = session.processState
   const [refreshingObservation, setRefreshingObservation] = useState(false)
-  const refreshSession = useAppStore((state) => state.refreshSession)
   const recoverVanishedRunRef = useRef<string | null>(null)
-  const recoverSession = useAppStore((state) => state.recoverSession)
   const [hasOutput, setHasOutput] = useState(false)
   const [replayGap, setReplayGap] = useState(false)
   const [runtimeHistoryGap, setRuntimeHistoryGap] = useState(false)
@@ -450,11 +452,8 @@ function TerminalViewOwner({
     popup.style.visibility = 'visible'
   }, [linkPreview])
   useLayoutEffect(clearLinkPreview, [fontSize])
-  const openHttpLink = useAppStore((state) => state.openHttpLink)
-  const reportError = useAppStore((state) => state.reportError)
   const regionCaretFocus = useAppStore((state) =>
     !sessionSource && regionCaretFocusTargets(state.regionCaretFocus, linkOrigin?.regionId) ? state.regionCaretFocus : null)
-  const clearRegionCaretFocus = useAppStore((state) => state.clearRegionCaretFocus)
   const selectFileContext = useMemo(() => sessionSource ? null : createSessionProjectFileContextSelector(session.id,
     { ...displayOrigin, workspaceId: displayOrigin?.workspaceId ?? '', sessionId: session.id }, currentCoreSpatialGraph),
   [sessionSource, session.id, displayOrigin?.workspaceId, displayOrigin?.tabGroupId, displayOrigin?.tabId, displayOrigin?.regionId])
@@ -553,7 +552,7 @@ function TerminalViewOwner({
     // A retained View can still be in its private parking host when this child mounts.
     // focus() is a request, not confirmation; preserve the same intent until its actual
     // visible host can receive the caret. A later navigation replaces/clears the nonce.
-    if (element.contains(element.ownerDocument.activeElement)) clearRegionCaretFocus(request.nonce)
+    if (element.contains(element.ownerDocument.activeElement)) useAppStore.getState().clearRegionCaretFocus(request.nonce)
   }
 
   useEffect(() => {
@@ -567,13 +566,13 @@ function TerminalViewOwner({
       const target = event.target
       if (target === previousFocus || target === hostDocument.body || target === hostDocument.documentElement ||
         target instanceof ownerWindow.Node && terminalRef.current?.element?.contains(target)) return
-      clearRegionCaretFocus(nonce)
+      useAppStore.getState().clearRegionCaretFocus(nonce)
       dispose()
     }
     const onLaterInput = (event: Event): void => {
       const target = event.target
       if (target instanceof ownerWindow.Node && terminalRef.current?.element?.contains(target)) return
-      clearRegionCaretFocus(nonce)
+      useAppStore.getState().clearRegionCaretFocus(nonce)
       dispose()
     }
     const dispose = (): void => {
@@ -846,7 +845,7 @@ function TerminalViewOwner({
         return
       }
       if (terminalLinkModifierOpensSystemBrowser(event, isMac)) {
-        void openHttpLink(displayOriginRef.current, url, 'system', presentationRef.current).catch(reportError)
+        void useAppStore.getState().openHttpLink(displayOriginRef.current, url, 'system', presentationRef.current).catch(reportError)
         return
       }
       const request = {
@@ -1974,7 +1973,7 @@ function TerminalViewOwner({
           // Refresh supplemental Session facts independently. The attachment below
           // carries its own exact original identity and authoritative Run receipt.
           const revision = ++sessionRefreshRevision
-          void observeRead(refreshSessionRef.current ? refreshSessionRef.current(session.control) : refreshSession(session.id), observationLifetime.signal).then(metadata => {
+          void observeRead(refreshSessionRef.current ? refreshSessionRef.current(session.control) : useAppStore.getState().refreshSession(session.id), observationLifetime.signal).then(metadata => {
             if (disposed || revision !== sessionRefreshRevision) return
             if (!metadata || metadata.control.hostId !== session.control.hostId || metadata.control.run.runId !== session.control.run.runId) {
               throw new Error('Session facts did not confirm this original Run. The original Region is kept.')
@@ -2104,7 +2103,7 @@ function TerminalViewOwner({
             // run-id dependency reattaches the same terminal without a second xterm surface.
             recoverVanishedRunRef.current = session.control.run.runId
             reveal(false, false)
-            void recoverSession(session.id).catch(reportError)
+            void useAppStore.getState().recoverSession(session.id).catch(reportError)
             return
           }
           setAttachFailed(true)
@@ -2670,7 +2669,7 @@ function TerminalViewOwner({
           if (!request || linkRequestRef.current?.id !== request.id) return
           linkRequestRef.current = null
           setLinkRequest((current) => dismissTerminalLinkRequest(current, request.id))
-          void openHttpLink(request.origin, request.url, destination, request.presentation).catch(reportError)
+          void useAppStore.getState().openHttpLink(request.origin, request.url, destination, request.presentation).catch(reportError)
         }}
       />
     </Fragment>
