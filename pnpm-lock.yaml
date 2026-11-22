@@ -9,7 +9,7 @@ overrides:
 
 patchedDependencies:
   '@ctxmux/sdk@0.0.0': b4ff1a311dd670845d682176bb753d1da21794fb243993bd326564185e70263d
-  '@discordjs/ws@2.0.4': f2c17eab32c837e9ae1c96c184ef78aa620f71aba93f4eb4bf57a6cc458c2bf3
+  '@discordjs/ws@2.0.4': fc0840116fafcd62251a20ecaa5fff5116a9eb5e428fdef8bb4d7174811f58ff
   '@larksuiteoapi/node-sdk@1.76.0': cfd5047ae249ab02400b3e0e081cde147e74f361fac2ffba4807488a47d1ae30
   '@radix-ui/react-dismissable-layer@1.1.19': b6b5973b3794636833fb8f6d26b5e3e549fa8a118f64279508dbe91c1c3bbb0b
   '@radix-ui/react-focus-scope@1.1.16': e0267ec927a56db8a9d1340ad85cd3d87f24611bd244067deb5e2bedd8254cab
@@ -654,7 +654,7 @@ importers:
         version: 2.6.3
       '@discordjs/ws':
         specifier: 2.0.4
-        version: 2.0.4(patch_hash=f2c17eab32c837e9ae1c96c184ef78aa620f71aba93f4eb4bf57a6cc458c2bf3)
+        version: 2.0.4(patch_hash=fc0840116fafcd62251a20ecaa5fff5116a9eb5e428fdef8bb4d7174811f58ff)
       '@larksuiteoapi/node-sdk':
         specifier: 1.76.0
         version: 1.76.0(patch_hash=cfd5047ae249ab02400b3e0e081cde147e74f361fac2ffba4807488a47d1ae30)
@@ -5858,7 +5858,7 @@ snapshots:
     dependencies:
       discord-api-types: 0.38.57
 
-  '@discordjs/ws@2.0.4(patch_hash=f2c17eab32c837e9ae1c96c184ef78aa620f71aba93f4eb4bf57a6cc458c2bf3)':
+  '@discordjs/ws@2.0.4(patch_hash=fc0840116fafcd62251a20ecaa5fff5116a9eb5e428fdef8bb4d7174811f58ff)':
     dependencies:
       '@discordjs/collection': 2.1.1
       '@discordjs/rest': 2.6.3

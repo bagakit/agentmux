@@ -1,7 +1,78 @@
+diff --git a/dist/index.d.mts b/dist/index.d.mts
+index 5749dba0519d585738d4fe576afd876e37987ffe..ac9531f537c0a827e98193c2a2097b8b4bd7ab6b 100644
+--- a/dist/index.d.mts
++++ b/dist/index.d.mts
+@@ -288,6 +288,10 @@ interface RequiredWebSocketManagerOptions {
+  * Optional additional configuration for the WebSocketManager
+  */
+ interface OptionalWebSocketManagerOptions {
++    /** Selects a Node HTTP(S) Agent for the exact initial or resumed in-process WebSocket URL. */
++    webSocketAgent?: (url: string) => import('node:http').Agent | undefined;
++    /** Lifetime of this in-process manager and its original shards. */
++    receiverSignal?: AbortSignal;
+     /**
+      * Builds an identify throttler to use for this manager's shards
+      */
+@@ -485,7 +489,7 @@ declare class WebSocketManager extends AsyncEventEmitter<ManagerShardEventsMap>
+     [Symbol.asyncDispose](): Promise<void>;
+ }
+ 
+-interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version'> {
++interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version' | 'webSocketAgent' | 'receiverSignal'> {
+     readonly gatewayInformation: APIGatewayBotInfo;
+     readonly shardCount: number;
+ }
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 5749dba0519d585738d4fe576afd876e37987ffe..ac9531f537c0a827e98193c2a2097b8b4bd7ab6b 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -288,6 +288,10 @@ interface RequiredWebSocketManagerOptions {
+  * Optional additional configuration for the WebSocketManager
+  */
+ interface OptionalWebSocketManagerOptions {
++    /** Selects a Node HTTP(S) Agent for the exact initial or resumed in-process WebSocket URL. */
++    webSocketAgent?: (url: string) => import('node:http').Agent | undefined;
++    /** Lifetime of this in-process manager and its original shards. */
++    receiverSignal?: AbortSignal;
+     /**
+      * Builds an identify throttler to use for this manager's shards
+      */
+@@ -485,7 +489,7 @@ declare class WebSocketManager extends AsyncEventEmitter<ManagerShardEventsMap>
+     [Symbol.asyncDispose](): Promise<void>;
+ }
+ 
+-interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version'> {
++interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version' | 'webSocketAgent' | 'receiverSignal'> {
+     readonly gatewayInformation: APIGatewayBotInfo;
+     readonly shardCount: number;
+ }
 diff --git a/dist/index.js b/dist/index.js
+index 1f6eed7eda65f57fceccfd1354987db3334fa330..a8b78fe08ebead843dd7a0c0a5f13cfe97b07f0b 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -732,7 +732,8 @@
+@@ -655,12 +655,15 @@ var WebSocketShard = class extends import_async_event_emitter.AsyncEventEmitter
+     this.id = id;
+   }
+   async connect() {
++    const signal = this.strategy.options.receiverSignal;
++    if (signal?.aborted) return;
+     const controller = new AbortController();
++    const waiting = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+     let promise;
+     if (!this.initialConnectResolved) {
+       promise = Promise.race([
+-        (0, import_node_events2.once)(this, "ready" /* Ready */, { signal: controller.signal }),
+-        (0, import_node_events2.once)(this, "resumed" /* Resumed */, { signal: controller.signal })
++        (0, import_node_events2.once)(this, "ready" /* Ready */, { signal: waiting }),
++        (0, import_node_events2.once)(this, "resumed" /* Resumed */, { signal: waiting })
+       ]);
+     }
+     void this.internalConnect();
+@@ -729,10 +732,12 @@ var WebSocketShard = class extends import_async_event_emitter.AsyncEventEmitter
+       }
+     }
+     const session = await this.strategy.retrieveSessionInfo(this.id);
++    if (this.strategy.options.receiverSignal?.aborted) return;
      const url = `${session?.resumeURL ?? this.strategy.options.gatewayInformation.url}?${params.toString()}`;
      this.debug([`Connecting to ${url}`]);
      const connection = new WebSocketConstructor(url, [], {
@@ -11,10 +82,61 @@ diff --git a/dist/index.js b/dist/index.js
      });
      connection.binaryType = "arraybuffer";
      connection.onmessage = (event) => {
-@@ -1266,6 +1267,9 @@
+@@ -750,7 +755,7 @@ var WebSocketShard = class extends import_async_event_emitter.AsyncEventEmitter
+     this.connection = connection;
+     this.#status = 1 /* Connecting */;
+     const { ok } = await this.waitForEvent("hello" /* Hello */, this.strategy.options.helloTimeout);
+-    if (!ok) {
++    if (!ok || this.strategy.options.receiverSignal?.aborted) {
+       return;
+     }
+     if (session?.shardCount === this.strategy.options.shardCount) {
+@@ -793,7 +798,7 @@ var WebSocketShard = class extends import_async_event_emitter.AsyncEventEmitter
+     if (this.connection) {
+       this.connection.onmessage = null;
+       this.connection.onclose = null;
+-      const shouldClose = this.connection.readyState === import_ws.WebSocket.OPEN;
++      const shouldClose = this.connection.readyState === import_ws.WebSocket.OPEN || this.connection.readyState === import_ws.WebSocket.CONNECTING;
+       this.debug([
+         "Connection status during destroy",
+         `Needs closing: ${shouldClose}`,
+@@ -832,6 +837,7 @@ var WebSocketShard = class extends import_async_event_emitter.AsyncEventEmitter
+       ]);
+       return { ok: !closed };
+     } catch {
++      if (this.strategy.options.receiverSignal?.aborted) return { ok: false };
+       void this.destroy({
+         code: 1e3 /* Normal */,
+         reason: "Something timed out or went wrong while waiting for an event",
+@@ -896,9 +902,10 @@ var WebSocketShard = class extends import_async_event_emitter.AsyncEventEmitter
+     }, "closeHandler");
+     this.on("closed" /* Closed */, closeHandler);
+     try {
+-      await this.strategy.waitForIdentify(this.id, controller.signal);
++      const signal = this.strategy.options.receiverSignal;
++      await this.strategy.waitForIdentify(this.id, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
+     } catch {
+-      if (controller.signal.aborted) {
++      if (controller.signal.aborted || this.strategy.options.receiverSignal?.aborted) {
+         this.debug(["Was waiting for an identify, but the shard closed in the meantime"]);
+         return;
+       }
+@@ -914,6 +921,7 @@ var WebSocketShard = class extends import_async_event_emitter.AsyncEventEmitter
+     } finally {
+       this.off("closed" /* Closed */, closeHandler);
+     }
++    if (this.strategy.options.receiverSignal?.aborted) return;
+     this.debug([
+       "Identifying",
+       `shard id: ${this.id.toString()}`,
+@@ -1264,8 +1272,13 @@ var SimpleShardingStrategy = class {
+    */
+   async spawn(shardIds) {
      const strategyOptions = await managerToFetchingStrategyOptions(this.manager);
++    if (this.manager.options.receiverSignal?.aborted) return;
      for (const shardId of shardIds) {
        const strategy = new SimpleContextFetchingStrategy(this.manager, strategyOptions);
++      strategy.options.receiverSignal = this.manager.options.receiverSignal;
 +      if (this.manager.options.webSocketAgent) {
 +        strategy.options.webSocketAgent = this.manager.options.webSocketAgent;
 +      }
@@ -22,9 +144,32 @@ diff --git a/dist/index.js b/dist/index.js
        for (const event of Object.values(WebSocketShardEvents)) {
          shard.on(event, (...args) => this.manager.emit(event, ...args, shardId));
 diff --git a/dist/index.mjs b/dist/index.mjs
+index c538c944c15c329d4358935f6e0fe0359acaf267..c68fc30a621b4809ec047a94c9ef204fc2a22c2a 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -693,7 +693,8 @@
+@@ -616,12 +616,15 @@ var WebSocketShard = class extends AsyncEventEmitter {
+     this.id = id;
+   }
+   async connect() {
++    const signal = this.strategy.options.receiverSignal;
++    if (signal?.aborted) return;
+     const controller = new AbortController();
++    const waiting = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+     let promise;
+     if (!this.initialConnectResolved) {
+       promise = Promise.race([
+-        once2(this, "ready" /* Ready */, { signal: controller.signal }),
+-        once2(this, "resumed" /* Resumed */, { signal: controller.signal })
++        once2(this, "ready" /* Ready */, { signal: waiting }),
++        once2(this, "resumed" /* Resumed */, { signal: waiting })
+       ]);
+     }
+     void this.internalConnect();
+@@ -690,10 +693,12 @@ var WebSocketShard = class extends AsyncEventEmitter {
+       }
+     }
+     const session = await this.strategy.retrieveSessionInfo(this.id);
++    if (this.strategy.options.receiverSignal?.aborted) return;
      const url = `${session?.resumeURL ?? this.strategy.options.gatewayInformation.url}?${params.toString()}`;
      this.debug([`Connecting to ${url}`]);
      const connection = new WebSocketConstructor(url, [], {
@@ -34,55 +179,64 @@ diff --git a/dist/index.mjs b/dist/index.mjs
      });
      connection.binaryType = "arraybuffer";
      connection.onmessage = (event) => {
-@@ -1227,6 +1228,9 @@
+@@ -711,7 +716,7 @@ var WebSocketShard = class extends AsyncEventEmitter {
+     this.connection = connection;
+     this.#status = 1 /* Connecting */;
+     const { ok } = await this.waitForEvent("hello" /* Hello */, this.strategy.options.helloTimeout);
+-    if (!ok) {
++    if (!ok || this.strategy.options.receiverSignal?.aborted) {
+       return;
+     }
+     if (session?.shardCount === this.strategy.options.shardCount) {
+@@ -754,7 +759,7 @@ var WebSocketShard = class extends AsyncEventEmitter {
+     if (this.connection) {
+       this.connection.onmessage = null;
+       this.connection.onclose = null;
+-      const shouldClose = this.connection.readyState === WebSocket.OPEN;
++      const shouldClose = this.connection.readyState === WebSocket.OPEN || this.connection.readyState === WebSocket.CONNECTING;
+       this.debug([
+         "Connection status during destroy",
+         `Needs closing: ${shouldClose}`,
+@@ -793,6 +798,7 @@ var WebSocketShard = class extends AsyncEventEmitter {
+       ]);
+       return { ok: !closed };
+     } catch {
++      if (this.strategy.options.receiverSignal?.aborted) return { ok: false };
+       void this.destroy({
+         code: 1e3 /* Normal */,
+         reason: "Something timed out or went wrong while waiting for an event",
+@@ -857,9 +863,10 @@ var WebSocketShard = class extends AsyncEventEmitter {
+     }, "closeHandler");
+     this.on("closed" /* Closed */, closeHandler);
+     try {
+-      await this.strategy.waitForIdentify(this.id, controller.signal);
++      const signal = this.strategy.options.receiverSignal;
++      await this.strategy.waitForIdentify(this.id, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
+     } catch {
+-      if (controller.signal.aborted) {
++      if (controller.signal.aborted || this.strategy.options.receiverSignal?.aborted) {
+         this.debug(["Was waiting for an identify, but the shard closed in the meantime"]);
+         return;
+       }
+@@ -875,6 +882,7 @@ var WebSocketShard = class extends AsyncEventEmitter {
+     } finally {
+       this.off("closed" /* Closed */, closeHandler);
+     }
++    if (this.strategy.options.receiverSignal?.aborted) return;
+     this.debug([
+       "Identifying",
+       `shard id: ${this.id.toString()}`,
+@@ -1225,8 +1233,13 @@ var SimpleShardingStrategy = class {
+    */
+   async spawn(shardIds) {
      const strategyOptions = await managerToFetchingStrategyOptions(this.manager);
++    if (this.manager.options.receiverSignal?.aborted) return;
      for (const shardId of shardIds) {
        const strategy = new SimpleContextFetchingStrategy(this.manager, strategyOptions);
++      strategy.options.receiverSignal = this.manager.options.receiverSignal;
 +      if (this.manager.options.webSocketAgent) {
 +        strategy.options.webSocketAgent = this.manager.options.webSocketAgent;
 +      }
        const shard = new WebSocketShard(strategy, shardId);
        for (const event of Object.values(WebSocketShardEvents)) {
          shard.on(event, (...args) => this.manager.emit(event, ...args, shardId));
-diff --git a/dist/index.d.ts b/dist/index.d.ts
---- a/dist/index.d.ts
-+++ b/dist/index.d.ts
-@@ -288,6 +288,8 @@
-  * Optional additional configuration for the WebSocketManager
-  */
- interface OptionalWebSocketManagerOptions {
-+    /** Selects a Node HTTP(S) Agent for the exact initial or resumed in-process WebSocket URL. */
-+    webSocketAgent?: (url: string) => import('node:http').Agent | undefined;
-     /**
-      * Builds an identify throttler to use for this manager's shards
-      */
-@@ -485,7 +487,7 @@
-     [Symbol.asyncDispose](): Promise<void>;
- }
- 
--interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version'> {
-+interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version' | 'webSocketAgent'> {
-     readonly gatewayInformation: APIGatewayBotInfo;
-     readonly shardCount: number;
- }
-diff --git a/dist/index.d.mts b/dist/index.d.mts
---- a/dist/index.d.mts
-+++ b/dist/index.d.mts
-@@ -288,6 +288,8 @@
-  * Optional additional configuration for the WebSocketManager
-  */
- interface OptionalWebSocketManagerOptions {
-+    /** Selects a Node HTTP(S) Agent for the exact initial or resumed in-process WebSocket URL. */
-+    webSocketAgent?: (url: string) => import('node:http').Agent | undefined;
-     /**
-      * Builds an identify throttler to use for this manager's shards
-      */
-@@ -485,7 +487,7 @@
-     [Symbol.asyncDispose](): Promise<void>;
- }
- 
--interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version'> {
-+interface FetchingStrategyOptions extends Pick<WebSocketManagerOptions, 'compression' | 'encoding' | 'handshakeTimeout' | 'helloTimeout' | 'identifyProperties' | 'initialPresence' | 'intents' | 'largeThreshold' | 'readyTimeout' | 'token' | 'useIdentifyCompression' | 'version' | 'webSocketAgent'> {
-     readonly gatewayInformation: APIGatewayBotInfo;
-     readonly shardCount: number;
- }

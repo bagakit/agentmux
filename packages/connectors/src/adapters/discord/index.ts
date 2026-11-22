@@ -1,6 +1,7 @@
-import { WebSocketManager, WebSocketShardEvents, type SessionInfo } from '@discordjs/ws'
+import { CloseCodes, WebSocketManager, WebSocketShardEvents, type SessionInfo } from '@discordjs/ws'
+import { addAbortListener } from 'node:events'
 import { DiscordAPIError } from '@discordjs/rest'
-import { GatewayCloseCodes, GatewayIntentBits, type GatewayDispatchPayload, type APIMessage, type APIUser } from 'discord-api-types/v10'
+import { GatewayCloseCodes, GatewayIntentBits, Routes, type APIGatewayBotInfo, type GatewayDispatchPayload, type APIMessage, type APIUser } from 'discord-api-types/v10'
 import type { ConnectionConfig, ConnectionObservation } from '@agentmux/core/connections'
 import type { ConnectionAdapter } from '../../connection-host.js'
 import type { IngressAuthenticator, VerifiedIngressEvent } from '../../durable-ingress.js'
@@ -17,9 +18,10 @@ import { discordConfig, discordFailure, discordId, discordMessage, discordReplyT
 import { createDiscordHistory } from './history.js'
 import { createDiscordApi } from './api.js'
 
-type Receiver = { config: ConnectionConfig; signal: AbortSignal; closed: boolean; botId: string; observed: boolean; socketFailed: boolean; cursorFailed: boolean; callbackFailure: string | null }
+type Receiver = { config: ConnectionConfig; signal: AbortSignal; botId: string; observed: boolean; callbackFailure: string | null }
 type Witness = { receiver: Receiver; raw: string; event?: VerifiedIngressEvent }
-const owners = new Map<string, Receiver>()
+type ReceiverOwner = { signal: AbortSignal; ended: AbortSignal; released: Promise<void> }
+const owners = new Map<string, ReceiverOwner>()
 const applicationKey = (config: Pick<ConnectionConfig, 'application'>) => JSON.stringify([config.application.domain, config.application.appId])
 const unknown = { state: 'unknown', reason: 'not-started' } as const
 const networkErrors = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'EHOSTUNREACH',
@@ -29,18 +31,39 @@ const rejectedGateway = new Set<number>([GatewayCloseCodes.AuthenticationFailed,
 
 function transportFailure(error: unknown): NonNullable<ConnectionObservation['transport']['reason']> {
   const cause = error && typeof error === 'object' ? error as { code?: string; cause?: { code?: string } } : undefined
-  if (cause?.code === 'CONNECTION_PROXY_UNAVAILABLE') return 'proxy-unavailable'
+  if (cause?.code === 'CONNECTION_PROXY_UNAVAILABLE' || cause?.cause?.code === 'CONNECTION_PROXY_UNAVAILABLE') return 'proxy-unavailable'
   if (networkErrors.has(cause?.code ?? '') || networkErrors.has(cause?.cause?.code ?? '')) return 'network-unavailable'
   return 'check-failed'
 }
 
 function identityFailure(error: unknown): ConnectionReceiverStages {
-  if (error instanceof DiscordAPIError && (error.status === 401 || error.status === 403) ||
+  if (platformRejected(error) ||
       error && typeof error === 'object' && 'code' in error && error.code === 'DISCORD_APPLICATION_MISMATCH') {
     return { authentication: { state: 'unavailable', reason: 'platform-rejected' }, transport: unknown }
   }
   const reason = transportFailure(error)
   return { authentication: { state: 'unknown', reason: 'not-tested' }, transport: { state: reason === 'check-failed' ? 'unknown' : 'unavailable', reason } }
+}
+
+const platformRejected = (error: unknown) => error instanceof DiscordAPIError && (error.status === 401 || error.status === 403)
+
+function storedSession(storage: ChannelStoragePort, shard: number): SessionInfo | null {
+  const row = storage.get('gateway-session:' + shard)
+  if (!row || row.value.kind === 'json' && row.value.value === null) return null
+  const saved = row.value.kind === 'json' ? row.value.value as Partial<SessionInfo> | null : null
+  if (!saved || saved.shardId !== shard || !Number.isSafeInteger(saved.shardCount) || !Number.isSafeInteger(saved.sequence) ||
+    typeof saved.sessionId !== 'string' || !saved.sessionId || typeof saved.resumeURL !== 'string' || !saved.resumeURL)
+    return discordFailure('DISCORD_GATEWAY_CURSOR_UNAVAILABLE')
+  return saved as SessionInfo
+}
+
+async function waitForRelease(released: Promise<void>, signal: AbortSignal): Promise<void> {
+  let abort: Disposable | undefined
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    abort = addAbortListener(signal, () => reject(signal.reason))
+  })
+  try { await Promise.race([released, cancelled]) }
+  finally { abort?.[Symbol.dispose]() }
 }
 
 function rejectedReceiver(stages: ConnectionReceiverStages): ConnectionIngressReceiver {
@@ -84,7 +107,7 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
   async verify(config: ConnectionConfig, raw: string, proof?: unknown): Promise<VerifiedIngressEvent> {
     discordConfig(config)
     const witness = proof as Witness
-    if (!witness || !this.witnesses.has(witness) || witness.raw !== raw || witness.receiver.closed || witness.receiver.signal.aborted || applicationKey(witness.receiver.config) !== applicationKey(config)) return discordFailure('DISCORD_TRANSPORT_PROOF_REQUIRED')
+    if (!witness || !this.witnesses.has(witness) || witness.raw !== raw || witness.receiver.signal.aborted || applicationKey(witness.receiver.config) !== applicationKey(config)) return discordFailure('DISCORD_TRANSPORT_PROOF_REQUIRED')
     return witness.event ?? discordMessage(JSON.parse(raw) as GatewayDispatchPayload, config, witness.receiver.botId)
   }
   async qualifyReply(config: ConnectionConfig, event: Readonly<VerifiedIngressEvent>, raw: string, credential: string, signal: AbortSignal): Promise<'reply' | 'message' | 'unknown'> {
@@ -103,20 +126,66 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
     discordConfig(config)
     const key = applicationKey(config)
     if (signal.aborted) return discordFailure('DISCORD_RECEIVER_CANCELLED')
+    const previous = owners.get(key)
+    if (previous && (previous.signal.aborted || previous.ended.aborted)) await waitForRelease(previous.released, signal)
+    signal.throwIfAborted()
     if (owners.has(key)) return discordFailure('DISCORD_RECEIVER_ALREADY_OWNED')
-    let identity: Awaited<ReturnType<DiscordClients['identity']>>
-    try { identity = await this.clients.identity(config, credential, signal) }
-    catch (error) {
-      const stages = identityFailure(error)
-      if (stages.authentication.reason === 'platform-rejected') return rejectedReceiver(stages)
-      input.observeStages?.(stages)
-      throw error
+    const closed = new AbortController()
+    let resolveRelease = () => {}
+    const released = new Promise<void>(resolve => { resolveRelease = resolve })
+    owners.set(key, { signal, ended: closed.signal, released })
+    const release = () => { this.stores.delete(key); owners.delete(key); resolveRelease() }
+    let started = false
+    try {
+      let identity: Awaited<ReturnType<DiscordClients['identity']>>
+      try { identity = await this.clients.identity(config, credential, signal) }
+      catch (error) {
+        const stages = identityFailure(error)
+        if (stages.authentication.reason === 'platform-rejected') return rejectedReceiver(stages)
+        if (!signal.aborted) input.observeStages?.(stages)
+        throw error
+      }
+      signal.throwIfAborted()
+      const authentication = { state: 'ready' } as const
+      input.observeStages?.({ authentication, transport: unknown })
+      let gateway: APIGatewayBotInfo
+      try {
+        gateway = await this.clients.rest(config, credential).get(Routes.gatewayBot(), { signal }) as APIGatewayBotInfo
+        if (!Number.isSafeInteger(gateway.shards) || gateway.shards < 1) return discordFailure('DISCORD_GATEWAY_DISCOVERY_UNCONFIRMED')
+      } catch (error) {
+        if (!signal.aborted) {
+          const reason = platformRejected(error) ? 'platform-rejected' : transportFailure(error)
+          const stages = { authentication, transport: { state: 'unavailable', reason } } as const
+          if (reason === 'platform-rejected') return rejectedReceiver(stages)
+          input.observeStages?.(stages)
+        }
+        throw error
+      }
+      signal.throwIfAborted()
+      const sessions = new Map<number, SessionInfo | null>()
+      try {
+        // Read only the shards in this receiver before the SDK can choose IDENTIFY.
+        const storage = input.storage()
+        for (let shard = 0; shard < gateway.shards; shard++) sessions.set(shard, storedSession(storage, shard))
+      } catch (error) {
+        input.observeStages?.({ authentication, transport: { state: 'unknown', reason: 'cursor-unavailable' } })
+        throw error
+      }
+      this.stores.set(key, input.storage)
+      started = true
+      return await this.connectReceiver(input, identity, gateway, sessions, closed, release)
+    } finally {
+      if (!started) release()
     }
+  }
+
+  private async connectReceiver(input: Parameters<ConnectionIngressTransport['start']>[0],
+    identity: Awaited<ReturnType<DiscordClients['identity']>>, gateway: APIGatewayBotInfo, sessions: Map<number, SessionInfo | null>, failed: AbortController, release: () => void,
+  ): Promise<ConnectionIngressReceiver> {
+    const { config, credential, signal } = input
     const authentication = { state: 'ready' } as const
-    input.observeStages?.({ authentication, transport: unknown })
-    const receiver: Receiver = { config: structuredClone(config), signal, closed: false, botId: identity.botId, observed: false, socketFailed: false, cursorFailed: false, callbackFailure: null }
-    owners.set(key, receiver); this.stores.set(key, input.storage)
-    const sessions = new Map<number, SessionInfo | null>(), failed = new AbortController()
+    const receiver: Receiver = { config, signal: AbortSignal.any([signal, failed.signal]), botId: identity.botId, observed: false, callbackFailure: null }
+    const ready = new Set<number>(), cursorFailures = new Set<number>()
     const storage = () => input.storage()
     const observeActor = (user: APIUser) => {
       try {
@@ -125,39 +194,49 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
         if (previous.profile?.name !== observed.profile?.name || previous.profile?.avatarUrl !== observed.profile?.avatarUrl) input.metadataChanged?.({ kind: 'actor', actor })
       } catch { /* Display observations cannot reject authenticated input or callbacks. */ }
     }
-    const readSession = (id: number): SessionInfo | null => {
-      try { const row = storage().get('gateway-session:' + id); return row?.value.kind === 'json' ? row.value.value as SessionInfo | null : null }
-      catch { receiver.cursorFailed = true; return null }
-    }
     const saveSession = (id: number, session: SessionInfo | null) => {
-      try { const original = storage().get('gateway-session:' + id); storage().put({ key: 'gateway-session:' + id, expectedRevision: original?.revision ?? null, value: { kind: 'json', value: session } }); receiver.cursorFailed = false }
-      catch { receiver.cursorFailed = true /* The original ingress remains durable; an older cursor may safely replay deduplicated events. */ }
+      try { const original = storage().get('gateway-session:' + id); storage().put({ key: 'gateway-session:' + id, expectedRevision: original?.revision ?? null, value: { kind: 'json', value: session } }); cursorFailures.delete(id) }
+      catch { cursorFailures.add(id) /* The original ingress remains durable; an older cursor may safely replay deduplicated events. */ }
     }
-    const manager = new WebSocketManager({ token: credential, rest: this.clients.rest(config, credential), intents: GatewayIntentBits.Guilds | GatewayIntentBits.GuildMessages | GatewayIntentBits.DirectMessages | GatewayIntentBits.MessageContent,
+    // Freeze the exact discovery response. The SDK owns wire protocol and shard lifecycle.
+    const manager = new class extends WebSocketManager {
+      override async fetchGatewayInformation() { return gateway }
+    }({ token: credential, rest: this.clients.rest(config, credential), receiverSignal: failed.signal,
+      intents: GatewayIntentBits.Guilds | GatewayIntentBits.GuildMessages | GatewayIntentBits.DirectMessages | GatewayIntentBits.MessageContent,
       ...(this.egress ? { webSocketAgent: (url: string) => this.egress!.gatewayAgent(url) } : {}),
-      retrieveSessionInfo: id => sessions.has(id) ? sessions.get(id)! : (() => { const saved = readSession(id); sessions.set(id, saved); return saved })(),
-      updateSessionInfo: (id, info) => { sessions.set(id, info); if (info === null && !receiver.closed && !signal.aborted) saveSession(id, null) },
+      retrieveSessionInfo: id => sessions.get(id) ?? null,
+      updateSessionInfo: (id, info) => { sessions.set(id, info); if (info === null && !receiver.signal.aborted) saveSession(id, null) },
       identifyProperties: { os: process.platform, browser: 'AgentMux', device: 'AgentMux' } })
     const finish = (end: ConnectionReceiverEnd) => {
-      if (receiver.closed) return
-      receiver.closed = true; signal.removeEventListener('abort', close)
-      void Promise.resolve(manager.destroy()).catch(() => {})
-      if (owners.get(key) === receiver) { owners.delete(key); this.stores.delete(key) }
+      if (failed.signal.aborted) return
+      signal.removeEventListener('abort', close)
       failed.abort(end)
+      void Promise.resolve(manager.destroy({ code: CloseCodes.Resuming })).finally(release).catch(() => {})
     }
     const close = () => finish({ automatic: false, reason: 'sdk-ended' })
     signal.addEventListener('abort', close, { once: true })
     let gatewayIssue: ConnectionObservation['transport']['reason'] | undefined
-    manager.on(WebSocketShardEvents.Closed, code => {
-      receiver.socketFailed = true
+    const markReady = (shard: number) => { ready.add(shard); if (ready.size === gateway.shards) gatewayIssue = undefined }
+    manager.on(WebSocketShardEvents.Ready, (event, shard) => {
+      if (event.user.id === identity.botId) markReady(shard)
+      else {
+        gatewayIssue = 'platform-rejected'
+        finish({ automatic: false, reason: 'native-rejected' })
+      }
+    })
+    manager.on(WebSocketShardEvents.Resumed, shard => markReady(shard))
+    manager.on(WebSocketShardEvents.Closed, (code, shard) => {
+      if (receiver.signal.aborted) return
+      ready.delete(shard)
       if (!rejectedGateway.has(code)) return
       gatewayIssue = 'platform-rejected'
       input.observeStages?.({ authentication, transport: { state: 'unavailable', reason: gatewayIssue } })
       queueMicrotask(() => finish({ automatic: false, reason: 'native-rejected' }))
     })
-    manager.on(WebSocketShardEvents.Error, () => { receiver.socketFailed = true })
-    manager.on(WebSocketShardEvents.SocketError, error => {
-      receiver.socketFailed = true
+    manager.on(WebSocketShardEvents.Error, (_error, shard) => { ready.delete(shard) })
+    manager.on(WebSocketShardEvents.SocketError, (error, shard) => {
+      if (receiver.signal.aborted) return
+      ready.delete(shard)
       gatewayIssue = transportFailure(error)
       input.observeStages?.({ authentication, transport: { state: 'unavailable', reason: gatewayIssue } })
     })
@@ -167,14 +246,13 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
       const originalSession = sessions.get(shard)
       const previous = tails.get(shard) ?? Promise.resolve()
       const work = previous.then(async () => {
-        if (receiver.closed || signal.aborted) return
-        if (payload.t === 'READY' && payload.d.user.id !== identity.botId) return discordFailure('DISCORD_APPLICATION_MISMATCH')
+        if (receiver.signal.aborted) return
         if (payload.t === 'CHANNEL_UPDATE' || payload.t === 'THREAD_UPDATE') {
           try { if (typeof payload.d.name === 'string' || payload.d.name === null) observeDiscordConversation({ config, storage: storage() }, payload.d); input.metadataChanged?.({ kind: 'conversation', externalConversationId: discordId(payload.d.id) }) } catch { /* Optional rename observations do not gate custody or Agent input. */ }
         }
         if (payload.t === 'INTERACTION_CREATE') {
           let custodyFailed = false
-          try { await handleDiscordInteraction({ config, interaction: payload.d, botId: identity.botId, rest: this.clients.rest(config, credential), signal,
+          try { await handleDiscordInteraction({ config, interaction: payload.d, botId: identity.botId, rest: this.clients.rest(config, credential), signal: receiver.signal,
             ...(input.questionForm ? { questionForm: input.questionForm } : {}),
             callbackObservation: confirmed => { if (!confirmed) receiver.callbackFailure = payload.d.id; else if (receiver.callbackFailure === payload.d.id) receiver.callbackFailure = null },
             receive: async (event, acknowledge) => {
@@ -198,30 +276,24 @@ export class DiscordAdapter implements ConnectionAdapter, IngressAuthenticator {
             observeActor(message.author as APIUser)
           }
         }
-        receiver.socketFailed = false; gatewayIssue = undefined
-        if (originalSession) saveSession(shard, { ...originalSession, sequence: payload.s })
-      }).catch(() => { receiver.socketFailed = true; finish({ automatic: true, reason: 'check-failed' }) })
+        if (!receiver.signal.aborted && originalSession) saveSession(shard, { ...originalSession, sequence: payload.s })
+      }).catch(() => finish({ automatic: true, reason: 'check-failed' }))
       tails.set(shard, work)
     })
     const result: ConnectionIngressReceiver = { close, closed: failed.signal,
-      lifecycle: () => receiver.closed ? { state: 'ended', reason: (failed.signal.reason as ConnectionReceiverEnd).reason }
-        : { state: receiver.socketFailed ? 'recovering' : 'ready' },
-      observation: () => ({ authentication, transport: { state: receiver.closed ? 'unavailable' : receiver.socketFailed ? 'unknown' : 'ready', ...(receiver.socketFailed ? { reason: gatewayIssue ?? 'check-failed' } : {}) },
-        intake: receiver.cursorFailed || receiver.socketFailed || receiver.callbackFailure ? { state: 'unknown', reason: 'check-failed' } : receiver.observed ? { state: 'ready' } : unknown, delivery: unknown }) }
-    let releaseWait = () => {}
+      lifecycle: () => failed.signal.aborted ? { state: 'ended', reason: (failed.signal.reason as ConnectionReceiverEnd).reason }
+        : { state: ready.size === gateway.shards ? 'ready' : 'recovering' },
+      observation: () => ({ authentication, transport: failed.signal.aborted || gatewayIssue ? { state: 'unavailable', reason: gatewayIssue ?? 'check-failed' }
+        : ready.size === gateway.shards ? { state: 'ready' } : { state: 'unknown', reason: 'check-failed' },
+        intake: cursorFailures.size ? { state: 'unknown', reason: 'cursor-unavailable' } : ready.size !== gateway.shards || receiver.callbackFailure ? { state: 'unknown', reason: 'check-failed' } : receiver.observed ? { state: 'ready' } : unknown, delivery: unknown }) }
     try {
-      const ended = new Promise<never>((_, reject) => {
-        const abort = () => reject(new Error('The original Gateway receiver ended before readiness.'))
-        failed.signal.addEventListener('abort', abort, { once: true })
-        releaseWait = () => failed.signal.removeEventListener('abort', abort)
-      })
-      await Promise.race([manager.connect(), ended])
+      await manager.connect()
     } catch (error) {
       if (!signal.aborted && failed.signal.reason?.reason === 'native-rejected') return result
       if (!signal.aborted) input.observeStages?.({ authentication, transport: { state: 'unavailable', reason: gatewayIssue ?? transportFailure(error) } })
       close()
       return discordFailure('DISCORD_RECEIVER_UNAVAILABLE')
-    } finally { releaseWait() }
+    }
     return result
   }
 }
