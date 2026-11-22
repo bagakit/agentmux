@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { durableWriteFile, recoveryDigest } from '@agentmux/core'
 import { DatabaseSync } from 'node:sqlite'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
+import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import type { WorkbenchInputQueueChange } from '../src/shared/workbench-user-state'
 
 const roots: string[] = []
@@ -229,6 +230,35 @@ describe('Main-owned Desktop user state', () => {
     expect((await readDocument(owner)).state.agentComposerDrafts['original-region']).toBe('Foreign author')
     expect(owner.observe()).toMatchObject({ availability: 'unconfirmed', contentDigest: null, lastConfirmedWrite: receipt })
     await expect(owner.write(original)).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+  })
+
+  it('keeps saving the original SQLite draft after a filesystem timestamp change', async () => {
+    const { path } = await fixture(), owner = new WorkbenchUserStateStore(path)
+    const original = value('Before metadata change'), edited = value('Original draft after editing')
+    await owner.write(original)
+    const before = await readFile(owner.databasePath)
+    await utimes(owner.databasePath, 1, 1)
+    expect(await readFile(owner.databasePath)).toEqual(before)
+    expect(await readDocument(owner)).toEqual(decoded(original))
+    const write = await owner.write(edited).catch(error => ({ issue: String(error) }))
+    expect(write).toMatchObject({ diskDurability: 'confirmed' })
+    expect(decoded((await child([path, 'read'])).result)).toEqual(decoded(edited))
+  }, 40_000)
+
+  it('rejects a competing SQLite commit made between opening the database and entering the writer transaction', async () => {
+    const { path } = await fixture(), owner = new WorkbenchUserStateStore(path)
+    await owner.write(value('Original draft'))
+    const write = WorkbenchUserDatabase.prototype.write
+    vi.spyOn(WorkbenchUserDatabase.prototype, 'write').mockImplementationOnce(async function (this: WorkbenchUserDatabase, ...args) {
+      const competing = new DatabaseSync(this.path)
+      try {
+        competing.prepare("UPDATE document_rows SET body = ? WHERE scope = 'agentComposerDrafts' AND name = 'original-region'").run(JSON.stringify('Competing edit'))
+      } finally { competing.close() }
+      return write.apply(this, args)
+    })
+    await expect(owner.write(value('Stale edit'))).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    await expect(owner.write(value('Another stale edit'))).rejects.toMatchObject({ code: 'WORKBENCH_USER_DATABASE_CHANGED' })
+    expect((await readDocument(owner)).state.agentComposerDrafts['original-region']).toBe('Competing edit')
   })
 
   it('keeps original user data available when its diagnostic sidecar is malformed', async () => {
