@@ -351,6 +351,74 @@ describe('Goal plan graph', () => {
     expect(detail.querySelector('time')?.dateTime).toBe(new Date(alignment.confirmedAt!).toISOString())
   })
 
+  it('renders zero-span single-step confirmation and start as structured receipt rails without an empty axis', async () => {
+    const person = { kind: 'user' as const, id: 'person-confirming' }
+    seed(goal({
+      alignment: { ...alignment, confirmedAt: 100_000, confirmedBy: person },
+      dispatches: [{
+        operationId: 'single-start', stage: 'confirmed', execution: 'finite', prompt: 'Complete one step',
+        agentSessionId: 'worker-api', hostId: 'local', runId: 'run-1', preparedAt: 100_000,
+        receipt: { kind: 'core-prompt', itemId: 'prompt-1', createdAt: 100_000 },
+      }],
+    }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    expect(timeline.classList.contains('goal-execution-time--receipts')).toBe(true)
+    expect(timeline.querySelector('.goal-execution-time__axis')).toBeNull()
+    expect([...timeline.querySelectorAll<HTMLElement>('.goal-execution-time__receipt-group')].map(el => el.dataset.goalTimeRow)).toEqual([
+      'goal-participation', 'start:single-start',
+    ])
+    const confirmation = timeline.querySelector<HTMLButtonElement>('[data-goal-time-event="Goal confirmed"]')!
+    expect(confirmation.dataset.goalTimeKind).toBe('confirmation')
+    expect(confirmation.dataset.goalTimeParticipant).toBe('user')
+    expect(confirmation.textContent).toContain('Proposal revision 1 confirmed')
+    await act(async () => confirmation.click())
+    expect(timeline.querySelector('.goal-execution-time__detail')?.textContent).toContain('User person-confirming')
+  })
+
+  it('renders Gantt window span, outcome-colored receipt rails, semantic milestone kinds, and inline tags without fabricating live bars', async () => {
+    const apiAttempt = attempt('api', {
+      preparedAt: 100_000, linkedAt: 130_000,
+      report: {
+        operationId: 'r-api', replyMessageId: 'reply-api', authorAgentSessionId: 'worker-api', submittedAt: 220_000,
+        grounding: { alignmentRevision: 1, summary: 'Delivered api', checks: [{ criterionId: 'api', outcome: 'met', evidence: ['log:1'], note: '' }] },
+      },
+    })
+    const docsAttempt = attempt('docs', {
+      preparedAt: 160_000, linkedAt: 190_000,
+      report: {
+        operationId: 'r-docs', replyMessageId: 'reply-docs', authorAgentSessionId: 'worker-docs', submittedAt: 280_000,
+        grounding: { alignmentRevision: 1, summary: 'Delivered docs', checks: [{ criterionId: 'api', outcome: 'met', evidence: ['log:2'], note: '' }] },
+      },
+    })
+    const reviewPass = { ...pass('api'), reviewedAt: 400_000 }
+    const reviewChanges = { ...pass('docs'), verdict: 'changes' as const, reviewedAt: 360_000 }
+    seed(goal({
+      alignment: { ...alignment, confirmedAt: 100_000 },
+      plan: plan(nodes, [reviewPass, reviewChanges]),
+      delegations: [apiAttempt, docsAttempt],
+    }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    expect(timeline.querySelector('[data-goal-time-span]')?.textContent).toBe('5m00s span')
+    const apiRow = timeline.querySelector<HTMLElement>('[data-goal-time-row="d-api"]')!
+    expect(apiRow.querySelector('.goal-execution-time__live')).toBeNull()
+    expect(apiRow.querySelector('.goal-execution-time__span')?.getAttribute('data-goal-time-outcome')).toBe('pass')
+    expect([...apiRow.querySelectorAll<HTMLButtonElement>('[data-goal-time-event]')].map(el => [el.dataset.goalTimeEvent, el.dataset.goalTimeKind])).toEqual([
+      ['Delegation prepared', 'receipt'],
+      ['Original dispatch linked', 'receipt'],
+      ['Report recorded', 'report'],
+      ['Review passed', 'pass'],
+    ])
+    const apiTag = apiRow.querySelector<HTMLElement>('.goal-execution-time__tag')!
+    expect(apiTag.textContent).toBe('Review passed')
+    expect(apiTag.dataset.goalTimeKind).toBe('pass')
+    expect(apiTag.dataset.goalTimeSide).toBe('left')
+    const docsRow = timeline.querySelector<HTMLElement>('[data-goal-time-row="d-docs"]')!
+    expect(docsRow.querySelector('.goal-execution-time__span')?.getAttribute('data-goal-time-outcome')).toBe('changes')
+    expect(docsRow.querySelector('[data-goal-time-event="Changes requested"]')?.getAttribute('data-goal-time-kind')).toBe('changes')
+  })
+
   it('takes the reader to the original Supervisor rail with keyboard focus and keeps one original discussion action', async () => {
     seed(goal({}))
     await dom.render(<GlobalBoardSurface />)
