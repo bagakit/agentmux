@@ -61,7 +61,8 @@ type LoadedBatch = { rows: ConversationSourceRecord[]; batch: Batch; nativePage?
 const LIVE_SPAN_RECORDS = 100
 type CompleteUnit = { event: ConversationEvent; records: ConversationSourceRecord[] }
 type RelativeFrame = { update: ConversationRelativeUpdate; items: (ConversationUnit | ConversationBaseRange)[] }
-type Snapshot = { rows: ConversationSourceRecord[]; batch: Batch; units: CompleteUnit[]; deferredUnits?: ConversationUnit[]; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
+type Snapshot = { rows: ConversationSourceRecord[]; batch: Batch; units: CompleteUnit[]; deferredUnits?: ConversationUnit[];
+  pendingFragment?: { unit: ConversationUnit; bytes: Buffer }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; relative?: RelativeFrame;
   requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationSourceRecord[]; navigation: ReturnType<typeof historyNavigation> }
 /** Accepted source position. The view's lookup borrows the ID and witness of its measured history page. */
@@ -1139,9 +1140,13 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       }
       if (!offset) {
         const whole: ConversationUnitEntry = { kind: 'item', item: unit }, size = entryBytes(whole)
-        if (fits(size, index + 1, 0)) { append(whole, size); index++; continue }
+        if (fits(size, index + 1, 0)) {
+          if (snapshot.pendingFragment?.unit === unit) delete snapshot.pendingFragment
+          append(whole, size); index++; continue
+        }
       }
-      const buffer = Buffer.from(JSON.stringify(unit))
+      const pending = snapshot.pendingFragment?.unit === unit ? snapshot.pendingFragment : undefined
+      const buffer = pending?.bytes ?? Buffer.from(JSON.stringify(unit))
       // Hex and base64 are JSON-safe ASCII. A fixed-width digest and an empty
       // payload measure the header once; only the admitted fragment needs bytes.
       const fragment: ConversationUnitEntry = { kind: 'fragment', itemId: unit.event.id, encoding: 'json-utf8-base64', sha256: FRAGMENT_DIGEST_PLACEHOLDER, offsetBytes: offset, totalBytes: buffer.length, dataBase64: '' }
@@ -1158,7 +1163,10 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       wireDigests.set(unit, sha256)
       append({ ...fragment, sha256, dataBase64: buffer.subarray(offset, offset + low).toString('base64') }, fragmentBytes(low))
       offset += low
-      if (offset === buffer.length) { index++; offset = 0 }
+      if (offset === buffer.length) {
+        if (pending) delete snapshot.pendingFragment
+        index++; offset = 0
+      } else if (!pending) snapshot.pendingFragment = { unit, bytes: buffer }
       break
     }
     const page = result(index, offset)
