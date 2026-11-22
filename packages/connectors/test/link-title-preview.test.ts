@@ -10,6 +10,8 @@ import type { LinkPreviewInput } from '@agentmux/core/connections'
 import { ConnectionHost } from '../src/connection-host.js'
 import { createFeishuLinkPreview } from '../src/adapters/feishu/link-preview.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
+import { registerConnectorIpc } from '../../../apps/desktop/src/main/connector-ipc.js'
+import type { ConnectionHostIpc } from '../../../apps/desktop/src/main/connection-host-ipc.js'
 
 const wiki = 'https://team.feishu.cn/wiki/NodeA'
 const docx = 'https://team.feishu.cn/docx/DocA?tab=one#heading'
@@ -117,6 +119,32 @@ it('the compiled connection CLI selects the original Host and returns the author
   expect(result.code, result.stderr + result.stdout).toBe(0)
   expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, operation: 'connection.link-preview',
     result: { state: 'title', url: wiki, title: 'Review notes' } })
+})
+
+it('the Desktop IPC entry keeps the authorized title on its exact local Host', async () => {
+  const f = await original()
+  const target = { hostId: 'local', runtimeId: f.runtimeFence.runtimeId }
+  const runtime: ConnectionHostIpc = {
+    connectionHostingTarget: vi.fn(async () => target),
+    watchConnectionMetadata: vi.fn(),
+    callConnectionHost: async (original, method, input) => {
+      expect(original).toEqual(target)
+      expect(method).toBe('connection.link-preview')
+      return await f.call(input as LinkPreviewInput) as never
+    }
+  }
+  const handlers = new Map<string, (...args: any[]) => Promise<unknown>>()
+  const ipc = registerConnectorIpc({ runtime, handleWithEvent: (channel, handler) => { handlers.set(channel, handler) },
+    metadata: { observation() {}, publish() {} } })
+  cleanup.push(ipc.dispose)
+  const originalTarget = await handlers.get('connections:hostingTarget')!({}, 'local')
+  expect(originalTarget).toEqual(target)
+  const readTitle = () => handlers.get('connections:call')!({}, 'connection.link-preview', read(wiki), originalTarget)
+  expect(await readTitle()).toMatchObject({ ok: true, value: { state: 'unavailable', issue: 'disabled' } })
+  expect(f.native).not.toHaveBeenCalled()
+  await f.authorize()
+  expect(await readTitle()).toMatchObject({ ok: true, value: { state: 'title', url: wiki, title: 'Review notes' } })
+  expect(f.native).toHaveBeenCalledTimes(4)
 })
 
 it('discards a native title that arrives after disabling and coalesces the same original subject', async () => {
