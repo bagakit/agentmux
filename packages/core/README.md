@@ -341,6 +341,8 @@ await client.dispose()
 
 `connectHostedAgentMux({ rpc, waitForReady: false })` 在后台观察完整目录，准确读取不等待目录；`connectRelayHostedClient({ ...options, waitForReady: false })` 还会先完成原加密 hello、Host 核对与控制 owner 确认，再返回同一个 client。省略该选项时仍等待完整目录。`sessionObservation()` 返回 `state: 'unconfirmed' | 'ready' | 'unavailable'`、`hasSnapshot` 及失败时的 `diagnostic`；`onStatusEvent` / `onEvent` 的 `session-observation-state` 是本地 SDK 观察，不是新的 RPC 或 Run 状态。尚无完整快照时，`agentSessions()`、`catalog()` 与 `providers.catalog()` 抛出 `HOSTED_SESSION_OBSERVATION_UNCONFIRMED`，不能把它当作空目录；已有快照丢流则保留原缓存。`connect()` 可重试目录观察，目录失败不撤销准确控制能力，也不会重放输入。
 
+已配对客户端使用 `openRelayHostedWorkface({ offer, savedOffers, keyPair, signal })` 打开原设备工作面。`offer` 是首选，`savedOffers` 按顺序补充独立保存的同设备连接。每项沿自身定义校验，须匹配首选的原服务标识和公钥。返回值中的 `relay` 来自已核验首份工作面状态的实际承载，`failures` 中编号 `0` 对应首选，其后依次对应传入的保存项。保留该 Hosted client 即可使用其原候选续读和重试。
+
 连接中断时，Session、Tab、Region、布局和未发出的输入保持原身份。缓存只代表最后一次观察，服务窗说明失败的步骤与恢复动作；只有 Core 明确确认 Session 已终结，才允许移除对应的投影，观察结果为 unknown / unavailable 时保留原工作面。Owner 重启时用原持久目录恢复 Session，再附着到同一个 ctxmux Run；Provider 原生 Resume 保持 Session ID，并创建带 provenance 的新 Run。
 
 ## Notebook 目录 API 与 CLI
