@@ -912,17 +912,9 @@ export class AgentMuxRpcService {
     return (await client.readAgentSessions()).filter(session => session.hostId === (client.forwardRpc ? 'local' : hostId))
   }
   private async owner(id: string, exactOnly = false, hostId?: string, read: InputIntakeRead = operation => operation()) {
-    const clients = (await this.clients()).filter(scope => hostId === undefined || scope.hostId === hostId)
-    const known = clients.filter(({ client }) => {
-      if (this.endpointUnverified(client)) return false
-      // This synchronous exact cache lookup only narrows the route. Durable point
-      // reads below retain authority; enumerating its whole cache would multiply batch cost.
-      try { return client.agentSession(id).agentSessionId === id }
-      catch { return false /* A cache observation cannot gate the original durable point read below. */ }
-    })
-    // Known exact targets do not wait for unrelated endpoint discovery. Authorization
-    // and Session binding still come from this original owner's durable Store below.
-    const scopes = known.length === 1 ? known : clients
+    // A Session ID is unique within its Host. Only an explicit route can narrow
+    // the durable point reads needed to detect duplicate identities across Hosts.
+    const scopes = (await this.clients(hostId)).filter(scope => hostId === undefined || scope.hostId === hostId)
     const exact = await Promise.allSettled(scopes.map(async scope => {
       if (this.endpointUnverified(scope.client)) throw new AgentMuxError('The exact Session owner is unverified.', 'RUNTIME_UNAVAILABLE')
       const session = await read(() => scope.client.readAgentSession(id))
