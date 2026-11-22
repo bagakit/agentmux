@@ -1,5 +1,7 @@
 import { parseAgentTakeoverCancellationResult, type AgentTakeoverCancellationInput, type AgentTakeoverCancellationResult } from '@agentmux/core/agent-takeover'
 import { api } from './api'
+import type { TakeoverSource } from './session-takeover'
+import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { agentOperationKey, isDurableTakeoverCancellation, withoutCancellationFeedback, type AgentOperationFeedback, type TakeoverCancellation } from './agent-operation'
 import { checkpointAgentOperations, currentCoreSpatialGraph, useAppStore } from '../store'
 
@@ -37,24 +39,51 @@ export class TakeoverCancellationOwnerUnconfirmed extends Error {
   }
 }
 
-async function originalCancellationInput(operation: Takeover): Promise<AgentTakeoverCancellationInput> {
-  const request = operation.takeoverSource.coreRequest
-  if (!request || request.operationId !== operation.operationId || request.content.kind !== 'takeover-agent')
-    throw new Error('原接手请求不完整，无法定位取消。可以检查原操作。')
-  const expectedRuntimeId = operation.takeoverSource.coreRuntimeId ?? operation.report?.agent?.takeover?.destination.owner.runtimeId ?? await api.spatial.owner()
-    .then(({ owner }) => owner.runtimeId)
-    .catch(cause => { throw new TakeoverCancellationOwnerUnconfirmed(cause) })
-  // The persisted original request can find the same cancellation after a failed client save.
+function knownTakeoverRuntime(source: TakeoverSource, report?: AgentMuxSpaceMutationReport): string | undefined {
+  const id = source.coreRequest?.operationId
+  return source.coreRuntimeId ?? (id && report?.requestId === id && report.agent?.createOperationId === id
+    ? report.agent.takeover?.destination.owner.runtimeId : undefined)
+}
+
+async function cancellationInput(request: AgentTakeoverCancellationInput['request'], expectedRuntimeId: string): Promise<AgentTakeoverCancellationInput> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(request.operationId))
   const operationId = 'cancel-takeover:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
   return { expectedRuntimeId, operationId, request: structuredClone(request) }
+}
+
+/** The candidate owner can qualify a legacy write only by inspecting the complete original request. */
+async function legacyCancellationInput(request: AgentTakeoverCancellationInput['request'], inspectOnly: boolean) {
+  const { owner } = await api.spatial.owner()
+  const input = await cancellationInput(request, owner.runtimeId)
+  if (inspectOnly) return input
+  // Core checks the frozen request digest before returning its reserved address, even before Agent creation.
+  const result = parseAgentTakeoverCancellationResult(await api.sessions.takeoverCancelInspect(input), input)
+  if (result.to || result.cancellationAdmission === 'observed' || result.outcome !== 'unconfirmed') return input
+  throw new Error('The original Takeover admission owner is unconfirmed. Reconnect to the original Core and check this request again. Your Agent and work are retained.')
+}
+
+export async function retainedTakeoverRuntime(source: TakeoverSource, report?: AgentMuxSpaceMutationReport): Promise<string> {
+  const known = knownTakeoverRuntime(source, report)
+  if (known) return known
+  const request = source.coreRequest
+  if (!request || request.content.kind !== 'takeover-agent') throw new Error('The original Takeover request is unavailable.')
+  return (await legacyCancellationInput(request, false)).expectedRuntimeId
+}
+
+async function originalCancellationInput(operation: Takeover, inspectOnly = false): Promise<AgentTakeoverCancellationInput> {
+  const source = operation.takeoverSource, request = source.coreRequest
+  if (!request || request.operationId !== operation.operationId || request.content.kind !== 'takeover-agent')
+    throw new Error('原接手请求不完整，无法定位取消。可以检查原操作。')
+  const known = knownTakeoverRuntime(source, operation.report)
+  try { return known ? await cancellationInput(request, known) : await legacyCancellationInput(request, inspectOnly) }
+  catch (cause) { throw new TakeoverCancellationOwnerUnconfirmed(cause) }
 }
 
 /** An explicit Check can locate the same original cancellation even if Desktop did not save its projection. */
 export async function recoverTakeoverCancellation(operation: Takeover): Promise<boolean> {
   if (!operation.takeoverSource.coreRequest || operation.cancellation) return false
   try {
-    const input = await originalCancellationInput(operation)
+    const input = await originalCancellationInput(operation, true)
     const result = parseAgentTakeoverCancellationResult(await api.sessions.takeoverCancelInspect(input), input)
     // An unrecorded or unqualified read does not create a cancellation locally.
     if (result.cancellationAdmission !== 'observed' && result.outcome === 'unconfirmed') return false

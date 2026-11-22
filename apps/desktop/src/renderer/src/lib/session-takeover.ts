@@ -10,6 +10,7 @@ import type { OpenHttpLinkOrigin } from './open-destination'
 import { checkpointAgentOperations, checkpointSpatialWorkbench, currentCoreSpatialGraph, currentDisplayNameRevision, useAppStore } from '../store'
 import { spatialCatalog } from './space-agent-control'
 import { api } from './api'
+import { retainedTakeoverRuntime } from './session-takeover-cancellation'
 import { requireAgentNewTabDestination, type AgentNewTabDestination } from './agent-new-tab-destination'
 import { beginAgentOperation, retainTakeoverRequest, updateAgentOperation, settleAgentCreation, type AgentOperationFeedback } from './agent-operation-feedback'
 import { agentOperationKey, agentOperationsForSubject } from './agent-operation'
@@ -416,7 +417,6 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
       prepared.launch.displayWorkspaceId !== destination.displayWorkspaceId || prepared.launch.groupId !== destination.groupId))
       throw new Error('The original Mote or Executor choice changed. The created Mote is retained.')
     const original = await originalTakeoverSource(source)
-    coreRuntimeId = (await api.spatial.owner(coreRuntimeId)).owner.runtimeId
     if (!current()) throw new Error('The original Takeover choice was closed before submission.')
     const originals = new Map(agentOperationsForSubject(useAppStore.getState().agentOperations, { hostId: source.hostId!,
       agentSessionId: original.agentSessionId, regionId: source.origin.regionId }).map(item => [item.operationId, item]))
@@ -434,8 +434,9 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     } while (held)
     if (held?.kind === 'takeover' && held.takeoverSource.coreRequest) {
       request = held.takeoverSource.coreRequest
-      coreRuntimeId = held.takeoverSource.coreRuntimeId ?? held.report?.agent?.takeover?.destination.owner.runtimeId
+      coreRuntimeId = await retainedTakeoverRuntime(held.takeoverSource, held.report)
     } else {
+      coreRuntimeId = (await api.spatial.owner(coreRuntimeId)).owner.runtimeId
       request = { operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: original } }
       if (originalClub && destination.spaceId && !predecessor) {
         const target = { spaceId: destination.spaceId, zoneId: destination.zoneId, expectedResource: originalClub.expectedResource }
@@ -455,6 +456,7 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     takeoverSource: frozen, subject: { hostId: source.hostId!, agentSessionId: request.content.kind === 'takeover-agent' ? request.content.source.agentSessionId : source.agentSessionId,
       regionId: source.origin.regionId } })
   if (reference.kind !== 'takeover') throw new Error('The retained operation belongs to another action.')
+  frozen.coreRuntimeId ??= await retainedTakeoverRuntime(reference.takeoverSource, reference.report)
   const operation = retainTakeoverRequest(reference, frozen)
   if (operation.cancellation) throw new Error('The original Takeover has a retained cancellation. Inspect its result; do not continue that original request.')
   // Reopening an exact completed or retired intent reads that result before the surface yields.
