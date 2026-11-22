@@ -104,6 +104,26 @@ it('finds across inline Markdown in the original Activity body, preserving text 
   expect(viewport.scrollTop).toBe(27)
 })
 
+it('reveals the original match below the sticky reading ruler', async () => {
+  await render(activity([item('one', 'one unique match')]))
+  const viewport = host.querySelector<HTMLElement>('.activity-feed')!
+  const ruler = host.querySelector<HTMLElement>('.activity-ruler')!
+  expect(ruler).toBeTruthy()
+  viewport.style.scrollPaddingTop = '81px'
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 34, 332, 300))
+  await click(button('Find in loaded conversation'))
+  await query('unique')
+  const range = current()!
+  expect(range.toString()).toBe('unique')
+  viewport.scrollTop = 200
+  vi.spyOn(range, 'getBoundingClientRect').mockImplementation(() => new DOMRect(20, 242 - viewport.scrollTop, 52, 14))
+  await click(button('Next match'))
+  expect(viewport.scrollTop).toBe(119)
+  expect(range.getBoundingClientRect().top).toBe(34 + 81 + 8)
+  await click(button('Next match'))
+  expect(viewport.scrollTop).toBe(119)
+})
+
 it('reaches the original Markdown file preview, keeps exact links and returns to the actual shortcut opener', async () => {
   const open = vi.fn()
   await render(file(undefined, undefined, true, open))
