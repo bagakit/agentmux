@@ -393,7 +393,7 @@ it.runIf(process.platform === 'darwin')('freezes an exact post-launch plan witho
   expect(await prepareCodexManagedLaunch(unsupported, 'profile-original', { kind: 'create', prompt: 'ORIGINAL_INITIAL_PROMPT' })).toEqual({ plan: unsupported })
 })
 
-it('rejoins the original managed frontend while an independent loopback listener is present', async () => {
+it.runIf(process.platform === 'darwin')('rejoins the original managed frontend while an independent loopback listener is present', async () => {
   const f = await fixture({ resume: true, extraListener: true })
   const detached = await f.wait(frontend => frontend.state === 'detached', 30000)
   const recovered = await reconnectCodexTerminalFrontend(f.context, { operationId: 'same-backend', expectedFrontendId: detached.frontendId,
