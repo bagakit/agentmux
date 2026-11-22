@@ -1254,6 +1254,7 @@ export type SessionHistorySourceObservation = {
 
 export type ProviderCatalogObservation = {
   catalog: AgentCatalogEntry[]
+  catalogsByHost: Record<string, AgentCatalogEntry[]>
   warnings: RuntimeEndpointWarning[]
 }
 

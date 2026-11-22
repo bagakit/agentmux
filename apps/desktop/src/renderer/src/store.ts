@@ -1355,6 +1355,7 @@ export type AppState = GitReadingActions & {
   config: AppConfig | null
   providerCatalog: AgentCatalogEntry[]
   sessions: SessionSnapshot[]
+  providerCatalogsByHost: ProviderCatalogObservation['catalogsByHost']
   sessionNameMetadata: SessionNameMetadata
   sessionNameMetadataWarning: RuntimeSnapshot['sessionNameMetadataWarning'] | null
   /** Recovery candidates surfaced by Runtime reconciliation for launcher Resume. */
@@ -4185,11 +4186,11 @@ function isProviderCatalogWarning(warning: RuntimeEndpointWarning): boolean {
   return warning.scope === 'observation' && warning.step === PROVIDER_CATALOG_STEP
 }
 
-function settleStartupProviderCatalog(catalog: AppState['providerCatalog'], warnings: RuntimeEndpointWarning[]): void {
+function settleStartupProviderCatalog({ catalog, catalogsByHost, warnings }: ProviderCatalogObservation): void {
   startupProviderReceiptRevision++
   useAppStore.setState(state => {
     const notice = state.errorNoticeContext, producer = notice?.startupProviderCatalog
-    const observed = { providerCatalog: catalog, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings, PROVIDER_CATALOG_STEP, warnings) }
+    const observed = { providerCatalog: catalog, providerCatalogsByHost: catalogsByHost, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings, PROVIDER_CATALOG_STEP, warnings) }
     if (!notice || !producer) return observed
     const original = notice.startupSessionSnapshot?.remainingMessage ?? state.error
     // This exact producer is recorded at initialization. Never use text matching
@@ -4244,7 +4245,7 @@ function readStartupProviderCatalog(initial = false): void {
           continue
         }
         if (startupProviderRead !== read) return
-        settleStartupProviderCatalog(observed.catalog, observed.warnings)
+        settleStartupProviderCatalog(observed)
         if (!observed.warnings.length) {
           read.recheck = false
           return
@@ -7248,6 +7249,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   savingDocuments: {},
   documentRevealTargets: {},
   noteBlockSelections: {},
+  providerCatalogsByHost: {},
   noteCanvasLayouts: {}, noteCanvasSaveIssues: {},
   setNoteBlockSelection(presentation, target) {
     const state = get(), reference = presentation.reference

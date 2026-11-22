@@ -846,7 +846,7 @@ export class RuntimeController {
         connected = true
         if (this.hosts.get(hostId) !== host) throw new AgentMuxError('The execution Host changed while reading its Provider catalog.', 'EXECUTOR_HOST_CHANGED')
         this.observationWarnings.delete(JSON.stringify([hostId, step]))
-        return entries
+        return { hostId, entries }
       } catch (error) {
         const warning = observationWarning(hostId, step, error, connected)
         warnings.set(hostId, warning)
@@ -866,13 +866,15 @@ export class RuntimeController {
     }
     const catalog = new Map<string, AgentCatalogEntry>()
     for (const result of current) {
+    const catalogsByHost: Record<string, AgentCatalogEntry[]> = Object.create(null)
       if (result.status !== 'fulfilled') continue
-      for (const entry of result.value) {
+      catalogsByHost[result.value.hostId] = result.value.entries
+      for (const entry of result.value.entries) {
         if (!catalog.has(entry.id)) catalog.set(entry.id, entry)
       }
     }
     const entries = [...catalog.values()]
-    return options?.observation ? { catalog: entries, warnings: [...warnings.values()] } : entries
+    return options?.observation ? { catalog: entries, catalogsByHost, warnings: [...warnings.values()] } : entries
   }
 
   async discoverExecutors(hostId: string, options?: { refresh?: boolean }): Promise<import('../shared/contracts.js').HostExecutorInventory> {

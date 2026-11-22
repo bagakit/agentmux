@@ -203,7 +203,6 @@ export function NewTabSurface({
   const config = useAppStore((state) => state.config)
   // One resolver owns hero art; the stylesheet only places whatever image this surface is given.
   const launcherHero = resolveBrandHero('banner', config?.appearance.appIcon, config !== null).art
-  const providerCatalog = useAppStore((state) => state.providerCatalog)
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId)
   const tabWorkspaceId = useAppStore((state) => tabId ? state.tabs[tabId]?.workspaceId : undefined)
   const launcherWorkspaceId = useAppStore(state => {
@@ -260,6 +259,7 @@ export function NewTabSurface({
   const splitWorkspaceSupported = Boolean(workspace && agentWorkspace && !isScratchWorkspaceId(workspace.id) && !isScratchWorkspaceId(agentWorkspace.id))
   const splitProjectUnsupported = Boolean(workspace && isScratchWorkspaceId(workspace.id) || agentWorkspace && isScratchWorkspaceId(agentWorkspace.id))
   const agentHost = agentWorkspace ? config?.hosts.find(candidate => candidate.id === agentWorkspace.hostId) : undefined
+  const providerCatalog = useAppStore(state => agentHost ? state.providerCatalogsByHost?.[agentHost.id] : undefined)
   const usesHostInventory = !sourceMode && (splitExecution || agentHost?.kind === 'ssh')
   const inventory = useAppStore(state => agentWorkspace ? state.hostExecutorInventories[agentWorkspace.hostId] : undefined)
   const displayedExecutorId = sourceMode ? sourceLauncher.executorId ?? ''
@@ -362,10 +362,10 @@ export function NewTabSurface({
   useEffect(() => { setFileReferencesOpen(false) }, [toolsScope, motionActive])
   const feedback = useComposerFeedback(toolsScope)
   const completion = useComposerCandidates({ scope: toolsScope, active: !sourceMode && motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: workspace, runtimeWorkspace: agentWorkspace,
-    providerId: selectedProviderId, commands: sourceMode ? [] : providerCatalog.find(entry => entry.id === selectedProviderId)?.composer?.commands ?? [], insertion: insertionRef })
+    providerId: selectedProviderId, commands: sourceMode ? [] : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands ?? [], insertion: insertionRef })
   const launchOptions = useMemo(
     () => sourceMode ? sourceLauncher.selected?.launchOptions ?? [] : executorLaunchOptions(
-      providerCatalog.find((entry) => entry.id === selectedProviderId)?.launchOptions ?? [], terminalOnly),
+      providerCatalog?.find((entry) => entry.id === selectedProviderId)?.launchOptions ?? [], terminalOnly),
     [sourceMode, sourceLauncher.selected, providerCatalog, selectedProviderId, terminalOnly]
   )
   const launchOptionSelection = useMemo(() => {

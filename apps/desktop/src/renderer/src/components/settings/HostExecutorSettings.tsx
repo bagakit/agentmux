@@ -53,7 +53,8 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
   const [hostId, setHostId] = useState(() => destination?.hostId ?? config.workspaces.find(workspace => workspace.id === useAppStore.getState().activeWorkspaceId)?.hostId ?? config.hosts[0]?.id ?? '')
   const inventory = useAppStore(state => state.hostExecutorInventories[hostId])
   const detect = useAppStore(state => state.discoverHostExecutors)
-  const providers = useAppStore(state => state.providerCatalog)
+  const hostProviders = useAppStore(state => state.providerCatalogsByHost?.[hostId])
+  const providers = hostProviders ?? []
   const [selected, setSelected] = useState<string | null>(destination?.executorId ?? null)
   const [query, setQuery] = useState('')
   const [providerFilter, setProviderFilter] = useState(destination?.providerId)

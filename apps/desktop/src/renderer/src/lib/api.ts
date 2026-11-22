@@ -401,7 +401,7 @@ async function mockProviderCatalog(options?: { observation: true }): Promise<Age
     hookStrategy: { kind: 'native', installation: 'explicit-managed' }, resumeStrategy: { kind: 'provider-native', locator: 'session-id' },
     acpStrategy: { kind: 'none' }, capabilities: mockStructuredCapabilities, launchOptions: mockProviderLaunchOptions(id)
   }))
-  return options?.observation ? { catalog, warnings: [] } : catalog
+  return options?.observation ? { catalog, catalogsByHost: Object.fromEntries(mockConfig.hosts.map(host => [host.id, catalog])), warnings: [] } : catalog
 }
 async function mockHistorySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
 async function mockHistorySources(): Promise<AgentSessionHistoryDescriptor[]>
