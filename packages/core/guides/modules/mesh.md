@@ -44,6 +44,12 @@ paths. Other Core services and original Sessions remain usable. The existing exp
 gateway file remains its original source until an explicit managed configuration
 adopts a saved revision; reading settings does not import or rewrite that file.
 
+When present, `network.publishedNodes` describes original Nodes that opted to publish
+their name or approximate location. Each entry keeps its original peer and the peer
+through which the observation arrived. It may be available before this Core has an
+endpoint path. Device access, owner settings and membership keep their original
+approval boundaries.
+
 `role` is `disabled`, outbound `participant`, or accepting `gateway`. Configuration
 uses explicit network/member public-key pins and peer dial endpoints. Its authored
 `advertisedIngress` is client-facing and is separate from bind and peer addresses.

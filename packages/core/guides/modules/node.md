@@ -27,8 +27,10 @@ Private owner measurements, trust and keys keep their separate permissions.
 
 Read the complete private policy before saving and preserve its allowed/denied/default
 paths. Published roots do not represent that complete policy. Policy is
-{alias,shareResources,allowedPaths,deniedPaths,defaultPath,mapLocation?}. Alias may be empty; a declared
-alias is one lowercase DNS label. Owner paths are literal absolute paths. The default
+{alias,displayName?,shareMeshProfile?,shareResources,allowedPaths,deniedPaths,defaultPath,mapLocation?}. Alias may be empty; a declared
+alias is one lowercase DNS label. The optional display name preserves case and spelling. An explicit empty value clears the name.
+Enable `shareMeshProfile` to announce its name and coarse location to admitted Mesh peers, independently of device access.
+Owner paths are literal absolute paths. The default
 path is navigation, not an Agent working-directory change or an OS sandbox.
 
 Configure carries expectedRevision and an explicit operationId. Keep that original ID
