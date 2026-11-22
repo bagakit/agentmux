@@ -38,7 +38,7 @@ export type GoalProgressOwner = {
 /** In-process producer context for the original managed schedule. Public schedule.create cannot set it. */
 type ScheduleOwnerContext = ScheduleCallContext & { managedScheduleNote?: string }
 type MoteWorkOwner = {
-  withRole?: ReturnType<typeof createHostMoteMainReader>['withRole']
+  withRole: ReturnType<typeof createHostMoteMainReader>['withRole']
   dispatch(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, body: string, occurrence: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }>
   readHistory(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, query: ScheduleHistoryQuery, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading>
   owns(mote: MotePreferencesTarget, caller: NonNullable<AgentMuxRpcCallContext['caller']>): Promise<boolean>
@@ -1080,8 +1080,7 @@ export class ContinuousProgressLoopManager {
         ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}),
         ...(subscription ? { subscription } : {}) })
     }
-    const saved = context?.caller && this.moteWorkOwner?.withRole
-      ? await this.moteWorkOwner.withRole(work.mote, commit) : await commit()
+    const saved = context?.caller ? await this.moteWorkOwner!.withRole(work.mote, commit) : await commit()
     return { ...scope, schedule: await this.confirmScheduleSnapshot(saved.loopId) }
   }
 
