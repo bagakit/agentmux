@@ -94,7 +94,7 @@ const Hit = memo(function Hit({ hit, query, scoped, open, onExpand, active }: { 
   </div> : null}
  </details>
 })
-export function FocusHistorySearch({ search, active = true, onClose }: { active?: boolean; search: ReturnType<typeof useFocusHistorySearch>; onClose(): void }) {
+export function FocusHistorySearch({ search, active = true, embedded = false, onClose }: { active?: boolean; embedded?: boolean; search: ReturnType<typeof useFocusHistorySearch>; onClose(): void }) {
  const { result } = search
  const heading = useRef<HTMLElement>(null)
  const open = Boolean(result)
@@ -105,7 +105,7 @@ export function FocusHistorySearch({ search, active = true, onClose }: { active?
  const coverage = !result.confirmed ? 'source coverage unconfirmed' : result.remaining
   ? `${result.remaining} source ${result.remaining === 1 ? 'stream' : 'streams'} remaining`
   : `${result.completed} / ${result.total} source streams checked`
- return <section className="focus-history-search" aria-label="History search results" aria-busy={result.loading} onKeyDown={event => {
+ return <section className={`focus-history-search${embedded ? ' focus-history-search--embedded' : ''}`} aria-label="History search results" aria-busy={result.loading} onKeyDown={event => {
   if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
   event.preventDefault(); event.stopPropagation(); onClose()
  }}>
