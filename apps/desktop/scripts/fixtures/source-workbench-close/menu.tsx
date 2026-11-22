@@ -2,6 +2,20 @@ import { createRoot } from 'react-dom/client'
 import { createElement } from 'react'
 import { SelectionField } from '../../../src/renderer/src/components/SelectionField'
 import { ConfirmationDialog } from '../../../src/renderer/src/components/ConfirmationDialog'
+import { mountThemeRuntime } from '@agentmux/client-ui/theme'
+import { computePosition, flip, offset, shift, size } from '@floating-ui/dom'
+
+mountThemeRuntime(window, { appAppearance: new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark' })
+const operation = document.querySelector<HTMLElement>('.agent-operation-feedback__popover')
+const trigger = document.querySelector<HTMLElement>('.focus-source-close-feedback [data-operation-action="details"]')
+if (operation && trigger) {
+  const host = operation.closest<HTMLElement>('[popover]')
+  if (host && !host.matches(':popover-open')) host.showPopover()
+  void computePosition(trigger, operation, { strategy: 'fixed', placement: 'bottom-start',
+    middleware: [offset(6), flip(), shift({ padding: 12 }), size({ padding: 12, apply: ({ availableWidth, availableHeight }) => {
+      Object.assign(operation.style, { maxHeight: Math.max(0, availableHeight) + 'px', maxWidth: Math.max(0, availableWidth) + 'px' })
+    } })] }).then(({ x, y }) => Object.assign(operation.style, { left: x + 'px', top: y + 'px', visibility: 'visible' }))
+}
 
 // Replay the shared modal and field using the actual consumer's text and exact
 // choice values. Their real overlay context and Floating UI measure Electron.

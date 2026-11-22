@@ -7,7 +7,12 @@ import { resolve, join } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const task = process.argv.find(value => value.startsWith('--task='))?.slice(7)
 const common = 'apps/desktop/test/agent-operation-feedback.test.tsx'
+const sourceCloseTest = 'apps/desktop/test/workbench-close-cli.test.ts'
 const cases = {
+  'focus-lifecycle': [
+    ['modal-waits-for-restart', 'apps/desktop/test/session-stop-dialog-operation.test.tsx', 'a pending Restart releases'],
+    ['repeat-restart-on-inspect', 'apps/desktop/test/session-stop-dialog-operation.test.tsx', 'a pending Restart releases']
+  ],
   'T-001': [
     ['wrong-stop-receipt', common, 'a wrong original receipt'],
     ['repeat-stop-on-inspect', common, 'restored references remain static'],
@@ -32,10 +37,14 @@ const runs = []
 async function check(name, files, mutant, testNamePattern) {
   const loaded = join(evidence, `${name}.loaded.jsonl`)
   await writeFile(loaded, '')
-  const args = ['--config.verify-deps-before-run=false', 'exec', 'vitest', 'run', '--config', config, ...files,
+  const sourceClose = files.includes(sourceCloseTest)
+  const args = ['--config.verify-deps-before-run=false', 'exec', 'vitest', 'run', '--config',
+    sourceClose ? 'apps/desktop/test/vitest.workbench-close.config.mts' : config, ...files,
+    ...(sourceClose ? ['--testTimeout=90000'] : []),
     ...(testNamePattern ? ['--testNamePattern', testNamePattern] : [])]
   const result = await new Promise((done, reject) => {
     const child = spawn('pnpm', args, { cwd: root, env: { ...process.env,
+      ...(sourceClose ? { AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1' } : {}),
       pnpm_config_verify_deps_before_run: 'false', AGENTMUX_AGENT_OPERATION_MUTANT: mutant ?? '', AGENTMUX_AGENT_OPERATION_LOADED: loaded } })
     let log = ''
     child.stdout.on('data', data => { log += data }); child.stderr.on('data', data => { log += data })
@@ -60,6 +69,12 @@ const files = [...new Set(cases.map(item => item[1]))]
 await check('original-green', files)
 for (const [mutant, file, test] of cases) await check(mutant, [file], mutant, test)
 await check('restored-green', files)
+if (task === 'focus-lifecycle') {
+  const journey = 'actual Source focus-menu'
+  await check('source-close-green', [sourceCloseTest], undefined, journey)
+  await check('modal-waits-for-source-close', [sourceCloseTest], 'modal-waits-for-source-close', journey)
+  await check('source-close-restored-green', [sourceCloseTest], undefined, journey)
+}
 if (task === 'T-004') {
   const candidateDirectory = resolve(root, process.argv.find(value => value.startsWith('--native-evidence='))?.slice('--native-evidence='.length) ?? '.local/agent-card-operations/product')
   async function nativeRun(name, args) {

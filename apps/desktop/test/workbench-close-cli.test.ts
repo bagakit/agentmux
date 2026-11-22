@@ -380,6 +380,10 @@ it.runIf(business)('actual Source Focus location-read failure Done exits without
   await sourceViewCloseJourney('focus-location-failure')
 })
 
+it.runIf(business)('actual Source Focus can cancel a pending location read without a late confirmation', async () => {
+  await sourceViewCloseJourney('focus-location-cancel')
+})
+
 it.runIf(business)('actual Source Focus last original position disappears after confirmed view-only close', async () => {
   await sourceViewCloseJourney('focus-last-visible')
 })
@@ -414,8 +418,15 @@ async function sourceViewCloseJourney(entry: string) {
   const { installNativePopover } = await import('./fixtures/mote-workface.js')
   const restore = installNativePopover(); cleanup.push(async () => restore())
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const focusClose = entry !== 'tab-x' && entry !== 'region-x'
+  let releaseApply: () => void = () => {}
+  let holdApply: Promise<void> | undefined
+  let releaseLocation: () => void = () => {}
+  const holdLocation = entry === 'focus-location-cancel' ? new Promise<void>(done => { releaseLocation = done }) : undefined
   const calls = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input, signal) => {
     if (entry === 'focus-location-failure' && method === 'closeLocations') throw Error('The original display position observation is unavailable.')
+    if (method === 'closeLocations') await holdLocation
+    if (method === 'close' && (input as { method: string }).method === 'space.close.apply') await holdApply
     const result = await bridge.api.call(method, input, signal)
     if (entry === 'lost-ack' && method === 'close' && (input as { method: string }).method === 'space.close.apply') throw Error('Original close acknowledgement unavailable. The original operation is retained; check its original status.')
     return result
@@ -482,6 +493,24 @@ async function sourceViewCloseJourney(entry: string) {
     await act(async () => card!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
     await vi.waitFor(() => expect([...document.querySelectorAll('[role="menuitem"]')].some(item => item.textContent === 'Close workface…')).toBe(true))
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Close workface…')!.click())
+  }
+  if (entry === 'focus-location-cancel') {
+    try {
+      const cancel = () => document.querySelector<HTMLButtonElement>('.confirmation-dialog[aria-busy="true"] .confirmation-dialog__cancel')
+      await vi.waitFor(() => expect(cancel()).not.toBeNull())
+      expect(cancel()?.disabled).toBe(false)
+      await act(async () => cancel()!.click())
+      expect(document.querySelector('.confirmation-dialog')).toBeNull()
+    } finally { await act(async () => releaseLocation()) }
+    const index = calls.mock.calls.findIndex(([method]) => method === 'closeLocations')
+    expect(index).toBeGreaterThanOrEqual(0)
+    await act(async () => { await calls.mock.results[index]!.value })
+    expect(document.querySelector('.confirmation-dialog')).toBeNull()
+    expect(calls.mock.calls.some(([method]) => method === 'close')).toBe(false)
+    expect(observer.getState().workbenchSpaceSelection).toEqual(held.workbenchSpaceSelection)
+    expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).toContain(originalTab)
+    expect(f.stops).not.toHaveBeenCalled()
+    return
   }
   if (entry === 'focus-location-failure') {
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -579,14 +608,50 @@ async function sourceViewCloseJourney(entry: string) {
     return
   }
   if (process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM && entry === 'focus-menu') await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-review.html', document.body.innerHTML)
-  await act(async () => document.querySelector<HTMLElement>('[data-confirm-label="Close"]:not([disabled])')!.click())
-  if (entry === 'lost-ack') {
-    await vi.waitFor(() => expect(document.querySelector('[data-confirm-label="Check original status"]:not([disabled])')).not.toBeNull())
-    expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('acknowledgement unavailable')
-    if (process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM) await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-unknown.html', document.body.innerHTML)
-    await act(async () => document.querySelector<HTMLElement>('[data-confirm-label="Check original status"]:not([disabled])')!.click())
+  const feedback = (phase: string) => node.querySelector<HTMLElement>(`.focus-source-close-feedback [data-kind="source-close"][data-phase="${phase}"][data-operation-id]`)
+  const closeDialog = () => document.querySelector('.confirmation-dialog')
+  if (focusClose) holdApply = new Promise<void>(done => { releaseApply = done })
+  try {
+    await act(async () => document.querySelector<HTMLElement>('[data-confirm-label="Close"]:not([disabled])')!.click())
+    if (focusClose) {
+      await vi.waitFor(() => expect(closeDialog()).toBeNull())
+      await vi.waitFor(() => expect(feedback('pending')?.textContent).toContain('关闭中'))
+      expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).toContain('healthy-tab')
+      const search = node.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+      search.focus()
+      expect(document.activeElement).toBe(search)
+      if (process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM && entry === 'focus-menu')
+        await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-pending.html', document.body.innerHTML)
+    }
+  } finally {
+    await act(async () => releaseApply())
+    holdApply = undefined
   }
-  await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Original view closed'))
+  if (entry === 'lost-ack') {
+    await vi.waitFor(() => expect(feedback('unconfirmed')).not.toBeNull())
+    const original = feedback('unconfirmed')!.dataset.operationId
+    const search = node.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+    expect(document.activeElement).toBe(search)
+    expect(closeDialog()).toBeNull()
+    if (process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM) await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-unknown.html', document.body.innerHTML)
+    await act(async () => feedback('unconfirmed')!.querySelector<HTMLButtonElement>('[data-operation-action="details"]')!.click())
+    await vi.waitFor(() => expect(document.querySelector('.agent-operation-feedback__popover')?.textContent).toContain('acknowledgement unavailable'))
+    if (process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM)
+      await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-details.html', document.body.innerHTML)
+    const check = [...document.querySelectorAll<HTMLElement>('.agent-operation-feedback__popover button')].find(button => button.textContent === '核对原操作')!
+    await act(async () => check.click())
+    expect(calls.mock.calls.filter(([method, input]) => method === 'close' && (input as { method: string }).method === 'space.close.inspect').at(-1)?.[1])
+      .toEqual({ ...destination, method: 'space.close.inspect', request: { operationId: original } })
+  }
+  if (focusClose) {
+    const [index, dispatched] = calls.mock.calls.map((call, index) => [index, call] as const).find(([, [method, input]]) =>
+      method === 'close' && (input as { method: string }).method === 'space.close.apply')!
+    if (entry === 'lost-ack') await vi.waitFor(() => expect(feedback('succeeded')?.textContent).toContain('已关闭'))
+    else expect(await calls.mock.results[index]!.value).toMatchObject({ operation: { outcome: 'applied', diskDurability: 'confirmed' } })
+    const operationId = (dispatched[1] as import('../src/shared/source-workbench-close.js').SourceWorkbenchCloseCall).request.operationId
+    expect((await bridge.api.call('close', { ...destination, method: 'space.close.inspect', request: { operationId } })).operation)
+      .toMatchObject({ operationId, outcome: 'applied', diskDurability: 'confirmed' })
+  } else await vi.waitFor(() => expect(closeDialog()?.textContent).toContain('Original view closed'))
   expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).not.toContain('healthy-tab')
   expect(f.store.getState().layouts.W!.groups[0]!.tabOrder).toContain('healthy-tab')
   expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
@@ -599,8 +664,7 @@ async function sourceViewCloseJourney(entry: string) {
   expect(calls.mock.calls.filter(([method, input]) => method === 'close' && (input as { method: string }).method === 'space.close.apply')).toHaveLength(1)
   expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
   if (entry === 'focus-last-visible') {
-    await act(async () => document.querySelector<HTMLElement>('[data-confirm-label="Done"]')!.click())
-    await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')).toBeNull())
+    expect(closeDialog()).toBeNull()
     const card = [...node.querySelectorAll<HTMLElement>('.focus-context[data-session-id]')].find(card => card.dataset.sessionId?.includes(f.agent.agentSessionId))!
     expect(card).toBeDefined()
     await act(async () => card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
@@ -608,7 +672,12 @@ async function sourceViewCloseJourney(entry: string) {
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Close workface…')!.click())
     await vi.waitFor(() => expect(document.querySelector('[data-confirm-label="Close"]:not([disabled])')).not.toBeNull())
     await act(async () => document.querySelector<HTMLElement>('[data-confirm-label="Close"]:not([disabled])')!.click())
-    await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Original view closed'))
+    await vi.waitFor(() => expect(calls.mock.calls.filter(([method, input]) => method === 'close' && (input as { method: string }).method === 'space.close.apply')).toHaveLength(2))
+    const applies = calls.mock.calls.map((call, index) => [index, call] as const).filter(([, [method, input]]) =>
+      method === 'close' && (input as { method: string }).method === 'space.close.apply')
+    expect(await calls.mock.results[applies[1]![0]]!.value).toMatchObject({ operation: { outcome: 'applied', diskDurability: 'confirmed' } })
+    expect(applies[0]![1][1]).not.toEqual(applies[1]![1][1])
+    expect(closeDialog()).toBeNull()
     let finalSnapshot!: Core.SpaceSnapshot
     await act(async () => { finalSnapshot = await bridge.api.call('snapshot', destination) })
     expect(finalSnapshot.scope.tabs.some(tab => tab.tabId === originalTab)).toBe(false)
@@ -1301,7 +1370,7 @@ it.runIf(!nativeBranch)('an applied Source close survives two actual original ow
   const pids: number[] = []
   for (const [index, mode] of ['writer', 'reader', 'reader'].entries()) {
     const result = await new Promise<{ code: number | null; text: string }>((yes, no) => {
-      const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', process.env.AGENTMUX_WORKBENCH_CLOSE_TEST_CONFIG ?? 'apps/desktop/test/vitest.workbench-close.config.mts', '-t', 'private Source restart worker'], {
+      const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', process.env.AGENTMUX_WORKBENCH_CLOSE_TEST_CONFIG ?? 'apps/desktop/test/vitest.workbench-close.config.mts', '-t', 'private Source restart worker', '--testTimeout=80000'], {
         cwd: resolve(import.meta.dirname, '../../..'), env: { ...process.env, AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1', AGENTMUX_WORKBENCH_CLOSE_RESTART: mode,
           AGENTMUX_SOURCE_CLOSE_RESTART: '1', AGENTMUX_SOURCE_CLOSE_READER: String(index), AGENTMUX_WORKBENCH_CLOSE_ROOT: root }, stdio: ['ignore', 'pipe', 'pipe'] })
       let text = ''; const timer = setTimeout(() => { child.kill('SIGKILL'); no(Error('Private Source restart worker deadline.')) }, 90_000)

@@ -8,6 +8,7 @@ import { SpaceIconPicker } from '../../../src/renderer/src/components/SpaceIconP
 import { GoalDetail } from '../../../src/renderer/src/components/GoalDetail'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../../../src/renderer/src/store'
+import { AgentOperationFeedback } from '../../../src/renderer/src/components/AgentOperationFeedback'
 import { useSessionRestart } from '../../../src/renderer/src/components/SessionRestart'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { api } from '../../../src/renderer/src/lib/api'
@@ -34,10 +35,11 @@ const goal: DemandProjection = { id: 'dialog-craft-goal', title: 'Keep my origin
 useAppStore.setState({ deleteDemand: id => { actions.push('delete:' + id) } })
 function RestartConfirmation() {
   const restart = useSessionRestart()
+  const source = useAppStore(state => state.sessions.find(session => session.id === original.sessionId))
   return <><button data-restart-confirmation-trigger onClick={event => {
     const state = useAppStore.getState(), target = state.sessions.find(session => session.id === original.sessionId)
     if (target?.kind === 'agent') restart.requestRestart(target, target.label, event.currentTarget)
-  }}>Restart Session…</button>{restart.dialog}</>
+  }}>Restart Session…</button>{source?.kind === 'agent' ? <AgentOperationFeedback subject={source.control} /> : null}{restart.dialog}</>
 }
 function seedRestartIdentity(longNames: boolean) {
   const state = useAppStore.getState(), session = state.sessions.find(item => item.id === original.sessionId)

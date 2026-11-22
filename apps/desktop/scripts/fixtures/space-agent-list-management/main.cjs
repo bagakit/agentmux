@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { readFile, writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
 const { app, BrowserWindow } = require('electron')
-const [html, privateRoot, evidence, phase] = process.argv.slice(2)
+const [html, privateRoot, evidence, phase, scenario] = process.argv.slice(2)
 assert.ok(['seed', 'restore'].includes(phase))
 app.setPath('userData', join(privateRoot, 'profile')); app.setPath('sessionData', join(privateRoot, 'session'))
 const result = { passed: false, phase, pid: process.pid, frames: [], operations: [], userRunControlled: false }
@@ -53,13 +53,75 @@ app.whenReady().then(async () => {
     }
     await win.loadFile(html, { query: { phase } }); win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
-    await until('window.spaceListScene?.ready && document.querySelectorAll(".workspace-agent-list-item button.focus-context").length===5')
+    await until(scenario === 'focus-lifecycle'
+      ? 'window.spaceListScene?.ready && !!document.querySelector(".workspace-agent-list-item button.focus-context, .global-focus-surface:not([hidden]) .focus-context")'
+      : 'window.spaceListScene?.ready && document.querySelectorAll(".workspace-agent-list-item button.focus-context").length===5')
     const symbols = await read(`([...document.querySelectorAll('.workspace-agents-tool svg use')]).map(n=>{const box=(n.closest('svg.semantic-icon')??n.closest('svg')).getBoundingClientRect();return{href:n.getAttribute('href'),found:!!document.getElementById(n.getAttribute('href').slice(1)),box:{width:box.width,height:box.height}}})`)
-    assert.ok(symbols.length > 0, 'Original semantic sprite has visible consumers')
+    if (scenario !== 'focus-lifecycle' || phase === 'seed') assert.ok(symbols.length > 0, 'Original semantic sprite has visible consumers')
     for (const symbol of symbols) assert.equal(symbol.found, true, 'Original theme sprite target: ' + symbol.href)
-    assert.ok(symbols.some(symbol => symbol.box.width > 0 && symbol.box.height > 0), 'Original theme sprite has painted visible consumers')
+    if (symbols.length) assert.ok(symbols.some(symbol => symbol.box.width > 0 && symbol.box.height > 0), 'Original theme sprite has painted visible consumers')
     result.semanticIcons = symbols
     result.initial = await facts(); result.seedCount = await read('spaceListScene.seedCount')
+    if (scenario === 'focus-lifecycle') {
+      const focus = '.global-focus-surface:not([hidden])'
+      const find = selector => `document.querySelector(${JSON.stringify(selector)})`
+      const feedback = focus + ' [data-kind="restart"][data-operation-id]'
+      const search = focus + ' [aria-label="Search contexts"]'
+      const panel = '.agent-operation-feedback__popover[data-kind="restart"]'
+      if (!await read(`!!${find(search)}`)) await clickLabel('View in Focus')
+      await until(`!!${find(search)}`)
+      const capture = async (state, theme, width) => {
+        win.setContentSize(width, 770)
+        await read(`spaceListScene.setTheme(${JSON.stringify(theme)})`)
+        await settle()
+        assert.equal(await read(`${find(feedback)}?.dataset.phase`), state === 'details' ? 'unconfirmed' : state)
+        const image = `restart-${state}-${theme}-${width}.png`
+        await writeFile(join(evidence, image), (await win.webContents.capturePage()).toPNG())
+        result.frames.push({ image, purpose: 'Actual Focus restart ' + state, width, height: 770 })
+      }
+      if (phase === 'seed') {
+        const card = focus + ' button.focus-context[data-session-id="gamma"]'
+        await click(card, 'right')
+        const menu = '.focus-context-menu [role="menuitem"]'
+        await until(`[...document.querySelectorAll(${JSON.stringify(menu)})].some(item=>item.textContent.trim()==='Restart Session…')`)
+        const item = await read(`(()=>{const item=[...document.querySelectorAll(${JSON.stringify(menu)})].find(item=>item.textContent.trim()==='Restart Session…');item.dataset.focusLifecycleRestart='';return '[data-focus-lifecycle-restart]'})()`)
+        await click(item)
+        await click('[data-confirm-label="Restart Session"]')
+        await until(`!${find('.confirmation-dialog')} && ${find(feedback)}?.dataset.phase==='pending'`)
+        await click(search)
+        assert.equal(await read(`document.activeElement===${find(search)}`), true, 'Pending Restart leaves the real Focus search actionable')
+        const [original] = (await facts()).restarts
+        assert.equal(original.observeOnly, false)
+        assert.equal(original.control.agentSessionId, 'canonical-gamma')
+        await capture('pending', 'dark', 1200)
+        await capture('pending', 'light', 420)
+        await click(search)
+        await read('spaceListScene.releaseRestart()')
+        await until(`${find(feedback)}?.dataset.phase==='unconfirmed'`)
+        assert.equal(await read(`document.activeElement===${find(search)}`), true, 'The original reply cannot move later focus')
+        await writeFile(join(privateRoot, 'expected-restart.json'), JSON.stringify(original))
+        await read('spaceListScene.flush()')
+        await win.webContents.session.flushStorageData()
+      } else {
+        const original = JSON.parse(await readFile(join(privateRoot, 'expected-restart.json'), 'utf8'))
+        assert.equal((await facts()).restarts.length, 0)
+        await until(`${find(feedback)}?.dataset.phase==='unconfirmed'`)
+        assert.equal(await read(`${find(feedback)}.dataset.operationId`), original.operationId)
+        await capture('unconfirmed', 'dark', 1200)
+        await capture('unconfirmed', 'light', 420)
+        await click(feedback + ' [data-operation-action="details"]')
+        await until(`!!${find(panel)}`)
+        const check = await read(`(()=>{const button=[...${find(panel)}.querySelectorAll('button')].find(button=>button.textContent==='核对原操作');button.dataset.focusLifecycleCheck='';return '[data-focus-lifecycle-check]'})()`)
+        await click(check)
+        await until('spaceListScene.facts().restarts.length===1')
+        assert.deepEqual((await facts()).restarts, [{ ...original, observeOnly: true }])
+        await capture('details', 'light', 420)
+        await key('Escape'); await until(`!${find(panel)}`)
+      }
+      result.final = await facts()
+      result.passed = true
+      return
+    }
     if (phase === 'restore') {
       const expected = JSON.parse(await readFile(join(privateRoot, 'expected.json'), 'utf8'))
       assert.equal(result.seedCount, 0)
@@ -119,16 +181,30 @@ app.whenReady().then(async () => {
       await click('[data-confirm-label="Stop Agent"]'); await until('!document.querySelector(".confirmation-dialog")')
       assert.deepEqual((await facts()).controls, [{ kind: 'agent', hostId: 'local', agentSessionId: 'canonical-gamma', run: { runId: 'private-original-gamma' } }], 'Single alias Stop never borrows the same-ID Agent on another Host')
       await selectMenu('Restart Session…'); await until('!!document.querySelector(".confirmation-dialog")')
-      await click('[data-confirm-label="Restart Session"]'); await until(`!!document.querySelector('[data-confirm-label="Check restart"]')`)
+      await click('[data-confirm-label="Restart Session"]')
+      const restartFeedback = '.workspace-agent-list-item:has([data-session-id="gamma"]) [data-kind="restart"][data-phase][data-operation-id]'
+      const restartTrigger = restartFeedback + ' [data-operation-action="details"]'
+      await until(`!document.querySelector(".confirmation-dialog") && document.querySelector(${JSON.stringify(restartFeedback)})?.dataset.phase === "pending"`)
+      assert.equal(await read(`document.body.style.pointerEvents`), '', 'No modal pointer gate while the original restart is pending')
+      await clickLabel('Select Agents')
+      assert.equal(await read('document.activeElement?.getAttribute("aria-label")'), 'Done selecting', 'A later action receives the real pointer while restart is pending')
+      await clickLabel('Done selecting')
+      await shot('restart-pending-dark.png', 'Pending Restart uses the real card status while other operations remain available')
+      await read('spaceListScene.releaseRestart()')
+      await until(`document.querySelector(${JSON.stringify(restartFeedback)})?.dataset.phase === "unconfirmed"`)
       const originalRestart = (await facts()).restarts[0]
       assert.deepEqual(originalRestart.control, { kind: 'agent', hostId: 'local', agentSessionId: 'canonical-gamma', run: { runId: 'private-original-gamma' } })
       assert.equal(originalRestart.observeOnly, false)
-      await click('[data-confirm-label="Check restart"]'); await settle()
+      await click(restartTrigger); await settle()
+      await until('!!document.querySelector(".agent-operation-feedback__popover[data-kind=restart]")')
+      const checkOriginalRestart = await read(`(()=>{const n=[...document.querySelectorAll('.agent-operation-feedback__popover[data-kind=restart] button')].find(n=>n.textContent.trim()==='核对原操作');n.dataset.probeRestartCheck='true';return '[data-probe-restart-check]'})()`)
+      await click(checkOriginalRestart); await settle()
+      await shot('restart-details-dark.png', 'An unconfirmed Restart shows the exact original read action without reopening the confirmation')
       const singles = await facts()
       assert.deepEqual(singles.restarts, [originalRestart, { ...originalRestart, observeOnly: true }], 'Unknown restart keeps its original operation and exact target')
       assert.equal(singles.originalWorkface, true); assert.equal(singles.originalDrafts, true)
       result.operations.push({ kind: 'trusted-shared-single-actions', originalHostCollision: true, alias: 'gamma', canonical: 'canonical-gamma', controls: singles.controls, restarts: singles.restarts, originalWorkface: singles.originalWorkface, originalDrafts: singles.originalDrafts })
-      await click('.confirmation-dialog__cancel'); await until('!document.querySelector(".confirmation-dialog")')
+      await key('Escape'); await until('!document.querySelector(".agent-operation-feedback__popover[data-kind=restart]")')
       await read('spaceListScene.clearSingleOperations()'); await settle()
       await clickLabel('Select Agents'); await click(checkbox('alpha')); await filter('attention')
       assert.deepEqual((await facts()).order, [keyFor('gamma')]); await clickLabel('Select visible Agents')

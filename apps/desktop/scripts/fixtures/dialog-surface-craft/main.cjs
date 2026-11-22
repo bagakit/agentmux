@@ -96,18 +96,21 @@ async function restartScenes() {
     })
     assert.ok(identity.executor && identity.project && identity.provider && identity.folder === 'object.folder','Restart confirmation distinguishes Executor and Project')
     assert.equal(identity.executorLabel,'Executor: ' + identity.executor); assert.equal(identity.projectLabel,'Project: ' + identity.project)
-    if (busy) {
-      await call(() => dialogCraft.busy(true)); await button('Restart Session')
-      await wait(() => document.querySelector('.confirmation-dialog [data-confirm-label]')?.textContent === 'Working…')
-    }
     const geometry = await call(() => { const dialog = document.querySelector('.confirmation-dialog'), subject = document.querySelector('.confirmation-dialog__subject')
       const box = dialog.getBoundingClientRect(); return { left:box.left,right:box.right,top:box.top,bottom:box.bottom,client:dialog.clientWidth,scroll:dialog.scrollWidth,
         subjectClient:subject.clientWidth,subjectScroll:subject.scrollWidth } })
     assert.ok(geometry.left >= -1 && geometry.right <= width + 1 && geometry.top >= -1 && geometry.bottom <= height + 1,'Restart dialog stays within the viewport')
     assert.equal(geometry.client,geometry.scroll,'Restart dialog has no horizontal overflow'); assert.equal(geometry.subjectClient,geometry.subjectScroll,'Restart object names wrap without clipping')
-    await frame(kind + '-' + width + '-' + theme + (busy?'-busy':''))
-    if (busy) { await call(() => dialogCraft.busy(false)); await wait(() => document.querySelector('.confirmation-dialog [data-confirm-label]')?.textContent === 'Check restart') }
-    await button('Cancel'); await wait(() => !document.querySelector('.confirmation-dialog'))
+    await frame(kind + '-' + width + '-' + theme + (busy?'-before-submit':''))
+    if (busy) {
+      await call(() => dialogCraft.busy(true)); await button('Restart Session')
+      await wait(() => !document.querySelector('.confirmation-dialog') && Boolean(document.querySelector('.agent-operation-feedback[data-kind="restart"][data-phase="pending"]')))
+      await frame('restart-' + width + '-' + theme + '-pending')
+      await call(() => dialogCraft.busy(false))
+      await wait(() => Boolean(document.querySelector('.agent-operation-feedback[data-kind="restart"][data-phase="unconfirmed"]')))
+    } else {
+      await button('Cancel'); await wait(() => !document.querySelector('.confirmation-dialog'))
+    }
     const after = await call(() => dialogCraft.facts())
     assert.deepEqual(after.sessions,before.sessions,'Restart presentation preserves the original Sessions'); assert.deepEqual(after.drafts,before.drafts,'Restart presentation preserves drafts')
     assert.equal(after.restarts.length,before.restarts.length + (busy?1:0),'Only explicit Restart reaches the controlled original operation')

@@ -10,8 +10,9 @@ import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 import { verifyRendererSourceMutations } from './lib/verify-renderer-source-mutations.mjs'
 
 const root = resolve(import.meta.dirname, '../../..'), desktop = join(root, 'apps/desktop')
-const captureOnly = process.argv.length === 3 && process.argv[2] === '--capture-only'
-assert.ok(process.argv.length === 2 || captureOnly, 'Use no arguments or --capture-only')
+const focusLifecycle = process.argv[2] === '--focus-lifecycle'
+const captureOnly = focusLifecycle || process.argv[2] === '--capture-only'
+assert.ok(process.argv.length === 2 || process.argv.length === 3 && captureOnly, 'Use no arguments, --capture-only or --focus-lifecycle')
 const evidence = join(root, '.tmp/space-agent-list-management', 'attempt-' + crypto.randomUUID())
 await mkdir(evidence, { recursive: true })
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -26,7 +27,7 @@ const sources = [component, row, close, 'apps/desktop/src/renderer/src/lib/works
   'apps/desktop/test/helpers/agent-information-root.tsx', 'apps/desktop/scripts/lib/fixture-values.mjs']
 const receipt = { schema: 'agentmux.space-agent-list-management.v1', passed: false, capturedPass: false,
   independentAestheticReview: 'pending full-image review', actualUserRunControlled: false,
-  captureOnly, phases: [], frames: [], transformations: [],
+  captureOnly, focusLifecycle, phases: [], frames: [], transformations: [],
   boundary: 'Compiled production SurfaceToolDock → WorkspaceAgentsTool → WorkspaceAgentRow → FocusContextRow, original Store preference and existing persistence, real Electron/CDP pointer and keyboard input, shared Focus menus and board. Typed presentation Session/control I/O only; Native PTY and Monaco paint isolated. Two actual private Electron PIDs share one profile and restore the original manual order and split workface. Public order tests separately invoke the actual compiled CLI, RPC and Store owner. No user Run, actual Core Stop, Agent message delivery, installation or whole-product claim.' }
 let privateRoot
 const inputs = new Map(), logs = []
@@ -81,8 +82,8 @@ try {
       if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return
       const source = await readFile(path, 'utf8'); inputs.set(path, hash(source))
       const component = path.slice(path.lastIndexOf('/') + 1)
-      if (['TerminalView.tsx', 'EditorPane.tsx', 'GitBranchDiffPane.tsx', 'FileSurfaceView.tsx', 'FileSourceEditor.tsx', 'PdfReader.tsx', 'ExcalidrawFilePreview.tsx', 'GitDiffCanvas.tsx', 'ToolkitScriptEditor.tsx'].includes(component)) {
-        const code = `export function ${component.slice(0, -4)}(){return null}`
+      if (['monaco.ts', 'TerminalView.tsx', 'EditorPane.tsx', 'GitBranchDiffPane.tsx', 'FileSurfaceView.tsx', 'FileSourceEditor.tsx', 'PdfReader.tsx', 'ExcalidrawFilePreview.tsx', 'GitDiffCanvas.tsx', 'ToolkitScriptEditor.tsx'].includes(component)) {
+        const code = component === 'monaco.ts' ? 'export {}' : `export function ${component.slice(0, -4)}(){return null}`
         receipt.transformations.push({ path: relative(root, path), sourceSHA256: hash(source), loadedSHA256: hash(code),
           isolated: 'Unrelated Native PTY, editor and file-preview paint only; original Agent list, Store, preference, shared Focus card/menu/board and confirmation untouched' })
         return { contents: code, loader: 'js' }
@@ -90,17 +91,18 @@ try {
       return { contents: source, loader: path.endsWith('tsx') ? 'tsx' : path.endsWith('ts') ? 'ts' : 'js' }
     })
     builder.onLoad({ filter: /\.css$/ }, async ({ path }) => { if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return; const source = await readFile(path, 'utf8'); inputs.set(path, hash(source)); return { contents: source, loader: 'css' } })
-    builder.onLoad({ filter: /\.(png|svg|woff2?|ttf)$/ }, async ({ path }) => { if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return; const source = await readFile(path); inputs.set(path, hash(source)); return { contents: source, loader: 'file' } })
+    builder.onLoad({ filter: /\.(png|jpg|avif|svg|woff2?|ttf)$/ }, async ({ path }) => { if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return; const source = await readFile(path); inputs.set(path, hash(source)); return { contents: source, loader: 'file' } })
   } }
   for (const path of [join(fixture, 'main.cjs'), new URL(import.meta.url).pathname]) inputs.set(path, hash(await readFile(path)))
   const out = join(privateRoot, 'out'); await mkdir(out)
   const built = await build({ entryPoints: [join(fixture, 'entry.tsx')], outfile: join(out, 'app.js'), bundle: true,
+    alias: { '@agentmux/host/mote-model': join(root, 'apps/host/src/mote-model.ts') },
     platform: 'browser', conditions: ['browser', 'production'], format: 'esm', target: 'es2022', jsx: 'automatic', metafile: true, plugins: [observe], logLevel: 'silent',
     define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
-    loader: { '.png': 'file', '.gif': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' } })
+    loader: { '.png': 'file', '.jpg': 'file', '.avif': 'file', '.gif': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' } })
   receipt.metafile = built.metafile
   receipt.inputs = Object.fromEntries([...inputs].map(([path, sha]) => [relative(root, path), sha]))
-  for (const suffix of ['SurfaceToolDock.tsx', 'WorkspaceAgentRow.tsx', 'WorkspaceAgentSelection.tsx', 'FocusContextRow.tsx', 'FocusContextMenu.tsx', 'workspace-agent-order.ts', 'store.ts', 'ConfirmationDialog.tsx', 'GlobalFocusSurface.tsx']) {
+  for (const suffix of ['SurfaceToolDock.tsx', 'WorkspaceAgentRow.tsx', 'WorkspaceAgentSelection.tsx', 'FocusContextRow.tsx', 'FocusContextMenu.tsx', 'workspace-agent-order.ts', 'store.ts', 'ConfirmationDialog.tsx', 'GlobalFocusSurface.tsx', 'SessionRestart.tsx', 'agent-operation-feedback.ts']) {
     assert.ok([...inputs.keys()].some(path => path.endsWith('/' + suffix)), 'Actual nonempty production module: ' + suffix)
   }
   const html = join(out, 'index.html')
@@ -109,7 +111,7 @@ try {
   const env = { ...process.env, AGENTMUX_DESKTOP_USER_DATA: join(privateRoot, 'profile'), AGENTMUX_RUNTIME_DIRECTORY: join(privateRoot, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(privateRoot, 'state') }
   delete env.ELECTRON_RUN_AS_NODE
   for (const phase of ['seed', 'restore']) {
-    const processReceipt = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), html, privateRoot, evidence, phase], {
+    const processReceipt = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), html, privateRoot, evidence, phase, ...(focusLifecycle ? ['focus-lifecycle'] : [])], {
       cwd: root, env, timeoutMs: 60000, onLine: line => logs.push(phase + ': ' + line) })
     const actual = await readFile(join(evidence, phase + '.json'), 'utf8').then(JSON.parse)
     receipt.phases.push({ process: processReceipt, actual })
@@ -118,7 +120,8 @@ try {
   assert.notEqual(receipt.phases[0].actual.pid, receipt.phases[1].actual.pid, 'Two real private process identities')
   assert.equal(receipt.phases[0].actual.seedCount, 1); assert.equal(receipt.phases[1].actual.seedCount, 0)
   receipt.frames = await Promise.all(receipt.phases.flatMap(item => item.actual.frames).map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence, frame.image))) })))
-  assert.deepEqual(receipt.frames.map(frame => frame.image).sort(), ['default-384.png', 'shared-menu-384.png', 'filtered-multiselect-384.png', 'bulk-close-confirmation.png', 'partial-close-result-384.png', 'narrow-288.png', 'narrow-selection-288.png', 'shared-focus-1200.png', 'shared-focus-360.png', 'restored-order-384.png', 'retained-reply-384.png'].sort())
+  const expectedFrames = focusLifecycle ? ['restart-pending-dark-1200.png', 'restart-pending-light-420.png', 'restart-unconfirmed-dark-1200.png', 'restart-unconfirmed-light-420.png', 'restart-details-light-420.png'] : ['restart-pending-dark.png', 'restart-details-dark.png', 'default-384.png', 'shared-menu-384.png', 'filtered-multiselect-384.png', 'bulk-close-confirmation.png', 'partial-close-result-384.png', 'narrow-288.png', 'narrow-selection-288.png', 'shared-focus-1200.png', 'shared-focus-360.png', 'restored-order-384.png', 'retained-reply-384.png']
+  assert.deepEqual(receipt.frames.map(frame => frame.image).sort(), expectedFrames.sort())
   receipt.sourceAfter = Object.fromEntries(await Promise.all([...inputs.keys()].map(async path => [relative(root, path), hash(await readFile(path))])))
   assert.deepEqual(receipt.sourceAfter, receipt.inputs, 'Source remained equal to actual compiled inputs during capture')
   receipt.capturedPass = true

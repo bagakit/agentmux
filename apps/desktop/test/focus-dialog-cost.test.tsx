@@ -66,6 +66,9 @@ it('opens only the requested card dialog, preserves exact restart retry and rest
   const restart = vi.spyOn(api.sessions, 'restart').mockImplementationOnce(async (_control, operationId) => ({
     agentSessionId: target.id, expectedRun: target.control.run, operationId, previousRun: target.control.run,
     phase: 'unconfirmed', canRetry: true, observedAt: _tailFixtureEpoch(0, 0, 1)
+  })).mockImplementationOnce(async (_control, operationId) => ({
+    agentSessionId: target.id, expectedRun: target.control.run, operationId, previousRun: target.control.run,
+    phase: 'unconfirmed', canRetry: true, observedAt: _tailFixtureEpoch(0, 0, 2)
   })).mockImplementation(async (_control, operationId) => ({
     agentSessionId: target.id, expectedRun: target.control.run, operationId, previousRun: target.control.run,
     phase: 'restarted', canRetry: false, observedAt: _tailFixtureEpoch(0, 0, 2), newRun: { runId: 'replacement-run' },
@@ -82,10 +85,16 @@ it('opens only the requested card dialog, preserves exact restart retry and rest
   await act(async () => confirm().click()); await settle()
   const operationId = restart.mock.calls[0]![1]
   expect(restart).toHaveBeenNthCalledWith(1, target.control, operationId, false)
-  expect(confirm().textContent).toBe('Retry original restart')
-  await act(async () => confirm().click()); await settle()
-  expect(restart).toHaveBeenNthCalledWith(2, target.control, operationId, false)
   expect(document.querySelector('[role="dialog"]')).toBeNull(); expect(document.activeElement).toBe(card)
+  await act(async () => container!.querySelector<HTMLButtonElement>('[data-kind="restart"] [data-operation-action="details"]')!.click()); await settle()
+  const details = () => document.querySelector('.agent-operation-feedback__popover')!
+  const action = (label: string) => [...details().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === label)!
+  await act(async () => action('核对原操作').click()); await settle()
+  expect(restart).toHaveBeenNthCalledWith(2, target.control, operationId, true)
+  await act(async () => action('继续同次重启').click()); await settle()
+  expect(restart).toHaveBeenNthCalledWith(3, target.control, operationId, false)
+  await act(async () => details().querySelector<HTMLButtonElement>('[aria-label="关闭操作详情"]')!.click()); await settle()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(container!.querySelector(`button[data-session-id="${target.id}"]`)).toBe(card)
   for (const key of ['tabs', 'layouts', 'agentComposerDrafts', 'timelines'] as const) expect(useAppStore.getState()[key]).toBe(before[key])
   expect(useAppStore.getState().sessions[0]).toBe(sessions[0]); expect(stop).not.toHaveBeenCalled()

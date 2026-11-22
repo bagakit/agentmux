@@ -21,6 +21,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { AgentLifecycleFeedback } from '../src/renderer/src/components/AgentLifecycleFeedback'
+import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
 import { useSessionRestart } from '../src/renderer/src/components/SessionRestart'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { readTerminalViewObservation, registerTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
@@ -455,7 +456,7 @@ function RestartTerminalConsumer() {
   const current = useAppStore(state => state.sessions.find(value => value.id === session.id) as typeof session)
   const restart = useSessionRestart()
   return <><button data-restart-trigger onClick={event => restart.requestRestart(current, 'Original work', event.currentTarget)}>Restart Session</button>
-    <TerminalView session={current} themeId="graphite" interactiveResize={false} autoFocus={false} linkOrigin={origin} />{restart.dialog}</>
+    <TerminalView session={current} themeId="graphite" interactiveResize={false} autoFocus={false} linkOrigin={origin} /><AgentOperationFeedback subject={current.control} />{restart.dialog}</>
 }
 async function openRestart() {
   await act(async () => container.querySelector<HTMLButtonElement>('[data-restart-trigger]')!.click())
@@ -733,9 +734,12 @@ it('keeps the original terminal and draft when restart is cancelled or its origi
   await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
   expect(restart).not.toHaveBeenCalled()
   await openRestart(); await confirmRestart()
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Original restart reply unknown')
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-kind="restart"] [data-operation-action="details"]')!.click())
+  const feedback = document.querySelector('.agent-operation-feedback__popover')!
+  expect(feedback.textContent).toContain('Original restart reply unknown')
   const operationId = restart.mock.calls[0]![1]
-  await confirmRestart()
+  await act(async () => [...feedback.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '核对原操作')!.click())
   expect(restart).toHaveBeenNthCalledWith(2, session.control, operationId, true)
   expect(fixture.terminals).toEqual([terminal])
   expect(frames.size).toBe(pending)

@@ -86,8 +86,10 @@ api.sessions.stop = async control => {
   if (control.kind !== 'agent') throw new Error('Only the original private Agent stop target is configured')
   controls.push(structuredClone(control)); if (control.agentSessionId === failedAgent) throw new Error('Original gamma stop receipt unavailable')
 }
+let releaseRestart: (() => void) | undefined
 api.sessions.restart = async (control, operationId, observeOnly = false) => {
   restarts.push({ control: structuredClone(control), operationId, observeOnly })
+  if (!observeOnly) await new Promise<void>(resolve => { releaseRestart = resolve })
   return { agentSessionId: control.agentSessionId, operationId, expectedRun: control.run, previousRun: control.run,
     phase: 'unconfirmed', canRetry: false, observedAt: Date.now(), detail: 'Private original restart receipt is unconfirmed. Check the same operation.' }
 }
@@ -175,6 +177,7 @@ const scene = {
       control: { ...original.control, hostId: 'other-host', run: { runId: 'other-host-original-gamma' } } }
     useAppStore.setState(state => ({ sessions: [otherHost, ...state.sessions.map(session => session.id === 'gamma' ? { ...session, runUnobserved: true as const } : session)] }))
   },
+  releaseRestart() { releaseRestart?.(); releaseRestart = undefined },
   clearSingleOperations() {
     clipboard.length = 0; controls.length = 0; restarts.length = 0
     useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.hostId !== 'other-host').map(session => { if (session.id !== 'gamma') return session; const { runUnobserved: _observation, ...confirmed } = session; return confirmed }) }))

@@ -11,6 +11,7 @@ import { RegionContextMenu } from '../src/renderer/src/components/RegionContextM
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
 import { useSessionRestart } from '../src/renderer/src/components/SessionRestart'
 import { withStopTimeout, sessionRestartTimeoutError } from '../src/shared/session-stop-timeout'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
@@ -20,7 +21,7 @@ const tab = createWorkbenchTab('restart-tab', { kind: 'agent', regionId: 'restar
 let root: Root, container: HTMLDivElement
 function Scene({ original = target }: { original?: typeof target }) {
   const restart = useSessionRestart()
-  return <><button onClick={event => restart.requestRestart(original, 'Original work', event.currentTarget)}>Restart Session…</button>{restart.dialog}</>
+  return <><button onClick={event => restart.requestRestart(original, 'Original work', event.currentTarget)}>Restart Session…</button><AgentOperationFeedback subject={original.control} />{restart.dialog}</>
 }
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 const confirm = () => document.querySelector<HTMLButtonElement>('[role="dialog"] [data-confirm-label]')!
@@ -28,6 +29,13 @@ async function open() {
   await act(async () => container.querySelector('button')!.click()); await settle()
   expect(document.querySelector('[role="dialog"]')).not.toBeNull()
 }
+const operationPanel = () => document.querySelector('.agent-operation-feedback__popover')
+const restartDetails = () => container.querySelector<HTMLButtonElement>('[data-kind="restart"] [data-operation-action="details"]')!
+async function showRestartDetails() {
+  await act(async () => restartDetails().click()); await settle()
+}
+const feedbackAction = (label: string) => [...operationPanel()!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === label)!
+const readOriginalRestart = () => act(async () => feedbackAction('核对原操作').click())
 function result(operationId: string, phase: 'unconfirmed' | 'restarted' | 'not-found' | 'failed' = 'restarted', canRetry = false) {
   return { agentSessionId: target.id, expectedRun: target.control.run, operationId, previousRun: target.control.run,
     phase, canRetry, observedAt: _tailFixtureEpoch(0, 0, 100),
@@ -92,20 +100,25 @@ it('only checks the original operation after a lost receipt, even after the curr
   vi.mocked(api.sessions.restart).mockRejectedValueOnce(new Error('Original reply lost'))
   await open(); await act(async () => confirm().click()); await settle()
   const operationId = vi.mocked(api.sessions.restart).mock.calls[0]![1]
-  expect(confirm().textContent).toBe('Check restart')
+  expect(confirm()).toBeNull()
+  await showRestartDetails()
   await act(async () => useAppStore.setState({ sessions: [{ ...target, control: { ...target.control, run: { runId: 'later-run' } } }, other] }))
-  await act(async () => confirm().click()); await settle()
+  await readOriginalRestart(); await settle()
   expect(api.sessions.restart).toHaveBeenNthCalledWith(2, target.control, operationId, true)
   expect(useAppStore.getState().sessions.find(item => item.id === target.id)?.control.run.runId).toBe('later-run')
 })
 
 it('an explicit retry uses the same original operation only after Core grants canRetry', async () => {
   vi.mocked(api.sessions.restart).mockImplementationOnce(async (_control, operationId) => result(operationId, 'unconfirmed', true))
+    .mockImplementationOnce(async (_control, operationId) => result(operationId, 'unconfirmed', true))
   await open(); await act(async () => confirm().click()); await settle()
   const operationId = vi.mocked(api.sessions.restart).mock.calls[0]![1]
-  expect(confirm().textContent).toBe('Retry original restart')
-  await act(async () => confirm().click()); await settle()
-  expect(api.sessions.restart).toHaveBeenNthCalledWith(2, target.control, operationId, false)
+  await showRestartDetails()
+  expect(feedbackAction('继续同次重启')).toBeUndefined()
+  await readOriginalRestart(); await settle()
+  expect(api.sessions.restart).toHaveBeenNthCalledWith(2, target.control, operationId, true)
+  await act(async () => feedbackAction('继续同次重启').click()); await settle()
+  expect(api.sessions.restart).toHaveBeenNthCalledWith(3, target.control, operationId, false)
 })
 
 it('a changed Run before initial confirmation refuses only that stale restart', async () => {
@@ -121,9 +134,11 @@ it('a changed Run before initial confirmation refuses only that stale restart', 
 it('rejects an unrelated original-operation receipt without adopting its replacement', async () => {
   vi.mocked(api.sessions.restart).mockImplementationOnce(async () => result('another-operation'))
   const before = useAppStore.getState(); await open(); await act(async () => confirm().click()); await settle()
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('another original Session, Run or operation')
+  expect(confirm()).toBeNull()
+  await showRestartDetails()
+  expect(operationPanel()?.textContent).toContain('another original Session, Run or operation')
   expect(useAppStore.getState().sessions).toBe(before.sessions)
-  expect(confirm().textContent).toBe('Check restart')
+  expect(feedbackAction('核对原操作')).toBeDefined()
 })
 
 it('releases a stalled restart observer without cancelling or pretending to complete the underlying action', async () => {
@@ -142,9 +157,8 @@ it('reopens the same retained restart after another continuity observation repla
   const { action: _restartAction, ...ordinary } = original
   await act(async () => useAppStore.setState({ sessions: [{ ...target,
     continuityOperations: { [original.operationId]: original }, continuity: { ...ordinary, operationId: 'ordinary-observation' } }, other] }))
-  await open()
-  await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click()); await settle()
-  await open(); await act(async () => confirm().click()); await settle()
+  await act(async () => container.querySelector('button')!.click()); await settle()
+  expect(confirm()).toBeNull()
   expect(api.sessions.restart).toHaveBeenCalledExactlyOnceWith(target.control, original.operationId, true)
 })
 
@@ -158,9 +172,13 @@ it('keeps a confirmed failed result readable and requires a fresh confirmation b
   }))
   await open(); await act(async () => confirm().click()); await settle()
   const originalId = vi.mocked(api.sessions.restart).mock.calls[0]![1]
-  expect(confirm().textContent).toBe('Review new restart')
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('exited during startup')
-  await act(async () => confirm().click()); await settle()
+  expect(confirm()).toBeNull()
+  await showRestartDetails()
+  expect(operationPanel()?.textContent).toContain('exited during startup')
+  await act(async () => operationPanel()!.querySelector<HTMLButtonElement>('[aria-label="关闭操作详情"]')!.click())
+  const current = useAppStore.getState().sessions.find(session => session.id === target.id) as typeof target
+  await act(async () => root.render(<Scene original={current} />))
+  await open()
   expect(api.sessions.restart).toHaveBeenCalledTimes(1)
   expect(confirm().textContent).toBe('Restart Session')
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Running work will be interrupted')
@@ -184,9 +202,11 @@ it.each(['same-id-other-host', 'presentation-alias'] as const)('restarts the exa
   expect(api.sessions.restart).toHaveBeenNthCalledWith(1, original.control, expect.any(String), false)
   const operationId = vi.mocked(api.sessions.restart).mock.calls[0]![1]
   await act(async () => useAppStore.setState({ sessions: [neighbor, { ...original, control: { ...original.control, run: { runId: 'later-remote-run' } } }] }))
-  await act(async () => confirm().click()); await settle()
+  expect(confirm()).toBeNull()
+  await showRestartDetails()
+  await readOriginalRestart(); await settle()
   expect(api.sessions.restart).toHaveBeenNthCalledWith(2, original.control, operationId, true)
-  expect(confirm().textContent).toBe('Retry original restart')
+  expect(feedbackAction('继续同次重启')).toBeDefined()
   for (const key of ['tabs', 'layouts', 'agentComposerDrafts', 'timelines'] as const) expect(useAppStore.getState()[key]).toBe(before[key])
 })
 it('admits the exact unobserved Run to Core and retains the original unknown restart receipt', async () => {
@@ -195,10 +215,11 @@ it('admits the exact unobserved Run to Core and retains the original unknown res
   await open(); await act(async () => useAppStore.setState({ sessions: [{ ...target, runUnobserved: true }, other] }))
   const before = useAppStore.getState(); await act(async () => confirm().click()); await settle()
   expect(api.sessions.restart).toHaveBeenCalledExactlyOnceWith(target.control, expect.any(String), false)
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Core original restart response is unknown')
-  expect(confirm().textContent).toBe('Check restart')
+  expect(confirm()).toBeNull()
+  await showRestartDetails()
+  expect(operationPanel()?.textContent).toContain('Core original restart response is unknown')
   const operationId = vi.mocked(api.sessions.restart).mock.calls[0]![1]
-  await act(async () => confirm().click()); await settle()
+  await readOriginalRestart(); await settle()
   expect(api.sessions.restart).toHaveBeenNthCalledWith(2, target.control, operationId, true)
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   for (const key of ['tabs', 'layouts', 'agentComposerDrafts', 'timelines'] as const) expect(useAppStore.getState()[key]).toBe(before[key])

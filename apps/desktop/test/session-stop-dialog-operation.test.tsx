@@ -13,6 +13,7 @@ import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-con
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 vi.mock('../src/renderer/src/components/AgentAvatar', async importOriginal => ({ ...await importOriginal<typeof import('../src/renderer/src/components/AgentAvatar')>(), AgentAvatar: () => <span /> }))
 import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
+import { restoredAgentOperations } from '../src/renderer/src/lib/agent-operation'
 import { useSessionStop } from '../src/renderer/src/components/SessionStop'
 
 const initial = useAppStore.getState(), target = composerSession('stop-op-target')
@@ -21,20 +22,20 @@ let root: Root, container: HTMLDivElement
 function Scene() {
   const project = useMemo(createFocusProjectionSelector, [])
   const { contexts } = useAppStore(project)
-  return <>{contexts.map(context => <FocusContextRow key={context.id} context={context} selected={false} onSelect={() => {}} />)}</>
+  return <><input aria-label="Other Focus work" />{contexts.map(context => <FocusContextRow key={context.id} context={context} selected={false} onSelect={() => {}} />)}</>
 }
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]:not(.agent-operation-feedback__popover)')
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`[role="dialog"] [data-confirm-label="${label}"]`)
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 const stop = () => vi.mocked(api.sessions.stop)
 const sentIds = () => stop().mock.calls.map(call => call[1])
-async function open() {
+async function open(action = 'Stop Agent') {
   const origin = container.querySelector<HTMLButtonElement>(`button[data-session-id="${target.id}"]`)!
   await act(async () => { origin.focus(); origin.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })) })
   await settle()
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === 'Stop Agent')!
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(entry => entry.textContent === action)!
   await act(async () => item.click()); await settle()
-  expect(dialog()?.textContent).toContain('Stop Agent?')
+  expect(dialog()?.textContent).toContain(action.replace('…', '') + '?')
 }
 const timeout = () => Object.assign(new Error('Closing this session had no response from the Runtime within 60s.'), { code: 'SESSION_STOP_TIMEOUT' })
 
@@ -185,5 +186,50 @@ it('unmounting the confirmation caller cannot cancel the already submitted origi
   await act(async () => release()); await settle()
   expect(operation(operationId)?.phase).toBe('succeeded')
   expect(stop()).toHaveBeenCalledTimes(1)
+  expect(dialog()).toBeNull()
+})
+
+it('a pending Restart releases Focus and checks the retained original before explicit continuation', async () => {
+  let rejectWrite!: (error: Error) => void
+  const inspection = {
+    agentSessionId: target.control.agentSessionId, expectedRun: target.control.run, previousRun: target.control.run,
+    phase: 'not-found' as const, canRetry: true, observedAt: 42
+  }
+  const restart = vi.spyOn(api.sessions, 'restart')
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectWrite = reject }))
+    .mockImplementation(async (_control, operationId, observeOnly) => ({
+      ...inspection, operationId, ...(observeOnly ? {} : { phase: 'restarted' as const, canRetry: false })
+    }))
+  const otherWork = container.querySelector<HTMLInputElement>('input[aria-label="Other Focus work"]')!
+  await open('Restart Session…')
+  await act(async () => button('Restart Session')!.click())
+  const operationId = restart.mock.calls[0]![1]
+  try {
+    expect(dialog()).toBeNull()
+    expect(restart).toHaveBeenCalledExactlyOnceWith(target.control, operationId, false)
+    expect(container.querySelector('[data-kind="restart"][data-phase="pending"]')?.textContent).toContain('重启中')
+    expect(container.querySelector(`button[data-session-id="${target.id}"]`)).not.toBeNull()
+    otherWork.focus()
+    expect(document.activeElement).toBe(otherWork)
+  } finally {
+    await act(async () => rejectWrite(Error('Restart acknowledgement unavailable.')))
+    await settle()
+  }
+  expect(document.activeElement).toBe(otherWork)
+  expect(operation(operationId)?.phase).toBe('unconfirmed')
+  await act(async () => {
+    useAppStore.setState({ agentOperations: restoredAgentOperations(structuredClone(useAppStore.getState().agentOperations)) })
+  })
+  expect(restart).toHaveBeenCalledTimes(1)
+  await openOperation()
+  expect(operation(operationId)?.canContinue).toBe(false)
+  expect(operationPanel()?.textContent).toContain('Restart acknowledgement unavailable.')
+  await act(async () => feedbackButton('核对原操作').click())
+  await settle()
+  expect(restart.mock.calls).toEqual([[target.control, operationId, false], [target.control, operationId, true]])
+  await act(async () => feedbackButton('继续同次重启').click())
+  await settle()
+  expect(restart.mock.calls[2]).toEqual([target.control, operationId, false])
+  expect(restart).toHaveBeenCalledTimes(3)
   expect(dialog()).toBeNull()
 })
