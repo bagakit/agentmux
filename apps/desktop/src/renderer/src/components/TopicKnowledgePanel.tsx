@@ -15,7 +15,7 @@ import { useAppStore } from '../store'
 import { TopicKnowledgeEditor, knowledgeSourceLabel, type KnowledgeEditTarget } from './TopicKnowledgeEditor'
 import { TopicMoveDialog, type TopicMoveTarget } from './TopicMoveDialog'
 import { TopicKnowledgeDocumentReader } from './TopicKnowledgeDocumentReader'
-import { topicSnapshotResource } from './TopicKnowledgeDrafts'
+import { topicKnowledgeScope, topicSnapshotResource } from './TopicKnowledgeDrafts'
 
 const TopicIcon = semanticIconComponent('object.topic')
 const ThemeActionExchangeIcon = semanticIconComponent('action.exchange')
@@ -40,14 +40,15 @@ const KNOWLEDGE_SOURCE_ICONS: Record<TopicKnowledgeSource['kind'], typeof TopicI
 const BOUNDED_DISCOVERY_CODES = new Set(['TOPIC_KNOWLEDGE_PARTIAL', 'TOPIC_DOCUMENTS_GIT_IGNORED',
   'TOPIC_DOCUMENT_DISCOVERY_LIMIT', 'TOPIC_DOCUMENT_DISCOVERY_BUDGET'])
 
-function KnowledgeIssues({ issues, kind, search }: { issues: readonly TopicUnavailable[]; kind: 'partial' | 'sources' | 'history'; search?: string }) {
+function KnowledgeIssues({ issues, kind, search, causes }: { issues: readonly TopicUnavailable[]; kind: 'partial' | 'sources' | 'history' | 'topic'; search?: string; causes?: readonly string[] }) {
   const partial = kind === 'partial'
-  const summary = kind === 'history' ? 'Search history unavailable' : partial ? 'Results may be incomplete' : 'Some sources are unavailable'
-  return <details className={`topic-knowledge-notice${partial ? '' : ' topic-knowledge-notice--error'}`}
-    aria-label={kind === 'history' ? summary : partial ? 'Knowledge discovery incomplete' : 'Knowledge sources unavailable'}>
+  const summary = kind === 'topic' ? 'Topic details unavailable' : kind === 'history' ? 'Search history unavailable' : partial ? 'Results may be incomplete' : 'Some sources are unavailable'
+  return <details className={`topic-knowledge-notice${partial || kind === 'topic' ? '' : ' topic-knowledge-notice--error'}`}
+    aria-label={kind === 'history' || kind === 'topic' ? summary : partial ? 'Knowledge discovery incomplete' : 'Knowledge sources unavailable'}>
     <summary>{summary}</summary>
     <div className="topic-knowledge-notice__details">
-      <p>{kind === 'history' ? `${search ? 'Refresh to retry.' : 'Submit a search to retry.'} Search results remain available.` : partial ? 'Narrow your search or open an original file. Refreshing does not remove discovery limits.' : 'Available results and original files remain accessible.'}</p>
+      {causes?.map(cause => <p key={cause}>{cause}</p>)}
+      <p>{kind === 'topic' ? 'Refresh to check this Topic. Available knowledge results can still be opened.' : kind === 'history' ? `${search ? 'Refresh to retry.' : 'Submit a search to retry.'} Search results remain available.` : partial ? 'Narrow your search or open an original file. Refreshing does not remove discovery limits.' : 'Available results and original files remain accessible.'}</p>
       <ul>{issues.map((issue, index) => <li key={index}>
         <span>{issue.message}</span>
         <small><code>{issue.code}</code>{issue.source ? <> · {issue.source}</> : null}</small>
@@ -78,8 +79,14 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
 }) {
   const categories = useAppStore(state => state.topicCategories)
   const observationKey = useAppStore(state => active ? topicKnowledgeObservationKey(state.spaceZoneBindings, topic?.id) : null)
-  const [fact, setFact] = useState<KnowledgeTopic | null>(null), [entries, setEntries] = useState<ReadEntry[]>([])
-  const [query, setQuery] = useState(''), [search, setSearch] = useState(''), [attempt, setAttempt] = useState(0)
+  const [entries, setEntries] = useState<ReadEntry[]>([])
+  const [metadata, setMetadata] = useState<{ scope: string; fact: KnowledgeTopic | null; issues: TopicUnavailable[]; error?: string } | null>(null)
+  const scope = topicKnowledgeScope(workspace, topic?.id, topic)
+  const inspection = metadata?.scope === scope ? metadata : null
+  const fact = inspection?.fact
+  const [query, setQuery] = useState(''), [submission, setSubmission] = useState({ query: '' })
+  const search = submission.query
+  const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState<ReadableEntry | null>(null), [edit, setEdit] = useState<KnowledgeEditTarget | null>(null)
   const [documents, setDocuments] = useState<TopicKnowledgeDocument[]>([])
   const [selectedDocument, setSelectedDocument] = useState<TopicKnowledgeDocument | null>(null)
@@ -98,15 +105,36 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
     detailReturnFocus.current = null
     if (target.isConnected) target.focus()
   }, [selected, selectedDocument])
-  useEffect(() => { setMoveTarget(null); setHistoryIssues([]) }, [topic?.id])
+  useEffect(() => { setMoveTarget(null); setHistoryIssues([]) }, [scope])
+  useEffect(() => {
+    if (!active || !topic) return
+    let live = true
+    void api.topics.call('topic.inspect', { topicId: topic.id }).then(result => {
+      if (!live) return
+      const observed = result.topic
+      const mismatched = observed && (observed.topicId !== topic.id || observed.hostId !== workspace.hostId ||
+        observed.workspaceId !== undefined && observed.workspaceId !== workspace.id ||
+        activeResource && (observed.zoneId !== activeResource.zoneId || observed.directoryPath !== activeResource.zonePath))
+      if (mismatched) {
+        setMetadata(previous => ({ scope, fact: previous?.scope === scope ? previous.fact : null, issues: result.unavailable,
+          error: 'The response did not identify the original Topic.' }))
+        return
+      }
+      setMetadata(previous => ({ scope, fact: observed ?? (result.unavailable.length && previous?.scope === scope ? previous.fact : null), issues: result.unavailable }))
+    }).catch(cause => {
+      if (live) setMetadata(previous => ({ scope, fact: previous?.scope === scope ? previous.fact : null, issues: [], error: presentError(cause) }))
+    })
+    return () => { live = false }
+  }, [active, scope, attempt, observationKey])
   useEffect(() => {
     if (!active) return
     let live = true
     if (!topic && !search) { setEntries([]); setDocuments([]); setSelected(null); setSelectedDocument(null); setError(null); setIssues([]); setLoading(false); return }
     setLoading(true)
-    void Promise.all([topic ? api.topics.call('topic.inspect', { topicId: topic.id }) : Promise.resolve(null), search
+    const listing = search
       ? api.topics.call('topic.knowledge.search', { ...(topic ? { topicId: topic.id } : {}), query: search, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: knowledge.observation.unavailable }))
-      : api.topics.call('topic.knowledge.ls', { topicId: topic!.id, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: null }))]).then(([inspection, { knowledge, historyUnavailable }]) => {
+      : api.topics.call('topic.knowledge.ls', { topicId: topic!.id, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: null }))
+    void listing.then(({ knowledge, historyUnavailable }) => {
       if (!live) return
       const sources = new Map(knowledge.entryResources?.map(binding => [binding.topicId, binding.resource]))
       const observed: ReadEntry[] = knowledge.entries.map(entry => {
@@ -116,8 +144,8 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
           ? snapshot.title : undefined
         return { ...entry, originalResource, originalTitle }
       })
-      setFact(inspection?.topic ?? null); setEntries(observed); setDocuments(knowledge.documents); setError(null)
-      setIssues([...(inspection?.unavailable ?? []), ...knowledge.unavailable])
+      setEntries(observed); setDocuments(knowledge.documents); setError(null)
+      setIssues(knowledge.unavailable)
       setConfirmedScope({ topicId: topic?.id ?? null, title: topic?.title ?? 'All Topics', query: search })
       if (historyUnavailable !== null) setHistoryIssues(historyUnavailable)
       setSelected(previous => previous ? observed.find((entry): entry is ReadableEntry => !('readError' in entry) &&
@@ -126,7 +154,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
       setSelectedDocument(previous => previous ? knowledge.documents.find(document => documentKey(document) === documentKey(previous)) ?? (knowledge.unavailable.length ? previous : null) : null)
     }).catch(cause => { if (live) setError(presentError(cause)) }).finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [active, topic?.id, activeResource?.zonePath, activeResource?.zoneId, workspace.id, workspace.hostId, workspace.path, search, attempt, observationKey])
+  }, [active, topic?.id, activeResource?.zonePath, activeResource?.zoneId, workspace.id, workspace.hostId, workspace.path, submission, attempt, observationKey])
   const current = categories.filter(category => fact?.categorySpaceIds.includes(category.spaceId))
   const sourceTopic = selected ? topics.find(candidate => candidate.id === selected.topicId && selected.originalResource &&
     sameOrigin(topicSnapshotResource(workspace, candidate), selected.originalResource))
@@ -146,14 +174,18 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
   const hasResults = entries.length > 0 || documents.length > 0
   const boundedIssues = issues.filter(issue => BOUNDED_DISCOVERY_CODES.has(issue.code))
   const failedIssues = issues.filter(issue => !BOUNDED_DISCOVERY_CODES.has(issue.code))
-  const incomplete = Boolean(error || topic?.readError || issues.length)
+  const incomplete = Boolean(error || issues.length)
+  const topicCauses = [...new Set([topic?.readError, inspection?.error].filter((cause): cause is string => Boolean(cause)))]
+  const metadataUnavailable = Boolean(topicCauses.length || inspection?.issues.length)
+  const refreshLabel = metadataUnavailable ? 'Refresh knowledge and Topic details' : 'Refresh knowledge'
   const resultNoun = confirmedScope?.query ? (readableCount === 1 ? 'result' : 'results') : (readableCount === 1 ? 'item' : 'items')
   const previousResults = hasResults && confirmedScope && (loading || error || confirmedScope.query !== search || confirmedScope.topicId !== (topic?.id ?? null))
   const resultLabel = previousResults ? `Last confirmed: ${readableCount} ${resultNoun} · ${confirmedScope.title}${confirmedScope.query ? ` · “${confirmedScope.query}”` : ''}` : loading ? 'Reading knowledge…'
     : hasResults ? `${readableCount} ${resultNoun}${incomplete ? ' shown' : ''}`
     : incomplete ? 'Search incomplete' : search ? 'No results' : 'Saved knowledge and files'
   function clearSearch() {
-    setQuery(''); setSearch(''); setSelected(null); setSelectedDocument(null)
+    setQuery(''); if (search) setSubmission({ query: '' })
+    setSelected(null); setSelectedDocument(null)
     if (!topic) { setEntries([]); setDocuments([]) }
     searchInput.current?.focus()
   }
@@ -164,16 +196,17 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
   return <>{restoring ? null : <section className="topic-knowledge-panel" aria-label={`Knowledge in ${title}`}>
     <header className="topic-knowledge-panel__header"><span className="topic-knowledge-scope" title={topic ? [title, current.map(category => category.title).join(' · ') || 'Category not confirmed'].join(' · ') : 'Search across all Topics'}><TopicIcon size={13} aria-hidden="true" /><strong>{title}</strong></span>
       {topic && fact?.contentKind !== 'mote' && !topic.soul ? <IconButton type="button" aria-label="Move to category…" title="Move to category…" onClick={() => setMoveTarget({ topicId: topic.id, title: topic.title })}><ThemeActionExchangeIcon size={14} /></IconButton> : null}
-      <button type="button" className="icon-button" aria-label="Refresh knowledge" onClick={() => setAttempt(value => value + 1)}><ThemeActionRefreshIcon size={13} /></button>
+      <button type="button" className="icon-button" aria-label={refreshLabel} title={refreshLabel} onClick={() => setAttempt(value => value + 1)}><ThemeActionRefreshIcon size={13} /></button>
       {topic ? <button type="button" className="icon-button" aria-label="New knowledge" onClick={() => openEditor({ topicId: topic.id, topicLabel: topic.title, expectedResource: activeResource })}><ThemeActionCreateKnowledgeIcon size={14} /></button> : null}</header>
-    <form className="topic-knowledge-search" role="search" onSubmit={event => { event.preventDefault(); setSearch(query.trim()); setAttempt(value => value + 1) }}>
+    <form className="topic-knowledge-search" role="search" onSubmit={event => { event.preventDefault(); setSubmission({ query: query.trim() }) }}>
       <ThemeActionSearchIcon size={14} aria-hidden="true" />
       <TextInput ref={searchInput} type="text" aria-label={topic ? 'Search this Topic' : 'Search all Topics'} value={query} placeholder="Search knowledge and files…" onChange={event => { setQuery(event.target.value); if (!event.target.value) clearSearch() }} onKeyDown={event => { if (event.key === 'Escape' && query && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); clearSearch() } }} />
       {query ? <IconButton type="button" aria-label="Clear search" title="Clear search" onClick={clearSearch}><ThemeActionClearIcon size={12} /></IconButton> : null}
       <IconButton type="submit" className="topic-knowledge-search__submit" aria-label="Search" title="Search · Enter"><ThemeNavigationReturnIcon size={14} /></IconButton>
     </form>
-    {error || topic?.readError || issues.length || historyIssues.length ? <div className="topic-knowledge-status">
-      {error || topic?.readError ? <div className="surface-inline-error" role="status">{error || topic?.readError} Existing discussions and files remain available.</div> : null}
+    {error || issues.length || historyIssues.length || metadataUnavailable ? <div className="topic-knowledge-status">
+      {error ? <div className="surface-inline-error" role="status">{error} Existing discussions and files remain available.</div> : null}
+      {metadataUnavailable ? <KnowledgeIssues issues={inspection?.issues ?? []} kind="topic" causes={topicCauses} /> : null}
       {failedIssues.length ? <KnowledgeIssues issues={failedIssues} kind="sources" /> : null}
       {boundedIssues.length ? <KnowledgeIssues issues={boundedIssues} kind="partial" /> : null}
       {historyIssues.length ? <KnowledgeIssues issues={historyIssues} kind="history" search={search} /> : null}
