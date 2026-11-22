@@ -40,6 +40,8 @@ A link grants no access and does not change the original file or send input.
 
 `notebook graph --all --review-file-identities` returns conflicting paths and their saved revisions; a matching digest indicates a possible copy. An exact healthy registered file continues to serve existing links. Managed and selected directories use the original Files owner. A Host without the remote Files binding cannot confirm an observation of that remote directory.
 
+For a remote copy, Desktop checks the saved Runtime pin and the original directory registration. The destination Files owner applies exclusive creation or revision-checked replacement. Replacement must reproduce the independent copy from the exact old body and preserves any Note already registered to that file by the destination. Use `--source-host` to inspect the remote Host’s own registered resources directly. A standalone Host without an authorized Files carrier cannot confirm or publish copies across Hosts.
+
 Use `notebook apply` with the latest catalog revision and the original operation ID:
 
 - `relocate-many` takes `libraryId` and `moves`. Each move has `noteId`, `from`, `resource` and the observed `revision`. All selected addresses are confirmed in one directory transaction. A changed file aborts the entire confirmation. The existing single `relocate` accepts `external: { libraryId, revision }` with the exact old `from`.
