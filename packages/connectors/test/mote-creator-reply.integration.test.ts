@@ -27,10 +27,12 @@ it('discovers the exact reply capability in trusted input and sends through the 
   expect(await f.wire.post(f.message('original-question'))).toBe(202)
   const source = await f.claimed('original-question'), credentials = f.credentials(0)
   const mid = source.input!.messageId
-  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  await delivered(f, source.ingressId)
+  expect(f.inner.kernel.input).toHaveBeenCalledOnce()
   const wire = vi.mocked(f.inner.kernel.input).mock.calls[0]![1].data
   expect(wire).toContain('amux connection reply --source ' + mid)
-  expect(wire).not.toContain('For reactions,')
+  expect(wire).toContain(`amux connection reply inspect --source ${mid} --operation-id ID`)
+  expect(wire).toContain('Reply like a colleague in chat')
   await f.reply('original-main', 'private-internal-result', 'Internal Main work stays private')
   await f.services.publication!.refresh()
   const speechEffects = () => f.feishu!.messageCalls().filter(call => !/\/reactions(?:\/|$)/u.test(call.path))

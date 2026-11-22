@@ -15,26 +15,28 @@ const envelope = (body = 'Original external request'): AgentMuxMessageEnvelope =
   recipient: { kind: 'agent-session', agentSessionId: 'recipient' }, threadId: 'thread', correlationId: 'correlation', replyTo: null, workspaceId: null,
   senderSessionId: null, senderRunId: null, recipientSessionId: 'recipient', recipientRunId: 'run', body })
 const DIRECT = 'This message came from a direct chat with one person.'
-const GROUP = 'This message came from a group chat; everyone there can read your replies, so keep unrelated private material out.'
+const GROUP = 'This message came from a group chat; everyone there can read your replies.'
 const reminder = (kind?: 'direct' | 'group', body?: string) => prepareMessageInputRepresentation(envelope(body), kind).representation.reminder
 
 it('freezes the reply norm and the kind of chat into a direct-chat input', () => {
   const text = reminder('direct')
   expect(text).toContain(DIRECT); expect(text).not.toContain(GROUP)
   expect(text).toContain(AGENTMUX_CHANNEL_INSTANT_REPLY)
-  expect(text.indexOf(AGENTMUX_CHANNEL_INSTANT_REPLY)).toBeLessThan(text.indexOf('For reactions'))
+  expect(text).toContain('Answer in this conversation.')
+  expect(text.match(/amux connection --skill/gu)).toHaveLength(1)
 })
 
 it('tells a group-chat input that every member reads the reply', () => {
   const text = reminder('group')
   expect(text).toContain(GROUP); expect(text).not.toContain(DIRECT)
+  expect(text).toContain('Other groups sharing this conversation may also see them.')
   expect(text).toContain(AGENTMUX_CHANNEL_INSTANT_REPLY)
 })
 
 it('adds no note when the adapter did not state the kind of chat', () => {
   const text = reminder(undefined)
   expect(text).not.toContain(AGENTMUX_CHANNEL_INSTANT_REPLY); expect(text).not.toContain(DIRECT); expect(text).not.toContain(GROUP)
-  expect(text).toContain('For reactions')
+  expect(text).not.toContain('Answer in this conversation.')
 })
 
 it('keeps the note when the body is too large to inline', () => {
@@ -46,12 +48,12 @@ it('places the note in the delivered wire', () => {
   expect(prepareMessageInputRepresentation(envelope(), 'direct').promptWire).toContain(AGENTMUX_CHANNEL_INSTANT_REPLY)
 })
 
-it('the connection skill carries the same reply norm, so the input note and the skill never drift', () => {
+it('the connection skill explains delivery and points to the reply guidance in the original input', () => {
   const skill = agentMuxModuleSkill('connection')!
   expect(skill).toContain('## Reply in a connected conversation')
-  expect(AGENTMUX_CHANNEL_INSTANT_REPLY).toContain("amux connection --skill")
-  for (const rule of ['at most 100 words', 'Do not repost them through the platform API', 'inspect its delivery', 'do not promise follow-up'])
-    expect(skill).toContain(rule)
+  expect(AGENTMUX_CHANNEL_INSTANT_REPLY).toContain('at most 100 words')
+  expect(skill).toContain('inspect its delivery')
+  expect(skill).toContain('The original channel input includes the chat reply guidance')
 })
 
 it('the queue freezes the note only into a new external input, from the kind its caller passed', async () => {
