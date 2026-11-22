@@ -7,7 +7,39 @@ import type { NoteCreationReceipt } from './note-creation'
 import type { FileWorkbenchState } from './file-workbench-state'
 import type { FileDocument } from '../../../shared/contracts'
 import { convertLegacyNoteDraft } from '@agentmux/client-ui/note/note-legacy-draft'
+import { isNoteMarkdownPath, readNoteMarkdownHeader } from '@agentmux/core/note-format'
+import type { NotebookState, NoteResource } from '@agentmux/core/notebook-catalog'
+import { sameNoteResource } from './notebook-library'
 import { newNoteDocument } from '@agentmux/client-ui/note/note-document'
+
+/** Rebind only buffers with evidence of the old Note. A path alone can be reused. */
+export function confirmedExternalNoteMoves(
+  state: FileWorkbenchState,
+  catalog: NotebookState,
+  workspaces: readonly { id: string; hostId: string; path: string }[]
+): NotesResourceChange[] {
+  const workspaceMatches = (resource: NoteResource) => workspaces.some(workspace =>
+    workspace.id === resource.workspaceId && workspace.hostId === resource.hostId && workspace.path === resource.workspacePath)
+  const candidates = new Map(Object.entries(state.documents).flatMap(([key, document]) => {
+    const noteId = isNoteMarkdownPath(document.path) ? readNoteMarkdownHeader(document.content).noteId : undefined
+    return noteId && !document.readSource && !document.noteEditing?.attempt && !state.savingDocuments[key] &&
+      state.documentIssues[key]?.kind !== 'write-unknown' ? [[key, noteId] as const] : []
+  }))
+  if (!candidates.size) return []
+  const changes: NotesResourceChange[] = []
+  for (let index = catalog.trail.length - 1; index >= 0 && candidates.size; index--) {
+    const event = catalog.trail[index]!
+    if (event.locationSource !== 'external' || !event.before) continue
+    const from = event.before.resource, to = catalog.pages[event.noteId]?.resource
+    const key = from.workspaceId + '\0' + from.path
+    if (candidates.get(key) !== event.noteId || !to || !workspaceMatches(from) || !workspaceMatches(to) || sameNoteResource(from, to)) continue
+    const target = state.documents[to.workspaceId + '\0' + to.path]
+    if (target && readNoteMarkdownHeader(target.content).noteId !== event.noteId) continue
+    candidates.delete(key)
+    changes.push({ noteId: event.noteId, from, to })
+  }
+  return changes.reverse()
+}
 
 function convertedDocument(document: FileDocument, change: NotesResourceChange, wasDirty: boolean | undefined, unknown?: Extract<FileWorkbenchState['documentIssues'][string], { kind: 'write-unknown' }>): FileDocument {
   if (!change.conversion) return document

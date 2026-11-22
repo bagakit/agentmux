@@ -13,11 +13,11 @@ async function readRecallLinkTarget(target: AmuxRecallLinkTarget, signal?: Abort
   const observed = await api.notebooks.content(target.noteId, { ...(signal ? { signal } : {}),
     ...(target.libraryId === undefined ? {} : { libraryId: target.libraryId }) })
   signal?.throwIfAborted()
-  if (observed.status !== 'read') throw new Error(observed.message)
+  if (observed.status !== 'read' && !(observed.status === 'invalid' && target.blockId === undefined)) throw new Error(observed.message)
   if (!observed.libraryId || target.libraryId !== undefined && target.libraryId !== observed.libraryId || observed.noteId !== target.noteId || observed.actualNoteId !== target.noteId)
     throw new Error('The original Notes library and Note could not be confirmed. Open the original library and retry.')
-  if (target.blockId !== undefined && !observed.blockIds.includes(target.blockId) &&
-      !observed.blockForwardings?.some(entry => entry.blockId === target.blockId))
+  if (target.blockId !== undefined && (observed.status !== 'read' || !observed.blockIds.includes(target.blockId) &&
+      !observed.blockForwardings?.some(entry => entry.blockId === target.blockId)))
     throw new Error('This saved Note has no block at the linked address.')
   return { ...observed, libraryId: observed.libraryId }
 }

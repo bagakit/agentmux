@@ -1,19 +1,38 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { create } from 'zustand'
 import { type NotebookChange, type NotebookState, type NoteSource, type NotebookPage, type NoteResource } from '@agentmux/core/notebook-catalog'
+import type { NoteFileIdentityReview } from '@agentmux/core/notebook-observation'
 import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 /** Read model of the original Core catalog. It owns no persistence or Note lifecycle. */
-export const useNotebookLibrary = create<{ state: NotebookState | null; issue: string | null }>(() => ({ state: null, issue: null }))
+export const useNotebookLibrary = create<{ state: NotebookState | null; issue: string | null;
+  fileReview?: { libraryId: string; catalogRevision: number; identities: NoteFileIdentityReview }
+}>(() => ({ state: null, issue: null }))
+async function projectExternalMoves(catalog: NotebookState): Promise<void> {
+  if (!catalog.trail.some(event => event.locationSource === 'external')) return
+  const { applyNoteResourceChanges, useAppStore } = await import('../store')
+  const { confirmedExternalNoteMoves } = await import('./notes-storage-reconciliation')
+  if (useNotebookLibrary.getState().state !== catalog) return
+  const current = useAppStore.getState()
+  await applyNoteResourceChanges(confirmedExternalNoteMoves(current, catalog, current.config?.workspaces ?? []))
+}
+
+function acceptNotebookCatalog(state: NotebookState) {
+  useNotebookLibrary.setState({ state, issue: null })
+  void projectExternalMoves(state).catch(error => {
+    if (useNotebookLibrary.getState().state === state) useNotebookLibrary.setState({ issue: presentError(error) })
+  })
+}
+
 export async function refreshNotebookLibrary(): Promise<NotebookState> {
-  try { const state = await api.notebooks.read(); useNotebookLibrary.setState({ state, issue: null }); return state }
+  try { const state = await api.notebooks.read(); acceptNotebookCatalog(state); return state }
   catch (error) { useNotebookLibrary.setState({ issue: presentError(error) }); throw error }
 }
 export function observeNotebookLibrary(): () => void {
   void refreshNotebookLibrary().catch(() => {})
   if (!api.notebooks) { useNotebookLibrary.setState({ issue: 'Notebook service is unavailable. Existing pages and browsing are kept; refresh the directory when it reconnects.' }); return () => {} }
   return api.notebooks.onChange(event => {
-    if ('state' in event) useNotebookLibrary.setState({ state: event.state, issue: null })
+    if ('state' in event) acceptNotebookCatalog(event.state)
     else useNotebookLibrary.setState({ issue: event.issue })
   })
 }

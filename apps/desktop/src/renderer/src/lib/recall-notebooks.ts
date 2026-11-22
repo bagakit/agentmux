@@ -58,7 +58,7 @@ export async function openNotebookPage(page: NotePageTarget, onSelectReference?:
       throw unconfirmed()
     const observed = await api.notebooks.content(page.noteId, { libraryId, ...(signal ? { signal } : {}) })
     if (!current()) return false
-    if (observed.status !== 'read') throw new Error(observed.message)
+    if (observed.status !== 'read' && !(observed.status === 'invalid' && !target)) throw new Error(observed.message)
     if (observed.libraryId !== libraryId || observed.actualNoteId !== page.noteId || !noteContentInCatalogScope(state, observed))
       throw unconfirmed()
     const destination = resolveNotebookPageWorkface({ ...page, resource: observed.resource })

@@ -53,6 +53,7 @@ export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId:
   const document = useAppStore(state => visible || displayed.current.key !== key ? state.documents[key] : displayed.current.document)
   const dirty = useAppStore(state => Boolean(state.dirtyDocuments[key]))
   const saving = useAppStore(state => Boolean(state.savingDocuments[key]))
+  const generation = useAppStore(state => state.documentGenerations[key])
   const sharedUndoIssue = useAppStore(state => state.documents[key]?.noteEditing?.shareUndo ? state.documentIssues[key] : undefined)
   const notes = useAppStore(useShallow(state => visible || displayed.current.key !== key ? noteFilesFromDocuments(state.documents) : displayed.current.notes))
   if (visible || displayed.current.key !== key) displayed.current = { key, document, notes }
@@ -202,13 +203,17 @@ export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId:
     return has(sharedNote.note.content) || knowledge.sources.some(source => originalReferences.has(source.note.noteId) && has(source.note.content))
   }, [sharedNote, knowledge])
   if (!document) return null
+  const recallNoteId = document.recallLocation?.noteId ??
+    (sharedNote?.status === 'valid' && presentation.projection?.presentationId === 'recall-workbench' ? sharedNote.note.noteId : undefined)
   return <div className="note-surface" style={noteReadingStyle(config?.notes)}>
-    {originalResource && sharedNote?.status === 'valid' && <RecallOpenLocation noteId={sharedNote.note.noteId} active={presentation.active}
+    {originalResource && recallNoteId && <RecallOpenLocation noteId={recallNoteId} active={presentation.active}
       resource={{ hostId: originalResource.hostId, workspaceId: originalResource.id, workspacePath: originalResource.path, path: surface.path }}
       automatic={config?.notes?.autoConfirmMoves === true}
       {...(dirty ? { onContinue: () => {
         const latest = useAppStore.getState(), held = latest.tabs[tabId]?.regions[surface.regionId], draft = latest.documents[key]
-        if (held?.kind === 'file' && held.workspaceId === surface.workspaceId && held.path === surface.path &&
+        const reference = presentation.reference, scope = detachedFileSurface(presentation.projection) ?? 'recall'
+        if (reference && noteReadingReferenceIsSelected(latest, reference, scope) && generation === latest.documentGenerations[key] &&
+            held?.kind === 'file' && held.workspaceId === surface.workspaceId && held.path === surface.path &&
             draft?.revision === document.revision && draft.content === document.content)
           void latest.saveDocument(tabId, surface.regionId)
       } } : {})} />}

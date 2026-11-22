@@ -1,7 +1,7 @@
 import { recallOriginsForNote } from '@agentmux/client-ui/note/note-document'
 import { AgentMuxError, type NotebookObservationPort, type NoteContentObservation, type NoteContentMetadata, type NotebookGraph, type NotebookGraphParams } from '@agentmux/core'
 import type { NotebookReadOptions, NoteFileIdentityReview } from '@agentmux/core/notebook-observation'
-import { notebookFingerprint, type NotebookPage, type NotebookState, type NoteResource, type NotebookLibrarySnapshot, type NotebookChange, type NotebookCopy } from '@agentmux/core/notebook-catalog'
+import { notebookFingerprint, type NotebookPage, type NotebookState, type NoteResource, type NotebookLibrarySnapshot, type NotebookExternalMove, type NotebookCopy } from '@agentmux/core/notebook-catalog'
 import { noteKnowledge, parseNoteFile, resolveNoteBlock, type NoteFileDocument } from '@agentmux/client-ui/note/note-knowledge'
 import type { WorkspaceRecord } from './content-types.js'
 import { WORKSPACE_FILE_MAX_BYTES } from './workspace-file-bytes.js'
@@ -41,7 +41,11 @@ export class NotebookObservationOwner implements NotebookObservationPort {
   private observeDocument(noteId: string, { resource, document: raw }: NoteCorpusSource): NoteRead {
     const base = { noteId, resource: structuredClone(resource) }
     const document = this.canonicalDocument(resource, raw), parsed = parseNoteFile(document)
-    if (parsed.status === 'invalid') return { observation: { ...base, status: 'invalid', revision: document.revision, message: parsed.message } }
+    if (parsed.status === 'invalid') {
+      const header = readNoteMarkdownHeader(document.content)
+      return { observation: { ...base, status: 'invalid', revision: document.revision, message: parsed.message,
+        ...(header.status === 'valid' ? { actualNoteId: header.noteId } : {}) } }
+    }
     if (parsed.note.noteId !== noteId) return { observation: { ...base, status: 'identity-mismatch', revision: document.revision, actualNoteId: parsed.note.noteId, message: 'The original file contains another Note identity. Both identities and bytes are retained; inspect its source before editing.' } }
     const source = noteKnowledge([{ location: { workspaceId: resource.workspaceId, path: resource.path }, document }]).sources[0]
     if (!source) return { observation: { ...base, status: 'unknown', message: 'This file belongs to Note recovery storage. Read the exact file or its retained operation to inspect it.' } }
@@ -110,7 +114,11 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       for (const [noteId, originals] of byId) {
         if (!state.pages[noteId]) continue
         const entries = matches.get(noteId) ?? new Map()
-        for (const original of originals) if (!entries.has(physicalFileKey(original.resource))) entries.set(physicalFileKey(original.resource), original)
+        const registered = state.pages[noteId]!.resource
+        for (const original of originals) {
+          const key = physicalFileKey(original.resource)
+          if (!entries.has(key) || notebookFingerprint(original.resource) === notebookFingerprint(registered)) entries.set(key, original)
+        }
         matches.set(noteId, entries)
       }
     }
@@ -155,7 +163,8 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       if (options?.maxBytes !== undefined && new TextEncoder().encode(match.document.content).byteLength > options.maxBytes)
         return unknown('The relocated Note exceeds the requested content byte limit. Increase the limit to read its original bytes.')
       const observed = this.observeDocument(noteId, match)
-      if (observed.observation.status !== 'read') return unknown(observed.observation.message)
+      if (observed.observation.status !== 'read' && !(observed.observation.status === 'invalid' && observed.observation.actualNoteId === noteId))
+        return unknown(observed.observation.message)
       if (notebookFingerprint(match.resource) === notebookFingerprint(from)) return observed
       return { ...observed, observation: { ...observed.observation, relocatedFrom: from,
         ...(notebookFingerprint(root) === notebookFingerprint(original) ? {} : { relocationRoot: root }) } }
@@ -179,24 +188,31 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     if (!review.conflicts.some(group => group.noteId === original.noteId &&
         group.files.some(file => physicalFileKey(file.resource) === physicalFileKey(source) && file.revision === change.source.revision))) throw changed()
   }
-  async verifyExternalRelocation(snapshot: NotebookLibrarySnapshot, change: Extract<NotebookChange, { kind: 'relocate' }>, phase: 'observe' | 'exact'): Promise<void> {
-    const page = snapshot.state.pages[change.noteId]
-    const resourceMatches = (a: NoteResource | undefined, b: NoteResource | undefined) => notebookFingerprint(a) === notebookFingerprint(b)
-    const changed = () => new AgentMuxError('The external move changed before confirmation. Recheck its original locations.', 'NOTEBOOK_RELOCATION_CHANGED')
-    if (!snapshot.libraryId || !page || !resourceMatches(page.resource, change.from)) throw changed()
-    const options = { libraryId: snapshot.libraryId }
-    if (phase === 'observe') {
-      const { observation } = await this.registeredReader(snapshot.state, options)(page)
-      if (observation.status !== 'read' || !resourceMatches(observation.relocatedFrom, page.resource) ||
-          !resourceMatches(observation.resource, change.resource) || observation.revision !== change.external?.revision) throw changed()
-      return
+  async verifyExternalRelocation(snapshot: NotebookLibrarySnapshot, changes: readonly NotebookExternalMove[], phase: 'observe' | 'exact'): Promise<void> {
+    const same = (a: NoteResource | undefined, b: NoteResource | undefined) => notebookFingerprint(a) === notebookFingerprint(b)
+    const changed = () => new AgentMuxError('A selected external move changed before confirmation. Recheck the original locations.', 'NOTEBOOK_RELOCATION_CHANGED')
+    if (!snapshot.libraryId) throw changed()
+    const readRegistered = this.registeredReader(snapshot.state, { libraryId: snapshot.libraryId })
+    const roots = this.recoveryRoots(snapshot.libraryId)
+    const targets = new Set<string>()
+    const confirms = (observation: NoteContentObservation, move: NotebookExternalMove) =>
+      (observation.status === 'read' || observation.status === 'invalid') &&
+      observation.actualNoteId === move.noteId && observation.revision === move.revision
+    for (const change of changes) {
+      const page = snapshot.state.pages[change.noteId], { resource } = change, target = physicalFileKey(resource)
+      if (!page || !same(page.resource, change.from) || targets.has(target)) throw changed()
+      targets.add(target)
+      if (phase === 'observe') {
+        const { observation } = await readRegistered(page)
+        if (!confirms(observation, change) || !same(observation.relocatedFrom, page.resource) || !same(observation.resource, resource)) throw changed()
+        continue
+      }
+      if (![ { ...page.resource, path: '.' }, ...roots ].some(root =>
+        root.hostId === resource.hostId && root.workspaceId === resource.workspaceId && root.workspacePath === resource.workspacePath &&
+        (root.path === '.' || resource.path.startsWith(root.path + '/')))) throw changed()
+      const [source, targetNote] = await Promise.all([this.readExact(page), this.readExact({ ...page, resource })])
+      if (source.observation.status !== 'missing' || !confirms(targetNote.observation, change)) throw changed()
     }
-    const { resource } = change
-    if (![ { ...page.resource, path: '.' }, ...this.recoveryRoots(snapshot.libraryId) ].some(root =>
-      root.hostId === resource.hostId && root.workspaceId === resource.workspaceId && root.workspacePath === resource.workspacePath &&
-      (root.path === '.' || resource.path.startsWith(root.path + '/')))) throw changed()
-    const [source, target] = await Promise.all([this.readExact(page), this.readExact({ ...page, resource: change.resource })])
-    if (source.observation.status !== 'missing' || target.observation.status !== 'read' || target.observation.revision !== change.external?.revision) throw changed()
   }
   async content(state: NotebookState, noteId: string, options?: ReadOptions): Promise<NoteContentObservation> {
     let page: Pick<NotebookPage, 'noteId' | 'resource'> | undefined = state.pages[noteId]
@@ -347,6 +363,9 @@ export class NotebookObservationOwner implements NotebookObservationPort {
       for (const original of scanned.documents) {
         const parsed = parseNoteFile(original.document)
         if (parsed.status !== 'valid' || parsed.note.kind !== 'shared-block' && !sharedIds.has(parsed.note.noteId)) continue
+        // A registered Note still refers to its exact healthy file. Other
+        // physical occurrences belong to the explicit file review.
+        if (state.pages[parsed.note.noteId]) continue
         const resourceKey = physicalFileKey(original.resource)
         if (observedFiles.has(resourceKey)) continue
         observedFiles.add(resourceKey)

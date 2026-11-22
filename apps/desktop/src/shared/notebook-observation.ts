@@ -34,7 +34,7 @@ export function parseNotebookGraphSnapshot(value: unknown, params: NotebookGraph
     const sharedIds = new Set(graph.observations.filter(item => item.kind === 'shared-block' && item.status === 'read').map(item => item.noteId))
     for (const observation of graph.observations) {
       if (registered.get(observation.noteId) === observation) continue
-      if (observation.status === 'read' && observation.relocatedFrom) protocol('The relocation does not confirm an original catalog resource.')
+      if (observation.relocatedFrom) protocol('The relocation does not confirm an original catalog resource.')
       const duplicate = sharedIds.has(observation.noteId) && graph.duplicateNoteIds.includes(observation.noteId)
       if (observation.status !== 'read' || observation.kind !== 'shared-block' && !duplicate || observation.kind === 'shared-block' && observation.fileIdentity === undefined) protocol('The Note graph contains an unrelated original resource.')
     }

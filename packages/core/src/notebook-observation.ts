@@ -11,8 +11,8 @@ import { readNoteMarkdownHeader } from './note-format.js'
 export type NoteBlockForwarding = { blockId: string; includeBlockId: string; noteId: string }
 
 /** Original file observations, never another Note body or relationship store. */
-export type NoteContentObservation = { noteId: string; resource: NoteResource; libraryId?: string | null; kind?: 'shared-block'; fileIdentity?: 'confirmed' | 'unknown' | 'ambiguous' } & (
-  | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot; relocatedFrom?: NoteResource; relocationRoot?: NoteResource }
+export type NoteContentObservation = { noteId: string; resource: NoteResource; libraryId?: string | null; kind?: 'shared-block'; fileIdentity?: 'confirmed' | 'unknown' | 'ambiguous'; relocatedFrom?: NoteResource; relocationRoot?: NoteResource } & (
+  | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot }
   | { status: 'missing' | 'unknown' | 'invalid' | 'identity-mismatch'; message: string; revision?: string; actualNoteId?: string })
 export type NoteContentMetadata = NoteContentObservation extends infer O ? O extends NoteContentObservation ? Omit<O, 'content' | 'noteProvenance' | 'libraryId'> : never : never
 export type NoteFileIdentity = { resource: NoteResource; revision: string }
@@ -84,7 +84,7 @@ const validRelocation = (file: NoteResource, from: NoteResource, root?: NoteReso
 /** Validate a content receipt against the exact catalog used for the read. */
 export function noteContentInCatalogScope(state: NotebookState, observation: NoteContentMetadata): boolean {
   const page = state.pages[observation.noteId]
-  if (observation.status === 'read' && observation.relocatedFrom) {
+  if (observation.relocatedFrom) {
     const target = noteProvenanceResourceKey(observation.resource)
     return Boolean(page && noteProvenanceResourceKey(page.resource) === noteProvenanceResourceKey(observation.relocatedFrom) &&
       validRelocation(observation.resource, page.resource, observation.relocationRoot) &&
@@ -158,8 +158,8 @@ function validateNoteContentObservation(value: unknown, includeContent: boolean)
     const from = resource(p.relocatedFrom)
     const root = p.relocationRoot === undefined ? undefined : resource(p.relocationRoot)
     const header = typeof p.content === 'string' ? readNoteMarkdownHeader(p.content) : null
-    if (p.status !== 'read' || !validRelocation(observedResource, from, root) ||
-        includeContent && (header?.status !== 'valid' || header.noteId !== p.noteId)) bad('The relocated content must confirm the same original Note and Workspace.')
+    if (!validRelocation(observedResource, from, root) || p.actualNoteId !== p.noteId || typeof p.revision !== 'string' ||
+        (p.status === 'read' ? includeContent && (header?.status !== 'valid' || header.noteId !== p.noteId) : p.status !== 'invalid')) bad('The relocated content must confirm the same original Note and Workspace.')
   }
   if (p.status === 'read') {
     if (p.unanchoredBlockCount !== undefined) count(p.unanchoredBlockCount)

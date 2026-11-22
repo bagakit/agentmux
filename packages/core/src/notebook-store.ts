@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxNotesStorage, defaultNotesDirectory, withNotesStorageFileLock } from './notes-storage.js'
 import { AgentMuxError } from './errors.js'
-import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookCopy, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookPage, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
+import { applyNotebookChange, applyNotebookFileRelocations, emptyNotebookState, notebookFingerprint, parseNotebookState, type NoteResource, type NotebookActor, type NotebookCopy, type NotebookExternalMove, type NotebookLibrarySnapshot, type NotebookObservation, type NotebookPage, type NotebookState, type NotebookWrite } from './notebook-catalog.js'
 import { NOTEBOOK_ROOT_NAME, notebookFileRoot, notebookFileAuthorityPaths, notebookFilesLocated, initializeNotebookFiles, readNotebookFiles, readNotebookLibrary, readNotebookProvenance, writeNotebookFiles, readNotebookHistory, writeNotebookHistory, readNotebookHistoryProvenance, readNotebookHistoryOperation, readNotebookHistoryBatch, planNotebookFileRelocation, parseNotebookFileRelocationPlan, notebookFileRelocationRows, notebookFileResourceIdentities, readNotebookFileDeleteSnapshots, type NotebookFileDeleteSnapshotQuery, type NotebookFileDeleteSnapshotPage, type NotebookFileResourceIdentity, type NotebookFileRelocationPlan } from './notebook-files.js'
 import { parseNoteProvenanceWrite, type NoteProvenanceQuery, type NoteProvenanceSnapshot, type NoteProvenanceWrite } from './note-provenance.js'
 import { parseNoteFileTitle, parseNoteTitleIntent, parseNoteTitleOperation, type NoteTitlePort, type NoteTitleIntent, type NoteTitleOperation, type NoteFileTitle, type NoteTitleProjection, type NoteTitleInspection } from './note-title.js'
@@ -16,9 +16,14 @@ export * from './notebook-catalog.js'
 export * from './note-provenance.js'
 export * from './note-history.js'
 export { parseNotebookFileRelocationPlan, type NotebookFileRelocationPlan, type NotebookFileResourceIdentity, type NotebookFileDeleteSnapshotQuery, type NotebookFileDeleteSnapshotPage } from './notebook-files.js'
-type ExternalRelocation = Extract<NotebookWrite['change'], { kind: 'relocate' }>
 type NotebookCopyWriter = (snapshot: NotebookLibrarySnapshot, change: NotebookCopy, actor: NotebookActor, operationId: string) => Promise<void>
-type ExternalRelocationVerifier = (snapshot: NotebookLibrarySnapshot, change: ExternalRelocation, phase: 'observe' | 'exact') => Promise<void>
+type ExternalRelocationVerifier = (snapshot: NotebookLibrarySnapshot, changes: readonly NotebookExternalMove[], phase: 'observe' | 'exact') => Promise<void>
+function externalMoves(change: NotebookWrite['change']): { libraryId: string; moves: NotebookExternalMove[] } | undefined {
+  if (change.kind === 'relocate-many') return change
+  if (change.kind === 'relocate' && change.external)
+    return { libraryId: change.external.libraryId, moves: [{ noteId: change.noteId, resource: change.resource, from: change.from!, revision: change.external.revision }] }
+  return undefined
+}
 /** The stable original catalog lock also serializes attribution and directory publication. */
 export async function withNotebookFileLock<T>(path: string, work: () => Promise<T>): Promise<T> {
   return withNotesStorageFileLock(path, work)
@@ -155,13 +160,14 @@ export class AgentMuxNotebookStore {
   }
   async apply(input: NotebookWrite, actor: NotebookActor): Promise<NotebookState> {
     const original = structuredClone(input), originalActor = structuredClone(actor)
-    if (original?.change?.kind === 'relocate' && original.change.external) {
+    if (original?.change?.kind === 'relocate-many' || original?.change?.kind === 'relocate' && original.change.external) {
       const snapshot = await this.readLibrary()
       applyNotebookChange(snapshot.state, original, originalActor, Date.now())
       if (!Object.hasOwn(snapshot.state.operations, original.operationId)) {
-        if (!this.options.verifyExternalRelocation || snapshot.libraryId !== original.change.external.libraryId)
+        const batch = externalMoves(original.change)!
+        if (!this.options.verifyExternalRelocation || snapshot.libraryId !== batch.libraryId)
           throw new AgentMuxError('The original library cannot verify this external relocation.', 'NOTEBOOK_READ_UNCONFIRMED')
-        await this.options.verifyExternalRelocation(snapshot, original.change, 'observe')
+        await this.options.verifyExternalRelocation(snapshot, batch.moves, 'observe')
       }
     }
     const run = () => original?.change?.kind === 'rename-page' ? this.renamePage(original, originalActor) : this.write(original, originalActor)
@@ -288,12 +294,12 @@ export class AgentMuxNotebookStore {
       if (this.storage && await this.storage.fileAuthorityEstablished() && !await readNotebookFiles(this.path, false)) throw new AgentMuxError('The confirmed original Notebook file root is missing. Original files are retained.', 'NOTEBOOK_READ_UNCONFIRMED')
       const before = await initializeNotebookFiles(this.path, this.legacyPath, !!this.storage && await this.storage.catalogEstablished())
       const next = applyNotebookChange(before.state, input, actor, Date.now())
-      if (next !== before.state && input.change.kind === 'relocate' && input.change.external) {
-        const change = input.change
+      const batch = next !== before.state ? externalMoves(input.change) : undefined
+      if (batch) {
         const { libraryId } = await readNotebookLibrary(this.path)
-        if (!this.options.verifyExternalRelocation || libraryId !== change.external!.libraryId)
+        if (!this.options.verifyExternalRelocation || libraryId !== batch.libraryId)
           throw new AgentMuxError('The original library changed before confirming this relocation.', 'NOTEBOOK_READ_UNCONFIRMED')
-        await this.options.verifyExternalRelocation({ libraryId, state: before.state }, change, 'exact')
+        await this.options.verifyExternalRelocation({ libraryId, state: before.state }, batch.moves, 'exact')
       }
       if (next !== before.state && input.change.kind === 'copy') {
         const { libraryId } = await readNotebookLibrary(this.path)
@@ -311,7 +317,8 @@ export class AgentMuxNotebookStore {
       const relocation = next !== before.state && input.change.kind === 'relocate'
         ? { noteId: input.change.noteId, from: before.state.pages[input.change.noteId]!.resource, to: next.pages[input.change.noteId]!.resource }
         : undefined
-      await writeNotebookFiles(this.path, { state: next, ...(relocation ? { relocation } : {}) })
+      await writeNotebookFiles(this.path, { state: next, ...(relocation ? { relocation } : input.change.kind === 'relocate-many' && batch
+        ? { relocations: batch.moves.map(move => ({ noteId: move.noteId, from: move.from, to: move.resource })) } : {}) })
       if (this.storage) await this.storage.confirmCatalog()
       this.emit({ state: next }); return next
     })

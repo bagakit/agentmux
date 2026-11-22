@@ -3632,6 +3632,8 @@ async function enqueueFileSave(
       }
     } catch (error) { useAppStore.getState().reportError(error); return }
     if (useAppStore.getState().documents[key] !== documentAtRequest) return
+    const { recallLocation: _confirmedLocation, ...document } = documentAtRequest!
+    useAppStore.setState(state => ({ documents: { ...state.documents, [key]: document } }))
   }
   // An older Main sharing request keeps its own complete recovery packet. It cannot
   // occupy the current Source text-save slot or become that Source's receipt.
