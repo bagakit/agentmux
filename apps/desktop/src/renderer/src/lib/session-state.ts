@@ -34,7 +34,7 @@ import {
   type WorkbenchTab
 } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
-import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions } from './session-presentation'
+import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions, sessionPresentationById } from './session-presentation'
 import { shallow } from 'zustand/shallow'
 
 export type SessionViewMode = 'terminal' | 'activity'
@@ -609,30 +609,58 @@ export function reduceDetachedAgentLaunch(
 
 export function reduceTimelineSnapshot(
   state: SessionProjectionState,
-  snapshot: AgentTimelineSnapshot,
-  sessionId = snapshot.agentSessionId,
-  observedControl?: AgentSessionControl
+  timeline: AgentTimelineSnapshot,
+  sessionId = timeline.agentSessionId,
+  control?: AgentSessionControl
 ): SessionProjectionState {
-  if (!state.sessions.some((session) => session.kind === 'agent' && session.id === sessionId && session.control.agentSessionId === snapshot.agentSessionId)) return state
-  const current = state.timelines[sessionId]
-  const pending = state.pendingAgentLaunches[snapshot.agentSessionId]
-  const failures = pending?.projectionFailures?.filter(failure => failure.step !== 'timeline')
-  return {
-    ...state,
-    ...(observedControl ? { sessions: retainAgentPresentationPositions(state.sessions, state.sessions.map(session => {
-      if (session.kind !== 'agent' || session.id !== sessionId || !session.timelineObservation ||
-        session.control.hostId !== observedControl.hostId || session.control.agentSessionId !== observedControl.agentSessionId ||
-        !sameRun(session.control.run, observedControl.run) || !sameRun(session.timelineObservation.run, observedControl.run)) return session
+  return reduceTimelineSnapshots(state, [{ timeline, sessionId, control }])
+}
+
+export function reduceTimelineSnapshots(
+  state: SessionProjectionState,
+  observations: ReadonlyArray<{ timeline: AgentTimelineSnapshot; sessionId: string; control?: AgentSessionControl | undefined }>
+): SessionProjectionState {
+  const sessionsById = sessionPresentationById(state.sessions)
+  let timelines = state.timelines
+  let pendingAgentLaunches = state.pendingAgentLaunches
+  const resolved = new Set<string>()
+  for (const { timeline, sessionId, control } of observations) {
+    const session = sessionsById.get(sessionId)
+    const id = timeline.agentSessionId
+    if (session?.kind !== 'agent' || session.control.agentSessionId !== id ||
+      (control && (session.control.hostId !== control.hostId || id !== control.agentSessionId))) continue
+    const current = timelines[sessionId]
+    if (!current || timeline.revision >= current.revision) {
+      const items = current && configValuesEqual(current.items, timeline.items) ? current.items : timeline.items
+      const stream = current && configValuesEqual(current.stream, timeline.stream) ? current.stream : timeline.stream
+      const observed = { ...timeline, items, ...(stream === undefined ? {} : { stream }) }
+      if (!current || !configValuesEqual(current, observed)) {
+        if (timelines === state.timelines) timelines = { ...timelines }
+        timelines[sessionId] = observed
+      }
+    }
+    if (control && session.timelineObservation && sameRun(session.control.run, control.run) &&
+      sameRun(session.timelineObservation.run, control.run)) resolved.add(sessionId)
+    const pending = pendingAgentLaunches[id]
+    const failures = pending?.projectionFailures
+    if (pending?.created && failures) {
+      const remaining = failures.filter(failure => failure.step !== 'timeline')
+      if (!remaining.length || remaining.length < failures.length) {
+        if (pendingAgentLaunches === state.pendingAgentLaunches) pendingAgentLaunches = { ...pendingAgentLaunches }
+        if (remaining.length) pendingAgentLaunches[id] = { ...pending, projectionFailures: remaining }
+        else delete pendingAgentLaunches[id]
+      }
+    }
+  }
+  if (!resolved.size && timelines === state.timelines && pendingAgentLaunches === state.pendingAgentLaunches) return state
+  const sessions = resolved.size
+    ? retainAgentPresentationPositions(state.sessions, state.sessions.map(session => {
+      if (session.kind !== 'agent' || !resolved.has(session.id)) return session
       const { timelineObservation: _resolved, ...recovered } = session
       return recovered
-    })) } : {}),
-    ...(current && (snapshot.revision < current.revision || snapshot.revision === current.revision && !current.liveTool) ? {} : {
-      timelines: { ...state.timelines, [sessionId]: { ...snapshot } }
-    }),
-    ...(pending?.created && failures ? { pendingAgentLaunches: failures.length > 0
-      ? { ...state.pendingAgentLaunches, [snapshot.agentSessionId]: { ...pending, projectionFailures: failures } }
-      : withoutKey(state.pendingAgentLaunches, snapshot.agentSessionId) } : {})
-  }
+    }))
+    : state.sessions
+  return { ...state, timelines, pendingAgentLaunches, sessions }
 }
 
 export function removeSessionProjection(
@@ -728,40 +756,24 @@ export function reduceAgentMembershipSnapshot(
     const sessions = projectRuntimeEndpointSessions(state.sessions, snapshot.runtimeEndpointWarnings)
     return sessions === state.sessions ? state : { ...state, sessions }
   }
-  const canonicalById = new Map(canonicalAgents.map((session) => [session.id, session]))
-  let timelines = state.timelines
-  for (const session of canonicalAgents) {
-    const incoming = snapshot.timelines[session.id]
-    if (!incoming && session.timelineObservation && sameRun(session.timelineObservation.run, session.control.run)) continue
-    if (!incoming || incoming.agentSessionId !== session.control.agentSessionId) {
-      canonicalById.set(session.id, { ...session, timelineObservation: {
-        run: { ...session.control.run }, code: incoming ? 'TIMELINE_IDENTITY_MISMATCH' : 'TIMELINE_OBSERVATION_FAILED',
-        message: `Runtime snapshot is missing the matching Timeline for Agent Session: ${session.id}`
-      } })
-      continue
-    }
-    const current = timelines[session.id]
-    if (!current || incoming.revision >= current.revision) {
-      let next = incoming
-      if (current) {
-        // Membership reads decode fresh objects. Reuse only complete equal facts,
-        // including source/epoch/gaps; a revision alone does not establish equality.
-        const items = configValuesEqual(current.items, incoming.items) ? current.items : incoming.items
-        const stream = configValuesEqual(current.stream, incoming.stream) ? current.stream : incoming.stream
-        if (items !== incoming.items || stream !== incoming.stream) next = { ...incoming, items, ...(stream === undefined ? {} : { stream }) }
-        if (configValuesEqual(current, next)) next = current
-      }
-      if (next !== current) {
-        if (timelines === state.timelines) timelines = { ...state.timelines }
-        timelines[session.id] = next
-      }
-    }
+  const existingById = sessionPresentationById(state.sessions)
+  const canonicalById = new Map<string, (typeof canonicalAgents)[number] | null>()
+  for (const candidate of canonicalAgents) {
+    const existing = existingById.get(candidate.id)
+    if (existing && (existing.kind !== 'agent' || existing.control.hostId !== candidate.control.hostId ||
+      existing.control.agentSessionId !== candidate.control.agentSessionId)) continue
+    const prior = canonicalById.get(candidate.id)
+    // A presentation ID without an original owner cannot choose between Hosts.
+    if (prior === null) continue
+    canonicalById.set(candidate.id, prior && (prior.control.hostId !== candidate.control.hostId ||
+      prior.control.agentSessionId !== candidate.control.agentSessionId) ? null : candidate)
   }
-  const existingIds = new Set(state.sessions.map((session) => session.id))
   const sessions = state.sessions.map(session => {
     const incoming = canonicalById.get(session.id)
     let next = incoming && session.kind === 'agent' && sameRun(session.control.run, incoming.control.run)
-      ? { ...incoming, status: retainContinuityFailure(session.status, incoming.status, incoming.processState === 'running') }
+      ? { ...incoming, status: retainContinuityFailure(session.status, incoming.status, incoming.processState === 'running'),
+        ...(session.timelineObservation && session.control.hostId === incoming.control.hostId &&
+          session.control.agentSessionId === incoming.control.agentSessionId ? { timelineObservation: session.timelineObservation } : {}) }
       : incoming ?? session
     if (incoming && session.kind === 'agent') next = { ...next, ...projectContinuityFacts(incoming,
       session.hostId === incoming.hostId && session.control.hostId === incoming.control.hostId &&
@@ -769,11 +781,11 @@ export function reduceAgentMembershipSnapshot(
     return configValuesEqual(session, next) ? session : next
   })
   for (const [id, session] of canonicalById) {
-    if (!existingIds.has(id)) sessions.push({ ...session, ...projectContinuityFacts(session) })
+    if (session && !existingById.has(id)) sessions.push({ ...session, ...projectContinuityFacts(session) })
   }
   const projected = projectRuntimeEndpointSessions(sessions, snapshot.runtimeEndpointWarnings)
   const retained = projected.length === state.sessions.length && projected.every((session, index) => session === state.sessions[index]) ? state.sessions : projected
-  return retained === state.sessions && timelines === state.timelines ? state : { ...state, sessions: retained, timelines }
+  return retained === state.sessions ? state : { ...state, sessions: retained }
 }
 
 /**

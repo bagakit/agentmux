@@ -1,5 +1,5 @@
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
-import type { AgentMuxAgentSession, AgentTimelineSnapshot } from '@agentmux/core'
+import type { AgentMuxAgentSession } from '@agentmux/core'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
 import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
@@ -85,6 +85,7 @@ import type {
   SessionSnapshot,
   SessionHistoryPageOptions,
   SessionHistoryReference,
+  SessionTimelineObservation,
   SessionHistorySourcesObservation,
   SessionQuestionReplyInput,
   TerminalLaunchInput
@@ -938,50 +939,12 @@ export class RuntimeController {
       }
       await this.connectedClient(hostId, 'runtime')
       if (this.hosts.get(hostId)?.client !== client) throw new Error('Runtime endpoint changed during its observation.')
-      let projection = await client.runtimeProjection()
-      // History belongs to the original Session. Keep one observation per Session
-      // during this Host cut, even if a membership recheck sees another Run.
-      const histories = new Map<string, PromiseSettledResult<AgentTimelineSnapshot>>()
-      while (true) {
-        const agentIds = projection.subjects.flatMap(subject => subject.kind === 'agent' ? [subject.agentSession.agentSessionId] : [])
-        const unreadIds = agentIds.filter(id => !histories.has(id))
-        const timelineResults = await Promise.allSettled(unreadIds.map(async id => {
-          const timeline = await client.sessionTimeline(id)
-          if (timeline.agentSessionId !== id) {
-            throw new AgentMuxError(`Runtime snapshot returned a Timeline for another Session: ${timeline.agentSessionId}`, 'TIMELINE_IDENTITY_MISMATCH')
-          }
-          return timeline
-        }))
-        for (const [index, id] of unreadIds.entries()) histories.set(id, timelineResults[index]!)
-        const timelineEntries: Array<readonly [string, AgentTimelineSnapshot]> = []
-        const failures: Array<{ agentSessionId: string; reason: unknown }> = []
-        for (const agentSessionId of agentIds) {
-          const result = histories.get(agentSessionId)!
-          if (result.status === 'fulfilled') timelineEntries.push([agentSessionId, result.value])
-          else failures.push({ agentSessionId, reason: result.reason })
-        }
-        if (failures.length === 0) return { hostId, client, projection, timelineEntries, timelineFailures: [] }
-
-        // Membership was already observed independently of these optional display reads.
-        // Recheck a possible removal, but another failed observation cannot revoke that cut.
-        let refreshed: Awaited<ReturnType<AgentMuxClient['runtimeProjection']>>
-        try {
-          refreshed = await client.runtimeProjection()
-        } catch {
-          return { hostId, client, projection, timelineEntries, timelineFailures: failures }
-        }
-        const refreshedAgentIds = new Set(refreshed.subjects.flatMap((subject) => (
-          subject.kind === 'agent' ? [subject.agentSession.agentSessionId] : []
-        )))
-        if (failures.every((failure) => refreshedAgentIds.has(failure.agentSessionId))) {
-          return { hostId, client, projection, timelineEntries, timelineFailures: failures }
-        }
-        for (const id of histories.keys()) if (!refreshedAgentIds.has(id)) histories.delete(id)
-        projection = refreshed
-      }
+      const projection = await client.runtimeProjection()
+      return { hostId, client, projection }
     }))
     const projections = results.flatMap((result, index) => {
       if (result.status === 'fulfilled') {
+        if (this.hosts.get(result.value.hostId)?.client !== result.value.client) return []
         if (this.endpointWarnings.get(result.value.hostId)?.step !== 'Saving Runtime binding') {
           this.endpointWarnings.delete(result.value.hostId)
         }
@@ -994,18 +957,9 @@ export class RuntimeController {
       return []
     })
     const workPlacementFor = this.workPlacementProjection()
-    const sessions = projections.flatMap(({ hostId, client, projection, timelineFailures }) => {
-      const failures = new Map(timelineFailures.map(failure => [failure.agentSessionId, failure.reason]))
-      return projection.subjects.map((subject) => {
-        const session = projectSession({ ...subject, hostId }, config, providerCapabilitiesFrom(client), workPlacementFor)
-        if (session.kind !== 'agent' || !failures.has(session.id)) return session
-        const error = failures.get(session.id)
-        return { ...session, timelineObservation: {
-          run: { ...session.control.run },
-          code: error instanceof AgentMuxError ? error.code : 'TIMELINE_OBSERVATION_FAILED',
-          message: error instanceof Error ? error.message : String(error)
-        } }
-      })
+    const sessions = projections.flatMap(({ hostId, client, projection }) => {
+      const capabilities = providerCapabilitiesFrom(client)
+      return projection.subjects.map(subject => projectSession({ ...subject, hostId }, config, capabilities, workPlacementFor))
     })
     const recoveryCandidates = projections.flatMap(({ hostId, client, projection }) => {
       // 与 sessions 同一个取值口。这条出口此前自己抄了一遍那句 registry 查询——两个都在投影
@@ -1040,7 +994,6 @@ export class RuntimeController {
         }]
       })
     })
-    const timelineEntries = projections.flatMap(({ timelineEntries: entries }) => entries)
     const runtimeOwnershipWarnings = projections.flatMap(({ hostId, client }) => (
       client.runtimeIdentity().ownership === 'unverified' ? [hostId] : []
     ))
@@ -1048,7 +1001,7 @@ export class RuntimeController {
       ...await sessionNames,
       hostTransports: Object.fromEntries([...this.hosts].map(([hostId, host]) => [hostId, hostTransportSnapshot(host.client)])),
       hostTransportCut: this.hostTransportSequence,
-      sessions, timelines: Object.fromEntries(timelineEntries), recoveryCandidates,
+      sessions, recoveryCandidates,
       ...(runtimeOwnershipWarnings.length > 0 ? { runtimeOwnershipWarnings } : {}),
       // A background connection can finish while another endpoint is being read. This cut still
       // did not observe that endpoint; keep its warning until the restored event's fresh resync.
@@ -1577,9 +1530,19 @@ export class RuntimeController {
     const timeline = await host.client.sessionTimeline(control.agentSessionId)
     if (this.hosts.get(control.hostId) !== host) throw new Error('History host configuration changed while reading. Reopen conversation history.')
     if (timeline.agentSessionId !== control.agentSessionId) {
-      throw new Error(`Timeline snapshot belongs to another Session: ${timeline.agentSessionId}`)
+      throw new AgentMuxError(`Timeline snapshot belongs to another Session: ${timeline.agentSessionId}`, 'TIMELINE_IDENTITY_MISMATCH')
     }
     return timeline
+  }
+
+  async sessionTimelineObservations(sources: readonly SessionHistoryReference[]): Promise<SessionTimelineObservation[]> {
+    return await Promise.all(sources.map(async source => {
+      try { return { source, timeline: await this.sessionTimeline(source) } }
+      catch (error) {
+        return { source, issue: { code: error instanceof AgentMuxError ? error.code : 'TIMELINE_OBSERVATION_FAILED',
+          message: error instanceof Error ? error.message : String(error) } }
+      }
+    }))
   }
 
   async readSessionHistory(control: SessionHistoryReference,

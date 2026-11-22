@@ -345,7 +345,6 @@ Object.values(mockTimelines).forEach(initializePreviewTimeline)
 
 let mockSnapshot: RuntimeSnapshot = {
   sessions: mockSessions,
-  timelines: mockTimelines,
   recoveryCandidates: []
 }
 const sessionListeners = new Set<(event: RuntimeEvent) => void>()
@@ -1124,7 +1123,7 @@ const mockApi: AgentMuxDesktopApi = {
       }
       mockSnapshot.sessions.push(session)
       const timeline = initializePreviewTimeline({ agentSessionId: session.id, revision: 0, items: [] })
-      mockSnapshot.timelines[session.id] = timeline
+      mockTimelines[session.id] = timeline
       mockOutput.set(session.id, 'Starting agent…\r\n')
       return { session, timeline, projectionFailures: [], created: {
         kind: 'agent', agentSessionId: session.id, providerId: session.providerId,
@@ -1158,10 +1157,15 @@ const mockApi: AgentMuxDesktopApi = {
       return session
     },
     timeline: async (control) => {
-      const timeline = mockSnapshot.timelines[control.agentSessionId]
+      const timeline = mockTimelines[control.agentSessionId]
       if (!timeline) throw new Error(`Timeline not found: ${control.agentSessionId}`)
       return structuredClone(timeline)
     },
+    timelineObservations: async sources => sources.map(source => {
+      const timeline = source.hostId === 'local' ? mockTimelines[source.agentSessionId] : undefined
+      return timeline ? { source, timeline: structuredClone(timeline) }
+        : { source, issue: { code: 'TIMELINE_OBSERVATION_FAILED', message: 'Original preview Timeline is unavailable.' } }
+    }),
     historySource: async reference => ({ reference, source: 'hostId' in reference
       ? (await mockHistorySources()).find(source => source.hostId === reference.hostId && source.agentSessionId === reference.agentSessionId) ?? null : null,
       issue: 'runtimeId' in reference ? { code: 'RUNTIME_UNAVAILABLE', message: 'The original Runtime binding requires Desktop.', recovery: 'Open Desktop to read the original owner.' } : null }),
@@ -1231,7 +1235,7 @@ const mockApi: AgentMuxDesktopApi = {
       mockOutput.set(sessionId, `${previous}${data}`)
       if (session.kind === 'agent' && data.trim()) {
         const observedAt = Date.now()
-        const timeline = mockSnapshot.timelines[session.id]
+        const timeline = mockTimelines[session.id]
         if (!timeline) throw new Error(`Timeline not found: ${session.id}`)
         const item = {
           id: mintObjectId(),
@@ -1372,7 +1376,7 @@ const mockApi: AgentMuxDesktopApi = {
     stop: async (control): Promise<undefined> => {
       const sessionId = control.kind === 'agent' ? control.agentSessionId : control.runId
       mockSnapshot.sessions = mockSnapshot.sessions.filter((item) => item.id !== sessionId)
-      delete mockSnapshot.timelines[sessionId]
+      delete mockTimelines[sessionId]
       mockOutput.delete(sessionId)
       sessionListeners.forEach((listener) => listener({
         type: 'core',

@@ -1332,9 +1332,12 @@ export type RuntimeSnapshot = {
    */
   localHome?: string
   sessions: SessionSnapshot[]
-  timelines: Record<string, AgentTimelineSnapshot>
   recoveryCandidates: AgentSessionRecoveryCandidate[]
 }
+
+export type SessionTimelineObservation = {
+  source: SessionHistoryReference
+} & ({ timeline: AgentTimelineSnapshot } | { issue: { code: string; message: string } })
 
 export type AgentSessionRecoveryCandidate = {
   inputEpoch?: string
@@ -2235,6 +2238,7 @@ export type AgentMuxDesktopApi = {
     historySources(): Promise<SessionHistoryDescriptor[]>
     historySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
     timeline(session: SessionHistoryReference): Promise<AgentTimelineSnapshot>
+    timelineObservations(sources: readonly SessionHistoryReference[]): Promise<SessionTimelineObservation[]>
     dispatches(session: SessionHistoryReference, options?: SessionDispatchPageOptions): Promise<AgentMuxRpcResult<'message.dispatch.ls'>>
     dispatch(session: SessionHistoryReference, sourceMessageId: string): Promise<AgentMuxRpcResult<'message.dispatch.read'>>
     listMessages(session: SessionHistoryReference, options: SessionMessagePageOptions): Promise<AgentMuxRpcResult<'message.ls'>>

@@ -201,7 +201,7 @@ import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
 import type { MoteContextOperations } from '../../shared/mote-context-observation'
 import { observeMoteContextOperation } from './lib/mote-context-observation'
-import { sessionPresentationById, agentSessionPresentationIndex } from './lib/session-presentation'
+import { sessionPresentationById, uniqueSessionPresentation, agentSessionPresentationIndex } from './lib/session-presentation'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
 import { clampFocusTimelineHeight, FOCUS_TIMELINE_HEIGHT_DEFAULT } from './lib/focus-timeline-height'
 import { clampFocusTimelineNameWidth, FOCUS_TIMELINE_NAME_WIDTH_DEFAULT } from './lib/focus-timeline-name-width'
@@ -457,6 +457,7 @@ import {
   reduceSessionLaunchAttached,
   reduceSessionLaunchFailed,
   reduceTimelineSnapshot,
+  reduceTimelineSnapshots,
   type PendingAgentLaunch,
   type RetainedPendingAgentLaunches,
   type RuntimeOperationNotice,
@@ -1557,7 +1558,7 @@ export type AppState = GitReadingActions & {
   focusTimelineRuler: FocusRulerPreferences
   inputHistoryBlockedPhrases: Readonly<Record<string, true>>
   setFocusTimelineRuler(preferences: FocusRulerPreferences): void
-  focusExecutionSession(id: string | null, reference?: WorkbenchProjectionSelection, options?: { navigate: boolean; identity?: AgentFocusHistoryIdentity }): boolean
+  focusExecutionSession(id: string | null, reference?: WorkbenchProjectionSelection, options?: { navigate?: boolean; placeRunning?: boolean; identity?: AgentFocusHistoryIdentity }): boolean
   conversationRevealIntent: ConversationRevealIntent | null
   revealConversationItem(itemRef: ConversationItemRef, routeHostId?: string): Promise<MailboxMessageNavigationResult>
   selectMainRegion(reference: WorkbenchProjectionSelection, expected?: AgentMuxDesktopSpaceSelection | null): boolean
@@ -2137,7 +2138,6 @@ const terminalOpeningCalls = new Map<string, {
 function emptyRuntimeSnapshot(): RuntimeSnapshot {
   return {
     sessions: [],
-    timelines: {},
     recoveryCandidates: []
   }
 }
@@ -4076,30 +4076,12 @@ function startupSnapshotForSavedReferences(snapshot: RuntimeSnapshot, tabs: Pers
     if (!keep) rejectedSavedIds.add(id)
     return keep
   }
-  const timelines = { ...snapshot.timelines }
-  const timelineHosts = new Map<string, Set<string>>()
-  for (const session of snapshot.sessions) if (session.kind === 'agent') {
-    const hosts = timelineHosts.get(session.control.agentSessionId) ?? new Set<string>()
-    hosts.add(session.hostId); hosts.add(session.control.hostId)
-    timelineHosts.set(session.control.agentSessionId, hosts)
-  }
-  const ambiguousTimelines = new Set([...timelineHosts].flatMap(([id, hosts]) => hosts.size > 1 ? [id] : []))
-  const unconfirmedTimelineKeys = new Set(ambiguousTimelines)
   const sessions = snapshot.sessions.flatMap<SessionSnapshot>(session => {
     if (session.kind !== 'agent') return accepts(session.kind, session.hostId, session.id) ? [session] : []
     const id = session.control.hostId === session.hostId
       ? savedAgentPresentationId(references, presentations, session.hostId, session.control.agentSessionId, session.id) : null
     if (id === null) { rejectedSavedIds.add(session.id); return [] }
-    if (ambiguousTimelines.has(session.control.agentSessionId)) {
-      // A SID-only timeline slot cannot select between Host-qualified facts.
-      // Keep each healthy Session and the prior history, with an observation notice.
-      unconfirmedTimelineKeys.add(session.id); unconfirmedTimelineKeys.add(id)
-      return [{ ...session, id, timelineObservation: { run: { ...session.control.run }, code: 'TIMELINE_HOST_UNCONFIRMED',
-        message: 'This observation contains the same Agent Session ID on multiple Hosts. Its incoming Timeline cannot be attributed; original history and Agent control remain available.' } }]
-    }
     if (id === session.id) return [session]
-    const timeline = snapshot.timelines[session.id]
-    if (timeline) timelines[id] = timeline
     return [{ ...session, id }]
   })
   const recoveryCandidates = snapshot.recoveryCandidates.filter(candidate => {
@@ -4107,12 +4089,7 @@ function startupSnapshotForSavedReferences(snapshot: RuntimeSnapshot, tabs: Pers
     if (id !== null) return true
     rejectedSavedIds.add(candidate.agentSessionId); return false
   })
-  // Timelines are keyed only by SID. If another Host supplied the same SID in
-  // this cut, its timeline cannot be attributed to the original execution.
-  return { snapshot: { ...snapshot,
-    sessions,
-    recoveryCandidates,
-    timelines: Object.fromEntries(Object.entries(timelines).filter(([id]) => !rejectedSavedIds.has(id) && !unconfirmedTimelineKeys.has(id))) }, rejectedSavedIds }
+  return { snapshot: { ...snapshot, sessions, recoveryCandidates }, rejectedSavedIds }
 }
 
 function startupSnapshotConfirmedSessionIds(snapshot: RuntimeSnapshot, tabs: PersistedWorkbench['tabs'], config: AppConfig | null): Set<string> {
@@ -4290,6 +4267,63 @@ function startupNoticeSummary(remainingMessage: string | null, unconfirmedRefere
 
 function missingSavedRuntimeFactsNotice(count: number): string {
   return `${count} saved Session reference(s) have no current Runtime facts. Their Regions remain visible; retry recovery when the Runtime can confirm them.`
+}
+
+async function readMembershipTimelines(snapshot: RuntimeSnapshot, generation: number): Promise<void> {
+  const sessions = snapshot.sessions.filter((session): session is Extract<SessionSnapshot, { kind: 'agent' }> =>
+    session.kind === 'agent' && !runtimeSnapshotHostUnavailable(snapshot, session.hostId) && !timelineResyncs.has(session.id))
+  if (!sessions.length) return
+  const sources = new Map(sessions.map(({ control }) => [savedAgentExecutionKey(control.hostId, control.agentSessionId),
+    { hostId: control.hostId, agentSessionId: control.agentSessionId }]))
+  try {
+    const observations = await api.sessions.timelineObservations([...sources.values()])
+    if (generation !== sessionObservationGeneration) return
+    const bySource = new Map(observations.map(result => [savedAgentExecutionKey(result.source.hostId, result.source.agentSessionId), result]))
+    const changedQueues: string[] = []
+    publishRuntimeObservation(state => {
+      const current = sessionPresentationById(state.sessions)
+      const histories: Array<{ timeline: AgentTimelineSnapshot; sessionId: string; control: AgentSessionControl }> = []
+      const completed: string[] = []
+      const issues = new Map<string, NonNullable<Extract<SessionSnapshot, { kind: 'agent' }>['timelineObservation']>>()
+      for (const original of sessions) {
+        const active = current.get(original.id)
+        const control = original.control
+        if (!active || active.kind !== 'agent' || active.control.hostId !== control.hostId ||
+          active.control.agentSessionId !== control.agentSessionId) continue
+        const result = bySource.get(savedAgentExecutionKey(control.hostId, control.agentSessionId))
+        if (!result) continue
+        if ('timeline' in result) {
+          if (result.timeline.agentSessionId !== control.agentSessionId) continue
+          histories.push({ timeline: result.timeline, sessionId: original.id, control })
+          if (state.agentSteerQueues[original.id]) completed.push(original.id)
+        } else if (active.control.run.runId === control.run.runId) {
+          issues.set(original.id, { run: control.run, ...result.issue })
+        }
+      }
+      const projected = reduceTimelineSnapshots(runtimeEventProjection(state), histories)
+      const sessionsWithIssues = issues.size ? projected.sessions.map(session => {
+        const issue = issues.get(session.id)
+        return session.kind === 'agent' && issue && !configValuesEqual(session.timelineObservation, issue)
+          ? { ...session, timelineObservation: issue } : session
+      }) : undefined
+      const nextSessions = sessionsWithIssues?.some((session, index) => session !== projected.sessions[index])
+        ? sessionsWithIssues : projected.sessions
+      let reconciled = { ...projected, sessions: nextSessions, agentSteerQueues: state.agentSteerQueues }
+      for (const id of completed) {
+        const next = reconcileDeliveredSteers(reconciled, id)
+        if (next !== reconciled) changedQueues.push(id)
+        reconciled = next
+      }
+      return reconciled
+    })
+    const current = useAppStore.getState()
+    for (const id of changedQueues) if (current.agentSteerQueues[id]?.length && !agentSteerDrains.has(id)) {
+      void current.flushAgentSteerQueue(id)
+    }
+  } catch (error) {
+    if (generation === sessionObservationGeneration) useAppStore.getState().reportError(error, { kind: 'indeterminate',
+      summary: 'Work history could not be read. The original Sessions and available controls are retained.' })
+  }
 }
 
 function startSessionMembershipResync(
@@ -4514,7 +4548,10 @@ function startSessionMembershipResync(
         const retryStartupSnapshot = entry.startupNotice?.startupSessionSnapshot
           && useAppStore.getState().errorNoticeContext === entry.startupNotice
           && startupObservationAttempts < MAX_STARTUP_OBSERVATION_ATTEMPTS
-        if (!membershipGap && entry.events.length === 0 && !entry.overflowed && !retryStartupSnapshot) return
+        if (!membershipGap && entry.events.length === 0 && !entry.overflowed && !retryStartupSnapshot) {
+          void readMembershipTimelines(snapshot, entry.generation)
+          return
+        }
         // One owner/one read, with a yield and capped backoff under sustained pressure.
         await delayObservationRetry(entry, retryDelay)
         retryDelay = Math.min(1000, retryDelay * 2)
@@ -10634,13 +10671,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ? focusExecution(state.agentFocus, id, Date.now(), options?.identity) : focusSessionContext(state, id, undefined, reference)
     set({ agentFocus })
     if (!id || options?.navigate === false) return true
-    const original = sessionPresentationById(state.sessions).get(id)
-    const result = executionFocusPresentation(agentFocus.execution, state.tabs, spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []), () => {}, 'tab',
+    const original = uniqueSessionPresentation(state.sessions, id)
+    let catalog: ReturnType<typeof spatialCatalog>
+    try { catalog = spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []) }
+    catch (error) {
+      state.reportError(error, { kind: 'indeterminate' })
+      return false
+    }
+    const result = executionFocusPresentation(agentFocus.execution, state.tabs, catalog, () => {}, 'tab',
       original?.control.kind === 'agent' ? original.control.agentSessionId : original?.id ?? id)
     const target = result.projection?.selection[0]
     if (target && get().selectMainRegion(target, state.workbenchSpaceSelection)) {
       set(current => ({ agentFocus: { ...current.agentFocus, execution: { ...current.agentFocus.execution, reference: target } } }))
       return true
+    }
+    if (options?.placeRunning && agentFocus.execution.sessionId === id && !agentFocus.execution.reference &&
+        !reference && !result.references.length && original?.kind === 'agent' &&
+        !original.runUnobserved && original.processState === 'running') {
+      return get().selectSession(id, undefined, { keepSurface: true })
     }
     state.reportError(new Error(result.issue ?? 'The selected Agent occurrence is unconfirmed. Its workface is kept; choose an exact original location.'), { kind: 'indeterminate' })
     return false

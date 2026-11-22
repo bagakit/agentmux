@@ -2080,6 +2080,8 @@ export async function registerIpc(args: {
   }))
   handle('sessions:launchTerminal', async (input: TerminalLaunchInput) => sessionLaunchResult(() => args.runtime.launchTerminal(input, config)))
   handle('sessions:timeline', async (session: import('../shared/contracts.js').SessionHistoryReference) => await args.runtime.sessionTimeline(session))
+  handle('sessions:timelineObservations', (sources: readonly import('../shared/contracts.js').SessionHistoryReference[]) =>
+    args.runtime.sessionTimelineObservations(sources))
   handle('sessions:dispatches', (session: import('../shared/contracts.js').SessionHistoryReference, options?: import('../shared/contracts.js').SessionDispatchPageOptions) => args.runtime.sessionDispatches(session, options))
   handle('sessions:dispatch', (session: import('../shared/contracts.js').SessionHistoryReference, sourceMessageId: string) => args.runtime.sessionDispatch(session, sourceMessageId))
   handleWithEvent('sessions:messages', async (event, session: import('../shared/contracts.js').SessionHistoryReference, options: import('../shared/contracts.js').SessionMessagePageOptions) => {

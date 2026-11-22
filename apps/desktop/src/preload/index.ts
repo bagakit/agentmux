@@ -718,6 +718,7 @@ const api: AgentMuxPreloadApi = {
       ? ipcRenderer.invoke('sessions:historySources') : ipcRenderer.invoke('sessions:historySources', options),
     confirmNativeSession: (session, input) => ipcRenderer.invoke('sessions:confirmNativeSession', session, input),
     timeline: (session: import('../shared/contracts.js').SessionHistoryReference) => ipcRenderer.invoke('sessions:timeline', session),
+    timelineObservations: (sources: readonly import('../shared/contracts.js').SessionHistoryReference[]) => ipcRenderer.invoke('sessions:timelineObservations', sources),
     dispatches: (session, options) => ipcRenderer.invoke('sessions:dispatches', session, options),
     dispatch: (session, sourceMessageId) => ipcRenderer.invoke('sessions:dispatch', session, sourceMessageId),
     listMessages: (session, options) => ipcRenderer.invoke('sessions:messages', session, options),
