@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { vi } from 'vitest'
 import { AgentMuxClient } from '../../src/client.js'
 import { AgentMuxFileAgentSessionStore } from '../../src/agent-session-store.js'
@@ -13,7 +14,10 @@ export async function nativeHistoryFixture(
   data: string | Buffer | ((root: string) => string),
   options: { nativeSessionId?: string; relativePath?: string; agentSessionId?: string; compiled?: boolean } = {}
 ) {
-  const core = options.compiled ? await import('../../dist/index.js') : { AgentMuxClient, AgentMuxFileAgentSessionStore }
+  const compiledEntry = options.compiled ? pathToFileURL(join(import.meta.dirname, '../../dist/index.js')).href : undefined
+  const core = compiledEntry
+    ? await import(/* @vite-ignore */ compiledEntry) as Pick<typeof import('../../src/index.js'), 'AgentMuxClient' | 'AgentMuxFileAgentSessionStore'>
+    : { AgentMuxClient, AgentMuxFileAgentSessionStore }
   const root = await mkdtemp(join(tmpdir(), `agentmux-${providerId}-history-`))
   const path = join(root, options.relativePath ?? 'native.jsonl')
   await mkdir(dirname(path), { recursive: true })
