@@ -1,4 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
+import type { RootContent } from 'mdast'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import remarkStringify, { type Options as StringifyOptions } from 'remark-stringify'
@@ -17,7 +18,7 @@ import { noteInlineLinkContent, noteWikiQueryForLabel } from './note-wikilinks.j
 import { NoteSourceError, validateNoteDocument, type NoteSourceRange } from './note-document-validation.js'
 import type { NoteDocument } from './note-document.js'
 
-type Md = { type: string; children?: Md[]; value?: string; alt?: string | null; align?: (string | null)[]; depth?: number; ordered?: boolean; start?: number | null; spread?: boolean; checked?: boolean | null; lang?: string | null; meta?: string | null; url?: string; title?: string | null; name?: string; attributes?: Record<string, string>; position?: { start: { offset?: number }; end: { offset?: number } } }
+type Md = { type: string; children?: Md[]; value?: string; alt?: string | null; align?: (string | null)[]; depth?: number; ordered?: boolean; start?: number | null; spread?: boolean; checked?: boolean | null; lang?: string | null; meta?: string | null; url?: string; title?: string | null; name?: string; attributes?: Record<string, string>; position?: RootContent['position'] }
 type Mark = NonNullable<JSONContent['marks']>[number]
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkDirective).use(remarkMath)
 class UnsupportedMarkdown extends Error {}

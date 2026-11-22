@@ -44,7 +44,7 @@ export function deriveNoteCorpus(originals: readonly { resource: NoteResource; d
     let target = reference.target, resolution: NoteCorpusReference['resolution'] = 'unknown', queryText: string | undefined
     if (target.kind === 'unbound') {
       queryText = target.text
-      const parsed = parseNoteWikiQuery(queryText)
+      const parsed = parseNoteWikiQuery(target.text)
       if (parsed.status === 'valid') {
         const candidates = byTitle.get(parsed.query.page) ?? [], selected = candidates.length === 1 ? candidates[0] : undefined
         if (candidates.length > 1) resolution = 'ambiguous'
