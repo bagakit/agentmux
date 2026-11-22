@@ -89,6 +89,24 @@ it('search IME and modified Enter do not select, close or submit from the real m
   await key(item, 'Enter', { isComposing: true }); expect(menu()).not.toBeNull(); expect(dom.draft()).toBe(draft)
 })
 
+it('looks up visible skills for navigation, while ordinary search keys stay with the input', async () => {
+  vi.spyOn(api.ui, 'listAgentSkills').mockResolvedValue(skills)
+  await session(); await open()
+  const draft = dom.draft(), visible = items()
+  expect(visible).toHaveLength(2)
+  const lookup = vi.spyOn(menu(), 'querySelectorAll')
+  const optionReads = () => lookup.mock.calls.filter(([selector]) => selector.includes('[data-choice]'))
+  for (const editing of ['a', 'Backspace', 'ArrowLeft', 'Home', 'End']) await key(query(), editing)
+  expect(optionReads()).toHaveLength(0)
+  expect(document.activeElement).toBe(query())
+  expect(dom.draft()).toBe(draft)
+
+  await key(query(), 'ArrowDown')
+  expect(optionReads()).toHaveLength(1)
+  expect(document.activeElement).toBe(visible[0])
+  expect(dom.draft()).toBe(draft)
+})
+
 it('hover keeps rich-editor focus and Range; explicitly using search pins the original menu', async () => {
   vi.spyOn(api.ui, 'listAgentSkills').mockResolvedValue(skills)
   await session()

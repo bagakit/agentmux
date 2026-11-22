@@ -42,6 +42,31 @@ it('disabled options cannot alter the value or invoke the caller', async () => {
   expect(changed).not.toHaveBeenCalled(); expect(submitted).not.toHaveBeenCalled(); expect(trigger.textContent).toContain('Bravo')
   expect(document.querySelector('.selection-field__menu [data-value="d"]')?.getAttribute('aria-disabled')).toBe('true')
 })
+it('reads searchable options on navigation and keeps text editing independent of them', async () => {
+  const changed = vi.fn()
+  await act(async () => root.render(<SelectionField label="Original choice" value="b" options={choices} searchable onValueChange={changed} />))
+  const trigger = container.querySelector<HTMLButtonElement>('button')!
+  await key(trigger, 'ArrowDown')
+  const menu = document.querySelector<HTMLElement>('.selection-field__menu')!
+  const input = menu.querySelector('input')!
+  const list = menu.querySelector('[role="listbox"]')!
+  expect(list.querySelectorAll('[role="option"]')).toHaveLength(4)
+  expect(document.activeElement).toBe(input)
+
+  const lookup = vi.spyOn(list, 'querySelectorAll')
+  const optionReads = () => lookup.mock.calls.filter(([selector]) => selector.startsWith('[role=option]'))
+  for (const editing of ['a', ' ', 'Backspace', 'ArrowLeft', 'Home', 'End']) await key(input, editing)
+  expect(optionReads()).toHaveLength(0)
+  expect(document.activeElement).toBe(input)
+  expect(changed).not.toHaveBeenCalled()
+
+  await key(input, 'ArrowDown')
+  expect(optionReads()).toHaveLength(1)
+  expect(document.activeElement?.textContent).toBe('Alpha')
+  expect(changed).not.toHaveBeenCalled()
+  await key(document.activeElement as HTMLElement, 'Enter')
+  expect(changed).toHaveBeenCalledExactlyOnceWith('a')
+})
 it('a compact change trigger keeps the original selected identity, keyboard choice and focus', async () => {
   const changed = vi.fn()
   await act(async () => root.render(<SelectionField label="Original choice" value="b" options={choices} triggerLabel="Change" onValueChange={changed} />)); await settle()
