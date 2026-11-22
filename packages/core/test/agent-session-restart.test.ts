@@ -48,9 +48,10 @@ async function fixture(ended = false, native = true, resumable = true, fatal = f
   cleanups.push(async () => { if (daemon.exitCode === null && daemon.signalCode === null) { const exited = once(daemon, 'exit'); daemon.kill('SIGTERM'); await exited }; await rm(root, { recursive: true, force: true, maxRetries: 2 }) })
   await Promise.race([once(daemon.stdio[3]!, 'data'), once(daemon, 'exit').then(() => { throw new Error(error) })])
   const storePath = join(root, 'sessions.sqlite'), readers: any[] = []
-  async function reader(observe?: (event: any) => void) {
+  async function reader(observe?: (event: any) => void, connect = true) {
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider(resumable, fatal)] }), inner = client as any
-    Object.defineProperty(inner.hookServer, 'port', { value: 0 }); if (observe) inner.publisher.onStatusEvent(observe); await client.connect()
+    Object.defineProperty(inner.hookServer, 'port', { value: 0 }); if (observe) inner.publisher.onStatusEvent(observe)
+    if (connect) await client.connect()
     const kernel: CtxmuxRunAdapter = inner.kernel
     // Restart dispatches its frozen RunSpec through startPrepared, including retries.
     const value = { store, client, inner, nativeStart: kernel.start.bind(kernel), nativeList: kernel.list.bind(kernel),
@@ -545,6 +546,11 @@ it('reconciles an applied Start with lost reply without another Start or success
   const inventory = vi.spyOn(f.inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory unavailable'))
   expect(await f.client.inspectAgentRestart(f.request)).toMatchObject({ phase: 'starting', newRun: { runId: actual.runId } })
   expect(inventory).not.toHaveBeenCalled()
+  const cold = await f.reader(undefined, false)
+  expect(await cold.client.inspectAgentRestart(f.request)).toMatchObject({ phase: 'starting', newRun: { runId: actual.runId } })
+  expect(cold.inner.kernel.isConnected()).toBe(false)
+  expect(cold.start).not.toHaveBeenCalled()
+  expect(cold.stop).not.toHaveBeenCalled()
   await f.client.dispose(); const second = await f.reader()
   await expect(f.restart(second)).resolves.toMatchObject({ run: { runId: actual.runId } }); await f.invariants(second)
 })
