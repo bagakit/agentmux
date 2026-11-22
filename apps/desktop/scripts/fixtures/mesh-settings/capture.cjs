@@ -17,6 +17,74 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--mesh-geography-overlay') {
+   const wait = async expression => {
+     for (let attempt = 0; attempt < 120; attempt++) {
+       if (await evaluate(expression)) return
+       await delay(50)
+     }
+     throw Error(expression)
+   }
+   const marker = `document.querySelector(${JSON.stringify('[data-geographic-point="saved:host:farm-3"]')})`
+   const row = `document.querySelector(${JSON.stringify('[data-geography-row="saved:host:farm-3"]')})`
+   const list = "document.querySelector('.mesh-geography__scroll')"
+   const canvas = "document.querySelector('.mesh-explorer__canvas[data-geographic]')"
+   const measurements = () => evaluate(`(() => {
+     const mark = ${marker}, button = mark.getBoundingClientRect(), icon = mark.querySelector('svg').getBoundingClientRect()
+     const map = ${canvas}.getBoundingClientRect()
+     return { left: button.left - map.left, top: button.top - map.top, width: button.width, height: button.height, font: getComputedStyle(mark).fontSize,
+       iconHeight: icon.height, atlasWidth: ${canvas}.querySelector('.mesh-geography__atlas').getBoundingClientRect().width }
+   })()`)
+   const reveal = async () => {
+     const before = await measurements()
+     const point = await evaluate(`(() => { const bounds = ${marker}.getBoundingClientRect()
+       return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 } })()`)
+     assert.ok(await evaluate(`${marker}.contains(document.elementFromPoint(${point.x}, ${point.y}))`), 'the geographic marker receives real pointer input')
+     await evaluate(`${list}.scrollTop = ${list}.scrollHeight`)
+     const visible = `(() => { const item = ${row}.getBoundingClientRect(), area = ${list}.getBoundingClientRect()
+       const hit = document.elementFromPoint(item.left + item.width / 2, item.top + item.height / 2)
+       return item.top >= Math.max(0, area.top) - 1 && item.bottom <= Math.min(innerHeight, area.bottom) + 1 && ${row}.contains(hit) })()`
+     assert.equal(await evaluate(visible), false, 'the exact node begins outside the directory viewport')
+     for (const type of ['mousePressed', 'mouseReleased']) {
+       await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+     }
+     await wait(`${row}.getAttribute('aria-pressed') === 'true' && ${visible}`)
+     assert.equal(await evaluate(`${marker}.getAttribute('aria-pressed')`), 'true')
+     assert.deepEqual(await measurements(), before, 'revealing the node does not change the map viewport')
+     return evaluate(`${list}.scrollTop`)
+   }
+   window.setContentSize(1600, 920)
+   window.webContents.debugger.attach('1.3')
+   try {
+     await window.loadURL(url + '?scenario=mesh-geography-overlay')
+     await wait(`document.querySelectorAll('[data-geographic-point]').length === 7 && ${marker}?.checkVisibility()`)
+     await paint()
+     assert.ok(await evaluate("[...document.querySelectorAll('[data-geographic-point] > span:last-child')].every(label => label.scrollWidth <= label.clientWidth + 1)"), 'each short node name is fully readable')
+     assert.ok(await evaluate(`${list}.getBoundingClientRect().left >= ${canvas}.getBoundingClientRect().right - 1`))
+     await frame('geography-wide')
+     receipt.wideScroll = await reveal()
+     await frame('geography-selected')
+     const before = await measurements()
+     await evaluate("document.querySelector('[aria-label=' + JSON.stringify('Zoom in network') + ']').click()")
+     await wait(`${canvas}.querySelector('.mesh-geography__atlas').getBoundingClientRect().width > ${before.atlasWidth} + 1`)
+     const after = await measurements()
+     assert.ok(Math.abs(before.left - after.left) + Math.abs(before.top - after.top) > 2, 'zoom moves the visual anchor')
+     for (const field of ['width', 'height', 'font', 'iconHeight']) assert.equal(after[field], before[field], field + ' stays fixed')
+     receipt.zoom = { before, after }
+     await frame('geography-zoomed')
+
+     await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+     window.setContentSize(680, 940)
+     await window.loadURL(url + '?scenario=mesh-geography-overlay')
+     await wait(`${marker}?.checkVisibility() && ${list}?.scrollHeight > ${list}?.clientHeight`)
+     await paint()
+     assert.ok(await evaluate(`${list}.getBoundingClientRect().top > ${canvas}.getBoundingClientRect().bottom`))
+     receipt.narrowScroll = await reveal()
+     await frame('geography-narrow')
+   } finally { window.webContents.debugger.detach() }
+   receipt.passed = true
+   return
+ }
  if (scenario === '--mesh-observation-refresh') {
    await window.loadURL(url + '?scenario=mesh-device-directory')
    const wait = async expression => {
@@ -407,25 +475,15 @@ app.whenReady().then(async()=>{try{
    const back = () => click('[aria-label="Back to All Quick tasks"]')
    const verifyGeography = async name => {
      const canvas = "document.querySelector('.mesh-explorer__canvas[data-geographic]')"
-     const target = `${canvas}.querySelector('[data-host-node=studio]')`
-     await until(`${canvas}?.querySelector('.mesh-unlocated-node')?.checkVisibility()`)
+     const target = `document.querySelector(${JSON.stringify('[data-geography-row="saved:host:studio"]')})`
+     await until(`${target}?.checkVisibility()`)
      await click('[aria-label="Fit observed topology"]')
      await evaluate(`${canvas}.scrollIntoView({ block: 'center' })`)
+     await evaluate(`${target}.scrollIntoView({ block: 'nearest' })`)
      await frame(name)
-     const nodes = await evaluate(`(() => {
-       const canvas = ${canvas}
-       const bounds = canvas.getBoundingClientRect()
-       return Array.from(canvas.querySelectorAll('.mesh-unlocated-node'), node => {
-         const card = node.getBoundingClientRect()
-         const button = node.querySelector('button')
-         const hit = document.elementFromPoint(card.x + card.width / 2, card.y + card.height / 2)
-         return { insideCanvas: card.left >= bounds.left - 1 && card.right <= bounds.right + 1
-           && card.top >= bounds.top - 1 && card.bottom <= bounds.bottom + 1,
-           reachable: !button || button.contains(hit) }
-       })
-     })()`)
-     assert.equal(nodes.length, 4, 'the loaded geography contains the original four unlocated objects')
-     assert.ok(nodes.every(node => node.insideCanvas && node.reachable), `Fit frames the unlocated nodes and their original buttons: ${JSON.stringify(nodes)}`)
+     const nodes = await evaluate("document.querySelectorAll('[data-geography-row]').length")
+     assert.equal(nodes, 4, 'the independent directory preserves the four unlocated objects')
+     assert.equal(await evaluate(`${canvas}.querySelectorAll('[data-geographic-point]').length`), 0, 'unlocated objects have no map marker')
      const point = await evaluate(`(() => {
        const bounds = ${target}.getBoundingClientRect()
        return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
@@ -441,7 +499,7 @@ app.whenReady().then(async()=>{try{
      }
      await until(`${target}?.getAttribute('aria-pressed') === 'true'`)
      await until("document.querySelector('[aria-label=\"Selected saved connection\"] h4')?.textContent === 'Studio Mac'")
-     return { nodes: nodes.length, selectedHost: 'studio' }
+     return { nodes, selectedHost: 'studio' }
    }
    await window.loadURL(url + '?scenario=cluster-settings')
    await until("document.querySelector('.mesh-explorer__canvas')?.checkVisibility()")
@@ -855,11 +913,12 @@ app.whenReady().then(async()=>{try{
   receipt.passed=true
   return
  }
- const topologyGeometry=()=>evaluate(`(()=>{const canvas=document.querySelector('.mesh-explorer__canvas');if(!canvas)return null;const bounds=canvas.getBoundingClientRect(),nodes=Array.from(canvas.querySelectorAll('.mesh-explorer-node')).map(node=>{const rect=node.getBoundingClientRect();return{text:node.textContent,left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,effectiveFontSize:parseFloat(getComputedStyle(node.querySelector('strong')).fontSize)*rect.width/188}}),own=nodes.find(node=>node.text.includes('THIS CORE'));return{canvas:{left:bounds.left,right:bounds.right,top:bounds.top,bottom:bounds.bottom},nodes,own,arrangeVisible:Boolean(Array.from(document.querySelectorAll('button')).find(button=>button.getAttribute('aria-label')==='Rearrange observed topology')?.getBoundingClientRect().width)}})()`)
+ const topologyGeometry=()=>evaluate(`(()=>{const canvas=document.querySelector('.mesh-explorer__canvas');if(!canvas)return null;const bounds=canvas.getBoundingClientRect(),nodes=Array.from(canvas.querySelectorAll('.mesh-explorer-node')).map(node=>{const rect=node.getBoundingClientRect();return{text:node.textContent,left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,effectiveFontSize:parseFloat(getComputedStyle(node.querySelector('strong')).fontSize)*rect.width/188}}),own=nodes.find(node=>node.text.includes('THIS CORE')||node.text.includes('LOCAL DEVICE'));return{canvas:{left:bounds.left,right:bounds.right,top:bounds.top,bottom:bounds.bottom},nodes,own,arrangeVisible:Boolean(Array.from(document.querySelectorAll('button')).find(button=>button.getAttribute('aria-label')==='Rearrange observed topology')?.getBoundingClientRect().width)}})()`)
  const assertTopologyFits=geometry=>{assert.ok(geometry?.own,'the original This Core node exists in the real topology');assert.equal(geometry.nodes.length,3,'the controlled topology keeps every observed peer');for(const node of geometry.nodes)assert.ok(node.left>=geometry.canvas.left-1&&node.right<=geometry.canvas.right+1&&node.top>=geometry.canvas.top-1&&node.bottom<=geometry.canvas.bottom+1,node.text+' remains inside the responsive canvas');assert.ok(geometry.own.effectiveFontSize>=10,'responsive fitting retains at least 10px effective node label text');assert.ok(geometry.arrangeVisible,'Arrange remains available beside the fitted topology')}
  for(let i=0;i<250;i++){if(await evaluate('Boolean(document.querySelector(".mesh-paths-pane"))'))break;await delay(40)}
  await frame('overview-dark')
  await evaluate('meshFixture.theme("light")');await frame('overview-light')
+ await evaluate("document.querySelector('[aria-label=\"Network view\"] button:nth-child(2)').click()")
  window.setContentSize(520,900);await evaluate('meshFixture.theme("dark")');await frame('overview-narrow-dark')
  receipt.narrowTopology=await topologyGeometry();assertTopologyFits(receipt.narrowTopology)
  window.setContentSize(1280,980);await openGateway()

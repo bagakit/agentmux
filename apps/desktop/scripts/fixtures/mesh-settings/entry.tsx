@@ -54,11 +54,16 @@ api.mesh.call = (async (method: string, params: any) => {
  if (method === 'mesh.inspect') {
   await gatewayObservation?.pending
   const result = observation()
-  if (state === 'mesh-device-directory' && result.network) result.network.publishedNodes = [
+  if ((state === 'mesh-device-directory' || state === 'mesh-geography-overlay') && result.network) result.network.publishedNodes = [
     { peerId: peer, viaPeerId: peer, runtimeId: result.owner.runtimeId, displayName: 'SampleNode', location: null },
     { peerId: ids[1]!, viaPeerId: ids[1]!, runtimeId: 'confirmed-gateway', displayName: 'LAB-W01', location: null },
     { peerId: ids[2]!, viaPeerId: ids[1]!, runtimeId: 'confirmed-node', displayName: 'LAB-E01', location: null },
   ]
+  if (state === 'mesh-geography-overlay' && result.network?.publishedNodes) {
+    result.network.publishedNodes[0]!.location = { latitude: 22.3, longitude: 114.1, label: 'Hong Kong', source: 'public-egress', accuracyKm: 100 }
+    result.network.publishedNodes[1]!.location = { latitude: 31.2, longitude: 121.5, label: 'Shanghai', source: 'public-egress', accuracyKm: 100 }
+    result.network.publishedNodes[2]!.location = { latitude: 1.35, longitude: 103.8, label: 'Singapore', source: 'site' }
+  }
   if (params.target) result.owner = { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' }
   if (params.peerId) {
    const endpoint = settings.configuration.peers.find(peer => peer.peerId === params.peerId)?.endpoints[0]
@@ -120,7 +125,16 @@ async function mountInputReview() {
     tailcat: { state: 'listening', address: 'private-review-credential' }
   }) as never
   useAppStore.setState({ config: { ...config, hosts }, providerCatalog: await api.providers.list() })
-  if (state === 'mesh-device-pairing') {
+  if (state === 'mesh-geography-overlay') {
+    const colocated = ['LAB-W02', 'LAB-W03', 'LAB-W04', 'LAB-E02'].map((label, index): AppConfig['hosts'][number] => ({
+      id: `farm-${index}`, kind: 'ssh', label, hostname: `farm-${index}.invalid`,
+    }))
+    const other = Array.from({ length: 8 }, (_, index): AppConfig['hosts'][number] => ({
+      id: `unknown-${index}`, kind: 'ssh', label: `Workshop ${index + 1}`, hostname: `workshop-${index}.invalid`,
+    }))
+    useAppStore.setState({ config: { ...config, hosts: [...hosts, ...other, ...colocated],
+      meshMapLocations: { 'farm-0': '31.2, 121.5', 'farm-1': '31.2, 121.5', 'farm-2': '31.2, 121.5', 'farm-3': '1.35, 103.8' } } })
+  } else if (state === 'mesh-device-pairing') {
     const paired = { ...originalOffer, serverId: 'paired-publisher', relay: { endpoint: 'gateway.example', useTls: true } }
     const unconfirmed = { ...originalOffer, serverId: 'unconfirmed-publisher', relay: { endpoint: 'another-gateway.example', useTls: true } }
     const link = connectionLinkUrl('https://gateway.example', paired)
@@ -195,7 +209,7 @@ async function mountInputReview() {
 }
 const workflowCode = meshPeerCode({ identity: { peerId: ids[1]!, publicKey: 'fixture-public-peer', epoch: 1 }, configuration: { ...settings.configuration, networkId: 'work-machines', advertisedIngress: [{ endpoint: 'gateway.example', useTls: true }] } })
 const workflowDeviceCode = meshPeerCode({ identity: { peerId: ids[2]!, publicKey: 'fixture-device-public-peer', epoch: 1 }, configuration: settings.configuration }, false)
-if (state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory' || state === 'mesh-device-pairing') void mountInputReview()
+if (state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory' || state === 'mesh-device-pairing' || state === 'mesh-geography-overlay') void mountInputReview()
 else if (state === 'remote-landing') render({ section: 'remote-execution', field: 'prepare' })
 else if (state === 'gateway-join') void useAppStore.getState().initialize().then(() => {
   const scratch = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Motes', path: '/review/motes' } as AppConfig['workspaces'][number]

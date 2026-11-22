@@ -13,6 +13,7 @@ vi.mock('@xyflow/react', async original => {
   const loaded = await original<typeof import('@xyflow/react') & { default?: typeof import('@xyflow/react') }>(), React = await import('react')
   const actual = loaded.ReactFlowProvider ? loaded : loaded.default!
   return { ...actual, ReactFlowProvider: actual.ReactFlowProvider, useReactFlow: actual.useReactFlow, useStoreApi: actual.useStoreApi,
+    useViewport: actual.useViewport, useStore: actual.useStore,
     ViewportPortal: actual.ViewportPortal, getViewportForBounds: actual.getViewportForBounds,
     Handle: actual.Handle, Position: actual.Position, useNodesState: actual.useNodesState,
     ReactFlow: (props: ReactFlowProps) => React.createElement(actual.ReactFlow, { ...props, onInit: instance => { flowTrace.instances.push(instance); props.onInit?.(instance) } }) }
@@ -84,6 +85,10 @@ it('a newly observed geographic location preserves the adjusted viewport until a
   let flow: ReturnType<typeof useReactFlow> | undefined
   function ReadOriginalFlow() { flow = useReactFlow(); return null }
   const snapshot = observation()
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!.get!
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('react-flow__renderer') ? 980 : width.call(this)
+  })
   const bounds = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     return this.classList.contains('mesh-explorer__canvas') ? new DOMRect(0, 0, 980, 540) : bounds.call(this)
@@ -127,6 +132,43 @@ it('the first network observation preserves the adjusted geographic viewport', a
   expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('3 reciprocal links')
   expect(flowTrace.instances.at(-1)?.getViewport(), 'viewport after the first network receipt').toEqual(adjusted)
   expect(flowTrace.instances).toHaveLength(1)
+})
+
+it('positions geographic markers at the new viewport and only scrolls the exact directory row', async () => {
+  const bounds = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('mesh-explorer__canvas')) return new DOMRect(0, 0, 980, 540)
+    return bounds.call(this)
+  })
+  const id = 'relay:peer-destination'
+  const locations = new Map<string, MeshDeviceLocation>([[id, { latitude: 60, longitude: -108, source: 'node', label: 'North workshop' }]])
+  await act(async () => root.render(<MeshNetworkMap localClient snapshot={observation()} observedLocations={locations} />))
+  await vi.waitFor(() => expect(flowTrace.instances).toHaveLength(1))
+  await act(async () => { await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))) })
+  const flow = flowTrace.instances[0]!
+  const at = (zoom: number) => act(async () => { await flow.setViewport({ x: 40, y: 20, zoom }) })
+  await at(0.5)
+  const marker = container.querySelector<HTMLButtonElement>(`[data-geographic-point="${id}"]`)!
+  const width = marker.style.width
+  expect(marker.style.left).toBe('127px')
+  await at(1)
+  expect(marker.style.left).toBe('227px')
+  expect(marker.style.width).toBe(width)
+  expect(marker.closest('.react-flow__viewport')).toBeNull()
+  expect(container.querySelector('[data-geographic-point="relay:peer-gateway"]')).toBeNull()
+  const row = container.querySelector<HTMLElement>(`[data-geography-row="${id}"]`)!
+  const list = container.querySelector<HTMLElement>('.mesh-geography__scroll')!
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(980, 0, 245, 200))
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(980, 300, 245, 42))
+  const scroll = vi.spyOn(list, 'scrollBy').mockImplementation(() => {})
+  marker.focus()
+  await click(`[data-geographic-point="${id}"]`)
+  expect(scroll).toHaveBeenCalledOnce()
+  expect(scroll).toHaveBeenCalledWith({ top: 146, behavior: 'smooth' })
+  expect(row.getAttribute('aria-pressed')).toBe('true')
+  expect(marker.getAttribute('aria-pressed')).toBe('true')
+  expect(document.activeElement).toBe(marker)
+  expect(flow.getViewport()).toEqual({ x: 40, y: 20, zoom: 1 })
 })
 
 it('available routes and adopted circuits keep distinct exact paths through the production graph and list', async () => {
@@ -205,8 +247,9 @@ it('an actual original Core mesh observation shares the local anchor with saved 
       hosts={[{ id: 'configured-route', kind: 'ssh', hostname: 'configured.internal', label: 'Configured device' }]} />))
     expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('original-topology-consumer')
     expect(container.querySelector('.mesh-explorer__header')?.textContent).toContain('1 reciprocal link')
-    expect(container.querySelector('[data-id="saved:client"] [data-shared-local]')).not.toBeNull()
+    expect(container.querySelector('[data-geography-row="saved:client"]')).not.toBeNull()
     await click('[aria-label="Network view"] button:nth-child(2)')
+    expect(container.querySelector('[data-id="saved:client"] [data-shared-local]')).not.toBeNull()
     const layout = LayoutWorker.instances[0]?.input?.input
     expect(layout?.nodes.map(node => node.id).sort()).toEqual([`relay:${savedB.identity.peerId}`, 'saved:client', 'saved:host:configured-route'].sort())
     const localDestinations = layout?.edges.map(edge => edge.source === 'saved:client' ? edge.target : edge.target === 'saved:client' ? edge.source : null)

@@ -7,6 +7,8 @@ const evidence = resolve(process.env.AGENTMUX_MESH_TOPOLOGY_EVIDENCE ?? '.local/
 mkdirSync(evidence, { recursive: true })
 const mutant = process.env.AGENTMUX_MESH_TOPOLOGY_MUTANT
 const mutations: Record<string, [string, string, string]> = {
+  'unprojected-marker': ['MeshGeography.tsx', 'x + node.position.x * zoom', 'x + node.position.x'],
+  'no-marker-reveal': ['MeshNetworkMap.tsx', 'setRevealNode({ id: node.id })', 'setRevealNode(undefined)'],
   'one-sided-link': ['mesh-topology.ts', 'other.epoch !== neighbor.peerEpoch || back.peerEpoch !== record.epoch || back.connectionId !== neighbor.connectionId || ', ''],
   'circuit-as-route': ['mesh-topology.ts', "if (selected?.kind === 'circuit') return model.circuits.find(circuit => circuit.circuitId === selected.id)?.path ?? []", "if (selected?.kind === 'circuit') return model.routes[0]?.path ?? []"],
   'foreign-selection': ['MeshNetworkMap.tsx', 'key={sourceBoundary.key}', 'key="shared-source"'],

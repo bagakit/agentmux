@@ -23,6 +23,10 @@ const observed: MeshNetworkInspection = { owner: saved.owner, identity: null, so
 let config: AppConfig
 const save = vi.fn(async () => {})
 beforeEach(() => {
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!.get!
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('react-flow__renderer') ? 1000 : width.call(this)
+  })
   config = { ...structuredClone(composerConfig), hosts: [...composerConfig.hosts, { id: 'selected-farm', kind: 'ssh', label: 'Farm same label', hostname: 'farm-original.internal' }, { id: 'neighbor-farm', kind: 'ssh', label: 'Farm same label', hostname: 'neighbor.internal', runtimeId: 'neighbor-original-runtime', transport: 'ssh-tailcat', tailcat: { address: 'fixture-private-credential', keyFile: 'fixture-client-key-path' } }] }
   useAppStore.setState({ config, meshDeviceLinks: { draft: '', saved: [] }, meshGatewayRuntimeId: null, sessions: [], hostChecks: {}, hostTransports: {}, tailcatConnectionDrafts: {}, meshSettingsDrafts: {} })
   vi.spyOn(api.mesh, 'call').mockImplementation(async method => structuredClone(method === 'mesh.inspect' ? observed : saved) as never)
@@ -134,9 +138,9 @@ it('the SettingsPanel opens Mesh topology independently and follows its Devices 
   const map = dom.container.querySelector('[aria-label="Network relationship canvas"]')!
   expect(map).not.toBeNull()
   expect(map.closest('[hidden]')).toBeNull()
-  expect([...map.querySelectorAll('[data-host-node]')].map(node => node.getAttribute('data-host-node'))).toEqual(['selected-farm', 'neighbor-farm'])
-  expect(dom.container.querySelector('.mesh-explorer__legend')?.textContent).toContain('Saved connection')
-  expect(map.textContent).toContain('not confirmed')
+  const directory = dom.container.querySelector('[aria-label="Map nodes"]')!
+  expect([...directory.querySelectorAll('[data-host-node]')].map(node => node.getAttribute('data-host-node'))).toEqual(['selected-farm', 'neighbor-farm'])
+  expect(directory.textContent).toContain('not confirmed')
   expect(dom.container.querySelector('[aria-label="Map source"]')).toBeNull()
   await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Saved gateway targets"]')?.textContent).toContain('saved-gateway.internal:8444'))
   expect(dom.container.querySelector('[aria-label="Saved gateway targets"]')?.textContent).toContain('Not observed')
@@ -337,6 +341,7 @@ it('selects an exact saved Host from the diagram and shows its channel independe
   })
   await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
   await meshReady()
+  await dom.click('[aria-label="Network view"] button:nth-child(2)')
   await dom.click('[aria-label="Network relationship canvas"] [data-host-node="neighbor-farm"]')
   const detail = dom.container.querySelector('[aria-label="Selected saved connection"]')!
   expect(detail.textContent).toContain('neighbor.internal')
@@ -363,11 +368,11 @@ it('shares the local map anchor and keeps saved Hosts during path focus, failed 
   await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
   const canvas = () => dom.container.querySelector('[aria-label="Network relationship canvas"]')
   await vi.waitFor(() => {
-    expect(canvas()?.querySelector('[data-host-node="selected-farm"]')).not.toBeNull()
-    expect(canvas()?.querySelector('[data-id="relay:distant-gateway"]')).not.toBeNull()
+    expect(dom.container.querySelector('[data-geography-row="saved:host:selected-farm"]')).not.toBeNull()
+    expect(dom.container.querySelector('[data-geography-row="relay:distant-gateway"]')).not.toBeNull()
+    expect(dom.container.querySelector('[data-geography-row="saved:client"]')).not.toBeNull()
+    expect(dom.container.querySelector('[data-geography-row="relay:this-core"]')).toBeNull()
     expect(canvas()?.querySelectorAll('.react-flow')).toHaveLength(1)
-    expect(canvas()?.querySelector('[data-id="saved:client"] [data-shared-local]')).not.toBeNull()
-    expect(canvas()?.querySelector('[data-id="relay:this-core"]')).toBeNull()
   })
   expect(canvas()?.querySelector('.mesh-geography__atlas')).not.toBeNull()
   expect(canvas()?.querySelectorAll('[data-geographic-point], .mesh-explorer-edge')).toHaveLength(0)
@@ -375,6 +380,7 @@ it('shares the local map anchor and keeps saved Hosts during path focus, failed 
   await dom.click('[aria-label="Network view"] button:nth-child(2)')
   expect(dom.container.querySelector('.mesh-explorer__map-key')?.textContent).toContain('Connection diagram')
   expect(dom.container.querySelector('[aria-label="Map source"]')).toBeNull()
+  expect(canvas()?.querySelector('[data-id="saved:client"] [data-shared-local]')).not.toBeNull()
   await dom.click('[data-id="relay:distant-gateway"] button')
   await dom.click('[aria-label="Network scope"] button:last-of-type')
   expect(canvas()?.querySelector('[data-host-node="selected-farm"][data-dimmed]')).not.toBeNull()
@@ -405,9 +411,9 @@ it('keeps observed Relay peers separate when the local peer identity is unavaila
   vi.mocked(api.mesh.call).mockImplementation(async method => structuredClone(method === 'mesh.inspect' ? unconfirmed : saved) as never)
   await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
   await vi.waitFor(() => {
-    expect(dom.container.querySelector('[data-id="relay:selected-farm"]')).not.toBeNull()
-    expect(dom.container.querySelector('[data-id="saved:host:selected-farm"]')).not.toBeNull()
-    expect(dom.container.querySelector('[data-id="saved:client"] .mesh-saved-client')).not.toBeNull()
+    expect(dom.container.querySelector('[data-geography-row="relay:selected-farm"]')).not.toBeNull()
+    expect(dom.container.querySelector('[data-geography-row="saved:host:selected-farm"]')).not.toBeNull()
+    expect(dom.container.querySelector('[data-geography-row="saved:client"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-shared-local]')).toBeNull()
   })
 })
@@ -421,7 +427,7 @@ it('continues to show saved routes when Mesh has only a local peer', async () =>
   await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
   await meshReady()
   await vi.waitFor(() => expect(dom.container.querySelector('.mesh-explorer__heading')?.textContent).toContain('No Relay peers observed'))
-  expect(dom.container.querySelector('[aria-label="Network relationship canvas"] [data-host-node="selected-farm"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Map nodes"] [data-host-node="selected-farm"]')).not.toBeNull()
 })
 
 it('fills only the local Mac map draft after an explicit OS location read and saves only the client annotation', async () => {
@@ -442,7 +448,7 @@ it('fills only the local Mac map draft after an explicit OS location read and sa
     expect(dom.container.querySelector('[data-geographic-point="saved:client"]')).toBeNull()
     expect(saveConfig).not.toHaveBeenCalled()
     await dom.click('.mesh-locations-panel [data-settings-save-bar] button')
-    await vi.waitFor(() => expect(dom.container.querySelector('[data-geographic-point="saved:client"] circle')?.getAttribute('cx')).toBe('625'))
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-geographic-point="saved:client"]')?.getAttribute('data-world-x')).toBe('625'))
     expect(useAppStore.getState().config?.meshMapLocations).toEqual({ local: '0.0000, 45.0000' })
     expect(publish).not.toHaveBeenCalled()
   } finally { delete api.ui.requestMacMapLocation }
@@ -460,7 +466,7 @@ it('automatically plots the local public egress estimate and lets a manual pin t
     await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
     const localPin = () => dom.container.querySelector('[data-geographic-point="saved:client"]')
     await vi.waitFor(() => expect(localPin()?.hasAttribute('data-approximate')).toBe(true))
-    expect(dom.container.querySelector('[data-id="saved:client"]')?.textContent).toContain('IP · ±120 km')
+    expect(dom.container.querySelector('[data-geography-row="saved:client"]')?.textContent).toContain('Estimated from public egress · ±120 km')
     expect(dom.container.querySelectorAll('[data-geographic-point]')).toHaveLength(1)
     expect(estimate).toHaveBeenCalledTimes(1)
     expect(locate).not.toHaveBeenCalled()
@@ -468,7 +474,7 @@ it('automatically plots the local public egress estimate and lets a manual pin t
     await dom.click('.mesh-explorer__header > button:first-of-type')
     await input(dom.container.querySelector<HTMLInputElement>('[aria-label="Latitude, longitude"]')!, '45, -90')
     await dom.click('.mesh-locations-panel [data-settings-save-bar] button')
-    await vi.waitFor(() => expect(localPin()?.querySelector('circle')?.getAttribute('cx')).toBe('250'))
+    await vi.waitFor(() => expect(localPin()?.getAttribute('data-world-x')).toBe('250'))
     expect(localPin()?.hasAttribute('data-approximate')).toBe(false)
     expect(estimate).toHaveBeenCalledTimes(1)
     expect(remoteReads(), 'remote location reads after saving this device').toHaveLength(1)
@@ -489,7 +495,7 @@ it('uses a published local location without asking for an IP estimate', async ()
   const publishing = vi.spyOn(api.nodePublishing, 'call').mockResolvedValue({ node, location: { source: 'node', label: 'Office', latitude: 0, longitude: 45 } } as never)
   try {
     await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
-    await vi.waitFor(() => expect(dom.container.querySelector('[data-geographic-point="saved:client"] circle')?.getAttribute('cx')).toBe('625'))
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-geographic-point="saved:client"]')?.getAttribute('data-world-x')).toBe('625'))
     expect(estimate).not.toHaveBeenCalled()
   } finally {
     publishing.mockRestore()
@@ -510,16 +516,16 @@ it('keeps the confirmed local position until its own refresh replies', async () 
     if (method === 'node.location' && 'hostId' in params && params.hostId === 'selected-farm') remoteReads++
     return { node, location: null } as never
   })
-  const pin = () => dom.container.querySelector('[data-geographic-point="saved:client"] circle')
+  const pin = () => dom.container.querySelector('[data-geographic-point="saved:client"]')
   try {
     await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
-    await vi.waitFor(() => expect(pin()?.getAttribute('cx')).toBe('625'))
+    await vi.waitFor(() => expect(pin()?.getAttribute('data-world-x')).toBe('625'))
     refresh = true
     await dom.click('.mesh-explorer__header > button:last-of-type')
     await vi.waitFor(() => expect(remoteReads).toBe(2))
-    expect(pin()?.getAttribute('cx'), 'last local point while its own read is pending').toBe('625')
+    expect(pin()?.getAttribute('data-world-x'), 'last local point while its own read is pending').toBe('625')
     await act(async () => pending.resolve({ node, location: { ...position, longitude: 90 } }))
-    await vi.waitFor(() => expect(pin()?.getAttribute('cx')).toBe('750'))
+    await vi.waitFor(() => expect(pin()?.getAttribute('data-world-x')).toBe('750'))
   } finally {
     publishing.mockRestore()
   }
@@ -562,17 +568,17 @@ it('saves the exact selected device map location, projects it alongside zero and
   await dom.click('[aria-label="Selected saved connection"] .mesh-explorer__detail-actions button:first-child')
   const field = () => dom.container.querySelector<HTMLInputElement>('[aria-label="Latitude, longitude"]')!
   const saveButton = () => dom.container.querySelector<HTMLButtonElement>('.mesh-locations-panel [data-settings-save-bar] button')!
-  const pin = (id: string) => dom.container.querySelector(`[data-geographic-point="${id}"] circle`)
+  const pin = (id: string) => dom.container.querySelector(`[data-geographic-point="${id}"]`)
   await input(field(), '100, 0')
   expect(saveButton().disabled).toBe(true)
   await input(field(), '45, -90')
   expect(pin('saved:host:neighbor-farm')).toBeNull()
   await dom.click('.mesh-locations-panel [data-settings-save-bar] button')
-  await vi.waitFor(() => expect(pin('saved:host:neighbor-farm')?.getAttribute('cy')).toBe('125'))
-  expect(pin('saved:host:neighbor-farm')?.getAttribute('cx')).toBe('250')
+  await vi.waitFor(() => expect(pin('saved:host:neighbor-farm')?.getAttribute('data-world-y')).toBe('125'))
+  expect(pin('saved:host:neighbor-farm')?.getAttribute('data-world-x')).toBe('250')
   expect(dom.container.querySelector('.mesh-explorer__canvas .mesh-geography__grid [data-equator]')?.getAttribute('y1')).toBe('250')
   expect(pin('saved:host:selected-farm')).toBeNull()
-  expect(dom.container.querySelector('.mesh-geography__tray')?.textContent).toContain('Location unknown')
+  expect(dom.container.querySelector('[aria-label="Map nodes"]')?.textContent).toContain('Location unknown')
   expect(dom.container.querySelector('[data-host-node="selected-farm"]')).not.toBeNull()
   expect(useAppStore.getState().config?.hosts).toEqual(original)
   await dom.click('.mesh-explorer__header > button:first-of-type')
@@ -584,8 +590,8 @@ it('saves the exact selected device map location, projects it alongside zero and
   await act(async () => picker.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, clientX: 220, clientY: 140 })))
   expect(field().value).toBe('0.0000, 0.0000')
   await dom.click('.mesh-locations-panel [data-settings-save-bar] button')
-  await vi.waitFor(() => expect(pin('saved:client')?.getAttribute('cx')).toBe('500'))
-  expect(pin('saved:client')?.getAttribute('cy')).toBe('250')
+  await vi.waitFor(() => expect(pin('saved:client')?.getAttribute('data-world-x')).toBe('500'))
+  expect(pin('saved:client')?.getAttribute('data-world-y')).toBe('250')
   await input(field(), '')
   await dom.click('.mesh-locations-panel [data-settings-save-bar] button')
   await vi.waitFor(() => expect(pin('saved:client')).toBeNull())
@@ -608,14 +614,14 @@ it('keeps annotations on the selected Relay peer within its network, independent
   } : saved) as never)
   vi.spyOn(api.config, 'save').mockImplementation(async next => next)
   await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
-  const peer = '[data-id="relay:neighbor-farm"] button'
+  const peer = '[data-geography-row="relay:neighbor-farm"]'
   await vi.waitFor(() => expect(dom.container.querySelector(peer)).not.toBeNull())
   await dom.click(peer)
   await dom.click('[aria-label="Selected network object"] > div button')
   await input(dom.container.querySelector<HTMLInputElement>('[aria-label="Latitude, longitude"]')!, '0, -90')
   await dom.click('.mesh-locations-panel [data-settings-save-bar] button')
-  const marker = () => dom.container.querySelector('[data-geographic-point="relay:neighbor-farm"] circle')
-  await vi.waitFor(() => expect(marker()?.getAttribute('cx')).toBe('250'))
+  const marker = () => dom.container.querySelector('[data-geographic-point="relay:neighbor-farm"]')
+  await vi.waitFor(() => expect(marker()?.getAttribute('data-world-x')).toBe('250'))
   expect(useAppStore.getState().config?.meshNetworkMapLocations).toEqual({ [JSON.stringify([networkId, id])]: '0, -90' })
   expect(dom.container.querySelector('[data-geographic-point="saved:host:neighbor-farm"]')).toBeNull()
   await dom.click('[aria-label="Network view"] button:last-child')
@@ -639,7 +645,7 @@ it('places a device at its published location and opens the selected gateway rou
   })
   const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)
   await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
-  await vi.waitFor(() => expect(dom.container.querySelector('[data-geographic-point^="device:"] circle')?.getAttribute('cx')).toBe('750'))
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-geographic-point^="device:"]')?.getAttribute('data-world-x')).toBe('750'))
   expect(dom.container.querySelectorAll('[data-mesh-device="outbound-workstation"]')).toHaveLength(1)
   expect(open).not.toHaveBeenCalled()
   expect(reads).toHaveBeenCalledTimes(1)
