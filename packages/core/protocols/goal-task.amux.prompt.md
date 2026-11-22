@@ -39,6 +39,33 @@ Inspect the original Goal progress, evidence and gaps. If zero executions are re
 The original Goal Start Run ended before a Start-associated result was recorded. Inspect its original prompt input, Run and Goal evidence. Report the verified blocker or continue through the explicit original Goal path.
 ~~~
 
+## delegation-attention
+
+~~~text
+{{observation}}
+Open amux://goal/{{goalId}} and read amux goal delegations for delegation {{operationId}}. Its original assignment is message {{sourceMessageId}} and its worker Run is {{workerRunId}}.
+
+Read the original reply and evidence, then use amux goal collect if a report exists. If there is no confirmed report, keep the original worker and record the blocker or explicit continuation. Human acceptance follows its separate decision.
+~~~
+
+## delegation-worker-ended
+
+~~~text
+The original worker Run has ended, and its result is still open.
+~~~
+
+## delegation-worker-interrupted
+
+~~~text
+The original worker Run was interrupted, and its result is still open.
+~~~
+
+## delegation-report-recorded
+
+~~~text
+The original worker report is available for collection.
+~~~
+
 ## clarify
 
 ~~~text

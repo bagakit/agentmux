@@ -221,7 +221,7 @@ export class GoalPatrolOwner {
     const inputs = advancement && (this.sessions.get(advancement.target) ?? new Set<string>())
     if (inputs && advancement) { inputs.add(id); this.sessions.set(advancement.target, inputs) }
     const signal = AbortSignal.any([controller.signal, this.lifetime.signal, ...(advancement ? [advancement.signal] : [])])
-    const flight = this.admit(goalId, patrolId, signal, advancement?.idleKey).catch(e => { this.issues.set(id, describe(e)); this.changed([goalId]) })
+    const flight = this.admit(goalId, patrolId, signal, advancement?.idleKey, advancement?.reportAttempt).catch(e => { this.issues.set(id, describe(e)); this.changed([goalId]) })
       .finally(() => { if (this.flights.get(id) === flight) { this.flights.delete(id); this.scopes.delete(id) }
         if (inputs && advancement) {
           inputs.delete(id)
@@ -230,7 +230,7 @@ export class GoalPatrolOwner {
         if (this.dirty.delete(id) && !this.lifetime.signal.aborted) queueMicrotask(() => { void this.check(goalId, patrolId) }) })
     this.flights.set(id, flight); return flight
   }
-  private async admit(goalId: string, patrolId: string, signal: AbortSignal, idleKey?: string): Promise<void> {
+  private async admit(goalId: string, patrolId: string, signal: AbortSignal, idleKey?: string, reportAttempt?: string): Promise<void> {
     signal.throwIfAborted()
     const { goal, patrol } = await this.exact(goalId, patrolId), attempt = patrol.attempts.at(-1)
     if (attempt?.attemptedAt || attempt?.supersededAt || patrol.report || completedGoalPlanRequest(goal, patrol) || demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return
@@ -265,6 +265,7 @@ export class GoalPatrolOwner {
     if (advance) {
       const currentIdle = decideContinuousProgress(observation)
       if (currentIdle.kind !== 'send' || idleKey !== JSON.stringify([target.runId, currentIdle.completionId, observation.inputByte])) return
+      if (reportAttempt && await advance.reportCovered?.(goal, reportAttempt, target.hostId, observation.session, signal)) return
       await assertAdvancement?.()
     }
     if (decision.kind !== 'send') {
@@ -347,6 +348,8 @@ export class GoalPatrolOwner {
     const requests = goal.patrols ?? []
     const advanceScope = requests.some(item => item.purpose === 'advance' && !item.attempts[0]?.attemptedAt)
       ? demandPatrolScope(goal, 'advance') : undefined
+    const attemptedScopes = new Set(requests.filter(item => item.purpose === 'advance' &&
+      item.attempts[0]?.attemptedAt !== undefined).map(item => item.expectedScope))
     return await Promise.all(requests.map(async patrol => {
       const attempt = patrol.attempts.at(-1), reason = this.issues.get(key(goal.id, patrol.operationId)) ?? this.issues.get('startup')
       const planRevision = completedGoalPlanRequest(goal, patrol)
@@ -357,6 +360,8 @@ export class GoalPatrolOwner {
         return { operationId: patrol.operationId, state: 'stale' as const, reason: 'The original Goal or Supervisor changed before notification.' }
       if (patrol.purpose === 'advance' && !attempt?.attemptedAt && advanceScope !== patrol.expectedScope)
         return { operationId: patrol.operationId, state: 'stale' as const, reason: 'The original Goal work or Supervisor changed before the reminder.' }
+      if (patrol.purpose === 'advance' && !attempt?.attemptedAt && attemptedScopes.has(patrol.expectedScope))
+        return { operationId: patrol.operationId, state: 'stale' as const, reason: 'Another action on the same Goal frontier has the original reminder attempt.' }
       if (patrol.purpose !== 'confirmation' && patrol.purpose !== 'advance' && demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return { operationId: patrol.operationId, state: 'stale' as const, reason: patrol.purpose === 'plan' ? 'The original Supervisor or proposal changed. Keep this request; explicitly ask the current Supervisor with a new operation.' : 'Original inspection scope changed. Read the current Goal and request a new inspection explicitly.' }
       if (patrol.purpose === 'confirmation' && !attempt) return { operationId: patrol.operationId, state: 'prepared' as const, reason: reason ?? 'Saved notice is waiting for the original Supervisor.' }
       if (!attempt) return { operationId: patrol.operationId, state: 'missing' as const, reason: reason ?? (patrol.purpose === 'plan' ? 'The original Supervisor route is unavailable. Reconnect its Host, then explicitly continue this saved planning request. No replacement Agent was created.' : 'Choose the original Goal Supervisor, then request inspection. No replacement Agent was created.') }

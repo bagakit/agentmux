@@ -703,10 +703,9 @@ export class DemandStore {
         this.rejectDelegation('The frozen Goal responsibility changed before inspection preparation.')
       const retained = coalesceWith
         ? goal.patrols?.find(p => p.operationId === coalesceWith && p.purpose === input.purpose && p.expectedScope === input.expectedScope)
-        : pendingDemandPatrol(goal, input.purpose, input.expectedScope)
+        : input.purpose === 'advance' ? undefined : pendingDemandPatrol(goal, input.purpose, input.expectedScope)
       if (coalesceWith && !retained) this.rejectDelegation('The original patrol changed before coalescing. Read its original request.')
       if (retained) {
-        if (input.purpose === 'advance') return { unchanged: goal }
         if (expectedSupervisor && !matchesDemandPatrolBinding(retained.attempts[0]?.target, expectedSupervisor))
           this.rejectDelegation('The original patrol is retained for another Supervisor binding.')
         retained.requestOperationIds = [...retained.requestOperationIds ?? [], input.operationId]
@@ -714,6 +713,8 @@ export class DemandStore {
         return goal
       }
       if (input.purpose === 'advance') {
+        if (goal.patrols?.some(p => p.purpose === 'advance' && p.expectedScope === input.expectedScope &&
+            (p.context === input.context || p.attempts[0]?.attemptedAt !== undefined))) return { unchanged: goal }
         const scope = goalAdvancement(goal)
         if (!scope || scope.hostId !== input.recipientHostId || scope.author.id !== input.requestedBy.id ||
             scope.author.kind !== input.requestedBy.kind || !input.attempt ||
@@ -735,6 +736,8 @@ export class DemandStore {
         demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope || goal.supervisorSessionId !== attempt.target.agentSessionId)
         this.rejectDelegation('The original patrol admission was superseded; its native input was not replaced.')
       if (attempt.attemptedAt) return { unchanged: goal }
+      if (patrol.purpose === 'advance' && goal.patrols?.some(p => p !== patrol && p.purpose === 'advance' &&
+          p.expectedScope === patrol.expectedScope && p.attempts[0]?.attemptedAt !== undefined)) return { unchanged: goal }
       attempt.attemptedAt = Date.now(); goal.updatedAt = Math.max(attempt.attemptedAt, goal.updatedAt + 1)
       return goal
     })

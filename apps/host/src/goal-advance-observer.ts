@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { decideContinuousProgress } from '@agentmux/core'
+import { decideContinuousProgress, type AgentMuxAgentSession, type sessionSemanticResumeSourceRuns } from '@agentmux/core'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { currentGoalConfirmationNotice, goalAdvancement, type Demand, type DemandPatrolAttempt, type DemandPatrolTarget, type DemandStore } from '@agentmux/demand'
 import { goalSupervisorRuntimeWitnesses } from '@agentmux/demand/relations'
@@ -17,6 +17,9 @@ export type GoalAdvancePort = {
   inputClear(target: DemandPatrolTarget, signal: AbortSignal): Promise<boolean>
   runtimeId(hostId: string): Promise<string>
   inputEpoch(hostId: string): Promise<string | undefined>
+  reportCovered?(goal: Demand, attemptId: string, hostId: string,
+    supervisor: Parameters<typeof sessionSemanticResumeSourceRuns>[0] & Pick<AgentMuxAgentSession, 'inputEpoch'>,
+    signal: AbortSignal, recoveredReply?: string): Promise<boolean>
 }
 const advanceSteps: Record<AdvanceScope['first']['kind'], string> = {
   assign: 'Check for existing delivery, then name an executor or open claim on this ready Ticket.',
@@ -26,7 +29,7 @@ const advanceSteps: Record<AdvanceScope['first']['kind'], string> = {
   review: 'Check for an existing reviewer receipt, then arrange independent review of the exact collected delivery if needed.',
 }
 
-export type GoalAdvanceQualification = { idleKey: string; signal: AbortSignal; target: string }
+export type GoalAdvanceQualification = { idleKey: string; signal: AbortSignal; target: string; reportAttempt?: string }
 
 /** Finds a confirmed idle interval from the original Goal and exact Core events. The patrol owner submits and retains the original input. */
 export class GoalAdvanceObserver {
@@ -133,9 +136,9 @@ export class GoalAdvanceObserver {
     const { status: { session } } = await this.runtime.resolveGoalAgent(scope.supervisorSessionId, hostId)
     const target = { hostId, runtimeId, agentSessionId: scope.supervisorSessionId, runId: session.run.runId,
       providerId: session.providerId, workspacePath: session.workspacePath }
-    const operationId = advanceOperation(scope)
+    const observationId = advanceOperation(scope.scope)
     const now = Date.now()
-    const observation = await this.runtime.observeContinuousProgress(target, operationId, now, signal)
+    const observation = await this.runtime.observeContinuousProgress(target, observationId, now, signal)
     const decision = decideContinuousProgress(observation)
     if (observation.session.run.runId !== target.runId || decision.kind !== 'send') {
       delete candidate.idle
@@ -153,35 +156,63 @@ export class GoalAdvanceObserver {
     if (candidate.idle?.key !== idleKey) candidate.idle = { key: idleKey, dueAt: now + advanceGraceMs }
     const remaining = candidate.idle.dueAt - Date.now()
     if (remaining > 0) { this.scheduleAdvance(goalId, candidate, remaining); return }
-    const original = goal.patrols?.find(item => item.purpose === 'advance' && item.operationId === operationId)
+    const contextFor = (action: AdvanceScope['first']) => JSON.stringify({ planRevision: scope.planRevision, nodeId: action.nodeId, attempt: action.attempt, action: action.kind })
+    const retained = goal.patrols?.filter(item => item.purpose === 'advance' && item.expectedScope === scope.scope) ?? []
+    if (retained.some(item => item.attempts[0]?.attemptedAt !== undefined)) return
+    const candidates = [scope.first, ...scope.actions.filter(action => action !== scope.first)]
+    let action: AdvanceScope['first'] | undefined
+    let failedReportRead: { cause: unknown } | undefined
+    for (const item of candidates) {
+      if (item.kind === 'collect' && item.attempt) {
+        try {
+          if (await port.reportCovered?.(goal, item.attempt, hostId, observation.session, signal)) continue
+        } catch (cause) {
+          signal.throwIfAborted()
+          failedReportRead ??= { cause }
+          continue
+        }
+      }
+      action = item
+      break
+    }
+    if (!action) {
+      if (failedReportRead) throw failedReportRead.cause
+      return
+    }
+    const context = contextFor(action)
+    const original = retained.find(item => item.context === context)
+    const operationId = original?.operationId ?? advanceOperation(JSON.stringify([scope.scope, context]))
+    const reportAttempt = action.kind === 'collect' ? action.attempt ?? undefined : undefined
+    const qualification = { idleKey, signal, target: candidate.key, ...(reportAttempt ? { reportAttempt } : {}) }
     if (original) {
       if (original.attempts[0]?.target.runId !== target.runId) {
         this.removeAdvance(goalId)
         return
       }
-      await this.submit(goalId, operationId, { idleKey, signal, target: candidate.key })
+      await this.submit(goalId, operationId, qualification)
       if (this.advances.get(goalId) === candidate) this.scheduleAdvance(goalId, candidate, advanceGraceMs)
       return
     }
     const epoch = await port.inputEpoch(hostId)
-    const links = await port.links(goal, scope.first.nodeId)
+    const links = await port.links(goal, action.nodeId)
     const note = renderAmuxProtocol('goal-task', 'advance', { ...links, operation: operationId,
       alignment: String(scope.alignmentRevision), plan: String(scope.planRevision),
-      basis: scope.first.attempt ? 'Original attempt ' + scope.first.attempt + (typeof scope.first.basis === 'string' ? ', delivery ' + scope.first.basis : '')
+      basis: action.attempt ? 'Original attempt ' + action.attempt + (typeof action.basis === 'string' ? ', delivery ' + action.basis : '')
         : 'The original plan records this Ticket as ready.',
-      step: advanceSteps[scope.first.kind] })
+      step: advanceSteps[action.kind] })
     signal.throwIfAborted()
-    await this.demands.preparePatrol(goalId, { purpose: 'advance', recipientHostId: hostId, operationId, expectedScope: scope.scope,
+    const prepared = await this.demands.preparePatrol(goalId, { purpose: 'advance', recipientHostId: hostId, operationId, expectedScope: scope.scope,
       supervisorAgentSessionId: scope.supervisorSessionId, executions: [],
-      context: JSON.stringify({ planRevision: scope.planRevision, nodeId: scope.first.nodeId, attempt: scope.first.attempt, action: scope.first.kind }),
+      context,
       requestedBy: { kind: scope.author.kind, id: scope.author.id },
       attempt: { operationId, actionOperationId: operationId, intentId: operationId, target, agentMuxNote: note,
         ...(epoch === undefined ? {} : { inputEpoch: epoch }) } })
-    await this.submit(goalId, operationId, { idleKey, signal, target: candidate.key })
+    const exact = prepared.demand.patrols?.find(item => item.purpose === 'advance' && item.expectedScope === scope.scope && item.context === context)
+    if (exact?.attempts[0]?.target.runId === target.runId) await this.submit(goalId, exact.operationId, qualification)
     if (this.advances.get(goalId) === candidate) this.scheduleAdvance(goalId, candidate, advanceGraceMs)
   }
 }
 
-function advanceOperation(scope: AdvanceScope): string {
-  return 'goal-advance-' + createHash('sha256').update(scope.scope).digest('hex')
+function advanceOperation(scope: string): string {
+  return 'goal-advance-' + createHash('sha256').update(scope).digest('hex')
 }
