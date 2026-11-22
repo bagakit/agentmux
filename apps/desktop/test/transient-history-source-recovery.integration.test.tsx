@@ -1,6 +1,6 @@
 import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening.js'
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
@@ -16,6 +16,8 @@ import { desktopConversationReadBridge } from './helpers/conversation-read-bridg
 import { activityReadingProps } from './helpers/activity-reading-props'
 import { api } from '../src/renderer/src/lib/api'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
+import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import type { ConversationRevealRequest } from '../src/renderer/src/lib/mailbox-message-navigation'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -354,4 +356,51 @@ it.each(['captured', 'native'] as const)('Activity keeps the first original sele
     expect(range.startContainer).toBe(selected)
     expect(f.core.agentSession(f.control.agentSessionId).run).toEqual(f.control.run)
   } finally { resume.resolve(); discovery.release(); window.getSelection()?.removeAllRanges(); await f.close() }
+})
+
+it('Activity returns from a historical record to the selected native latest while its captured opening remains held', async () => {
+  const resume = holdSourceOpening(), entered = holdSourceOpening()
+  const { ActivityView } = await import('../src/renderer/src/components/ActivityView')
+  let locate!: (request: ConversationRevealRequest | null) => void
+  function Reader({ control }: { control: RetainedControl }) {
+    const [request, setRequest] = useState<ConversationRevealRequest | null>(null)
+    locate = setRequest
+    return <ActivityView {...activityReadingProps({ control })} displayState="done" revealRequest={request} />
+  }
+  const f = await fixture({ currentFirst: true, render: control => <Reader control={control} />, beforeRender: async native => {
+    await appendFile(native.path, jsonl(Array.from({ length: 1201 }, (_, i) => historyRow('preceding-' + i))))
+  } })
+  try {
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="preceding-1200"]')).not.toBeNull())
+    await waitOriginal(() => expect(f.reading()).toMatchObject({ inFlight: false, dirty: false, watch: { bound: true } }))
+    expect(f.host.querySelector('[data-native-record-id="original"]')).toBeNull()
+    const record = { hostId: 'local', agentSessionId: f.control.agentSessionId, source: { kind: 'native' as const, ...f.source, recordId: 'original' } }
+    await act(async () => locate({ generation: 1, record, signal: new AbortController().signal,
+      sourceKey: conversationMessageSourceKey(record.agentSessionId, record.source)!, isCurrent: () => true, present: () => true, complete() {} }))
+    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull(), { timeout: 25_000 })
+    await waitOriginal(() => expect(f.host.querySelector('button[data-message-tool-control="jump-to-latest"]')).not.toBeNull())
+    const prior = f.reading()!.accepted!
+    const captured = f.store[readCapturedHistoryOpening].bind(f.store)
+    const opening = vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+      entered.resolve(); await resume.promise; return await captured(...args)
+    })
+    await f.append('actual-latest')
+    const latest = f.host.querySelector<HTMLButtonElement>('button[data-message-tool-control="jump-to-latest"]')
+    expect(latest).not.toBeNull()
+    // Record location focuses the original message. Move focus to the return control
+    // before activating it, as a keyboard reader would, so that message may leave.
+    await act(async () => { latest!.focus(); latest!.click() })
+    await entered.promise
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="actual-latest"]')).not.toBeNull())
+    const first = f.reading()!.accepted!
+    expect(first.id).not.toBe(prior.id)
+    expect(first.scope.sources).toContainEqual({ kind: 'native', ...f.source })
+    expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) =>
+      input.nativeSource?.nativeSessionId === f.source.nativeSessionId && !input.cursor)).toBe(true)
+    await act(async () => resume.resolve())
+    await waitOriginal(() => expect(f.reading()!.accepted!.scope.sources).toContainEqual(expect.objectContaining({ kind: 'captured', epoch: expect.any(String) })))
+    expect(f.reading()!.accepted!.id).toBe(first.id)
+    expect(opening).toHaveBeenCalledOnce()
+    expect(f.core.agentSession(f.control.agentSessionId).run).toEqual(f.control.run)
+  } finally { resume.resolve(); await f.close() }
 })
