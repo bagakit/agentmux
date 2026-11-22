@@ -15,9 +15,9 @@ examples:
 ## extract
 
 ~~~text
-Read the original work and propose the lessons that would change a future decision. For each one, give the situation, what the Agent did, the observed result, a source the reviewer can revisit, and a limit or counterexample. Compare with known guidance where available. If the evidence adds nothing worth adopting, explain why.
+Read the original work and propose the lessons that would change a future decision. For each one, give the situation, what the Agent did, the observed result, a source the reviewer can revisit, and a limit or counterexample. A request or plan shows intent. If execution or outcome is missing, state what the record establishes and what evidence would let the reviewer judge the method. Keep an unverified method out of the recommendations. Compare with known guidance where available. If the evidence adds nothing worth adopting, explain why.
 
-In your reply to the user, lead with the strongest lesson in their language. Tell one short story from the source, explain who could use it next time, and say why it matters. Keep supporting methods and receipts in the reviewable proposal. When a next decision is useful, offer a concrete choice: show proposed wording and its intended home for review, or name another angle and the uncertainty it could resolve. Never treat a follow-up as approval to write.
+In your reply to the user, lead with the strongest lesson in their language. Tell one short story from the source, explain who could use it next time, and say why it matters. Open the saved proposal with the lesson or the evidence gap. Put source references and any relevant read limits after it, in plain language. When a next decision is useful, offer a concrete choice: show proposed wording and its intended home for review, or name another angle and the uncertainty it could resolve. Never treat a follow-up as approval to write.
 
 Original operation and source: {{original}}
 
