@@ -59,11 +59,11 @@ Launcher 内创建的 Agent 由 Main 在 Core 创建回执确认后，经 [`Agen
 
 ### Desktop 用户数据与保存回执
 
-Desktop 的 `workbench-user-state.json` 位于同一应用 `userData` 根，由应用生命周期内唯一的 [`WorkbenchUserStateStore`](../../apps/desktop/src/main/workbench-user-state.ts) 持有。受信 preload 端口只操作这一私有文档，不向公共 RPC 暴露草稿正文或任意路径写入。Renderer 的批处理写入器保留最新用户投影，Main 沿 `durableWriteFile` 完成文件与目录同步后返回包含路径、摘要、字节数和确认时间的原写入回执。
+Desktop 把工作面用户数据保存在应用 `userData` 根下的 `workbench-user-state.sqlite`。`WorkbenchUserStateStore` 接受受信 preload 的读写，`WorkbenchUserDatabase` 在同一数据库里保存元数据、文档行和输入队列。Renderer 批处理最新投影，Main 提交事务并核实保存结果后返回文档逻辑路径、内容摘要、字节数与确认时间。回执中的逻辑路径仍使用 `.json` 名称，备份读取由原 Store 的 `recoverySource()` 定位实际数据库。草稿正文和任意路径写入只在私有端口处理。[工作面 Store](../../apps/desktop/src/main/workbench-user-state.ts) · [数据库与表](../../apps/desktop/src/main/workbench-user-database.ts)
 
 主 Workbench 投影和固定 `desktopFragments` 共用原 Renderer root 缓存及同一批处理写入器。Renderer 解码原文档后，状态恢复和批处理直接读取这份对象的投影。片段包含 Launcher 草稿与原请求、Agent 书签、Mote 浮层偏好、头像原保存请求和全局巡查 operation 引用，不新增任意 KV 或路径接口。片段缺席才交接原来源，显式空值防止已退休的旧请求复活；损坏或读取未知时保留原字节和用户在等待期间的编辑。需要先保留原请求的业务动作显式等待准确用户文档 ACK，再沿原业务 owner 执行，不以同步 setter 接受输入代签持久保存。
 
-首次读取只在宿主文档确认不存在时导入既有 Web Storage 字节；原子导入与普通写入共用同一宿主队列。新的宿主文档存在后只读取原文件，读取失败保留原数据。旧内容仅在准确写入确认后清理。普通读取、目录存在和相同摘要都不产生新的写入确认；历史 `lastConfirmedWrite` 与当前读取分别表达。
+首次打开时，Store 先查数据库。若只有旧 `workbench-user-state.json`，则校验并从其内容创建数据库。宿主数据确认缺席时，才沿原导入路径读取既有 Web Storage。导入与普通写入共用宿主队列，旧内容的清理依赖准确的写入确认。普通读取与历史 `lastConfirmedWrite` 分别报告。
 
 [`checkpointSpatialWorkbench`](../../apps/desktop/src/renderer/src/store.ts) 只捕获当前空间结构并等待原 Core 空间 owner 确认；显式汇总保存与受控退出由 `requestWorkbenchStorageFlush` 另行覆盖用户投影及各片段的待保存编辑。空间观察器与其初始化 owner 同寿命，Runtime 启动失败不撤销空间保存，旧初始化的清理也不释放新 owner。公共空间操作的 `clientStateWritten` 表示客户端用户投影写入，`diskDurability` 仍须覆盖本次空间与用户数据；字段不绑定某个浏览器 API。
 

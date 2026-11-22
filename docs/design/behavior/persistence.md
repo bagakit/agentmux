@@ -110,12 +110,10 @@ Desktop 即使无法连接本机后台，也须提供 App 内恢复入口。原�
 
 ## 验收与诊断
 
-每项保存能力必须有真实产品消费者、定向变异及跨进程读回证据。真实隔离正常退出和异常终止覆盖原 Tab／Group／Region、焦点、分割、草稿、队列和编辑内容；不能由测试额外写盘、重新种数据或另起空 Session 代签。热路径成本核对无关 Session 事件不放大用户状态保存。
+正常退出或异常终止后，原 Tab、Group、Region、焦点、分割、草稿、队列和编辑内容均须能从原数据恢复。无关 Session 活动不应放大保存成本。跨进程读回、定向变异及真实消费者的验证方法见[测试策略](../../testing/strategy.md#任务验收与假绿防护)。
 
 保存异常沿原 owner 留存有界诊断，包含阶段、来源、确认状态和必要的对象／revision 引用，不记录草稿、消息正文或凭据。恢复后能核查失败发生在哪一步；告示消失、目录存在或进程仍活着不证明历史保存成功。诊断不能成为健康能力的新门禁。
 
 `app inspect` 对上次已确认保存的观察，只公布原 Main 进程持有的持久确认元数据。输入归档的所有者与具体操作确认沿原保存回执交付给发起保存的调用者，归档完成后仍可通过同一公开诊断读取持久确认。
 
-显式初始创建退休沿同一 Terminal recovery owner 保存薄单调 witness：原 per-key 短锁负责协调，另一个 O_EXCL 文件在原 fd 写入、同步并确认父目录；不 rename 正在 flock 的稳定 inode。首次独占且确认的创建者才可派发一次 retirement；空、残缺或已存在 witness 不重新授予施效资格。Agent key 角色不保存在此 witness 中，而是从原 Agent Store 精确核对；共享空锁只串行本次准入，不复制生命周期账本。
-
-原 Agent Store 的私有机器创建 key集合与完整性标记归原 Session/reservation/退休顶层，随其生命周期交出；不进入公开 history或cloneSession投影，不新增角色catalog、表或历史迁移。canonical事实在普通更新保留，调用者incoming不得自签新增key或升级完整性；无原完整事实及unbound Run来源保持unknown。
+原终端创建操作至多派发一次退休。先前尝试的结果未知、已有记录或记录不完整时，沿原操作核对。机器创建 key 的角色与完整性由原 Agent Store 确认并随原生命周期保留。调用者不能自行声明新 key 或提升完整性。缺少完整事实的 key 和未绑定 Run 保留未知。私有身份不进入公开历史和 Session 投影。[当前机制](../../architecture/terminal-runtime.md#11-原终端附着与-hosted-准入)

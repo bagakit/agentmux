@@ -69,6 +69,8 @@ Desktop Main 通过公开 Core API 执行 Agent lifecycle：Agent 与 Terminal �
 
 ### 1.1 原终端附着与 Hosted 准入
 
+终端初始创建的退休由 `TerminalRecoveryOwner` 持久化。每个创建键的短锁串行准入，独立的排他创建文件记录首次领取。写入并同步文件及父目录之后才可派发，锁定的 inode 保持稳定。已有或不完整的记录供核对原操作。机器创建键和完整性由原 Agent Store 随 Session、reservation 或退役记录持有，短锁不另存一份身份账本。[退休记录](../../packages/core/src/terminal-recovery-owner.ts) · [原 Agent Store](../../packages/core/src/agent-session-store.ts) · [持久化行为](../design/behavior/persistence.md)
+
 接回已有 Run 的物理终端通路与全局语义恢复使用不同前提，行为要求见 [Durable Runtime 健康](../design/behavior/session-recovery.md#durable-runtime-健康)。每个 Hosted 方法的前提由 [hosted-client-contract.ts](../../packages/core/src/hosted-client-contract.ts) 中 `AGENTMUX_HOSTED_PREPARATION` 声明的分类决定，[Hosted Runtime service](../../packages/core/src/hosted-runtime-service.ts) 按分类分派：
 
 | 分类 | 适用场景 | 分派机制 |
