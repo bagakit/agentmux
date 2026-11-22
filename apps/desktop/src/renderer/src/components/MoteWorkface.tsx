@@ -36,7 +36,6 @@ import { useWorkbenchDocument } from '../lib/workbench-document'
 import { motePresentationContextKey, usePublishMotePresentation } from '../lib/mote-presentation-context'
 import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount, type MoteThreadPage, type MoteWorkingMember } from './MoteThreadNavigation'
 import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
-import { MoteScheduledThreads } from './MoteScheduledThreads'
 import { MoteActiveWorkShortcut } from './MoteActiveWorkShortcut'
 import { MoteDirectThreads } from '@agentmux/client-ui/components/MoteDirectThreads'
 import { ComposerSurface, useComposerConnection, type SubmitFrozenComposerInput } from '@agentmux/client-ui/components/ComposerHost'
@@ -350,8 +349,6 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
           onSelectDiscussion={next => currentMain && landing && sameSelection(next, landing) ? openMain(currentMain) : showThread(next)} />
       </div> : null}
       {scope && visible && section === 'discussion' && presentation === 'conversation' && dialogue?.page ? <MoteActiveWorkShortcut links={dialogue.page.links} members={currentThreads.working} onOpen={eventId => showThreads('work', { eventId, token: crypto.randomUUID() })} /> : null}
-      {dialogue?.target && visible && section === 'discussion' && presentation === 'conversation' &&
-        <MoteScheduledThreads key={owner} mote={dialogue.target} onOpen={showThread} />}
       {dialogue?.target && section === 'discussion' && presentation === 'conversation' && !calendarOpen &&
         <MoteDirectThreads key={JSON.stringify(dialogue.target)} mote={dialogue.target} active={visible}
           read={api.moteGroup.call} readGroup={api.moteGroup.call} />}

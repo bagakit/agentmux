@@ -11,12 +11,6 @@
 .mote-active-work__popover section > button { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 30px; text-align: start; }
 .mote-active-work__popover time { color: var(--text-3); font-size: 10px; margin-inline-start: auto; }
 
-.mote-scheduled-threads { flex: none; margin: 4px 16px; color: var(--text-2); font-size: var(--fs-meta); }
-.mote-scheduled-threads > summary { width: fit-content; padding: 4px 0; cursor: pointer; }
-.mote-scheduled-threads > div { max-height: 11rem; overflow: auto; padding: 4px 0; }
-.mote-scheduled-threads ul { list-style: none; padding: 0; margin: 0; }
-.mote-scheduled-threads p { margin: 4px 0; color: var(--text-3); }
-
 .mote-threads-panel {
   container: mote-thread-directory / inline-size;
   flex: 1;

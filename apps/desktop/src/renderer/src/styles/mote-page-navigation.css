@@ -78,6 +78,7 @@
   .mote-page-bar__pages .surface-mode-switch button { padding-inline: 6px; }
   .mote-page-bar__identity { gap: 4px; }
 }
+.mote-workface__navigation { padding-block: var(--sp-1); }
 @media (pointer: coarse) {
   .mote-page-bar__pages .surface-mode-switch button { min-height: 44px; }
 }
