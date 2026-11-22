@@ -111,6 +111,8 @@ let held: { hostId: string; agentSessionId: string; consumerId: string; id: stri
   pending?: object; received: boolean; release?: () => void } | undefined
 const reads: unknown[] = [], reader = createConversationReadApi(boundary.conversation)
 const pendingCalls = new Set<{ method: string; input: unknown; started: number }>()
+type FirstReadingPresentation = { pending: boolean; visible: boolean }
+let firstReadingPresentation: Promise<FirstReadingPresentation> | undefined
 Object.assign(api.conversation, reader)
 for (const method of ['readAgentConversation', 'readConversationChanges'] as const) {
   api.conversation[method] = (async (input: any, options: any) => {
@@ -121,7 +123,17 @@ for (const method of ['readAgentConversation', 'readConversationChanges'] as con
     const requestWindow = hold && earlierRequestWindow(reads, hold, method, input)
     if (hold && requestWindow) hold.pending = pending
     try {
+      let first: typeof firstReadingPresentation
+      if (setup.directionInput && method === 'readAgentConversation' && !firstReadingPresentation &&
+        input.hostId === 'local' && input.agentSessionId === ids.sessionId && !input.cursor && !input.view && !input.record && !input.anchor) {
+        // A real frame must expose the waiting state before the original reply can be accepted.
+        first = firstReadingPresentation = new Promise(resolve => requestAnimationFrame(() => {
+          const caption = feed()?.querySelector('.activity-feed__reading-caption strong')
+          resolve({ pending: Boolean(caption), visible: caption?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) === true })
+        }))
+      }
       const result = await (reader[method] as any)(input, options)
+      if (first) await first
       if (hold && requestWindow) {
         if (held !== hold || hold.pending !== pending || readingConsumer()?.consumerId !== hold.consumerId ||
           result.window.id !== requestWindow.id || result.window.revision < requestWindow.revision)
@@ -378,6 +390,7 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   },
   nativeCut() { return nativeCut },
   latestWitness: () => latestWitness,
+  firstReadingPresentation: () => firstReadingPresentation,
   nativeReadingWitness,
   earlierWitness(previous: readonly string[]) {
     const original = new Set(previous)

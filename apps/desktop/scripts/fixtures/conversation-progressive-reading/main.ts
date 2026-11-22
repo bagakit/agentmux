@@ -360,6 +360,11 @@ app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
     await until(() => read('window.readingProof?.inspect().rows.length > 0 && readingProof.reads.length > 0'),
       'original App records after durable input preparation', phase === 'seed' ? 140000 : 20000)
+    if (proofMode === 'direction-input') {
+      result.firstReadingPresentation = await read('readingProof.firstReadingPresentation()')
+      assert.deepEqual(result.firstReadingPresentation, { pending: true, visible: true },
+        'The original first reading frame exposes its pending caption before the read completes')
+    }
     result.ids = await ids()
     const nativeMetadata = await store.readMetadata(result.ids.sessionId), diagnostics = await core.runtimeDiagnostics()
     assert.equal(nativeMetadata?.nativeHandle?.kind, 'provider')
