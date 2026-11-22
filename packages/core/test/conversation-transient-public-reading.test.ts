@@ -1,3 +1,4 @@
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -84,14 +85,14 @@ it('original Unix RPC keeps transient inspect checkpoint changes and fixed-view 
   const f = await fixture()
   const subscriptions: Array<{ dispose(): Promise<void> }> = []
   try {
-    const saved = await f.rpc.call('agent.conversation.inspect', f.ref)
+    const saved = await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref)
     expect(originalIds(saved)).toEqual(['old'])
     expect(f.discover).not.toHaveBeenCalled(); expect(f.kernel.status).not.toHaveBeenCalled()
     const events = vi.fn(), currentOpening = vi.fn()
     subscriptions.push(await f.rpc.subscribe('agent.conversation.watch', f.ref, { onInitial: currentOpening, onEvent: events }))
     expect(currentOpening).toHaveBeenCalledOnce()
     expect(currentOpening.mock.calls[0]![0].scope.sources).toContainEqual({ kind: 'native', ...f.source })
-    const current = await f.rpc.call('agent.conversation.inspect', f.ref)
+    const current = await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref)
     expect(current.scope).toEqual(currentOpening.mock.calls[0]![0].scope)
     expect(originalIds(current)).toEqual(['original'])
     const fixedOpening = vi.fn()
@@ -133,14 +134,16 @@ it('compiled CLI current watch owns the transient witness through independent RP
   let currentWatch: ReturnType<typeof cliWatch> | undefined, fixedWatch: ReturnType<typeof cliWatch> | undefined
   try {
     const inspectArgs = ['agent', 'conversation', 'inspect', '--host', f.ref.hostId, '--session', f.ref.agentSessionId]
-    const saved = parseConversationReadPage(await f.cli(inspectArgs), f.ref)
+    const inspect = () => settledConversationOpening(async input => parseConversationReadPage(
+      await f.cli([...inspectArgs, ...(input.cursor ? ['--cursor', input.cursor] : [])]), input), f.ref)
+    const saved = await inspect()
     expect(originalIds(saved)).toEqual(['old'])
     expect(f.discover).not.toHaveBeenCalled(); expect(f.kernel.status).not.toHaveBeenCalled()
     currentWatch = cliWatch(f)
     const opening = await currentWatch.opening()
     expect(opening.scope.sources).toContainEqual({ kind: 'native', ...f.source })
-    const current = parseConversationReadPage(await f.cli(inspectArgs), f.ref)
-    const rpcCurrent = await f.rpc.call('agent.conversation.inspect', f.ref)
+    const current = await inspect()
+    const rpcCurrent = await settledConversationOpening(input => f.rpc.call('agent.conversation.inspect', input), f.ref)
     expect(originalIds(current)).toEqual(['original']); expect(originalIds(rpcCurrent)).toEqual(['original'])
     expect(originalContent(current)).toEqual(originalContent(rpcCurrent))
     expect(current.scope).toEqual(opening.scope); expect(rpcCurrent.scope).toEqual(opening.scope)
@@ -187,7 +190,7 @@ it('compiled CLI current watch owns the transient witness through independent RP
     expect(f.discover).toHaveBeenCalledOnce()
     await currentWatch.close(); currentWatch = undefined
     await vi.waitFor(() => expect(f.released).toHaveBeenCalledTimes(2))
-    const retained = parseConversationReadPage(await f.cli(inspectArgs), f.ref)
+    const retained = await inspect()
     expect(originalIds(retained)).toEqual(['old'])
     expect(f.discover).toHaveBeenCalledOnce(); expect(f.input).not.toHaveBeenCalled()
     await f.unchangedIdentity()

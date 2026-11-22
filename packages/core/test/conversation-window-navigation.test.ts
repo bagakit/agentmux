@@ -18,7 +18,12 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   let pending: ConversationWindowAssembly | undefined, cursor = input.cursor
   for (let i = 0; i < 200; i++) {
     const page = await read({ ...input, ...(cursor ? { cursor } : {}) }), result = consumeConversationWindowPage(page, pending, base)
-    if (result.kind === 'complete') return result.snapshot
+    if (result.kind === 'complete') {
+      const late = result.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (!late?.continuation) return result.snapshot
+      cursor = late.continuation; pending = undefined
+      continue
+    }
     pending = result.pending; cursor = page.nextCursor!; expect(cursor).toBeTruthy()
   }
   throw new Error('The original frame did not finish within its bounded wire pages')

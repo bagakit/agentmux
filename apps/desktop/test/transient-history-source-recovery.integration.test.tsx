@@ -1,8 +1,10 @@
+import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening.js'
 // @vitest-environment happy-dom
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
+import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history.js'
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client.js'
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service.js'
 import { hostedTestOwner } from '../../../packages/core/test/helpers/hosted-runtime-port.js'
@@ -62,20 +64,12 @@ async function fixture(options: { currentFirst?: boolean; capturedOnly?: boolean
   const control = { hostId: 'local', agentSessionId: native.retained.agentSessionId, kind: 'agent' as const, run: native.retained.run }
   const bridgeCloses: Array<() => unknown | Promise<unknown>> = []
   await desktopConversationReadBridge({ root: native.root, client }, bridgeCloses)
-  const watch = core.observeConversation.bind(core), currentWatch = vi.spyOn(core, 'observeConversation')
+  const currentWatch = vi.spyOn(core, 'observeConversation')
   if (options.currentFirst) {
-    let currentOpening!: () => void
-    const currentSource = new Promise<void>(resolve => { currentOpening = resolve })
-    const read = core.readAgentConversation.bind(core)
-    currentWatch.mockImplementation(async (input, ...args) => {
-      try { return await watch(input, ...args) }
-      finally { if (!input.view) currentOpening() }
-    })
-    vi.spyOn(core, 'readAgentConversation').mockImplementation(async (input, ...args) => {
-      // Exercise the ordering in which discovery has already qualified B.
-      if (!input.view && !input.cursor && !input.anchor && !input.record && !input.nativeSource) await currentSource
-      return read(input, ...args)
-    })
+    // Another original source consumer can already hold the current unsaved
+    // binding before Activity mounts. Seed that real lease without gating its read.
+    const active = await core.observeSessionHistory(native.retained.agentSessionId, () => {})
+    bridgeCloses.push(() => active.dispose())
   }
   const provider = core.providers.get('claude')
   if (!hasNativeHistoryPage(provider)) throw new Error('The original built-in Provider must own native history page reading')
@@ -134,7 +128,7 @@ it('the first mounted current reader hands its original no-view watch to its acc
     await waitOriginal(() => expect(f.reading()?.watch).toMatchObject({ binding: false, bound: true, closed: false }))
     expect(f.reading()?.accepted?.scope.sources).toContainEqual({ kind: 'native', ...f.source })
     expect(f.currentWatch.mock.calls).toHaveLength(2)
-    expect(f.currentWatch.mock.calls[0]![0]).toEqual({ hostId: 'local', agentSessionId: f.control.agentSessionId })
+    expect(f.currentWatch.mock.calls[0]![0]).toEqual({ hostId: 'local', agentSessionId: f.control.agentSessionId, inputProjection: 'committed' })
     expect(f.currentWatch.mock.calls[1]![0]).toMatchObject({ hostId: 'local', agentSessionId: f.control.agentSessionId, view: expect.any(String) })
     expect(f.observe).toHaveBeenCalledOnce(); expect(f.discover).toHaveBeenCalledOnce()
     expect(f.released).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
@@ -320,4 +314,44 @@ it('a late native discovery cannot replace activated Earlier after it takes over
     expect(f.input).not.toHaveBeenCalled()
     expect(await f.store.loadMetadata()).toEqual(f.originalSessions)
   } finally { delayed.release(); releaseEarlier(); await f.close() }
+})
+
+it.each(['captured', 'native'] as const)('Activity keeps the first original selected while the exact %s opening joins it', async held => {
+  const discovery = delayDiscovery(), entered = holdSourceOpening(), resume = holdSourceOpening()
+  const block = <A extends unknown[], T>(read: (...args: A) => Promise<T>) => async (...args: A) => {
+    entered.resolve(); await resume.promise; return await read(...args)
+  }
+  const f = await fixture({ beforeRender: async native => {
+    discovery.hold(native)
+    const agentSessionId = native.retained.agentSessionId
+    await native.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      id: 'captured-original', agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+      title: 'Captured original', content: 'Independent captured answer', createdAt: 1, updatedAt: 1 } })
+    const provider = native.client.providers.get('claude')
+    if (!hasNativeHistoryPage(provider)) throw Error('The built-in provider must supply this original page')
+    if (held === 'captured') {
+      const read = native.store[readCapturedHistoryOpening].bind(native.store)
+      vi.spyOn(native.store, readCapturedHistoryOpening).mockImplementationOnce(block(read))
+    } else {
+      const read = provider.readSessionHistoryPage!.bind(provider)
+      vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(block(read))
+    }
+  } })
+  try {
+    await entered.promise
+    const early = held === 'captured' ? 'old native reply remains readable.' : 'Independent captured answer'
+    const later = held === 'captured' ? 'Independent captured answer' : 'old native reply remains readable.'
+    await waitOriginal(() => expect(f.host.textContent).toContain(early))
+    expect(f.host.textContent).not.toContain(later)
+    const selected = [...f.host.querySelectorAll('*')].find(element => element.childElementCount === 0 && element.textContent === early)!
+    const range = document.createRange(); range.selectNodeContents(selected)
+    const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
+    const initial = f.reading()!.accepted!
+    await act(async () => resume.resolve())
+    await waitOriginal(() => expect(f.host.textContent).toContain(later))
+    expect(f.reading()!.accepted!.id).toBe(initial.id)
+    expect(selected.isConnected).toBe(true)
+    expect(range.startContainer).toBe(selected)
+    expect(f.core.agentSession(f.control.agentSessionId).run).toEqual(f.control.run)
+  } finally { resume.resolve(); discovery.release(); window.getSelection()?.removeAllRanges(); await f.close() }
 })

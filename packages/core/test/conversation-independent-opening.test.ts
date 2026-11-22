@@ -1,0 +1,171 @@
+import { holdSourceOpening } from './helpers/settled-conversation-opening.js'
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import type { AgentProvider } from '../src/agent-provider.js'
+import { readCapturedHistoryOpening } from '../src/captured-history.js'
+import { consumeConversationWindowPage, type AgentConversationReadPage, type ConversationWindowSnapshot, type ConversationWindowAssembly } from '../src/conversation-changes.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
+import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
+
+function bodies(page: AgentConversationReadPage | ConversationWindowSnapshot) {
+  const frame = 'units' in page ? { kind: 'complete' as const, snapshot: page } : consumeConversationWindowPage(page)
+  if (frame.kind !== 'complete') throw Error('The two small source records must fit one complete reading frame')
+  return frame.snapshot.units.flatMap(unit => unit.records.flatMap(({ original }) => {
+    if (original.kind === 'native') return original.item.contentParts.flatMap(part => part.kind === 'text' ? [part.text] : [])
+    return original.kind === 'captured' ? [original.item.content] : []
+  }))
+}
+
+it.each([
+  { held: 'native', empty: false }, { held: 'captured', empty: false },
+  { held: 'native', empty: true }, { held: 'captured', empty: true }
+] as const)('opens a verified frame over Unix while $held waits (ready source empty=$empty)', async ({ held, empty }) => {
+  const f = await nativeHistoryFixture('claude', empty && held === 'captured' ? '' : jsonl([{ type: 'user', uuid: 'native-original', sessionId: 'native-main',
+    message: { role: 'user', content: 'Native original' } }]))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  try {
+    if (!empty || held === 'captured') await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
+      id: 'captured-original', agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+      title: 'Captured original', content: 'Captured original', createdAt: fixtureEpoch(0, 0, 1), updatedAt: fixtureEpoch(0, 0, 1) } })
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const entered = holdSourceOpening(), resume = holdSourceOpening()
+    const wait = <A extends unknown[], T>(run: (...args: A) => Promise<T>) => async (...args: A) => {
+      entered.resolve(); await resume.promise; return await run(...args)
+    }
+    const provider = f.client.providers.get('claude') as AgentProvider & Required<Pick<AgentProvider, 'readSessionHistoryPage'>>
+    const nativePage = provider.readSessionHistoryPage!.bind(provider), capturedPage = f.store[readCapturedHistoryOpening].bind(f.store)
+    const reader = held === 'native'
+      ? vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(wait(nativePage))
+      : vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(wait(capturedPage))
+    let first: AgentConversationReadPage | undefined, release: string | undefined, watch: { dispose(): Promise<void> } | undefined
+    const opening = rpc.call('agent.conversation.inspect', ref).then(page => { first = page; release = page.window.view! })
+    try {
+      await entered.promise
+      const ready = held === 'native' ? 'captured' : 'native'
+      await vi.waitFor(() => expect(first && bodies(first)).toEqual(empty ? [] : [ready === 'native' ? 'Native original' : 'Captured original']), { timeout: 1500 })
+      const original = first!
+      expect(original.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual([ready])
+      const pending = original.coverage.find(source => source.source.kind === held)
+      expect(pending).toMatchObject({ current: 'partial', gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', continuation: expect.any(String) }] })
+      if (empty) {
+        const cancelled = new AbortController()
+        const waiting = f.client.readAgentConversation({ ...ref, cursor: pending!.gaps[0]!.continuation! }, { signal: cancelled.signal })
+        cancelled.abort()
+        await expect(waiting).rejects.toThrow()
+      }
+      const events = vi.fn()
+      watch = await rpc.subscribe('agent.conversation.watch', { ...ref, view: release! }, { onInitial() {}, onEvent: events })
+      events.mockClear()
+      resume.resolve()
+      await vi.waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+        kind: 'invalidated', source: expect.objectContaining({ kind: held }) }) })))
+      const next = await rpc.call('agent.conversation.changes', { ...ref, view: release!, checkpoint: original.window.checkpoint })
+      expect(next.window.id).toBe(original.window.id)
+      expect(next.window.revision).toBeGreaterThan(original.window.revision)
+      expect(bodies(next).sort()).toEqual(empty ? [held === 'native' ? 'Native original' : 'Captured original'] : ['Captured original', 'Native original'])
+      expect(next.window.checkpoint.frontier.cuts).toEqual(expect.arrayContaining([...original.window.checkpoint.frontier.cuts]))
+      expect(next.window.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+      expect(next.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: 'native-main' })
+      const captured = next.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')
+      expect(next.scope.sources).toContainEqual({ kind: 'captured', epoch: captured?.epoch })
+      release = next.window.view!
+      expect(reader).toHaveBeenCalledTimes(1)
+    } finally {
+      resume.resolve()
+      try { await opening; await watch?.dispose(); if (release) await rpc.call('agent.conversation.release', { ...ref, view: release }) }
+      finally { reader.mockRestore(); await rpc.dispose() }
+    }
+  } finally { await server.stop(); await f.close() }
+})
+
+it('keeps original Earlier receipts and both remaining page chains when the other opening joins a visited view', async () => {
+  const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 4 }, (_, i) => ({
+    type: 'user', uuid: 'n' + i, sessionId: 'native-main', message: { role: 'user', content: 'native ' + i }
+  }))))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, resume = holdSourceOpening()
+  let view: string | undefined
+  try {
+    for (let i = 0; i < 3; i++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId,
+      item: { id: 'c' + i, agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+        title: 'Captured', content: 'captured ' + i, createdAt: i + 1, updatedAt: i + 1 } })
+    const captured = f.store[readCapturedHistoryOpening].bind(f.store)
+    vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => { await resume.promise; return captured(...args) })
+    const read = async (cursor?: string) => {
+      let assembly: ConversationWindowAssembly | undefined
+      for (;;) {
+        const page = await f.client.readAgentConversation({ ...ref, limit: 1, ...(cursor ? { cursor } : {}) })
+        view = page.window.view ?? page.window.replay
+        const frame = consumeConversationWindowPage(page, assembly)
+        if (frame.kind === 'complete') return frame.snapshot
+        assembly = frame.pending; cursor = page.nextCursor!
+      }
+    }
+    const pending = (page: ConversationWindowSnapshot) => page.coverage.flatMap(source => source.gaps)
+      .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')!.continuation!
+    const first = await read()
+    expect(bodies(first)).toEqual(['native 3'])
+    const earlier = await read(first.window.navigation.older!)
+    expect(bodies(earlier)).toEqual(['native 3', 'native 2'])
+    await expect(read(pending(first))).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+    resume.resolve()
+    let accepted = await read(pending(earlier))
+    expect(accepted.window.id).toBe(earlier.window.id)
+    expect(bodies(accepted)).toEqual(expect.arrayContaining(['native 3', 'native 2', 'captured 2']))
+    const replay = await read(first.window.replay)
+    expect(replay.scope).toEqual(first.scope)
+    expect(bodies(replay)).toEqual(['native 3'])
+    for (let visit = 0; accepted.window.navigation.older && visit < 8; visit++) accepted = await read(accepted.window.navigation.older)
+    expect(accepted.window.navigation.older).toBeNull()
+    expect(bodies(accepted).sort()).toEqual(['captured 0', 'captured 1', 'captured 2', 'native 0', 'native 1', 'native 2', 'native 3'])
+  } finally { resume.resolve(); if (view) await f.client.releaseConversationView({ ...ref, view }); await f.close() }
+})
+
+it('releasing the first view cancels its active pending-source continuation', async () => {
+  const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'n', sessionId: 'native-main', message: { role: 'user', content: 'one' } }]))
+  const resume = holdSourceOpening(), entered = holdSourceOpening(), ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  try {
+    const read = f.store[readCapturedHistoryOpening].bind(f.store)
+    vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => { entered.resolve(); await resume.promise; return read(...args) })
+    const first = await f.client.readAgentConversation(ref)
+    await entered.promise
+    const cursor = first.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')!.continuation!
+    const { ConversationReaderState } = await import('../src/conversation-reader.js')
+    const original = ConversationReaderState.prototype.get, reading = holdSourceOpening()
+    const lookup = vi.spyOn(ConversationReaderState.prototype, 'get').mockImplementation(function (this: InstanceType<typeof ConversationReaderState>, ...args) {
+      const result = original.apply(this, args); reading.resolve(); return result
+    })
+    try {
+      const waiter = f.client.readAgentConversation({ ...ref, cursor }).then(() => null, error => error)
+      await reading.promise
+      await f.client.releaseConversationView({ ...ref, view: first.window.view! })
+      const aborted = await waiter
+      expect(aborted?.name).toBe('AbortError')
+      await expect(f.client.readAgentConversation({ ...ref, cursor })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+    } finally { lookup.mockRestore() }
+  } finally { resume.resolve(); await f.close() }
+})
+
+it('admits both original pages in one frame when both are already available', async () => {
+  const { ConversationReaderState, readAgentConversation } = await import('../src/conversation-reader.js')
+  const state = new ConversationReaderState()
+  const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'n', sessionId: 'native-main', message: { role: 'user', content: 'native' } }]))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  try {
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId,
+      item: { id: 'c', agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+        title: 'Captured', content: 'captured', createdAt: 1, updatedAt: 1 } })
+    const native = await f.client.sessionHistoryPage(ref.agentSessionId), captured = await f.store[readCapturedHistoryOpening](ref.agentSessionId, 30)
+    const unexpected = async () => { throw Error('The original source page is already available') }
+    const page = await readAgentConversation(ref, { state, descriptor: { ...ref, state: 'active', history: f.session },
+      nativePage: async () => native, capturedOpening: async () => captured, captured: unexpected,
+      nativeChanges: unexpected, nativeCheckpoint: unexpected, nativeRecord: unexpected })
+    expect(bodies(page).sort()).toEqual(['captured', 'native'])
+    expect(page.window.revision).toBe(1)
+    expect(page.window.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+    expect(page.coverage.flatMap(source => source.gaps).some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')).toBe(false)
+  } finally { state.dispose(); await f.close() }
+})

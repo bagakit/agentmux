@@ -7,6 +7,10 @@ import { candidateModule } from '../../../apps/desktop/scripts/candidate-package
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { owner: string; from: string; to: string }> = {
+  'join-all-opening-sources': { owner: 'packages/core/src/conversation-reader.ts',
+    from: 'const first = await Promise.race(watched)', to: 'const first = (await Promise.all(watched))[0]!' },
+  'omit-late-opening-wakeup': { owner: 'packages/core/src/conversation-reader.ts',
+    from: 'for (const notify of pending.listeners) notify()', to: 'pending.listeners.clear()' },
   'retain-prior-intent-on-earlier-adoption': { owner: 'packages/client-ui/src/lib/use-conversation-view.ts',
     from: 'current.attempt.background = false\n      current.intent++', to: 'current.attempt.background = false' },
   'omit-active-transient-binding': { owner: 'packages/core/src/client.ts',
@@ -48,6 +52,6 @@ export default defineConfig({ ...base, root, cacheDir: resolve(root, '.cache/con
     return applied ? loaded : undefined
   } }],
   test: { ...base.test, include: ['packages/core/test/conversation-native-source-integrity.test.ts',
-    'packages/core/test/conversation-transient-public-reading.test.ts',
+    'packages/core/test/conversation-transient-public-reading.test.ts', 'packages/core/test/conversation-independent-opening.test.ts',
     'apps/desktop/test/transient-history-source-recovery.integration.test.tsx'],
     fileParallelism: false, maxWorkers: 1, passWithNoTests: false } })

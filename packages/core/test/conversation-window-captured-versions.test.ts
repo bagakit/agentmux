@@ -1,3 +1,5 @@
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -36,7 +38,7 @@ it('an older page keeps the live version of a captured record the window already
   const write = (index: number, status: 'streaming' | 'complete' = 'complete', content = 'Captured body ' + index) => store.applyTimelineMutation({ type: 'upsert', agentSessionId: ref.agentSessionId,
     item: { id: 'captured-' + index, agentSessionId: ref.agentSessionId, kind: 'tool_call', source: 'native-hook', status, title: 'Task', content, createdAt: index + 1, updatedAt: index + 1 } })
   for (let index = 0; index < 150; index++) await write(index, index === 40 ? 'streaming' : 'complete', index === 40 ? 'Running task' : undefined)
-  const read = (cursor?: string) => complete(value => client.readAgentConversation(value), { ...input, ...(cursor ? { cursor } : {}) })
+  const read = (cursor?: string) => complete(value => settledConversationOpening(query => client.readAgentConversation(query), value), { ...input, ...(cursor ? { cursor } : {}) })
   const items = (snapshot: ConversationWindowSnapshot) => new Map(projectConversationWindow(snapshot).captured.items.map(item => [item.id, item]))
   const opened = await read()
   // A long-running tool call outside the first page finishes while the window is open.
@@ -63,7 +65,7 @@ async function publicCapturedOpening() {
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }, input = { ...ref, inputProjection: 'committed' as const, limit: 100 }
   const write = (id: string, at: number, content = id) => f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: ref.agentSessionId,
     item: { id, agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content, createdAt: at, updatedAt: at } })
-  const inspect = (cursor?: string) => complete(value => rpc.call('agent.conversation.inspect', value), { ...input, ...(cursor ? { cursor } : {}) })
+  const inspect = (cursor?: string) => complete(value => settledConversationOpening(query => rpc.call('agent.conversation.inspect', query), value), { ...input, ...(cursor ? { cursor } : {}) })
   const items = (snapshot: ConversationWindowSnapshot) => snapshot.units.flatMap(unit => unit.records.map(record => record.original.item))
   return { ...f, rpc, ref, input, write, inspect, items }
 }
@@ -231,13 +233,20 @@ it('ready Captured uses one opening read for the cut and originals and leaves th
   const observations = () => witness.mock.calls.filter(([path]) => path === legacy.path).length
   const writeObservations = observations()
 
-  const openDatabase = vi.spyOn(sessionDatabase, 'readCurrentSessionDatabase')
+  const owner = new AsyncLocalStorage<{ databases: number; witnesses: number }>()
+  const openDatabase = sessionDatabase.readCurrentSessionDatabase
+  vi.spyOn(sessionDatabase, 'readCurrentSessionDatabase').mockImplementation((...args) => {
+    const reading = owner.getStore()
+    if (reading) reading.databases++
+    return openDatabase(...args)
+  })
   const opening = f.store[readCapturedHistoryOpening].bind(f.store)
   const physical: Array<{ databases: number; witnesses: number }> = []
   vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementation(async (...args) => {
-    const databases = openDatabase.mock.calls.length, witnesses = observations()
-    const result = await opening(...args)
-    physical.push({ databases: openDatabase.mock.calls.length - databases, witnesses: observations() - witnesses })
+    const reading = { databases: 0, witnesses: 0 }, before = observations()
+    const result = await owner.run(reading, () => opening(...args))
+    reading.witnesses = observations() - before
+    physical.push(reading)
     return result
   })
 

@@ -1,3 +1,4 @@
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -29,7 +30,7 @@ it('Pi original public window consumes linked native appends through its own sam
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
   const appended = jsonl([message('same-body-new', 'original'), message('untimed-new', 'same-body-new')])
   try {
-    const initial = await f.client.readAgentConversation(ref)
+    const initial = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(originals(complete(initial))).toEqual(['original'])
     await appendFile(f.path, appended)
     const changed = await f.client.readConversationChanges({ ...ref, checkpoint: initial.window.checkpoint, view: initial.window.view! })
@@ -56,7 +57,7 @@ it.each(['metadata', 'witness'] as const)('unified reading consumes the original
     observer = await f.client.observeConversation(ref, value => observations.push(value))
     expect(observer.scope.sources.filter(source => source.kind === 'native')).toEqual([{ kind: 'native', ...f.source }])
     expect(f.discover).toHaveBeenCalledOnce()
-    const initial = await f.client.readAgentConversation(ref)
+    const initial = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect({ sources: initial.scope.sources.filter(source => source.kind === 'native'), ids: originals(complete(initial)) })
       .toEqual({ sources: [{ kind: 'native', ...f.source }], ids: ['original'] })
     f.fail(kind); f.invalidate()
@@ -95,7 +96,7 @@ it('a fresh public current observation and its first unified read share the orig
   try {
     observer = await f.client.observeConversation(ref, () => {})
     expect(observer.scope.sources.filter(source => source.kind === 'native')).toEqual([{ kind: 'native', ...f.source }])
-    const initial = await f.client.readAgentConversation(ref)
+    const initial = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(initial.scope).toEqual(observer.scope)
     expect(originals(complete(initial))).toEqual(['original'])
     bound = await f.client.observeConversation({ ...ref, view: initial.window.view! }, () => {})
@@ -112,7 +113,7 @@ it('a fresh public current observation and its first unified read share the orig
     expect(f.released).toHaveBeenCalledOnce()
     // Once this original consumer releases its resource, ordinary saved reads
     // have no operation-local current witness to borrow and never probe Runtime.
-    const saved = await f.client.readAgentConversation(ref)
+    const saved = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(originals(complete(saved))).toEqual(['old'])
     expect(f.discover).toHaveBeenCalledOnce()
   } finally { bound?.dispose(); observer?.dispose(); await f.close() }
@@ -125,7 +126,7 @@ it('an accepted original view keeps its exact saved watch while another current 
   let observer: Awaited<ReturnType<typeof f.client.observeConversation>> | undefined, current: typeof observer
   const observations: ConversationObservation[] = []
   try {
-    const initial = await f.client.readAgentConversation(ref)
+    const initial = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(originals(complete(initial))).toEqual(['old'])
     expect(f.discover).not.toHaveBeenCalled()
     expect(f.kernel.status).not.toHaveBeenCalled()
@@ -152,7 +153,7 @@ it('a new current observation rediscovers its source after the exact view takes 
   let exact: Awaited<ReturnType<typeof f.client.observeConversation>> | undefined, current: typeof exact
   try {
     current = await f.client.observeConversation(ref, () => {})
-    const page = await f.client.readAgentConversation(ref)
+    const page = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(originals(complete(page))).toEqual(['original'])
     exact = await f.client.observeConversation({ ...ref, view: page.window.view! }, () => {})
     current.dispose()
@@ -178,7 +179,7 @@ it('an active current witness cannot redirect an accepted view, signed replay, e
   const ref = { hostId: 'local', agentSessionId: f.retained.agentSessionId }
   let observer: Awaited<ReturnType<typeof f.client.observeConversation>> | undefined
   try {
-    const saved = await f.client.readAgentConversation(ref)
+    const saved = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     const accepted = complete(saved), oldRecord = accepted.units[0]!.records[0]!.reference!
     expect(originals(accepted)).toEqual(['old'])
     expect(f.discover).not.toHaveBeenCalled()
@@ -226,11 +227,11 @@ it('cancelling a fresh current watch releases its eventual original handle and a
     expect(f.released).not.toHaveBeenCalled()
     releaseOpening()
     await vi.waitFor(() => expect(f.released).toHaveBeenCalledOnce())
-    const saved = await f.client.readAgentConversation(ref)
+    const saved = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(originals(complete(saved))).toEqual(['old'])
     expect(f.discover).toHaveBeenCalledOnce()
     observer = await f.client.observeConversation(ref, () => {})
-    const current = await f.client.readAgentConversation(ref)
+    const current = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(current.scope).toEqual(observer.scope)
     expect(originals(complete(current))).toEqual(['original'])
     expect(observer.closed.aborted).toBe(false)
@@ -254,13 +255,13 @@ it('uncertain current native qualification preserves the independent captured pa
   try {
     observer = await f.client.observeConversation(ref, () => {})
     f.fail('witness')
-    const page = await f.client.readAgentConversation(ref)
+    const page = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     const snapshot = complete(page), record = snapshot.units.flatMap(unit => unit.records).find(record => record.original.kind === 'captured')
     expect(record?.original.item).toEqual(captured)
     // A single failed checkpoint can recover at the same-page original read.
     // Sustained native uncertainty must stay local to that independent source.
     f.witness.mockRejectedValue(new AgentMuxError('Private current witness is busy', 'AGENT_SESSION_STORE_BUSY'))
-    const unavailable = await f.client.readAgentConversation(ref)
+    const unavailable = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
     expect(complete(unavailable).units.flatMap(unit => unit.records).find(record => record.original.kind === 'captured')?.original.item).toEqual(captured)
     expect(unavailable.coverage.find(coverage => coverage.source.kind === 'native')).toMatchObject({
       current: 'unavailable', gaps: [{ code: 'AGENT_SESSION_STORE_BUSY' }] })
@@ -283,7 +284,12 @@ async function assembled(read: (input: ConversationTimelineReadInput) => Promise
   for (;;) {
     const page = await read({ ...input, ...(cursor ? { cursor } : {}) })
     const result = consumeConversationWindowPage(page, pending)
-    if (result.kind === 'complete') return result.snapshot
+    if (result.kind === 'complete') {
+      const late = result.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (!late?.continuation) return result.snapshot
+      cursor = late.continuation; pending = undefined
+      continue
+    }
     pending = result.pending
     cursor = page.nextCursor!
   }
