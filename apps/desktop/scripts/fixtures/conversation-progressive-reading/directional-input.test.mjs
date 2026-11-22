@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { directionEdge, directionalPageReceipt } from './directional-input.mjs'
+import { directionEdge, directionalPageReceipt, withDirectionWitness } from './directional-input.mjs'
 
 const expected = { hostId: 'local', agentSessionId: 'original-session', id: 'original-view', revision: 2, readIndex: 0,
   direction: 'older', cursors: ['original-older-cursor', 'relative:original-older-cursor'] }
@@ -53,4 +53,26 @@ test('the edge witness measures the viewport at the trusted input, including a m
   assert.equal(evaluate(viewport(4400, 20254), 'older').near, false)
   assert.equal(evaluate(viewport(17000, 20254), 'newer').near, false)
   assert.equal(evaluate(viewport(19300, 20254), 'newer').near, true)
+})
+
+test('the trusted wheel may reach the Renderer after CDP acknowledges the dispatch', async () => {
+  let listening = true, edge = null
+  let delivered
+  const arrival = new Promise(resolve => { delivered = resolve })
+  const event = { type: 'wheel', at: 20, detail: { trusted: true, deltaY: 350 } }
+  const { gesture, witness } = await withDirectionWitness(async () => {
+    setImmediate(() => {
+      if (listening) edge = { near: true, top: 7306 }
+      delivered(event)
+    })
+  }, () => {
+    assert.equal(listening, true, 'The capture remains installed until the Renderer observes the actual event')
+    return arrival
+  }, () => {
+    listening = false
+    return edge
+  })
+  assert.equal(gesture, event)
+  assert.deepEqual(witness, { near: true, top: 7306 })
+  assert.equal(listening, false)
 })

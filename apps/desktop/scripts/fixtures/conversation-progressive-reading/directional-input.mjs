@@ -32,6 +32,15 @@ export function directionEdge(viewport, direction) {
   return { top: viewport.scrollTop, height: viewport.clientHeight, distance, near: distance <= Math.max(80, viewport.clientHeight * 2) }
 }
 
+export async function withDirectionWitness(dispatch, observed, finish) {
+  let gesture, witness
+  try {
+    await dispatch()
+    gesture = await observed()
+  } finally { witness = await finish() }
+  return { gesture, witness }
+}
+
 export async function exerciseDirectionalInput({ read, ready, shot, scene, phase, native }) {
   const head = `${scene}-answer-96`
   const original = await ready(`(() => {
@@ -63,10 +72,12 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
 
       const listener = new AbortController();
       const original = readingProof.consumer();
-      let actualEdge = null, acceptedAt = null;
+      let gesture = null, actualEdge = null, acceptedAt = null;
       const target = event => event.isTrusted && feed.contains(event.target) ${kind === 'keyboard' ? "&& event.key === 'PageUp'" : ''};
       document.addEventListener(${JSON.stringify(eventType)}, event => {
-        if (actualEdge || !target(event)) return;
+        if (gesture || !target(event)) return;
+        gesture = { type: event.type, at: performance.now(), detail: { trusted: event.isTrusted,
+          ...(event instanceof KeyboardEvent ? { key: event.key } : {}), ...(event instanceof WheelEvent ? { deltaY: event.deltaY } : {}) } };
         actualEdge = { ...geometry(feed, direction), focused: feed.contains(document.activeElement) };
       }, { signal: listener.signal, capture: true, passive: true });
       // The document's bubble phase follows the original reader's React handler.
@@ -77,18 +88,18 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
           active.accepted?.id !== before.id || !active.directionalReadPending) return;
         acceptedAt = performance.now();
       }, { signal: listener.signal, passive: true });
+      readingProof.directionGesture = () => gesture;
       readingProof.endDirectionWitness = () => {
-        listener.abort(); delete readingProof.endDirectionWitness;
+        listener.abort(); delete readingProof.endDirectionWitness; delete readingProof.directionGesture;
         return { actualEdge, acceptedAt };
       };
       return { before, point };
     })()`)
-    assert.equal(before.id, idle.id)
-    assert.equal(before.navigationReadCount, idle.navigationReadCount, 'Positioning before the gesture cannot start another direction read')
     const cursor = before.navigation[direction]
-    assert.ok(cursor, `The exact original view exposes a ${direction} cursor before ${kind}`)
-    let witness
-    try {
+    const { gesture, witness } = await withDirectionWitness(async () => {
+      assert.equal(before.id, idle.id)
+      assert.equal(before.navigationReadCount, idle.navigationReadCount, 'Positioning before the gesture cannot start another direction read')
+      assert.ok(cursor, `The exact original view exposes a ${direction} cursor before ${kind}`)
       if (kind === 'keyboard') {
         const key = { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 }
         await native('Input.dispatchKeyEvent', { type: 'keyDown', ...key })
@@ -104,12 +115,7 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
         await native('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x, y: point.startY,
           deltaY: direction === 'older' ? -350 : 350, deltaX: 0 })
       }
-    } finally {
-      witness = await read('readingProof.endDirectionWitness()')
-    }
-    const gesture = await ready(`readingProof.events.slice(${before.eventIndex}).find(event =>
-      event.type === ${JSON.stringify(eventType)} && event.detail?.trusted
-      ${kind === 'keyboard' ? "&& event.detail.key === 'PageUp'" : ''})`)
+    }, () => ready('readingProof.directionGesture()'), () => read('readingProof.endDirectionWitness()'))
     assert.ok(witness.actualEdge?.near && (kind !== 'keyboard' || witness.actualEdge.focused),
       `The trusted ${kind} must reach the actual ${direction} edge and original keyboard focus: ${JSON.stringify(witness.actualEdge)}`)
     const expected = { hostId: 'local', agentSessionId, direction, readIndex: before.readIndex, id: before.id,
