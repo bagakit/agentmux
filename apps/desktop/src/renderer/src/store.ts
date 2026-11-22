@@ -11384,9 +11384,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               }
               if (result.status !== 'read' && result.status !== 'binary') {
                 await releaseObservation()
-                throw new Error(result.status === 'deleted'
-                  ? `File was deleted: ${path}`
-                  : result.message)
+                if (result.status === 'deleted') return 'missing' as const
+                throw new Error(result.message)
               }
               confirmNoteIdentity(result.status === 'read' ? result.document : undefined)
               if (documentLifetime(key) !== openedLifetime) {
@@ -11452,6 +11451,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           fileOpenRequests.set(key, request)
         }
         const opened = await request
+        if (opened === 'missing') {
+          const reason = `File was deleted: ${path}`
+          result.data = { kind: 'failed', reason }
+          if (placement?.onMissing) {
+            if (mayReveal()) placement.onMissing()
+          } else if (resourceCurrent()) get().reportError(new Error(reason))
+          return false
+        }
         if (opened === 'directory') {
           result.data = { kind: 'not-file', reason: 'The requested path is a directory; no File was created.' }
           result.placement = { status: 'none', tabId: null, regionId: null }

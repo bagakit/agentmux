@@ -1,7 +1,9 @@
 import { detachedFileSurface, knowledgeSurfacePresented } from './knowledge-surface-navigation'
 import type { Notebook, NotebookPage, NoteResource } from '@agentmux/core/notebook-catalog'
+import { noteContentInCatalogScope } from '@agentmux/core/notebook-observation'
 import { fileNavigationSelection, useAppStore } from '../store'
-import { changeNotebook, notebookPageResourceMatches } from './notebook-library'
+import { changeNotebook, notebookPageResourceMatches, sameNoteResource } from './notebook-library'
+import { api } from './api'
 import { spatialCatalog, zoneContext } from './space-agent-control'
 import { scratchTopicsForConfig, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 import { noteResourceReadParams } from './note-history-target'
@@ -36,15 +38,32 @@ export async function prepareNotebookWorkface(notebook: Notebook, workspaceId: s
   return workface
 }
 /** Closing a page never loses this resource. Reopening uses the same file and original workbench. */
-export async function openNotebookPage(page: NotebookPage, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, target?: NoteBlockTarget, origin?: NotePageOpenOrigin, signal?: AbortSignal): Promise<boolean> {
-  return openNotebookFile(page, onSelectReference, selectedReference, target, origin, signal)
+export async function openNotebookPage(page: Pick<NotebookPage, 'noteId' | 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, target?: NoteBlockTarget, options?: { signal?: AbortSignal; isCurrent?: () => boolean }): Promise<boolean> {
+  const { signal, isCurrent } = options ?? {}
+  return openNotebookFile(page, onSelectReference, selectedReference, target, undefined, signal, async (stillSelected) => {
+    const current = () => stillSelected() && (isCurrent?.() ?? true)
+    if (!current()) return false
+    const { libraryId, state } = await api.notebooks.readLibrary()
+    if (!current()) return false
+    const registered = state.pages[page.noteId]
+    const unconfirmed = () => new Error('The original Note location could not be confirmed. Refresh its Notebook and reopen the page.')
+    if (!libraryId || !registered || !sameNoteResource(registered.resource, page.resource))
+      throw unconfirmed()
+    const observed = await api.notebooks.content(page.noteId, { libraryId, ...(signal ? { signal } : {}) })
+    if (!current()) return false
+    if (observed.status !== 'read') throw new Error(observed.message)
+    if (observed.libraryId !== libraryId || observed.actualNoteId !== page.noteId || !noteContentInCatalogScope(state, observed))
+      throw unconfirmed()
+    const destination = resolveNotebookPageWorkface({ ...page, resource: observed.resource })
+    return openNotebookFile(destination, onSelectReference, selectedReference, target, undefined, signal)
+  })
 }
 
 /** Shared Markdown uses the same original file and workface navigation as a catalog page. */
-export async function openNotebookFile(page: Pick<NotebookPage, 'noteId' | 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, target?: NoteBlockTarget, origin?: NotePageOpenOrigin, signal?: AbortSignal): Promise<boolean> {
+export async function openNotebookFile(page: Pick<NotebookPage, 'noteId' | 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, target?: NoteBlockTarget, origin?: NotePageOpenOrigin, signal?: AbortSignal, recoverMissing?: (stillSelected: () => boolean) => Promise<boolean>): Promise<boolean> {
   if (signal?.aborted) return false
   if (target && target.noteId !== page.noteId) throw new Error('The requested block belongs to another Note. The original page is kept; choose its exact source.')
-  return openNotebookResource(page, onSelectReference, selectedReference, target ? { line: 1, noteBlock: target } : undefined, origin, signal, page.noteId)
+  return openNotebookResource(page, onSelectReference, selectedReference, target ? { line: 1, noteBlock: target } : undefined, origin, signal, page.noteId, recoverMissing)
 }
 
 /** Attachments retain the same Files owner without claiming a Note identity. */
@@ -52,7 +71,7 @@ export function openNotebookAttachment(resource: NoteResource, workface: NonNull
   return openNotebookResource({ resource, workface }, onSelectReference, selectedReference, location, origin, signal)
 }
 
-async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, location?: { line: number; column?: number; noteBlock?: NoteBlockTarget }, origin?: NotePageOpenOrigin, signal?: AbortSignal, expectedNoteId?: string): Promise<boolean> {
+async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, location?: { line: number; column?: number; noteBlock?: NoteBlockTarget }, origin?: NotePageOpenOrigin, signal?: AbortSignal, expectedNoteId?: string, recoverMissing?: (stillSelected: () => boolean) => Promise<boolean>): Promise<boolean> {
   if (signal?.aborted) return false
   const before = useAppStore.getState()
   if (!notebookPageResourceMatches(page, before.config)) throw new Error('The Note’s original Host or folder is unavailable. Its page and history are kept; reconnect this resource.')
@@ -96,13 +115,18 @@ async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workf
       : origin.projection.entity.kind === 'tab' ? { kind: 'tab', tabId: reference.tabId }
         : { kind: 'region', regionId: reference.regionId }
   } : origin?.projection
-  return current.openFile(page.resource.path, groupId, location, page.resource.workspaceId, Boolean(expectedNoteId),
+  const navigation = fileNavigationSelection(useAppStore.getState(), detached)
+  let missing = false
+  const opened = await current.openFile(page.resource.path, groupId, location, page.resource.workspaceId, Boolean(expectedNoteId),
     { displayWorkspaceId, ...(reference ? { reference } : {}), space: { zoneId: zone.zoneId, spaceId: zoneContext(current, scratchTopicsForWorkspace(current.scratchTopicSnapshots, current.config?.workspaces.find(w => w.id === SCRATCH_WORKSPACE_ID)) ?? [], zone) },
-      resource: { hostId: page.resource.hostId, path: page.resource.workspacePath }, ...(expectedNoteId ? { expectedNoteId } : {}), ...(origin ? { ...(targetProjection ? { projection: targetProjection } : {}),
+      resource: { hostId: page.resource.hostId, path: page.resource.workspacePath }, ...(expectedNoteId ? { expectedNoteId } : {}),
+      ...(recoverMissing ? { onMissing() { missing = true } } : {}), ...(origin ? { ...(targetProjection ? { projection: targetProjection } : {}),
         ...(origin.onResult || origin.onPlaced ? { onResult(result) {
           const placed = result.placement
           if ((placed.status === 'created' || placed.status === 'reused') && placed.tabId && placed.regionId)
             origin.onPlaced?.({ displayWorkspaceId, groupId, tabId: placed.tabId, regionId: placed.regionId })
           origin.onResult?.(result)
         } } : {}) } : { projection }) }, signal)
+  const stillSelected = () => !signal?.aborted && fileNavigationSelection(useAppStore.getState(), detached) === navigation
+  return !opened && missing && recoverMissing && stillSelected() ? recoverMissing(stillSelected) : opened
 }

@@ -167,12 +167,14 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   const openDailyAttachment = useCallback<NoteFileLinkOpener>((resource, href) => openAttachmentFromNotebook(dailyNotebook, resource, href), [dailyNotebook, openAttachmentFromNotebook])
   const showPage = useCallback(async (page: NotebookPage, blockId?: string) => {
     setView('note')
-    intent.current += 1; useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId); setError(null)
+    const request = ++intent.current
+    const current = () => active.current && intent.current === request && useAppStore.getState().recallNoteId === page.noteId
+    useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId); setError(null)
     try {
       const original = resolveNotebookPageWorkface(page)
-      await openNotebookPage(original, onSelectReference, selection?.active, blockId ? { noteId: page.noteId, blockId } : undefined)
+      await openNotebookPage(original, onSelectReference, selection?.active, blockId ? { noteId: page.noteId, blockId } : undefined, { isCurrent: current })
     } catch (cause) {
-      if (active.current && useAppStore.getState().recallNoteId === page.noteId) setError(presentError(cause))
+      if (current()) setError(presentError(cause))
     }
   }, [onSelectReference, selection?.active])
   useEffect(() => {

@@ -4,7 +4,7 @@ import type { ConversationRef } from '@agentmux/core/conversation'
 import type { NotebookGraphSnapshot } from '../../../shared/notebook-observation'
 import { useAppStore } from '../store'
 import { presentKnowledgeSurface } from './knowledge-surface-navigation'
-import { openNotebookFile, resolveNotebookPageWorkface } from './recall-notebooks'
+import { openNotebookFile, openNotebookPage, resolveNotebookPageWorkface } from './recall-notebooks'
 import { canvasSharedObservation } from './note-canvas-model'
 import { sessionPresentationById } from './session-presentation'
 
@@ -35,9 +35,10 @@ export function recallBacklinks(snapshot: NotebookGraphSnapshot, conversation: C
 export async function openRecallCardNote(page: CardNoteAddress, blockId: string | undefined, sourceDocument: Document): Promise<void> {
   const state = useAppStore.getState()
   const original = resolveNotebookPageWorkface(page)
+  const open = page.notebookId === undefined ? openNotebookFile : openNotebookPage
   state.setRecallNotebook(page.notebookId ?? state.recallNotebookId ?? DEFAULT_NOTEBOOK_ID, page.noteId)
   if (!await presentKnowledgeSurface('recall', state.setMainSurface, { inputPolicy: 'target', sourceDocument }) ||
-    !await openNotebookFile(original, undefined, undefined, blockId === undefined ? undefined : { noteId: page.noteId, blockId })) {
+    !await open(original, undefined, undefined, blockId === undefined ? undefined : { noteId: page.noteId, blockId })) {
     throw new Error('The original Note is kept. Its card position is not currently visible.')
   }
 }

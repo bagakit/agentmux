@@ -126,6 +126,8 @@ export type FileOpenPlacement = {
   fileSource?: NonNullable<FileDocument['readSource']>
   documentScope?: string
   expectedNoteId?: string
+  /** Lets this navigation consumer handle an exact missing-file receipt. */
+  onMissing?: () => void
   /** Intended object/occurrence, including background creation; only focus grants navigation. */
   selection?: import('@agentmux/core').AgentMuxDesktopSpaceSelection
   onResult?: (result: FileOpenResult) => void

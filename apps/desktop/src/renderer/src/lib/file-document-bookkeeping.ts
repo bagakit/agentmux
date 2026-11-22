@@ -57,7 +57,7 @@ export function fileMutationTail(workspaceId: string, directory?: string | null)
   return workspaceFileMutationTails.get(mutationQueueKey(workspaceId, directory)) ?? Promise.resolve()
 }
 // Shared data verdicts: a document, a directory, or a failed read; no UI activation permission.
-export const fileOpenRequests = new Map<string, Promise<boolean | 'directory'>>()
+export const fileOpenRequests = new Map<string, Promise<boolean | 'directory' | 'missing'>>()
 
 export function fileSurface(tab: WorkbenchTab | undefined, regionId?: string): FileWorkbenchSurface | null {
   if (!tab) return null
