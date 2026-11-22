@@ -4297,6 +4297,21 @@ function requestMembershipTimeline(entry: SessionMembershipResync, event: Runtim
 
 type MembershipAgent = Extract<SessionSnapshot, { kind: 'agent' }>
 
+type ReconciledTimelineQueue = {
+  sessionId: string
+  control: AgentSessionControl
+  queue: AgentSteerQueueEntry[]
+}
+
+function flushReconciledTimelineQueue({ sessionId, control, queue }: ReconciledTimelineQueue): void {
+  // Publication can synchronously change the workface or replace its input queue.
+  const state = useAppStore.getState(), session = uniqueSessionPresentation(state.sessions, sessionId)
+  if (session?.kind === 'agent' && session.control.agentSessionId === control.agentSessionId &&
+      sessionOwnsControl(session, control) && state.agentSteerQueues[sessionId] === queue && !agentSteerDrains.has(sessionId)) {
+    void state.flushAgentSteerQueue(sessionId)
+  }
+}
+
 async function readMembershipHostTimelines(sessions: MembershipAgent[], generation: number): Promise<void> {
   const sources = new Map(sessions.map(({ control }) => [savedAgentExecutionKey(control.hostId, control.agentSessionId),
     { hostId: control.hostId, agentSessionId: control.agentSessionId }]))
@@ -4306,10 +4321,10 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
     const observations = await api.sessions.timelineObservations([...sources.values()])
     if (generation !== sessionObservationGeneration) return
     const bySource = new Map(observations.map(result => [savedAgentExecutionKey(result.source.hostId, result.source.agentSessionId), result]))
-    const changedQueues: string[] = []
+    const changedQueues: ReconciledTimelineQueue[] = []
     publishRuntimeObservation(state => {
       const histories: Array<{ timeline: AgentTimelineSnapshot; sessionId: string; control: AgentSessionControl }> = []
-      const completed: string[] = []
+      const completed: Array<{ sessionId: string; control: AgentSessionControl }> = []
       const issues = new Map<string, NonNullable<Extract<SessionSnapshot, { kind: 'agent' }>['timelineObservation']>>()
       for (const original of sessions) {
         const active = uniqueSessionPresentation(state.sessions, original.id)
@@ -4319,21 +4334,23 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
           active.control.agentSessionId !== control.agentSessionId) continue
         const result = bySource.get(key)
         if (!result) continue
+        const sameRun = active.control.run.runId === control.run.runId
+        const reconcile = sameRun && state.agentSteerQueues[original.id]
         if (read.refreshed.has(original.id)) {
           // This slot already received an independent successful read. The batch
           // can still reconcile input and contribute a later durable revision.
           const accepted = state.timelines[original.id]
           if (!accepted || !('timeline' in result) || result.timeline.sourceHostId !== accepted.sourceHostId ||
               result.timeline.stream?.epoch !== accepted.stream?.epoch || result.timeline.revision <= accepted.revision) {
-            if (accepted && state.agentSteerQueues[original.id]) completed.push(original.id)
+            if (accepted && reconcile) completed.push({ sessionId: original.id, control: active.control })
             continue
           }
         }
         if ('timeline' in result) {
           if (result.timeline.agentSessionId !== control.agentSessionId) continue
           histories.push({ timeline: result.timeline, sessionId: original.id, control })
-          if (state.agentSteerQueues[original.id]) completed.push(original.id)
-        } else if (active.control.run.runId === control.run.runId) {
+          if (reconcile) completed.push({ sessionId: original.id, control: active.control })
+        } else if (sameRun) {
           issues.set(original.id, { run: control.run, ...result.issue })
         }
       }
@@ -4346,17 +4363,17 @@ async function readMembershipHostTimelines(sessions: MembershipAgent[], generati
       const nextSessions = sessionsWithIssues?.some((session, index) => session !== projected.sessions[index])
         ? sessionsWithIssues : projected.sessions
       let reconciled = { ...projected, sessions: nextSessions, agentSteerQueues: state.agentSteerQueues }
-      for (const id of completed) {
-        const next = reconcileDeliveredSteers(reconciled, id)
-        if (next !== reconciled) changedQueues.push(id)
+      for (const { sessionId, control } of completed) {
+        const next = reconcileDeliveredSteers(reconciled, sessionId)
+        const queue = next.agentSteerQueues[sessionId]
+        if (queue?.length && queue !== reconciled.agentSteerQueues[sessionId]) changedQueues.push({ sessionId, control, queue })
         reconciled = next
       }
       return reconciled
     })
-    const current = useAppStore.getState()
-    for (const id of changedQueues) if (current.agentSteerQueues[id]?.length && !agentSteerDrains.has(id) &&
-        uniqueSessionPresentation(current.sessions, id)?.kind === 'agent') {
-      void current.flushAgentSteerQueue(id)
+    for (const changed of changedQueues) if (generation === sessionObservationGeneration &&
+        membershipTimelineReads.get(changed.sessionId) === read) {
+      flushReconciledTimelineQueue(changed)
     }
   } catch (error) {
     const state = useAppStore.getState()
@@ -15783,17 +15800,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const batch = membershipTimelineReads.get(sessionId)
             const snapshot = await api.sessions.timeline(target.control)
             // Durable history survives Run replacement within the same original Session.
-            if (!currentSession()) return
+            const active = currentSession()
+            if (!active) return
             if (snapshot.agentSessionId !== target.control.agentSessionId) throw new Error('Work history returned a different Session. The original work surface is retained.')
             if (batch && membershipTimelineReads.get(sessionId) === batch) batch.refreshed.add(sessionId)
-            const pendingBefore = get().agentSteerQueues[sessionId]
+            let changedQueue: ReconciledTimelineQueue | undefined
             publishRuntimeObservation(state => {
               const projected = reduceTimelineSnapshot(runtimeEventProjection(state), snapshot, sessionId, target.control)
-              return reconcile ? reconcileDeliveredSteers({ ...projected, agentSteerQueues: state.agentSteerQueues }, sessionId) : projected
+              if (!reconcile || active.control.run.runId !== target.control.run.runId) return projected
+              const next = reconcileDeliveredSteers({ ...projected, agentSteerQueues: state.agentSteerQueues }, sessionId)
+              const queue = next.agentSteerQueues[sessionId]
+              if (queue?.length && queue !== state.agentSteerQueues[sessionId]) changedQueue = { sessionId, control: active.control, queue }
+              return next
             })
-            if (reconcile && currentSession() && get().agentSteerQueues[sessionId] !== pendingBefore && !agentSteerDrains.has(sessionId)) {
-              void get().flushAgentSteerQueue(sessionId)
-            }
+            if (changedQueue && timelineResyncs.get(sessionId) === entry) flushReconciledTimelineQueue(changedQueue)
           } catch (error) {
             if (currentSession()?.control.run.runId !== target.control.run.runId) continue
             get().reportError(error, !reconcile ? { kind: 'indeterminate', subject: target.control,
