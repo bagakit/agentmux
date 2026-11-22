@@ -142,6 +142,28 @@ it('pages captured changes through the original frozen upper cut and rejects a d
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
+it('reports the actual captured opening failure while the original native body remains readable', async () => {
+  const f = await publicCapturedOpening()
+  await f.write('captured-original', 1)
+  const db = new DatabaseSync(f.store.path)
+  try {
+    const retained = String(db.prepare('SELECT gaps_json FROM captured_streams WHERE session_id=?').get(f.ref.agentSessionId)!.gaps_json)
+    const replaceGaps = db.prepare('UPDATE captured_streams SET gaps_json=? WHERE session_id=?')
+    expect(replaceGaps.run('{', f.ref.agentSessionId).changes).toBe(1)
+    await expect(f.store.readCapturedHistory(f.ref.agentSessionId)).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+
+    const window = await f.inspect()
+    expect(f.items(window).map(item => item.id)).toEqual(['original-native'])
+    expect(window.coverage.find(value => value.source.kind === 'captured')).toMatchObject({
+      source: { kind: 'captured' }, current: 'unavailable', gaps: [{ code: 'AGENT_SESSION_STORE_UNAVAILABLE' }],
+    })
+    expect(window.window.checkpoint.frontier.cuts.map(cut => cut.kind)).not.toContain('captured')
+
+    expect(replaceGaps.run(retained, f.ref.agentSessionId).changes).toBe(1)
+    expect(f.items(await f.inspect()).map(item => item.id)).toEqual(expect.arrayContaining(['original-native', 'captured-original']))
+  } finally { db.close() }
+})
+
 it('preserves captured provenance and a signed retry when a row after the latest captured original fails decoding', async () => {
   const f = await publicCapturedOpening(), damaged = 'earlier-captured', latest = 'latest-captured'
   await f.write(damaged, 1)
