@@ -32,16 +32,27 @@ async function waitFor<T>(description: string, read: () => Promise<T | undefined
   throw new Error(`Representative workload did not confirm ${description}.`)
 }
 
-/** The main document's identity is sampled with every process table cut. */
+function rendererWorkingSetKiB(documentPid: number): number | null {
+  let renderer: Electron.ProcessMetric | undefined
+  for (const candidate of app.getAppMetrics()) {
+    if (candidate.pid !== documentPid) continue
+    if (renderer) return null
+    renderer = candidate
+  }
+  return renderer && /^(?:Tab|Renderer)$/i.test(renderer.type) ? renderer.memory.workingSetSize : null
+}
+
+/** Keep the exact working set for this document. The App process table is transient. */
 async function sampleWindow(window: BrowserWindow, destination: RepresentativeRendererSample[], durationMs: number, documentGeneration: () => number) {
   const start = performance.now()
   do {
     const elapsedMs = destination.length ? Math.round(performance.now() - start) : 0
+    const documentPid = window.webContents.getOSProcessId()
     destination.push({
       elapsedMs,
-      documentPid: window.webContents.getOSProcessId(),
+      documentPid,
       documentGeneration: documentGeneration(),
-      metrics: app.getAppMetrics().map(({ pid, type, memory }) => ({ pid, type, workingSetKiB: memory.workingSetSize }))
+      workingSetKiB: rendererWorkingSetKiB(documentPid)
     })
     if (elapsedMs >= durationMs) break
     await delay(REPRESENTATIVE_SAMPLE_INTERVAL_MS)

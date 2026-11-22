@@ -15,7 +15,7 @@ export type RepresentativeRendererSample = {
   elapsedMs: number
   documentPid: number
   documentGeneration: number
-  metrics: readonly { pid: number; type: string; workingSetKiB: number }[]
+  workingSetKiB: number | null
 }
 
 export type RepresentativeResourceEvidence = {
@@ -40,24 +40,24 @@ export type RepresentativeResourceEvidence = {
 
 function summarizeWindow(samples: readonly RepresentativeRendererSample[], rendererPid: number, durationMs: number, limitKiB: number) {
   const last = samples.at(-1)
-  const workingSets = samples.flatMap(({ documentPid, documentGeneration, metrics }) => {
-    const matching = metrics.filter((metric) => metric.pid === rendererPid)
-    const process = matching[0]
-    return documentPid === rendererPid && documentGeneration === 0 && matching.length === 1 && process &&
-      /^(?:Tab|Renderer)$/i.test(process.type) && Number.isSafeInteger(process.workingSetKiB) && process.workingSetKiB > 0
-      ? [process.workingSetKiB] : []
-  })
+  let exactRendererSampleCount = 0
+  let maxWorkingSetKiB: number | null = null
+  for (const { documentPid, documentGeneration, workingSetKiB } of samples) {
+    if (!(documentPid === rendererPid && documentGeneration === 0 && workingSetKiB !== null &&
+      Number.isSafeInteger(workingSetKiB) && workingSetKiB > 0)) continue
+    exactRendererSampleCount++
+    maxWorkingSetKiB = Math.max(maxWorkingSetKiB ?? 0, workingSetKiB)
+  }
   const complete = rendererPid > 0 && samples.length >= Math.ceil(durationMs / MAX_SAMPLE_GAP_MS) &&
     samples[0]?.elapsedMs === 0 && last !== undefined && last.elapsedMs >= durationMs &&
-    last.elapsedMs <= durationMs + MAX_SAMPLE_GAP_MS && workingSets.length === samples.length &&
+    last.elapsedMs <= durationMs + MAX_SAMPLE_GAP_MS && exactRendererSampleCount === samples.length &&
     samples.every(({ elapsedMs }, index) => index === 0 || (
       Number.isFinite(elapsedMs) && elapsedMs > samples[index - 1]!.elapsedMs &&
       elapsedMs - samples[index - 1]!.elapsedMs <= MAX_SAMPLE_GAP_MS
     ))
-  const maxWorkingSetKiB = workingSets.length > 0 ? Math.max(...workingSets) : null
   return {
     status: !complete || maxWorkingSetKiB === null ? 'coverage-missing' : maxWorkingSetKiB > limitKiB ? 'budget-exceeded' : 'passed',
-    sampleCount: samples.length, exactRendererSampleCount: workingSets.length,
+    sampleCount: samples.length, exactRendererSampleCount,
     elapsedMs: last?.elapsedMs ?? 0, maxWorkingSetKiB, limitKiB
   }
 }
