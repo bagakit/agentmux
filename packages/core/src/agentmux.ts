@@ -24,7 +24,7 @@ import {
 import { agentMuxRpcEnvironmentCredentials } from './public-rpc-client.js'
 import { connectAgentMuxCliSource, type AgentMuxCliSource } from './agentmux-cli-source.js'
 import { forwardAgentMuxRpcStdio } from './agentmux-rpc-stdio.js'
-import { isAgentMuxRpcMethod, isAgentMuxRpcStream } from './public-rpc.js'
+import { isAgentMuxRpcMethod, isAgentMuxRpcStream, type AgentMuxRpcResult } from './public-rpc.js'
 import { AgentMuxError } from './errors.js'
 import { assertAgentToolContextAvailable } from './agent-tool-context.js'
 import { parseFileWriteParams } from './public-rpc-files.js'
@@ -44,6 +44,7 @@ import { composeOutboundMessage } from './agent-outbound-message.js'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
 import type { GoalDelegationParamsMap, GoalDelegationResult, GoalReportResult } from './goal-delegation.js'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
+import { moteGroupDiscussionGuidance } from './mote/group-discussion.js'
 
 let selectedSource: AgentMuxCliSource | undefined
 function write(value: unknown, stream: NodeJS.WriteStream = process.stdout, boundedReader = false): void {
@@ -398,9 +399,14 @@ async function main(): Promise<number> {
         message: source?.message ?? String(error), ...(source?.detail === undefined ? {} : { detail: source.detail }) } })
       return 1
     }
-    const guidance = method === 'goal.plan.review' ? goalReviewGuidance(result as GoalDelegationResult, (invocation.params as GoalDelegationParamsMap['goal.plan.review']).review)
+    let guidance = method === 'goal.plan.review' ? goalReviewGuidance(result as GoalDelegationResult, (invocation.params as GoalDelegationParamsMap['goal.plan.review']).review)
       : method === 'goal.report' ? goalReportGuidance(result as GoalReportResult, invocation.params as GoalDelegationParamsMap['goal.report'])
         : method === 'goal.collect' ? goalCollectionGuidance(result as GoalDelegationResult, invocation.params as GoalDelegationParamsMap['goal.collect']) : undefined
+    if (method === 'message.read') {
+      const { message, field } = result as AgentMuxRpcResult<'message.read'>
+      const text = moteGroupDiscussionGuidance((message?.envelope ?? field?.envelope)?.application)
+      if (text) guidance = composeOutboundMessage({ amux: text })
+    }
     write({ ok: true, operation: method, ...(output === undefined ? {} : { output }), ...(operationId === undefined ? {} : { operationId }),
       ...(guidance ? { guidance } : {}),
       result: output && method === 'browser.run' ? browserCaptureCliMetadata(captureResult) : output && (method === 'app.capture' || method === 'app.record.read') ? appCaptureCliMetadata(method, result) : result })

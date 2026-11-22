@@ -345,7 +345,6 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "project-branch": "Branch: {{branch}}",
     "project-unavailable": "Assigned Project ID: {{id}}\nThe registered Project and its workspace are unavailable.",
     "project-unassigned": "Project: unassigned",
-    "delegated-work": "Read the verified envelope.application and, when assigned, the current Ticket before acting. Use goal report --input FILE with this original delegation operation to return every delegated criterion with evidence, gap or unknown. Include sourceMessageId when reporting from another Core. For a question or blocker, reply to the original source and record message dispatch report --kind question|escalation. Keep the worker report distinct from collection by the current Supervisor. See amux goal --skill for verified handoff and exact Run closeout.",
     "delegation-report": "{{summary}}\n\nReview the original results and evidence for {{work}}. Use amux goal collect for delegation {{delegation}} and reply {{reply}}.",
     "workflow-budget-unknown": "The saved Workflows budget is unconfirmed. Read the original Goal settings before any new automatic Ticket dispatch.",
     "continuation": "As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. For dispatch, verify the assigned executor and original predecessor receipts. For review, independently verify the frozen delivery and record the actual result. Reconcile unknown receipts at the original owner. Advance independent ready Tickets while a blocker is being resolved. When execution is complete, use the result handoff in amux goal --skill.\n\n{{original}}",
@@ -357,7 +356,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "report-submission": "This Core saved your report submission. The Goal owner’s receipt and collection still need confirmation. Check the original submission for its receipt.",
     "collection-result": "If you remain the Goal’s Supervisor, acknowledge this saved collection to the original executor: {{handoff}}. Check review and decide whether to assign ready work or explicitly close the worker. Read the original Stop result and any remaining work. People accept the Goal result through the original Goal. See amux goal --skill.",
     "workflow-budget": "For each new automatic Ticket dispatch in this continuation, set intent.workflowLoopId to {{loop}}. The original owner enforces the Workflows budget (parallel: {{parallel}}, new attempts: {{attempts}}). When the parallel slots are full, wait for the original attempts to report and read the plan again. When the attempt limit is reached, report completed and remaining Tickets and stop new automatic dispatches in this continuation.",
-    "delegation-record": "[AgentMux delegation]\n{{coordination}}\n\n{{guidance}}"
+    "delegation-record": "[AgentMux delegation]\nYou are the executor for Goal {{goalId}}. Read the original assignment with amux message read --message-id {{sourceMessageId}}. Its envelope.application names the delegation, frozen criteria and assigned Ticket. Check the current Ticket and dependencies before work.\n\nReport each delegated criterion as met, gap or unknown with evidence using amux goal report --input FILE. Include the original sourceMessageId when reporting from another Core. Reply in the original thread and record questions or escalations with amux message dispatch report. Use amux goal --skill for the report, Supervisor handoff and Run closeout. Keep responsibility until the handoff is confirmed. A report awaits collection and independent review, and human acceptance remains a separate decision."
   },
   "link": {
     "wire": "amux://{{target}}"
@@ -370,8 +369,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "invitation": "You joined this AgentMux Group. Read amux mote --skill for Group work. No reply is needed to the invitation.\n\n{{announcement}}",
     "addressed": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nRead the Group section of amux mote --skill. When asked to discuss or compare together, consult a relevant member with amux space mote group discuss using the original groupId and messageId. Ask a specific question or share a concrete point for them to challenge. Use amux space mote group reply with inputOperationId and operationId for the public conclusion.\n{{quote}}",
     "contextual": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nRead the Group section of amux mote --skill. You were invited to contribute when relevant. If the person addressed someone else, let them lead and add only useful evidence or context. If the person asks you to discuss or compare together, consult a relevant Group Thread with amux space mote group discuss when you can contribute. Read relevant prior messages and use the same Group and message for later exchanges. If you have no useful contribution, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.\n{{quote}}",
-    "peer": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nThis A2A message is private to the two original Group Threads. Continue with amux space mote group discuss, using the same groupId and messageId and the original sender's moteId as recipientMoteId. Read the Group section of amux mote --skill. Keep interim discussion in these Threads. Publish a conclusion only under your own original Group reply reference.",
-    "reference": "For a Group discussion reference, read its original application data and the Group section of amux mote --skill. Use amux space mote group discuss to continue privately from this Group Thread."
+    "discussion-read": "To continue privately from a participating Group Thread, use amux space mote group discuss. Take groupId and messageId from the original envelope.application.data and use senderMoteId as recipientMoteId with a fresh operationId. Read the Group section of amux mote --skill. Publish conclusions using your own original Group reply reference."
   },
   "mote-promotion": {
     "initialize": "Initialize this Mote's File Base as part of the takeover. Use amux whoami, the original takeover source and amux mote --skill to identify the exact destination Mote and original conversation.\nDestination Mote Space: {{space}}\nDestination home Zone: {{zone}}\nRead the destination's existing AGENTS.md, SOUL.md, MEMORY.md and related files. Organize the confirmed purpose, decisions, open commitments and next steps as durable context for later sessions. Keep a short index in MEMORY.md linked to the original evidence and relevant notes. Distinguish confirmed facts from proposals and gaps.\nUse the authorized original Files operations and verify saved changes by reading them back. Preserve existing user-authored content, role settings and permissions. Keep the source conversation and files intact. Report what was carried forward, which files were verified and any remaining gaps, then continue the original work."
@@ -747,7 +745,6 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "id"
     ],
     "project-unassigned": [],
-    "delegated-work": [],
     "delegation-report": [
       "summary",
       "work",
@@ -797,8 +794,8 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "attempts"
     ],
     "delegation-record": [
-      "coordination",
-      "guidance"
+      "goalId",
+      "sourceMessageId"
     ]
   },
   "link": {
@@ -826,10 +823,7 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "original",
       "quote"
     ],
-    "peer": [
-      "original"
-    ],
-    "reference": []
+    "discussion-read": []
   },
   "mote-promotion": {
     "initialize": [

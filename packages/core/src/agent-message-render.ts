@@ -1,5 +1,4 @@
 import { encodeAmuxText, renderAmuxProtocol } from './amux-protocol.js'
-import { MOTE_GROUP_DISCUSSION_SCHEMA, moteGroupDiscussionGuidance } from './mote/group-discussion.js'
 import { sameConnectionApplication } from './connections-contract.js'
 import { DOMParser, onWarningStopParsing, type Element } from '@xmldom/xmldom'
 import type { AgentMuxMessageEnvelope } from './agent-message-envelope.js'
@@ -41,14 +40,13 @@ function reminderText(text: string): string {
   return renderAmuxProtocol('a2a', 'reminder', { text: encodeAmuxText(text) })
 }
 
-export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnvelope, 'messageId' | 'sender' | 'senderSessionId' | 'body' | 'channelProfile' | 'channelQuote' | 'application'>): string {
+export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnvelope, 'messageId' | 'sender' | 'senderSessionId' | 'body' | 'channelProfile' | 'channelQuote'>): string {
   if (envelope.sender.kind === 'agent-session' && envelope.senderSessionId !== null) {
     // The authored body is opaque. Only the fixed final reminder is escaped, so
     // tags, code and even complete example envelopes inside the body stay exact.
-    const guidance = moteGroupDiscussionGuidance(envelope.application)
     return renderAmuxProtocol('a2a', 'wire', { sender: attributeText(envelope.senderSessionId),
       mid: attributeText(envelope.messageId), body: envelope.body,
-      reminder: reminderText(guidance ? AGENTMUX_A2A_REMINDER + '\n\n' + guidance : AGENTMUX_A2A_REMINDER) })
+      reminder: reminderText(AGENTMUX_A2A_REMINDER) })
   }
   if (envelope.sender.kind === 'external') {
     const sender = envelope.sender
@@ -154,17 +152,13 @@ export type AgentMuxMessagePacket = {
 }
 
 /** Only a reading wire; the caller owns the original records and notice input identity. */
-export function renderAgentMuxMessageReferences(references: readonly { senderSessionId: string; messageId: string; applicationSchema?: string }[], reminder?: string): string {
+export function renderAgentMuxMessageReferences(references: readonly { senderSessionId: string; messageId: string }[], reminder?: string): string {
   if (references.length === 0) return ''
   const single = references.length === 1 && reminder === undefined
   const items = references.map(reference => renderAmuxProtocol('a2a-reference', single ? 'wire' : 'row',
     { sender: attributeText(reference.senderSessionId), mid: attributeText(reference.messageId) }))
   if (single) return items[0]!
-  if (reminder !== undefined) {
-    const guidance = references.some(reference => reference.applicationSchema === MOTE_GROUP_DISCUSSION_SCHEMA)
-      ? '\n\n' + renderAmuxProtocol('mote-group', 'reference') : ''
-    items.push(reminderText(reminder + guidance))
-  }
+  if (reminder !== undefined) items.push(reminderText(reminder))
   return renderAmuxProtocol('a2a-reference', 'batch', { items: items.join('\n') })
 }
 

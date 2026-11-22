@@ -1,5 +1,4 @@
-import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
-import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { isDeepStrictEqual } from 'node:util'
 import { prepareGoalDelegationMaterials } from './goal-delegation-materials.js'
 import type { FileReadParams, FileReadResult } from '@agentmux/core/files'
@@ -187,14 +186,10 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
         if (original?.requestText !== undefined && !request.materials?.length && original.requestText === intent.text)
           intent = { ...intent, requestText: original.requestText, text: original.text }
         else if (!original && !existingSource) {
-          const guidance = goalRoleGuidance({ role: 'executor', goalId: input.goalId, agentSessionId: intent.workerAgentSessionId, runId: intent.workerRunId, source: { kind: 'goal-delegation', operationId: intent.operationId, sourceMessageId: intent.sourceMessageId, threadId: intent.threadId } })
-          const coordination = JSON.stringify({ schema: 'agentmux.goal-delegation.v1', goalId: input.goalId,
-            operationId: intent.operationId, sourceMessageId: intent.sourceMessageId, threadId: intent.threadId,
-            ownerAgentSessionId: intent.ownerAgentSessionId, workerAgentSessionId: intent.workerAgentSessionId,
-            hostId: intent.hostId, alignmentRevision: intent.alignmentRevision, criterionIds: intent.criterionIds, ...(intent.planNodeId ? { planNodeId: intent.planNodeId } : {}),
-            next: getAmuxProtocolTemplate('goal-task', 'delegated-work') })
           intent = { ...intent, requestText: request.intent.text,
-            text: intent.text + '\n\n' + renderAmuxProtocol('goal-task', 'delegation-record', { coordination, guidance }) }
+            text: intent.text + '\n\n' + renderAmuxProtocol('goal-task', 'delegation-record', {
+              goalId: input.goalId, sourceMessageId: intent.sourceMessageId
+            }) }
         }
       }
       if (!original && !existingSource) {

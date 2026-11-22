@@ -47,17 +47,8 @@ Read the Group section of amux mote --skill. You were invited to contribute when
 {{quote}}
 ~~~
 
-## peer
+## discussion-read
 
 ~~~text
-<amux:mote-group>
-{{original}}
-</amux:mote-group>
-This A2A message is private to the two original Group Threads. Continue with amux space mote group discuss, using the same groupId and messageId and the original sender's moteId as recipientMoteId. Read the Group section of amux mote --skill. Keep interim discussion in these Threads. Publish a conclusion only under your own original Group reply reference.
-~~~
-
-## reference
-
-~~~text
-For a Group discussion reference, read its original application data and the Group section of amux mote --skill. Use amux space mote group discuss to continue privately from this Group Thread.
+To continue privately from a participating Group Thread, use amux space mote group discuss. Take groupId and messageId from the original envelope.application.data and use senderMoteId as recipientMoteId with a fresh operationId. Read the Group section of amux mote --skill. Publish conclusions using your own original Group reply reference.
 ~~~

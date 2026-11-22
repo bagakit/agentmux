@@ -174,12 +174,6 @@ The registered Project and its workspace are unavailable.
 Project: unassigned
 ~~~
 
-## delegated-work
-
-~~~text
-Read the verified envelope.application and, when assigned, the current Ticket before acting. Use goal report --input FILE with this original delegation operation to return every delegated criterion with evidence, gap or unknown. Include sourceMessageId when reporting from another Core. For a question or blocker, reply to the original source and record message dispatch report --kind question|escalation. Keep the worker report distinct from collection by the current Supervisor. See amux goal --skill for verified handoff and exact Run closeout.
-~~~
-
 ## delegation-report
 
 ~~~text
@@ -269,7 +263,7 @@ For each new automatic Ticket dispatch in this continuation, set intent.workflow
 
 ~~~text
 [AgentMux delegation]
-{{coordination}}
+You are the executor for Goal {{goalId}}. Read the original assignment with amux message read --message-id {{sourceMessageId}}. Its envelope.application names the delegation, frozen criteria and assigned Ticket. Check the current Ticket and dependencies before work.
 
-{{guidance}}
+Report each delegated criterion as met, gap or unknown with evidence using amux goal report --input FILE. Include the original sourceMessageId when reporting from another Core. Reply in the original thread and record questions or escalations with amux message dispatch report. Use amux goal --skill for the report, Supervisor handoff and Run closeout. Keep responsibility until the handoff is confirmed. A report awaits collection and independent review, and human acceptance remains a separate decision.
 ~~~
