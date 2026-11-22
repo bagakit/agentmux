@@ -167,14 +167,14 @@ it('exports the complete temporary workface through the original draft owner whi
     return read(key)
   })
   const local = createLocalDrafts()
-  expect(local.canSave).toBe(false)
+  expect(local.canSave, 'The original device record remains eligible for retry').toBe(true)
   expect(local.notice).toContain('已存的记录尚未覆盖')
   expect(device.snapshotNavigation()).toMatchObject({ workface: { selectedSessionId: record.selectedSessionId },
     presentation: record.presentation, issue: expect.any(String) })
   expect(device.snapshotUploads()).toMatchObject({ uploads: record.fileUploads, recordId: record.recordId, issue: expect.any(String) })
   local.drafts.set(draftKey, 'temporary retained edit')
   await local.save()
-  expect(local.canSave).toBe(false)
+  expect(local.canSave, 'The original device record remains eligible for retry').toBe(true)
   expect(local.hasUnconfirmedSave).toBe(true)
   const exported = JSON.parse(local.exportBackup())
   expect(exported).toEqual({ schema: 'agentmux.mobile-workface.v1', workface: { ...record, conversation: {
