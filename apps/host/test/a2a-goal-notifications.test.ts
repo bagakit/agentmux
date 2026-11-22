@@ -97,7 +97,7 @@ it('keeps an already claimed automatic input and suppresses only a later automat
   expect(await journal.readByMessageId('reply')).toMatchObject({ notification: { state: 'automatic-settled' }, envelope: { body: 'Answer.' } })
 })
 
-it.each(['already covered', 'covered after preparation', 'later declined', 'idle queue declined'] as const)('selects Goal work when the Inbox report is %s', async timing => {
+it.each(['already covered', 'covered after preparation', 'later declined', 'idle queue declined', 'declined after independent Ticket'] as const)('selects Goal work when the Inbox report is %s', async timing => {
   const declined = timing === 'later declined' || timing === 'idle queue declined'
   const h = await crossHostOwner(cleanup, 'covered-report', ['supervisor', 'worker'])
   const observations = vi.fn()
@@ -123,21 +123,22 @@ it.each(['already covered', 'covered after preparation', 'later declined', 'idle
     criterionIds: ['criterion'], planNodeId: planned.plan.nodes[0].id,
   } })
   const core = h.client(), journal = new DurableAgentMuxMessageQueue(core.agentMessageQueuePath())
-  if (timing === 'idle queue declined') {
-    const input = core.providers.get('claude').catalog.capabilities.nativeConversationInput!
-    vi.spyOn(core.providers, 'list').mockReturnValue(core.providers.list().map(provider =>
-      provider.id !== 'claude' ? provider : { ...provider, catalog: { ...provider.catalog, capabilities: {
-        ...provider.catalog.capabilities, nativeConversationInput: { ...input, idleQueue: true },
-      } } }))
-  }
   const previous = (await h.original.store.readMetadata('supervisor'))!
   const condition = agentPromptCondition(previous), originalReply = core.replyToMessage.bind(core)
+  const completionAt = Date.now() + 10_000
+  if (timing === 'idle queue declined') {
+    // Keep the normal Claude hook active. Control the Provider observation used by the
+    // alternate idle queue so this test determines exactly when the replacement claims.
+    vi.spyOn(core as unknown as { messageReminderOpportunity(): Promise<Parameters<DurableAgentMuxMessageQueue['readMessageReminderCoverage']>[1]> },
+      'messageReminderOpportunity').mockResolvedValue({ automatic: 'idle-queue', sourceRuns: ['run-supervisor'],
+      idle: { completionId: JSON.stringify(['run-supervisor', completionAt]), inputByte: 0 } })
+  }
   const notifyReport = async () => {
     const notice = (await journal.prepareNotification({ agentSessionId: 'supervisor', condition, notificationId: 'already-notified',
-      ...(timing === 'idle queue declined' ? { idle: { completionId: 'new-idle', inputByte: 0 } }
+      ...(timing === 'idle queue declined' ? { idle: { completionId: JSON.stringify(['run-supervisor', completionAt]), inputByte: 0 } }
         : { turnEnd: { nativeTurnId: 'prior-turn', hookReceiptId: 'prior-hook' } }) }))!
     expect(notice.messageIds).toEqual(['reply'])
-    await journal.recordNotificationResult(notice.notificationId, declined ? 'unconfirmed' : 'submitted')
+    await journal.recordNotificationResult(notice.notificationId, declined || timing === 'declined after independent Ticket' ? 'unconfirmed' : 'submitted')
   }
   if (timing !== 'covered after preparation') {
     vi.spyOn(core, 'replyToMessage').mockImplementationOnce(async (...args) => {
@@ -166,12 +167,26 @@ it.each(['already covered', 'covered after preparation', 'later declined', 'idle
   } })
   const originalGoal = (await h.call('supervisor', ['goal', 'inspect', '--goal', goalId])).goal
   expect(goalAdvancement(originalGoal)?.first, JSON.stringify(originalGoal.delegations[0])).toMatchObject({ kind: 'collect', attempt: 'delegation' })
+  const originalSubmit = core.submitAgentPrompt.bind(core)
   const submitted = vi.spyOn(core, 'submitAgentPrompt')
+  if (timing === 'declined after independent Ticket') {
+    // B owns one Goal attempt, but does not consume the Runtime idle window in this order.
+    submitted.mockResolvedValueOnce(undefined)
+    submitted.mockImplementationOnce(async (input, context) => {
+      const reservation = await journal.readNotification(input.operationId)
+      expect(reservation).toMatchObject({ state: 'pending', messageIds: ['reply'], futureIntent: input.expectedFutureIntent })
+      const competing = await journal.prepareNotification({ agentSessionId: 'supervisor', condition,
+        notificationId: 'late-auto', turnEnd: { nativeTurnId: 'competing-turn', hookReceiptId: 'competing-hook' } })
+      expect(competing).toBeNull()
+      return originalSubmit(input, context)
+    })
+  }
   const timers = vi.spyOn(GoalAdvanceObserver.prototype as unknown as {
     scheduleAdvance(goalId: string, candidate: unknown, delay: number): void
   }, 'scheduleAdvance')
   vi.spyOn((core as unknown as { screenEvidence: { wait(): Promise<number> } }).screenEvidence, 'wait').mockResolvedValue(0)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  if (timing === 'idle queue declined') vi.setSystemTime(completionAt)
   const at = Date.now()
   await h.original.store.compareAndSwapMetadata(previous, { ...previous, updatedAt: at,
     semanticStatus: { state: 'done', source: 'native-hook', observedAt: at, stateEnteredAt: at, nativeTurnId: 'new-idle' },
@@ -194,16 +209,15 @@ it.each(['already covered', 'covered after preparation', 'later declined', 'idle
     expect(await journal.readNotification('already-notified')).toMatchObject({ state: 'unconfirmed' })
     const patrols = vi.spyOn(DemandStore.prototype, 'preparePatrol')
     if (timing === 'idle queue declined') {
-      const events = core.listMessageEvents.bind(core)
-      vi.spyOn(core, 'listMessageEvents').mockImplementationOnce(async (...args) => {
-        const page = await events(...args)
-        expect(page.messageId).toBe('reply')
-        expect((await core.readMessage({ messageId: 'reply' }))?.notification).toMatchObject({ state: 'pending', automatic: 'idle-queue' })
+      const readCoverage = core.readMessageReminderCoverage.bind(core)
+      vi.spyOn(core, 'readMessageReminderCoverage').mockImplementationOnce(async target => {
+        expect(target.messageId).toBe('reply')
+        expect(await readCoverage(target)).toBe('available')
         const replacement = await journal.prepareNotification({ agentSessionId: 'supervisor', condition,
           notificationId: 'replacement', messageIds: ['reply'] })
         expect(replacement?.messageIds).toEqual(['reply'])
         await journal.recordNotificationResult('replacement', 'unconfirmed')
-        return page
+        return await readCoverage(target)
       })
     }
     preparation.mockClear()
@@ -237,5 +251,17 @@ it.each(['already covered', 'covered after preparation', 'later declined', 'idle
     expect(advances[0].attempts[0].attemptedAt).toBeUndefined()
     expect(advances[1].attempts[0].attemptedAt).toEqual(expect.any(Number))
   }
-  expect(await journal.readNotification('already-notified')).toMatchObject({ state: 'submitted', messageIds: ['reply'] })
+  if (timing === 'declined after independent Ticket') {
+    expect(await journal.readNotification('already-notified')).toMatchObject({ state: 'unconfirmed', messageIds: ['reply'] })
+    await journal.recordNotificationResult('already-notified', 'not-applied')
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(2), { timeout: 8_000, interval: 20 })
+    expect(submitted.mock.calls[1]![0].agentMuxNote).toContain(planned.ticketLinks[0])
+    expect(submitted.mock.calls[1]![0].agentMuxNote).toContain('amux goal collect')
+    const { goal } = await h.call('supervisor', ['goal', 'inspect', '--goal', goalId])
+    const advances = goal.patrols.filter((patrol: { purpose: string }) => patrol.purpose === 'advance')
+    expect(advances).toHaveLength(2)
+    expect(advances.every((patrol: { attempts: [{ attemptedAt?: number }] }) => patrol.attempts[0].attemptedAt !== undefined)).toBe(true)
+  } else {
+    expect(await journal.readNotification('already-notified')).toMatchObject({ state: 'submitted', messageIds: ['reply'] })
+  }
 })

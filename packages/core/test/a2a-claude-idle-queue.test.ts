@@ -56,7 +56,7 @@ async function fixture() {
   const notices = async () => (await queue.readJournal()).filter(record => record.kind === 'a2a-notification')
   const results = async () => (await queue.readJournal()).filter(record => record.kind === 'a2a-notification-result')
   const read = (messageId: string) => h.client.readMessage({ messageId, caller: h.credentials })
-  return { ...h, server, binding, events, send, ask, report, notices, results, read, settled }
+  return { ...h, queue, server, binding, events, send, ask, report, notices, results, read, settled }
 }
 
 it('hands the frozen references to Claude’s idle queue and records them submitted only on its admission', async () => {
@@ -94,6 +94,22 @@ it('returns references to awaiting notification when Claude’s queue drops the 
   expect(next.agentmuxNotice.notificationId).not.toBe(first.agentmuxNotice.notificationId)
   expect(next.agentmuxNotice.text).toContain('msg-id="dropped"')
 })
+
+it.each([{ entered: true } as const, { dropped: 'native did not apply the original notice' }])(
+  'resolves unknown callback delivery through the original authenticated native report %j', async outcome => {
+    const h = await fixture()
+    await h.send('unknown-turn-end')
+    const { agentmuxNotice } = await (await h.ask('ask-unknown')).json() as { agentmuxNotice: { notificationId: string } }
+    const id = agentmuxNotice.notificationId
+    await h.queue.recordNotificationResult(id, 'unconfirmed', 'The callback lost its original write receipt.')
+    await h.report('wrong-native', id, outcome, 'other-native')
+    expect((await h.queue.readNotification(id))?.state).toBe('unconfirmed')
+    await h.report('authoritative-native', id, outcome)
+    const state = 'entered' in outcome ? 'submitted' : 'not-applied'
+    await expect.poll(async () => (await h.queue.readNotification(id))?.state).toBe(state)
+    expect(await h.queue.recordTurnEndNotificationResult(id, { agentSessionId: 'recipient', runId: 'run-recipient' }, 'unconfirmed')).toBe(false)
+    expect((await h.queue.readNotification(id))?.state).toBe(state)
+  })
 
 it.each([
   ['an interrupted turn', { reason: 'aborted' }],

@@ -3,8 +3,25 @@ import original from './vitest.goal-cross-host.config.mts'
 
 export default defineConfig({ ...original, plugins: [...(original.plugins ?? []), {
   name: 'a2a-settled-reference-mutation', enforce: 'pre', transform(source, id) {
+    const mutation = process.env.AGENTMUX_TEST_A2A_SETTLEMENT_MUTATION
+    if (mutation === 'report-dedup-is-group-wide' && id.endsWith('/packages/demand/src/goal-patrol.ts')) {
+      const branch = "  if (originalReport) return JSON.stringify([target.hostId, target.agentSessionId, originalReport])"
+      if (source.split(branch).length !== 2) throw new Error('The report scope mutation anchor must be unique.')
+      return { code: source.replace(branch, ''), map: null }
+    }
+    if (mutation === 'future-reservation-ignored' && id.endsWith('/packages/core/src/agent-global-message-queue.ts')) {
+      const branch = "      if (unresolved || reference.submitted === 1) return 'covered'"
+      const coverage = "      if (coverage !== 'available') return coverage"
+      if (source.split(branch).length !== 2 || source.split(coverage).length !== 2) throw new Error('The Core reminder reservation mutation anchors must be unique.')
+      return { code: source.replace(branch, '').replace(coverage, "      if (coverage === 'unconfirmed' || coverage === 'independent') return coverage"), map: null }
+    }
+    if (mutation === 'ignore-late-native-receipt' && id.endsWith('/packages/core/src/agent-global-message-queue.ts')) {
+      const branch = "      if (!original?.turnEnd || original.key.agentSessionId !== target.agentSessionId ||"
+      if (source.split(branch).length !== 2) throw new Error('The native receipt mutation anchor must be unique.')
+      return { code: source.replace(branch, "      if (!original?.turnEnd || original.state === 'unconfirmed' || original.key.agentSessionId !== target.agentSessionId ||"), map: null }
+    }
     if (process.env.AGENTMUX_TEST_A2A_SETTLEMENT_MUTATION === 'duplicate-goal-reminder' && id.endsWith('/apps/host/src/goal-advance-observer.ts')) {
-      const branch = '          if (await port.reportInbox?.covers(goal, item.attempt, hostId, observation.session, signal)) continue'
+      const branch = '          if (await port.reportInbox?.covers(goal, item.attempt, hostId, observation.session, signal, original?.operationId ?? operationFor(context))) continue'
       if (source.split(branch).length !== 2) throw new Error('The Goal report selection anchor must be unique.')
       return { code: source.replace(branch, ''), map: null }
     }
@@ -14,5 +31,5 @@ export default defineConfig({ ...original, plugins: [...(original.plugins ?? [])
     return { code: source.replace(filter, '        AND message_sequence>'), map: null }
   },
 }], test: { ...original.test,
-  include: ['apps/host/test/a2a-goal-notifications.test.ts', 'apps/host/test/goal-runtime-client-leases.test.ts'], passWithNoTests: false,
+  include: ['apps/host/test/a2a-goal-notifications.test.ts', 'apps/host/test/goal-runtime-client-leases.test.ts', 'packages/core/test/a2a-claude-idle-queue.test.ts'], passWithNoTests: false,
 } })

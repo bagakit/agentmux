@@ -132,7 +132,7 @@ it('a planning requester with the same Session ID on another Host neither impers
 it('shares one receipt reader on the original Host and releases it when its last report leaves', () => {
   const f = fixture()
   f.change([{ hostId: 'remote', client: f.firstRemote.client }])
-  const inbox = createGoalReportInbox(f.runtime, async () => { throw Error('Subscribing does not read mail.') }, { kind: 'user', id: 'person' })
+  const inbox = createGoalReportInbox(f.runtime)
   const localBaseline = f.local.listeners.size, remoteBaseline = f.firstRemote.listeners.size
   const first = vi.fn(), second = vi.fn()
   const stopA = inbox.watch('local', 'report-a', first), stopB = inbox.watch('local', 'report-b', second)
