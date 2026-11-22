@@ -48,6 +48,7 @@ it('the actual workbench finds shared Toolkit mappings and current drawings, com
   const click = (selector: string) => document.querySelector<HTMLElement>(selector)!.click()
   const theme = JSON.parse(review().exportTheme())
   theme.icons['object.disk'] = { kind: 'glyph', glyph: 'work-writing' }
+  theme.icons['object.mote-main'] = { kind: 'paths', paths: [{ d: 'M3 6H21V18H3Z' }] }
   theme.icons['object.mote'] = { kind: 'paths', paths: [{ d: 'M4 4H20V20H4Z' }] }
   const file = { size: JSON.stringify(theme).length, text: async () => JSON.stringify(theme) }
   Object.defineProperty(document.getElementById('import-file'), 'files', { configurable: true, value: [file] })
@@ -77,8 +78,9 @@ it('the actual workbench finds shared Toolkit mappings and current drawings, com
   expect(document.querySelector('[data-mote-family="mote-main-session"] h3')?.textContent).toBe('Leader')
   expect(document.querySelector('[data-mote-family="agent"] use')?.getAttribute('href')).toBe(semanticIconHref('object.agent'))
   expect(document.querySelector('[data-mote-family="mote"] use')?.getAttribute('href')).toBe(semanticIconHref('object.mote'))
-  expect(document.querySelector('[data-mote-family="mote-main-session"]')?.textContent).toContain('待采用候选')
-  expect(document.querySelector('[data-mote-family="mote-main-session"] path')?.getAttribute('fill-rule')).toBe('evenodd')
+  expect(document.querySelector('[data-mote-family="mote-main-session"]')?.textContent).toContain('当前主题')
+  expect(document.querySelector('[data-mote-family="mote-main-session"] use')?.getAttribute('href')).toBe(semanticIconHref('object.mote-main'))
+  expect(document.getElementById(semanticIconHref('object.mote-main').slice(1))?.querySelector('path')?.getAttribute('d')).toBe('M3 6H21V18H3Z')
   expect(document.querySelector('[data-mote-family="mote-promotion-b2"] path[stroke="none"]')).not.toBeNull()
   expect(document.querySelectorAll('[aria-label="Agent 体量比较"] [transform]')).toHaveLength(3)
   expect(JSON.stringify(JSON.parse(review().exportTheme()).icons)).not.toContain('mote-main-session')
