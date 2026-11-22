@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 
 const core = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
-if (args.some(arg => arg !== '--dist') || args.length > 1) throw new Error('Usage: check-guides.mjs [--dist]')
+if (args.length && (args[0] !== '--dist' || args.length > 2)) throw new Error('Usage: check-guides.mjs [--dist [directory]]')
 
 // Consume real owners, including dynamic registry facts, without maintaining a
 // second command or guide manifest. These functions render local documents only.
@@ -28,7 +28,7 @@ async function check(directory) {
     throw new Error('A built-in guide consumer is empty or has an unresolved fact')
 }
 
-if (args.includes('--dist')) await check(join(core, 'dist'))
+if (args.includes('--dist')) await check(args[1] ?? join(core, 'dist'))
 else {
   // A source check never trusts a previous dist. Translate the same module graph
   // into a private temporary directory and remove it even when a consumer fails.

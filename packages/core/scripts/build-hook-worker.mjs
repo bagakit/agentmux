@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url'
 
 /** Bundle the actual bin entry and its current owner source, without npm or Core imports
  * at invocation time. Runtime publication retains these exact built bytes. */
-export async function buildHookWorker(coreRoot = resolve(import.meta.dirname, '..')) {
-  const outfile = resolve(coreRoot, 'dist/agentmux-hook.mjs')
+export async function buildHookWorker(coreRoot = resolve(import.meta.dirname, '..'), outputDirectory = resolve(coreRoot, 'dist')) {
+  const outfile = resolve(outputDirectory, 'agentmux-hook.mjs')
   await mkdir(dirname(outfile), { recursive: true })
   const result = await build({
     absWorkingDir: resolve(coreRoot, '../..'),
-    entryPoints: [resolve(coreRoot, 'bin/agentmux-hook.js')], outfile,
+    entryPoints: [resolve(coreRoot, 'bin/agentmux-hook.js')], outfile: resolve(coreRoot, 'dist/agentmux-hook.mjs'),
     bundle: true, platform: 'node', format: 'esm', target: 'node24', write: false,
     metafile: true, logLevel: 'silent',
     alias: {
@@ -26,7 +26,7 @@ export async function buildHookWorker(coreRoot = resolve(import.meta.dirname, '.
   const external = Object.values(result.metafile.outputs).flatMap(output => output.imports)
     .filter(entry => entry.external && !entry.path.startsWith('node:'))
   if (external.length) throw new Error('The Hook worker has non-Node runtime dependencies: ' + JSON.stringify(external))
-  const temporary = await mkdtemp(resolve(coreRoot, 'dist/.hook-build-'))
+  const temporary = await mkdtemp(resolve(outputDirectory, '.hook-build-'))
   try {
     const staged = resolve(temporary, 'worker.mjs')
     await writeFile(staged, result.outputFiles[0].contents)

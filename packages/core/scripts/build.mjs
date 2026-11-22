@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, cp, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import ctxmuxArtifacts from '../src/ctxmux-artifact-contract.json' with { type: 'json' }
+import fsNative from 'fs-native-extensions'
 import { buildHookWorker } from './build-hook-worker.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -13,7 +14,6 @@ const expectedManifestSha256 = ctxmuxArtifacts.manifests[artifactPlatform]
 const expectedSource = ctxmuxArtifacts.sources[artifactPlatform]
 if (!expectedManifestSha256) throw new Error(`AgentMux has no qualified ctxmux artifacts for ${artifactPlatform}.`)
 const packageRoot = fileURLToPath(new URL('../', import.meta.url))
-const buildRoot = join(packageRoot, '.ctxmux-build')
 const artifactRoot = join(
   packageRoot,
   'vendor',
@@ -37,9 +37,13 @@ async function verify(path, descriptor, mode) {
   }
 }
 
-await rm(buildRoot, { recursive: true, force: true })
-await mkdir(buildRoot, { recursive: true })
+const scratch = join(packageRoot, '.tmp')
+await mkdir(scratch, { recursive: true })
+const buildRoot = await mkdtemp(join(scratch, 'ctxmux-'))
+let candidate
 try {
+  // The sibling directory keeps emitted source maps valid after publication.
+  candidate = await mkdtemp(join(packageRoot, '.dist-candidate-'))
   await execFileAsync(process.execPath, [join(packageRoot, 'scripts/generate-guides.mjs')], {
     cwd: packageRoot,
     maxBuffer: 1024 * 1024
@@ -87,24 +91,19 @@ try {
     cwd: join(buildRoot, 'package'),
     maxBuffer: 1024 * 1024
   })
-  await execFileAsync('node', [join(packageRoot, 'scripts/clean-build.mjs')], {
+  await execFileAsync(join(packageRoot, 'node_modules/.bin/tsc'), [ '-p', 'tsconfig.build.json', '--outDir', candidate,
+    '--tsBuildInfoFile', join(buildRoot, 'compile.tsbuildinfo')], {
     cwd: packageRoot,
     maxBuffer: 4 * 1024 * 1024
   })
-  await execFileAsync('pnpm', ['exec', 'tsc', '-p', 'tsconfig.build.json'], {
-    cwd: packageRoot,
-    maxBuffer: 4 * 1024 * 1024
-  })
-  await buildHookWorker(packageRoot)
-  await execFileAsync(process.execPath, [join(packageRoot, 'scripts/check-guides.mjs'), '--dist'], {
+  await buildHookWorker(packageRoot, candidate)
+  await execFileAsync(process.execPath, [join(packageRoot, 'scripts/check-guides.mjs'), '--dist', candidate], {
     cwd: packageRoot,
     maxBuffer: 1024 * 1024
   })
   const bundledAdapter = join(buildRoot, 'ctxmux-run-adapter.js')
-  await execFileAsync('pnpm', [
-    'exec',
-    'esbuild',
-    join(packageRoot, 'dist/ctxmux-run-adapter.js'),
+  await execFileAsync(join(packageRoot, 'node_modules/.bin/esbuild'), [
+    join(candidate, 'ctxmux-run-adapter.js'),
     '--bundle',
     '--platform=node',
     '--format=esm',
@@ -116,19 +115,28 @@ try {
     cwd: packageRoot,
     maxBuffer: 4 * 1024 * 1024
   })
-  await rename(bundledAdapter, join(packageRoot, 'dist/ctxmux-run-adapter.js'))
-  await chmod(join(packageRoot, 'dist/ctxmux-run-adapter.js'), 0o644)
+  await rename(bundledAdapter, join(candidate, 'ctxmux-run-adapter.js'))
+  await chmod(join(candidate, 'ctxmux-run-adapter.js'), 0o644)
   await cp(
     join(artifactRoot, 'manifest.json'),
-    join(packageRoot, 'dist/ctxmux-artifact-manifest.json')
+    join(candidate, 'ctxmux-artifact-manifest.json')
   )
   if (process.platform === 'darwin') {
     await execFileAsync('cc', [
       '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2',
       join(packageRoot, 'native/native-socket-peer.c'),
-      '-o', join(packageRoot, 'dist/native-socket-peer-darwin')
+      '-o', join(candidate, 'native-socket-peer-darwin')
     ], { cwd: packageRoot, maxBuffer: 1024 * 1024 })
   }
+  const published = join(packageRoot, 'dist')
+  // rename handles a first publication, including two concurrent first builds.
+  // Replacing an existing complete, nonempty directory requires an atomic exchange.
+  try { await rename(candidate, published) }
+  catch (error) {
+    if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error
+    await fsNative.swap(candidate, published)
+  }
 } finally {
-  await rm(buildRoot, { recursive: true, force: true })
+  try { if (candidate) await rm(candidate, { recursive: true, force: true }) }
+  finally { await rm(buildRoot, { recursive: true, force: true }) }
 }
