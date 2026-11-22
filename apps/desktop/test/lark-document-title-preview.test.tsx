@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { ComposerCompletionEditor } from '@agentmux/client-ui/components/ComposerCompletionEditor'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
+import { readingMatches } from '@agentmux/client-ui/reading-find'
 import type { LinkPreviewInput } from '@agentmux/core/connections'
 import type { Editor } from '@tiptap/core'
 import { LarkDocumentTitleSettings } from '../src/renderer/src/components/settings/LarkDocumentTitleSettings'
@@ -52,11 +53,11 @@ it('projects the same on-demand title in the production setting, conversation ca
     }
     return enabled ? { state: 'enabled', ...original, account: 'Example reader', tenant: 'Example tenant' } : { state: 'off' }
   }) as typeof api.connections.call)
-  const open = vi.fn(), change = vi.fn()
+  const open = vi.fn(), change = vi.fn(), copy = vi.spyOn(platform, 'copyText')
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   const render = async (node: ReactNode) => act(async () => root!.render(<DesktopLinkTitleProvider><ClientUiProvider platform={platform}>{node}</ClientUiProvider></DesktopLinkTitleProvider>))
   await render(<><LarkDocumentTitleSettings active />
-    <div id="wiki"><AgentMarkdown content={url} openHttpLink={open} /></div>
+    <div id="wiki"><AgentMarkdown content={`[Reference label](${url})`} openHttpLink={open} /></div>
     <div id="document"><AgentMarkdown content={documentUrl} openHttpLink={open} /></div>
     <div id="unsupported"><AgentMarkdown content={unsupported} openHttpLink={open} /></div>
     <ComposerCompletionEditor aria-label="Draft" placeholder="Message" value={draft} disabled={false} onValueChange={change} onKeyDown={() => {}} /></>)
@@ -81,6 +82,9 @@ it('projects the same on-demand title in the production setting, conversation ca
   expect(readCalls()).toHaveLength(0)
   await act(async () => { cardPreview('wiki')!.click() })
   expect(host.querySelector('.md-link-card__title')?.textContent).toBe('Authorized title')
+  expect(readingMatches(host, 'Reference label', '#wiki')).toHaveLength(1)
+  expect(readingMatches(host, url, '#wiki')).toHaveLength(1)
+  expect(readingMatches(host, 'Authorized title', '#wiki')).toHaveLength(0)
   await altClick(url)
   expect(host.querySelector('.composer-link-title')?.textContent).toContain('Authorized title')
   expect(readCalls().map(([, input]) => input)).toEqual([
@@ -91,6 +95,8 @@ it('projects the same on-demand title in the production setting, conversation ca
   expect(change).not.toHaveBeenCalled()
   await act(async () => { host!.querySelector<HTMLButtonElement>('.md-link-card__open')!.click() })
   expect(open).toHaveBeenCalledExactlyOnceWith(url, expect.any(Object))
+  await act(async () => { host!.querySelector<HTMLButtonElement>('#wiki [aria-label="Copy link address"]')!.click() })
+  expect(copy).toHaveBeenCalledExactlyOnceWith(url, expect.any(Function))
   const editor = (link(url).closest('[role="textbox"]') as HTMLElement & { editor: Editor }).editor
   await act(async () => { editor.commands.setTextSelection(10) })
   delayRead = true
