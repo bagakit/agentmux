@@ -8,7 +8,7 @@
 
 ## 正文和身份
 
-`.note.md` 是唯一持久正文，编辑树只在内存中存在。普通无身份头的 `.md` 沿普通 Markdown 文件处理。
+`.recall.md` 是 Note、Daily 与共享块的新建文件后缀。文件内的 `schema` 声明正文格式，稳定的 `note-id` 标识 Note。编辑树只在内存中存在。尚未迁移的 `.note.md` 沿同一 Markdown 读写链识别，普通无身份头的 `.md` 沿普通 Markdown 文件处理。
 身份头保存稳定 Note ID 和可读页名 `title`；路径和显示名称不代替身份。`title` 是持久页名事实，Notebook 目录中的标题是投影。Note ID 在原 Notes 库内唯一，块 ID 在原 Note 内唯一。库身份由 Notebook 持久根持有，随原库迁移和完整副本保留。新配置可以从初始 Notes 目录采用完整副本，已有配置的目录搬迁继续由原库处理。单独复制 Markdown 时可按普通文件阅读和编辑。对外分享及原库校验归 [AMUX 对象链接](amux-protocol.md#对象链接)。
 
 Daily 是带 `journal-day` 的普通 Note，值为 `YYYY-MM-DD` 日历日期。新 Daily 分配独立的 `note-id`。默认文件名含日期，改标题和移动文件沿原 Note ID 更新目录。Notebook 从保存的原文件确认日记日，`notebook.scan` 输出原文明示的 `journalDay`，Source 视图保存通过原 Files 更新已登记文件的目录投影。早期 Daily 把日期写进已保存的 Note ID。读取这类文件沿原身份取得日期，保留原 Note／Block 链接及历史。
@@ -134,7 +134,7 @@ BOM 和换行，不因改名补块 ID、改写正文排版或将块作者改为�
 | `[[query]]<!--amux-ref:R-->` | 有稳定 occurrence 的未绑定查询 |
 | `::note-ref{#sourceBlock ref="R" target="note:noteID#blockID"}` | 结构化块引用 |
 | `::note-embed{#sourceBlock ref="R" target="note:noteID#blockID"}` | 在原位置嵌入目标块 |
-| `::note-include{#sourceBlock ref="R" target="note:sharedID" path="block-shared.note.md"}` | 原位置或其他 Note 整体嵌入同一共享 Markdown |
+| `::note-include{#sourceBlock ref="R" target="note:sharedID" path="block-shared.recall.md"}` | 原位置或其他 Note 整体嵌入同一共享 Markdown |
 
 `note-include` 的 `target` 指向文件级 `note-id`，`path` 是 Workspace 相对定位线索；跨 Workspace 可带 `workspace="WS_ID"`，无此字段时以宿主 Workspace 定位。路径和 Workspace 都不是身份，不能把第一次路径命中当唯一性证明。整套文件搬到新 Workspace 后，纯文件索引仍按文件内 Note ID 重建关系。同一观察 owner 从原文件重建位置与重复身份，读取头和准确资源后确认整个共享内容；文件改名、移动后仍以原 ID 定位。多个 Note 中的原位编辑共用原共享文件的草稿、revision 和保存 owner，各宿主只保存 include。共享正文的删除、一次嵌入的移除与提取撤销分别处理，不因移除一个位置递归删除共享内容。
 
@@ -215,7 +215,7 @@ $$
 原 [NotebookStore](../../packages/core/src/notebook-store.ts) 通过[本地文件后端](../../packages/core/src/notebook-files.ts)持有目录、关注、操作指纹／轨迹、块归因与不可变正文历史。
 笔记库中的 `notebooks.root.json` 发布当前文件引用与库身份；相邻的 `notebooks.root.json.files/` 按摘要保存
 `catalog/` 目录 JSON、`metadata/` 准确 Note／资源的归因与事件 JSON、`operations/` 原事件定位 JSON，以及 `bodies/` 历史 Markdown。
-当前正文仍由原 `.note.md` 文件持有，不保存第二份可写当前正文。Canvas 布局仍由原 client owner 持有。
+当前正文由原 Markdown 文件唯一持有。Canvas 布局由原 client owner 持有。
 普通目录读取只取当前目录文件；准确归因与历史查询不读取无关 Note 的元数据或全部历史正文。graph／resolve 从原文件派生关系。
 
 文件后端先持久保存不可变依赖，再原子发布根文件，并以相邻 `.identity` 文件确认库身份。
@@ -323,6 +323,8 @@ parent 未知不丢弃独立已知创建者。GUI 和 CLI 共享原权限、可�
 合并 Worker 不可用也保未知、原文件和输入，不盲写或换 ID 自动重放。
 
 ## 存量转换与恢复
+
+Desktop 启动时，原 Notes 库通过 NotesStorage 事务把旧 `.note.md` 文件改为 `.recall.md`，保留原字节、正文修订、Note／Block ID、归因和历史。可以通过 `amux notebook storage inspect` 查迁移结果，也可以在原目录上重新发起同目录转换。库外文件保留原路径，沿同一格式读写。Recall 链接和共享块按稳定身份解析。普通 Markdown 的相对文件链接仍指向其字面路径。
 
 原 `.note.json` 和 JSON 目录只作显式一次转换输入。原 NotesStorage journal 配合
 [Desktop Main 转换适配器](../../apps/desktop/src/main/note-legacy-conversion.ts) 校验原身份、全部语义与 source／target hashes，

@@ -75,7 +75,7 @@ Imports in the table use the prefix `@agentmux/client-ui/`. The package manifest
 | Conversation | `components/ConversationView`, `components/ConversationMessage`, `components/ConversationRecordSequence` | Messages, native-history reading, reasoning and tool traces, permission and question cards, recorded images and files |
 | Composer | `components/AgentComposer`, `components/InlineComposer`, `components/ComposerEditFooter` | Rich message editing and the action row for a compact multiline edit |
 | Terminal | `terminal/replay`, `terminal/live-output`, `terminal/input`, `terminal/unicode`, `terminal/images` | xterm replay, live output, input encoding, Unicode width and inline graphics |
-| Notes | `note/note-document`, `note/note-wikilinks`, `note/note-live-merge`, `components/NoteReader` | The `.note.md` Markdown codec, wiki links, live three-way merge and a read-only Note reader |
+| Notes | `note/note-document`, `note/note-wikilinks`, `note/note-live-merge`, `components/NoteReader` | The `.recall.md` Markdown codec, wiki links, live three-way merge and a read-only Note reader |
 | Theme and icons | `theme`, `icons` | Theme catalog and built-in themes, semantic icons and their animations |
 | Native controls | `components/Button`, `components/IconButton`, `components/FormRow`, `input`, `components/Modal` | Buttons, form rows, text inputs and dialogs with one shared style owner |
 | Menu and avatars | `components/DropdownMenu`, `components/HoverDropdownMenu`, `components/AvatarGroup` | Menu disclosure and keyboard focus in the host document, plus avatar stacking and overflow |
@@ -129,7 +129,7 @@ The optional xterm entries cover replay, output and input.
 
 ## Notes
 
-`note/note-document` reads and writes `.note.md` Markdown with stable block IDs. `note/note-wikilinks` builds wiki-link queries and binds resolved targets. `note/note-draft-includes` matches a host-supplied draft include to its original occurrence. Rich-block validation and three-way merging run in workers. `components/NoteReader` renders bytes supplied by the host.
+`note/note-document` reads and writes `.recall.md` Markdown with stable block IDs. `note/note-wikilinks` builds wiki-link queries and binds resolved targets. `note/note-draft-includes` matches a host-supplied draft include to its original occurrence. Rich-block validation and three-way merging run in workers. `components/NoteReader` renders bytes supplied by the host.
 
 ## Icons and themes
 

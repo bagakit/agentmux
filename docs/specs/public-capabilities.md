@@ -95,7 +95,7 @@
 
 ### 文件资源的读取、修改与发现
 
-Note 使用同一组 `file.read/write/create`，经共享的 [NoteFileWriter](../../apps/host/src/note-file-writer.ts) 读写 `.note.md`。正文、稳定块／引用和可信作者的边界见 [Note Markdown](note-markdown.md)。`notebook.inspect --content` 与 GUI 的 `notebook:content` 经 [NotebookObservationOwner](../../apps/host/src/notebook-observation-owner.ts) 观察同一已保存正文与修订绑定的元数据，`notebook.graph/resolve` 从正文派生关系。[NotebookStore](../../packages/core/src/notebook-store.ts) 以笔记库本地文件持有目录、关注、操作历史和块归因，存储机制见 [Note Markdown](note-markdown.md#元数据与公共消费)。`notebook.inspect` 同时公开 NotesStorage 的 `resourceChanges` 与 `conversionIssues`，供消费者确认同一 Note 的位置与部分转换问题。
+Note 使用同一组 `file.read/write/create`，经共享的 [NoteFileWriter](../../apps/host/src/note-file-writer.ts) 读写 `.recall.md`。正文、稳定块／引用和可信作者的边界见 [Note Markdown](note-markdown.md)。`notebook.inspect --content` 与 GUI 的 `notebook:content` 经 [NotebookObservationOwner](../../apps/host/src/notebook-observation-owner.ts) 观察同一已保存正文与修订绑定的元数据，`notebook.graph/resolve` 从正文派生关系。[NotebookStore](../../packages/core/src/notebook-store.ts) 以笔记库本地文件持有目录、关注、操作历史和块归因，存储机制见 [Note Markdown](note-markdown.md#元数据与公共消费)。`notebook.inspect` 同时公开 NotesStorage 的 `resourceChanges` 与 `conversionIssues`，供消费者确认同一 Note 的位置与部分转换问题。
 
 Recall 对象链接的库身份来自同一 [NotebookStore](../../packages/core/src/notebook-store.ts)，CLI 和 Desktop 共用[原库校验及对象链接合同](amux-protocol.md#对象链接)。
 

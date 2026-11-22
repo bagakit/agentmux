@@ -2,7 +2,8 @@
 
 <!-- amux:content -->
 ## Notes: read, edit, follow and inspect relationships
-Notes are original Markdown .note.md files, organized by the durable Notebook catalog.
+New Notes use .recall.md. The original Notebook catalog organizes their files.
+Older .note.md Notes use the same Markdown codec.
 Markdown is the only saved body; the editor tree is in-memory, not another JSON document.
 You can edit an authorized Note through file.read and file.write. notebook.apply changes
 organization, sources and your own follow relationship. A rename-page writes the original
@@ -63,12 +64,12 @@ Structural reference and embed blocks use leaf directives:
     ::note-ref{#sourceBlock ref="occurrence3" target="note:targetNote#targetBlock"}
     ::note-embed{#sourceEmbed ref="occurrence4" target="note:targetNote#targetBlock"}
 Whole-file shared content uses:
-    ::note-include{#hostBlock ref="occurrence5" target="note:sharedFileID" workspace="WORKSPACE_ID" path="block-shared.note.md"}
+    ::note-include{#hostBlock ref="occurrence5" target="note:sharedFileID" workspace="WORKSPACE_ID" path="block-shared.recall.md"}
 The target is the shared file's note-id with kind: shared-block in its YAML frontmatter;
 its paragraphs can change without changing that file identity. Workspace/path are locator hints,
 not identity or uniqueness proof. Multiple Notes render and edit this same Markdown body.
 Copy/hover never creates an entity. Paste is a reversible draft; the first explicit save with
-that occurrence still present extracts the selected source into one shared .note.md and replaces
+that occurrence still present extracts the selected source into one shared .recall.md and replaces
 the original position with an include. Do not duplicate its body or create files on copy/paste.
 A heading selects its complete section within the same container, stopping before the next
 heading at the same or higher level; lower headings, paragraphs and lists move together.

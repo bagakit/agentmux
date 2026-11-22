@@ -17,7 +17,9 @@ acknowledgement before the change call returns. Current directory alone does not
 lost acknowledgement. Existing settings set notes.directory uses this same owner; the storage
 commands retain the complete safe operation projection without internal catalogs or backups.
 
-The Notebook owner holds note/catalog identities and revisions; note bodies stay in
+Create Notes, Daily and shared blocks as .recall.md. Leave an existing file at its exact path
+until the original library publishes a resource change. The Notebook owner holds note/catalog
+identities and revisions; note bodies stay in
 their real filesystem source. Markdown is the only saved body; graph indexes are derived.
 Use the original Files writer for content and notebook apply for organization or your own
 follow relationship. Authorship comes from the trusted caller, never body declarations.

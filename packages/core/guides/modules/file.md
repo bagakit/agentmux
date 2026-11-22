@@ -147,7 +147,7 @@ source|diff|preview belongs to one exact File Region, while agent view terminal|
 to every presentation of a Session; omitting --mode only reads, and supportedModes is null
 when unknown.
 
-For concurrent .note.md edits and save/conflict receipts, read amux file write --help.
+For concurrent .recall.md edits and save/conflict receipts, read amux file write --help.
 For first reuse as a shared Markdown entity, read amux file share --help. Stage the source
 and surviving include occurrence without creating a file on copy/paste. Explicit save uses
 file.share for exclusive shared creation, original source replacement and destination save.
