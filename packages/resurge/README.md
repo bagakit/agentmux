@@ -11,13 +11,16 @@ also reserve an available slot immediately and release it once their work settle
 | Result | Candidate | Group pace |
 | --- | --- | --- |
 | `waiting` | Goes to the back of the group | Returns to the quiet interval |
+| `deferred` | Tries again after the group's current interval | Keeps the scheduled pace for its peers |
 | `finished` | Leaves the queue | Keeps its current rate |
 | `progress` | Leaves the queue | Speeds up toward the configured minimum interval |
 | `stalled` | Leaves the queue | Returns to the quiet interval |
 
-A directly reserved slot only updates the pace. A rejected check has the same
-queue behavior as `waiting` and calls the supplied error reporter, which must
-return without throwing.
+Use `deferred` when a local prerequisite prevented a dependency check. The
+deferred candidate keeps its original identity and waits its own interval,
+while ready peers can proceed. A directly reserved slot only updates the pace.
+A rejected check has the same queue behavior as `waiting` and calls the supplied
+error reporter, which must return without throwing.
 
 Callers decide what can recover and own persistent state, I/O cancellation, and
 all writes. Each new entry has an immutable queue-owned identity. Replacing or
