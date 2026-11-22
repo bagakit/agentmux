@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryResourceRequest, AgentSessionHistoryResourceReadResult, AgentSessionUserMessage } from '@agentmux/core'
+import * as completeInput from '@agentmux/client-ui/input-history-text'
 import { InputHistoryCard } from '../src/renderer/src/input-history/InputHistoryCard'
 import type { InputHistoryRecord } from '../src/renderer/src/input-history/input-history-feed'
 import { api } from '../src/renderer/src/lib/api'
@@ -100,3 +101,69 @@ it.each(['hidden', 'collapsed', 'unmounted', 'changed-source'] as const)('discar
   expect(onTextRead).not.toHaveBeenCalled()
   expect(dom.container.textContent).not.toContain(wire)
 })
+
+it('opens the Focus action, finds a hydrated native suffix and copies the same private Hosted Provider record', async () => {
+  const { mkdtemp, appendFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const isolated = await mkdtemp(join(tmpdir(), 'amx-focus-native-text-'))
+  // The helper assigns another private journal to its owner. Keep every other queue
+  // constructor during this test isolated as well, independent of the launch environment.
+  vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(isolated, 'messages.ndjson'))
+  try {
+    const { createHostedHistoryFixture } = await import('../../../packages/core/test/helpers/session-history-query')
+    const { FocusScanActions } = await import('../src/renderer/src/components/FocusScanActions')
+    const { focusScanAction } = await import('./fixtures/focus-scan-actions')
+    const f = await createHostedHistoryFixture('claude', 1)
+    try {
+      expect(await f.ownerClient.readAgentMessageQueuePath()).toBe(join(f.root, 'global-messages.ndjson'))
+      const heading = 'Original private input with deferred text'
+      const suffix = 'suffix at the end of the private native input'
+      const body = '中'.repeat(Math.ceil(2 * 1024 * 1024 / 3) + 100) + suffix
+      const id = 'private-focus-deferred-record'
+      await appendFile(f.transcript, JSON.stringify({ type: 'user', uuid: id, sessionId: 'original-native',
+        message: { role: 'user', content: [{ type: 'text', text: heading }, { type: 'text', text: body }] } }) + '\n')
+      const search = vi.spyOn(api.search, 'query').mockImplementation((query, context) =>
+        f.rpc.call('app.search', query, context?.signal ? { signal: context.signal } : {}))
+      vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+      const read = vi.spyOn(api.sessions, 'historyResource').mockImplementation((control, input) =>
+        f.client.sessionHistoryResource(control.agentSessionId, input))
+      const complete = vi.spyOn(completeInput, 'inputHistoryText')
+      const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue()
+      await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+      await focusScanAction(dom.container, 'Input history')
+      const dialog = document.querySelector<HTMLElement>('.focus-input-history')!
+      const cards = () => [...dialog.querySelectorAll<HTMLElement>('.focus-input-history__card')]
+      const originalCard = () => cards().find(node => node.textContent?.includes(heading))
+      expect(search).toHaveBeenCalledOnce()
+      await act(async () => { await search.mock.results[0]!.value })
+      expect(originalCard()).toBeDefined()
+      expect(read).not.toHaveBeenCalled()
+      const details = originalCard()!.querySelector('details')!
+      await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+      expect(complete).toHaveBeenCalledOnce()
+      await act(async () => { await complete.mock.results[0]!.value })
+      expect(originalCard()?.querySelector('pre')?.textContent?.endsWith(suffix)).toBe(true)
+      expect(read.mock.calls.length).toBeGreaterThan(1)
+      for (const [control, request] of read.mock.calls) {
+        expect(control).toEqual(f.reference)
+        expect(request).toMatchObject({ source: { providerId: 'claude', nativeSessionId: 'original-native' }, recordId: id, partIndex: 1 })
+      }
+      const input = dialog.querySelector<HTMLInputElement>('[aria-label="Search input history"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, suffix)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(cards()).toHaveLength(1)
+      const copy = [...cards()[0]!.querySelectorAll('button')].find(node => node.textContent === 'Copy original')!
+      await act(async () => copy.click())
+      expect(clipboard.mock.calls.length).toBe(1)
+      expect(clipboard.mock.calls[0]![0] === heading + '\n' + body).toBe(true)
+      expect(search).toHaveBeenCalledOnce()
+      expect(f.forbidden.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0])
+    } finally { await dom.render(<div />); await f.dispose() }
+  } finally {
+    vi.unstubAllEnvs()
+    await rm(isolated, { recursive: true, force: true })
+  }
+}, 45000)
