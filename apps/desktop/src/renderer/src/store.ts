@@ -2056,7 +2056,7 @@ export type AppState = GitReadingActions & {
   flushAgentSteerQueue(sessionId: string, explicitOperationId?: string): Promise<void>
   send(sessionId: string, text: string, onRejected?: (error: unknown) => void, origin?: 'manual', agentMuxNote?: string, options?: AgentSteerOptions & { operationId?: string }): boolean
   inspectInteraction(sessionId: string, operationId: string): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt | null>
-  respondInteraction(sessionId: string, response: AgentMuxInteractionResponse, intent: import('@agentmux/core').AgentMuxInteractionOperationIntent & { moteSource?: import('@agentmux/core').AgentInputMoteSource }): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt>
+  respondInteraction(sessionId: string, response: AgentMuxInteractionResponse, intent: import('@agentmux/core').AgentMuxInteractionOperationIntent & { moteSource?: import('@agentmux/core').AgentInputMoteSource }): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt | void>
   setConfiguration(sessionId: string, request: Omit<import('@agentmux/core').AgentConfigurationSet, 'operationId'>): Promise<import('@agentmux/core').AgentConfigurationReceipt>
   inspectConfigurationOperation(sessionId: string, operationId: string): Promise<import('@agentmux/core').AgentConfigurationReceipt | null>
   setPosture(sessionId: string, modeId: string): Promise<void>
@@ -15177,12 +15177,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!session || session.kind !== 'agent') throw new Error('The original Agent Session is unavailable.')
     // Each mounted answer surface owns its local failure. A rejected answer is not a new
     // window-level Agent error, and a late result must not paint onto another request.
-    let receipt: import('@agentmux/core').AgentMuxInteractionOperationReceipt
+    let receipt: import('../../shared/contracts').DesktopInteractionResponse
     try { receipt = await api.sessions.respondInteraction(session.control, response, intent) }
     catch (error) {
-      const original = await api.sessions.inspectInteraction(session.control, intent.operationId).catch(() => null)
-      if (!original || original.delivery === 'saved') throw error
+      const original = await api.sessions.inspectInteraction(session.control, intent.operationId).catch(() => undefined)
+      // Without the original lookup, the card must keep inspecting the same operation.
+      if (original === undefined) return
+      if (original === null || original.delivery === 'saved') throw error
       receipt = original
+    }
+    if (receipt?.delivery === 'not-dispatched') {
+      if (receipt.operationId !== intent.operationId) return
+      throw new Error(receipt.issue)
     }
     await get().flushAgentSteerQueue(sessionId)
     return receipt

@@ -141,7 +141,7 @@ export function AttentionRequestPanel({
     return true
   }
 
-  // Local answer errors belong to the card that produced them, even after its attempt ended.
+  // Retire panel navigation and Session errors with their original target.
   useEffect(() => {
     setActionError(null)
     setCaughtUp(false)
@@ -237,23 +237,19 @@ export function AttentionRequestPanel({
     try {
       return await respondInteraction(activeSessionId, response, intent)
     } catch (error) {
-      if (submittedRef.current !== claim) return
+      if (!clearSubmission(claim)) return
       // A replacement can arrive at the same time as a rejected old response. Read the latest
       // projection before deciding whether this was an answer failure or a stale target.
       const latest = useAppStore.getState().sessions.find((item) => item.id === activeSessionId)
       const latestRequest = latest?.kind === 'agent' ? latest.pendingInteraction : undefined
       const latestRunId = latest?.kind === 'agent' && latestRequest ? interactionRunId(latest, latestRequest) : undefined
-      if (!latest || !latestRequest) {
-        // The Store already confirmed the old request (or the Session disappeared while recovering).
-        // Do not let a late promise rejection paint an error onto the next request.
-        clearSubmission(claim)
-      } else if (latest.hostId !== claim.hostId || latestRunId !== claim.runId || !agentInteractionRequestsMatch(latestRequest, claim.request)) {
-        clearSubmission(claim)
+      if (!latest || !latestRequest) return
+      if (latest.hostId !== claim.hostId || latestRunId !== claim.runId || !agentInteractionRequestsMatch(latestRequest, claim.request)) {
         setActionError('The request changed before the answer was accepted. Showing the current request.')
-      } else {
-        clearSubmission(claim)
-        setActionError(presentError(error))
+        return
       }
+      // The current card owns the refusal and retains its original operation for retry.
+      throw error
     }
   }
 

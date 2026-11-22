@@ -2261,9 +2261,14 @@ export class RuntimeController {
     control: Extract<SessionControl, { kind: 'agent' }>,
     response: AgentMuxInteractionResponse,
     intent: import('@agentmux/core').AgentMuxInteractionOperationIntent & { moteSource?: import('@agentmux/core').AgentInputMoteSource }
-  ): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt> {
+  ): Promise<import('../shared/contracts').DesktopInteractionResponse> {
+    let client: AgentMuxClient
+    try { client = this.configuredClient(control.hostId) }
+    catch (error) {
+      return { delivery: 'not-dispatched', operationId: intent.operationId, issue: error instanceof Error ? error.message : String(error) }
+    }
     return await this.trackHostOperation(control.hostId, async () => {
-      return await this.configuredClient(control.hostId).respondAgentInteraction({
+      return await client.respondAgentInteraction({
         agentSessionId: control.agentSessionId,
         expectedRun: control.run,
         response, ...intent, ...(intent.moteSource ? {authorHuman:true as const} : {})

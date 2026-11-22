@@ -937,6 +937,12 @@ export type TerminalLaunchInput = {
   rows?: number
 }
 
+export type DesktopInteractionResponse = import('@agentmux/core').AgentMuxInteractionOperationReceipt | {
+  delivery: 'not-dispatched'
+  operationId: string
+  issue: string
+}
+
 export type AgentSessionControl = {
   kind: 'agent'
   hostId: string
@@ -2290,7 +2296,7 @@ export type AgentMuxDesktopApi = {
       session: AgentSessionControl,
       response: AgentMuxInteractionResponse,
       intent: import('@agentmux/core').AgentMuxInteractionOperationIntent & { moteSource?: import('@agentmux/core').AgentInputMoteSource }
-    ): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt>
+    ): Promise<DesktopInteractionResponse>
     inspectInteraction(session: AgentSessionControl, operationId: string): Promise<import('@agentmux/core').AgentMuxInteractionOperationReceipt | null>
     // Set the Agent's live security posture in-band. The renderer sends the picked mode id; Core resolves
     // the Provider's declared keystroke and writes it over the PTY-input transport (bytes never cross IPC).
