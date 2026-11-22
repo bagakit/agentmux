@@ -251,6 +251,7 @@ it('Focus retains previously read messages until a refreshed search is complete'
   const gap = { source: 'native', hostId: 'offline-route', code: 'SOURCE_UNAVAILABLE', message: 'Could not read source', recovery: 'Refresh' }
   const search = vi.spyOn(api.search, 'query')
     .mockResolvedValueOnce(historyPage([initial, earlier], null))
+    .mockRejectedValueOnce(new Error('Could not refresh history'))
     .mockResolvedValueOnce(historyPage([updated], null, [gap]))
     .mockResolvedValueOnce(historyPage([updated], 'refreshed-tail'))
     .mockResolvedValueOnce(historyPage([], null))
@@ -260,6 +261,9 @@ it('Focus retains previously read messages until a refreshed search is complete'
   await focusScanAction(dom.container, 'Input history')
   expect(historyCards()).toHaveLength(2)
   await click(historyButton('Refresh'))
+  expect(historyCards().every(card => card.textContent?.includes('Previously read'))).toBe(true)
+  expect(document.querySelector('.focus-input-history')?.textContent).toContain('Could not refresh history')
+  await click(historyButton('Retry history'))
   expect(historyCards().map(card => card.textContent)).toEqual([
     expect.stringContaining('Admission checked'), expect.stringContaining('An earlier readable input'),
   ])
@@ -270,7 +274,7 @@ it('Focus retains previously read messages until a refreshed search is complete'
   await click(historyButton('Refresh'))
   expect(historyCards()).toHaveLength(2)
   await click(historyButton('Load more history'))
-  expect(search.mock.calls[3]?.[0].cursor).toBe('refreshed-tail')
+  expect(search.mock.calls[4]?.[0].cursor).toBe('refreshed-tail')
   expect(historyCards()).toHaveLength(1)
   expect(document.querySelector('.focus-input-history')?.textContent).not.toContain('Includes previously read records')
 })

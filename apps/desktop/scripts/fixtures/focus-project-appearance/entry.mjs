@@ -148,6 +148,7 @@ if (savedInputs) {
     if (query.mode !== 'history' || query.kind !== 'user-message') throw Error('Input history must request original user messages.')
     inputHistoryCalls.push({ cursor: query.cursor ?? null })
     const earlier = Boolean(query.cursor)
+    if (!earlier && inputHistoryCalls.length === 3) throw Error('The original history could not be refreshed.')
     const refreshed = !earlier && inputHistoryCalls.length > 1
     const partial = earlier || refreshed
     const unavailable = partial ? [{ source: 'native', hostId: 'offline-team-host', code: 'NATIVE_READ_UNAVAILABLE',

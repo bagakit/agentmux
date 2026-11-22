@@ -71,6 +71,13 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
   await centered()
   await frame('light-history-narrow.png', 'Narrow history with reachable search and status filters', 'local')
   await button('Refresh')
+  await until('failed refresh keeps every previously read visible original', () => read(`(() => {
+    const rows = [...document.querySelectorAll('${card}')]
+    return document.querySelector('${root}')?.textContent.includes('The original history could not be refreshed')
+      && rows.length > 0 && rows[0].querySelector('.focus-input-history__prior') !== null
+  })()`))
+  await frame('light-refresh-failed-narrow.png', 'Previously read inputs stay labeled when a refresh fails', 'local')
+  await button('Retry history')
   await until('partial refresh keeps the prior original and explains coverage', () => read(`(() => {
     const text = document.querySelector('${root}')?.textContent ?? ''
     return text.includes('Includes previously read records') && text.includes('Retain the earlier design decision')
