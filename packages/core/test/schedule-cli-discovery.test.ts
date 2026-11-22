@@ -40,12 +40,20 @@ describe('compiled schedule discovery and invocation', () => {
       expect(leaf.code, leaf.stderr).toBe(0)
       expect(leaf.stdout.split('\n').find(line => line.startsWith('Usage: '))).toBe('Usage: ' + syntax)
       expect(leaf.stdout).toContain(command.details)
+      if (['schedule.catalog', 'schedule.list', 'schedule.inspect', 'schedule.history'].includes(command.method))
+        expect(leaf.stdout).not.toContain('Mutations require')
+      if (command.method === 'schedule.history') {
+        expect(leaf.stdout).toContain('Internal Mote Threads and direct Session inputs use recorded-inputs')
+        expect(leaf.stdout).toContain('Published Mote assignments use recorded-publications')
+      }
     }
     const guide = await run(['schedule', '--skill'])
     expect(guide.code, guide.stderr).toBe(0)
     expect(guide.stdout).toContain('The scheduler owns schedule identity')
     expect(guide.stdout).toContain('amux schedule list --self')
     expect(guide.stdout).toContain('amux schedule --help')
+    expect(guide.stdout).toContain('recorded-publications')
+    expect(guide.stdout).toContain('threadId')
     // Help is available offline and does not create state or start a service.
     expect(await readdir(root)).toEqual([])
   })
