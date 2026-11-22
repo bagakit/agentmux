@@ -33,7 +33,7 @@ export type NotebookChange =
   | { kind: 'archive' | 'restore' | 'follow' | 'unfollow'; noteId: string }
   | { kind: 'source'; noteId: string; source: NoteSource }
   | { kind: 'organize'; noteId: string; topic: { spaceId: string; topicId?: string } }
-  | { kind: 'relocate'; noteId: string; resource: NoteResource; from?: NoteResource }
+  | { kind: 'relocate'; noteId: string; resource: NoteResource; from?: NoteResource; external?: { libraryId: string; revision: string } }
 export type NotebookWrite = { expectedRevision: number; operationId: string; change: NotebookChange }
 export type NotebookState = { schemaVersion: 1; revision: number; notebooks: Record<string, Notebook>;
   pages: Record<string, NotebookPage>; trail: NoteTrailEvent[];
@@ -161,7 +161,7 @@ export function applyNotebookFileRelocations(state: NotebookState, rows: readonl
 }
 function applyNotebookChangeOwned(state: NotebookState, input: NotebookWrite, recordedBy: NotebookActor, at: number, validate: boolean): NotebookState {
   object(input, ['operationId', 'expectedRevision', 'change'])
-  const fields: Record<string, readonly string[]> = { create: ['notebookId', 'name', 'workface'], rename: ['notebookId', 'name'], delete: ['notebookId'], bind: ['notebookId', 'workface'], register: ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'journalDay', 'source'], move: ['noteId', 'notebookId', 'parentNoteId'], 'rename-page': ['noteId', 'title'], archive: ['noteId'], restore: ['noteId'], follow: ['noteId'], unfollow: ['noteId'], source: ['noteId', 'source'], organize: ['noteId', 'topic'], relocate: ['noteId', 'resource', 'from'] }
+  const fields: Record<string, readonly string[]> = { create: ['notebookId', 'name', 'workface'], rename: ['notebookId', 'name'], delete: ['notebookId'], bind: ['notebookId', 'workface'], register: ['noteId', 'notebookId', 'parentNoteId', 'title', 'resource', 'workface', 'journalDay', 'source'], move: ['noteId', 'notebookId', 'parentNoteId'], 'rename-page': ['noteId', 'title'], archive: ['noteId'], restore: ['noteId'], follow: ['noteId'], unfollow: ['noteId'], source: ['noteId', 'source'], organize: ['noteId', 'topic'], relocate: ['noteId', 'resource', 'from', 'external'] }
   const changeKind = object(input.change).kind
   if (!Object.hasOwn(fields, changeKind)) invalid('Unknown Notebook action. Original knowledge is kept.')
   object(input.change, ['kind', ...fields[changeKind]!])
@@ -234,7 +234,21 @@ function applyNotebookChangeOwned(state: NotebookState, input: NotebookWrite, re
     }
     case 'source': {const p=getPage(change.noteId),added=source(change.source),old=p.sources.find(s=>s.sourceId===added.sourceId);if(old){if(notebookFingerprint(old)!==notebookFingerprint(added))invalid('The original source identity cannot be overwritten.');break}const before=location(p);p.sources.push(added);event(p,'source-added',before,{source:added});break}
     case 'organize': {const p=getPage(change.noteId),added=topic(change.topic);if(!p.topics.some(t=>t.spaceId===added.spaceId)){const before=location(p);p.topics.push(added);event(p,'organized',before,{topic:added})}break}
-    case 'relocate': {const p=getPage(change.noteId),before=location(p);if(change.from && notebookFingerprint(p.resource)!==notebookFingerprint(resource(change.from)))invalid('The Note resource changed after this file operation. Its current reference is kept; inspect the original move before retrying.');const target=resource(change.resource);if(notebookFingerprint(p.resource)===notebookFingerprint(target))break;p.resource=target;event(p,'relocated',before);break}
+    case 'relocate': {
+      const p = getPage(change.noteId), before = location(p), target = resource(change.resource)
+      if (change.external !== undefined) {
+        const evidence = object(change.external, ['libraryId', 'revision'])
+        if (!change.from || !isNotebookAddressId(evidence.libraryId) || typeof evidence.revision !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(evidence.revision))
+          invalid('An external relocation requires the old resource, original library and observed file revision.')
+      }
+      if (change.from && notebookFingerprint(p.resource) !== notebookFingerprint(resource(change.from)))
+        invalid('The Note resource changed after this file operation. Inspect its original move.')
+      if (notebookFingerprint(p.resource) === notebookFingerprint(target)) break
+      if (p.workface && p.resource.workspaceId !== target.workspaceId) delete p.workface
+      p.resource = target
+      event(p, 'relocated', before)
+      break
+    }
     default: invalid('Unknown Notebook action. Original knowledge is kept.')
   }
   next.operations[operationId]={fingerprint,actor:recorded};next.revision=state.revision+1

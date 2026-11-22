@@ -3882,12 +3882,14 @@ export class AgentMuxRpcService {
       case 'notebook.graph': {
         const input = parseNotebookObservationParams(p)
         if (!this.ports.notebookObservation) throw new AgentMuxError('The original Host Note graph reader is unavailable. Directory and Agent capabilities remain available; retry this observation when the Host reconnects.', 'CONTROL_UNAVAILABLE')
-        result = await this.ports.notebookObservation.graph(await this.notebooks.read(), input, context.signal ? { signal: context.signal } : undefined); break
+        const { state, libraryId } = await this.notebooks.readLibrary()
+        result = await this.ports.notebookObservation.graph(state, input, { ...(context.signal ? { signal: context.signal } : {}), ...(libraryId ? { libraryId } : {}) }); break
       }
       case 'notebook.resolve': {
         const input = parseNotebookResolveParams(p)
         if (!this.ports.notebookObservation) throw new AgentMuxError('The original Host Note resolver is unavailable. Editing and Agents remain available; retry this observation after reconnecting.', 'CONTROL_UNAVAILABLE')
-        result = await this.ports.notebookObservation.resolve(await this.notebooks.read(), input, context.signal ? { signal: context.signal } : undefined); break
+        const { state, libraryId } = await this.notebooks.readLibrary()
+        result = await this.ports.notebookObservation.resolve(state, input, { ...(context.signal ? { signal: context.signal } : {}), ...(libraryId ? { libraryId } : {}) }); break
       }
       case 'notebook.apply': {
         const actor:import('./notebook-catalog.js').NotebookActor|undefined=caller?{kind:'agent',id:caller.agentSessionId}:context.principal?{kind:context.principal.kind,id:context.principal.id}:undefined

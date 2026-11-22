@@ -100,7 +100,7 @@ import { isDemandStoreError, parseDemandDispatchIntent, sameDemandDispatchIntent
 import { resolveGoalsPreferences } from '@agentmux/host/goals-preferences'
 import { assertGoalPmoIntent, goalPmoOperation, type GoalPmoIntent } from '@agentmux/host/goal-pmo-origin'
 import { NotesStorageOwner } from './notes-storage-owner.js'
-import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
+import { NOTES_WORKSPACE_ID, selectedNoteRecoveryRoots } from '@agentmux/host/notes-library'
 import { DeliveryAttemptStore, parseDeliveryAttempt, type DeliveryAttempt } from '@agentmux/core'
 import { SpaceObjectImages } from './space-object-images.js'
 import type { SpaceObjectImageTarget, ObjectAvatarInput, ObjectAvatarRef } from '@agentmux/host/object-avatars'
@@ -1383,7 +1383,9 @@ export async function registerIpc(args: {
     const current = config.workspaces.find(item => item.id === resource.workspaceId)
     return current?.hostId === resource.hostId && current.path === resource.workspacePath ? { ...current } : undefined
   }
-  const notebookStore: AgentMuxNotebookStore = new AgentMuxNotebookStore(undefined, notesStorageOwner.storage, { title: {
+  const notebookStore: AgentMuxNotebookStore = new AgentMuxNotebookStore(undefined, notesStorageOwner.storage, {
+    verifyExternalRelocation: (snapshot, change, phase) => notebookObservation.owner.verifyExternalRelocation(snapshot, change, phase),
+    title: {
     inspect: operationId => noteTitleWriter.inspect(operationId),
     write: intent => {
       const original = titleWorkspace(intent.resource)
@@ -1397,7 +1399,9 @@ export async function registerIpc(args: {
     }
   } })
   const noteTitleWriter: NoteTitleFileWriter = new NoteTitleFileWriter(files, notebookStore)
-  const notebookObservation = createNotebookObservationServices(notebookStore, { files, workspace: id => config.workspaces.find(item => item.id === id) }, () => notesStorageReady)
+  const notebookObservation = createNotebookObservationServices(notebookStore, { files, workspace: id => config.workspaces.find(item => item.id === id),
+    recoveryRoots: libraryId => selectedNoteRecoveryRoots(libraryId, config.notes?.recoveryRoots)
+  }, () => notesStorageReady)
   const noteFileWriter = new NoteFileWriter(files, { state: async () => { await notesStorageReady; return notebookStore.read() }, owner: notebookObservation.owner }, notebookStore)
   let noteSharedBlocks: NoteSharedBlockOwner
   const publicFiles = new FileReadOwner<WorkspaceRecord>({ share: { share: (input, context) => noteSharedBlocks.share(input, context), undoShare: (input, context) => noteSharedBlocks.undoShare(input, context), inspectShare: (input, context) => noteSharedBlocks.inspectShare(input, context) }, files: { writeBytes: (owner, input) => notesStorageOwner.write(owner, input, actual => files.writeBytes(actual, input)), writeSharedUndo: (owner, input, context, action, transferred) => notesStorageOwner.write(owner, input, actual => noteFileWriter.writeSharedUndo(actual, input, context, action, transferred)), createShared: (owner, input, context, source) => notesStorageOwner.write(owner, input, actual => noteFileWriter.createShared(actual, input, context, source)), read: noteFileWriter.read.bind(noteFileWriter), listFiles: files.listFiles.bind(files), readDirectory: files.readDirectory.bind(files), history: noteFileWriter.history.bind(noteFileWriter), restore: (owner, input, context) => notesStorageOwner.write(owner, input, actual => noteFileWriter.restore(actual, input, context)), undo: (owner, input, context) => notesStorageOwner.write(owner, input, actual => noteFileWriter.undo(actual, input, context)), write: (owner, input, context) => notesStorageOwner.write(owner, input, actual => noteFileWriter.write(actual, input, context)) }, topicForDirectory: (workspace, directory) => args.scratchTopics.readForDirectory(workspace, directory), workspace: id => config.workspaces.find(item => item.id === id),

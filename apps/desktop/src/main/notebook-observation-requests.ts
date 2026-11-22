@@ -28,13 +28,13 @@ function requestId(value: unknown): string {
 /** Only pending read resources live here. Cancel never writes Note, catalog, layout or Agent state. */
 export class NotebookObservationRequests {
   private readonly senders = new Map<NotebookObservationSender, SenderJobs>()
-  constructor(private readonly store: Pick<AgentMuxNotebookStore, 'read' | 'readLibrary'>, private readonly owner: NotebookObservationPort,
+  constructor(private readonly store: Pick<AgentMuxNotebookStore, 'readLibrary'>, private readonly owner: NotebookObservationPort,
     private readonly ready: () => Promise<unknown> = async () => {}) {}
   resolve(sender: NotebookObservationSender, input: unknown): Promise<NotebookResolveResult> {
     const original = request(input, ['requestId', 'params']), params = parseNotebookResolveParams(original.params)
     return this.read(sender, requestId(original.requestId), async signal => {
-      const catalog = await this.store.read(); signal.throwIfAborted()
-      const result = parseNotebookResolveResult(await this.owner.resolve(catalog, params, { signal }), params)
+      const { state: catalog, libraryId } = await this.store.readLibrary(); signal.throwIfAborted()
+      const result = parseNotebookResolveResult(await this.owner.resolve(catalog, params, { signal, ...(libraryId ? { libraryId } : {}) }), params)
       if (result.catalogRevision !== catalog.revision || result.candidates.some(candidate => {
         const page = catalog.pages[candidate.noteId]
         return !page || candidate.title !== page.title || candidate.notebookId !== page.notebookId || notebookFingerprint(candidate.resource) !== notebookFingerprint(page.resource)
@@ -46,9 +46,9 @@ export class NotebookObservationRequests {
   graph(sender: NotebookObservationSender, input: unknown): Promise<NotebookGraphSnapshot> {
     const original = request(input, ['requestId', 'params']), params = parseNotebookObservationParams(original.params)
     return this.read(sender, requestId(original.requestId), async signal => {
-      const catalog = await this.store.read()
+      const { state: catalog, libraryId } = await this.store.readLibrary()
       signal.throwIfAborted()
-      const graph = await this.owner.graph(catalog, params, { signal })
+      const graph = await this.owner.graph(catalog, params, { signal, ...(libraryId ? { libraryId } : {}) })
       return parseNotebookGraphSnapshot({ catalog, graph }, params)
     })
   }
@@ -102,7 +102,7 @@ export class NotebookObservationRequests {
 }
 
 /** Production creates exactly one semantic file reader for public RPC and GUI readers. */
-export function createNotebookObservationServices(store: Pick<AgentMuxNotebookStore, 'read' | 'readLibrary'> & Partial<Pick<AgentMuxNotebookStore, 'readProvenance'>>,
+export function createNotebookObservationServices(store: Pick<AgentMuxNotebookStore, 'readLibrary'> & Partial<Pick<AgentMuxNotebookStore, 'readProvenance'>>,
   ports: ConstructorParameters<typeof NotebookObservationOwner>[0], ready?: () => Promise<unknown>) {
   const owner = new NotebookObservationOwner({ ...ports, ...(store.readProvenance ? { metadata: { readProvenance: store.readProvenance.bind(store) } } : {}) })
   return { owner, requests: new NotebookObservationRequests(store, owner, ready) }

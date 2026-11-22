@@ -12,7 +12,7 @@ export type NoteBlockForwarding = { blockId: string; includeBlockId: string; not
 
 /** Original file observations, never another Note body or relationship store. */
 export type NoteContentObservation = { noteId: string; resource: NoteResource; libraryId?: string | null; kind?: 'shared-block'; fileIdentity?: 'confirmed' | 'unknown' | 'ambiguous' } & (
-  | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot; relocatedFrom?: NoteResource }
+  | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot; relocatedFrom?: NoteResource; relocationRoot?: NoteResource }
   | { status: 'missing' | 'unknown' | 'invalid' | 'identity-mismatch'; message: string; revision?: string; actualNoteId?: string })
 export type NoteContentMetadata = NoteContentObservation extends infer O ? O extends NoteContentObservation ? Omit<O, 'content' | 'noteProvenance' | 'libraryId'> : never : never
 export type NotebookGraphParams = { notebookId?: string; noteId?: string; maxBytes?: number }
@@ -37,11 +37,12 @@ export type NotebookGraph = {
   references: NoteGraphReference[]
   recallCards?: RecallCardOccurrence[]
 }
+export type NotebookReadOptions = { signal?: AbortSignal; libraryId?: string }
 export type NotebookObservationPort = {
   scan?(params: import('./note-corpus.js').NoteCorpusParams, options?: { signal?: AbortSignal }): Promise<import('./note-corpus.js').NoteCorpusResult>
-  resolve(state: NotebookState, params: NotebookResolveParams, options?: { signal?: AbortSignal }): Promise<NotebookResolveResult>
-  content(state: NotebookState, noteId: string, options?: { maxBytes?: number; signal?: AbortSignal }): Promise<NoteContentObservation>
-  graph(state: NotebookState, params: NotebookGraphParams, options?: { signal?: AbortSignal }): Promise<NotebookGraph>
+  resolve(state: NotebookState, params: NotebookResolveParams, options?: NotebookReadOptions): Promise<NotebookResolveResult>
+  content(state: NotebookState, noteId: string, options?: NotebookReadOptions & { maxBytes?: number }): Promise<NoteContentObservation>
+  graph(state: NotebookState, params: NotebookGraphParams, options?: NotebookReadOptions): Promise<NotebookGraph>
 }
 /** Explicit saved forwarding declarations never create virtual host content nodes. */
 export function resolveObservedNoteBlock(sources: readonly { noteId: string; actualNoteId?: string; status: string; blockIds?: readonly string[]; blockForwardings?: readonly NoteBlockForwarding[]; kind?: 'shared-block'; fileIdentity?: 'confirmed' | 'unknown' | 'ambiguous' }[], target: NoteGraphEndpoint): { status: 'resolved'; target: NoteGraphEndpoint } | { status: 'ambiguous' | 'missing' | 'unknown' } {
@@ -69,6 +70,11 @@ export function resolveObservedNoteBlock(sources: readonly { noteId: string; act
 }
 const sameNoteWorkspace = (a: NoteResource, b: NoteResource): boolean =>
   a.hostId === b.hostId && a.workspaceId === b.workspaceId && a.workspacePath === b.workspacePath
+const withinNoteRoot = (file: NoteResource, root: NoteResource): boolean =>
+  sameNoteWorkspace(file, root) && (root.path === '.' || file.path.startsWith(root.path + '/'))
+const validRelocation = (file: NoteResource, from: NoteResource, root?: NoteResource): boolean =>
+  noteProvenanceResourceKey(file) !== noteProvenanceResourceKey(from) &&
+  (root ? withinNoteRoot(file, root) : sameNoteWorkspace(file, from))
 
 /** Validate a content receipt against the exact catalog used for the read. */
 export function noteContentInCatalogScope(state: NotebookState, observation: NoteContentMetadata): boolean {
@@ -76,7 +82,7 @@ export function noteContentInCatalogScope(state: NotebookState, observation: Not
   if (observation.status === 'read' && observation.relocatedFrom) {
     const target = noteProvenanceResourceKey(observation.resource)
     return Boolean(page && noteProvenanceResourceKey(page.resource) === noteProvenanceResourceKey(observation.relocatedFrom) &&
-      sameNoteWorkspace(page.resource, observation.resource) && page.resource.path !== observation.resource.path &&
+      validRelocation(observation.resource, page.resource, observation.relocationRoot) &&
       !Object.values(state.pages).some(other => other.noteId !== page.noteId && noteProvenanceResourceKey(other.resource) === target))
   }
   if (page) return noteProvenanceResourceKey(page.resource) === noteProvenanceResourceKey(observation.resource)
@@ -92,7 +98,9 @@ export async function observeNotebookLibraryContent(snapshot: NotebookLibrarySna
   noteId: string, options?: { libraryId?: string; maxBytes?: number; signal?: AbortSignal }): Promise<NoteContentObservation> {
   requireNotebookLibrary(snapshot, options?.libraryId)
   options?.signal?.throwIfAborted()
-  const body = parseNoteContentObservation(await owner.content(snapshot.state, noteId, options))
+  const body = parseNoteContentObservation(await owner.content(snapshot.state, noteId, {
+    ...options, ...(snapshot.libraryId ? { libraryId: snapshot.libraryId } : {})
+  }))
   if (body.noteId !== noteId || !noteContentInCatalogScope(snapshot.state, body) ||
       body.libraryId !== undefined && body.libraryId !== snapshot.libraryId)
     throw new AgentMuxError('The original reader returned another Notes library, Note or resource.', 'CONTROL_PROTOCOL_ERROR')
@@ -133,15 +141,17 @@ export function parseNoteContentObservation(value: unknown, includeContent = tru
   return protocolResult(() => validateNoteContentObservation(value, includeContent))
 }
 function validateNoteContentObservation(value: unknown, includeContent: boolean): NoteContentObservation | NoteContentMetadata {
-  const p = object(value, ['noteId', 'resource', 'libraryId', 'kind', 'fileIdentity', 'status', 'revision', 'content', 'actualNoteId', 'blockIds', 'blockForwardings', 'unanchoredBlockCount', 'noteProvenance', 'message', 'relocatedFrom'])
+  const p = object(value, ['noteId', 'resource', 'libraryId', 'kind', 'fileIdentity', 'status', 'revision', 'content', 'actualNoteId', 'blockIds', 'blockForwardings', 'unanchoredBlockCount', 'noteProvenance', 'message', 'relocatedFrom', 'relocationRoot'])
   id(p.noteId); const observedResource = resource(p.resource)
   if (p.kind !== undefined && p.kind !== 'shared-block') bad('The original Note content kind is invalid.')
   if (p.libraryId !== undefined && (!includeContent || p.libraryId !== null && !isNotebookAddressId(p.libraryId))) bad('The original Notes library observation is invalid.')
   if (p.fileIdentity !== undefined && (p.kind !== 'shared-block' || p.status !== 'read' || typeof p.fileIdentity !== 'string' || !['confirmed','unknown','ambiguous'].includes(p.fileIdentity))) bad('The shared file identity observation is invalid.')
+  if (p.relocationRoot !== undefined && p.relocatedFrom === undefined) bad('A relocation root needs the registered Note resource.')
   if (p.relocatedFrom !== undefined) {
     const from = resource(p.relocatedFrom)
+    const root = p.relocationRoot === undefined ? undefined : resource(p.relocationRoot)
     const header = typeof p.content === 'string' ? readNoteMarkdownHeader(p.content) : null
-    if (p.status !== 'read' || from.path === observedResource.path || !sameNoteWorkspace(from, observedResource) ||
+    if (p.status !== 'read' || !validRelocation(observedResource, from, root) ||
         includeContent && (header?.status !== 'valid' || header.noteId !== p.noteId)) bad('The relocated content must confirm the same original Note and Workspace.')
   }
   if (p.status === 'read') {

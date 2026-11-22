@@ -12,9 +12,11 @@ export function createHostWorkspaceResources(configurationPath: string, spatial?
   async function read() {
     const workspaces: Array<WorkspaceRecord & { name: string }> = [], issues: Array<{ code: string; message: string }> = []
     let complete = true
+    let noteRecoveryRoots: unknown
     try {
       const raw = await readOriginalMoteConfiguration(configurationPath)
       if (!object(raw) || !Array.isArray(raw.workspaces)) throw Error('The original Workspace configuration is unreadable.')
+      if (object(raw.notes)) noteRecoveryRoots = raw.notes.recoveryRoots
       for (const value of raw.workspaces) {
         if (!object(value) || ![value.id, value.hostId, value.path].every(item => typeof item === 'string' && item !== '') || value.repoPath !== undefined && typeof value.repoPath !== 'string') {
           complete = false; issues.push({ code: 'SPACE_RESOURCE_UNAVAILABLE', message: 'An original configured Workspace is unreadable; its input is retained.' }); continue
@@ -44,7 +46,7 @@ export function createHostWorkspaceResources(configurationPath: string, spatial?
         }
       }
     } catch (cause) { complete = false; issues.push({ code: 'SPACE_RESOURCE_UNAVAILABLE', message: cause instanceof Error ? cause.message : String(cause) }) }
-    return { workspaces, complete, issues }
+    return { workspaces, complete, issues, ...(noteRecoveryRoots === undefined ? {} : { noteRecoveryRoots }) }
   }
   async function folder(workspaceId: string): Promise<FolderSpaceResource> {
     const current = await read(), matches = current.workspaces.filter(value => value.id === workspaceId && !value.closeout)

@@ -17,6 +17,7 @@ import { FileDeleteHistory } from './file-delete-history.js'
 import { NoteFileWriter } from './note-file-writer.js'
 import { NoteTitleFileWriter } from './note-title-file-writer.js'
 import { NotebookObservationOwner } from './notebook-observation-owner.js'
+import { selectedNoteRecoveryRoots } from './notes-library.js'
 import { NoteSharedBlockOwner } from './note-shared-block-owner.js'
 import { NoteSharedUndoOwner } from './note-shared-undo-owner.js'
 import { NoteSharedFileDeleteOwner } from './note-shared-file-delete-owner.js'
@@ -65,7 +66,9 @@ export function createHostContent(options: {
     writeBytes: (workspace, input) => ordinary.writeBytes(local(workspace), input),
     deleteExact: (workspace, input) => ordinary.deleteExact(local(workspace), input)
   }
-  const notebookStore: AgentMuxNotebookStore = new AgentMuxNotebookStore(undefined, storage, { title: {
+  const notebookStore: AgentMuxNotebookStore = new AgentMuxNotebookStore(undefined, storage, {
+    verifyExternalRelocation: async (snapshot, change, phase) => (await owners()).observation.verifyExternalRelocation(snapshot, change, phase),
+    title: {
     inspect: operationId => titleWriter.inspect(operationId),
     write: async intent => {
       const owner = await titleWorkspace(intent.resource)
@@ -106,7 +109,8 @@ export function createHostContent(options: {
     // One original metadata observation per operation, never a competing configuration owner.
     const current = await configuration()
     const workspace = (id: string) => { const matches = current.workspaces.filter(item => item.id === id); return matches.length === 1 ? matches[0] : undefined }
-    const observation = new NotebookObservationOwner({ files, workspace, metadata: notebookStore })
+    const observation = new NotebookObservationOwner({ files, workspace, metadata: notebookStore,
+      recoveryRoots: libraryId => selectedNoteRecoveryRoots(libraryId, current.noteRecoveryRoots) })
     const writer = new NoteFileWriter(files, { state: () => notebookStore.read(), owner: observation }, notebookStore)
     const guarded = <T>(owner: WorkspaceRecord, input: { path: string }, save: (workspace: WorkspaceRecord) => Promise<T>) => writeOriginalNoteResource(storage, owner, input, save)
     let shared: NoteSharedBlockOwner
