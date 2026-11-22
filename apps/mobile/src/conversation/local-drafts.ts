@@ -98,7 +98,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   const textEdits = new Map<string, { bucket: 'drafts' | 'moteTextSources'; key: string; intent: object; acknowledged: number }>()
   try {
     if (snapshot.issue) {
-      state.canSave = false
+      state.canSave = owner.canRetrySave()
       state.notice = '暂时读不到这台手机上的草稿，已存的记录尚未覆盖。当前草稿和未确认输入都还在，可以继续编辑和复制，恢复设备存储后再保存当前工作面。'
     }
     {

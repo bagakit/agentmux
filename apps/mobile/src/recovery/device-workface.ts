@@ -376,6 +376,7 @@ export class DeviceWorkfaceStore {
   private value = emptyDeviceWorkface()
   private lastRaw: string | null | undefined
   private issue: string | null = null
+  private readUnavailable = false
   private temporary = false
   private writeUnavailable = false
   recordIdentity(): string | null { this.refresh(); return this.value.recordId ?? null }
@@ -383,11 +384,24 @@ export class DeviceWorkfaceStore {
   snapshotIdentity(): { recordId: string | null; host: DeviceWorkface['host'] } {
     this.refresh(); return { recordId: this.value.recordId ?? null, host: this.value.host ? { ...this.value.host } : null }
   }
-  canRetrySave(): boolean { return this.issue === null || this.writeUnavailable }
+  canRetrySave(): boolean { return this.issue === null || this.writeUnavailable || this.readUnavailable && this.lastRaw !== undefined }
   constructor(private readonly storage: () => DeviceStorage) { this.refresh() }
   private refresh(): void {
+    let raw: string | null
     try {
-      const raw = this.storage().getItem(DEVICE_WORKFACE_KEY)
+      raw = this.storage().getItem(DEVICE_WORKFACE_KEY)
+    } catch {
+      if (!this.issue) {
+        this.readUnavailable = true
+        this.issue = '暂时读不到这台手机上的工作面记录，已存的记录尚未覆盖。请恢复设备存储后重试读取。'
+      }
+      return
+    }
+    if (this.readUnavailable) {
+      this.readUnavailable = false
+      this.issue = null
+    }
+    try {
       if (raw === this.lastRaw) return
       this.lastRaw = raw
       if (this.temporary && this.pending.length > 0 && this.issue === null) {
@@ -482,7 +496,7 @@ export class DeviceWorkfaceStore {
     const bytes = JSON.stringify(parseDeviceWorkface(value))
     if (new TextEncoder().encode(bytes).byteLength > MAX_BYTES) throw invalid()
     this.storage().setItem(DEVICE_WORKFACE_KEY, bytes)
-    this.lastRaw = bytes; this.issue = null; this.writeUnavailable = false
+    this.lastRaw = bytes; this.issue = null; this.readUnavailable = false; this.writeUnavailable = false
   }
   private exclusive<T>(action: () => T, signal?: AbortSignal): Promise<T> {
     // setItem is atomic; a read/modify/write is not. All writers share this lock.
