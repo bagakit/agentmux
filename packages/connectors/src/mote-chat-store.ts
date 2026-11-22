@@ -27,7 +27,7 @@ export type MoteChatGenerationRow = {
   grant: ConnectionGrant | null
 }
 export type MoteChatReplySource = Pick<ConnectionIngressMessage, 'ingressId' | 'application' | 'actor' | 'externalConversationId' | 'externalMessageId'> & { input: NonNullable<ConnectionIngressMessage['input']> }
-export type MoteChatReplyRecord = { source: MoteChatReplySource; proof: Pick<import('@agentmux/core').AgentInputSubmissionReceipt, 'key' | 'status'>; payloads: Array<Extract<import('./publication-store.js').PublicationPayload, { kind: 'speech' }>> }
+export type MoteChatReplyRecord = { source: MoteChatReplySource; proof: Pick<import('@agentmux/core').AgentInputSubmissionReceipt, 'key' | 'status'>; address?: import('./publication-store.js').PublicationAddress; payloads: Array<Extract<import('./publication-store.js').PublicationPayload, { kind: 'speech' }>> }
 export type MoteChatPersonRow = { key: string; spaceId: string; person: MoteChatPerson }
 type MoteChatAdmissionSource = { ingressId: string; application: ConnectionApplication; externalMessageId: string; actor: ConnectionActor; externalConversationId: string }
 export type MoteChatMainAdmission = MoteChatAdmissionSource & { kind: 'main'; target: MoteChatConfiguration['target']; identity: MoteDialogueIdentity; roleRevision: string; reference: MoteDefaultConversation; binding: RoomBinding; grant: ConnectionGrant }

@@ -6,7 +6,8 @@ import { discordQuestionComponents } from './actions.js'
 import { createHash } from 'node:crypto'
 import { publicationReplyText } from '../../publication-reply-text.js'
 import { discordQueryReactions, discordQueryReaction } from './reaction.js'
-export const DISCORD_PUBLICATION = { adapterId: 'discord', renderVersion: 'discord-components-v1', fragmentBytes: 1900, directResources: true, permissionActions: true, questionActions: true, replyMetadata: true, queryFeedback: true, queryReactions: discordQueryReactions } as const
+export const DISCORD_PUBLICATION = { adapterId: 'discord', renderVersion: 'discord-components-v1', fragmentBytes: 1900, directResources: true, permissionActions: true, questionActions: true, replyMetadata: true,
+  replyAddress: { acceptsMention: (userId: string) => /^\d{1,20}$/u.test(userId) }, queryFeedback: true, queryReactions: discordQueryReactions } as const
 export const discordNonce = (operationId: string): string => createHash('sha256').update(operationId).digest('base64url').slice(0, 25)
 export function prepareDiscordPublication(operation: Readonly<PublicationOperation>): PreparedPublication {
   const channel = discordId(operation.target.externalConversationId), mapping = operation.mapping
@@ -60,7 +61,9 @@ export function prepareDiscordPublication(operation: Readonly<PublicationOperati
     p.kind === 'speech' && p.phase === 'final' ? 'Reply' : p.kind === 'speech' && p.phase === 'progress' ? 'Progress' : undefined].filter(Boolean).join(' · ')
     : relayTitle ?? (p.kind === 'speech' && p.phase === 'final' ? 'Agent reply'
     : 'phase' in p && p.phase === 'progress' ? p.kind === 'speech' ? 'Agent progress' : 'Progress' : undefined)
-  const content = (heading ? `**${heading}**\n` : '') + text
+  const address = p.kind === 'speech' && !mapping ? operation.address : undefined
+  const mention = address?.mentionUserId ? discordId(address.mentionUserId) : undefined
+  const content = (heading ? `**${heading}**\n` : '') + (mention ? `<@${mention}>\n` : '') + text
   if (content.length > 4000 && (p.kind === 'question' || p.kind === 'permission' && p.disclosure === 'shared')) {
     const file = publicationResourceDescriptor(operation, 'public-interaction-text')
     const payloadJson = JSON.stringify({ flags: 32768, components: [{ type: 17, components: [
@@ -71,6 +74,8 @@ export function prepareDiscordPublication(operation: Readonly<PublicationOperati
   const footer = p.kind === 'speech' && p.replyMetadata ? publicationReplyText(p.replyMetadata) : ''
   const components = [{ type: 17, ...(human ? { accent_color: 0x2e8b57 } : {}), components: [{ type: 10, content },
     ...(inputStatus ? [{ type: 10, content: inputStatus }] : []), ...(footer ? [{ type: 14, spacing: 1 }, { type: 10, content: '-# ' + footer }] : []), ...buttons] }]
-  const body = JSON.stringify({ flags: 32768, components, allowed_mentions: { parse: [] }, ...(!mapping ? { nonce: discordNonce(operation.operationId), enforce_nonce: true } : {}) })
-  return { adapterId: DISCORD_PUBLICATION.adapterId, renderVersion: DISCORD_PUBLICATION.renderVersion, requestKey: operation.operationId, request: { method: mapping ? 'PATCH' : 'POST', path, body, contentType: 'application/json' } }
+  const body = JSON.stringify({ flags: 32768, components, allowed_mentions: mention ? { users: [mention], replied_user: false } : { parse: [], ...(address ? { replied_user: false } : {}) },
+    ...(address ? { message_reference: { type: 0, message_id: discordId(address.replyToMessageId), channel_id: discordId(operation.target.externalConversationId), fail_if_not_exists: true } } : {}),
+    ...(!mapping ? { nonce: discordNonce(operation.operationId), enforce_nonce: true } : {}) })
+  return { adapterId: DISCORD_PUBLICATION.adapterId, renderVersion: DISCORD_PUBLICATION.renderVersion, requestKey: operation.operationId, ...(address ? { address } : {}), request: { method: mapping ? 'PATCH' : 'POST', path, body, contentType: 'application/json' } }
 }

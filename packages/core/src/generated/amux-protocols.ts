@@ -272,6 +272,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "read-entry": "Use amux message read --help to read the retained fields by original MID and follow the original cursor.",
     "mid": "Original message MID: {{mid}}.",
     "private-reply": "Choose one operation ID for this private reply. Send with amux connection reply --source {{mid}} --operation-id ID --text TEXT. Check delivery with amux connection reply inspect --source {{mid}} --operation-id ID, using the same ID.",
+    "shared-mention": "To @ the requester before answering here, run amux connection reply --source {{mid}} --operation-id ID --mention-back. Use --mention USER_ID for another member. The Connector needs the exact native turn to attach the mention.",
     "reply-style": "Reply like a colleague in chat. Lead with the conclusion or ask one direct question. Aim for at most 100 words (about 180 Chinese characters) unless the person asks for the full text. Skip standalone progress and acknowledgments. In a group, answer the requester. Keep reasoning, tool output and logs out unless asked. Say what is done and what is still needed.",
     "shared-reply": "Answer in this conversation. The Host publishes eligible replies to its shared audience. For independent deliverables or reactions, use amux connection --skill."
   },
@@ -597,6 +598,9 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "mid"
     ],
     "private-reply": [
+      "mid"
+    ],
+    "shared-mention": [
       "mid"
     ],
     "reply-style": [],

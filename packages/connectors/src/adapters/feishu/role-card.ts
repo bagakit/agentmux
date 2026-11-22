@@ -16,6 +16,7 @@ export type FeishuRoleCardOptions = {
   /** Qualified original A2A association, never inferred from speaker text. */
   incoming?: boolean
   status?: string
+  mentionUserId?: string
   replyMetadata?: ReplyPublicationMetadata
 }
 const roles: Record<FeishuRoleSpeaker['kind'], string> = {
@@ -47,6 +48,7 @@ export function feishuRoleCard(text: string, speaker: Readonly<FeishuRoleSpeaker
   }
   const purpose = options.incoming ? '→ this conversation' : options.phase === 'final' ? 'Reply' : options.phase === 'progress' ? 'Progress' : undefined
   body.elements.unshift(feishuSpeakerIdentity(speaker, purpose))
+  if (options.mentionUserId) body.elements.splice(1, 0, { tag: 'markdown', content: `<at id=${options.mentionUserId}></at>` })
   if (options.status) body.elements.push({ tag: 'div', text_size: 'notation',
     text: { tag: 'plain_text', content: options.status, text_size: 'notation', text_color: 'grey' } })
   if (options.fragment && options.fragment.count > 1) body.elements.push({ tag: 'div', text_size: 'notation',

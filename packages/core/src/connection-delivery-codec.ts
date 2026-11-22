@@ -32,11 +32,16 @@ function reason(value: unknown, queue = false): ConnectionDeliveryReason {
   if (!CONNECTION_DELIVERY_RECEIPT_REASONS.includes(value as ConnectionDeliveryReceiptReason) && !(queue && ['binding-revised', 'original-speech-withdrawn', 'outside-conversation-scope', 'private-content', 'public-content-unconfirmed', 'version-unavailable'].includes(String(value)))) fail()
   return value as ConnectionDeliveryReason
 }
+function address(value: unknown) {
+  const p = object(value, ['replyToMessageId', 'mentionUserId'])
+  if (p.replyToMessageId === undefined && p.mentionUserId === undefined) fail()
+  return { ...(p.replyToMessageId === undefined ? {} : { replyToMessageId: text(p.replyToMessageId) }), ...(p.mentionUserId === undefined ? {} : { mentionUserId: text(p.mentionUserId) }) }
+}
 function mapping(value: unknown): ConnectionDeliveryMapping {
-  const p = object(value, ['messageId', 'threadId', 'reactionId', 'nativeCard'])
+  const p = object(value, ['messageId', 'threadId', 'reactionId', 'nativeCard', 'address'])
   const card = p.nativeCard === undefined ? undefined : object(p.nativeCard, ['id', 'operationId'])
   if (card && p.reactionId !== undefined) fail()
-  return { messageId: text(p.messageId), ...(p.threadId === undefined ? {} : { threadId: text(p.threadId) }), ...(p.reactionId === undefined ? {} : { reactionId: text(p.reactionId) }), ...(card ? { nativeCard: { id: text(card.id), operationId: text(card.operationId) } } : {}) }
+  return { messageId: text(p.messageId), ...(p.threadId === undefined ? {} : { threadId: text(p.threadId) }), ...(p.reactionId === undefined ? {} : { reactionId: text(p.reactionId) }), ...(card ? { nativeCard: { id: text(card.id), operationId: text(card.operationId) } } : {}), ...(p.address === undefined ? {} : { address: address(p.address) }) }
 }
 function reference(value: unknown): import('./connection-delivery-contract.js').ConnectionDeliveryReference {
   const p = object(value, ['hostId', 'agentSessionId', 'source']), source = object(p.source, ['kind', 'providerId', 'nativeSessionId', 'recordId', 'runId', 'requestId', 'requestDigest', 'operationId', 'event', 'ingressId'])
@@ -127,11 +132,17 @@ export function parseConnectionDeliveryReceipt(value: unknown): ConnectionDelive
   return { state: p.state as 'unknown' | 'not-applied', reason: reason(p.reason) as ConnectionDeliveryReceiptReason }
 }
 export function parseConnectionDelivery(value: unknown): ConnectionDelivery {
-  const p = object(value, ['operationId', 'projectionId', 'sourceRevision', 'bindingId', 'bindingRevision', 'reference', 'target', 'effect', 'fragment', 'state', 'predecessorOperationId', 'mapping', 'reason', 'receipt', 'receiptObservedAt', 'event', 'relay', 'resourceUpload', 'queryFeedback', 'presentation', 'retrySource', 'lastContinuation', 'wait'])
+  const p = object(value, ['operationId', 'projectionId', 'sourceRevision', 'bindingId', 'bindingRevision', 'reference', 'target', 'effect', 'fragment', 'state', 'predecessorOperationId', 'mapping', 'reason', 'receipt', 'receiptObservedAt', 'event', 'relay', 'resourceUpload', 'queryFeedback', 'presentation', 'retrySource', 'lastContinuation', 'wait', 'address'])
   const target = object(p.target, ['connectionId', 'application', 'externalConversationId']), application = parseConnectionApplication(target.application), fragment = object(p.fragment, ['ordinal', 'count'])
   const ordinal = integer(fragment.ordinal, 0), count = integer(fragment.count, 0)
   if (p.effect !== 'upsert' && p.effect !== 'withdraw' || p.effect === 'upsert' && ordinal >= count || !CONNECTION_DELIVERY_STATES.includes(p.state as ConnectionDeliveryState)) fail()
   const mapped = p.mapping === undefined ? undefined : mapping(p.mapping), receipt = p.receipt === undefined ? undefined : parseConnectionDeliveryReceipt(p.receipt)
+  const requested = p.address === undefined ? undefined : address(p.address)
+  const originalAddress = requested && { ...requested, replyToMessageId: text(requested.replyToMessageId) }
+  if (originalAddress && (mapped?.address?.replyToMessageId !== undefined && mapped.address.replyToMessageId !== originalAddress.replyToMessageId ||
+    mapped?.address?.mentionUserId !== undefined && mapped.address.mentionUserId !== originalAddress.mentionUserId)) fail()
+  if (receipt?.state === 'confirmed' && (receipt.mapping.address?.replyToMessageId !== mapped?.address?.replyToMessageId ||
+    receipt.mapping.address?.mentionUserId !== mapped?.address?.mentionUserId)) fail()
   if (p.receiptObservedAt !== undefined && (receipt?.state !== 'confirmed' || !Number.isSafeInteger(p.receiptObservedAt) || Number(p.receiptObservedAt) < 0)) fail()
   const why = p.reason === undefined ? undefined : reason(p.reason, true)
   if (p.state === 'confirmed' && (!mapped || why !== undefined) || (p.state === 'unknown' || p.state === 'not-applied') && (why === undefined || !CONNECTION_DELIVERY_RECEIPT_REASONS.includes(why as ConnectionDeliveryReceiptReason))) fail()
@@ -186,6 +197,7 @@ export function parseConnectionDelivery(value: unknown): ConnectionDelivery {
   }
   return { operationId, projectionId: text(p.projectionId), sourceRevision: text(p.sourceRevision), bindingId: text(p.bindingId), bindingRevision: integer(p.bindingRevision, 1), reference: original,
     target: { connectionId: text(target.connectionId), application, externalConversationId: text(target.externalConversationId) }, effect: p.effect as ConnectionDelivery['effect'], fragment: { ordinal, count }, state: p.state as ConnectionDeliveryState,
+    ...(originalAddress ? { address: originalAddress } : {}),
     ...(predecessorOperationId === undefined ? {} : { predecessorOperationId }), ...(mapped === undefined ? {} : { mapping: mapped }), ...(why === undefined ? {} : { reason: why }), ...(receipt === undefined ? {} : { receipt }), ...(p.receiptObservedAt === undefined ? {} : { receiptObservedAt: p.receiptObservedAt as number }), ...(p.event === undefined ? {} : { event: event(p.event) }), ...(p.relay === undefined ? {} : { relay: relay(p.relay, original) }), ...(resourceUpload ? { resourceUpload } : {}), ...(queryFeedback ? { queryFeedback } : {}), ...(presentation ? { presentation } : {}), ...(retrySource ? { retrySource } : {}), ...(lastContinuation ? { lastContinuation } : {}), ...(wait ? { wait } : {}) }
 }
 export function parseConnectionDeliveryObservation(value: unknown): ConnectionDeliveryObservation {

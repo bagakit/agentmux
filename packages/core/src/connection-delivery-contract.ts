@@ -43,7 +43,8 @@ export type ConnectionDeliveryReference = MoteChatReplyDeliveryReference | Conve
 export type ConnectionDeliveryState = 'pending' | 'dispatching' | 'unknown' | 'confirmed' | 'not-applied' | 'cancelled' | 'superseded'
 export type ConnectionDeliveryReceiptReason = 'effect-unconfirmed' | 'platform-rejected' | 'adapter-unavailable' | 'platform-unavailable' | 'rate-limited' | 'thread-unavailable' | 'unsupported-format'
 export type ConnectionDeliveryReason = ConnectionDeliveryReceiptReason | 'binding-revised' | 'original-speech-withdrawn' | 'outside-conversation-scope' | 'private-content' | 'public-content-unconfirmed' | 'version-unavailable'
-export type ConnectionDeliveryMapping = { messageId: string; threadId?: string; reactionId?: string; nativeCard?: { id: string; operationId: string } }
+export type ConnectionMessageAddress = { replyToMessageId: string; mentionUserId?: string }
+export type ConnectionDeliveryMapping = { messageId: string; threadId?: string; reactionId?: string; nativeCard?: { id: string; operationId: string }; address?: Partial<ConnectionMessageAddress> }
 /** Original platform outcome remains separate from the operation's current queue fate. */
 export type ConnectionDeliveryReceipt =
   | { state: 'confirmed'; mapping: ConnectionDeliveryMapping }
@@ -67,6 +68,8 @@ export type ConnectionDelivery = {
   effect: 'upsert' | 'withdraw'
   fragment: { ordinal: number; count: number }
   state: ConnectionDeliveryState
+  /** Requested native effects. The mapping contains only effects the platform confirmed. */
+  address?: ConnectionMessageAddress
   predecessorOperationId?: string
   mapping?: ConnectionDeliveryMapping
   reason?: ConnectionDeliveryReason

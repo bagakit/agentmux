@@ -130,7 +130,8 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
       dispatch: async (...input) => (await discord()).publication.dispatch(...input), inspect: async (...input) => (await discord()).publication.inspect(...input) },
     roomDiscovery: {
       list: async (...input) => (await discord()).roomDiscovery.list(...input), search: async (...input) => (await discord()).roomDiscovery.search(...input),
-      get: async (...input) => (await discord()).roomDiscovery.get(...input), members: async (...input) => (await discord()).roomDiscovery.members(...input), createLink: async (...input) => (await discord()).roomDiscovery.createLink(...input)
+      get: async (...input) => (await discord()).roomDiscovery.get(...input), members: async (...input) => (await discord()).roomDiscovery.members(...input),
+      member: async (...input) => (await discord()).roomDiscovery.member!(...input), createLink: async (...input) => (await discord()).roomDiscovery.createLink(...input)
     },
     channelProfiles: {
       readActor: input => readDiscordActor(input),
@@ -162,7 +163,8 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
     publication: { ...TELEGRAM_PUBLICATION, supportedRenderVersions: [TELEGRAM_PUBLICATION.renderVersion], prepare: prepareTelegramPublication, rateLimitScopes: telegramRateLimitScopes,
       dispatch: async (...input) => (await telegram()).publication.dispatch(...input) },
     roomDiscovery: { list: async (...input) => (await telegram()).roomDiscovery.list(...input), search: async (...input) => (await telegram()).roomDiscovery.search(...input),
-      get: async (...input) => (await telegram()).roomDiscovery.get(...input), members: async (...input) => (await telegram()).roomDiscovery.members(...input), createLink: async (...input) => (await telegram()).roomDiscovery.createLink(...input) }
+      get: async (...input) => (await telegram()).roomDiscovery.get(...input), members: async (...input) => (await telegram()).roomDiscovery.members(...input),
+      member: async (...input) => (await telegram()).roomDiscovery.member!(...input), createLink: async (...input) => (await telegram()).roomDiscovery.createLink(...input) }
   }
   return [adapter, discordAdapter, telegramAdapter]
 }

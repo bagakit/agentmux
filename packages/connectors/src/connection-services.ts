@@ -10,6 +10,7 @@ import { RoomBindingHost, type RoomBindingHostOptions } from './room-binding.js'
 import { RoomProvisioningHost } from './room-provisioning.js'
 import { PublicationHost, type PublicationBindingsPort, type PublicationConversationPort } from './publication-host.js'
 import { PublicationStore } from './publication-store.js'
+import { sharedReplyPort } from './shared-reply.js'
 import { DurableIngressHost, type DurableIngressOptions } from './durable-ingress.js'
 import { ConnectionReceivers } from './connection-receivers.js'
 import { MoteChatHost, composeMoteChatBindings, type MoteChatHostOptions } from './mote-chat.js'
@@ -69,7 +70,7 @@ export async function createConnectionServices(options: { directory: string | un
         const connections = new ConnectionHost({ database, secrets, adapters })
         connections.onChannelMetadataChanged(relayMetadata)
         const publicationStore: PublicationStore | undefined = options.publication ? new PublicationStore(database, { readExact: (id, revision) => routing?.readExact(id, revision) ?? null },
-          (bindingId, text) => moteChat?.quietGroupResponse(bindingId, text) === true,
+          (bindingId, text) => moteChat?.quietGroupResponse(bindingId, text),
           connectionId => connections.readConfiguration(connectionId)?.config.queryReactions) : undefined
         const bindings: RoomBindingHost | undefined = options.bindings ? new RoomBindingHost({ ...options.bindings, connections, ...(publicationStore ? { lifecycle: publicationStore } : {}) }) : undefined
         const moteChat = options.moteChat ? new MoteChatHost({ connections, sharedAudience: reference => { if (!bindings) throw new Error('Original publication owner unavailable'); return bindings.listCurrent(reference) }, ...(bindings ? { ordinaryAudience: reference => bindings.audience(reference) } : {}), ...(options.bindings?.executionRuntimeId ? { executionRuntimeId: options.bindings.executionRuntimeId } : {}), publication: () => publication, ...(options.moteChat.replyAtOriginalOwner ? { replyAtOriginalOwner: options.moteChat.replyAtOriginalOwner } : {}), ...(options.moteChat.main ? { main: options.moteChat.main } : {}),
@@ -151,6 +152,7 @@ export async function createConnectionServices(options: { directory: string | un
           } } : {}) }) : undefined
         if (publication) connections.delivery = publication
         if (ingress) connections.ingress = ingress
+        if (publication && routing && ingress) connections.sharedReply = sharedReplyPort(connections, routing, ingress, publication.store)
         receivers = ingress ? new ConnectionReceivers(connections, ingress) : undefined
         if (closed) { receivers?.close(); ingress?.close(); publication?.close(); database.close(); throw new Error('Owner closed while opening.') }
         return live = { ...(lease === undefined ? {} : { lease }), database, connections, secrets, ...(bindings ? { bindings } : {}), ...(rooms ? { rooms } : {}), ...(publication ? { publication } : {}), ...(ingress ? { ingress } : {}), ...(receivers ? { receivers } : {}), ...(moteChat ? { moteChat } : {}) }
@@ -208,6 +210,7 @@ export async function createConnectionServices(options: { directory: string | un
       review: async (input, context) => (await ensure()).moteChat!.review(input, context)
     } satisfies MoteChatPort } : {}),
     connections: {
+      ...(options.publication && options.bindings && options.ingress ? { sharedReply: { call: async (method, input, context) => (await ensure()).connections.sharedReply!.call(method, input, context) } } : {}),
       linkPreview: async (input, context) => (await ensure()).connections.linkPreview(input, context),
       ...(options.bindings ? { api: {
         identities: async (input, context) => (await ensure()).connections.api!.identities(input, context),

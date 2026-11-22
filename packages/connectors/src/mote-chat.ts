@@ -201,7 +201,8 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       this.replyProof(original.source, original.proof)
       const current = this.replySource(this.intake().readMessage(original.source.ingressId))
       if (!same(current, original.source)) return null
-      return { bindingId: current.input.author.bindingId, ingressId: current.ingressId, deliveryOperationIds: operation.deliveryOperationIds, payloads: original.payloads }
+      return { bindingId: current.input.author.bindingId, ingressId: current.ingressId, deliveryOperationIds: operation.deliveryOperationIds, payloads: original.payloads,
+        ...(original.address ? { address: original.address } : {}) }
     } catch (error) {
       if (error instanceof AgentMuxError && ['MOTE_CHAT_REPLY_SOURCE_UNCONFIRMED', 'MOTE_CHAT_REPLY_INPUT_UNDELIVERED', 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED'].includes(error.code)) return null
       throw error
@@ -230,17 +231,21 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     const publication = this.options.publication?.(), admission = this.store.admissionByIngress(input.ingressId)!
     const adapter = this.options.connections.publicationAdapter(source.input.author.connectionId)
     if (!publication || !adapter || admission.kind !== 'main') return fail('MOTE_CHAT_REPLY_UNAVAILABLE', 'The original publication owner is unavailable. Keep this input and operation ID; no reply was queued.')
+    const mentionUserId = input.mention?.kind === 'requester' ? source.actor.userId : input.mention?.userId
+    if (mentionUserId && mentionUserId !== source.actor.userId) return fail('CONNECTION_REPLY_MENTION_OUTSIDE_AUDIENCE', 'This private reply can mention only the original requester.')
+    if (mentionUserId && !adapter.replyAddress?.acceptsMention(mentionUserId)) return fail('CONNECTION_REPLY_MENTION_UNAVAILABLE', 'This Connector cannot mention the requested identity. A reply without a mention remains available.')
+    const address = adapter.replyAddress && { replyToMessageId: source.externalMessageId, ...(mentionUserId ? { mentionUserId } : {}) }
     const binding = this.mainBinding(admission), payloads = publicationSpeechFragments(input.body,
-      { connectionId: binding.connectionId, application: binding.application, externalConversationId: binding.externalConversationId }, adapter)
+      { connectionId: binding.connectionId, application: binding.application, externalConversationId: binding.externalConversationId }, adapter, address)
     const details = await publication.speakerDetails({ hostId: source.input.hostId, agentSessionId: source.input.agentSessionId }, context.signal)
     await context.assertCurrent?.()
     const result = this.store.transaction(() => {
       const retained = inspectOriginal()
       if (retained) return retained
       if (!same(source, this.replySource(this.intake().readMessage(input.ingressId)))) return fail('MOTE_CHAT_REPLY_SOURCE_UNCONFIRMED', 'The original private input changed before its reply was queued. Its request is retained.')
-      const deliveryOperationIds = publication.store.queueMoteReply(input.operationId, input.ingressId, binding, payloads, details)
+      const deliveryOperationIds = publication.store.queueMoteReply(input.operationId, input.ingressId, binding, payloads, details, address)
       const operation: MoteChatReplyOperation = { operationId: input.operationId, action: 'reply', target: admission.target, ingressId: input.ingressId, deliveryOperationIds, binding }
-      this.store.saveReply(input.operationId, { source, payloads, proof }); this.store.saveOperation(intent, operation)
+      this.store.saveReply(input.operationId, { source, payloads, proof, ...(address ? { address } : {}) }); this.store.saveOperation(intent, operation)
       return { operation, deliveries: this.replyDeliveries(operation) }
     })
     publication.wakeNotices()
@@ -439,13 +444,13 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     }
     return fail('INGRESS_INPUT_OUTSIDE_SCOPE', 'This group accepts only original mentions in its current mode.')
   }
-  quietGroupResponse(bindingId: string, text: string): boolean {
+  quietGroupResponse(bindingId: string, text: string): string | undefined {
     const wire = text.trim()
-    if (!quietFrameStart || !quietFrameEnd || !wire.startsWith(quietFrameStart) || !wire.endsWith(quietFrameEnd)) return false
+    if (!quietFrameStart || !quietFrameEnd || !wire.startsWith(quietFrameStart) || !wire.endsWith(quietFrameEnd)) return
     const ingressId = wire.slice(quietFrameStart.length, -quietFrameEnd.length)
-    if (!/^[A-Za-z0-9]+$/u.test(ingressId) || !this.store.generationByBinding(bindingId)) return false
+    if (!/^[A-Za-z0-9]+$/u.test(ingressId) || !this.store.generationByBinding(bindingId)) return
     const record = this.options.ingress?.()?.readMessage(ingressId)
-    return !!record?.input && record.state === 'claimed' && record.group?.mote?.guidance?.reply === 'if-relevant' && record.input.author.bindingId === bindingId
+    if (record?.input && record.state === 'claimed' && record.group?.mote?.guidance?.reply === 'if-relevant' && record.input.author.bindingId === bindingId) return ingressId
   }
   async prepareGroup(incoming: ConnectionIngressMessage): Promise<RoomBinding> {
     const original = this.groupConfiguration(incoming)

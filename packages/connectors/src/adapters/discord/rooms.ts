@@ -1,5 +1,5 @@
 import { DiscordAPIError } from '@discordjs/rest'
-import type { APIChannel, APIUser } from 'discord-api-types/v10'
+import { ChannelType, OverwriteType, PermissionFlagsBits, type APIChannel, type APIGuildMember, type APIRole, type APIUser } from 'discord-api-types/v10'
 import type { RoomDiscoveryAdapter } from '../../room-discovery-adapter.js'
 import type { DiscordClients } from './client.js'
 import { discordId } from './protocol.js'
@@ -96,6 +96,39 @@ export function createDiscordRooms(clients: DiscordClients): RoomDiscoveryAdapte
         for (const user of channel.recipients) observe.actor(user)
         return { observation: { state: 'ready' }, members: channel.recipients.map(user => ({ idType: 'snowflake', userId: discordId(user.id), name: user.global_name || user.username })), next: null }
       } catch { return { observation: unconfirmed, members: [], next: null } }
+    },
+    async member(input, credential, signal) {
+      try {
+        await clients.identity(input.config, credential, signal)
+        const rest = clients.rest(input.config, credential), userId = discordId(input.userId)
+        const channel = await rest.get(`/channels/${discordId(input.externalConversationId)}`, { signal }) as APIChannel
+        if (channel.id !== input.externalConversationId) return false
+        if (channel.type === ChannelType.DM || channel.type === ChannelType.GroupDM) return channel.recipients?.some(user => user.id === userId) === true
+        if (channel.type !== ChannelType.GuildText && channel.type !== ChannelType.GuildAnnouncement || !Array.isArray(channel.permission_overwrites)) return false
+        const guildId = discordId(channel.guild_id)
+        const [guild, member, roles] = await Promise.all([
+          rest.get(`/guilds/${guildId}`, { signal }) as Promise<{ id: string; owner_id: string }>,
+          rest.get(`/guilds/${guildId}/members/${userId}`, { signal }) as Promise<APIGuildMember>,
+          rest.get(`/guilds/${guildId}/roles`, { signal }) as Promise<APIRole[]>
+        ])
+        if (guild.id !== guildId || member.user?.id !== userId || !Array.isArray(member.roles) || !Array.isArray(roles)) return false
+        if (guild.owner_id === userId) return true
+        const roleIds = new Set(member.roles), permissions = new Map(roles.map(role => [role.id, BigInt(role.permissions)]))
+        if (!permissions.has(guildId) || member.roles.some(role => !permissions.has(role))) return false
+        let effective = permissions.get(guildId)!
+        for (const id of roleIds) effective |= permissions.get(id)!
+        if (effective & PermissionFlagsBits.Administrator) return true
+        const everyone = channel.permission_overwrites.find(entry => entry.type === OverwriteType.Role && entry.id === guildId)
+        if (everyone) effective = (effective & ~BigInt(everyone.deny)) | BigInt(everyone.allow)
+        let allow = 0n, deny = 0n
+        for (const entry of channel.permission_overwrites) if (entry.type === OverwriteType.Role && entry.id !== guildId && roleIds.has(entry.id)) {
+          allow |= BigInt(entry.allow); deny |= BigInt(entry.deny)
+        }
+        effective = (effective & ~deny) | allow
+        const personal = channel.permission_overwrites.find(entry => entry.type === OverwriteType.Member && entry.id === userId)
+        if (personal) effective = (effective & ~BigInt(personal.deny)) | BigInt(personal.allow)
+        return (effective & PermissionFlagsBits.ViewChannel) !== 0n
+      } catch { return false }
     },
     async createLink(input, credential, signal) {
       try {

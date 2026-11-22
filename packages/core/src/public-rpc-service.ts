@@ -138,7 +138,7 @@ import { createAgentMuxSearchReader, type AgentMuxSearchReadContext } from './se
 import { createAgentMuxSearchObservationOwner } from './search-observation.js'
 import { parseAgentMuxSearchInput } from './search-codec.js'
 import { isConnectionMethod, parseConnectionParams, parseConnectionResult } from './connections-codec.js'
-import { isConnectionReplyMethod, type ConnectionReplyInput, type ConnectionReplyMethod, type ConnectionReplyReference } from './connection-reply.js'
+import { isConnectionReplyMethod, type ConnectionReplyInput, type ConnectionReplyMethod, type ConnectionReplyReference, type ConnectionReplyReceipt } from './connection-reply.js'
 import type { ConnectionMethod, ConnectionPort } from './connections-contract.js'
 import { isGoalDelegationMethod, parseGoalDelegationParams, parseGoalDelegationRpcResult, type GoalDelegationsOwner } from './goal-delegation.js'
 import { isMoteAvatarWriteMethod, parseMoteAvatarWriteParams, parseMoteAvatarWriteResult, type AgentMuxRpcMoteAvatarsOwner, type MoteAvatarWriteMethod } from './mote/avatar-write.js'
@@ -1118,13 +1118,28 @@ export class AgentMuxRpcService {
   }
 
   private async connectionReply(method: ConnectionReplyMethod, input: ConnectionReplyReference | ConnectionReplyInput,
-    context: AgentMuxRpcCallContext, authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>) {
+    context: AgentMuxRpcCallContext, authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>): Promise<ConnectionReplyReceipt> {
+    if (input.ingressId) {
+      const owner = this.ports.connections?.sharedReply
+      if (!authenticated || !owner) throw new AgentMuxError('The original shared reply owner is unavailable.', 'CONTROL_UNAVAILABLE')
+      const local = authenticated.hostId === 'local' ? await this.ports.hostedRuntime?.() : undefined
+      const runtimeId = authenticated.client.runtimeOwnerIdentity?.()?.runtimeId ?? (await local?.call('runtime.owner.identity', {}))?.owner.runtimeId
+      if (!runtimeId) throw new AgentMuxError('The authenticated original execution Runtime is unconfirmed.', 'CONTROL_UNAVAILABLE')
+      return owner.call(method, input, { agentSessionId: authenticated.agentSessionId, agentHostId: authenticated.hostId, agentRuntimeId: runtimeId,
+        agentSourceRuns: sessionSemanticResumeSourceRuns(authenticated.session), ...(context.signal ? { signal: context.signal } : {}),
+        assertCurrent: async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context); await this.authenticated(context) } })
+    }
     const source = await this.originalConnectorReplySource(input.sourceMessageId, context, authenticated)
+    if (source.ingress.conversationKind === 'group') {
+      const original = { ...input, ingressId: source.ingress.ingressId }
+      return source.remote ? source.remote.call(method, original, source.remoteCaller) : this.connectionReply(method, original, context, authenticated)
+    }
     if (source.ingress.conversationKind !== 'direct') {
       throw new AgentMuxError('This source has no explicit reply authorization. Use its original conversation publication path.', 'CONNECTION_REPLY_NOT_AUTHORIZED')
     }
+    if (method === 'connection.reply' && (!('body' in input) || input.body === undefined)) throw new AgentMuxError('An explicit private reply requires its text.', 'INVALID_CONTROL_REQUEST')
     const result = await this.callOriginalMoteReply(method === 'connection.reply' ? 'space.mote.chat.reply' : 'space.mote.chat.inspect',
-      'body' in input ? { operationId: input.operationId, ingressId: source.ingress.ingressId, body: input.body } : { operationId: input.operationId },
+      'body' in input && input.body !== undefined ? { operationId: input.operationId, ingressId: source.ingress.ingressId, body: input.body, ...(input.mention ? { mention: input.mention } : {}) } : { operationId: input.operationId },
       context, source)
     if (result.operation?.action !== 'reply') throw source.mismatch()
     return { operationId: input.operationId, sourceMessageId: input.sourceMessageId,

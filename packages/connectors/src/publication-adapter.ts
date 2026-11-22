@@ -10,7 +10,7 @@ export interface PublicationAdapter extends PublicationPreparer {
   fragmentBytesFor?(target: PublicationTarget): number
   /** Native text structure and encoded request budgets belong to the adapter.
    * Undefined delegates this payload to the ordinary UTF-8 budget. */
-  fragmentText?(payload: Extract<PublicationPayload, { kind: 'speech' }>, target: PublicationTarget, speaker?: PublicationSpeaker, originalMessage?: PublicationOperation['originalMessage']): readonly PublicationTextFragment[] | undefined
+  fragmentText?(payload: Extract<PublicationPayload, { kind: 'speech' }>, target: PublicationTarget, speaker?: PublicationSpeaker, originalMessage?: PublicationOperation['originalMessage'], address?: PublicationOperation['address']): readonly PublicationTextFragment[] | undefined
   /** This finite payload requires an explicit adapter implementation; speech support does not imply it. */
   readonly permissionActions?: true
   readonly questionActions?: true
@@ -18,6 +18,8 @@ export interface PublicationAdapter extends PublicationPreparer {
   readonly queryReactions?: import('@agentmux/core/connections').ConnectionQueryReactionSupport
   /** This consumer renders reply snapshots and can update its original confirmed speech. */
   readonly replyMetadata?: true
+  /** New speech can quote its original native message and optionally mention one native user. */
+  readonly replyAddress?: { acceptsMention(userId: string): boolean }
   readonly cards?: import('./publication-card.js').PublicationCardAdapter
   readonly images?: {
     readonly maxBytes: number

@@ -11,6 +11,7 @@ export type PublicationContentPlan = {
   pieces: Array<{ part: ConversationContentRef; text: string; image?: PublicationImage; file?: PublicationFile; segments?: PublicationMarkdown['segments']; contentEligibility?: 'public'; purpose?: 'conversation'; relay?: ConnectionDeliveryRelay['sources'][number]; publicInputKey?: AgentPromptInputKey }>
   relay?: ConnectionDeliveryRelay
   phase?: 'progress' | 'final'
+  quietIngressId?: string
   inputSubmission?: import('@agentmux/core').AgentInputSubmissionObservation
   gaps: ConnectionDeliveryGap[]
   origins: ConnectionOriginRepresentation[]
@@ -24,7 +25,7 @@ export type PublicationContentOptions = {
   selected?: ConversationContentRef
   /** A new operation carries original typed attribution separately from authored text. */
   attributed?: boolean
-  quietGroupResponse?(text: string): boolean
+  quietGroupResponse?(text: string): string | undefined
 }
 export const publicationPartKey = (part: Pick<ConversationContentRef, 'record' | 'selector'>) => {
   const selector = part.selector.kind === 'native-part' ? { kind: 'native-part', partIndex: part.selector.partIndex } : { kind: 'captured-field', field: part.selector.field }
@@ -62,6 +63,7 @@ export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBin
   const event = { id: unit.event.id, revision: unit.event.revision }, sections: string[] = [], pieces: PublicationContentPlan['pieces'] = [], questions = new Set<string>()
   const narrow = binding.scope.publication === 'future-native-user-facing'
   let phase: 'progress' | 'final' | undefined
+  let quietIngressId: string | undefined
   // Outcome qualification is independent of raw process content eligibility. Native
   // and captured witnesses in one accepted Core event produce one public summary.
   const failures = unit.records.filter(isCompleteConversationRecord).filter(record => record.original.item.turnOutcome?.status === 'failed')
@@ -120,8 +122,9 @@ export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBin
     let value: string | undefined, segments: PublicationMarkdown['segments'] | undefined
     if (original.kind === 'native' && slot.selector.kind === 'native-part') {
       const raw = original.item.contentParts[slot.selector.partIndex]!, body = options.resolved.get(key) ?? raw
-      if (unit.event.content.length === 1 && unit.event.author.kind === 'agent' && original.item.kind === 'assistant-message' && original.item.messagePhase !== 'progress' &&
-        raw.kind === 'text' && options.quietGroupResponse?.(raw.text)) { excluded.push(part); continue }
+      const quiet = unit.event.content.length === 1 && unit.event.author.kind === 'agent' && original.item.kind === 'assistant-message' && original.item.messagePhase !== 'progress' &&
+        raw.kind === 'text' && options.quietGroupResponse?.(raw.text)
+      if (quiet) { quietIngressId = quiet; excluded.push(part); continue }
       if (narrow && body.kind !== 'text' && body.kind !== 'markdown' && !(body.kind === 'resource' && body.content?.kind === 'text')) { excluded.push(part); continue }
       phase ??= original.item.messagePhase
       if ((body.kind === 'image-unavailable' || body.kind === 'file-unavailable')) { gap('resource-unavailable'); continue }
@@ -173,5 +176,5 @@ export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBin
   const inputs = unit.records.flatMap(record => record.original.kind === 'captured' && record.original.item.inputOrigin && record.original.item.inputSubmission && record.original.item.authorHuman === true
     ? [{ key: record.original.item.inputRef, observation: record.original.item.inputSubmission }] : [])
   const inputSubmission = inputs.length && new Set(inputs.map(value => JSON.stringify(value.key))).size === 1 ? inputs[0]!.observation : undefined
-  return { text: sections.join('\n\n'), ...(failure ? { failure } : {}), pieces, ...(phase ? { phase } : {}), ...(inputSubmission ? { inputSubmission } : {}), gaps, origins, excluded, complete: gaps.length === 0 }
+  return { text: sections.join('\n\n'), ...(failure ? { failure } : {}), pieces, ...(phase ? { phase } : {}), ...(quietIngressId ? { quietIngressId } : {}), ...(inputSubmission ? { inputSubmission } : {}), gaps, origins, excluded, complete: gaps.length === 0 }
 }

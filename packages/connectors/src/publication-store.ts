@@ -3,7 +3,8 @@ import { sourceReviewItems, recoveryRecordClosed } from './publication-source-re
 import type { ConnectionSourceReview, ConnectionSourceReviewAction } from '@agentmux/core/connections'
 import { queryInputPosition, queryInputPage, queryInputPending, queryInputReceipt, type QueryInputPosition } from './publication-query-input.js'
 import { isCompleteConversationRecord } from '@agentmux/core/conversation'
-import { closeQueryFeedbackForReply, projectQueryFeedback, queryForFinalReply, queueQueryFeedback, queryFeedbackOperationId, reconcileQueryFeedback } from './publication-query-feedback.js'
+import { closeQueryFeedbackForReply, projectQueryFeedback, queueQueryFeedback, queryFeedbackOperationId, reconcileQueryFeedback } from './publication-query-feedback.js'
+import { originalFinalReply } from './publication-original-reply.js'
 import { externalConversationAuthor, externalConversationRecordId } from '@agentmux/core'
 import { createHash } from 'node:crypto'
 import { publicationRateLimitObservation, publicationRateLimitScopes, type PublicationRateLimitAdvice, type PublicationRateLimitObservation, type PublicationRateLimitScopes, type PublicationRateLimitCursor, type PublicationRateLimitPendingCursor } from './publication-rate-limit.js'
@@ -65,6 +66,12 @@ export type PublicationPayload = FailurePublicationPayload | QueryFeedbackPayloa
 export type PublicationTarget = Pick<PublicationBoundary, 'connectionId' | 'application' | 'externalConversationId'>
 export type PublicationState = ConnectionDeliveryState
 export type PublicationMapping = ConnectionDeliveryMapping
+export type PublicationAddress = NonNullable<ConnectionDelivery['address']>
+export type GroupReplyIntent = { kind: 'group-reply'; operationId: string; ingressId: string; sourceMessageId: string; mentionUserId: string; deliveryOperationId?: string; missed?: true }
+/** Each fragment quotes the same source. Only the leading fragment may mention a person. */
+export function publicationFragmentAddress(address: PublicationAddress | undefined, includeMention: boolean): PublicationAddress | undefined {
+  return address && (includeMention ? address : { replyToMessageId: address.replyToMessageId })
+}
 export type PublicationFailureReason = ConnectionDeliveryReceiptReason
 export type PublicationReceipt = ConnectionDeliveryReceipt
 type PublicationContinuation = ConnectionDeliveryContinuation & { resolution?: { kind: 'attempt'; attempt: number } | { kind: 'source-confirmed' } }
@@ -123,9 +130,10 @@ export function publicDelivery(operation: PublicationOperation): ConnectionDeliv
 export type PublicationPageOptions = {
   queryFeedback?: true
   replyMetadata?: true
+  replyAddress?: true
   queryAuthorized?: (query: import('@agentmux/core/connections').ConnectionIngressMessage) => boolean
   fragmentBytes?: number
-  fragmentText?: (payload: Extract<PublicationPayload, { kind: 'speech' }>, speaker?: PublicationSpeaker, originalMessage?: PublicationOperation['originalMessage']) => readonly PublicationTextFragment[] | undefined
+  fragmentText?: (payload: Extract<PublicationPayload, { kind: 'speech' }>, speaker?: PublicationSpeaker, originalMessage?: PublicationOperation['originalMessage'], address?: PublicationAddress) => readonly PublicationTextFragment[] | undefined
   units: readonly ConversationUnit[]
   resolvedText: ReadonlyMap<string, ResolvedPublicationPart>
   questions?: ReadonlyMap<string, QuestionPublicationPayload>
@@ -197,8 +205,8 @@ function fragments(payload: Extract<PublicationPayload, { kind: 'speech' }>, byt
 }
 
 /** One original adapter-owned speech representation, with the same UTF-8 and native cuts as conversation publication. */
-export function publicationSpeechFragments(text: string, target: PublicationTarget, adapter: Pick<import('./publication-adapter.js').PublicationAdapter, 'fragmentBytes' | 'fragmentBytesFor' | 'fragmentText'>): Array<Extract<PublicationPayload, { kind: 'speech' }>> {
-  return fragments({ kind: 'speech', text }, adapter.fragmentBytesFor?.(target) ?? adapter.fragmentBytes, adapter.fragmentText ? payload => adapter.fragmentText!(payload, target) : undefined)
+export function publicationSpeechFragments(text: string, target: PublicationTarget, adapter: Pick<import('./publication-adapter.js').PublicationAdapter, 'fragmentBytes' | 'fragmentBytesFor' | 'fragmentText'>, address?: PublicationAddress): Array<Extract<PublicationPayload, { kind: 'speech' }>> {
+  return fragments({ kind: 'speech', text }, adapter.fragmentBytesFor?.(target) ?? adapter.fragmentBytes, adapter.fragmentText ? payload => adapter.fragmentText!(payload, target, undefined, undefined, address) : undefined)
     .flatMap(payload => payload.kind === 'speech' ? [payload] : [])
 }
 type RepresentationPart = { text: string; part?: ConversationContentRef; image?: PublicationImage; file?: PublicationFile; segments?: Array<{ text: string; image?: PublicationImage }> }
@@ -258,7 +266,7 @@ export class PublicationStore {
   private readonly decisionWrite: StatementSync
 
   constructor(readonly database: DatabaseSync, private readonly bindings?: Pick<RoomBindingReadPort, 'readExact'>,
-    private readonly quietGroupResponse?: (bindingId: string, text: string) => boolean,
+    private readonly quietGroupResponse?: (bindingId: string, text: string) => string | undefined,
     readonly queryReactionPolicy?: (connectionId: string) => import('@agentmux/core/connections').ConnectionQueryReactions | undefined) {
     database.exec(`
       CREATE TABLE IF NOT EXISTS connector_publication_native_version_gap (
@@ -365,6 +373,7 @@ export class PublicationStore {
           AND state IN ('pending','dispatching','unknown');
       CREATE INDEX IF NOT EXISTS connector_publication_mote_reply ON connector_publication_operation(ordinal) WHERE ${moteReplyOpen};
       CREATE INDEX IF NOT EXISTS connector_publication_input_only_feedback ON connector_publication_operation(ordinal) WHERE ${inputOnlyFeedbackOpen};
+      CREATE INDEX IF NOT EXISTS connector_publication_original_answer ON connector_publication_operation(binding_id,binding_revision,json_extract(operation_json,'$.replyQueryIngressId')) WHERE json_extract(operation_json,'$.replyQueryIngressId') IS NOT NULL;
     `)
     // Preserve T2 in-flight rows; its complete preflight qualified public identities.
     if (!database.prepare('PRAGMA table_info(connector_publication_native_recovery_record)').all().some(column => column.name === 'identity_qualified'))
@@ -605,15 +614,15 @@ export class PublicationStore {
       .all().map(row => this.read(row)!)
   }
   /** Explicit authored speech joins the original Outbox; it creates no conversation reader. */
-  queueMoteReply(replyOperationId: string, ingressId: string, relationship: RoomBinding, payloads: Array<Extract<PublicationPayload, { kind: 'speech' }>>, details: PublicationSpeakerDetails): string[] {
-    const projectionId = 'mote-reply-' + digest([replyOperationId]), sourceRevision = digest([replyOperationId, ingressId, payloads])
+  queueMoteReply(replyOperationId: string, ingressId: string, relationship: RoomBinding, payloads: Array<Extract<PublicationPayload, { kind: 'speech' }>>, details: PublicationSpeakerDetails, address?: PublicationAddress): string[] {
+    const projectionId = 'mote-reply-' + digest([replyOperationId]), sourceRevision = digest([replyOperationId, ingressId, payloads, ...(address ? [address] : [])])
     return payloads.map((payload, ordinal) => {
       const operationId = 'publication-' + digest([projectionId, ordinal]), existing = this.inspect(operationId)
       if (existing) return existing.operationId
       const operation: PublicationOperation = { operationId, projectionId, sourceRevision, bindingId: relationship.bindingId, bindingRevision: relationship.revision,
         reference: { ...ref(relationship), source: { kind: 'mote-chat-reply', operationId: replyOperationId, ingressId } },
         target: { connectionId: relationship.connectionId, application: relationship.application, externalConversationId: relationship.externalConversationId },
-        publicationScope: relationship.scope.publication, presentationTime: Date.now(), payload, speaker: { ...details, kind: 'agent', reference: ref(relationship) }, effect: 'upsert', fragment: { ordinal, count: payloads.length }, state: 'pending' }
+        ...(address ? { address: publicationFragmentAddress(address, ordinal === 0)! } : {}), publicationScope: relationship.scope.publication, presentationTime: Date.now(), payload, speaker: { ...details, kind: 'agent', reference: ref(relationship) }, effect: 'upsert', fragment: { ordinal, count: payloads.length }, state: 'pending' }
       this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')
         .run(operationId, projectionId, sourceRevision, ordinal, relationship.bindingId, relationship.revision, encode(operation), 'pending')
       return operationId
@@ -864,6 +873,26 @@ export class PublicationStore {
   private saveDecision(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, id: string, revision: string, value: unknown): void {
     this.decisionWrite.run(...scopeKey(boundary), 'unified', id, revision, 'content-accounted', encode(value))
   }
+  groupReply(boundary: Pick<PublicationBoundary, 'bindingId' | 'revision'>, ingressId: string): GroupReplyIntent | null {
+    const row = this.database.prepare("SELECT decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND source_revision='current'")
+      .get(...scopeKey(boundary), 'group-reply-' + digest(ingressId))
+    return row ? JSON.parse(String(row.decision_json)) as GroupReplyIntent : null
+  }
+  saveGroupReply(boundary: PublicationBoundary, intent: GroupReplyIntent): GroupReplyIntent {
+    return this.transaction(() => {
+      const original = this.groupReply(boundary, intent.ingressId)
+      if (original) {
+        if (original.operationId !== intent.operationId || original.sourceMessageId !== intent.sourceMessageId || original.mentionUserId !== intent.mentionUserId)
+          throw new AgentMuxError('This original request already has a saved mention selection.', 'CONNECTION_REPLY_OPERATION_CONFLICT')
+        return original
+      }
+      const existing = this.database.prepare("SELECT 1 FROM connector_publication_operation WHERE binding_id=? AND binding_revision=? AND json_extract(operation_json,'$.replyQueryIngressId')=? LIMIT 1")
+        .get(...scopeKey(boundary), intent.ingressId)
+      const saved = existing ? { ...intent, missed: true as const } : intent
+      this.saveDecision(boundary, 'group-reply-' + digest(intent.ingressId), 'current', saved)
+      return saved
+    })
+  }
   /** Reuse only this accepted original part's exact derived image; no second resource cache. */
   retainedDiagram(boundary: PublicationBoundary, part: ConversationContentRef, text: string,
     textSha256: string, start: number, end: number): PublicationImage | undefined {
@@ -1008,7 +1037,7 @@ export class PublicationStore {
     const page = parseConversationChangesPageForWindow(value, { ...ref(boundary), checkpoint: after, limit: 100, maxBytes: value.budgetBytes })
     const units = this.nativeRecoveryUnits(boundary, parseConversationUnitsForPage(options.units, page))
     const recovering = !!page.nativeRecoveryRange && same(page.nativeRecoveryRange, this.nativeRecovery(boundary)?.range)
-    const decisions = units.map(unit => ({ unit, plan: publicationContent(unit, boundary, page.checkpoint, { resolved: options.resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text) === true, ...(options.speakers?.has(unit.event.id) ? { attributed: true } : {}) }) }))
+    const decisions = units.map(unit => ({ unit, plan: publicationContent(unit, boundary, page.checkpoint, { resolved: options.resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text), ...(options.speakers?.has(unit.event.id) ? { attributed: true } : {}) }) }))
     const questionRecords = units.flatMap(unit => unit.records.flatMap(record => {
       const reference = record.reference
       if (record.original.kind !== 'native' || reference?.source.kind !== 'native') return []
@@ -1141,12 +1170,16 @@ export class PublicationStore {
         }
         for (const representation of plan.origins) this.saveDecision(boundary, 'origin-' + digest(representation.part), representation.part.recordRevision, { kind: 'origin', representation })
         if (mappingConflict) continue
+        if (plan.quietIngressId && !recovering && originalFinalReply(this, boundary, unit)?.ingressId === plan.quietIngressId) {
+          const quiet = this.groupReply(boundary, plan.quietIngressId)
+          if (quiet && !quiet.deliveryOperationId && !quiet.missed) this.saveDecision(boundary, 'group-reply-' + digest(quiet.ingressId), 'current', { ...quiet, missed: true })
+        }
         const { failure: _failure, ...materialized } = this.materialize(boundary, projectionId, unit, plan, coalesced)
         // An input's transport-only observation has no new public body or receipt.
         // Keep its original captured representation instead of dropping that receipt.
         const inputWireOnly = !plan.pieces.length && unit.records.length > 0 && unit.records.every(record => isCompleteConversationRecord(record) && record.original.kind === 'native' && record.original.item.kind === 'user-message' && conversationNativeInputWitness(record)?.key !== undefined)
         if (!inputWireOnly) this.queueRepresentation(boundary, projectionId, unit, materialized, options.fragmentBytes ?? 4096, undefined, undefined,
-          plan.pieces.map(piece => options.questions?.get(conversationRecordId(piece.part.record))).find(value => value !== undefined), options.fragmentText, options.speakers?.get(unit.event.id), undefined, options.replyMetadata, recovering)
+          plan.pieces.map(piece => options.questions?.get(conversationRecordId(piece.part.record))).find(value => value !== undefined), options.fragmentText, options.speakers?.get(unit.event.id), undefined, options.replyMetadata, recovering, undefined, options.replyAddress)
         // A turn result supplements ordinary content. Its own fragment cannot replace
         // or withdraw a public answer that shares the accepted original event.
         if (plan.failure || this.latestProjection(projectionId + '-failure')) this.queueRepresentation(boundary, projectionId + '-failure', unit,
@@ -1299,7 +1332,7 @@ export class PublicationStore {
     this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')
       .run(operationId, projectionId, revision, operation.fragment.ordinal, ...scopeKey(boundary), encode(operation), operation.state)
   }
-  private queueRepresentation(boundary: PublicationBoundary, projectionId: string, unit: ConversationUnit, plan: MaterializedPlan, fragmentBytes: number, event: ConnectionDelivery['event'] = { id: unit.event.id, revision: unit.event.revision }, references: readonly ConversationItemRef[] = [unit.event.reference!, ...unit.records.map(record => record.reference!)], question?: QuestionPublicationPayload, fragmentText?: PublicationPageOptions['fragmentText'], speaker?: PublicationSpeaker, originalMessage?: PublicationOriginalMessage, metadataEnabled?: true, recovering = false, originalProofs?: PublicationOperation['sourceProofs']): void {
+  private queueRepresentation(boundary: PublicationBoundary, projectionId: string, unit: ConversationUnit, plan: MaterializedPlan, fragmentBytes: number, event: ConnectionDelivery['event'] = { id: unit.event.id, revision: unit.event.revision }, references: readonly ConversationItemRef[] = [unit.event.reference!, ...unit.records.map(record => record.reference!)], question?: QuestionPublicationPayload, fragmentText?: PublicationPageOptions['fragmentText'], speaker?: PublicationSpeaker, originalMessage?: PublicationOriginalMessage, metadataEnabled?: true, recovering = false, originalProofs?: PublicationOperation['sourceProofs'], replyAddress?: true): void {
     const latest = this.database.prepare('SELECT operation_json,state FROM connector_publication_operation WHERE ordinal IN (SELECT MAX(ordinal) FROM connector_publication_operation WHERE projection_id=? GROUP BY fragment_ordinal) ORDER BY fragment_ordinal').all(projectionId).map(row => this.read(row)!)
     // An unresolved part never withdraws a prior complete platform representation.
     if (!plan.failure && !plan.text && !plan.resourceParts?.some(part => part.image || part.file) && !plan.complete) return
@@ -1315,9 +1348,14 @@ export class PublicationStore {
       for (const record of unit.records) if (isCompleteConversationRecord(record) && record.original.item.turnOutcome?.status === 'failed')
         this.saveDecision(boundary, 'failure-record-' + digest(record.reference), 'current', { kind: 'failure-record', projectionId })
     }
-    const replyQueryIngressId = plan.complete && plan.phase === 'final' && !question && !originalMessage && !plan.failure && !recovering
-      ? queryForFinalReply(this, boundary, unit) : undefined
-    const revision = digest(represented), parts = representationFragments(represented, fragmentBytes, fragmentText ? payload => fragmentText(payload, speaker, originalMessage) : undefined)
+    const originalReply = plan.complete && plan.phase === 'final' && !question && !originalMessage && !plan.failure && !recovering
+      ? originalFinalReply(this, boundary, unit) : undefined
+    const replyQueryIngressId = originalReply?.ingressId
+    const groupReply = replyQueryIngressId && originalReply?.conversationKind === 'group' ? this.groupReply(boundary, replyQueryIngressId) : null
+    let selected = groupReply?.deliveryOperationId
+    const finalAddress = replyAddress && originalReply ? { replyToMessageId: originalReply.externalMessageId,
+      ...(groupReply && !groupReply.missed && !selected ? { mentionUserId: groupReply.mentionUserId } : {}) } : undefined
+    const revision = digest(represented), parts = representationFragments(represented, fragmentBytes, fragmentText ? payload => fragmentText(payload, speaker, originalMessage, finalAddress) : undefined)
     const withoutMetadata = (payload: PublicationPayload) => payload.kind === 'speech' ? (({ replyMetadata: _metadata, ...body }) => body)(payload) : payload
     // Only a metadata-only change to a still-owned frozen request waits for its
     // receipt. Ordinary pending work and cancelled body recovery keep their original path.
@@ -1349,14 +1387,17 @@ export class PublicationStore {
         const sourceTime = original?.kind === 'native' ? original.item.startedAt : original?.item.createdAt
         const presentationTime = originalMessage?.createdAt ?? (sourceTime !== undefined && Number.isFinite(sourceTime) && Math.abs(sourceTime) <= 8.64e15
           ? sourceTime : prior?.presentationTime ?? Date.now())
+        const address = effect === 'upsert' && payload.kind === 'speech' ? parent ? parent.address
+          : publicationFragmentAddress(finalAddress, !selected) : undefined
         const operation: PublicationOperation = { operationId, projectionId, sourceRevision: revision, presentationTime, ...(event ? { event } : {}), sourceRecords: [...references],
-          sourceProofs, ...(effect === 'upsert' && replyQueryIngressId ? { replyQueryIngressId } : {}),
+          sourceProofs, ...(effect === 'upsert' && replyQueryIngressId ? { replyQueryIngressId } : {}), ...(address ? { address } : {}),
           ...(speaker && (payload.kind === 'speech' || payload.kind === 'question') ? { speaker } : {}),
           ...(originalMessage ? { originalMessage: { messageId: originalMessage.messageId, senderSessionId: originalMessage.senderSessionId, ...(originalMessage.notificationId ? { notificationId: originalMessage.notificationId } : {}) } } : {}),
           bindingId: boundary.bindingId, bindingRevision: boundary.revision, publicationScope: boundary.scope.publication,
           reference: unit.event.reference!, target: { connectionId: boundary.connectionId, application: boundary.application, externalConversationId: boundary.externalConversationId },
           payload, ...(plan.relay ? { relay: plan.relay } : {}), effect, fragment: { ordinal, count: parts.length }, state: 'pending', ...(parent ? { predecessorOperationId: parent.operationId } : {}) }
         this.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)').run(operationId, projectionId, revision, ordinal, ...scopeKey(boundary), encode(operation), 'pending')
+        if (!parent && address?.mentionUserId && groupReply) selected = operationId
         return operation
       }
       // File messages cannot be edited; retire the original mapping before creating another type or file version.
@@ -1367,6 +1408,8 @@ export class PublicationStore {
       queue(body ? 'upsert' : 'withdraw', body ?? { kind: 'speech', text: '' }, predecessor)
 
     }
+    if (groupReply && !groupReply.deliveryOperationId && !groupReply.missed) this.saveDecision(boundary, 'group-reply-' + digest(groupReply.ingressId), 'current',
+      selected ? { ...groupReply, deliveryOperationId: selected } : { ...groupReply, missed: true })
   }
   /** Journal originals reuse this Outbox; a repeated notification cannot acquire a second representation. */
   private projectOriginalMessages(boundary: PublicationBoundary, unit: ConversationUnit, values: readonly PublicationA2A[], frontier: ConversationCheckpoint, fragmentBytes: number, fragmentText?: PublicationPageOptions['fragmentText'], sourceEvent: ConnectionDelivery['event'] | null = { id: unit.event.id, revision: unit.event.revision }): void {
@@ -1419,7 +1462,7 @@ export class PublicationStore {
     const event = gap.event
     const unit = parseConversationUnit(original, { hostId: gap.anchor.frontier.sourceHostId, agentSessionId: boundary.agentSessionId }, gap.anchor.frontier.frontier.scope)
     if (!unit.records.some(r => r.id === conversationRecordId(gap.part!.record) && r.revision === gap.part!.recordRevision)) return false
-    const plan = publicationContent(unit, boundary, gap.anchor.frontier, { resolved: resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text) === true, ...(speaker ? { attributed: true } : {}) })
+    const plan = publicationContent(unit, boundary, gap.anchor.frontier, { resolved: resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text), ...(speaker ? { attributed: true } : {}) })
     return this.transaction(() => {
       if (!authorized()) throw new AgentMuxError('Original audience no longer authorizes this content.', 'PUBLICATION_NOT_AUTHORIZED')
       const row = this.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND json_extract(decision_json,'$.state')='unresolved'").get(...scopeKey(boundary), gap.gapId)
@@ -1890,6 +1933,8 @@ export class PublicationStore {
       const prepared = parsePreparedPublication(candidate, adapter)
       if (!original.prepared && prepared.renderVersion !== adapter.renderVersion)
         throw new AgentMuxError('The adapter must prepare its declared current render version.', 'PUBLICATION_PREPARATION_UNCONFIRMED')
+      if (!same(prepared.address, !original.mapping && original.effect === 'upsert' ? original.address : undefined))
+        throw new AgentMuxError('The prepared request changed its original reply address. No platform effect was dispatched.', 'PUBLICATION_PREPARATION_UNCONFIRMED')
       if (!authorized()) return null
       const scopes = publicationRateLimitScopes(original.rateLimitScopes) ?? publicationRateLimitScopes(adapter.rateLimitScopes?.(prepared, original.target))
       const retained = { ...original, prepared, ...(scopes ? { rateLimitScopes: scopes } : {}) }

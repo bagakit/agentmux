@@ -1,4 +1,5 @@
 import { sameConnectionApplication } from '@agentmux/core/connections'
+import { isDeepStrictEqual } from 'node:util'
 import { sourceReviewItems } from './publication-source-review.js'
 import { PublicationQueryInputObserver, type PublicationQueryInputPort } from './publication-query-input.js'
 import { publicationInputImages } from './publication-input-images.js'
@@ -14,7 +15,7 @@ import type { PublicationAdapter } from './publication-adapter.js'
 import { publicationEffectContext, publicationImage, publicationFile, type ResourceUploadReceipt, type ResolvedPublicationPart } from './publication-resource.js'
 import type { PublicationRateLimitAdvice, PublicationRateLimitCursor, PublicationRateLimitPendingCursor } from './publication-rate-limit.js'
 import { isConversationPublicationPart, publicationContent, publicationPartKey } from './publication-content.js'
-import { PublicationStore, type PublicationReceipt, type PublicationOperation, type QuestionPublicationPayload } from './publication-store.js'
+import { publicationFragmentAddress, PublicationStore, type PublicationAddress, type PublicationReceipt, type PublicationOperation, type QuestionPublicationPayload } from './publication-store.js'
 import { readPublicationA2A, publicationMessageTargets, type PublicationA2A, type PublicationOriginalMessagePort } from './publication-a2a.js'
 import { publicationSpeaker, type PublicationSpeaker, type PublicationSpeakerDetails, type PublicationSpeakerReader } from './publication-speaker.js'
 import type { CardCreateReceipt, PortraitReceipt } from './publication-card.js'
@@ -40,7 +41,7 @@ export type PublicationObservation = ConnectionDeliveryObservation
 type LaneWatch = { handle?: ConversationObservationHandle; viewId: string | undefined; failure?: { code?: string } }
 type SourceRead = { observation: ConnectionDeliverySourceObservation; checkpoint: ConversationCheckpoint | null }
 type Lane = { rateLimitAfter?: PublicationRateLimitCursor; rateLimitPendingAfter?: PublicationRateLimitPendingCursor; portraitAfter?: string; queryInput?: PublicationQueryInputObserver; querySkipAfter?: string | undefined; binding: RoomBinding; abort: AbortController; dirty: boolean; notice?: PublicationOperation; work?: Promise<void> | undefined; inspection?: Promise<void> | undefined; originalReading?: Promise<void> | undefined; contentReads?: Map<string, Promise<void>>; inspectionAfter?: string; watch?: LaneWatch | undefined; permissionStop?: (() => void) | undefined; observation: PublicationObservation; sourceRead?: SourceRead; gapAfter?: number; nativeRecoveryWork?: Promise<void> | undefined; nativeScan?: { view?: string | undefined; cursor?: string; pending?: ConversationWindowAssembly } | undefined; view?: string | undefined; viewId?: string | undefined; read?: { view?: string | undefined; after: ConversationCheckpoint; cursor?: string; recover?: ConversationCheckpoint; pending?: ConversationWindowAssembly | undefined } | undefined }
-export type MoteReplyPublication = { bindingId: string; ingressId: string; deliveryOperationIds: string[]; payloads: Array<Extract<import('./publication-store.js').PublicationPayload, { kind: 'speech' }>> }
+export type MoteReplyPublication = { bindingId: string; ingressId: string; deliveryOperationIds: string[]; address?: PublicationAddress; payloads: Array<Extract<import('./publication-store.js').PublicationPayload, { kind: 'speech' }>> }
 export type PublicationBindingsPort = RoomBindingReadPort & { readMoteReply?(operationId: string): MoteReplyPublication | null }
 export type PublicationHostOptions = { connections: ConnectionHost; bindings: PublicationBindingsPort; conversation: PublicationConversationPort; permissions?: PublicationPermissionsPort; store?: PublicationStore; queryFeedback?: true; queryInput?: PublicationQueryInputPort; speaker?: PublicationSpeakerReader }
 
@@ -211,6 +212,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
     if (source.kind === 'mote-chat-reply') {
       const original = this.options.bindings.readMoteReply?.(source.operationId), ordinal = notice.fragment.ordinal
       if (!original || original.bindingId !== notice.bindingId || original.ingressId !== source.ingressId || original.deliveryOperationIds[ordinal] !== notice.operationId ||
+        !isDeepStrictEqual(publicationFragmentAddress(original.address, ordinal === 0), notice.address) ||
         JSON.stringify(original.payloads[ordinal]) !== JSON.stringify(notice.payload)) return false
       const current = this.options.bindings.readCurrent(notice.bindingId), connection = this.options.connections.readConfiguration(notice.target.connectionId)
       return current?.state === 'active' && current.revision === notice.bindingRevision && !!connection && this.options.connections.automaticTrafficEnabled(connection.config.adapterId) && this.noticeTarget(notice)
@@ -466,7 +468,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
       const originals = binding.scope.publication === 'future-shared-conversation'
         ? new Map(ordered.map(unit => [unit.event.id, publicationMessageTargets(unit, binding.sourceFrontier).map(target => ({ key: target.key, ...(target.notificationId ? { notificationId: target.notificationId } : {}), record: target.record, revision: target.revision, ...(target.startUnconfirmed ? { startUnconfirmed: true as const } : {}), ...(target.part ? { part: target.part } : {}), messages: [], unavailable: true }))])) : new Map()
       const questions = adapter.questionActions ? this.options.permissions?.questions?.(binding, ordered) : undefined
-      this.store.commitPage(binding, state.after, page, () => this.authorized(binding), { units: ordered, resolvedText, speakers, originals, ...(adapter.replyMetadata ? { replyMetadata: true } : {}), ...(this.options.queryFeedback && adapter.queryFeedback ? { queryFeedback: true, ...(this.options.queryInput ? { queryAuthorized: (query: import('@agentmux/core/connections').ConnectionIngressMessage) => this.options.queryInput!.authorized(query, binding) } : {}) } : {}), fragmentBytes: adapter.fragmentBytesFor?.(binding) ?? adapter.fragmentBytes, ...(adapter.fragmentText ? { fragmentText: (payload, speaker, originalMessage) => adapter.fragmentText!(payload, binding, speaker, originalMessage) } : {}), ...(questions ? { questions } : {}) })
+      this.store.commitPage(binding, state.after, page, () => this.authorized(binding), { units: ordered, resolvedText, speakers, originals, ...(adapter.replyMetadata ? { replyMetadata: true } : {}), ...(adapter.replyAddress ? { replyAddress: true } : {}), ...(this.options.queryFeedback && adapter.queryFeedback ? { queryFeedback: true, ...(this.options.queryInput ? { queryAuthorized: (query: import('@agentmux/core/connections').ConnectionIngressMessage) => this.options.queryInput!.authorized(query, binding) } : {}) } : {}), fragmentBytes: adapter.fragmentBytesFor?.(binding) ?? adapter.fragmentBytes, ...(adapter.fragmentText ? { fragmentText: (payload, speaker, originalMessage, address) => adapter.fragmentText!(payload, binding, speaker, originalMessage, address) } : {}), ...(questions ? { questions } : {}) })
       after = page.checkpoint; lane.view = replaying ? undefined : page.window.view!; lane.viewId = replaying ? undefined : page.window.id; lane.read = { after }
       if (replaying) await this.releaseRead(binding, state)
       if (nativeFailure && !recoveryAttempted && ['AGENT_SESSION_HISTORY_REWRITTEN', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'].includes(nativeFailure.code ?? '') && !['clearing', 'qualifying', 'scanning', 'validating', 'awaiting-review', 'replaying', 'blocked'].includes(this.store.nativeRecovery(binding)?.phase ?? '') && this.store.nativeReplayQualified(binding)) {

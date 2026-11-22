@@ -2,7 +2,7 @@ import { isCompleteConversationRecord } from '@agentmux/core/conversation'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { ConnectionIngressMessage, ConnectionQueryReactions } from '@agentmux/core/connections'
-import { conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationInputIdentity, conversationInputWitnessTurn, type ConversationInputWitness, type ConversationUnit } from '@agentmux/core/conversation'
+import { conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationInputIdentity, type ConversationInputWitness, type ConversationUnit } from '@agentmux/core/conversation'
 import type { PublicationBoundary, PublicationOperation, PublicationStore, QueryFeedbackPayload } from './publication-store.js'
 
 const queryStages: readonly (readonly QueryFeedbackPayload['stage'][])[] = [
@@ -146,31 +146,6 @@ export function projectQueryFeedback(store: PublicationStore, boundary: Publicat
     if (!query) continue
     queueQueryFeedback(store, boundary, query, 'received')
   }
-}
-
-/** Same native turn and one qualified original input. Adjacent messages do not supply a relation. */
-export function queryForFinalReply(store: PublicationStore, boundary: PublicationBoundary, unit: ConversationUnit): string | undefined {
-  if (!unit.event.reference || unit.event.author.kind !== 'agent' || unit.event.inputAdoption?.unconfirmed) return
-  const records = unit.records.filter(isCompleteConversationRecord)
-  const reply = records.find(record => record.id === unit.event.anchorId)
-  if (!reply || reply.original.kind !== 'native' || reply.original.item.kind !== 'assistant-message' ||
-      reply.original.item.messagePhase !== 'final' || !reply.original.item.turnId || reply.reference?.source.kind !== 'native') return
-  const turn = conversationInputWitnessTurn(reply.reference, reply.original.item.turnId)
-  const edges = conversationInputAdoptionEdges(records, unit.event.inputAdoption)
-  const related = edges.witnesses.filter(witness => witness.turnId && conversationInputWitnessTurn(witness.record, witness.turnId) === turn)
-  if (related.length !== 1) return
-  const witness = related[0]!, key = witness.key
-  if (key?.kind !== 'message') return
-  const identity = conversationInputIdentity(witness.record.hostId, key)
-  if (edges.ambiguous.has(identity) || edges.unconfirmedKeys.has(identity) || edges.byKey.get(identity)?.length !== 1) return
-  const row = store.database.prepare(`SELECT record_json FROM connection_ingress_message
-    WHERE json_extract(record_json,'$.input.hostId')=? AND json_extract(record_json,'$.input.agentSessionId')=?
-      AND json_extract(record_json,'$.input.expectedRun.runId')=? AND json_extract(record_json,'$.input.messageId')=?`)
-    .get(boundary.executionHostId, boundary.agentSessionId, key.expectedRun.runId, key.messageId)
-  if (!row) return
-  const query = JSON.parse(String(row.record_json)) as ConnectionIngressMessage
-  const anchor = store.queryReceived(boundary, query.ingressId)
-  if (query.state === 'claimed' && anchor?.queryReactionPolicy?.clearAfterReply && anchor.queryFeedback?.messageId === query.externalMessageId) return query.ingressId
 }
 
 /** Close only after every actual fragment of this exact published response confirms. */

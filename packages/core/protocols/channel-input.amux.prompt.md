@@ -93,6 +93,12 @@ Original message MID: {{mid}}.
 Choose one operation ID for this private reply. Send with amux connection reply --source {{mid}} --operation-id ID --text TEXT. Check delivery with amux connection reply inspect --source {{mid}} --operation-id ID, using the same ID.
 ~~~
 
+## shared-mention
+
+~~~text
+To @ the requester before answering here, run amux connection reply --source {{mid}} --operation-id ID --mention-back. Use --mention USER_ID for another member. The Connector needs the exact native turn to attach the mention.
+~~~
+
 ## reply-style
 
 ~~~text

@@ -17,6 +17,8 @@ import type { PublicationCardAdapter } from '../../publication-card.js'
 import { feishuQueryReactions, feishuQueryReaction, readFeishuQueryReaction, feishuReactionMapping, feishuReactionReceipt } from './reaction.js'
 
 const path = '/open-apis/im/v1/messages'
+const replyPath = (id: string) => `${path}/${encodeURIComponent(feishuIdentity(id))}/reply`
+const mentionable = (id: string) => /^ou_[A-Za-z0-9_-]{1,123}$/u.test(id)
 const currentCardRenderVersion = 'feishu-conversation-v14'
 // Retained frozen cards use their original wire; this never prepares or replays an older effect.
 const nativeCardRenderVersions = ['feishu-group-v2', 'feishu-conversation-v3', 'feishu-conversation-v4', 'feishu-conversation-v5', 'feishu-conversation-v6', 'feishu-conversation-v7', 'feishu-conversation-v8', 'feishu-conversation-v9', 'feishu-conversation-v10', 'feishu-conversation-v11', 'feishu-conversation-v12', 'feishu-conversation-v13', currentCardRenderVersion]
@@ -38,12 +40,22 @@ function inputStatus(payload: Extract<PublicationPayload, { kind: 'speech' }>): 
     + (input.observation === 'rejoin-needed' ? '\nReconnect this input in AgentMux' : '') : undefined
 }
 function speechCard(payload: Extract<PublicationPayload, { kind: 'speech' }>, speaker: FeishuRoleSpeaker,
-  originalMessage?: PublicationOperation['originalMessage'], fragment?: PublicationOperation['fragment']): Record<string, unknown> {
+  originalMessage?: PublicationOperation['originalMessage'], fragment?: PublicationOperation['fragment'], mentionUserId?: string): Record<string, unknown> {
   const status = inputStatus(payload)
   return feishuRoleCard(publicationSpeechText({ ...payload, text: (payload.presentationContext?.before ?? '') + payload.text + (payload.presentationContext?.after ?? '') }), speaker,
     { ...(payload.phase ? { phase: payload.phase } : {}), ...(fragment ? { fragment } : {}),
       ...(payload.presentationContext?.literal ? { literal: true } : {}), incoming: originalMessage !== undefined, ...(status ? { status } : {}),
-      ...(payload.replyMetadata ? { replyMetadata: payload.replyMetadata } : {}) })
+      ...(payload.replyMetadata ? { replyMetadata: payload.replyMetadata } : {}), ...(mentionUserId ? { mentionUserId } : {}) })
+}
+function confirmedAddress(prepared: PreparedPublication, message: Record<string, unknown>): Pick<PublicationMapping, 'address'> {
+  const expected = prepared.address
+  if (!expected) return {}
+  const parent = message.parent_id === expected.replyToMessageId ? expected.replyToMessageId : undefined
+  const mention = expected.mentionUserId && Array.isArray(message.mentions) && message.mentions.some(value => {
+    const user = object(value)
+    return user?.id_type === 'open_id' && user.id === expected.mentionUserId
+  }) ? expected.mentionUserId : undefined
+  return parent || mention ? { address: { ...(parent ? { replyToMessageId: parent } : {}), ...(mention ? { mentionUserId: mention } : {}) } } : {}
 }
 function identityElementId(operation: Readonly<PublicationOperation>): string {
   const speaker = operation.speaker, avatar = speaker?.avatar
@@ -216,6 +228,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
   readonly queryFeedback = true as const
   readonly queryReactions = feishuQueryReactions
   readonly replyMetadata = true as const
+  readonly replyAddress = { acceptsMention: mentionable }
   rateLimitScopes(prepared: Readonly<PreparedPublication>, target: Readonly<PublicationTarget>) {
     if (prepared.adapterId !== this.adapterId || prepared.request.method !== 'POST') return
     let api: string
@@ -308,7 +321,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
     return Math.max(4, Math.min(this.fragmentBytes, Math.floor((FEISHU_MESSAGE_BODY_BYTES - 1024 - Buffer.byteLength(JSON.stringify(target.externalConversationId))) / 8)))
   }
 
-  fragmentText(payload: Extract<PublicationPayload, { kind: 'speech' }>, target: PublicationTarget, speaker?: PublicationSpeaker, originalMessage?: PublicationOperation['originalMessage']): readonly PublicationTextFragment[] | undefined {
+  fragmentText(payload: Extract<PublicationPayload, { kind: 'speech' }>, target: PublicationTarget, speaker?: PublicationSpeaker, originalMessage?: PublicationOperation['originalMessage'], address?: PublicationOperation['address']): readonly PublicationTextFragment[] | undefined {
     // A first recorded time adds a fixed HH:mm prefix. Measure it too, and
     // reserve the largest possible continuation label for this source text.
     const count = Math.max(2, payload.text.length)
@@ -317,7 +330,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
       const displayed = { ...payload, ...(payload.replyMetadata ? { replyMetadata: feishuReplyFooterBudget(payload.replyMetadata) } : {}),
         text: part.text, ...(part.presentationContext ? { presentationContext: part.presentationContext } : {}) }
       const role: FeishuRoleSpeaker = { kind: speaker?.kind ?? 'unknown', ...(speaker?.name ? { name: speaker.name } : {}), elementId: 'author_' + 'x'.repeat(13) }
-      const card = speechCard(displayed, role, originalMessage, fragment)
+      const card = speechCard(displayed, role, originalMessage, fragment, address?.mentionUserId)
       card.config = { ...object(card.config), summary: { content: cardSummary(card, { payload: displayed, presentationTime: 0, ...(speaker ? { speaker } : {}), ...(originalMessage ? { originalMessage } : {}) }) } }
       const data = JSON.stringify(card)
       // The same fragment may later update its original entity. Measure both native envelopes,
@@ -336,6 +349,8 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
     feishuIdentity(operation.target.application.appId)
     if (operation.target.application.issuer !== undefined || !['open.feishu.cn', 'open.larksuite.com'].includes(operation.target.application.domain)) feishuFailure('FEISHU_APPLICATION_INVALID')
     const mapping = operation.mapping
+    const address = operation.payload.kind === 'speech' && !mapping ? operation.address : undefined
+    if (address?.mentionUserId && !mentionable(address.mentionUserId)) feishuFailure('FEISHU_MENTION_USER_INVALID')
     if (mapping) feishuIdentity(mapping.messageId)
     if (operation.payload.kind === 'query-feedback') {
       if (mapping && (mapping.messageId !== operation.payload.messageId || mapping.threadId !== undefined || mapping.nativeCard !== undefined)) feishuFailure('FEISHU_QUERY_FEEDBACK_INVALID')
@@ -385,7 +400,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
     } else if (operation.payload.kind === 'speech') {
       if (!publicationSpeechText(operation.payload)) feishuFailure('FEISHU_PUBLICATION_CONTENT_UNSUPPORTED')
       const speaker = roleSpeaker(operation, identity)
-      card = speechCard(operation.payload, speaker, operation.originalMessage, operation.fragment)
+      card = speechCard(operation.payload, speaker, operation.originalMessage, operation.fragment, address?.mentionUserId)
     } else if (operation.payload.kind === 'image') {
       const uploaded = operation.uploads?.at(-1)
       if (uploaded?.state !== 'confirmed' || !('imageKey' in uploaded)) feishuFailure('FEISHU_IMAGE_UPLOAD_UNCONFIRMED')
@@ -398,19 +413,19 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
       const created = !mapping && operation.cardPreparation?.useForMessage && operation.cardPreparation.receipt.state === 'confirmed' ? operation.cardPreparation.receipt.id : undefined
       if (native && (card.schema !== '2.0' || !Number.isSafeInteger(operation.cardSequence) || operation.cardSequence! < 1 || operation.cardSequence! > 2_147_483_647)) feishuFailure('FEISHU_NATIVE_CARD_UNSUPPORTED')
       const encode = () => JSON.stringify(native ? { card: { type: 'card_json', data: JSON.stringify(card) }, uuid: key(operation.operationId), sequence: operation.cardSequence }
-        : { ...(mapping ? {} : { receive_id: operation.target.externalConversationId, msg_type: 'interactive', uuid: key(operation.operationId) }), content: JSON.stringify(created ? { type: 'card', data: { card_id: created } } : card) })
+        : { ...(mapping ? {} : { ...(address ? {} : { receive_id: operation.target.externalConversationId }), msg_type: 'interactive', uuid: key(operation.operationId) }), content: JSON.stringify(created ? { type: 'card', data: { card_id: created } } : card) })
       let body = encode()
       if (Buffer.byteLength(body) > FEISHU_MESSAGE_BODY_BYTES && operation.payload.kind === 'speech' && operation.speaker) {
         // The exact optional asset key cannot force another body fragment or delay its delivery.
         const { imageKey: _imageKey, ...speaker } = roleSpeaker(operation, identity)
-        card = speechCard(operation.payload, speaker, operation.originalMessage, operation.fragment)
+        card = speechCard(operation.payload, speaker, operation.originalMessage, operation.fragment, address?.mentionUserId)
         card.config = { ...object(card.config), summary: { content: cardSummary(card, operation) } }
         body = encode()
       }
       if (Buffer.byteLength(body) > FEISHU_MESSAGE_BODY_BYTES) feishuFailure('FEISHU_PUBLICATION_REQUEST_TOO_LARGE')
-      return { adapterId: this.adapterId, renderVersion: this.renderVersion, requestKey: operation.operationId, request: {
-        method: native ? 'PUT' : mapping ? 'PATCH' : 'POST', path: native ? `${cardsPath}/${encodeURIComponent(native.id)}` : mapping ? `${path}/${encodeURIComponent(mapping.messageId)}` : path,
-        ...(mapping ? {} : { query: { receive_id_type: 'chat_id' } }), contentType: 'application/json', body } }
+      return { adapterId: this.adapterId, renderVersion: this.renderVersion, requestKey: operation.operationId, ...(address ? { address } : {}), request: {
+        method: native ? 'PUT' : mapping ? 'PATCH' : 'POST', path: native ? `${cardsPath}/${encodeURIComponent(native.id)}` : mapping ? `${path}/${encodeURIComponent(mapping.messageId)}` : address ? replyPath(address.replyToMessageId) : path,
+        ...(mapping || address ? {} : { query: { receive_id_type: 'chat_id' } }), contentType: 'application/json', body } }
     }
     if (operation.payload.kind === 'file') {
       if (mapping) feishuFailure('FEISHU_FILE_REPLACEMENT_REQUIRES_WITHDRAWAL')
@@ -436,6 +451,9 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
       if (mapping) return prepared.request.path === `${path}/${encodeURIComponent(feishuIdentity(mapping.messageId))}` &&
         prepared.request.query === undefined && (prepared.request.method === 'DELETE' && prepared.request.body === undefined || prepared.request.method === 'PUT' && prepared.request.contentType === 'application/json' && (requestText(prepared) !== null || requestImage(prepared) !== null) || prepared.request.method === 'PATCH' && nativeCardRenderVersions.includes(prepared.renderVersion) && prepared.request.contentType === 'application/json' && requestCard(prepared) !== null)
       const body = object(JSON.parse(prepared.request.body!))
+      if (prepared.address) return prepared.request.method === 'POST' && prepared.request.path === replyPath(prepared.address.replyToMessageId) &&
+        prepared.request.query === undefined && prepared.request.contentType === 'application/json' && body?.receive_id === undefined &&
+        body?.uuid === key(prepared.requestKey) && body.msg_type === 'interactive' && (requestCard(prepared) !== null || requestEntity(prepared) !== null)
       return prepared.request.method === 'POST' && prepared.request.path === path && prepared.request.contentType === 'application/json' && prepared.request.query?.receive_id_type === 'chat_id' &&
         body?.receive_id === target.externalConversationId && body.uuid === key(prepared.requestKey) && (body.msg_type === 'file' && requestFile(prepared) !== null || body.msg_type === 'post' && (requestText(prepared) !== null || requestImage(prepared) !== null) || body.msg_type === 'interactive' && nativeCardRenderVersions.includes(prepared.renderVersion) && (requestCard(prepared) !== null || requestEntity(prepared) !== null))
     } catch { return false }
@@ -502,7 +520,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
       if (!card && !entity && body?.content !== undefined && !(requestFile(prepared) ? sameFile(body.content, prepared) : requestImage(prepared) ? sameImagePost(body.content, prepared) : samePost(body.content, requestText(prepared)!))) return unknown()
       if (mapping) return { state: 'confirmed', mapping: { ...mapping } }
       const threadId = data.thread_id === undefined ? undefined : feishuIdentity(data.thread_id)
-      return { state: 'confirmed', mapping: { messageId, ...(threadId === undefined ? {} : { threadId }), ...(entity ? { nativeCard: { id: entity, operationId: prepared.requestKey } } : {}) } }
+      return { state: 'confirmed', mapping: { messageId, ...(threadId === undefined ? {} : { threadId }), ...(entity ? { nativeCard: { id: entity, operationId: prepared.requestKey } } : {}), ...confirmedAddress(prepared, data) } }
     } catch { return unknown() }
   }
   async inspect(prepared: PreparedPublication, target: PublicationTarget, credential: string, signal: AbortSignal, mapping?: Readonly<PublicationMapping>): Promise<PublicationReceipt | null> {
@@ -551,7 +569,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
       const original = matches[0]!
       if (original.deleted !== undefined && typeof original.deleted !== 'boolean' || original.chat_id !== target.externalConversationId || !ownSender(original.sender, target.application) || original.thread_id !== undefined && original.thread_id !== mapping.threadId) return null
       if (prepared.request.method === 'DELETE') return original.deleted === true ? { state: 'confirmed', mapping: { ...mapping } } : null
-      return original.deleted !== true && (requestCard(prepared) ? original.msg_type === 'interactive' && sameCard(object(original.body)?.content, prepared) : requestFile(prepared) ? original.msg_type === 'file' && sameFile(object(original.body)?.content, prepared) : original.msg_type === 'post' && (requestImage(prepared) ? sameImagePost(object(original.body)?.content, prepared) : samePost(object(original.body)?.content, requestText(prepared)!))) ? { state: 'confirmed', mapping: { ...mapping } } : null
+      return original.deleted !== true && (requestCard(prepared) ? original.msg_type === 'interactive' && sameCard(object(original.body)?.content, prepared) : requestFile(prepared) ? original.msg_type === 'file' && sameFile(object(original.body)?.content, prepared) : original.msg_type === 'post' && (requestImage(prepared) ? sameImagePost(object(original.body)?.content, prepared) : samePost(object(original.body)?.content, requestText(prepared)!))) ? { state: 'confirmed', mapping: { ...mapping, ...confirmedAddress(prepared, original) } } : null
     } catch { return null }
   }
 }

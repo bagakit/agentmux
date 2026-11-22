@@ -42,6 +42,7 @@ function reminder(envelope: AgentMuxMessageEnvelope, body: AgentMessageInputRepr
     note !== undefined || moteReply ? AGENTMUX_CHANNEL_INSTANT_REPLY : undefined,
     moteReply ? renderAmuxProtocol('channel-input', 'private-reply', { mid: envelope.messageId })
       : note === undefined ? undefined : getAmuxProtocolTemplate('channel-input', 'shared-reply'),
+    conversationKind === 'group' ? renderAmuxProtocol('channel-input', 'shared-mention', { mid: envelope.messageId }) : undefined,
     moteGroup?.readGroupContext ? renderAmuxProtocol('channel-input', 'mote-group-context', { mid: envelope.messageId }) : undefined,
     moteGroup?.reply === 'required' ? getAmuxProtocolTemplate('channel-input', 'mote-group-required') : moteGroup ? renderAmuxProtocol('channel-input', 'mote-group-conditional', {
       quiet: renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: moteGroup.ingressId })

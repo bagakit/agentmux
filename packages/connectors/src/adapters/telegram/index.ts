@@ -127,6 +127,13 @@ export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator 
     },
     get: async (input, credential, signal) => this.readRoom(input.config, credential, input.externalConversationId, signal),
     members: async () => ({ observation: unavailable, members: [], next: null }),
+    member: async (input, credential, signal) => {
+      await this.client.identity(input.config, credential, signal)
+      const result = await this.client.call(credential, 'getChatMember', { chat_id: telegramTarget(input.externalConversationId).chatId, user_id: Number(telegramId(input.userId)) }, signal)
+      const member = result.data.result as { user?: TelegramUser; status?: string; is_member?: boolean } | undefined
+      return result.status === 200 && result.data.ok === true && String(member?.user?.id) === input.userId &&
+        (['creator', 'administrator', 'member'].includes(member?.status ?? '') || member?.status === 'restricted' && member.is_member === true)
+    },
     createLink: async (input, credential, signal) => {
       await this.client.identity(input.config, credential, signal)
       const target = telegramTarget(input.externalConversationId), expiresAtUnixSeconds = Math.floor(Date.now() / 1000) + 604800
