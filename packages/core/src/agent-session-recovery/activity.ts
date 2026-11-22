@@ -15,7 +15,12 @@ type ReceiptEvent = Readonly<{
   nextActionAt?: number; process?: NonNullable<AgentMuxContinuitySupervision['process']>['state']
   contextConfirmed: boolean; continuation?: NonNullable<AgentMuxContinuityOperation['recoveryDelivery']>['phase']; errorCode?: string; hasError: boolean
 }>
-type RecoveryActivityEntry = QueueEvent | ReceiptEvent
+type ContinuationPhase = NonNullable<ReceiptEvent['continuation']>
+type HistoricalContinuation = Readonly<{
+  kind: 'continuation'; at: number; agentSessionId: string; operationId: string
+  attemptOperationId: string; runId: string; phase: ContinuationPhase
+}>
+type RecoveryActivityEntry = QueueEvent | ReceiptEvent | HistoricalContinuation
 export type RecoveryActivityEvent = Readonly<RecoveryActivityEntry & { sequence: number }>
 export type RecoveryActivitySnapshot = {
   hostId: string; startedAt: number; coveredFrom: number; observedAt: number; truncated: boolean
@@ -51,6 +56,15 @@ export class RecoveryActivity {
     const active = supervision && supervision.activeAttemptOperationId !== operationId
       ? session.continuityOperations?.[supervision.activeAttemptOperationId] : root
     if (!active || active.agentSessionId !== session.agentSessionId) return
+    if (changed.operationId !== root.operationId && changed.operationId !== active.operationId) {
+      const delivery = changed.recoveryDelivery
+      if (delivery?.continuation.selected && delivery.observedAt >= this.startedAt &&
+          delivery.context.agentSessionId === session.agentSessionId && delivery.context.newRun.runId === changed.newRun?.runId) {
+        this.recordLatest({ kind: 'continuation', agentSessionId: session.agentSessionId, operationId,
+          attemptOperationId: changed.operationId, runId: delivery.context.newRun.runId, phase: delivery.phase })
+      }
+      return
+    }
     const sourceObservedAt = Math.max(active.observedAt, supervision?.observedAt ?? 0, active.recoveryDelivery?.observedAt ?? 0)
     if (sourceObservedAt < this.startedAt) return
     const nextActionAt = supervision?.phase === 'retry-wait'
@@ -71,8 +85,13 @@ export class RecoveryActivity {
         supervision.contextEvidence?.run.runId === active.newRun.runId),
       hasError: Boolean(active.error || active.errorCode || supervision?.observationError)
     }
+    this.recordLatest(entry)
+  }
+
+  private recordLatest(entry: Omit<ReceiptEvent, 'at'> | Omit<HistoricalContinuation, 'at'>): void {
     const fingerprint = JSON.stringify(entry)
-    const key = JSON.stringify([session.agentSessionId, operationId])
+    const key = JSON.stringify(entry.kind === 'receipt' ? [entry.agentSessionId, entry.operationId]
+      : [entry.agentSessionId, entry.operationId, entry.attemptOperationId])
     if (this.lastReceipts.get(key) === fingerprint) return
     if (!this.lastReceipts.has(key) && this.lastReceipts.size === EVENT_LIMIT) {
       this.lastReceipts.delete(this.lastReceipts.keys().next().value!)
@@ -123,6 +142,8 @@ function sample(value: unknown): void {
       p.nextCheckAt !== null && !integer(p.nextCheckAt)) invalid()
 }
 
+const continuationPhases: readonly ContinuationPhase[] = ['waiting', 'dispatching', 'unknown', 'accepted', 'not-applied', 'superseded']
+
 export function parseRecoveryActivitySnapshot(value: unknown, hostId: string): RecoveryActivitySnapshot {
   const p = object(value, ['hostId', 'startedAt', 'coveredFrom', 'observedAt', 'truncated', 'queues', 'events'])
   if (p.hostId !== hostId || !integer(p.startedAt) || !integer(p.coveredFrom) || p.coveredFrom < p.startedAt ||
@@ -135,6 +156,7 @@ export function parseRecoveryActivitySnapshot(value: unknown, hostId: string): R
     const common = ['kind', 'sequence', 'at', 'agentSessionId', 'operationId']
     const e = head.kind === 'queue'
       ? object(raw, [...common, 'lane', 'stage', 'dependency', 'waitedMs', 'sample', 'outcome', 'requeued'])
+      : head.kind === 'continuation' ? object(raw, [...common, 'attemptOperationId', 'runId', 'phase'])
       : object(raw, [...common, 'attemptOperationId', 'previousRunId', 'newRunId', 'status', 'reason', 'action', 'supervisionReason', 'phase',
         'attemptCount', 'attemptLimit', 'nextActionAt', 'process', 'contextConfirmed', 'continuation', 'errorCode', 'hasError'])
     if (!integer(e.sequence) || e.sequence <= sequence || !integer(e.at) || e.at < p.coveredFrom) invalid()
@@ -145,6 +167,8 @@ export function parseRecoveryActivitySnapshot(value: unknown, hostId: string): R
           e.waitedMs !== undefined && !integer(e.waitedMs) || e.requeued !== undefined && typeof e.requeued !== 'boolean' ||
           e.outcome !== undefined && !['waiting', 'deferred', 'finished', 'progress', 'stalled'].includes(e.outcome as string)) invalid()
       sample(e.sample)
+    } else if (e.kind === 'continuation') {
+      if (![e.agentSessionId, e.operationId, e.attemptOperationId, e.runId].every(label) || !continuationPhases.includes(e.phase as ContinuationPhase)) invalid()
     } else if (e.kind !== 'receipt' ||
       ![e.agentSessionId, e.operationId, e.attemptOperationId, e.previousRunId, e.reason].every(label) ||
       !['pending', 'starting', 'resumed', 'reattachable', 'unavailable', 'conflict', 'retired'].includes(e.status as string) ||
@@ -153,7 +177,7 @@ export function parseRecoveryActivitySnapshot(value: unknown, hostId: string): R
       [e.attemptCount, e.attemptLimit, e.nextActionAt].some(v => v !== undefined && !integer(v)) ||
       e.phase !== undefined && !['observing', 'retry-wait', 'paused', 'settled', 'cancelled'].includes(e.phase as string) ||
       e.process !== undefined && !['running', 'exited', 'interrupted', 'unknown'].includes(e.process as string) ||
-      e.continuation !== undefined && !['waiting', 'dispatching', 'unknown', 'accepted', 'not-applied', 'superseded'].includes(e.continuation as string) ||
+      e.continuation !== undefined && !continuationPhases.includes(e.continuation as ContinuationPhase) ||
       typeof e.hasError !== 'boolean' || typeof e.contextConfirmed !== 'boolean') invalid()
   }
   return value as RecoveryActivitySnapshot

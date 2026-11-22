@@ -38,10 +38,11 @@ function RecoveryReceipt({ trace, observedAt, onOpen }: { trace: RecoveryTrace; 
       return <li key={event.sequence}>
         <time>{clockTime(event.at)}</time>
         <div><strong>{recoveryStage(event)}</strong>
-          <small>{event.kind === 'queue' ? groupLabel(event.dependency) : recoveryReason(event.supervisionReason ?? event.reason) ?? recoveryReason(event.reason) ?? event.reason}
+          <small>{event.kind === 'queue' ? groupLabel(event.dependency) : event.kind === 'continuation' ? `Run ${event.runId}`
+            : recoveryReason(event.supervisionReason ?? event.reason) ?? recoveryReason(event.reason) ?? event.reason}
             {event.kind === 'queue' && event.waitedMs !== undefined ? ` · Queued ${elapsed(event.waitedMs)}` : ''}</small>
         </div>
-        <i aria-hidden="true" className={`recovery-waterfall-${event.kind === 'receipt' ? 'receipt' : event.lane}`}
+        <i aria-hidden="true" className={`recovery-waterfall-${event.kind === 'queue' ? event.lane : 'receipt'}`}
           style={{ '--recovery-offset': `${offset}%`, '--recovery-duration': `${width}%` } as React.CSSProperties} />
       </li>
     })}</ol>

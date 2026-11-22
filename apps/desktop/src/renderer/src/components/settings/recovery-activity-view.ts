@@ -41,6 +41,8 @@ function unconfirmedOperation(receipt: ReceiptEvent): boolean {
 }
 
 export function recoveryStage(event: RecoveryActivityEvent): string {
+  if (event.kind === 'continuation') return event.phase === 'unknown'
+    ? 'Earlier Run continuation unconfirmed' : `Earlier Run continuation ${event.phase.replace('-', ' ')}`
   if (event.kind === 'receipt') {
     const finished = finishedReceipt(event)
     if (finished) return unconfirmedOperation(event) ? `${finished} · receipt unconfirmed` : finished
