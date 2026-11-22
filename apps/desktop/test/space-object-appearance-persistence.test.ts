@@ -7,6 +7,8 @@ import { folderSpaceIconTarget, topicSpaceIconTarget, spaceObjectIdentityKey } f
 import { projectWorkspaces } from '../src/renderer/src/lib/workspace-projects'
 import { desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { DEFAULT_MOTE_FACE } from '../src/shared/mote-avatars'
+import { configOwnerFixture, deferred } from './helpers/config-owner-fixture'
+import { historySourcesReader, providerCatalogReader } from './helpers/startup-observation-api-fixture'
 
 const storageName = 'agentmux-workbench-v1'
 const workspace = { id: 'folder', hostId: 'local', path: _hygiene_fixturePath("work/project"), repoPath: _hygiene_fixturePath("work/project"), name: 'Project', kind: 'folder' as const }
@@ -25,30 +27,40 @@ const topicTarget = topicSpaceIconTarget(scratch, topic)
 const moteTarget = topicSpaceIconTarget(scratch, { ...topic, id: 'view:assistant', directoryPath: 'topic--view--assistant', title: 'Researcher',
   soul: { path: 'topic--view--assistant/SOUL.md', content: 'Research', version: 'one' } })
 let store: typeof import('../src/renderer/src/store').useAppStore
+let prepareRendererUpdate: typeof import('../src/renderer/src/store').prepareRendererUpdate
 let api: typeof import('../src/renderer/src/lib/api').api
 let backing: Map<string, string>
-let storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 let dispose: (() => void) | undefined
 
 beforeEach(async () => {
-  vi.resetModules(); vi.useFakeTimers()
-  backing = new Map()
-  storage = { getItem: vi.fn(name => backing.get(name) ?? null), setItem: vi.fn((name, value) => backing.set(name, value)), removeItem: vi.fn(name => backing.delete(name)) }
+  vi.resetModules()
+  const values = new Map<string, string>()
+  backing = values
+  const storage = { getItem: (name: string) => values.get(name) ?? null,
+    setItem: (name: string, value: string) => values.set(name, value), removeItem: (name: string) => values.delete(name) }
   vi.stubGlobal('window', { localStorage: storage, addEventListener: vi.fn(), removeEventListener: vi.fn() })
-  store = (await import('../src/renderer/src/store')).useAppStore
+  const renderer = await import('../src/renderer/src/store')
+  store = renderer.useAppStore
+  prepareRendererUpdate = renderer.prepareRendererUpdate
   api = (await import('../src/renderer/src/lib/api')).api
-  vi.spyOn(api.config, 'get').mockResolvedValue(config)
-  vi.spyOn(api.providers, 'list').mockResolvedValue([])
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
 })
-afterEach(() => { dispose?.(); dispose = undefined; vi.clearAllTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => { dispose?.(); dispose = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function initialize() { dispose = await store.getState().initialize(); expect(store.getState().loading).toBe(false) }
+async function attachConfig(appearance: AppConfig['appearance'] = { ...config.appearance, spaceObjectIcons: {} }) {
+  const fixture = await configOwnerFixture({ ...config, appearance })
+  vi.spyOn(api.config, 'get').mockImplementation(async () => fixture.owner.current)
+  vi.spyOn(api.config, 'save').mockImplementation((after, before) => fixture.owner.edit(before, after))
+  return fixture
+}
 function saved() {
   const raw = backing.get(storageName)
   expect(raw).toBeTypeOf('string')
-  return JSON.parse(raw!) as { state: { spaceObjectIcons: Record<string, string>; pinnedItems: Record<string, string[]>; restoredWorkbench: { tabs: Record<string, unknown>; layouts: Record<string, unknown> } } }
+  return JSON.parse(raw!) as { state: { spaceObjectIcons?: unknown; pinnedItems: Record<string, string[]>; restoredWorkbench?: unknown } }
 }
 
 it('uses one durable directory identity across rename, classification and Project worktrees with host/root isolation', () => {
@@ -63,7 +75,8 @@ it('uses one durable directory identity across rename, classification and Projec
   expect(folderSpaceIconTarget(projects[0]!).key).toBe(folder.key)
 })
 
-it('saves three real store selections and initializes from that same persisted projection without removing pins or Tabs', async () => {
+it('saves three choices through the original configuration and restores the original workface', async () => {
+  const fixture = await attachConfig()
   await initialize()
   const tab = createWorkbenchTab('original-tab', { regionId: 'original-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id })
   store.setState({ tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('original-group', [tab.id]) } })
@@ -73,7 +86,9 @@ it('saves three real store selections and initializes from that same persisted p
   const face = { ...DEFAULT_MOTE_FACE, nose: 'bridge' as const, marking: 'freckles' as const, accessory: 'glasses' as const }
   await store.getState().setSpaceObjectIcon(moteTarget.key, face)
   const expected = { [folder.key]: 'code', [topicTarget.key]: 'book', [moteTarget.key]: face }
-  expect(saved().state.spaceObjectIcons).toEqual(expected)
+  expect((await fixture.disk()).appearance.spaceObjectIcons, 'confirmed avatar choices must reach the original configuration').toEqual(expected)
+  await prepareRendererUpdate()
+  expect(saved().state.spaceObjectIcons).toBeUndefined()
   expect(saved().state.pinnedItems).toEqual({ [folder.key]: ['feature'] })
   expect(saved().state.restoredWorkbench).toBeUndefined()
   expect(Object.keys(desktopWorkbenchFromSpatial((await api.spatial.read())!.graph).tabs)).toEqual(['original-tab'])
@@ -83,86 +98,76 @@ it('saves three real store selections and initializes from that same persisted p
   await initialize()
   expect(store.getState().spaceObjectIcons).toEqual(expected)
   expect(store.getState().pinnedItems).toEqual({ [folder.key]: ['feature'] })
-  expect(Object.keys(store.getState().tabs)).toEqual(['original-tab'])
+  expect(store.getState().tabs[tab.id]).toMatchObject(tab)
+  expect(store.getState().sessions).toContainEqual(expect.objectContaining({ id: session.id, control: session.control }))
   await store.getState().setSpaceObjectIcon(topicTarget.key, null)
-  expect(saved().state.spaceObjectIcons).toEqual({ [folder.key]: 'code', [moteTarget.key]: face })
+  expect((await fixture.disk()).appearance.spaceObjectIcons).toEqual({ [folder.key]: 'code', [moteTarget.key]: face })
 })
 
 it('restores each metadata record independently and retains the original work surface', async () => {
+  const fixture = await attachConfig(config.appearance)
   const tab = createWorkbenchTab('retained', { regionId: 'retained-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id })
+  const records = { [folder.key]: 'code', [topicTarget.key]: 'unrecognized', [moteTarget.key]: 'brain', broken: 'book' }
   backing.set(storageName, JSON.stringify({ version: 1, state: {
-    spaceObjectIcons: { [folder.key]: 'code', [topicTarget.key]: 'unrecognized', [moteTarget.key]: 'brain', broken: 'book' },
+    spaceObjectIcons: records,
     pinnedItems: { [folder.key]: ['main'] }, restoredWorkbench: { tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('retained-group', [tab.id]) } }
   } }))
   await initialize()
+  await vi.waitFor(() => expect(store.getState().config?.appearance.spaceObjectIcons).toEqual(records))
+  expect((await fixture.disk()).appearance.spaceObjectIcons).toEqual(records)
   expect(store.getState().spaceObjectIcons).toEqual({ [folder.key]: 'code', [moteTarget.key]: 'brain' })
   expect(store.getState().pinnedItems).toEqual({ [folder.key]: ['main'] })
   expect(Object.keys(store.getState().tabs)).toEqual(['retained'])
 })
 
-it('interleaves awaited selections while concurrent pins/layout survive in the latest owner projection', async () => {
+it('keeps pins and layout while an earlier configuration receipt is delayed', async () => {
+  const fixture = await attachConfig()
+  backing.set(storageName, JSON.stringify({ version: 1, state: { pinnedItems: { [folder.key]: ['docs'] } } }))
   await initialize()
-  let release!: () => void
-  const pending = new Promise<void>(resolve => { release = resolve })
-  vi.mocked(api.ui.requestStorageFlush).mockImplementation(() => pending)
-  vi.mocked(api.ui.requestStorageFlush).mockClear()
+  expect(store.getState().pinnedItems).toEqual({ [folder.key]: ['docs'] })
+  const committed = deferred<void>()
+  const release = deferred<void>()
+  vi.mocked(api.config.save).mockImplementationOnce(async (after, before) => {
+    const receipt = await fixture.owner.edit(before, after)
+    committed.resolve()
+    await release.promise
+    return receipt
+  })
   const first = store.getState().setSpaceObjectIcon(folder.key, 'code')
-  store.getState().togglePinnedItem(folder.key, 'main')
   const layout = createWorkspaceLayout('another-group')
-  store.setState({ layouts: { ...store.getState().layouts, [workspace.id]: layout } })
-  const second = store.getState().setSpaceObjectIcon(topicTarget.key, 'book')
-  const third = store.getState().setSpaceObjectIcon(moteTarget.key, 'brain')
-  expect(store.getState().spaceObjectIcons).toEqual({})
-  expect(saved().state.spaceObjectIcons).toEqual({ [moteTarget.key]: 'brain' })
-  expect(saved().state.pinnedItems).toEqual({ [folder.key]: ['main'] })
-  await vi.waitFor(() => expect(api.ui.requestStorageFlush).toHaveBeenCalled())
+  try {
+    await Promise.race([committed.promise, first])
+    expect(store.getState().spaceObjectIcons).toEqual({})
+    store.getState().togglePinnedItem(folder.key, 'main')
+    store.setState({ layouts: { ...store.getState().layouts, [workspace.id]: layout } })
+    await store.getState().setSpaceObjectIcon(topicTarget.key, 'book')
+    await prepareRendererUpdate()
+  } finally {
+    release.resolve()
+    await first
+  }
+  expect(saved().state.pinnedItems).toEqual({ [folder.key]: ['docs', 'main'] })
   expect(saved().state.restoredWorkbench).toBeUndefined()
   expect(desktopWorkbenchFromSpatial((await api.spatial.read())!.graph).layouts[workspace.id]).toEqual(layout)
-  release(); await Promise.all([first, second, third])
-  await store.getState().setSpaceObjectIcon(folder.key, 'folder')
-  expect(saved().state.spaceObjectIcons).toEqual({ [folder.key]: 'folder', [topicTarget.key]: 'book', [moteTarget.key]: 'brain' })
+  expect(store.getState().spaceObjectIcons).toEqual({ [folder.key]: 'code', [topicTarget.key]: 'book' })
+  expect((await fixture.disk()).appearance.spaceObjectIcons).toEqual(store.getState().spaceObjectIcons)
 })
 
-it('keeps confirmed choice after synchronous write failure and saves the draft only on explicit retry', async () => {
-  await initialize(); vi.advanceTimersByTime(400)
-  vi.mocked(storage.setItem).mockImplementationOnce(() => { throw new Error('quota unavailable') })
-  await expect(store.getState().setSpaceObjectIcon(topicTarget.key, 'book')).rejects.toThrow('quota unavailable')
-  expect(store.getState().spaceObjectIcons).toEqual({})
-  expect(store.getState().workbenchSaveWarning).toContain('quota unavailable')
-  await store.getState().setSpaceObjectIcon(topicTarget.key, 'book')
-  expect(saved().state.spaceObjectIcons).toEqual({ [topicTarget.key]: 'book' })
-  expect(store.getState().workbenchSaveWarning).toBeNull()
-})
-
-it('retains confirmed metadata after a platform request failure and clears the service notice after retry', async () => {
-  await initialize(); vi.advanceTimersByTime(400)
-  vi.mocked(api.ui.requestStorageFlush).mockRejectedValue(new Error('storage owner unconfirmed'))
-  await expect(store.getState().setSpaceObjectIcon(moteTarget.key, 'brain')).rejects.toThrow('storage owner unconfirmed')
-  expect(store.getState().spaceObjectIcons).toEqual({})
-  expect(saved().state.spaceObjectIcons).toEqual({})
-  expect(store.getState().workbenchSaveWarning).toContain('storage owner unconfirmed')
-  vi.mocked(api.ui.requestStorageFlush).mockResolvedValue()
-  await store.getState().setSpaceObjectIcon(moteTarget.key, 'brain')
-  expect(store.getState().workbenchSaveWarning).toBeNull()
-  expect(saved().state.spaceObjectIcons).toEqual({ [moteTarget.key]: 'brain' })
-})
-
-it('does not project or serialize authored icon metadata from unrelated Session/timeline changes', async () => {
+it('does not replace the avatar projection or ask its owner during unrelated Session events', async () => {
+  const fixture = await attachConfig()
   await initialize()
   await store.getState().setSpaceObjectIcon(topicTarget.key, 'book')
-  const durable = backing.get(storageName)
+  const durable = await fixture.bytes()
   const metadata = store.getState().spaceObjectIcons
-  const stringify = vi.spyOn(JSON, 'stringify')
-  vi.mocked(storage.getItem).mockClear(); vi.mocked(storage.setItem).mockClear()
+  vi.mocked(api.config.get).mockClear()
+  vi.mocked(api.config.save).mockClear()
   for (let index = 0; index < 100; index += 1) {
     store.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId: session.id,
       state: 'working', evidence: { source: 'native-hook', observedAt: index + 2, run: { runId: 'run' } } } })
-    store.setState({ timelines: { elsewhere: { agentSessionId: 'elsewhere', revision: index + 1, items: [] } } })
   }
   expect(store.getState().sessions[0]?.status.observedAt).toBe(101)
   expect(store.getState().spaceObjectIcons).toBe(metadata)
-  expect(stringify).not.toHaveBeenCalled()
-  expect(storage.getItem).not.toHaveBeenCalled()
-  expect(storage.setItem).not.toHaveBeenCalled()
-  expect(backing.get(storageName)).toBe(durable)
+  expect(api.config.get).not.toHaveBeenCalled()
+  expect(api.config.save).not.toHaveBeenCalled()
+  expect(await fixture.bytes()).toBe(durable)
 })

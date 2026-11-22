@@ -4,6 +4,7 @@ import { DEFAULT_MOTE_FACE } from '../src/shared/mote-avatars'
 import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { inspectSpaceIconOverrides } from '../src/shared/space-object-appearance'
 import { readSpatialAppearance } from '../src/renderer/src/lib/mobile-presentation'
+import { historySourcesReader, providerCatalogReader } from './helpers/startup-observation-api-fixture'
 
 const key = JSON.stringify(['local', _hygiene_fixturePath("work/mote.one")]), other = JSON.stringify(['remote', _hygiene_fixturePath("work/mote.two")])
 let store: typeof import('../src/renderer/src/store').useAppStore
@@ -17,7 +18,8 @@ beforeEach(async () => {
   store = (await import('../src/renderer/src/store')).useAppStore
   api = (await import('../src/renderer/src/lib/api')).api
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({sessions:[],timelines:{},recoveryCandidates:[]})
-  vi.spyOn(api.providers, 'list').mockResolvedValue({catalog:[],warnings:[]} as never)
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
 })
@@ -34,9 +36,10 @@ function legacy(value:unknown) {backing.set('agentmux-workbench-v1',JSON.stringi
 it('hands original local choices once to actual ConfigOwner and keeps immutable raw damaged records', async()=>{
   const face={...DEFAULT_MOTE_FACE,nose:'bridge' as const};const records={[key]:face,[other]:'brain',damaged:{kind:'face',future:'retained'}}
   const f=await attach();legacy(records);await initialize()
+  await vi.waitFor(() => expect(store.getState().error).toContain('1 saved avatar record'))
   expect((await f.disk()).appearance.spaceObjectIcons).toEqual(records)
   expect(store.getState().spaceObjectIcons).toEqual({[key]:face,[other]:'brain'})
-  expect(store.getState().error).toContain('1 saved avatar record')
+  expect(api.config.save).toHaveBeenCalledTimes(1)
   expect(store.getState().pinnedItems).toEqual({original:['tab']})
   await store.getState().setSpaceObjectIcon(key,'book')
   expect((await f.disk()).appearance.spaceObjectIcons).toEqual({...records,[key]:'book'})
@@ -57,7 +60,10 @@ it('concurrent canonical clear beats absent-field handoff without replaying orig
     await f.owner.edit(before,{...before,appearance:{...before.appearance,spaceObjectIcons:{}}})
     return await f.owner.edit(before,after)
   })
-  await initialize();expect(store.getState().spaceObjectIcons).toEqual({});expect((await f.disk()).appearance.spaceObjectIcons).toEqual({})
+  await initialize()
+  await vi.waitFor(() => expect(store.getState().spaceObjectIcons).toEqual({}))
+  expect((await f.disk()).appearance.spaceObjectIcons).toEqual({})
+  expect(api.config.save).toHaveBeenCalledTimes(1)
 })
 it('lost save receipt reads the original durable owner and confirms only the same object choice',async()=>{
   const f=await attach({});await initialize()
@@ -67,11 +73,15 @@ it('lost save receipt reads the original durable owner and confirms only the sam
   expect(api.config.save).toHaveBeenCalledTimes(1)
   expect((await f.disk()).appearance.spaceObjectIcons?.[key]).toEqual(DEFAULT_MOTE_FACE)
 })
-it('failed save retains confirmed choices and rejects while the original draft is held by its caller',async()=>{
+it('failed configuration write retains the prior choice until an explicit retry',async()=>{
   const f=await attach({[key]:'book'});await initialize()
-  vi.mocked(api.config.save).mockRejectedValueOnce(new Error('write unavailable'))
+  f.save.mockRejectedValueOnce(new Error('write unavailable'))
   await expect(store.getState().setSpaceObjectIcon(key,'brain')).rejects.toThrow('write unavailable')
   expect(store.getState().spaceObjectIcons[key]).toBe('book');expect((await f.disk()).appearance.spaceObjectIcons?.[key]).toBe('book')
+  expect(f.save).toHaveBeenCalledTimes(1)
+  await store.getState().setSpaceObjectIcon(key,'brain')
+  expect(store.getState().spaceObjectIcons[key]).toBe('brain')
+  expect((await f.disk()).appearance.spaceObjectIcons?.[key]).toBe('brain')
 })
 it('atomic face conflicts, unrelated opaque keys merge, and raw damaged records survive original ConfigOwner saves',async()=>{
   const f=await attach({[key]:DEFAULT_MOTE_FACE,damaged:{future:true}});const before=f.owner.current
@@ -85,7 +95,7 @@ it('atomic face conflicts, unrelated opaque keys merge, and raw damaged records 
 it('unconfirmed handoff keeps original raw bytes and working choices instead of serializing an empty replacement',async()=>{
   await attach();legacy({[key]:'brain'});vi.mocked(api.config.save).mockRejectedValue(new Error('offline'))
   await initialize();expect(store.getState().spaceObjectIcons[key]).toBe('brain')
-  expect(store.getState().error).toContain('Avatar preservation is unconfirmed')
+  await vi.waitFor(() => expect(store.getState().error).toContain('Avatar preservation is unconfirmed'))
   expect(JSON.parse(backing.get('agentmux-workbench-v1')!).state.spaceObjectIcons).toEqual({[key]:'brain'})
 })
 it('two different object receipts arriving in reverse order keep both later Main choices',async()=>{
