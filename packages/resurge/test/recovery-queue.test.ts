@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { RecoveryQueue } from '../src/index.js'
+import { RecoveryQueue, type RecoveryCandidate } from '../src/index.js'
 
 it('keeps the new entry when a removed candidate is offered again during its old check', async () => {
   vi.useFakeTimers()
@@ -96,6 +96,55 @@ it('does not let a later due time postpone another recovery in the same dependen
     queue.offer(earlier)
     await vi.advanceTimersByTimeAsync(100)
     expect(check).toHaveBeenCalledExactlyOnceWith(earlier)
+  } finally {
+    queue.close()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps ready peers moving when a candidate is locally busy', async () => {
+  vi.useFakeTimers()
+  let first = true
+  const check = vi.fn(async ({ key }: RecoveryCandidate) => {
+    if (key === 'busy' && first) {
+      first = false
+      return 'deferred' as const
+    }
+    return 'progress' as const
+  })
+  const queue = new RecoveryQueue({ concurrency: 2, dispatchIntervalMs: 10, quietIntervalMs: 100, progressIntervalMs: 10 },
+    check, (_candidate, error) => { throw error })
+  try {
+    for (const [key, dependency] of [['busy', 'original'], ['peer', 'original'], ['other', 'independent']] as const) {
+      queue.offer({ key, operation: key, dependency, notBefore: Date.now() })
+    }
+    await vi.advanceTimersByTimeAsync(25)
+    expect(check.mock.calls.map(([candidate]) => candidate.key)).toEqual(['busy', 'other', 'peer'])
+    expect(queue.pending('busy')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(74)
+    expect(check.mock.calls.map(([candidate]) => candidate.key)).toEqual(['busy', 'other', 'peer'])
+    await vi.advanceTimersByTimeAsync(2)
+    expect(check.mock.calls.map(([candidate]) => candidate.key)).toEqual(['busy', 'other', 'peer', 'busy'])
+  } finally {
+    queue.close()
+    vi.useRealTimers()
+  }
+})
+
+it('does not poll a single deferred candidate at the global dispatch rate', async () => {
+  vi.useFakeTimers()
+  const check = vi.fn(async () => 'deferred' as const)
+  const queue = new RecoveryQueue({ concurrency: 2, dispatchIntervalMs: 10, quietIntervalMs: 100, progressIntervalMs: 10 },
+    check, (_candidate, error) => { throw error })
+  try {
+    queue.offer({ key: 'busy', operation: 'original', dependency: 'original', notBefore: Date.now() })
+    await vi.advanceTimersByTimeAsync(99)
+    expect(check).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(check).toHaveBeenCalledTimes(3)
+    queue.remove('busy')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(check).toHaveBeenCalledTimes(3)
   } finally {
     queue.close()
     vi.useRealTimers()
