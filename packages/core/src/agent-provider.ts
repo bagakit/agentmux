@@ -538,8 +538,9 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
   if (definition.terminalPromptRender && !definition.planPromptInput) {
     throw new AgentMuxError('A terminal prompt-render matcher requires an input planner.', 'INVALID_AGENT_PROVIDER', catalogSeed.id)
   }
-  const immediateStrategy = catalogSeed.capabilities.promptExecution?.immediate
-  if (immediateStrategy !== undefined && immediateStrategy !== 'terminal-submit' && immediateStrategy !== 'interrupt-before-input') {
+  const promptExecution = catalogSeed.capabilities.promptExecution ?? { immediate: 'terminal-submit' as const }
+  const immediateStrategy = promptExecution.immediate
+  if (immediateStrategy !== 'terminal-submit' && immediateStrategy !== 'interrupt-before-input') {
     throw new AgentMuxError('Provider immediate strategy is invalid.', 'INVALID_AGENT_PROVIDER', catalogSeed.id)
   }
   if (immediateStrategy === 'interrupt-before-input' && (!definition.planPromptInput || !definition.readPromptExecutionEvidence)) {
@@ -555,7 +556,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...catalogSeed,
     capabilities: { ...catalogSeed.capabilities,
       ...(definition.readSessionHistoryPage ? { followUpPrompts: 'assistant-reply' as const } : {}),
-      promptExecution: catalogSeed.capabilities.promptExecution ?? { immediate: 'terminal-submit' } },
+      promptExecution },
     launchOptions: describeLaunchOptions(launchOptionDeclarations),
     ...(structuredSession ? { structuredSession } : {}),
     ...(posture ? { postureControl: posture.control } : {})
