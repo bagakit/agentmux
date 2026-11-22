@@ -544,6 +544,9 @@ app.whenReady().then(async () => {
     for (const width of [640, 320]) for (const kind of only ? [only] : kinds) {
       result.stage = `${width}-${kind}`
       await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: width * 2 + 1, height: 820, deviceScaleFactor: 1, mobile: false })
+      if (kind === 'observer') await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [
+        { name: 'prefers-reduced-motion', value: width === 320 ? 'reduce' : 'no-preference' }
+      ] })
       const seeded = await evaluate(`deliveryDiagnostics.seed(${JSON.stringify(kind)},${JSON.stringify(width === 640 ? 'dark' : 'light')})`)
       await waitFor(`${surface} && Boolean(${surface}.querySelector('.composer__mailbox'))`)
       await painted()
@@ -563,18 +566,40 @@ app.whenReady().then(async () => {
       if (kind === 'unknown' || kind === 'legacy') assert.equal(displayed, '发送结果待核实')
       if (kind === 'preparation') assert.equal(displayed, '本次准备未完成')
       const collapsed = await evaluate(`(() => {
-        const record = ${record}, body = record.querySelector('.log-turn__body'), disclosure = ${disclosure}
+        const record = ${record}, message = record.querySelector(':scope > .log-turn'), body = message.querySelector('.log-turn__body'), disclosure = ${disclosure}
+        const heading = message.querySelector(':scope > .log-turn__head'), actions = heading.querySelector('.log-turn__actions'), time = heading.querySelector('.log-turn__time')
+        const toolRect = actions.getBoundingClientRect(), timeRect = time?.getBoundingClientRect()
         return {
           readsBodyFirst: Boolean(body?.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING),
+          bodyBeforeActions: Boolean(body?.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING),
+          bodyAboveActions: body && body.getBoundingClientRect().bottom <= toolRect.top,
+          timeBesideActions: Boolean(timeRect && timeRect.top < toolRect.bottom && timeRect.bottom > toolRect.top),
+          authorPlaceholder: Boolean(heading.querySelector('.log-turn__who')),
           duplicateStatus: [...record.querySelectorAll('summary, .log-turn__sender-kind, .message-delivery-failure__heading')]
             .filter(node => node.textContent.trim() === ${JSON.stringify(displayed)}).length
         }
       })()`)
       assert.ok(collapsed.readsBodyFirst, 'The original Outbox message comes before its status')
+      assert.ok(collapsed.bodyBeforeActions && collapsed.bodyAboveActions, 'The original message leads the queue controls in reading order and on screen')
+      if (kind === 'observer') {
+        assert.equal(collapsed.timeBesideActions, true, 'The recorded enqueue clock shares one secondary row with the controls')
+        if (width === 320) assert.equal(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches && getComputedStyle(${record}).animationName === 'none'`), true,
+          'The selected record has no entrance animation under reduced motion')
+      }
+      assert.equal(collapsed.authorPlaceholder, false, 'The unrecorded author belongs in the original record details')
       assert.equal(collapsed.duplicateStatus, 1, 'The original Outbox record has one short status')
       assert.equal(await evaluate(`Boolean(${diagnostic})`), false, 'Closed status does not mount a diagnosis or a copy control')
       const before = await evaluate('deliveryDiagnostics.facts()')
       await capture(width, `${kind}-collapsed`)
+      if (kind === 'observer') {
+        const source = `${record}.querySelector('[aria-label="Message details"]')`
+        await evaluate(`${source}.focus()`); await key('Enter', 'Enter', 13)
+        await waitFor(`${source}.getAttribute('aria-expanded')==='true'`)
+        assert.equal(await evaluate(`[...${record}.querySelectorAll('.conversation-input-details__body dt')].some(label => label.textContent === 'Recorded author' && label.nextElementSibling?.textContent === 'Not recorded')`), true,
+          'Original author uncertainty remains readable in the message details')
+        await capture(width, `${kind}-provenance`)
+        await key('Enter', 'Enter', 13); await waitFor(`${source}.getAttribute('aria-expanded')==='false'`)
+      }
       await evaluate(`${toggle}.focus()`)
       await key('Enter', 'Enter', 13)
       await waitFor(`${disclosure}.open && ${disclosure}.querySelector('.message-delivery-disclosure__body')`)
