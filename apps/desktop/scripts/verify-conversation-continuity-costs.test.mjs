@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { readingObservationCosts } from './verify-conversation-continuity-costs.mjs'
+import { compareReadingTrials, readingObservationCosts } from './verify-conversation-continuity-costs.mjs'
 import { POST_EARLIER_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
 
 const anchors = { activityAt: 100, latestAt: 250, appendAt: 300, liveAt: 330, wheelAt: 380, earlierAt: 420 }
@@ -66,4 +66,62 @@ test('captures a late gap that crosses the deadline without adding idle frames t
   assert.deepEqual(frozen, unchanged)
   assert.deepEqual(evidence.stages.afterEarlier,
     { elapsedMs: POST_EARLIER_OBSERVATION_MS, maxFrameGapMs: 100, frameExcessMs: 10, blockingMs: 10 })
+})
+
+function measuredSide({ healthyFrames = 0, lateGap = false } = {}) {
+  const wait = healthyFrames * 16
+  const phases = { ...anchors, appendAt: anchors.appendAt + wait, liveAt: anchors.liveAt + wait,
+    wheelAt: anchors.wheelAt + wait, earlierAt: anchors.earlierAt + wait }
+  const original = frozenSample().frameEnds
+  const frozen = frozenSample([
+    ...original.filter(at => at <= anchors.latestAt),
+    ...Array.from({ length: healthyFrames }, (_, index) => anchors.latestAt + (index + 1) * 16),
+    ...original.filter(at => at > anchors.latestAt).map(at => at + wait),
+  ])
+  const tail = extendedSample()
+  const observation = { ...tail, earlierAt: phases.earlierAt, deadline: deadline + wait,
+    observedThrough: tail.observedThrough + wait,
+    frameEnds: tail.frameEnds.filter(at => !lateGap || at <= 470 || at >= 590).map(at => at + wait) }
+  const frames = [...frozen.frames].sort((left, right) => left - right)
+  const percentile = p => frames[Math.ceil(p * frames.length) - 1]
+  return { costs: { frameP95: percentile(0.95), frameP99: percentile(0.99),
+    latestEntryDomMs: phases.latestAt - phases.activityAt, wireItems: 8 },
+  absolutePhases: readingObservationCosts(frozen, observation, phases) }
+}
+
+test('shortening healthy waiting changes raw percentiles without manufacturing a frame regression', () => {
+  const pairs = Array.from({ length: 3 }, () => ({
+    baseline: measuredSide({ healthyFrames: 100 }), candidate: measuredSide(),
+  }))
+  const result = compareReadingTrials(pairs)
+  assert.deepEqual(result.regressions, [])
+  for (const metric of ['frameP95', 'frameP99']) {
+    assert.ok(result.metrics[metric].candidate.every((value, index) => value > result.metrics[metric].baseline[index]))
+  }
+  assert.deepEqual(result.metrics.firstFrameWaitMs.candidate, [0, 0, 0])
+  assert.deepEqual(result.metrics['activityToLatest.maxFrameGapMs'].candidate, [86, 86, 86])
+
+  const historical = pairs.map(({ baseline, candidate }) => ({ baseline: { costs: baseline.costs }, candidate: { costs: candidate.costs } }))
+  assert.deepEqual(compareReadingTrials(historical).regressions.sort(), ['frameP95', 'frameP99'])
+})
+
+test('rejects a frame gap in the fixed observation after Earlier even when the frozen sample is unchanged', () => {
+  const pairs = Array.from({ length: 3 }, () => ({ baseline: measuredSide(), candidate: measuredSide({ lateGap: true }) }))
+  const result = compareReadingTrials(pairs)
+  assert.deepEqual(result.metrics.frameP95.candidate, result.metrics.frameP95.baseline)
+  assert.deepEqual(result.metrics.frameP99.candidate, result.metrics.frameP99.baseline)
+  assert.deepEqual(result.metrics['afterEarlier.maxFrameGapMs'].candidate, [120, 120, 120])
+  assert.deepEqual(result.metrics['afterEarlier.frameExcessMs'].candidate, [70, 70, 70])
+  assert.deepEqual(result.metrics['afterEarlier.blockingMs'].candidate, [0, 0, 0])
+  assert.deepEqual(result.regressions.sort(), ['afterEarlier.frameExcessMs', 'afterEarlier.maxFrameGapMs'])
+})
+
+test('still rejects latency and wire regressions with complete frame-phase evidence', () => {
+  const pairs = Array.from({ length: 3 }, () => {
+    const baseline = measuredSide(), candidate = measuredSide()
+    candidate.costs.latestEntryDomMs += 40
+    candidate.costs.wireItems += 1
+    return { baseline, candidate }
+  })
+  assert.deepEqual(compareReadingTrials(pairs).regressions.sort(), ['latestEntryDomMs', 'wireItems'])
 })
