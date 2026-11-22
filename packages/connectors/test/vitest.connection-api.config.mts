@@ -14,6 +14,7 @@ const coreSourceAliases = Object.entries(JSON.parse(readFileSync(new URL('packag
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.CONNECTION_API_HOST_MUTANT
 const mutations = {
+  'wrong-bot': { path: 'packages/connectors/src/connection-api.ts', before: 'await adapter.authenticate?.(originalConfig, credential)', after: 'void originalConfig' },
   'foreign-binding': { path: 'packages/connectors/src/connection-api.ts', before: "return context.actor.kind !== 'agent' || context.session?.agentSessionId === binding.agentSessionId && context.session.hostId === binding.executionHostId", after: 'return true' },
   'credential-output': { path: 'packages/connectors/src/connection-api.ts', before: 'const safe = redaction.sanitize(checked.response.body as unknown as ConnectionApiJson)', after: 'const safe = { value: checked.response.body, redacted: false }' }
 }

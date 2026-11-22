@@ -29,11 +29,19 @@ async function fixture(platform: 'feishu' | 'discord') {
   const wire: Wire[] = []
   let effect: (path: string) => unknown | Promise<unknown> = async () => ({ code: 0, id: 'native-message', app_token: 'native-resource-identifier', token: returned, reflected: { raw: secret, bearer: platform === 'feishu' ? derived : secret, mixed: encodeURIComponent(returned).replace('%2F', '%2f'), double: encodeURIComponent(encodeURIComponent(returned)).replace('252F', '252f') } })
   const nativeOrigin = platform === 'feishu' ? 'https://open.feishu.cn' : 'https://discord.com'
+  let nativeDiscordApplication = '100000000000000001'
+  const nativeIdentityReads: string[] = []
   const remote = createServer(async (request, response) => {
     try {
       const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
       const body = Buffer.concat(chunks)
       if (request.url!.includes('/auth/')) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ code: 0, expire: 7200, tenant_access_token: derived })); return }
+      if (platform === 'discord' && request.url === '/api/v10/oauth2/applications/@me') {
+        nativeIdentityReads.push(nativeDiscordApplication)
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ id: nativeDiscordApplication, bot: { id: '100000000000000004' } }))
+        return
+      }
       wire.push({ path: nativeOrigin + request.url, data: body, contentType: String(request.headers['content-type'] ?? '') })
       const value = await effect(request.url!)
       response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(value))
@@ -84,12 +92,27 @@ async function fixture(platform: 'feishu' | 'discord') {
   expect(identity).toMatchObject({ connectionId: config.connectionId, bindingId: 'self-binding', agentSessionId: 'original-agent', application: config.application })
   expect(JSON.stringify(identities)).not.toContain(credential.credentialRef)
   const request = (operationId: string, body: ConnectionApiRequest): ConnectionApiRequestInput => ({ operationId, identity: { bindingId: identity.bindingId, bindingRevision: identity.bindingRevision, connectionId: identity.connectionId, connectionRevision: identity.connectionRevision }, request: body })
-  return { ...owner, wire, cli, sdk, request, identity, config,
+  return { ...owner, wire, cli, sdk, request, identity, config, nativeIdentityReads,
+    setNativeDiscordApplication(id: string) { nativeDiscordApplication = id },
     get services() { return services }, setEffect(next: typeof effect) { effect = next },
     async reopen() { await services.close(); services = await createConnectionServices({ directory, bindings: bindingOptions }) }
   }
 }
 const nativePath = (platform: 'feishu' | 'discord') => platform === 'feishu' ? '/open-apis/im/v1/messages' : '/channels/100000000000000002/messages'
+
+it('refuses the wrong Bot before native API admission and allows the original identity after correction', async () => {
+  const f = await fixture('discord')
+  f.setNativeDiscordApplication('100000000000000099')
+  const input = f.request('same-original-operation', { method: 'GET', path: nativePath('discord') })
+  await expect(f.sdk.call('connection.api.request', input)).rejects.toMatchObject({ code: 'CONNECTION_API_CREDENTIAL_MISMATCH' })
+  expect(f.wire).toHaveLength(0)
+  expect(await f.sdk.call('connection.api.inspect', { operationId: input.operationId })).toEqual({ operation: null })
+  f.setNativeDiscordApplication(f.config.application.appId)
+  expect(await f.sdk.call('connection.api.request', input)).toMatchObject({ state: 'responded' })
+  expect(f.nativeIdentityReads).toEqual(['100000000000000099', f.config.application.appId])
+  expect(f.wire).toHaveLength(1)
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
 it.each(['feishu', 'discord'] as const)('actual managed CLI -> default Host -> %s SDK preserves original identity, response, upload and sealed credentials', async platform => {
   const f = await fixture(platform), input = f.request('native-business', { method: 'POST', path: nativePath(platform), query: { marker: 'original' }, body: [{ text: 'Original array is not object-merged' }] })
   const result: ConnectionApiOperation = await f.cli(['request', '--input', '-'], input)
