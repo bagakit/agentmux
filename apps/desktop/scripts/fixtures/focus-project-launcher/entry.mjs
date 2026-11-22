@@ -1,0 +1,93 @@
+import { createElement } from 'react'
+import { createClientUiRoot } from '../../../test/helpers/client-ui-render'
+import { App } from '../../../src/renderer/src/App'
+import { useAppStore, prepareRendererUpdate, checkpointSpatialWorkbench } from '../../../src/renderer/src/store'
+import { checkpointLauncherState } from '../../../src/renderer/src/lib/launcher-state'
+import { api } from '../../../src/renderer/src/lib/api'
+import { createRendererSessionEvents } from '../../../src/renderer/src/lib/session-events'
+import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
+import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
+import { projectPersistedWorkbench } from '../../../src/renderer/src/lib/workbench-persistence'
+import { updateThemeSelection } from '@agentmux/client-ui/theme'
+import { createWorkspaceLayout, splitWorkbenchRegion } from '@agentmux/layout'
+import '../../../src/renderer/src/styles/index.css'
+
+const request = window.projectHistoryBoundary.request
+const setup = await request('setup')
+const [alpha, beta] = setup.config.workspaces
+api.config.get = async () => setup.config
+api.demands.list = async () => []
+api.scratch.listTopics = async () => []
+api.workspaces.listBranches = async id => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: setup.config.workspaces.find(workspace => workspace.id === id).path })
+api.executors.detect = async () => ({ codex: { state: 'ready', command: 'codex' } })
+api.sessions.snapshot = () => request('snapshot')
+api.sessions.launchAgent = async input => {
+  const result = await request('launch-agent', input)
+  if (result.failure) throw Object.assign(new Error(result.failure.message), result.failure)
+  return result
+}
+api.sessions.launchTerminal = input => request('launch-terminal', input)
+api.sessions.onEvent = createRendererSessionEvents(window.projectHistoryBoundary.onEvent)
+for (const name of ['attach', 'detach', 'replay', 'resize', 'timeline', 'historySources', 'refresh', 'resolve']) {
+  api.sessions[name] = (...args) => request(name, ...args)
+}
+api.spatial.read = () => request('spatial-read')
+api.spatial.commit = input => request('spatial-commit', input)
+api.spatial.retainLabels = () => request('spatial-read')
+api.ui.readWorkbenchState = () => request('user-read')
+let userWriteRevision = 0
+api.ui.writeWorkbenchState = async value => {
+  const revision = ++userWriteRevision
+  const { writeRevision, ...confirmed } = await request('user-write', { value, writeRevision: revision })
+  if (writeRevision !== revision) throw new Error('The private Main save acknowledgement answered another revision')
+  return confirmed
+}
+api.ui.importWorkbenchState = value => request('user-import', value)
+api.ui.requestStorageFlush = () => request('flush')
+
+if (setup.phase === 'seed' || setup.phase === 'mutation') {
+  const makeTab = (workspace, session) => createWorkbenchTab(workspace.id + '-tab', {
+    regionId: workspace.id + '-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: session.id
+  })
+  const [first, second] = setup.originals
+  const left = makeTab(alpha, first), right = makeTab(beta, second)
+  left.layout = splitWorkbenchRegion(left.layout, 'alpha-region', 'right', 'alpha-file')
+  left.regions['alpha-file'] = { regionId: 'alpha-file', kind: 'file', workspaceId: alpha.id, path: 'README.md' }
+  left.layout.activeRegionId = 'alpha-region'
+  const tabs = { [left.id]: left, [right.id]: right }
+  const betaLayout = createWorkspaceLayout('beta-group', [right.id])
+  const betaSecond = createWorkspaceLayout('beta-second-group')
+  betaLayout.root = { type: 'split', direction: 'vertical', first: betaLayout.root, second: betaSecond.root, ratio: 0.6 }
+  betaLayout.groups.push(betaSecond.groups[0])
+  const layouts = { alpha: createWorkspaceLayout('alpha-group', [left.id]), beta: betaLayout }
+  const snapshot = await api.sessions.snapshot()
+  const originalSpatial = await api.spatial.read()
+  await api.spatial.commit({
+    expectedRevision: originalSpatial?.revision ?? 0,
+    graph: desktopSpatialGraph({ ...useAppStore.getState(), config: setup.config, sessions: snapshot.sessions, tabs, layouts }, [])
+  })
+  const { name, version } = useAppStore.persist.getOptions()
+  localStorage.setItem(name, JSON.stringify({ version, state: {
+    restoredWorkbench: projectPersistedWorkbench({ tabs, layouts }),
+    activeWorkspaceId: alpha.id, mainSurface: 'agents', toolsOpen: false, projectRailOpen: false,
+    agentComposerDrafts: { 'alpha-region': 'Original Agent draft' }
+  } }))
+}
+
+window.focusLauncherProof = {
+  theme(appAppearance) { updateThemeSelection({ themeId: 'graphite', appAppearance }) },
+  facts() {
+    const state = useAppStore.getState()
+    return { mainSurface: state.mainSurface, selected: state.workbenchSpaceSelection, tabs: state.tabs, layouts: state.layouts,
+      pending: Object.fromEntries(Object.entries(state.pendingAgentLaunches).map(([id, item]) => [id, item.request])),
+      drafts: state.agentComposerDrafts, focus: state.agentFocus.execution,
+      ready: !state.loading, error: state.error }
+  },
+  async flush() {
+    await checkpointLauncherState()
+    await checkpointSpatialWorkbench()
+    await prepareRendererUpdate()
+    await request('flush')
+  }
+}
+createClientUiRoot(document.getElementById('root')).render(createElement(App))
