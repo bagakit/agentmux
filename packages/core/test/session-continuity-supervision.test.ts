@@ -738,6 +738,16 @@ it('reports recovery activity for the exact reconnect action and late child cont
   expect(after.events.at(-1)).toMatchObject({ kind: 'continuation', phase: 'accepted', operationId: root.operationId,
     attemptOperationId: child.operationId, runId: newRun.runId })
   expect(after.events.filter(event => event.kind === 'receipt').at(-1)).toEqual(current)
+
+  operations[root.operationId] = { ...operations[root.operationId]!, newRun: previousRun,
+    recoveryDelivery: { ...packet, phase: 'accepted', observedAt: Date.now(),
+      context: { ...packet.context, newRun: previousRun },
+      key: { ...packet.key, expectedRun: previousRun } } }
+  activity.receipt(projected, root.operationId)
+  const withFirstAttempt = parseRecoveryActivitySnapshot(snapshot(), 'local')
+  expect(withFirstAttempt.events.at(-1)).toMatchObject({ kind: 'continuation', phase: 'accepted',
+    operationId: root.operationId, attemptOperationId: root.operationId, runId: previousRun.runId })
+  expect(withFirstAttempt.events.filter(event => event.kind === 'receipt').at(-1)).toEqual(current)
 })
 
 it('existing Hosted ensure and actual inspect/refresh CLI expose original process and attempt facts', async () => {
