@@ -5,18 +5,25 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { SaveConversationLandmark } from '../components/ConversationLandmarks'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { describeInputHistoryRecord, type InputHistoryRecord } from './input-history-feed'
+import type { inputHistoryContext } from './input-history-context'
+import { blockableInputPhrase, describeInputHistoryRecord, type InputHistoryRecord } from './input-history-feed'
 
 const AttachmentIcon = semanticIconComponent('object.file')
 const ExpandIcon = semanticIconComponent('navigation.disclosure')
 const ContinueIcon = semanticIconComponent('navigation.forward')
 const CopyIcon = semanticIconComponent('action.copy')
 const ConfirmIcon = semanticIconComponent('action.confirm')
-const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const AgentIcon = semanticIconComponent('object.agent')
+const MoteIcon = semanticIconComponent('object.mote')
+const BlockIcon = semanticIconComponent('action.dismiss')
+const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+const exactTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'long' })
 
-export function InputHistoryCard({ record, sessionLabel, onContinue, active, previouslyRead }: {
+export function InputHistoryCard({ record, context, onContinue, onBlock, active, previouslyRead }: {
   record: InputHistoryRecord
-  sessionLabel?: string | undefined
+  context: ReturnType<typeof inputHistoryContext>
+  onBlock(phrase: string): void
   onContinue?: (() => void) | undefined
   active: boolean
   previouslyRead: boolean
@@ -25,7 +32,9 @@ export function InputHistoryCard({ record, sessionLabel, onContinue, active, pre
   const [copied, setCopied] = useState(false)
   const [copyIssue, setCopyIssue] = useState<string | null>(null)
   const presentation = useMemo(() => describeInputHistoryRecord(record), [record])
-  const time = record.at === undefined ? null : new Date(record.at)
+  const phrase = blockableInputPhrase(record, presentation)
+  const time = record.at !== undefined && Number.isFinite(record.at) ? new Date(record.at) : null
+  const route = record.route ? `${record.route.hostId} / ${record.route.agentSessionId}` : undefined
   const entry = record.local?.entry
   const original = useMemo(() => open ? restoreComposerInput(record.originalText, record.images) : '', [open, record.originalText, record.images])
   async function copy() {
@@ -33,14 +42,23 @@ export function InputHistoryCard({ record, sessionLabel, onContinue, active, pre
     setCopied(await copyTextToClipboard(original, error => setCopyIssue(presentError(error))))
   }
   return <article className="focus-input-history__card">
-    <div className="focus-input-history__card-head">
-      <span className="focus-input-history__status" data-status={record.status.filter}>{record.status.label}</span>
-      {previouslyRead ? <span className="focus-input-history__prior">Previously read</span> : null}
-      <span className="focus-input-history__source" title={record.route ? `${record.route.hostId} / ${record.route.agentSessionId}` : undefined}>
-        {sessionLabel ? sessionLabel + ' · ' + record.source : record.source}
-      </span>
-      {time && Number.isFinite(time.getTime()) ? <time dateTime={time.toISOString()}>{clock.format(time)}</time> : null}
-    </div>
+    <header className="focus-input-history__card-head">
+      <div className="focus-input-history__identity">
+        <span className="focus-input-history__agent-icon"><AgentIcon size={17} aria-hidden="true" /></span>
+        <div>
+          <div className="focus-input-history__agent" title={route}>
+            <strong dir="auto">{context.agentName}</strong>
+            {context.providerName ? <span>{context.providerName}</span> : null}
+          </div>
+          <span className="focus-input-history__mote" title={context.moteId}>
+            <MoteIcon size={13} aria-hidden="true" /><span dir="auto">{context.moteName}</span>
+          </span>
+        </div>
+      </div>
+      {time && Number.isFinite(time.getTime()) ? <time dateTime={time.toISOString()} title={exactTime.format(time)}>
+        <strong>{clock.format(time)}</strong><span>{date.format(time)}</span>
+      </time> : <span className="focus-input-history__time-unknown">Time unknown</span>}
+    </header>
     <details className="focus-input-history__disclosure" onToggle={event => setOpen(event.currentTarget.open)}>
       <summary><span dir="auto">{open ? 'Original input' : presentation.excerpt}</span><ExpandIcon size={13} aria-hidden="true" /></summary>
       {open ? <div className="focus-input-history__original">
@@ -52,7 +70,9 @@ export function InputHistoryCard({ record, sessionLabel, onContinue, active, pre
         <details className="focus-input-history__diagnostics"><summary>Source &amp; delivery details</summary>
           <dl className="session-record-details__facts">
             <div><dt>Source</dt><dd>{record.source}</dd></div>
-            <div><dt>Session</dt><dd>{record.route ? `${record.route.hostId} / ${record.route.agentSessionId}` : 'Unknown'}</dd></div>
+            <div><dt>Session</dt><dd>{route ?? 'Unknown'}</dd></div>
+            {record.sourceHostId && record.sourceHostId !== record.route?.hostId ? <div><dt>Original Host</dt><dd>{record.sourceHostId}</dd></div> : null}
+            <div><dt>Mote</dt><dd>{record.moteSource ? [record.moteSource.spaceId, record.moteSource.zoneId, record.moteSource.tabId, record.moteSource.regionId].join(' / ') : context.moteId ?? 'Unknown'}</dd></div>
             {record.original ? <div><dt>Record</dt><dd>{record.original.source.recordId}</dd></div> : null}
             {entry ? <><div><dt>Operation</dt><dd>{entry.operationId}</dd></div>
               <div><dt>Storage</dt><dd>{entry.archived ? 'Archived' : 'Retained'}</dd></div></> : null}
@@ -63,15 +83,23 @@ export function InputHistoryCard({ record, sessionLabel, onContinue, active, pre
         </details>
       </div> : null}
     </details>
-    {presentation.attachments.length || onContinue || record.original ? <div className="focus-input-history__card-foot">
-      <div className="focus-input-history__attachments">
-        {presentation.attachments.slice(0, 2).map(name => <span key={name} title={name}><AttachmentIcon size={12} aria-hidden="true" />{name}</span>)}
-        {presentation.attachments.length > 2 ? <span>+{presentation.attachments.length - 2}</span> : null}
-      </div>
-      {onContinue ? <Button className="focus-input-history__continue" type="button" onClick={onContinue}>Continue writing <ContinueIcon size={13} /></Button> : null}
-      {record.original ? <div className="focus-input-history__recall">
-        <SaveConversationLandmark reference={record.original} routeHostId={record.route?.hostId} active={active} />
-      </div> : null}
+    {presentation.attachments.length ? <div className="focus-input-history__attachments">
+      {presentation.attachments.slice(0, 2).map(name => <span key={name} title={name}><AttachmentIcon size={12} aria-hidden="true" />{name}</span>)}
+      {presentation.attachments.length > 2 ? <span>+{presentation.attachments.length - 2}</span> : null}
     </div> : null}
+    <footer className="focus-input-history__card-foot">
+      <div className="focus-input-history__facts">
+        <span className="focus-input-history__status" data-status={record.status.filter}>{record.status.label}</span>
+        {previouslyRead ? <span className="focus-input-history__prior">Previously read</span> : null}
+      </div>
+      {onContinue || record.original || phrase ? <div className="focus-input-history__actions">
+        {onContinue ? <Button className="focus-input-history__continue" type="button" onClick={onContinue}>Continue writing <ContinueIcon size={13} /></Button> : null}
+        {phrase ? <Button type="button" aria-label="Block matching messages" title="Hide this and other messages with the same full text"
+          onClick={() => onBlock(phrase)}><BlockIcon size={13} aria-hidden="true" /> Block phrase</Button> : null}
+        {record.original ? <div className="focus-input-history__recall">
+          <SaveConversationLandmark reference={record.original} routeHostId={record.route?.hostId} active={active} />
+        </div> : null}
+      </div> : null}
+    </footer>
   </article>
 }

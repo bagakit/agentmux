@@ -55,6 +55,7 @@ export function localInputPresentation(text: string, { search = false } = {}) {
   return {
     excerpt: excerpt || (attachments.size ? [...attachments].join(' · ') : 'Saved input'),
     attachments: normalized ? [...attachments] : [],
+    hasResources: attachments.size > 0,
     searchText: search ? [text, ...(normalized === text ? [] : [normalized]), ...attachments].join('\n').toLocaleLowerCase() : '',
   }
 }

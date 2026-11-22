@@ -1,4 +1,4 @@
-import type { AgentInputImageReference, AgentInputSubmissionObservation, AgentPromptInputKey } from '@agentmux/core'
+import type { AgentInputImageReference, AgentInputMoteSource, AgentInputSubmissionObservation, AgentPromptInputKey } from '@agentmux/core'
 import { conversationRecordId, type ConversationItemRef } from '@agentmux/core/conversation'
 import { agentPromptLogicalInputId } from '@agentmux/core/prompt-condition'
 import type { AgentMuxSearchHistoryHit } from '@agentmux/core/search'
@@ -25,6 +25,11 @@ export type InputHistoryRecord = {
   at?: number | undefined
   status: Status
   source: string
+  sourceHostId?: string | undefined
+  providerId?: string | undefined
+  moteSource?: AgentInputMoteSource | undefined
+  resources?: readonly string[] | undefined
+  hasOriginalResources?: boolean | undefined
   route?: { hostId: string; agentSessionId: string } | undefined
   draftKey?: string
   original?: ConversationItemRef
@@ -70,6 +75,7 @@ function fromLocal(input: LocalRetainedInput): InputHistoryRecord {
   return {
     id: localId(input), text: input.text, originalText: input.text, images: entry?.inputImages, at: entry?.enqueuedAt,
     status: localStatus(input), source: entry ? 'Desktop queue' : 'Desktop draft', route: input.target,
+    moteSource: entry?.moteSource, hasOriginalResources: Boolean(entry?.browserInput),
     ...(entry ? {} : { draftKey: input.key }), local: input, observation: receipt?.observation, inputIdentity: identity,
   }
 }
@@ -91,7 +97,12 @@ export function observedInputHistory(hits: readonly AgentMuxSearchHistoryHit[]):
       id: recordId(route.hostId, original), text: message.content,
       originalText: native ? message.contentParts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n') : message.content,
       images: message.inputImages, at: message.recordedAt, status, source: native ? `${source.providerId} history` : source.channel ?? 'Captured history',
-      route, original, observation: message.inputSubmission?.observation,
+      route, original, sourceHostId: reference.sourceHostId,
+      providerId: reference.providerId ?? (native ? source.providerId : undefined),
+      moteSource: message.moteSource,
+      resources: message.contentParts.flatMap(part => part.kind === 'resource' ? [part.label || part.resourceType] : []),
+      hasOriginalResources: Boolean(message.inputContext),
+      observation: message.inputSubmission?.observation,
       inputIdentity: key ? inputIdentity(route.hostId, key) : undefined,
       sameEvent: message.conversation?.sameEvent ? recordId(route.hostId, message.conversation.sameEvent) : undefined,
     }]
@@ -132,6 +143,8 @@ export function inputHistoryFeed(local: readonly LocalRetainedInput[], archive: 
     return {
       ...record,
       ...(retained?.local ? { local: retained.local } : {}),
+      // The exact local submission can still own a resource which its history page does not project.
+      hasOriginalResources: record.hasOriginalResources || retained?.hasOriginalResources || Boolean(retained?.images?.length),
       status: adoptedRecords.has(record.id) ? submissionStatuses.admitted : record.status,
     }
   })
@@ -140,5 +153,24 @@ export function inputHistoryFeed(local: readonly LocalRetainedInput[], archive: 
 
 export function describeInputHistoryRecord(record: InputHistoryRecord, options?: { search?: boolean }) {
   const presentation = localInputPresentation(record.text, options)
-  return { ...presentation, attachments: [...new Set([...presentation.attachments, ...(record.images ?? []).map(image => image.upload.name)])] }
+  return { ...presentation, attachments: [...new Set([
+    ...presentation.attachments, ...(record.resources ?? []), ...(record.images ?? []).map(image => image.upload.name),
+  ])] }
+}
+
+/** A display rule applies only to retained plain-text submissions, never to editable input. */
+export function blockableInputPhrase(record: InputHistoryRecord, presentation = describeInputHistoryRecord(record)): string | undefined {
+  if (record.status.filter === 'draft' || record.status.filter === 'pending' ||
+    (!record.original && !record.local?.entry?.archived) ||
+    record.hasOriginalResources || record.resources?.length || record.images?.length || presentation.hasResources) return
+  return record.text.trim() || undefined
+}
+
+export function filterBlockedInputHistory(records: readonly InputHistoryRecord[], rules: Readonly<Record<string, true>>) {
+  if (!Object.keys(rules).length) return { visible: records, hidden: 0 }
+  const visible = records.filter(record => {
+    const phrase = record.text.trim()
+    return !Object.hasOwn(rules, phrase) || blockableInputPhrase(record) !== phrase
+  })
+  return { visible, hidden: records.length - visible.length }
 }

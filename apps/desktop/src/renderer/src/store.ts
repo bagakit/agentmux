@@ -1553,6 +1553,7 @@ export type AppState = GitReadingActions & {
   focusTimelineHeight: number
   setFocusTimelineHeight(height: number): void
   focusTimelineRuler: FocusRulerPreferences
+  inputHistoryBlockedPhrases: Readonly<Record<string, true>>
   setFocusTimelineRuler(preferences: FocusRulerPreferences): void
   focusExecutionSession(id: string | null, reference?: WorkbenchProjectionSelection, options?: { navigate: boolean; identity?: AgentFocusHistoryIdentity }): boolean
   conversationRevealIntent: ConversationRevealIntent | null
@@ -4698,6 +4699,7 @@ type PersistedAppState = {
   surveySidebarWidth?: number
   focusTimelineHeight?: number
   focusTimelineRuler?: FocusRulerPreferences
+  inputHistoryBlockedPhrases?: Readonly<Record<string, true>>
   agentFocus?: AgentFocusContext
   selectedDemandId?: string | null
   demandArrangement?: DemandArrangement
@@ -4767,6 +4769,7 @@ export type RestoredUiState = Pick<
   | 'focusTimelineNameWidth'
   | 'focusTimelineHeight'
   | 'focusTimelineRuler'
+  | 'inputHistoryBlockedPhrases'
   | 'editorWordWrap'
   | 'editorMinimap'
   | 'explorerShowHidden'
@@ -4872,6 +4875,7 @@ export function restorePersistedUiState(
   | 'focusTimelineNameWidth'
   | 'focusTimelineHeight'
   | 'focusTimelineRuler'
+    | 'inputHistoryBlockedPhrases'
     | 'editorWordWrap'
     | 'editorMinimap'
     | 'explorerShowHidden'
@@ -4900,6 +4904,7 @@ export function restorePersistedUiState(
     focusTimelineNameWidth: clampFocusTimelineNameWidth(persisted.focusTimelineNameWidth),
     focusTimelineHeight: clampFocusTimelineHeight(persisted.focusTimelineHeight),
     focusTimelineRuler: restoreFocusRuler(persisted.focusTimelineRuler),
+    inputHistoryBlockedPhrases: restoreInputHistoryBlockedPhrases(persisted.inputHistoryBlockedPhrases),
     activeWorkspaceId,
     mainSurface: persisted.mainSurface === 'survey' && persisted.surveyNotebookId ? 'recall' : restoredMainSurface(persisted.mainSurface),
     notebookRecoveries: restoreNotebookRecoveries(persisted.notebookRecoveries),
@@ -5049,6 +5054,7 @@ function workbenchSaveSources(state: AppState) {
     focusTimelineNameWidth: state.focusTimelineNameWidth,
     focusTimelineHeight: state.focusTimelineHeight,
     focusTimelineRuler: state.focusTimelineRuler,
+    inputHistoryBlockedPhrases: state.inputHistoryBlockedPhrases,
     selectedDemandId: state.selectedDemandId,
     demandArrangement: state.demandArrangement,
     compactGoals: state.compactGoals,
@@ -6126,6 +6132,31 @@ async function checkpointWorkbenchUserDocument(): Promise<void> {
   rootConfirmedAuthoredRevision = Math.max(rootConfirmedAuthoredRevision, authored)
   if (rootAuthoredRevision === authored) fencedRootEdits.clear()
 }
+function restoreInputHistoryBlockedPhrases(input: unknown): Readonly<Record<string, true>> {
+  return input && typeof input === 'object' && !Array.isArray(input)
+    ? Object.fromEntries(Object.entries(input).filter(([key, value]) => key && key.trim() === key && value === true))
+    : {}
+}
+
+export async function saveInputHistoryBlockRule(change?: { phrase: string; blocked: boolean }): Promise<void> {
+  if (change) {
+    setAuthoredWorkbench(state => {
+      const { phrase, blocked } = change
+      if (Object.hasOwn(state.inputHistoryBlockedPhrases, phrase) === blocked) return state
+      const rules = { ...state.inputHistoryBlockedPhrases, [phrase]: true as const }
+      if (!blocked) delete rules[phrase]
+      return { inputHistoryBlockedPhrases: rules }
+    })
+  }
+  try {
+    if (!workbenchWriteFence.isOpen()) throw new Error('The saved Workbench is still being restored.')
+    await checkpointWorkbenchUserDocument()
+  } catch (cause) {
+    useAppStore.getState().reportWorkbenchSaveFailure(cause, 'local-storage')
+    throw cause
+  }
+}
+
 /** Survey preferences do not make unrelated bookmark or Launcher writes a prerequisite. */
 async function saveSurveyPreferences(): Promise<AgentMuxSpatialSave> {
   let clientStateWritten = false, storageFlushRequested = false, reason: string | null = null
@@ -7397,6 +7428,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   focusTimelineHeight: FOCUS_TIMELINE_HEIGHT_DEFAULT,
   setFocusTimelineHeight(height) { set({ focusTimelineHeight: clampFocusTimelineHeight(height) }) },
   focusTimelineRuler: DEFAULT_FOCUS_RULER,
+  inputHistoryBlockedPhrases: {},
   setFocusTimelineRuler(preferences) {
     if (!sameFocusRuler(preferences, restoreFocusRuler(preferences)) || sameFocusRuler(get().focusTimelineRuler, preferences)) return
     set({ focusTimelineRuler: preferences })

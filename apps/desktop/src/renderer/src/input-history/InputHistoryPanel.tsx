@@ -4,28 +4,30 @@ import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SearchInput } from '@agentmux/client-ui/input'
+import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { DocumentOverlayPortal } from '../components/WindowOverlayHost'
-import { currentCoreSpatialGraph, useAppStore } from '../store'
+import { currentCoreSpatialGraph, saveInputHistoryBlockRule, useAppStore } from '../store'
 import { mainRegionReference, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { localRetainedInputs } from '../lib/local-retained-inputs'
 import { useWorkbenchInputArchive } from '../lib/use-workbench-input-archive'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
-import { describeInputHistoryRecord, inputHistoryFeed, type InputHistoryFilter, type InputHistoryRecord } from './input-history-feed'
+import { describeInputHistoryRecord, filterBlockedInputHistory, inputHistoryFeed, type InputHistoryFilter, type InputHistoryRecord } from './input-history-feed'
+import { inputHistoryContext, inputHistoryMotes } from './input-history-context'
 import { useInputHistory } from './use-input-history'
 import { InputHistoryCard } from './InputHistoryCard'
 import './input-history.css'
 
 const CloseIcon = semanticIconComponent('action.close')
+const BlockIcon = semanticIconComponent('action.dismiss')
 const pageSize = 36
 const metrics: readonly { id: InputHistoryFilter; title: string }[] = [
   { id: 'all', title: 'All inputs' }, { id: 'draft', title: 'Drafts' }, { id: 'pending', title: 'Pending' },
   { id: 'confirmed', title: 'Confirmed' }, { id: 'other', title: 'Other' },
 ]
 const dateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' })
-const sessionKey = (hostId: string, agentSessionId: string) => JSON.stringify([hostId, agentSessionId])
 
 function draftLocations(state: ReturnType<typeof useAppStore.getState>) {
   const exact = new Map<string, WorkbenchProjectionSelection | null>()
@@ -56,10 +58,18 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
   initialFilter: InputHistoryFilter; onOpenLocation: OpenLocation; onNavigated(): void
 }) {
   const [drafts, queues, graph] = useAppStore(useShallow(state => [state.agentComposerDrafts, state.agentSteerQueues, currentCoreSpatialGraph()] as const))
+  const blockRules = useAppStore(state => state.inputHistoryBlockedPhrases)
+  const [sessions, agentNames, localHostId] = useAppStore(useShallow(state => [state.sessions, state.agentNames, state.config?.hosts.find(host => host.kind === 'local')?.id] as const))
   const visibility = useWorkbenchDocumentVisibility(useWorkbenchDocument())
   const archive = useWorkbenchInputArchive(undefined, visibility)
   const history = useInputHistory(visibility)
   const metricId = useId()
+  const rulesId = useId()
+  const rulesButton = useRef<HTMLButtonElement>(null)
+  const [manage, setManage] = useState(false)
+  const [ruleIssue, setRuleIssue] = useState<string | null>(null)
+  const ruleWrite = useRef(0)
+  const phrases = useMemo(() => Object.keys(blockRules), [blockRules])
   const [filter, setFilter] = useState(initialFilter)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(pageSize)
@@ -67,34 +77,43 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
   const local = useMemo(() => localRetainedInputs(drafts, queues, graph), [drafts, queues, graph])
   const records = useMemo(() => inputHistoryFeed(local, archive.entries, history.records), [local, archive.entries, history.records])
   const draftTargets = useMemo(() => draftLocations(useAppStore.getState()), [drafts, graph])
-  const labels = useMemo(() => {
-    const routes = new Set(records.flatMap(record => record.route ? [sessionKey(record.route.hostId, record.route.agentSessionId)] : []))
-    return new Map(useAppStore.getState().sessions.flatMap(({ hostId, id, label }) => {
-      const key = sessionKey(hostId, id)
-      return routes.has(key) ? [[key, label] as const] : []
-    }))
-  }, [records])
+  const motes = useMemo(() => inputHistoryMotes(graph), [graph])
+  const { visible, hidden } = useMemo(() => filterBlockedInputHistory(records, blockRules), [records, blockRules])
   const counts = useMemo(() => {
-    const values = { all: records.length, draft: 0, pending: 0, confirmed: 0, other: 0 }
-    for (const record of records) values[record.status.filter]++
+    const values = { all: visible.length, draft: 0, pending: 0, confirmed: 0, other: 0 }
+    for (const record of visible) values[record.status.filter]++
     return values
-  }, [records])
+  }, [visible])
   const search = query.trim().toLocaleLowerCase()
   const searching = Boolean(search)
-  const eligible = useMemo(() => filter === 'all' ? records : records.filter(record => record.status.filter === filter), [records, filter])
-  const searchable = useMemo(() => searching ? eligible.map(record => {
+  const eligible = useMemo(() => filter === 'all' ? visible : visible.filter(record => record.status.filter === filter), [visible, filter])
+  const searchBodies = useMemo(() => searching ? eligible.map(record => {
     const { searchText, attachments } = describeInputHistoryRecord(record, { search: true })
-    const label = record.route ? labels.get(sessionKey(record.route.hostId, record.route.agentSessionId)) ?? '' : ''
-    const metadata = [label, record.source, record.status.label, ...attachments].map(value => value.toLocaleLowerCase())
-    return { record, fields: [searchText, ...metadata] }
-  }) : null, [eligible, labels, searching])
-  const matching = useMemo(() => searchable ? searchable.filter(({ fields }) => fields.some(value => value.includes(search)))
-    .map(({ record }) => record) : eligible, [eligible, searchable, search])
+    return [searchText, ...attachments.map(name => name.toLocaleLowerCase())]
+  }) : null, [eligible, searching])
+  const searchContext = useMemo(() => searching ? eligible.map(record => {
+    const context = inputHistoryContext(record, { sessions, agentNames }, motes, localHostId)
+    return [context.agentName, context.moteName, context.providerName, record.source, record.status.label]
+      .map(value => value?.toLocaleLowerCase())
+  }) : null, [eligible, sessions, agentNames, motes, localHostId, searching])
+  const matching = useMemo(() => searchBodies ? eligible.filter((_, index) =>
+    searchBodies[index]?.some(value => value.includes(search)) ||
+    searchContext?.[index]?.some(value => value?.includes(search))) : eligible, [eligible, searchBodies, searchContext, search])
   const groups = useMemo(() => groupByDate(matching.slice(0, limit)), [matching, limit])
   const incomplete = Boolean(history.nextCursor || archive.nextCursor)
   const loading = archive.loading || history.loading
   const unavailable = history.coverage?.unavailableCount ?? 0
   const failed = history.error || archive.error || unavailable
+  async function saveRule(change?: { phrase: string; blocked: boolean }) {
+    const write = ++ruleWrite.current
+    if (change) rulesButton.current?.focus()
+    try {
+      await saveInputHistoryBlockRule(change)
+      if (write === ruleWrite.current) setRuleIssue(null)
+    } catch (cause) {
+      if (write === ruleWrite.current) setRuleIssue(presentError(cause))
+    }
+  }
   function continueDraft(key: string) {
     const reference = draftLocations(useAppStore.getState()).get(key)
     if (reference && onOpenLocation && onOpenLocation(reference) !== false &&
@@ -111,13 +130,28 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
           <span>{metric.title}</span><strong id={metricId + metric.id}>{counts[metric.id].toLocaleString()}</strong>
         </button>)}
       </div>
-      {records.length ? <div className="focus-input-history__distribution" aria-hidden="true">
+      {visible.length ? <div className="focus-input-history__distribution" aria-hidden="true">
         {metrics.slice(1).filter(metric => counts[metric.id] > 0).map(metric => <span key={metric.id} data-filter={metric.id} style={{ flexGrow: counts[metric.id] }} />)}
       </div> : null}
-      <SearchInput className="focus-input-history__search" aria-label="Search input history" clearLabel="Clear input history search"
-        placeholder="Search messages, files or sources…" value={query} onValueChange={value => { setQuery(value); setLimit(pageSize) }} />
+      <div className="focus-input-history__tools">
+        <SearchInput className="focus-input-history__search" aria-label="Search input history" clearLabel="Clear input history search"
+          aria-description="Search loaded messages, Agents, Motes and attachments"
+          placeholder="Search input history…" value={query} onValueChange={value => { setQuery(value); setLimit(pageSize) }} />
+        <Button ref={rulesButton} type="button" className="focus-input-history__manage" aria-expanded={manage}
+          aria-controls={manage ? rulesId : undefined} onClick={() => setManage(value => !value)}>
+          <BlockIcon size={14} aria-hidden="true" /> Blocked phrases{phrases.length ? <span>{phrases.length}</span> : null}
+        </Button>
+      </div>
+      {manage ? <section className="focus-input-history__rules" id={rulesId} aria-label="Blocked phrases">
+        <p>Matching uses the full message text. Drafts, pending inputs and messages with attachments stay visible.</p>
+        {phrases.length ? <ul>{phrases.map(phrase => <li key={phrase}>
+          <span dir="auto">{phrase}</span>
+          <Button type="button" aria-label={`Unblock ${phrase}`} onClick={() => void saveRule({ phrase, blocked: false })}>Unblock</Button>
+        </li>)}</ul> : <p>No blocked phrases.</p>}
+      </section> : null}
       <div className="focus-input-history__scope">
-        <span role="status">{search || filter !== 'all' ? matching.length + ' of ' + counts.all + ' loaded' : counts.all + ' loaded'}
+        <span role="status">{search || filter !== 'all' ? matching.length + ' of ' + counts.all + ' shown' : counts.all + ' shown'}
+          {hidden ? ' · ' + hidden + ' hidden' : null}
           {loading ? ' · Reading sources…' : incomplete ? ' · More history to read' : null}
           {unavailable > 0 ? ' · ' + unavailable + (unavailable === 1 ? ' source incomplete' : ' sources incomplete') : null}
           {history.previouslyRead.size > 0 ? ' · Includes previously read records' : null}
@@ -126,8 +160,10 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
       </div>
     </div>
     <div className="focus-input-history__scroll" tabIndex={0} role="region" aria-label="Input activity">
-      {issue || failed ? <div className="focus-input-history__issues">
+      {issue || failed || ruleIssue ? <div className="focus-input-history__issues">
         {issue ? <p role="status">{issue}</p> : null}
+        {ruleIssue ? <div role="status"><p>Blocked phrases are active here. Saving is unconfirmed. {ruleIssue}</p>
+          <Button type="button" onClick={() => void saveRule()}>Retry saving blocked phrases</Button></div> : null}
         {archive.error ? <div role="status"><p>{archive.error}</p><Button type="button" onClick={() => void archive.refresh()}>Retry local inputs</Button></div> : null}
         {history.error ? <div role="status"><p>{history.error}</p><Button type="button" onClick={() => void history.retry()}>Retry history</Button></div> : null}
         {unavailable > 0 ? <details><summary>{unavailable} {unavailable === 1 ? 'source is' : 'sources are'} incomplete or unavailable</summary>
@@ -135,14 +171,17 @@ function InputHistory({ initialFilter, onOpenLocation, onNavigated }: {
         </details> : null}
       </div> : null}
       {!matching.length && !loading ? <p className="focus-input-history__empty">
-        {search || filter !== 'all' ? 'No matching inputs in the loaded records.' : incomplete || failed ? 'No inputs loaded from the available sources yet.' : 'No recorded inputs yet.'}
+        {hidden && !visible.length ? 'All loaded messages are hidden. Open Blocked phrases to restore them.' :
+          search || filter !== 'all' ? 'No matching visible inputs.' :
+          incomplete || failed ? 'No inputs loaded from the available sources yet.' : 'No recorded inputs yet.'}
       </p> : null}
       {[...groups].map(([date, group]) => <section className="focus-input-history__day" key={date}>
         <h3>{date}<span>{group.length}</span></h3>
         {group.map(record => {
           const key = record.draftKey
           return <InputHistoryCard key={record.id} record={record} active={visibility} previouslyRead={history.previouslyRead.has(record.id)}
-            sessionLabel={record.route ? labels.get(sessionKey(record.route.hostId, record.route.agentSessionId)) : undefined}
+            context={inputHistoryContext(record, { sessions, agentNames }, motes, localHostId)}
+            onBlock={phrase => void saveRule({ phrase, blocked: true })}
             onContinue={key && onOpenLocation && draftTargets.get(key) ? () => continueDraft(key) : undefined} />
         })}
       </section>)}
@@ -167,7 +206,7 @@ export function InputHistoryPanel({ open, initialFilter, onOpenChange, onOpenLoc
         onPointerDownCapture={event => event.stopPropagation()}
         onCloseAutoFocus={event => { event.preventDefault(); onClose(!navigated.current); navigated.current = false }}>
         <header className="focus-input-history__header">
-          <div><Dialog.Title>Input history</Dialog.Title><p>User messages, drafts and delivery status.</p></div>
+          <div><Dialog.Title>Input history</Dialog.Title></div>
           <Dialog.Close asChild><IconButton type="button" aria-label="Close input history" title="Close"><CloseIcon size={16} /></IconButton></Dialog.Close></header>
         {open ? <InputHistory initialFilter={initialFilter} onOpenLocation={onOpenLocation}
           onNavigated={() => { navigated.current = true; onOpenChange(false) }} /> : null}
