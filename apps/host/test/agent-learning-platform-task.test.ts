@@ -25,6 +25,7 @@ it.each(['extract', 'learn'] as const)('starts the actual %s producer task in th
   expect(stored.initialInput!.message).toEqual({ systemContext: expect.stringContaining(task) })
   if (stage === 'extract') {
     expect(stored.initialInput!.message.systemContext).toContain('lead with the strongest lesson')
+    expect(stored.initialInput!.message.systemContext).toContain('Keep an unverified method out of the recommendations')
     expect(stored.initialInput!.message.systemContext).toContain('show proposed wording and its intended home')
     expect(stored.initialInput!.message.systemContext).toContain('the uncertainty it could resolve')
     expect(stored.initialInput!.message.systemContext).toContain('amux agent --skill')
