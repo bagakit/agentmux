@@ -311,7 +311,11 @@ async function exercise() {
       }
       try {
         const expectedRuntimeId = qualifications.runtimeId
-        const runtime = { openRemoteHostView: (_id, expected, signal) => remoteHostView(original, () => true, expected, signal) }
+        let generation = 0
+        const runtime = { openRemoteHostView: (_id, expected, signal) => {
+          const carrier = generation
+          return remoteHostView(original, () => carrier === generation, expected, signal)
+        } }
         const hostId = 'fixture-host', directory = join(work, 'mobile')
         const sole = openRemoteViewForDevices(runtime, { expectedRuntimeId, hostId }, directory)
         void sole.catch(() => {})
@@ -322,6 +326,13 @@ async function exercise() {
         ready.resolve()
         assert.deepEqual(await sole, { candidate: 0, runtimeId: expectedRuntimeId })
         assert.equal(host.isVisible(), true)
+        generation++
+        assert.deepEqual(await openRemoteViewForDevices(runtime, { expectedRuntimeId, hostId }, directory), { candidate: 0, runtimeId: expectedRuntimeId })
+        const replacementHost = existingMeshDeviceWindow('host:' + JSON.stringify([expectedRuntimeId, hostId]))
+        assert.notEqual(replacementHost, host)
+        assert.equal(replacementHost.isVisible(), true)
+        assert.equal(host.isDestroyed(), false, 'a replacement Host client retains the old workface')
+        replacementHost.destroy()
         host.destroy()
 
         await ev(`(() => {
@@ -346,6 +357,15 @@ async function exercise() {
         assert.ok(replacement.isDestroyed() || !replacement.isVisible(), 'the losing provisional window must never become visible')
         await closed
         assert.equal(replacement.isDestroyed(), true, 'the losing provisional window is released')
+        const gatewayWindow = window
+        await ev(`(window.readOriginalDeviceWorkface = () => new Promise(() => {}), true)`)
+        await openMeshDeviceWindow(directLink, directory)
+        window = existingMeshDeviceWindow(directLink)
+        await waitFor(liveWorkface(directOffer.relay.endpoint), 'second existing device reader')
+        const reused = await openRemoteView({}, { expectedRuntimeId, deviceLinks: [url, directLink] }, directory)
+        assert.equal(reused.link, directLink)
+        assert.deepEqual(ids().toSorted(), [gatewayWindow.id, window.id].toSorted(), 'the responsive existing window can win while the other waits')
+        gatewayWindow.destroy()
         console.log('Remote View confirmed the sole Host and adopted the late original device window')
 
         window.destroy()
