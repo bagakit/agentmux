@@ -31,10 +31,21 @@ Copy a Note as `amux://recall/NOTE_ID?library=LIBRARY_ID` or a saved block as
 with `notebook ls --with-library`. Open a scoped link with `amux app focus --recall URI` or read the
 same library through `notebook inspect --library LIBRARY_ID --note NOTE_ID --content`.
 For a local read in the explicitly selected library, use `notebook inspect --note NOTE_ID --content`.
-If the registered path is missing and the Host finds exactly one file with the Note ID within the original workspace, the content receipt gives the observed path in `resource` and the registered path in `relocatedFrom`. This read leaves the catalog unchanged. Incomplete observations and competing matches cannot confirm a relocation.
+If the registered file is missing, the original Files owner checks its Workspace, the managed Recall directory and the recovery directories selected for this library. A unique result reports the actual `resource` and the registered `relocatedFrom`. Reading leaves the directory unchanged. Incomplete coverage and competing matches remain unconfirmed. A Note with valid identity metadata and invalid body syntax can report its actual location and diagnostic without returning parsed blocks.
 An older link without a library needs a new copy from the confirmed original library.
 If the original library is unavailable, select it or access its authorized Host first.
 A link grants no access and does not change the original file or send input.
+
+## External moves and duplicate IDs
+
+`notebook graph --all --review-file-identities` returns conflicting paths and their saved revisions; a matching digest indicates a possible copy. An exact healthy registered file continues to serve existing links. Managed and selected directories use the original Files owner. A Host without the remote Files binding cannot confirm an observation of that remote directory.
+
+Use `notebook apply` with the latest catalog revision and the original operation ID:
+
+- `relocate-many` takes `libraryId` and `moves`. Each move has `noteId`, `from`, `resource` and the observed `revision`. All selected addresses are confirmed in one directory transaction. A changed file aborts the entire confirmation. The existing single `relocate` accepts `external: { libraryId, revision }` with the exact old `from`.
+- `copy` takes `mode`, `libraryId`, a new `noteId`, `title`, `notebookId`, destination `resource` and `source: { noteId, resource, revision }`. Use `duplicate` with an absent destination, or `adopt` with the exact conflicting file as both source and destination. The old Note keeps its links; the new Note has separate history.
+
+A resource contains `hostId`, `workspaceId`, `workspacePath` and its relative `path`. Keep the exact request on a lost reply and inspect it with `notebook inspect --operation-id ID`. The Desktop device preference is `settings get notes.autoConfirmMoves`; the default is manual confirmation.
 
 The Daily date is a separate `journal-day` field in original Markdown. Read it
 as `journalDay` via `notebook scan`. To register that day, pass `journalDay`
