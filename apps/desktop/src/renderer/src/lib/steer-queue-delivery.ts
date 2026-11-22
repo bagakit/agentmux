@@ -1,4 +1,4 @@
-import type { AgentInputSubmissionReceipt, AgentPromptCondition, AgentPromptInputBinding, AgentTimelineSnapshot } from '@agentmux/core'
+import type { AgentInputSubmissionReceipt, AgentPromptCondition, AgentPromptInputBinding, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionControl, SessionSnapshot } from '../../../shared/contracts'
 
 export function confirmedResumeInputDelivery(receipt?: { state: string }): boolean {
@@ -25,30 +25,44 @@ export function pendingSteerInput(entry: {
 export function confirmedSteerDelivery(timeline: AgentTimelineSnapshot | undefined, control: AgentSessionControl | undefined, operationId: string): boolean {
   const agentSessionId = control?.agentSessionId
   return agentSessionId !== undefined && timeline?.agentSessionId === agentSessionId && timeline.items.some(item =>
-    item.agentSessionId === agentSessionId && item.kind === 'user_message' && item.status === 'complete' &&
-    item.id === `prompt:${operationId}`)
+    item.id === `prompt:${operationId}` && isCapturedPromptDelivery(item, agentSessionId))
+}
+
+function isCapturedPromptDelivery(item: AgentTimelineItem, agentSessionId: string): boolean {
+  return item.agentSessionId === agentSessionId && item.kind === 'user_message' && item.status === 'complete'
+}
+
+type QueuedInput = {
+  operationId: string; archived?: true; directInputBinding?: AgentPromptInputBinding; resumeInputIntent?: unknown;
+  goalDispatch?: { goalId: string; operationId: string }; goalPmo?: { creationOperationId?: string }
+}
+
+function needsCapturedDelivery(entry: QueuedInput): boolean {
+  return !entry.archived && entry.directInputBinding === undefined && entry.resumeInputIntent === undefined &&
+    entry.goalDispatch === undefined && entry.goalPmo?.creationOperationId === undefined
 }
 
 /** Reconcile legacy exact queue records from their captured timeline contract.
  * Controlled input keeps its typed receipt owner, including across lost replies or restart. */
 export function reconcileDeliveredSteers<State extends {
-  agentSteerQueues: Record<string, Array<{ operationId: string; archived?: true; directInputBinding?: AgentPromptInputBinding; resumeInputIntent?: unknown; goalDispatch?: { goalId: string; operationId: string }; goalPmo?: { creationOperationId?: string } }>>
+  agentSteerQueues: Record<string, QueuedInput[]>
   timelines: Record<string, AgentTimelineSnapshot>
   sessions: SessionSnapshot[]
 }>(state: State, sessionId: string): State {
   const queue = state.agentSteerQueues[sessionId]
+  if (!queue?.some(needsCapturedDelivery)) return state
   const timeline = state.timelines[sessionId]
+  if (!timeline) return state
   const source = state.sessions.find(session => session.kind === 'agent' && session.id === sessionId)
   const agentSessionId = source?.kind === 'agent' ? source.control.agentSessionId : undefined
-  if (!queue?.length || agentSessionId === undefined || timeline?.agentSessionId !== agentSessionId) return state
-  const delivered = new Set(timeline.items
-    .filter((item) => item.agentSessionId === agentSessionId && item.kind === 'user_message' && item.status === 'complete')
-    .map((item) => item.id))
+  if (agentSessionId === undefined || timeline.agentSessionId !== agentSessionId) return state
+  const delivered = new Set<string>()
+  for (const item of timeline.items) if (isCapturedPromptDelivery(item, agentSessionId)) delivered.add(item.id)
   // A controlled input keeps its exact key until its typed receipt; authored timeline
   // arrival can precede the terminal ACK and cannot replace that outcome.
   // Original input confirmation does not confirm the first Goal source write. Keep its
   // exact existing queue reference until the caller reconciles that owner without input.
-  const pending = queue.filter((entry) => entry.archived || entry.directInputBinding !== undefined || entry.resumeInputIntent !== undefined || entry.goalDispatch !== undefined || entry.goalPmo?.creationOperationId !== undefined || !delivered.has(`prompt:${entry.operationId}`))
+  const pending = queue.filter(entry => !needsCapturedDelivery(entry) || !delivered.has(`prompt:${entry.operationId}`))
   if (pending.length === queue.length) return state
   const agentSteerQueues = { ...state.agentSteerQueues }
   if (pending.length) agentSteerQueues[sessionId] = pending
