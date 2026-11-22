@@ -239,17 +239,21 @@ const GIT_RUN_OPTIONS = {
 } as const
 
 // Same-host filesystem facts are independent of Git's display text. A .git
-// entry or HEAD only prevents claiming absence; it never grants a repository.
+// entry or bare repository structure preserves the diagnostic after Git fails.
 const METADATA_OBSERVATION = `
 const fs = require('node:fs'), path = require('node:path');
 const requestedPath = process.argv[1];
 try {
   let directory = fs.realpathSync(requestedPath);
   if (!fs.statSync(directory).isDirectory()) throw new Error();
-  const present = name => { try { fs.lstatSync(name); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error } };
+  const entry = name => { try { return fs.lstatSync(name) } catch (error) { if (error.code === 'ENOENT') return undefined; throw error } };
   let hasMetadata = false;
   while (true) {
-    if (present(path.join(directory, '.git')) || present(path.join(directory, 'HEAD'))) { hasMetadata = true; break }
+    if (entry(path.join(directory, '.git')) ||
+        (entry(path.join(directory, 'objects'))?.isDirectory() &&
+         (entry(path.join(directory, 'refs'))?.isDirectory() || entry(path.join(directory, 'HEAD'))))) {
+      hasMetadata = true; break;
+    }
     const parent = path.dirname(directory); if (parent === directory) break; directory = parent;
   }
   process.stdout.write(JSON.stringify({ requestedPath, hasMetadata }));
