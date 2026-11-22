@@ -217,6 +217,25 @@ describe('original schedule owner', () => {
     await expect(h.manager.call('schedule.subscribe', request, actor('first-main'))).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   })
 
+  it('checks conflicting Session operations without projecting unrelated schedules', async () => {
+    const h = await owner(), operationId = 'existing-session-operation'
+    await h.manager.call('schedule.create', { target, afterMs: 60_000, prompt: 'Original', operationId })
+    const other = await h.manager.call('schedule.create', {
+      target, afterMs: 60_000, prompt: 'Unrelated', operationId: 'another-operation'
+    })
+    const { definitions } = await h.manager.call('schedule.catalog', {})
+    const cloned = vi.spyOn(globalThis, 'structuredClone')
+    try {
+      await expect(h.manager.call('schedule.subscribe', { target, definition: definitions[0]!.reference, operationId }))
+        .rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+      await expect(h.manager.call('schedule.create', { target, afterMs: 60_000, prompt: 'Changed', operationId }))
+        .rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+      expect(cloned.mock.calls.length).toBeGreaterThan(0)
+      expect(cloned.mock.calls.flatMap(([value]) => Array.isArray(value) ? value : [value])
+        .some(value => value?.loopId === other.schedule.loopId)).toBe(false)
+    } finally { cloned.mockRestore() }
+  })
+
   it('checks subscription authority for new Thread actions and reconciles an accepted claim read-only', async () => {
     const h = await owner()
     const path = join(h.dir, 'threads.sqlite')
