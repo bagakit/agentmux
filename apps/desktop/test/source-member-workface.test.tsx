@@ -82,7 +82,7 @@ async function fixture(suffix = 'a') {
   const attach = vi.spyOn(f.d.core, 'refreshRunAttachment').mockResolvedValue({ run: subject.run, gap: null, resizeRevision: 0,
     terminal: { type: 'unknown', reason: 'origin_unknown' }, replay: [{ type: 'data', runId: original.run.runId, startByte: 0, endByte: dataBytes.length, data, dataBytes }] })
   const release = vi.spyOn(f.d.core, 'releaseRunAttachment').mockResolvedValue()
-  const resize = vi.spyOn(f.d.core, 'resizeTerminal').mockImplementation(async (_run, cols, rows) => ({ ...subject.run, cols, rows }))
+  const resize = vi.spyOn(f.d.core, 'resizeAgent').mockImplementation(async (_sid, _run, cols, rows) => ({ ...subject.run, cols, rows }))
   const writes = vi.spyOn(f.d.core, 'writeAgent').mockRejectedValue(Error('This observation must not send input'))
   const prompt = vi.spyOn(f.d.core, 'submitAgentPrompt').mockRejectedValue(Error('This observation must not send a prompt'))
   const main = spaceMountTransport(cleanup, [{ id: 'source-carrier-' + suffix, carrier: { forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc) } }], structuredClone(DEFAULT_CONFIG))
@@ -212,7 +212,7 @@ it('opens the exact original terminal lazily from a saved Activity receipt', asy
 it('settles the actual original member viewport, suspends only during drag and resumes same-Run resize after show', async () => {
   const f = await fixture(), sessions = useAppStore.getState().sessions
   await act(async () => root.render(f.view()))
-  await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(f.original.run, 117, 31))
+  await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(f.sid, f.original.run, 117, 31))
   expect(paint.terminals).toHaveLength(1)
   expect(container.textContent).toContain('Agent observation unconfirmed')
   await new Promise(done => setTimeout(done, 100))
@@ -221,12 +221,12 @@ it('settles the actual original member viewport, suspends only during drag and r
   paint.grid = { cols: 93, rows: 27 }; await act(async () => paint.observe.forEach(fn => fn()))
   await new Promise(done => setTimeout(done, 80)); expect(f.resize).toHaveBeenCalledTimes(count)
   await act(async () => root.render(f.view(true, false)))
-  await vi.waitFor(() => expect(f.resize).toHaveBeenLastCalledWith(f.original.run, 93, 27))
+  await vi.waitFor(() => expect(f.resize).toHaveBeenLastCalledWith(f.sid, f.original.run, 93, 27))
   await act(async () => root.render(f.view(false)))
   await vi.waitFor(() => expect(f.release).toHaveBeenCalled())
   paint.grid = { cols: 124, rows: 34 }
   await act(async () => root.render(f.view(true)))
-  await vi.waitFor(() => expect(f.resize).toHaveBeenLastCalledWith(f.original.run, 124, 34))
+  await vi.waitFor(() => expect(f.resize).toHaveBeenLastCalledWith(f.sid, f.original.run, 124, 34))
   expect(f.attach.mock.calls.every(([run]) => run.runId === f.original.run.runId)).toBe(true)
   expect(useAppStore.getState().sessions).toBe(sessions)
   expect(f.writes).not.toHaveBeenCalled(); expect(f.prompt).not.toHaveBeenCalled()
@@ -304,9 +304,10 @@ async function privateNativeFixture() {
   const daemon = spawn(resolve('packages/core/vendor/ctxmux', process.platform + '-' + process.arch, 'bin/ctxmuxd'),
     ['--socket', join(runtime, 'ctxmux.sock'), '--state-dir', join(f.d.root, 'state', 'ctxmux'), '--readiness-fd', '3'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] })
   let errors = ''; daemon.stderr!.on('data', value => { errors += value })
+  const sid = 'private-native-member'
   let runId: string | undefined
   cleanup.push(async () => {
-    if (runId) await f.d.core.stopTerminal({ runId }).catch(() => {})
+    if (runId) await f.d.core.stopAgent(sid, { runId }).catch(() => {})
     await f.d.core.dispose()
     if (daemon.exitCode === null && daemon.signalCode === null) { const ended = once(daemon, 'exit'); daemon.kill('SIGTERM'); await ended }
   })
@@ -316,7 +317,7 @@ async function privateNativeFixture() {
   const run = await f.d.core.createTerminal({ workspacePath: f.d.root, command: '/bin/cat', args: [], cols: 80, rows: 24 }); runId = run.runId
   // Session registration is the explicit fixture leaf; PTY/attachment/resize are real Native.
   // This is not native vendor readiness or initial-input acceptance proof.
-  const sid = 'private-native-member', original = { ...await f.d.put(sid, Date.now(), run.runId), workspacePath: f.d.root }
+  const original = { ...await f.d.put(sid, Date.now(), run.runId), workspacePath: f.d.root }
   await (f.d.core as unknown as { registry: import('../../../packages/core/src/agent-session-registry').AgentMuxAgentSessionRegistry }).registry.put(original, original.run)
   const admission = (await f.b.spatial.admitAgentOpen({ request: { schemaVersion: 5, requestId: 'private-native-creation', operation: 'agent.open', content: { kind: 'new-agent', executorId: 'test-executor', agentTarget: { hostId: 'D-in-B', runtimeId: f.d.owner.runtimeId } }, destination: { spaceId: f.reference.spaceId, newTab: true }, focus: false }, agentSessionId: sid,
     execution: { hostId: 'D-in-B', runtimeId: f.d.owner.runtimeId, executorRevision: 'original-executor-revision', workspacePath: f.d.root, workspaceId: null }, placement: { runtimeId: f.b.owner.runtimeId, hostId: 'local', workspacePath: '/b/project', workspaceId: 'original-b-project' }, regionResource: {} })).record
@@ -432,7 +433,7 @@ it('late prior-Run session events cannot replace the new original target or eras
     replay: [{ type: 'data', runId: next.run.runId, startByte: 0, endByte: dataBytes.length, data, dataBytes }] })
   const target = { ...f.target, target: { ...f.target.target, expectedRun: next.run } }
   await act(async () => root.render(<DesktopClientUiProvider><SpaceMemberWorkface target={target} visible active sourceTabId={f.tabId} /></DesktopClientUiProvider>))
-  await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(next.run, 117, 31))
+  await vi.waitFor(() => expect(f.resize).toHaveBeenCalledWith(f.sid, next.run, 117, 31))
   await act(async () => priorListener!({ type: 'session', session: { ...priorSnapshot, label: 'Late old Run must not appear' } }))
   expect(container.textContent).not.toContain('Late old Run must not appear')
   expect(container.querySelector('[role="textbox"]')?.textContent).toContain('Private draft remains unsent scope')

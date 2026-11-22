@@ -8,7 +8,7 @@ const file = 'apps/desktop/src/renderer/src/components/MountedSpaceAgent.tsx'
 const variants: Record<string, {file?:string; from:string; to:string}> = {
   'suspend-settled': { from:'interactiveResize={interactiveResize}', to:'interactiveResize={true}' },
   'local-conversation': { from:'port: original.conversation,', to:'port: api.conversation,' },
-  'wrong-run-resize': {file:'apps/desktop/src/main/space-member-surface.ts',from:'client.resizeTerminal(input.target.expectedRun, value.cols, value.rows)',to:"client.resizeTerminal({runId:input.target.expectedRun.runId + '-wrong'}, value.cols, value.rows)"},
+  'wrong-run-resize': {file:'apps/desktop/src/main/space-member-surface.ts',from:'client.resizeAgent(input.target.agentSessionId, originalRun(), value.cols, value.rows)',to:"client.resizeAgent(input.target.agentSessionId, {runId:originalRun().runId + '-wrong'}, value.cols, value.rows)"},
   'drop-live-conversation': {from:'conversations.get(event.readerId)?.(event.observation)',to:'undefined'},
   'drop-status-refresh': {file:'apps/desktop/src/main/space-member-surface.ts',from:" || event.type === 'agent-status'",to:''},
   'drop-coalesced-update': {file:'apps/desktop/src/main/space-member-surface.ts',from:'if (reading) { readAgain = true; return }',to:'if (reading) return'},

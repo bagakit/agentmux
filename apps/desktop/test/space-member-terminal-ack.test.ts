@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
+import { connectSpaceMember } from '../../../packages/core/src/space-member-client'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
 import { createHostRouteInventoryFixture } from '../../../packages/core/test/helpers/host-route-inventory-fixture'
 import { decodeHostedValue } from '../../../packages/core/src/hosted-value'
@@ -14,11 +14,10 @@ const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks() })
 const effects = ['write', 'paste', 'resize'] as const
 type Effect = typeof effects[number]
-const nativeMethod = { write: 'writeAgent', paste: 'pasteAgent', resize: 'resizeTerminal' } as const
+const nativeMethod = { write: 'writeAgent', paste: 'pasteAgent', resize: 'resizeAgent' } as const
 
 async function fixture() {
   const f = await createSpaceSessionsFixture(cleanup), sid = 'original-terminal-ack'
-  f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   await f.b.put(sid)
   const session = await f.d.put(sid), admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'original-terminal-C')
   const subject = await f.d.core.runtimeSubject({ kind: 'agent-session', agentSessionId: sid })
@@ -40,7 +39,7 @@ async function fixture() {
   const native = {
     write: vi.spyOn(f.d.core, 'writeAgent').mockResolvedValue(ack),
     paste: vi.spyOn(f.d.core, 'pasteAgent').mockResolvedValue(ack),
-    resize: vi.spyOn(f.d.core, 'resizeTerminal').mockImplementation(async (_run, cols, rows) => ({ ...subject.run, cols, rows }))
+    resize: vi.spyOn(f.d.core, 'resizeAgent').mockImplementation(async (_sid, _run, cols, rows) => ({ ...subject.run, cols, rows }))
   }
   const localWrite = vi.spyOn(f.b.core, 'writeAgent').mockRejectedValue(Error('Observer-local namesake must not receive input'))
   let afterReply: ((method: string) => void) | undefined
@@ -81,7 +80,7 @@ it.each(effects)('preserves the original %s ACK when its configured carrier chan
     expectedRun: f.target.target.expectedRun, data: new Uint8Array([0x80]), source: 'terminal-protocol' })
   if (effect === 'paste') expect(f.native.paste.mock.calls[0]![0]).toMatchObject({ agentSessionId: f.target.target.agentSessionId,
     expectedRun: f.target.target.expectedRun, text: 'Original paste', terminalData: 'Original terminal paste' })
-  if (effect === 'resize') expect(f.native.resize).toHaveBeenCalledExactlyOnceWith(f.target.target.expectedRun, 101, 29)
+  if (effect === 'resize') expect(f.native.resize).toHaveBeenCalledExactlyOnceWith(f.target.target.agentSessionId, f.target.target.expectedRun, 101, 29)
   expect(f.localWrite).not.toHaveBeenCalled()
 })
 
@@ -118,6 +117,19 @@ it('rejects another Run or Session before any original terminal input effect', a
   await expect(f.source.sessions.write({ ...control, run: { runId: 'another-run' } }, 'wrong Run', 'user')).rejects.toThrow('another original Session or Run')
   await expect(f.source.sessions.paste({ ...control, agentSessionId: 'another-session' }, 'wrong Session', 'wrong Session')).rejects.toThrow('another original Session or Run')
   expect(f.native.write).not.toHaveBeenCalled(); expect(f.native.paste).not.toHaveBeenCalled()
+})
+
+it('pins member resize and retained history to the requested original Session and Run', async () => {
+  const f = await fixture(), target = f.target.target
+  const member = await connectSpaceMember(f.b.rpc, target)
+  cleanup.push(() => member.dispose())
+  const read = vi.spyOn(f.d.core, 'readRunReplay').mockImplementation((...args) => f.d.core.refreshRunAttachment(...args))
+  const response = await member.readRunReplay({ runId: 'another-run' }).catch(error => error)
+  expect(read, 'A different Run must not read original member history').not.toHaveBeenCalled()
+  expect(response).toMatchObject({ code: 'SPACE_MEMBER_TARGET_MISMATCH' })
+  await expect(member.resizeAgent('another-session', target.expectedRun, 100, 30)).rejects.toMatchObject({ code: 'SPACE_MEMBER_TARGET_MISMATCH' })
+  await expect(member.resizeAgent(target.agentSessionId, { runId: 'another-run' }, 100, 30)).rejects.toMatchObject({ code: 'SPACE_MEMBER_TARGET_MISMATCH' })
+  expect(f.native.resize).not.toHaveBeenCalled()
 })
 
 it('rejects a changed original admission before any original terminal effect', async () => {
