@@ -42,7 +42,8 @@ const mailboxOriginalBody = '先阅读原始样本，再保留这条消息的判
 type CapturedPrompt = Parameters<AgentMuxHostedClient['submitAgentPrompt']>[0]
 let omitPendingObservation = false
 const pendingDeliveries = new Map<string, { prompt: CapturedPrompt; receipt: AgentInputSubmissionReceipt }>()
-let nextPendingDelivery: 'waiting' | 'unknown' = 'waiting'
+let nextPendingDelivery: 'waiting' | 'unknown' | 'not-applied' = 'waiting'
+let heldPendingDelivery: { wait: Promise<void>; release(): void } | undefined
 let permissionReceiptStage: 'saved' | 'unknown' | 'completed' = 'saved'
 let permissionInput: Parameters<AgentMuxHostedClient['respondAgentInteraction']>[0] | undefined
 let questionReplyRequests = 0
@@ -80,7 +81,10 @@ function capturedPendingDelivery(params: CapturedPrompt & { operationId: string;
       control: { ref, state: 'enabled', at: terminal.control.at, waiting: { phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored',
         failure: { name: 'AgentMuxError', code: 'ORIGINAL_INPUT_RUNTIME_UNAVAILABLE', message: '本次输入还在等待原 Runtime 的连接。',
           detail: '连接恢复后，Core 继续核对这条原消息的输入环境和精确运行身份。原正文和已编辑的后续草稿保持可用。' } } } }
-    : { ...terminal, status: 'unknown', admission: null,
+    : nextPendingDelivery === 'not-applied'
+      ? { key, ref, persistence: 'confirmed', status: 'not-applied', observation: 'closed', admission: null,
+        control: { ref, state: 'enabled', at: terminal.control.at } }
+      : { ...terminal, status: 'unknown', admission: null,
       admissionFailure: { name: 'AgentMuxError', code: 'ORIGINAL_INPUT_ADMISSION_UNCONFIRMED', message: '原投递已经获得派发资格，回执尚未读到。' } }
   pendingDeliveries.set(params.operationId, { prompt: structuredClone(params), receipt })
   return receipt
@@ -490,7 +494,11 @@ const client = {
       throw Error('原 Host 已受理输入，但确认回执在返回途中断开。当前结果未知；保留原 operation、Session、Run 和正文，显式核对原请求后再决定是否重试。此处不会自动重发，后来补充的草稿也保留。')
     }
     if ('admissionIntent' in params && params.admissionIntent?.kind === 'manual-actor' && params.operationId) {
-      if (pendingDeliveryFixture) return capturedPendingDelivery({ ...params, operationId: params.operationId })
+      if (pendingDeliveryFixture) {
+        const held = heldPendingDelivery
+        if (held) await held.wait
+        return capturedPendingDelivery({ ...params, operationId: params.operationId })
+      }
       const list = submittedBySession.get(params.agentSessionId) ?? []
       list.push({ id: `submitted-${params.operationId}`, text: params.prompt })
       submittedBySession.set(params.agentSessionId, list)
@@ -1078,7 +1086,16 @@ function Scene() {
       }) as typeof indexedDB.open
     },
     unknownNext: () => { unknownNext = true },
-    setPendingDelivery: (status: 'waiting' | 'unknown') => { nextPendingDelivery = status },
+    setPendingDelivery: (status: typeof nextPendingDelivery) => { nextPendingDelivery = status },
+    holdPendingDelivery: () => {
+      let release!: () => void
+      const wait = new Promise<void>(resolve => { release = resolve })
+      heldPendingDelivery = { wait, release }
+    },
+    releasePendingDelivery: () => {
+      heldPendingDelivery?.release()
+      heldPendingDelivery = undefined
+    },
     omitNextPendingObservation: () => { omitPendingObservation = true },
     confirmPendingDelivery: (operationId: string) => {
       const current = pendingDeliveries.get(operationId)

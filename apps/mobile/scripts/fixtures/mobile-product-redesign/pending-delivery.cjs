@@ -46,6 +46,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
       return { open:details?.open, kind:details?.dataset.kind, body:body?.textContent, status:status?.textContent,
         visibleText:details?.innerText, content:content?.innerText, bodyBeforeStatus:Boolean(body?.compareDocumentPosition(status)&Node.DOCUMENT_POSITION_FOLLOWING),
         bodyX:body?.getBoundingClientRect().left, statusX:status?.getBoundingClientRect().left, height:summary?.getBoundingClientRect().height,
+        clipped: { body: body?.scrollWidth > body?.clientWidth, status: status?.scrollWidth > status?.clientWidth },
         focused:document.activeElement===summary, editor:{ text:node?.textContent, original:node===window.originalCaptureEditor, rect:node?.getBoundingClientRect().toJSON() },
         target:facts.sessionIds.find(value=>value.sessionId===sid), conversation:facts.record.conversation, calls:facts.calls }})()`)
   }
@@ -213,8 +214,54 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     result.operations.push({ action: 'original-disclosure-checked', ...expected, name, keyboard, target: expanded.target })
   }
 
-  const waiting = await send(waitingBody, 'waiting')
   const current = operation => `.mobile-send-status[data-original-operation=${JSON.stringify(operation)}] .mobile-delivery-details`
+  const history = operation => `.mobile-message-tools__attempt[data-operation-id=${JSON.stringify(operation)}] .mobile-delivery-details`
+  const submitting = '正在保存'
+  await read('mobileProductScene.holdPendingDelivery()')
+  const waiting = await send(waitingBody, 'waiting')
+  const waitingHistory = history(waiting)
+  await until(`document.querySelector(${JSON.stringify(`.mobile-send-status[data-original-operation=${JSON.stringify(waiting)}]`)})?.textContent.includes('正在保存这条消息…')`)
+  await read(`(()=>{
+    const write = Storage.prototype.setItem
+    window.inflightWorkfaceWrites = 0
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === 'agentmux-mobile-workface-v1') window.inflightWorkfaceWrites++
+      return write.call(this, key, value)
+    }
+  })()`)
+  await tap('.mobile-message-tools__trigger', 'Read the original input before its first receipt')
+  await until(`Boolean(document.querySelector(${JSON.stringify(waitingHistory)}))`)
+  const firstObservation = await state(waitingHistory)
+  result.operations.push({ action: 'original-before-first-receipt', operation: waiting, target: firstObservation.target,
+    kind: firstObservation.kind, status: firstObservation.status, body: firstObservation.body })
+  assert.equal(firstObservation.status, submitting, 'The live mailbox shows first-receipt progress in a short label')
+  assert.equal(firstObservation.body, waitingBody)
+  await cdp.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  for (const [appearance, keyboard] of [['dark', false], ['light', true]]) {
+    await resize(320, 480)
+    await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+    await until(`document.documentElement.style.colorScheme===${JSON.stringify(appearance)}`)
+    assert.deepEqual((await state(waitingHistory)).clipped, { body: false, status: false }, 'The short original and progress both fit at 320px')
+    await inspect(waitingHistory, { operation: waiting, kind: 'submitting', body: waitingBody,
+      status: submitting, detail: `操作 ${waiting} · 运行 run-session-result` },
+    `inflight-history-320x480-${appearance}`, { keyboard })
+    assert.equal(await read(`getComputedStyle(document.querySelector(${JSON.stringify(waitingHistory + ' .mobile-delivery-details__caret')})).transitionDuration`), '0s')
+  }
+  await cdp.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+  await tap(waitingHistory + ' > summary', 'Keep the same original detail open for its first receipt')
+  const readWrites = await read('window.inflightWorkfaceWrites')
+  assert.equal(readWrites, 0, 'Opening communication history and reading the live original does not write device workface storage')
+  result.operations.push({ action: 'original-first-receipt-reading-is-read-only', operation: waiting, deviceWorkfaceWrites: readWrites })
+  await read('mobileProductScene.releasePendingDelivery()')
+  await until(`document.querySelector(${JSON.stringify(waitingHistory)})?.dataset.kind==='saved-waiting'`)
+  const received = await state(waitingHistory)
+  assert.equal(received.status, '已保存 · 等待连接')
+  assert.equal(received.body, waitingBody)
+  assert.equal(received.open, true, 'The first receipt updates the already open original record')
+  assert.deepEqual(received.calls.filter(call => effectCalls.test(call.method)), firstObservation.calls.filter(call => effectCalls.test(call.method)))
+  result.operations.push({ action: 'original-first-receipt-observed', operation: waiting, target: received.target, kind: received.kind, status: received.status })
+  await capture('inflight-history-first-receipt-320x480-light')
+  await button('关闭通信记录', '.mobile-message-tools')
   await edit(laterDraft)
   await until(`mobileProductScene.facts().record.conversation.drafts.some(([,draft])=>draft===${JSON.stringify(laterDraft)})`)
   const expectedWaiting = { operation: waiting, kind: 'saved-waiting', body: waitingBody, status: '已保存 · 等待连接', detail: '原 Runtime 连接恢复后继续确认这条消息' }
@@ -235,7 +282,6 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await until(`mobileProductScene.facts().record.conversation.drafts.some(([,draft])=>draft===${JSON.stringify(laterDraft)})`)
   const expectedUnknown = { operation: unknown, kind: 'unknown', body: unknownBody, status: '发送结果待核实',
     detail: '原消息和操作会保留', nextStep: '先查看原对话与投递记录，避免重复发送' }
-  const history = operation => `.mobile-message-tools__attempt[data-operation-id=${JSON.stringify(operation)}] .mobile-delivery-details`
   await resize(320, 480)
   await read('mobileProductScene.setAppearance("dark")')
   await until('document.documentElement.style.colorScheme==="dark"')
@@ -255,7 +301,17 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   const terminal = { operation: unknown, kind: 'terminal-confirmed', body: unknownBody, status: '已写入终端', detail: 'Agent 是否接收、何时处理仍待确认' }
   await inspect(history(unknown), terminal, 'pending-terminal-history-390x844-light', { history: true })
   await inspect(history(waiting), expectedWaiting, 'pending-waiting-history-390x844-light', { history: true })
+  await button('关闭通信记录', '.mobile-message-tools')
+  const rejectedBody = '保留这条未送出的原消息。'
+  await read('mobileProductScene.holdPendingDelivery()')
+  const rejected = await send(rejectedBody, 'not-applied')
+  await tap('.mobile-message-tools__trigger', 'Open the original record before rejection')
+  await until(`document.querySelector(${JSON.stringify(history(rejected))})?.dataset.kind==='submitting'`)
+  assert.equal((await state(history(rejected))).body, rejectedBody)
+  await read('mobileProductScene.releasePendingDelivery()')
+  await inspect(history(rejected), { operation: rejected, kind: 'not-applied', body: rejectedBody, status: '尚未送出',
+    detail: '这次输入尚未送达，原消息已保留' }, 'inflight-history-rejected-390x844-light')
   const calls = await read('mobileProductScene.facts().calls')
-  assert.deepEqual(calls.filter(call => call.method === 'sdk.submitAgentPrompt').map(call => call.params.operationId), [waiting, unknown])
+  assert.deepEqual(calls.filter(call => call.method === 'sdk.submitAgentPrompt').map(call => call.params.operationId), [waiting, unknown, rejected])
   assert.deepEqual(calls.filter(call => /rejoin|stop|interrupt|signal|restart|launch|recover/iu.test(call.method)), [])
 }

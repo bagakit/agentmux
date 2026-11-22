@@ -5,7 +5,7 @@ import type { AgentInputMailboxItem, AgentInputMailboxPage } from '@agentmux/cor
 import { MobileConversationHeaderFixture as MobileConversationSurface } from './conversation-header-fixture'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { acceptedPrompt, button, click, fixture, mount, mounted, paste } from './conversation-fixture'
+import { acceptedPrompt, button, click, deferred, fixture, mount, mounted, paste, waitForElement } from './conversation-fixture'
 
 beforeEach(async () => {
   localStorage.clear()
@@ -18,6 +18,47 @@ afterEach(async () => {
   }
   document.body.replaceChildren()
   vi.restoreAllMocks()
+})
+
+it('reads a restored submission with no first receipt as unknown without a write or replay', async () => {
+  const f = fixture()
+  const firstReceipt = deferred<Awaited<ReturnType<typeof acceptedPrompt>>>()
+  f.submit.mockImplementationOnce(() => firstReceipt.promise)
+  const text = '保留重启前提交的原文。'
+  const conversation = <MobileConversationSurface client={f.client} agentSessionId="session-original"
+    connection={{ state: 'connected', message: 'Original connection' }} platform={createBrowserPlatform()} />
+  const original = await mount(conversation)
+  await paste(original.element, text)
+  await click(button(original.element, 'Send'))
+  const operationId = f.submit.mock.calls[0]?.[0].operationId
+  expect(operationId).toBeTruthy()
+  const device = getDeviceWorkface()
+  expect(device.snapshot().record.conversation.attempts[0]?.[1]).toMatchObject({ operationId, draft: text, phase: 'sending' })
+  const previous = mounted.pop()!
+  await act(async () => previous.root.unmount())
+  previous.element.remove()
+
+  const restored = await mount(conversation)
+  const save = vi.spyOn(device, 'updateConversation')
+  await click(await waitForElement(restored.element, '.mobile-message-tools__trigger'))
+  const row = await waitForElement<HTMLElement>(document.body, '.mobile-message-tools__attempt')
+  expect(row.dataset).toMatchObject({ operationId, phase: 'unknown' })
+  const details = row.querySelector('details')!
+  expect(details.dataset.kind).toBe('unknown')
+  expect(details.querySelector('summary')?.textContent).toBe(text + '发送结果待核实')
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  const technical = details.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  await act(async () => { technical.open = true; technical.dispatchEvent(new Event('toggle')) })
+  expect(technical.textContent).toContain(`操作 ${operationId} · 运行 run-original`)
+  await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')) })
+  await click(button(document.body, '关闭通信记录'))
+  expect(save).not.toHaveBeenCalled()
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.stopInput).not.toHaveBeenCalled()
+  expect(f.rejoinInput).not.toHaveBeenCalled()
+  const lateReceipt = await acceptedPrompt(f.submit.mock.calls[0]![0])
+  await act(async () => firstReceipt.resolve(lateReceipt))
+  expect(f.submit).toHaveBeenCalledOnce()
 })
 
 it.each([

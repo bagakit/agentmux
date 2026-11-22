@@ -155,6 +155,9 @@ try {
       { before: "import { expandSemanticReferences }", after: "import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'\nimport { expandSemanticReferences }" },
       { before: "    original.message = ''", after: '    const summary = presentMessageDeliveryFailure({ error: null, inputReceipt: receipt, inputStopReceipt: input.stopReceipt })\n    original.message = `${summary.state} ${summary.action}`' }
     ] },
+    'inflight-shown-as-failure': { file: 'apps/mobile/src/conversation/MobileMailbox.tsx',
+      before: "                submittingLabel={attempt.phase === 'sending' && !attempt.inputReceipt ? submittingLabel : undefined}\n",
+      after: '' },
     'human-bubble-icons': { file: 'apps/mobile/src/conversation/chrome.css', edits: [
       { before: '.mobile-app .mobile-conversation .log-turn:not([data-actions-revealed],', after: ".mobile-app .mobile-conversation .log-turn:not([data-speaker-role='human'], [data-actions-revealed]," },
       { before: "[data-speaker-role='external']):not([data-actions-revealed],", after: "[data-speaker-role='external'])[data-mutation-never]:not([data-actions-revealed]," }
