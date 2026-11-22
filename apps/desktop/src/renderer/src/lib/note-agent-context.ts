@@ -6,13 +6,13 @@ import type { FileDocument } from '../../../shared/contracts'
 import { readNoteDocument, type NoteBlockTarget } from '@agentmux/client-ui/note/note-document'
 import { useAppStore } from '../store'
 import { useNotebookLibrary, notebookPageResourceMatches, sameNoteResource } from './notebook-library'
-import { openNotebookPage } from './recall-notebooks'
+import { openNotebookPage, type OpenedNotebookPage } from './recall-notebooks'
 import { documentKey } from './workbench-tabs'
 import { spatialCatalog } from './space-agent-control'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import { noteBlockSelectionKey } from './note-block-selection'
 import { surveySelectReference } from './survey-workface'
-import { workbenchRegionProjectionSlotId, type WorkbenchProjectionSelection } from './workbench-projection'
+import { sameWorkbenchProjectionSelection, workbenchRegionProjectionSlotId, type WorkbenchProjectionSelection } from './workbench-projection'
 
 const prompt = 'Discuss the selected Note with me. Use its attached context as reference material and wait for my request before making changes.'
 function retained(message: string): never { throw new Error(message + ' The original Note, draft and existing Agents are kept; reopen this same Note and choose Talk with Agent again.') }
@@ -80,26 +80,26 @@ export async function openNoteAgentLauncher(input: NoteAgentTalkInput): Promise<
   }) : []
   const preferredReferences = [...new Map(preferredLocations.map(location => [JSON.stringify([location.displayWorkspaceId, location.groupId, location.tabId, location.regionId]), location])).values()]
   const exactReference = preferredReferences.length === 1 ? preferredReferences[0] : undefined
-  const opened = await openNotebookPage(page, onSelectReference, exactReference)
-  if (!opened || !permitted()) retained('Opening the selected Note was superseded.')
+  const opened: { receipt?: OpenedNotebookPage } = {}
+  const selected = await openNotebookPage(page, onSelectReference, exactReference, undefined, { isCurrent: permitted, onOpened(receipt) { opened.receipt = receipt } })
+  if (!selected || !opened.receipt || !permitted()) retained('Opening the selected Note was superseded.')
+  const { page: actual, reference } = opened.receipt
   const current = confirmed(), selection = current.state.recallZoneSelection
   if (!knowledgeSurfacePresented(current.state.mainSurface, 'recall') || current.state.recallNotebookId !== notebook.notebookId ||
-      current.state.recallNoteId !== page.noteId || !selection || selection.zoneId !== page.workface?.zoneId || !selection.active) retained('The original Note selection changed.')
+      current.state.recallNoteId !== page.noteId || !selection || selection.zoneId !== actual.workface?.zoneId ||
+      selection.active?.tabId !== reference.tabId || selection.active.regionId !== reference.regionId) retained('The original Note selection changed.')
   const topics = scratchTopicsForConfig(current.state.config, current.state.scratchTopicSnapshots)
   const catalog = spatialCatalog(current.state, topics ?? [])
-  const locations = catalog.locations.filter(location => location.zoneId === page.workface?.zoneId &&
-    location.tabId === selection.active!.tabId && location.regionId === selection.active!.regionId &&
-    (!exactReference || location.displayWorkspaceId === exactReference.displayWorkspaceId && location.groupId === exactReference.groupId))
-  const unique = [...new Map(locations.map(location => [JSON.stringify([location.displayWorkspaceId, location.groupId, location.tabId, location.regionId]), location])).values()]
-  if (unique.length !== 1) retained('The exact original Note display occurrence is unconfirmed.')
-  const address = unique[0]!, surface = current.state.tabs[address.tabId]?.regions[address.regionId]
-  if (surface?.kind !== 'file' || surface.workspaceId !== page.resource.workspaceId || surface.path !== page.resource.path || !address.zoneId) retained('The selected Region no longer contains the original Note.')
-  const document = current.state.documents[documentKey(page.resource.workspaceId, page.resource.path)]
+  const address = catalog.locations.find(location => location.zoneId === actual.workface?.zoneId && sameWorkbenchProjectionSelection(location, reference))
+  const surface = current.state.tabs[reference.tabId]?.regions[reference.regionId]
+  const { workspaceId, path } = actual.resource
+  if (!address?.zoneId || surface?.kind !== 'file' || surface.workspaceId !== workspaceId || surface.path !== path ||
+      !notebookPageResourceMatches(actual, current.state.config)) retained('The selected Region no longer contains the original Note.')
+  const key = documentKey(workspaceId, path), document = current.state.documents[key]
   if (!document) retained('The original Note draft has not been read.')
-  const reference = { displayWorkspaceId: address.displayWorkspaceId, groupId: address.groupId, tabId: address.tabId, regionId: address.regionId }
   const selectedBlock = current.state.noteBlockSelections[noteBlockSelectionKey({ tabHostId: workbenchRegionProjectionSlotId('recall-workbench-slot', reference), reference })]
-  const agentMuxNote = buildNoteAgentContext({ page: current.page, notebook: current.notebook, document,
-    dirty: Boolean(current.state.dirtyDocuments[documentKey(page.resource.workspaceId, page.resource.path)]), address, ...(selectedBlock ? { selectedBlock } : {}) })
+  const agentMuxNote = buildNoteAgentContext({ page: { ...current.page, ...actual }, notebook: current.notebook, document,
+    dirty: Boolean(current.state.dirtyDocuments[key]), address, ...(selectedBlock ? { selectedBlock } : {}) })
   const tab = current.state.tabs[address.tabId]!
   const regionId = current.state.splitRegion(tab.workspaceId, tab.id, address.regionId, 'right',
     { prompt, agentMuxNote })

@@ -6545,6 +6545,17 @@ export function fileNavigationSelection(state: AppState, detached?: KnowledgeSur
     state.agentFocus.execution.sessionId, state.agentFocus.execution.reference, state.agentFocus.pmo.sessionId, state.workbenchSpaceSelection, isWorkbenchSurfaceDetached('survey') ? null : state.surveyZoneSelection])
 }
 
+/** Continue the current File navigation through an asynchronous owner read. */
+export function watchFileNavigation(detached?: KnowledgeSurface, signal?: AbortSignal) {
+  const intent = fileNavigationIntents[detached ?? 'main'], version = intent.version
+  const selection = fileNavigationSelection(useAppStore.getState(), detached)
+  let changed = false
+  const release = useAppStore.subscribe(state => {
+    if (fileNavigationSelection(state, detached) !== selection) changed = true
+  })
+  return { release, current: () => !changed && !signal?.aborted && intent.version === version }
+}
+
 /** UI defaults are captured once; explicit public/projection placements bypass this resolver. */
 function defaultFileOpenTarget(navigation: AppState, workspaceId: string, path: string, requestedGroupId?: string) {
   const workspace = navigation.config?.workspaces.find(item => item.id === workspaceId)

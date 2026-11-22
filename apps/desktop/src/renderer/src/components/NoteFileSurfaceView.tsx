@@ -24,7 +24,7 @@ import { documentKey, type FileWorkbenchSurface, fileDocumentKey, fileDocumentWo
 import { useAppStore } from '../store'
 import { NoteFileView } from './NoteFileView'
 import { noteReadingStyle } from '../lib/note-reading-style'
-import { openNotebookFile } from '../lib/recall-notebooks'
+import { openNotebookFile, openNotebookPage, type NotePageOpenOrigin } from '../lib/recall-notebooks'
 import type { NoteFileTarget } from '../lib/file-document-consumers'
 import { noteReadingReferenceIsSelected, rememberNoteReadingReturn } from '../lib/note-reading-return'
 import { NoteReadingReturn } from './NoteReadingReturn'
@@ -166,14 +166,17 @@ export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId:
     void openAt(exact[0]!)
   }
   const originalResource = config?.workspaces.find(item => item.id === surface.workspaceId)
-  async function openOriginal(target: NoteFileTarget, blockId?: string, signal?: AbortSignal) {
+  async function openOriginal(target: NoteFileTarget, blockId?: string, signal?: AbortSignal, registered?: NotebookPage) {
     const state = useAppStore.getState(), reference = blockPresentation?.reference, tab = state.tabs[tabId]
     if (!reference || !tab?.space) throw new Error('The original display position is unconfirmed. The Note link and current draft are kept; restore this position and retry.')
     const navigationSurface = detachedFileSurface(presentation.projection) ?? state.mainSurface
     let placed: import('../lib/workbench-projection').WorkbenchProjectionSelection | undefined
     const original = document && parseNoteFile(document), mapping = state.config?.workspaces.find(value => value.id === surface.workspaceId)
-    const opened = await openNotebookFile({ noteId: target.noteId, resource: target }, undefined, reference, blockId ? { noteId: target.noteId, blockId } : undefined,
-      { reference, space: tab.space, ...(presentation.projection ? { projection: presentation.projection } : {}), onPlaced: result => { placed = result } }, signal)
+    const origin: NotePageOpenOrigin = { reference, space: tab.space, ...(presentation.projection ? { projection: presentation.projection } : {}), onPlaced: result => { placed = result } }
+    const block = blockId ? { noteId: target.noteId, blockId } : undefined
+    const opened = registered
+      ? await openNotebookPage(registered, undefined, reference, block, { origin, ...(signal ? { signal } : {}) })
+      : await openNotebookFile({ noteId: target.noteId, resource: target }, undefined, reference, block, origin, signal)
     if (!opened) throw new Error('Opening the original file was not confirmed. Your current reading position and exact link are kept; retry when ready.')
     const selected = useAppStore.getState()
     if (!placed || !noteReadingReferenceIsSelected(selected, placed, navigationSurface))
@@ -184,7 +187,7 @@ export function NoteFileSurfaceView({ tabId, surface, visible = true }: { tabId:
         title: original.note.title ?? 'original Note' })
     }
   }
-  async function openPage(page: NotebookPage, blockId?: string, signal?: AbortSignal) { await openOriginal({ ...page.resource, noteId: page.noteId }, blockId, signal) }
+  async function openPage(page: NotebookPage, blockId?: string, signal?: AbortSignal) { await openOriginal({ ...page.resource, noteId: page.noteId }, blockId, signal, page) }
   const sharedRead = useMemo(() => {
     try { return noteHistoryReadParams(useAppStore.getState(), scratchTopicsForConfig(useAppStore.getState().config, useAppStore.getState().scratchTopicSnapshots) ?? [], tabId, surface.regionId) } catch { return undefined }
   }, [tabId, surface.regionId, surface.workspaceId, surface.path, config])

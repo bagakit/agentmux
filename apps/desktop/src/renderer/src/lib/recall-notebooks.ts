@@ -1,7 +1,7 @@
 import { detachedFileSurface, knowledgeSurfacePresented } from './knowledge-surface-navigation'
 import type { Notebook, NotebookPage, NoteResource } from '@agentmux/core/notebook-catalog'
 import { noteContentInCatalogScope } from '@agentmux/core/notebook-observation'
-import { fileNavigationSelection, useAppStore } from '../store'
+import { fileNavigationSelection, useAppStore, watchFileNavigation } from '../store'
 import { changeNotebook, notebookPageResourceMatches, sameNoteResource } from './notebook-library'
 import { api } from './api'
 import { spatialCatalog, zoneContext } from './space-agent-control'
@@ -16,6 +16,8 @@ import type { WorkbenchTab } from './workbench-tabs'
 
 export type NotePageOpenOrigin = { reference: WorkbenchProjectionSelection; space: NonNullable<WorkbenchTab['space']>; projection?: WorkbenchProjection;
   onResult?: import('./file-workbench-state').FileOpenPlacement['onResult']; onPlaced?(reference: WorkbenchProjectionSelection): void }
+type NotePageTarget = Pick<NotebookPage, 'noteId' | 'resource' | 'workface'>
+export type OpenedNotebookPage = { page: NotePageTarget; reference: WorkbenchProjectionSelection }
 
 function catalogNow() {
   const state = useAppStore.getState()
@@ -38,9 +40,13 @@ export async function prepareNotebookWorkface(notebook: Notebook, workspaceId: s
   return workface
 }
 /** Closing a page never loses this resource. Reopening uses the same file and original workbench. */
-export async function openNotebookPage(page: Pick<NotebookPage, 'noteId' | 'resource' | 'workface'>, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, target?: NoteBlockTarget, options?: { signal?: AbortSignal; isCurrent?: () => boolean }): Promise<boolean> {
-  const { signal, isCurrent } = options ?? {}
-  return openNotebookFile(page, onSelectReference, selectedReference, target, undefined, signal, async (stillSelected) => {
+export async function openNotebookPage(page: NotePageTarget, onSelectReference?: (reference: WorkbenchProjectionSelection) => void, selectedReference?: WorkbenchProjectionSelection | null, target?: NoteBlockTarget, options?: { signal?: AbortSignal; isCurrent?: () => boolean; onOpened?: (opened: OpenedNotebookPage) => void; origin?: NotePageOpenOrigin }): Promise<boolean> {
+  const { signal, isCurrent, onOpened, origin } = options ?? {}
+  const selected = (actual: NotePageTarget) => (reference: WorkbenchProjectionSelection) => {
+    onOpened?.({ page: actual, reference })
+    onSelectReference?.(reference)
+  }
+  return openNotebookFile(page, selected(page), selectedReference, target, origin, signal, async (stillSelected) => {
     const current = () => stillSelected() && (isCurrent?.() ?? true)
     if (!current()) return false
     const { libraryId, state } = await api.notebooks.readLibrary()
@@ -55,7 +61,7 @@ export async function openNotebookPage(page: Pick<NotebookPage, 'noteId' | 'reso
     if (observed.libraryId !== libraryId || observed.actualNoteId !== page.noteId || !noteContentInCatalogScope(state, observed))
       throw unconfirmed()
     const destination = resolveNotebookPageWorkface({ ...page, resource: observed.resource })
-    return openNotebookFile(destination, onSelectReference, selectedReference, target, undefined, signal)
+    return openNotebookFile(destination, selected(destination), selectedReference, target, origin, signal)
   })
 }
 
@@ -115,18 +121,19 @@ async function openNotebookResource(page: Pick<NotebookPage, 'resource' | 'workf
       : origin.projection.entity.kind === 'tab' ? { kind: 'tab', tabId: reference.tabId }
         : { kind: 'region', regionId: reference.regionId }
   } : origin?.projection
-  const navigation = fileNavigationSelection(useAppStore.getState(), detached)
-  let missing = false
+  const missing: { watch?: ReturnType<typeof watchFileNavigation> } = {}
   const opened = await current.openFile(page.resource.path, groupId, location, page.resource.workspaceId, Boolean(expectedNoteId),
     { displayWorkspaceId, ...(reference ? { reference } : {}), space: { zoneId: zone.zoneId, spaceId: zoneContext(current, scratchTopicsForWorkspace(current.scratchTopicSnapshots, current.config?.workspaces.find(w => w.id === SCRATCH_WORKSPACE_ID)) ?? [], zone) },
       resource: { hostId: page.resource.hostId, path: page.resource.workspacePath }, ...(expectedNoteId ? { expectedNoteId } : {}),
-      ...(recoverMissing ? { onMissing() { missing = true } } : {}), ...(origin ? { ...(targetProjection ? { projection: targetProjection } : {}),
+      ...(recoverMissing ? { onMissing() { missing.watch = watchFileNavigation(detached, signal) } } : {}), ...(origin ? { ...(targetProjection ? { projection: targetProjection } : {}),
         ...(origin.onResult || origin.onPlaced ? { onResult(result) {
           const placed = result.placement
-          if ((placed.status === 'created' || placed.status === 'reused') && placed.tabId && placed.regionId)
+          if (result.data.kind !== 'failed' && (placed.status === 'created' || placed.status === 'reused') && placed.tabId && placed.regionId)
             origin.onPlaced?.({ displayWorkspaceId, groupId, tabId: placed.tabId, regionId: placed.regionId })
           origin.onResult?.(result)
         } } : {}) } : { projection }) }, signal)
-  const stillSelected = () => !signal?.aborted && fileNavigationSelection(useAppStore.getState(), detached) === navigation
-  return !opened && missing && recoverMissing && stillSelected() ? recoverMissing(stillSelected) : opened
+  const watch = missing.watch
+  if (!watch) return opened
+  try { return watch.current() && recoverMissing ? await recoverMissing(watch.current) : false }
+  finally { watch.release() }
 }
