@@ -34,6 +34,7 @@ export type AgentComposerProps = ComposerCompletionProps & {
   primaryAction?: 'send' | 'stop'
   // Accessible name for Send when its timing differs, e.g. it waits for a pending Agent request.
   submitLabel?: string
+  submitHint?: string
   feedback?: ReactNode
   postureTool?: ReactNode
   configurationTool?: ReactNode
@@ -82,6 +83,7 @@ export function AgentComposer({
   completionFeedback,
   primaryAction = 'send',
   submitLabel = 'Send',
+  submitHint,
   feedback,
   postureTool,
   configurationTool,
@@ -134,11 +136,12 @@ export function AgentComposer({
   return (
     <>
     {aboveInput}
-    <div ref={surfaceRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture} className="composer" data-agent-composer="true" data-has-content={hasContent || undefined}>
+    <div ref={surfaceRef} onFocusCapture={onFocusCapture} onBlurCapture={onBlurCapture} className="composer" data-agent-composer="true" data-has-content={hasContent || undefined} title={submitHint}>
       {/* The maintained editor owns composition, selection and undo; the host owns the draft. */}
       <ComposerCompletionEditor
         active={active}
         aria-label={editorLabel}
+        {...(submitHint ? { 'aria-description': submitHint } : {})}
         {...(insertionRef ? { insertionRef } : {})}
         disabled={disabled}
         value={value}

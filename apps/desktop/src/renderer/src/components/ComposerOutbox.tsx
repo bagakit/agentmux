@@ -203,7 +203,7 @@ export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions }
     log={log?.record.logId === logId ? log : undefined} copyText={copy ?? (async () => false)} />
 }
 
-export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive, onMoveToDraft, onHistory, onMove, onSend, onCancelPreparation, onEdit, sendImmediately = false, reading, sessionId, pendingInteraction = false, onFill, retainedActionsOnly = false, hideHeading = false, rowsOnly = false, query = '', editingId: controlledEditingId, onEditingIdChange, historyConfirmed = false }: {
+export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive, onMoveToDraft, onHistory, onMove, onSend, onCancelPreparation, onEdit, sendImmediately = false, reading, sessionId, pendingInteraction = false, onFill, retainedActionsOnly = false, hideHeading = false, rowsOnly = false, query = '', editingId: controlledEditingId, onEditingIdChange, historyConfirmed = false, renderReceiptAction }: {
   pendingInteraction?: boolean
   retainedActionsOnly?: boolean
   hideHeading?: boolean
@@ -228,6 +228,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
   editingId?: string | null
   onEditingIdChange?: (id: string | null) => void
   historyConfirmed?: boolean
+  renderReceiptAction?: ((entry: ComposerQueuedMessage) => ReactNode) | undefined
 }) {
   const [localEditingId, setLocalEditingId] = useState<string | null>(null)
   const editingId = controlledEditingId === undefined ? localEditingId : controlledEditingId
@@ -290,7 +291,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
                   {...(entry.enqueuedAt === undefined ? {} : {createdAt:entry.enqueuedAt})} {...(onCopy ? {onCopy} : {})}
                   messageDetails={<><dl className="composer-mailbox__record-facts"><dt>Record</dt><dd>{entry.archived ? 'Archived original message' : 'Pending original message'}</dd><dt>Enqueued</dt><dd><MailboxTime value={entry.enqueuedAt} complete /></dd></dl>{executionDetails}</>} />
                 <MessageDeliveryDisclosure summary={deliveryLabel}>
-                  {diagnostic ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded originalActions={waitingActions} /> : <p>{state.detail}</p>}
+                  {diagnostic ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded originalActions={waitingActions ?? renderReceiptAction?.(entry)} /> : <p>{state.detail}</p>}
                 </MessageDeliveryDisclosure>
               </>}
           </article>}</MailboxLocationContext> : <MailboxRecordRow recordKey={`queue:${entry.id}`} label={state.label}

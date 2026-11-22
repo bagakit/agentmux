@@ -297,6 +297,8 @@ export function AgentSessionComposer({
       ...(fields.continuity === undefined ? {} : { continuity: fields.continuity }),
       ...(fields.continuityReason === undefined ? {} : { continuityReason: fields.continuityReason }) } }), [fields])
   const session = source ? source.session : observedSession
+  const currentSourceSession = useRef(source?.session)
+  currentSourceSession.current = source?.session
   const moteMain = motePresentation.moteInputIntent !== 'member' && !moteWorkface?.memberIntent && moteDialogue?.target && main?.roleRevision && main.current && session?.kind === 'agent' &&
     main.current.sessionId === session.control.agentSessionId && main.current.hostId === session.control.hostId
     ? { target: moteDialogue.target, expectedRoleRevision: main.roleRevision } : undefined
@@ -371,6 +373,10 @@ export function AgentSessionComposer({
     providerId: !source && session?.kind === 'agent' ? session.providerId : undefined, ...(source ? { originalSkills: source.inputReading?.skills ?? originalSkillsUnavailable } : {}), commands: composerOptions?.commands ?? [], insertion: insertionRef })
   const requestPending = session?.kind === 'agent' && Boolean(session.pendingInteraction)
   const nativeQueuePending = session?.kind === 'agent' && Boolean(interactionNativeComposerBinding(session))
+  const liveTerminalSend = session?.kind === 'agent' && session.processState === 'running' &&
+    session.status.state !== 'disconnected' && !requestPending && !session.structuredPromptInput &&
+    session.capabilities.promptExecution?.immediate === 'terminal-submit' &&
+    !session.capabilities.nativeConversationInput?.managedRuns
   const originalHistory = source?.inputReading
   const followUp = visible && submitMode.canType && !readOnly && !sendingId && (!source || originalHistory)
     ? followUpTarget(session?.kind === 'agent' ? session : undefined) : undefined
@@ -585,6 +591,19 @@ export function AgentSessionComposer({
         originalMail={source?.originalMail}
         progressUnavailable={source && !source.originalProgress ? { message: 'The original Session Provider and workspace metadata are unconfirmed. Its exact automation target cannot be formed yet. Existing arrangements and your draft are kept.', onRefresh: source.onRefreshTools } : undefined}
         control={source ? null : control}
+        {...(control && session?.processState === 'running' && onOpenTerminal ? {
+          receiptTerminal: {
+            control,
+            open(runId: string) {
+              const current = source ? currentSourceSession.current : readSession(useAppStore.getState())
+              if (current?.kind !== 'agent' || current.processState !== 'running' ||
+                  current.control.hostId !== control.hostId || current.control.agentSessionId !== control.agentSessionId ||
+                  current.control.run.runId !== runId) return false
+              onOpenTerminal()
+              return true
+            }
+          }
+        } : {})}
         queued={queued}
         archiveOwner={source ? { ownerKey, present: presentQueueEntry }
           : control ? { ownerKey, target: control, present: presentQueueEntry } : undefined}
@@ -663,9 +682,14 @@ export function AgentSessionComposer({
       disabled={!submitMode.canType}
       placeholder={nativeQueuePending ? 'Message the Agent; the request stays open…' : moteWorkface?.mainService && session?.kind === 'agent' &&
         moteWorkface.mainService.hostId === session.control.hostId && moteWorkface.mainService.agentSessionId === session.control.agentSessionId &&
-        moteWorkface.mainService.runId === session.control.run.runId ? moteWorkface.mainService.composerHint : submitMode.placeholder}
+        moteWorkface.mainService.runId === session.control.run.runId ? moteWorkface.mainService.composerHint
+          : liveTerminalSend && submitMode.canSubmit ? 'Message the Agent through its terminal…' : submitMode.placeholder}
       primaryAction={submitMode.primaryAction}
-      {...(requestPending && !nativeQueuePending ? { submitLabel: SEND_AFTER_REQUEST_ENDS } : {})}
+      {...(requestPending && !nativeQueuePending ? { submitLabel: SEND_AFTER_REQUEST_ENDS }
+        : liveTerminalSend ? { submitLabel: 'Send to terminal' } : {})}
+      {...(liveTerminalSend && submitMode.primaryAction === 'stop' ? {
+        submitHint: 'Cmd/Ctrl+Enter sends to the terminal. Enter queues in AgentMux.'
+      } : {})}
       onHistoryRecall={historyRecall}
       {...(historyPhase ? { historyNavigation: historyPhase } : {})}
       {...(activeFile ? { activeFile } : {})}

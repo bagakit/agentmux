@@ -217,6 +217,9 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
     </div></div>
     <SourceComposerRecovery target={target} tabId={sourceTabId} surfaceRef={recoveryRef} />
     <div className="agent-input-stack" data-input-surface={mode}><AgentSessionComposer sessionId={ownerKey}
+      {...(original && session?.kind === 'agent' && session.processState === 'running' ? {
+        onOpenTerminal: () => useAppStore.getState().setViewMode(ownerKey, 'terminal', { focus: false })
+      } : {})}
       source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(inputReading ? { inputReading } : {}), ...(originalProgress ? { originalProgress } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
   </div>
 }

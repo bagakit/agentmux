@@ -253,6 +253,7 @@ export type InlineComposerProps = {
   disabled: boolean
   placeholder: string
   'aria-label': string
+  'aria-description'?: string
   onKeyDown(event: KeyboardEvent, caret: number, selectionEmpty: boolean): void
   onPasteImage?: ComposerPasteImage
   onDropFiles?: ComposerDropFiles
@@ -329,7 +330,8 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     latest.current.onSelectionChange?.({ from, to, after: $from.parent.textBetween($from.parentOffset, Math.min($from.parent.content.size, $from.parentOffset + 1), '', '\ufffc'), before, composing: editor.view.composing })
   }
   const editorProps = useMemo(() => ({
-    attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': latest.current['aria-label'], 'data-placeholder': latest.current.placeholder },
+    attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': latest.current['aria-label'], 'data-placeholder': latest.current.placeholder,
+      ...(latest.current['aria-description'] ? { 'aria-description': latest.current['aria-description'] } : {}) },
     handleKeyDown: (view: any, event: KeyboardEvent) => {
       if (view.composing || event.isComposing || event.keyCode === 229) return false
       if (canPreview.current && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey &&
@@ -456,7 +458,7 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       return true
     },
     clipboardTextSerializer: (slice: any) => documentDraft({ type: 'doc', content: slice.content.toJSON() })
-  }), [props.placeholder, props['aria-label']])
+  }), [props.placeholder, props['aria-label'], props['aria-description']])
   const onUpdate = useMemo(() => ({ editor }: { editor: any }) => {
     const value = documentDraft(editor.getJSON())
     if (value === latest.current.value) return
