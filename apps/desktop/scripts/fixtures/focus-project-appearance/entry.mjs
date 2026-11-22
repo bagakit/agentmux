@@ -148,13 +148,16 @@ if (savedInputs) {
     if (query.mode !== 'history' || query.kind !== 'user-message') throw Error('Input history must request original user messages.')
     inputHistoryCalls.push({ cursor: query.cursor ?? null })
     const earlier = Boolean(query.cursor)
-    const unavailable = earlier ? [{ source: 'native', hostId: 'offline-team-host', code: 'NATIVE_READ_UNAVAILABLE',
+    const refreshed = !earlier && inputHistoryCalls.length > 1
+    const partial = earlier || refreshed
+    const unavailable = partial ? [{ source: 'native', hostId: 'offline-team-host', code: 'NATIVE_READ_UNAVAILABLE',
       message: 'The original transcript is unavailable.', recovery: 'Retry the original history source.' }] : []
+    const hits = earlier ? [historyHit('earlier-layout', 'Retain the earlier design decision and keep the original project reference.', now - day * 4, 'native')]
+      : refreshed ? latest.slice(0, 1) : latest
     return { mode: query.mode, query: query.query, scope: { kind: query.kind }, budgetBytes: 1024 * 1024,
-      hits: earlier ? [historyHit('earlier-layout', 'Retain the earlier design decision and keep the original project reference.', now - day * 4, 'native')] : latest,
-      nextCursor: earlier ? null : 'earlier-input-history',
-      coverage: { complete: false, examined: earlier ? 1 : latest.length, totalSources: 4, completedSources: earlier ? 3 : 2,
-        remainingSources: earlier ? 0 : 2, unavailableCount: unavailable.length, unavailable } }
+      hits, nextCursor: partial ? null : 'earlier-input-history',
+      coverage: { complete: false, examined: hits.length, totalSources: 4, completedSources: partial ? 3 : 2,
+        remainingSources: partial ? 0 : 2, unavailableCount: unavailable.length, unavailable } }
   }
   const archivedInput = (operationId, text) => {
     const key = { kind: 'prompt', agentSessionId: 'retained-design', expectedRun: { runId: 'retained-original-run' }, submissionId: operationId }

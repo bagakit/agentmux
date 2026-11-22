@@ -70,6 +70,14 @@ module.exports = async function captureInputHistory({ win, read, click, frame, u
   await reachable(searchInput)
   await centered()
   await frame('light-history-narrow.png', 'Narrow history with reachable search and status filters', 'local')
+  await button('Refresh')
+  await until('partial refresh keeps the prior original and explains coverage', () => read(`(() => {
+    const text = document.querySelector('${root}')?.textContent ?? ''
+    return text.includes('Includes previously read records') && text.includes('Retain the earlier design decision')
+      && Boolean(document.querySelector('${card} .focus-input-history__prior'))
+  })()`))
+  await reachable(searchInput)
+  await frame('light-refreshed-partial-narrow.png', 'Previously read inputs remain in the narrow feed after a partial refresh', 'local')
   await select('Drafts')
   assert.equal(await read(`document.querySelectorAll('${card}').length`), 3, 'Drafts filter keeps every local draft')
   assert.equal(await read(`document.querySelectorAll('${root} .focus-input-history__continue').length`), 2, 'Only exact original drafts offer navigation')

@@ -15,6 +15,7 @@ import { focusScanAction } from './fixtures/focus-scan-actions'
 import { SessionRecordDetails } from '../src/renderer/src/components/SessionRecordDetails'
 import { api } from '../src/renderer/src/lib/api'
 import { desktopUserDocument } from '../src/renderer/src/lib/desktop-user-state'
+import * as localInputReading from '../src/renderer/src/lib/local-retained-inputs'
 import { originalSourceInputOwnerKey } from '../src/renderer/src/lib/original-space-navigation'
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import type { SpaceMountMemberTarget } from '../src/shared/space-mount'
@@ -235,6 +236,70 @@ it('Focus enumerates original messages, combines proven copies and keeps loaded 
   expect(historyCards().filter(row => row.textContent?.includes(first))).toHaveLength(2)
   expect(document.querySelector('.focus-input-history')?.textContent).toMatch(/unavailable/iu)
   expect(submit).not.toHaveBeenCalled()
+})
+
+it('Focus retains previously read messages until a refreshed search is complete', async () => {
+  const captured = (id: string, content: string, status: 'waiting' | 'admitted') => historyHit({
+    id: 'captured:' + id, rawId: id, agentSessionId: agent.id,
+    source: { kind: 'captured', submissionId: id, channel: 'message-tool' },
+    author: { kind: 'human' }, content, contentParts: [{ kind: 'text', text: content }], publicContent: 'confirmed',
+    inputSubmission: { status, observation: 'closed' }, recordedAt: id === 'same-input' ? 20 : 10,
+  })
+  const initial = captured('same-input', 'Previously waiting', 'waiting')
+  const updated = captured('same-input', 'Admission checked', 'admitted')
+  const earlier = captured('earlier-input', 'An earlier readable input', 'admitted')
+  const gap = { source: 'native', hostId: 'offline-route', code: 'SOURCE_UNAVAILABLE', message: 'Could not read source', recovery: 'Refresh' }
+  const search = vi.spyOn(api.search, 'query')
+    .mockResolvedValueOnce(historyPage([initial, earlier], null))
+    .mockResolvedValueOnce(historyPage([updated], null, [gap]))
+    .mockResolvedValueOnce(historyPage([updated], 'refreshed-tail'))
+    .mockResolvedValueOnce(historyPage([], null))
+  vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+  useAppStore.setState({ agentComposerDrafts: {}, agentSteerQueues: {} })
+  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+  await focusScanAction(dom.container, 'Input history')
+  expect(historyCards()).toHaveLength(2)
+  await click(historyButton('Refresh'))
+  expect(historyCards().map(card => card.textContent)).toEqual([
+    expect.stringContaining('Admission checked'), expect.stringContaining('An earlier readable input'),
+  ])
+  expect(historyCards()[0]?.textContent).toContain('Agent accepted')
+  expect(historyCards()[0]?.textContent).not.toContain('Previously read')
+  expect(historyCards()[1]?.textContent).toContain('Previously read')
+  expect(document.querySelector('.focus-input-history')?.textContent).toContain('Includes previously read records')
+  await click(historyButton('Refresh'))
+  expect(historyCards()).toHaveLength(2)
+  await click(historyButton('Load more history'))
+  expect(search.mock.calls[3]?.[0].cursor).toBe('refreshed-tail')
+  expect(historyCards()).toHaveLength(1)
+  expect(document.querySelector('.focus-input-history')?.textContent).not.toContain('Includes previously read records')
+})
+
+it('Focus searches loaded bodies without parsing them again on each keystroke', async () => {
+  const describe = vi.spyOn(localInputReading, 'localInputPresentation')
+  const search = vi.spyOn(api.search, 'query').mockResolvedValue(historyPage([], null))
+  const local = vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+  useAppStore.setState({ agentSteerQueues: {}, agentComposerDrafts: Object.fromEntries(
+    Array.from({ length: 64 }, (_, index) => ['draft-' + index, 'A retained body with stable wording ' + index]),
+  ) })
+  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+  await focusScanAction(dom.container, 'Input history')
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Search input history"]')!
+  async function type(value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  describe.mockClear()
+  await type('absent')
+  expect(historyCards()).toHaveLength(0)
+  expect(describe).toHaveBeenCalledTimes(64)
+  await type('absent word')
+  await type('absent words')
+  expect(describe).toHaveBeenCalledTimes(64)
+  expect(search).toHaveBeenCalledOnce()
+  expect(local).toHaveBeenCalledOnce()
 })
 
 it('the deleted original Session reads its saved input only when disclosed and checks the frozen Host', async () => {

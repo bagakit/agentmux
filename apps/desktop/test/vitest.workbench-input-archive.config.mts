@@ -5,6 +5,8 @@ const mutations = {
   'read-before-inputs': ['components/SessionMailbox.tsx', "archiveOwner && open && visible && documentVisible && folder === 'user'", 'archiveOwner'],
   'share-source-owner': ['components/AgentSessionComposer.tsx', '{ ownerKey, present: presentQueueEntry }', '{ ownerKey: sessionId, present: presentQueueEntry }'],
   'request-all-history-roles': ['input-history/use-input-history.ts', "kind: 'user-message'", "kind: 'text'"],
+  'drop-read-history': ['input-history/use-input-history.ts', 'new Map(current.records.map', 'new Map((cursor ? current.records : []).map'],
+  'reparse-history-search': ['input-history/InputHistoryPanel.tsx', '[eligible, labels, searching])', '[eligible, labels, searching, search])'],
   'omit-cli-archive': ['store.ts', 'messages: [...messages, ...archived.filter(message => !activeIds.has(message.pendingId))]', 'messages'],
 } as const
 const mutation = process.env.AGENTMUX_INPUT_ARCHIVE_MUTATION
