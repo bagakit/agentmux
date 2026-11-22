@@ -2,21 +2,24 @@ import { MessageDeliveryDisclosure, MessageDeliveryFailure, type MessageDelivery
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
 
-export function MobileDeliveryDetails({ body, ...diagnostic }: Omit<MessageDeliveryFailureProps, 'compact' | 'embedded'> & {
+export function MobileDeliveryDetails({ body, submittingLabel, ...diagnostic }: Omit<MessageDeliveryFailureProps, 'compact' | 'embedded'> & {
   body: string
+  submittingLabel?: string | undefined
 }) {
-  const outcome = presentMessageDeliveryFailure(diagnostic)
-  const icon = outcome.kind === 'saved-waiting' ? 'status.queued'
-    : outcome.kind === 'stopped' || outcome.kind === 'launch-carried' ? 'status.info'
-    : outcome.kind === 'admitted' || outcome.kind === 'terminal-confirmed' ? 'action.confirm'
-    : outcome.kind === 'unknown' ? 'status.unknown' : 'status.warning'
+  const outcome = submittingLabel ? null : presentMessageDeliveryFailure(diagnostic)
+  const kind = outcome?.kind
+  const icon = kind === 'saved-waiting' ? 'status.queued'
+    : kind === 'stopped' || kind === 'launch-carried' ? 'status.info'
+    : kind === 'admitted' || kind === 'terminal-confirmed' ? 'action.confirm'
+    : kind === 'unknown' ? 'status.unknown' : 'status.warning'
   return <MessageDeliveryDisclosure className="mobile-delivery-details" contentClassName="mobile-delivery-details__content"
-    kind={outcome.kind} summary={<>
+    kind={kind ?? 'submitting'} summary={<>
       <span className="mobile-delivery-details__body">{body}</span>
-      <span className="mobile-delivery-details__state"><SemanticIcon name={icon} size={14} aria-hidden="true" />{outcome.title}
+      <span className="mobile-delivery-details__state">
+        {outcome ? <><SemanticIcon name={icon} size={14} aria-hidden="true" />{outcome.title}</> : submittingLabel}
         <SemanticIcon className="mobile-delivery-details__caret" name="navigation.disclosure" size={12} aria-hidden="true" />
       </span>
     </>}>
-    <MessageDeliveryFailure {...diagnostic} embedded />
+    {outcome ? <MessageDeliveryFailure {...diagnostic} embedded /> : diagnostic.originalRecord}
   </MessageDeliveryDisclosure>
 }

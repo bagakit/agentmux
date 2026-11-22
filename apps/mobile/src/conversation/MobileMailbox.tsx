@@ -126,8 +126,10 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
           {unrecordedAttempts.map(([, attempt]) => {
             const waiting = attempt.inputReceipt?.control.waiting
             const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
+            const submittingLabel = attempt.manualInput ? '正在保存' : '正在发送'
             return <div key={attempt.operationId} className="mobile-message-tools__attempt" data-operation-id={attempt.operationId} data-phase={attempt.phase}>
               <MobileDeliveryDetails body={attempt.draft} error={failure ?? diagnostics?.get(attempt.logId ?? '')?.record.error ?? (attempt.message || undefined)}
+                submittingLabel={attempt.phase === 'sending' && !attempt.inputReceipt ? submittingLabel : undefined}
                 inputUnconfirmed={!attempt.inputReceipt && attempt.phase === 'unknown'}
                 logId={attempt.logId} log={attempt.logId ? diagnostics?.get(attempt.logId) : undefined}
                 inputReceipt={attempt.inputReceipt} inputStopReceipt={attempt.manualInput?.stopReceipt}
