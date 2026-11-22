@@ -65,6 +65,7 @@ export class AgentSessionRecoveryService {
             continuityOperations: { ...value.continuityOperations, [operationId]: operation },
             ...(value.continuity?.operationId === operationId ? { continuity: operation } : {}) }
         })
+        this.activity.receipt(next, operationId)
         this.ports.events.publishSession(next)
       },
       update: async (id, operationId, update) => {
@@ -77,6 +78,7 @@ export class AgentSessionRecoveryService {
           return { ...value, updatedAt: Math.max(value.updatedAt + 1, Date.now()), continuityOperations: { ...value.continuityOperations, [operationId]: receipt },
             ...(value.continuity?.operationId === operationId ? { continuity: receipt } : {}) }
         })
+        this.activity.receipt(next, operationId)
         this.ports.events.publishSession(next)
       },
       inspect: key => this.ports.input.inspectAgentPromptSubmission(key),

@@ -10,7 +10,7 @@ type QueueEvent = Omit<RecoveryQueueEvent, 'subject'> & { kind: 'queue'; lane: R
 type ReceiptEvent = Readonly<{
   kind: 'receipt'; at: number; agentSessionId: string; operationId: string; attemptOperationId: string
   previousRunId: string; newRunId?: string; status: AgentMuxContinuityOperation['kind']; reason: string
-  action: 'start' | 'frontend' | 'initialization'; supervisionReason?: string
+  action: 'start' | 'frontend' | 'initialization' | 'operation'; supervisionReason?: string
   phase?: AgentMuxContinuitySupervision['phase']; attemptCount?: number; attemptLimit?: number
   nextActionAt?: number; process?: NonNullable<AgentMuxContinuitySupervision['process']>['state']
   contextConfirmed: boolean; continuation?: NonNullable<AgentMuxContinuityOperation['recoveryDelivery']>['phase']; errorCode?: string; hasError: boolean
@@ -39,10 +39,13 @@ export class RecoveryActivity {
     this.record({ kind: 'queue', lane, ...event, sample: Object.freeze(event.sample), ...(subject ? { agentSessionId: subject.key, operationId: subject.operation } : {}) })
   }
 
-  receipt(session: AgentMuxStoredAgentSession, operationId = session.continuity?.intentOperationId ?? session.continuity?.operationId): void {
-    if (session.hostId !== 'local' || !operationId) return
+  receipt(session: AgentMuxStoredAgentSession, changedId = session.continuity?.operationId): void {
+    if (session.hostId !== 'local' || !changedId) return
     const pointed = session.continuity
-    const root = session.continuityOperations?.[operationId] ?? (pointed?.operationId === operationId ? pointed : undefined)
+    const changed = session.continuityOperations?.[changedId] ?? (pointed?.operationId === changedId ? pointed : undefined)
+    if (!changed || changed.agentSessionId !== session.agentSessionId) return
+    const operationId = changed.intentOperationId ?? changed.operationId
+    const root = changed.intentOperationId ? session.continuityOperations?.[operationId] : changed
     if (root?.trigger !== 'startup' || root.agentSessionId !== session.agentSessionId) return
     const supervision = root.supervision
     const active = supervision && supervision.activeAttemptOperationId !== operationId
@@ -57,7 +60,8 @@ export class RecoveryActivity {
       kind: 'receipt', agentSessionId: session.agentSessionId, operationId, attemptOperationId: active.operationId,
       previousRunId: root.previousRun.runId, ...(active.newRun ? { newRunId: active.newRun.runId } : {}),
       status: active.kind, reason: active.reason,
-      action: active.initializationRecovery ? 'initialization' : active.frontendReconnect ? 'frontend' : 'start',
+      action: active.frontendReconnect ? 'frontend' : active.initializationRecovery ? 'initialization'
+        : active.newRun || active.kind === 'starting' || active.errorCode === 'AGENT_RESUME_UNCONFIRMED' ? 'start' : 'operation',
       ...(supervision ? { phase: supervision.phase, supervisionReason: supervision.reason, attemptCount: supervision.attemptCount, attemptLimit: supervision.attemptLimit } : {}),
       ...(supervision?.process && supervision.process.run.runId === activeRun?.runId ? { process: supervision.process.state } : {}),
       ...(nextActionAt === undefined ? {} : { nextActionAt }),
@@ -144,7 +148,7 @@ export function parseRecoveryActivitySnapshot(value: unknown, hostId: string): R
     } else if (e.kind !== 'receipt' ||
       ![e.agentSessionId, e.operationId, e.attemptOperationId, e.previousRunId, e.reason].every(label) ||
       !['pending', 'starting', 'resumed', 'reattachable', 'unavailable', 'conflict', 'retired'].includes(e.status as string) ||
-      !['start', 'frontend', 'initialization'].includes(e.action as string) ||
+      !['start', 'frontend', 'initialization', 'operation'].includes(e.action as string) ||
       [e.newRunId, e.errorCode, e.supervisionReason].some(v => v !== undefined && !label(v)) ||
       [e.attemptCount, e.attemptLimit, e.nextActionAt].some(v => v !== undefined && !integer(v)) ||
       e.phase !== undefined && !['observing', 'retry-wait', 'paused', 'settled', 'cancelled'].includes(e.phase as string) ||

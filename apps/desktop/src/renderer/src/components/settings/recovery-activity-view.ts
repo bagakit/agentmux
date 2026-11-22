@@ -25,13 +25,13 @@ export function groupLabel(key: string): string {
 }
 
 const actionLabels: Record<ReceiptEvent['action'], string> = {
-  start: 'Start', frontend: 'frontend reconnection', initialization: 'Provider initialization'
+  start: 'Start', frontend: 'frontend reconnection', initialization: 'Provider initialization', operation: 'operation'
 }
 
 function finishedReceipt(receipt: ReceiptEvent): string | undefined {
   if (receipt.phase !== 'settled') return
   if (receipt.supervisionReason === 'frontend-normal-exit') return 'Frontend finished'
-  if (receipt.status === 'reattachable' && receipt.supervisionReason === 'frontend-backend-ended') return 'Original Run ended'
+  if (receipt.supervisionReason === 'frontend-backend-ended') return 'Original Run ended'
   if (receipt.supervisionReason === 'normal-exit') return 'Run finished'
 }
 
@@ -43,7 +43,7 @@ function unconfirmedOperation(receipt: ReceiptEvent): boolean {
 export function recoveryStage(event: RecoveryActivityEvent): string {
   if (event.kind === 'receipt') {
     const finished = finishedReceipt(event)
-    if (finished) return finished
+    if (finished) return unconfirmedOperation(event) ? `${finished} · receipt unconfirmed` : finished
     if (event.phase === 'cancelled') return 'Automatic recovery cancelled'
     if (event.phase === 'retry-wait') return 'Retry scheduled'
     if (event.phase === 'paused') return 'Automatic recovery paused'
@@ -116,14 +116,18 @@ export function recoveryState(trace: RecoveryTrace, observedAt: number): Recover
       ? `The earlier ${action} is unconfirmed. No further automatic attempt is scheduled.`
       : 'The original Session is retained. No further automatic attempt is scheduled.', awaitingReceipt ? 'unknown' : 'quiet', awaitingReceipt ? 5 : 2)
   }
+  const finished = receipt && finishedReceipt(receipt)
+  if (finished) {
+    const prior = awaitingReceipt ? `The earlier ${action} remains unconfirmed. ` : ''
+    return state(finished, prior + 'No retry is scheduled for this operation. Open the original Session to see available actions.',
+      awaitingReceipt ? 'unknown' : 'quiet', awaitingReceipt ? 5 : 2)
+  }
   if (receipt && awaitingReceipt) {
     const follows = receipt.phase === 'paused'
       ? `Automatic checks are paused. Open the original Session to inspect the unresolved ${action}.`
       : next ?? `Core checks the original ${action} receipt before another attempt can qualify.`
     return state('Result unconfirmed', follows, 'unknown', 5)
   }
-  const finished = receipt && finishedReceipt(receipt)
-  if (finished) return state(finished, 'No retry is scheduled for this operation. Open the original Session to see available actions.', 'quiet', 2)
   if (receipt?.phase === 'observing' && receipt.hasError && receipt.supervisionReason &&
       ['runtime-unverified', 'lifecycle-unverified', 'provider-unverified'].includes(receipt.supervisionReason) &&
       (receipt.newRunId || receipt.status === 'reattachable')) {
@@ -149,11 +153,11 @@ export function recoveryState(trace: RecoveryTrace, observedAt: number): Recover
     return state('Automatic recovery paused', recoveryReason(reason ?? receipt.reason) ?? 'Open the original Session to inspect its receipt and available recovery action.', receipt.hasError ? 'unknown' : 'quiet', 3)
   }
   if (receipt?.status === 'reattachable' && !receipt.hasError) return state('Original Run available', 'The original Run can reconnect using the same Session.', 'clear', 0)
-  if (receipt?.status === 'resumed' && !receipt.hasError) {
+  if (receipt?.status === 'resumed') {
     if (receipt.continuation === 'unknown') return state('Continuation unconfirmed', 'The original input receipt remains available for review. Unknown input is not resent.', 'unknown', 5)
     if (receipt.contextConfirmed) return state('Original conversation restored',
       receipt.continuation === 'accepted' ? 'The original continuation has an accepted input receipt.' : 'You can return to the original Session.', 'clear', 0)
-    return state('Recovery Run admitted', 'Core is waiting for evidence from the original conversation.', 'waiting', 4)
+    if (!receipt.hasError) return state('Recovery Run admitted', 'Core is waiting for evidence from the original conversation.', 'waiting', 4)
   }
   if (receipt?.status === 'pending') {
     const manual = ['active-manual', 'not-active', 'idle-unknown', 'idle-window-expired', 'resume-disabled'].includes(receipt.reason)
