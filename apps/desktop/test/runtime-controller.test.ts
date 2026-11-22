@@ -1168,6 +1168,24 @@ describe('RuntimeController configuration transaction', () => {
     } finally { await dispose() }
   })
 
+  it('checks Desktop template changes against their local Sessions without consulting an unrelated SSH Host', async () => {
+    const controller = await configuredController()
+    const executor = { providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: true } as const
+    const config = { ...localConfig, hosts: [...localConfig.hosts, remoteHost], executors: { legacy: { ...executor, args: [] } } }
+    controller.commit(await controller.prepare(config))
+    const [local, remote] = runtimeFixture.FakeClient.instances
+    remote!.sessionHistorySources.mockRejectedValue(new Error('Unrelated SSH Host offline'))
+    const next = { ...config, executors: {} }
+    try {
+      const release = await controller.reserveExecutorConfigEdit(config, next).catch(() => undefined)
+      expect(typeof release).toBe('function'); release!()
+      const history = { ...local!.agentSession(), executorId: 'legacy' }
+      local!.sessionHistorySources.mockResolvedValue([{ agentSessionId: history.agentSessionId, hostId: 'local', state: 'active', history }])
+      await expect(controller.reserveExecutorConfigEdit(config, next)).rejects.toMatchObject({ code: 'SETTING_RESOURCE_IN_USE' })
+      expect(remote!.sessionHistorySources).not.toHaveBeenCalled()
+    } finally { await controller.dispose() }
+  })
+
   it('keeps the original Agent attachment when Core fails before stopping the Run', async () => {
     const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
     const { control, rendererId, attachmentId, dispose } = await attachRunningAgentForStop(controller, client, localConfig)
