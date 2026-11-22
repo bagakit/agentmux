@@ -267,6 +267,7 @@ export type AgentPromptInputControl = {
   /** An automatic producer may narrow native dispatch without granting admission. */
   nativeIdleOnly?: true
   recoveryInput?: import('./agent-input-wait.js').AgentInputCallContext['recoveryInput']
+  futureReminderNoticeId?: string
 }
 
 /**
@@ -613,7 +614,7 @@ export class AgentPromptSubmissionCoordinator {
     const updateSession: PromptSubmissionDeps['updateExactAgentSession'] = (id, expectedRun, update) => {
       const claim = () => observeInput(diagnostic, 'input-claim', () => this.deps.updateExactAgentSession(id, expectedRun, update, expectedFutureIntent?.intentId))
       return !control?.authorizeDispatch && this.deps.withUncontrolledInputClaim
-        ? this.deps.withUncontrolledInputClaim(inputKey, claim, message?.a2aNotificationId) : claim()
+        ? this.deps.withUncontrolledInputClaim(inputKey, claim, control?.futureReminderNoticeId ?? message?.a2aNotificationId) : claim()
     }
     const beginClaim = () => {
       const preclaim = protocolInput?.preclaim
@@ -657,7 +658,7 @@ export class AgentPromptSubmissionCoordinator {
         return next
       }, expectedFutureIntent?.intentId, control?.authority?.binding)
       const result = await observeInput(diagnostic, 'input-claim', () => !control?.authorizeDispatch && this.deps.withUncontrolledInputClaim
-        ? this.deps.withUncontrolledInputClaim(inputKey, claim, message?.a2aNotificationId) : claim())
+        ? this.deps.withUncontrolledInputClaim(inputKey, claim, control?.futureReminderNoticeId ?? message?.a2aNotificationId) : claim())
       if (createsClaim) {
         newClaim = { admission: structuredClone(result.promptCompletionAdmission!), terminal: structuredClone(result.terminalPromptSubmission) }
         await this.deps.onInputAccepted?.(inputKey, result.updatedAt)

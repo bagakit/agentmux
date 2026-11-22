@@ -3,7 +3,7 @@ import { observeMessageJournal } from './agent-message-observer.js'
 import { agentPromptCondition, type AgentPromptInputKey } from './agent-prompt-condition.js'
 import { agentTurnCompletionIdentity, sameRun } from './agent-session-identity.js'
 import type { DurableAgentMuxMessageQueue } from './agent-global-message-queue.js'
-import type { AgentMuxAutomaticNotification, AgentMuxMessageNotification } from './agent-message-notification.js'
+import type { AgentMuxAutomaticNotification, AgentMuxMessageIdleBoundary, AgentMuxMessageNotification } from './agent-message-notification.js'
 import type { AgentProvider } from './agent-provider.js'
 import type { AutomaticInputOpportunity } from './mote/input-owner.js'
 import type { AgentNativeHookSpecification } from './hook-normalizer.js'
@@ -30,6 +30,14 @@ type TurnEndDecision = NonNullable<AgentNativeHookSpecification['turnEndDecision
 export function automaticNotification(provider: Pick<AgentProvider, 'prepareNativeInput' | 'hook' | 'catalog'>): AgentMuxAutomaticNotification {
   return provider.prepareNativeInput && provider.catalog.capabilities.nativeConversationInput?.idleQueue !== false
     ? 'idle-queue' : provider.hook.turnEndDecision ? 'turn-end' : 'none'
+}
+
+export function messageIdleBoundary(opportunity: Extract<AutomaticInputOpportunity, { automatic: 'idle-queue' }>): AgentMuxMessageIdleBoundary | undefined {
+  const { session, inputByte, nativeIdle } = opportunity
+  if (inputByte === null) return
+  const completionId = agentTurnCompletionIdentity(session)
+  if (completionId) return { completionId, inputByte }
+  if (nativeIdle?.state === 'idle') return { nativeEvidence: { sourceId: nativeIdle.sourceId, id: nativeIdle.id }, inputByte }
 }
 
 /** One authenticated native turn-end callback of an exact Run's main session. */
@@ -103,7 +111,7 @@ export class AgentMuxMessageNotifications {
     // A turn-end path is carried by its own callback, and a recipient without a path waits for an
     // explicit notification. Both are known capabilities of a healthy Agent, not failed observations.
     if (!current || this.disposed || current.automatic !== 'idle-queue') return
-    const { session, inputByte, nativeIdle } = current
+    const { session } = current
     if ('unavailable' in current) {
       const error = current.unavailable
       // This identity merges only observations. It never grants input or settles a claim.
@@ -118,10 +126,8 @@ export class AgentMuxMessageNotifications {
     this.unavailableReads.delete(agentSessionId)
     // A completion or exact initial idle selects an opportunity. The Input owner and Provider must
     // still confirm this exact source and idle-only admission before any input.
-    const completionId = agentTurnCompletionIdentity(session)
-    if (inputByte === null || !completionId && nativeIdle?.state !== 'idle') return
-    const idle = completionId ? { completionId, inputByte }
-      : { nativeEvidence: { sourceId: nativeIdle!.sourceId, id: nativeIdle!.id }, inputByte }
+    const idle = messageIdleBoundary(current)
+    if (!idle) return
     const condition = agentPromptCondition(session)
     const sourceRuns = sessionSemanticResumeSourceRuns(session)
     const position = await this.deps.queue.pendingNotificationPosition(agentSessionId, sourceRuns,session.inputEpoch)
@@ -212,18 +218,19 @@ export class AgentMuxMessageNotifications {
       // input byte; it never claims that the model read the notice. A native queue reports its own
       // admission later, so a written answer there stays pending until that report or stays unknown.
       if (written === 'written' && callback.decision.admission) return
-      if (written === 'written') await this.deps.queue.recordNotificationResult(notice.notificationId, 'submitted')
-      else if (written === 'closed') await this.deps.queue.recordNotificationResult(notice.notificationId, 'not-applied',
+      const target = { agentSessionId, runId: session.run.runId }
+      if (written === 'written') await this.deps.queue.recordTurnEndNotificationResult(notice.notificationId, target, 'submitted')
+      else if (written === 'closed') await this.deps.queue.recordTurnEndNotificationResult(notice.notificationId, target, 'not-applied',
         'The original turn-end callback closed before this notice was written. The Inbox is retained for the next turn end or an explicit notification.')
-      else await this.deps.queue.recordNotificationResult(notice.notificationId, 'unconfirmed',
+      else await this.deps.queue.recordTurnEndNotificationResult(notice.notificationId, target, 'unconfirmed',
         'The original turn-end response delivery is unknown. Its notice is retained and will not be resent.')
     } catch (error) { this.deps.unavailable(agentSessionId, error, session.run) }
   }
 
   /**
    * The native queue's own report for a notice this owner handed to it at a turn end. Only the
-   * exact Run's main native session may report, and only for a pending turn-end notice of that
-   * Run; a drop is a confirmed whole refusal and returns its references to awaiting notification.
+   * exact Run's main native session may resolve an unfinished turn-end notice of that Run.
+   * A drop is a confirmed whole refusal and releases the original references.
    */
   async admitTurnEnd(input: { session: AgentMuxAgentSession; receipt: AgentMuxAgentSession['hookReceipt']; receiptId: string
     decision: TurnEndDecision; payload: Readonly<Record<string, unknown>> }): Promise<void> {
@@ -232,15 +239,11 @@ export class AgentMuxMessageNotifications {
         handle?.kind !== 'provider' || receipt.subject.nativeSessionId !== handle.sessionId) return
     const report = decision.admission.read(input.payload)
     if (!report) return
-    const notice = await this.deps.queue.readNotification(report.notificationId)
-    if (!notice?.turnEnd || notice.state !== 'pending' || notice.key.agentSessionId !== session.agentSessionId ||
-        !sameRun(notice.key.expectedRun, session.run)) return
-    if (report.admitted) await this.deps.queue.recordNotificationResult(notice.notificationId, 'submitted')
-    else {
-      await this.deps.queue.recordNotificationResult(notice.notificationId, 'not-applied',
-        `The native idle queue dropped this notice (${report.reason}). The Inbox is retained for the next turn end or an explicit notification.`)
+    const target = { agentSessionId: session.agentSessionId, runId: session.run.runId }
+    if (report.admitted) await this.deps.queue.recordTurnEndNotificationResult(report.notificationId, target, 'submitted')
+    else if (await this.deps.queue.recordTurnEndNotificationResult(report.notificationId, target, 'not-applied',
+      `The native idle queue dropped this notice (${report.reason}). The Inbox is retained for the next turn end or an explicit notification.`))
       this.changed(session.agentSessionId)
-    }
   }
 
   async dispose(): Promise<void> {

@@ -23,10 +23,10 @@ export const AGENTMUX_HOSTED_METHODS = [
   'inspectAgentExecutionOperation', 'prepareAgentExecutionHelper', 'prepareTerminal', 'createPreparedTerminal', 'inspectPreparedTerminal', 'terminalCreationRuntimeIdentity', 'retirePreparedTerminalCreation', 'observePreparedTerminalCreationRetirement', 'prepareTerminalStop', 'stopPreparedTerminal', 'controlTerminal', 'inspectTerminalControl', 'inspectTerminalCreation', 'retireTerminalCreation', 'createTerminal', 'recoverTerminal', 'attachTerminal', 'refreshRunAttachment', 'readRunReplay',
   'removeTerminal', 'releaseRunAttachment', 'writeTerminal', 'writeTerminalBytes', 'resizeTerminal', 'signalTerminal', 'stopTerminal',
   'createAgent', 'createAgentWithDelivery', 'resolveAgentCreationSessionId', 'inspectAgentCreation', 'resolveAgentCreation', 'cancelAgentCreation', 'inspectAgentCreationCancellation', 'continueAgentCreation', 'listAgentSpawns', 'reattachAgent', 'ensureAgentContinuity', 'controlAgentContinuity',
-  'restartAgent', 'inspectAgentRestart', 'inspectAgentStop', 'resumeAgent', 'reopenAgent', 'reconcileAgentReopen', 'respawnAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt', 'supersededScheduledInputWasUnclaimed', 'submitAgentMessage', 'notifyMessages', 'inspectMessageNotification', 'saveAgentFuturePromptIntent', 'replySessionQuestion',
+  'restartAgent', 'inspectAgentRestart', 'inspectAgentStop', 'resumeAgent', 'reopenAgent', 'reconcileAgentReopen', 'respawnAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt', 'supersededScheduledInputWasUnclaimed', 'submitAgentMessage', 'notifyMessages', 'submitFutureMessageReminder', 'inspectMessageNotification', 'saveAgentFuturePromptIntent', 'replySessionQuestion',
   'respondAgentInteraction', 'inspectAgentInteractionOperation', 'inspectAgentPosture', 'setAgentPosture', 'resizeAgent', 'signalAgent', 'stopAgent',
   'authorizeAgentCaller', 'authorizeRetainedAgentCaller', 'authorizeAgentMessage', 'checkDeliveries', 'ackDeliveryBatch',
-  'answerAsk', 'cancelAsk', 'startDiscussion', 'handOff', 'openDispatch', 'recordDispatchEvent', 'showDispatch', 'readMessage', 'listMessages', 'listMessageEvents', 'broadcastMessages', 'inspectMessageBroadcast', 'readDispatch', 'listDispatches'
+  'answerAsk', 'cancelAsk', 'startDiscussion', 'handOff', 'openDispatch', 'recordDispatchEvent', 'showDispatch', 'readMessage', 'readMessageReminderCoverage', 'listMessages', 'listMessageEvents', 'broadcastMessages', 'inspectMessageBroadcast', 'readDispatch', 'listDispatches'
 ] as const satisfies readonly (keyof AgentMuxClient)[]
 
 export type AgentMuxHostedMethod = typeof AGENTMUX_HOSTED_METHODS[number]
@@ -160,6 +160,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   supersededScheduledInputWasUnclaimed: 'owner',
   submitAgentMessage: 'input-admission',
   notifyMessages: 'owner',
+  submitFutureMessageReminder: 'input-admission',
   inspectMessageNotification: 'owner',
   saveAgentFuturePromptIntent: 'session-observation',
   replySessionQuestion: 'owner',
@@ -183,6 +184,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   recordDispatchEvent: 'session-observation',
   showDispatch: 'session-observation',
   readMessage: 'owner',
+  readMessageReminderCoverage: 'owner',
   listMessages: 'owner',
   listMessageEvents: 'owner',
   broadcastMessages: 'owner',
@@ -196,7 +198,7 @@ type HostedArguments<M extends AgentMuxHostedMethod> = M extends 'hostEnvironmen
   : M extends 'trustCreationSource' | 'trustMessageSource'
   ? [input: Parameters<AgentMuxClient[M]>[0]]
   : M extends 'writeTerminal' | 'writeTerminalBytes' ? [ref: Parameters<AgentMuxClient[M]>[0], input: Parameters<AgentMuxClient[M]>[1], observation?: Parameters<AgentMuxClient[M]>[2]]
-  : M extends 'controlTerminal' | 'setAgentPosture' | 'writeAgent' | 'pasteAgent' | 'recordExternalConversationMessage' | 'ensureAgentContinuity' | 'readAgentInputMailbox' | 'readAgentInputChanges' | 'controlAgentContinuity' | 'submitAgentPrompt' | 'submitAgentMessage' | 'broadcastMessages' | 'notifyMessages' | 'rejoinAgentInputWaiting' | 'respondAgentInteraction' | 'replySessionQuestion'
+  : M extends 'controlTerminal' | 'setAgentPosture' | 'writeAgent' | 'pasteAgent' | 'recordExternalConversationMessage' | 'ensureAgentContinuity' | 'readAgentInputMailbox' | 'readAgentInputChanges' | 'controlAgentContinuity' | 'submitAgentPrompt' | 'submitAgentMessage' | 'broadcastMessages' | 'notifyMessages' | 'submitFutureMessageReminder' | 'rejoinAgentInputWaiting' | 'respondAgentInteraction' | 'replySessionQuestion'
     ? [input: Parameters<AgentMuxClient[M]>[0]] : Parameters<AgentMuxClient[M]>
 export type AgentMuxHostedInvocation = { [M in AgentMuxHostedMethod]: {
   method: M; args: HostedArguments<M>

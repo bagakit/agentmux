@@ -612,6 +612,56 @@ export class DurableAgentMuxMessageQueue {
       this.db.prepare('SELECT 1 FROM a2a_settled_references WHERE message_id=?').get(messageId))
   }
 
+  /** A single journal read for automatic producers. Original bodies and history stay in their readers. */
+  async readMessageReminderCoverage(target: import('./agent-message-notification.js').AgentMuxMessageReminderTarget,
+    opportunity: { sourceRuns: readonly string[]; inputEpoch?: string; automatic?: import('./agent-message-notification.js').AgentMuxAutomaticNotification;
+      idle?: import('./agent-message-notification.js').AgentMuxMessageIdleBoundary }): Promise<import('./agent-message-notification.js').AgentMuxMessageReminderCoverage> {
+    return this.withLock(async () => this.messageReminderCoverage(target, opportunity))
+  }
+
+  private messageReminderCoverage(target: import('./agent-message-notification.js').AgentMuxMessageReminderTarget,
+    opportunity: { sourceRuns: readonly string[]; inputEpoch?: string; automatic?: import('./agent-message-notification.js').AgentMuxAutomaticNotification;
+      idle?: import('./agent-message-notification.js').AgentMuxMessageIdleBoundary }): import('./agent-message-notification.js').AgentMuxMessageReminderCoverage {
+    const reference = this.messageReference(target.messageId)
+    if (!reference || reference.recipient_id !== target.agentSessionId || reference.reply_to !== target.sourceMessageId)
+      return 'unconfirmed'
+    if (reference.delivery_mode !== 'reference' || reference.inbox_only === 1) return 'independent'
+    if (this.referenceSettled(target.messageId)) return 'covered'
+    if (Number(reference.message_sequence) <= this.restoredInputFrontier()) return 'unconfirmed'
+
+    const notice = typeof reference.notification_id === 'string' ? this.notification(reference.notification_id) : undefined
+    const sourceQualified = (reference.input_epoch ?? undefined) === opportunity.inputEpoch &&
+      opportunity.sourceRuns.includes(String(reference.run_id))
+    if (notice?.futureIntent && notice.notificationId === target.operationId && notice.key.expectedRun.runId === target.runId)
+      return 'available'
+    // A current, explicitly addressed notice can cover a historical message.
+    if (notice && (notice.key.expectedRun.runId === target.runId || sourceQualified) && notice.state !== 'not-applied')
+      return 'covered'
+    if (!sourceQualified) return 'available'
+    if (opportunity.automatic === undefined) return 'unconfirmed'
+    if (opportunity.automatic !== 'idle-queue') return 'available'
+    const idle = opportunity.idle
+    if (!idle) return 'covered'
+
+    initializeMessageEventIndex(this.db)
+    const refused = this.db.prepare(`SELECT 1
+      FROM message_event_positions position INDEXED BY message_event_by_message
+      JOIN records result ON result.sequence=position.event_sequence
+      JOIN a2a_notifications notice ON notice.notification_id=json_extract(result.json,'$.notificationId')
+      JOIN records original ON original.sequence=notice.original_sequence
+      WHERE position.participant_id=? AND position.message_id=? AND notice.run_id=?
+      AND json_extract(result.json,'$.kind')='a2a-notification-result'
+      AND json_extract(result.json,'$.state')='not-applied'
+      AND json_extract(original.json,'$.notification.mode')='idle'
+      AND json_extract(original.json,'$.notification.idle.inputByte')=?
+      AND json_extract(original.json,'$.notification.idle.completionId') IS ?
+      AND json_extract(original.json,'$.notification.idle.nativeEvidence.sourceId') IS ?
+      AND json_extract(original.json,'$.notification.idle.nativeEvidence.id') IS ?
+      LIMIT 1`).get(target.agentSessionId, target.messageId, target.runId, idle.inputByte, idle.completionId ?? null,
+        idle.nativeEvidence?.sourceId ?? null, idle.nativeEvidence?.id ?? null)
+    return refused ? 'available' : 'covered'
+  }
+
   /** The notification path never materializes an original body or preview. */
   private messageReference(messageId: string) {
     const row = this.db.prepare(`SELECT json_extract(original.json, '$.envelope.senderSessionId') AS sender_id,
@@ -655,7 +705,7 @@ export class DurableAgentMuxMessageQueue {
             reference.declaredMessageId !== references[index]!.messageId)) throw new AgentMuxError(
         'Notification wire must contain exactly its original references.', 'INVALID_A2A_NOTIFICATION')
       this.db.prepare('INSERT INTO a2a_notifications (notification_id, recipient_id, run_id, original_sequence, active) VALUES (?, ?, ?, ?, ?)')
-        .run(notice.notificationId, notice.key.agentSessionId, notice.key.expectedRun.runId, record.sequence, notice.mode === 'idle' ? 1 : 0)
+        .run(notice.notificationId, notice.key.agentSessionId, notice.key.expectedRun.runId, record.sequence, notice.mode === 'idle' && !notice.futureIntent ? 1 : 0)
       const link = this.db.prepare('INSERT OR IGNORE INTO a2a_unresolved_notification_references VALUES (?, ?, ?)')
       for (const id of notice.messageIds) link.run(id, notice.notificationId, record.sequence)
       const assign = this.db.prepare('UPDATE a2a_message_notifications SET notification_id=? WHERE message_id=? AND notification_id IS NULL AND submitted=0')
@@ -667,7 +717,7 @@ export class DurableAgentMuxMessageQueue {
         current.state === 'submitted' || current.state === 'not-applied' || record.reason !== undefined && typeof record.reason !== 'string') throw new AgentMuxError(
       'The original notification outcome cannot be replaced.', 'A2A_NOTIFICATION_CONFLICT')
     this.db.prepare('UPDATE a2a_notifications SET result_sequence=?, active=? WHERE notification_id=?')
-      .run(record.sequence, current.mode === 'idle' && record.state === 'unconfirmed' ? 1 : 0, record.notificationId)
+      .run(record.sequence, current.mode === 'idle' && !current.futureIntent && record.state === 'unconfirmed' ? 1 : 0, record.notificationId)
     if (record.state === 'submitted') {
       if (current.mode === 'idle') this.db.prepare('UPDATE a2a_message_notifications SET submitted=1 WHERE notification_id=?').run(record.notificationId)
       else {
@@ -859,6 +909,34 @@ export class DurableAgentMuxMessageQueue {
     }, true)
   }
 
+  async prepareFutureMessageReminder(target: import('./agent-message-notification.js').AgentMuxMessageReminderTarget,
+    input: { operationId: string; condition: AgentPromptCondition; intent: NonNullable<AgentMuxMessageNotification['futureIntent']> },
+    opportunity: Parameters<DurableAgentMuxMessageQueue['readMessageReminderCoverage']>[1]): Promise<AgentMuxMessageNotification | 'covered' | 'independent' | 'unconfirmed'> {
+    return this.withLock(async () => {
+      const coverage = this.messageReminderCoverage(target, opportunity)
+      if (coverage !== 'available') return coverage
+      const existing = this.notification(input.operationId)
+      if (existing) {
+        if (!isDeepStrictEqual(existing.futureIntent, input.intent) || existing.key.expectedRun.runId !== target.runId ||
+            existing.key.agentSessionId !== target.agentSessionId || !isDeepStrictEqual(existing.messageIds, [target.messageId]))
+          throw new AgentMuxError('The saved reminder belongs to another input.', 'A2A_NOTIFICATION_CONFLICT')
+        return existing
+      }
+      const reference = this.messageReference(target.messageId)!
+      const unresolved = this.db.prepare('SELECT 1 FROM a2a_unresolved_notification_references WHERE message_id=?').get(target.messageId)
+      if (unresolved || reference.submitted === 1) return 'covered'
+      const key = { kind: 'prompt' as const, agentSessionId: target.agentSessionId,
+        expectedRun: { runId: target.runId }, submissionId: input.operationId }
+      if (this.input(key)) throw new AgentMuxError('Another input owns this reminder operation.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      await this.assertNewInputRun?.(target.agentSessionId, target.runId)
+      const wire = renderAgentMuxMessageReferences([{ senderSessionId: String(reference.sender_id), messageId: target.messageId }])
+      const notice: AgentMuxMessageNotification = { notificationId: input.operationId, key, messageIds: [target.messageId], wire,
+        condition: input.condition, mode: 'idle', futureIntent: input.intent, state: 'pending' }
+      await this.appendRecord({ kind: 'a2a-notification', sequence: this.nextSequence, notification: notice, at: Date.now() })
+      return this.notification(input.operationId)!
+    }, true)
+  }
+
   /** An admitted business owner settles just this recipient's original reference. */
   async settleAutomaticReference(input: { messageId: string; recipientSessionId: string; sourceMessageId: string; operationId: string },
     hasOriginalClaim: (key: AgentPromptInputKey) => Promise<boolean>): Promise<boolean> {
@@ -903,6 +981,20 @@ export class DurableAgentMuxMessageQueue {
       await this.appendRecord({ kind: 'a2a-notification-result', sequence: this.nextSequence, notificationId, state, at: Date.now(),
         ...(reason === undefined ? {} : { reason }) })
       return this.notification(notificationId)!
+    }, true)
+  }
+
+  /** The callback writer and the native queue can report the same handoff in either order. */
+  async recordTurnEndNotificationResult(notificationId: string, target: { agentSessionId: string; runId: string },
+    state: Exclude<AgentMuxMessageNotification['state'], 'pending'>, reason?: string): Promise<boolean> {
+    return this.withLock(async () => {
+      const original = this.notification(notificationId)
+      if (!original?.turnEnd || original.key.agentSessionId !== target.agentSessionId ||
+          original.key.expectedRun.runId !== target.runId || original.state === state ||
+          original.state === 'not-applied' || original.state === 'submitted') return false
+      await this.appendRecord({ kind: 'a2a-notification-result', sequence: this.nextSequence, notificationId, state,
+        at: Date.now(), ...(reason === undefined ? {} : { reason }) })
+      return true
     }, true)
   }
 

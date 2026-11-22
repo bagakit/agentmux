@@ -187,6 +187,55 @@ export function goalAdvancement(goal: GoalPatrolFacts) {
     scope: JSON.stringify([goal.id, goal.workRound ?? 0, alignment.revision, alignment.confirmedAt, supervisorSessionId,
       hostId, author, actions]) }
 }
+export type GoalAdvancement = NonNullable<ReturnType<typeof goalAdvancement>>
+
+export function goalAdvanceActionContext(scope: GoalAdvancement, action: GoalAdvanceAction): string {
+  return JSON.stringify({ planRevision: scope.planRevision, nodeId: action.nodeId, attempt: action.attempt, action: action.kind })
+}
+
+function advanceReportAttempt(context: string): string | undefined {
+  try {
+    const action = JSON.parse(context)
+    if (action?.action === 'collect' && typeof action.attempt === 'string') return action.attempt
+  } catch { /* Older context is only valid for its exact frozen scope. */ }
+}
+
+export function sameGoalAdvanceReport(left: string, right: string): boolean {
+  const reportAttempt = advanceReportAttempt(left)
+  return reportAttempt !== undefined && reportAttempt === advanceReportAttempt(right)
+}
+
+export function goalAdvanceIsCurrent(scope: GoalAdvancement | undefined, patrol: DemandPatrol, target: GoalConfirmationRecipient): boolean {
+  if (!scope || target.hostId !== scope.hostId || target.agentSessionId !== scope.supervisorSessionId) return false
+  if (scope.scope === patrol.expectedScope) return true
+  const originalReport = advanceReportAttempt(patrol.context)
+  return originalReport !== undefined && scope.actions.some(action => action.kind === 'collect' && action.attempt === originalReport)
+}
+
+function advanceReminderKey(scope: string, context: string, target: GoalConfirmationRecipient): string {
+  // Report reminder identity survives changes to independent Tickets in the same Goal.
+  const originalReport = advanceReportAttempt(context)
+  if (originalReport) return JSON.stringify([target.hostId, target.agentSessionId, originalReport])
+  try {
+    const group = JSON.parse(scope)
+    if (Array.isArray(group) && Array.isArray(group.at(-1)))
+      return JSON.stringify([...group.slice(0, -1), group.at(-1).filter((item: GoalAdvanceAction) => item?.kind !== 'collect')])
+  } catch { /* Retained unstructured contexts only name the original group. */ }
+  return scope
+}
+
+export function goalAdvanceAttemptedReminders(patrols: Demand['patrols']): ReadonlySet<string> {
+  return new Set((patrols ?? []).flatMap(patrol => {
+    const attempt = patrol.attempts[0]
+    return patrol.purpose === 'advance' && attempt?.attemptedAt !== undefined
+      ? [advanceReminderKey(patrol.expectedScope, patrol.context, attempt.target)] : []
+  }))
+}
+
+export function goalAdvanceReminderAttempted(attempted: ReadonlySet<string>, scope: string, context: string, target: GoalConfirmationRecipient): boolean {
+  return attempted.has(advanceReminderKey(scope, context, target))
+}
+
 export function currentGoalConfirmationNotice(goal: Pick<Demand, 'patrols' | 'alignment'>): DemandPatrol | undefined {
   const { alignment } = goal
   return alignment?.confirmedAt == null ? undefined : goal.patrols?.find(item => item.purpose === 'confirmation' &&

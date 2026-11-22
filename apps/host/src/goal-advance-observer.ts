@@ -5,12 +5,13 @@ import { currentGoalConfirmationNotice, goalAdvancement, type Demand, type Deman
 import { goalSupervisorRuntimeWitnesses } from '@agentmux/demand/relations'
 import type { GoalAgentControl, GoalRuntimePort } from './goal-runtime.js'
 import type { GoalReportInbox } from './goal-report-inbox.js'
+import { goalAdvanceActionContext, goalAdvanceAttemptedReminders, goalAdvanceIsCurrent, goalAdvanceReminderAttempted, sameGoalAdvanceReport } from '@agentmux/demand/goal-patrol'
 import { goalSupervisorHost } from './goal-supervisor-identity.js'
 
 const key = (a: string, b: string) => JSON.stringify([a, b])
 const advanceGraceMs = 30_000
 type AdvanceScope = NonNullable<ReturnType<typeof goalAdvancement>>
-type AdvanceCheck = { scope: AdvanceScope; releaseReports: Array<() => void>; key: string; idle?: { key: string; dueAt: number }; timer?: ReturnType<typeof setTimeout>;
+type AdvanceCheck = { scope: AdvanceScope; releaseReports: Map<string, () => void>; key: string; idle?: { key: string; dueAt: number }; timer?: ReturnType<typeof setTimeout>;
   controller: AbortController; running?: true; again?: true; retryMs?: number }
 export type GoalAdvancePort = {
   managed(goal: Demand): Promise<boolean>
@@ -62,7 +63,7 @@ export class GoalAdvanceObserver {
   private removeAdvance(goalId: string, cancel = true): void {
     const previous = this.advances.get(goalId)
     if (!previous) return
-    for (const release of previous.releaseReports) release()
+    for (const release of previous.releaseReports.values()) release()
     clearTimeout(previous.timer)
     if (cancel) previous.controller.abort()
     this.advances.delete(goalId)
@@ -74,26 +75,37 @@ export class GoalAdvanceObserver {
   index(goalId: string, goal: Demand | null): void {
     const scope = goal && goalAdvancement(goal)
     const previous = this.advances.get(goalId)
-    const attempted = scope && goal?.patrols?.some(item => item.purpose === 'advance' && item.expectedScope === scope.scope && item.attempts[0]?.attemptedAt !== undefined)
-    if (!scope || attempted) {
-      // Marking this very attempt is the handoff to Core. The original final qualification still fences changes.
-      this.removeAdvance(goalId, !attempted)
+    if (!goal || !scope) { this.removeAdvance(goalId); return }
+    const target = { hostId: scope.hostId, agentSessionId: scope.supervisorSessionId }
+    const attempted = goalAdvanceAttemptedReminders(goal.patrols)
+    const pending = scope.actions.filter(action =>
+      !goalAdvanceReminderAttempted(attempted, scope.scope, goalAdvanceActionContext(scope, action), target))
+    if (!pending.length) {
+      // An attempt can still be entering Core while its Goal record is published.
+      this.removeAdvance(goalId, previous?.scope.scope !== scope.scope)
       return
     }
-    if (previous?.scope.scope === scope.scope) return
-    this.removeAdvance(goalId)
-    const target = key(scope.hostId, scope.supervisorSessionId)
-    const ids = this.advanceTargets.get(target) ?? new Set()
-    ids.add(goalId)
-    this.advanceTargets.set(target, ids)
-    const candidate: AdvanceCheck = { scope, releaseReports: [], key: target, controller: new AbortController() }
-    this.advances.set(goalId, candidate)
-    if (this.port.reportInbox) {
-      const collections = new Set(scope.actions.filter(action => action.kind === 'collect').map(action => action.attempt))
-      for (const item of goal?.delegations ?? []) if (item.report && collections.has(item.operationId))
-        candidate.releaseReports.push(this.port.reportInbox.watch(scope.hostId, item.report.replyMessageId, () => this.checkAdvance(goalId)))
+    let candidate = previous
+    if (candidate?.scope.scope !== scope.scope) {
+      this.removeAdvance(goalId)
+      const targetKey = key(scope.hostId, scope.supervisorSessionId), ids = this.advanceTargets.get(targetKey) ?? new Set()
+      ids.add(goalId)
+      this.advanceTargets.set(targetKey, ids)
+      candidate = { scope, releaseReports: new Map(), key: targetKey, controller: new AbortController() }
+      this.advances.set(goalId, candidate)
     }
-    this.checkAdvance(goalId)
+    if (this.port.reportInbox) {
+      const collections = new Set(pending.filter(action => action.kind === 'collect').map(action => action.attempt))
+      const replies = new Set((goal.delegations ?? []).flatMap(item =>
+        item.report && collections.has(item.operationId) ? [item.report.replyMessageId] : []))
+      for (const [id, release] of candidate.releaseReports) if (!replies.has(id)) {
+        release()
+        candidate.releaseReports.delete(id)
+      }
+      for (const id of replies) if (!candidate.releaseReports.has(id))
+        candidate.releaseReports.set(id, this.port.reportInbox.watch(scope.hostId, id, () => this.checkAdvance(goalId)))
+    }
+    if (candidate !== previous) this.checkAdvance(goalId)
   }
 
   private scheduleAdvance(goalId: string, candidate: AdvanceCheck, delay: number): void {
@@ -161,16 +173,23 @@ export class GoalAdvanceObserver {
     if (candidate.idle?.key !== idleKey) candidate.idle = { key: idleKey, dueAt: now + advanceGraceMs }
     const remaining = candidate.idle.dueAt - Date.now()
     if (remaining > 0) { this.scheduleAdvance(goalId, candidate, remaining); return }
-    const contextFor = (action: AdvanceScope['first']) => JSON.stringify({ planRevision: scope.planRevision, nodeId: action.nodeId, attempt: action.attempt, action: action.kind })
-    const retained = goal.patrols?.filter(item => item.purpose === 'advance' && item.expectedScope === scope.scope) ?? []
-    if (retained.some(item => item.attempts[0]?.attemptedAt !== undefined)) return
+    const contextFor = (action: AdvanceScope['first']) => goalAdvanceActionContext(scope, action)
+    const operationFor = (context: string) => advanceOperation(JSON.stringify([scope.scope, context]))
+    const retained = goal.patrols?.filter(item => item.purpose === 'advance' && goalAdvanceIsCurrent(scope, item, target)) ?? []
+    const priorFor = (context: string) => retained.find(patrol =>
+      patrol.expectedScope === scope.scope && patrol.context === context || sameGoalAdvanceReport(patrol.context, context))
+    const attempted = goalAdvanceAttemptedReminders(goal.patrols)
     const candidates = [scope.first, ...scope.actions.filter(action => action !== scope.first)]
     let action: AdvanceScope['first'] | undefined
     let failedReportRead: { cause: unknown } | undefined
     for (const item of candidates) {
+      const context = contextFor(item)
+      if (goalAdvanceReminderAttempted(attempted, scope.scope, context, target)) continue
+      const original = priorFor(context)
+      if (original && original.attempts[0]?.target.runId !== target.runId) continue
       if (item.kind === 'collect' && item.attempt) {
         try {
-          if (await port.reportInbox?.covers(goal, item.attempt, hostId, observation.session, signal)) continue
+          if (await port.reportInbox?.covers(goal, item.attempt, hostId, observation.session, signal, original?.operationId ?? operationFor(context))) continue
         } catch (cause) {
           signal.throwIfAborted()
           failedReportRead ??= { cause }
@@ -185,15 +204,11 @@ export class GoalAdvanceObserver {
       return
     }
     const context = contextFor(action)
-    const original = retained.find(item => item.context === context)
-    const operationId = original?.operationId ?? advanceOperation(JSON.stringify([scope.scope, context]))
+    const original = priorFor(context)
+    const operationId = original?.operationId ?? operationFor(context)
     const reportAttempt = action.kind === 'collect' ? action.attempt ?? undefined : undefined
     const qualification = { idleKey, signal, target: candidate.key, ...(reportAttempt ? { reportAttempt } : {}) }
     if (original) {
-      if (original.attempts[0]?.target.runId !== target.runId) {
-        this.removeAdvance(goalId)
-        return
-      }
       await this.submit(goalId, operationId, qualification)
       if (this.advances.get(goalId) === candidate) this.scheduleAdvance(goalId, candidate, advanceGraceMs)
       return

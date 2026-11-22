@@ -73,7 +73,7 @@ import { parseStartupDiagnosticTarget, type AgentStartupDiagnosticExactTarget, t
 import { unavailableDiagnosticEvidence } from '@agentmux/diagnostic-evidence'
 import type { ReadingDiagnosticExactTarget, ReadingDiagnosticFindParams, ReadingDiagnosticFindResult } from './reading-diagnostic-query.js'
 import { runAgentMessageBroadcast, type AgentMuxMessageBroadcastInput, type AgentMuxMessageBroadcastReceipt } from './agent-message-broadcast.js'
-import { AgentMuxMessageNotifications, automaticNotification } from './agent-message-notifications.js'
+import { AgentMuxMessageNotifications, automaticNotification, messageIdleBoundary } from './agent-message-notifications.js'
 import { MoteInputOwner, type AutomaticInputOpportunity } from './mote/input-owner.js'
 import { moteInputObservationId, moteInputMember, type MoteInputOrigin, type MoteInputInspection } from './mote/input.js';
 import type { AgentMuxMessageNotification, AgentMuxMessageNotificationStatus } from './agent-message-notification.js'
@@ -534,7 +534,7 @@ type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'au
   retainedAuthority?: Awaited<ReturnType<NonNullable<AgentInputCallContext['retainAcceptedInputAuthority']>>>
 }
 
-type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'recoveryInput' | 'handoff' | 'assertTerminalStartup'> & {
+type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'recoveryInput' | 'futureReminderNoticeId' | 'handoff' | 'assertTerminalStartup'> & {
   sourceKey?: AgentPromptInputKey
   deliveryKey?: AgentPromptInputKey
   frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent']
@@ -6347,6 +6347,72 @@ export class AgentMuxClient {
     return participant?.participantRuntimeId ?? (callerSessionId ? this.creationAuthority?.runtimeId ?? null : undefined)
   }
 
+  private async messageReminderOpportunity(session: AgentMuxStoredAgentSession) {
+    const automatic = automaticNotification(this.providers.get(session.providerId))
+    const current = automatic === 'idle-queue' ? await this.readAutomaticInputOpportunity(session.agentSessionId).catch(() => null) : null
+    const idle = current?.automatic === 'idle-queue' && current.session.run.runId === session.run.runId ? messageIdleBoundary(current) : undefined
+    return { sourceRuns: sessionSemanticResumeSourceRuns(session), ...optionalInputEpoch(session.inputEpoch), automatic, ...(idle && { idle }) }
+  }
+
+  /** Coordinate automatic consumers using the original recipient's journal and current opportunity. */
+  async readMessageReminderCoverage(input: import('./agent-message-notification.js').AgentMuxMessageReminderTarget) {
+    const { parseMessageReminderTarget } = await import('./agent-message-notification.js')
+    const target = parseMessageReminderTarget(input)
+    const session = await this.currentStoredAgentSession(target.agentSessionId)
+    if (session.run.runId !== target.runId) return 'unconfirmed' as const
+    return this.messageQueue.readMessageReminderCoverage(target, await this.messageReminderOpportunity(session))
+  }
+
+  /** The original future input and Inbox share one notification reservation. */
+  async submitFutureMessageReminder(input: import('./agent-message-notification.js').AgentMuxFutureMessageReminder,
+    context?: AgentInputCallContext): Promise<'covered' | 'attempted' | 'independent'> {
+    const { parseMessageReminderTarget } = await import('./agent-message-notification.js')
+    const target = parseMessageReminderTarget(input.target), operationId = target.operationId
+    const condition = validateAgentPromptCondition(input.condition)
+    const session = await this.currentStoredAgentSession(target.agentSessionId)
+    if (!operationId || condition.expectedRun.runId !== target.runId || session.run.runId !== target.runId ||
+        condition.inputEpoch !== session.inputEpoch || !input.intent)
+      throw new AgentMuxError('The original future reminder input changed.', 'STALE_AGENT_SESSION')
+    const saved = await this.readAgentFuturePromptIntent(target.agentSessionId, input.intent.intentId)
+    if (!saved?.active || saved.operationId !== operationId || saved.message.userContent !== undefined || !saved.message.systemContext ||
+        saved.message.authorAgentSessionId || saved.message.authorHuman || saved.message.authorExternal || saved.inputEpoch !== session.inputEpoch)
+      throw new AgentMuxError('The original future reminder intent is unavailable.', 'CONTROL_UNAVAILABLE')
+    context?.requestSignal?.throwIfAborted()
+    await context?.assertCurrent?.()
+    const opportunity = await this.messageReminderOpportunity(session)
+    const notice = await this.messageQueue.prepareFutureMessageReminder(target, { operationId, condition, intent: input.intent }, opportunity)
+    if (notice === 'unconfirmed') throw new AgentMuxError('The original report reminder is unconfirmed.', 'CONTROL_UNAVAILABLE')
+    if (typeof notice === 'string') return notice
+    if (notice.state === 'submitted' || notice.state === 'not-applied') return 'attempted'
+
+    const inspect = () => this.inspectAgentPromptSubmission(notice.key)
+    const reconcile = async (record: Awaited<ReturnType<typeof inspect>>) => {
+      if (isMessageNotificationInput(notice, record)) {
+        if (agentPromptNotApplied({ run: record.run, ...(record.admission && { promptCompletionAdmission: record.admission }),
+          ...(record.terminalPromptSubmission && { terminalPromptSubmission: record.terminalPromptSubmission }) })) {
+          await this.messageQueue.recordNotificationResult(operationId, 'not-applied')
+        } else if (record.admission?.acknowledged || record.terminalPromptSubmission?.submit.acknowledged)
+          await this.messageQueue.recordNotificationResult(operationId, 'submitted')
+        else await this.messageQueue.recordNotificationResult(operationId, 'unconfirmed')
+        return true
+      }
+      if (record) throw new AgentMuxError('The original input cannot attest this reminder.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      return false
+    }
+    if (await reconcile(await inspect()) || notice.state === 'unconfirmed') return 'attempted'
+    try {
+      await this.submitAgentPrompt({ ...notice.condition, agentSessionId: target.agentSessionId, operationId, prompt: '',
+        agentMuxNote: saved.message.systemContext, expectedFutureIntent: { intentId: input.intent.intentId, occurrenceAt: input.intent.occurrenceAt },
+        expectedInputByte: input.intent.inputByte, sourceChannel: 'api' }, { ...context, futureReminderNoticeId: operationId })
+    } catch (error) {
+      if (!await reconcile(await inspect())) await this.messageQueue.retireNotificationBeforeInput(operationId,
+        async () => !await inspect(), 'The original future reminder did not reach its input owner.')
+      throw error
+    }
+    if (!await reconcile(await inspect())) await this.messageQueue.recordNotificationResult(operationId, 'unconfirmed')
+    return 'attempted'
+  }
+
   /** A saved reference still waiting for an automatic path names it; an unknown recipient or Provider stays absent. */
   private withAutomaticNotification<T extends { envelope: { recipientSessionId: string | null }; deliveryMode?: 'reference' | 'outbox'; notification?: AgentMuxMessageNotificationStatus }>(message: T): T {
     const notification = message.notification, recipient = message.envelope.recipientSessionId
@@ -7941,6 +8007,7 @@ export class AgentMuxClient {
     await this.submitPromptInternal(input, undefined, undefined, () => {
       if ('authorAgentSessionId' in input) throw new AgentMuxError('Agent authors must use submitAgentMessage.', 'MESSAGE_ENVELOPE_REQUIRED')
     }, inputImages === undefined && authorProfile === undefined ? authority : { ...authority, ...(inputImages === undefined ? {} : { inputImages }), ...(authorProfile === undefined ? {} : { authorProfile }), assertCurrent: authority?.assertCurrent ?? (async () => {}) }, 'prompt', context?.recoveryInput ? { recoveryInput: context.recoveryInput }
+      : context?.futureReminderNoticeId ? { futureReminderNoticeId: context.futureReminderNoticeId }
       : context?.nativeIdleOnly ? { nativeIdleOnly: true } : undefined)
   }
 

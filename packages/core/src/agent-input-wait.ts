@@ -31,6 +31,8 @@ export type AgentInputCallContext = Readonly<{
     initialIdle?: { sourceId: string; id: string }
     assertSession(session: import('./types.js').AgentMuxStoredAgentSession): void
   }
+  /** Exact Core reservation created by the Inbox owner for this original future input. */
+  futureReminderNoticeId?: string
   /** An explicitly prioritized background message, ordered before unclaimed background inputs only. */
   backgroundPriority?: true
 }>

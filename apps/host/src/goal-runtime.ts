@@ -57,6 +57,9 @@ export interface GoalRuntimePort {
   resolveGoalAgent(agentSessionId: string, expectedHostId?: string): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
   observeOriginalRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
   observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void, selectedHost?: string): () => void
+  readMessageReminderCoverage(hostId: string, target: import('@agentmux/core').AgentMuxMessageReminderTarget): Promise<import('@agentmux/core').AgentMuxMessageReminderCoverage>
+  submitFutureMessageReminder(hostId: string, input: import('@agentmux/core').AgentMuxFutureMessageReminder,
+    signal: AbortSignal, assertCurrent?: () => Promise<void>): Promise<'covered' | 'attempted' | 'independent'>
   observeInputOccupation(listener: (control: GoalAgentControl) => void): () => void
   observeContinuousProgress(target: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'futureIntentId' | 'taskSource' | 'initialDelivery' | 'inputEpoch'>, tickId: string, now: number, signal?: AbortSignal): Promise<ContinuousProgressObservation>
   submitPrompt(control: GoalAgentControl, prompt: string, operationId: string, condition: AgentPromptInputBinding,
@@ -194,6 +197,15 @@ export function createGoalRuntime(options: {
       const release = options.subscribeClients?.(reconcile)
       reconcile()
       return () => { release?.(); for (const entry of observed.values()) entry.dispose(); observed.clear() }
+    },
+    readMessageReminderCoverage: (hostId, target) => exact(hostId).readMessageReminderCoverage(target),
+    submitFutureMessageReminder: async (hostId, input, signal, assertCurrent) => {
+      signal.throwIfAborted()
+      await assertCurrent?.()
+      const client = exact(hostId)
+      return hostId === 'local'
+        ? await (client as AgentMuxClient).submitFutureMessageReminder(input, { requestSignal: signal, ...(assertCurrent && { assertCurrent }) })
+        : await awaitUntilCancelled(() => client.submitFutureMessageReminder(input), signal)
     },
     observeInputOccupation: listener => options.subscribeInputOccupation?.(listener) ?? (() => {}),
     observeContinuousProgress: async (target, tickId, now, signal) => {

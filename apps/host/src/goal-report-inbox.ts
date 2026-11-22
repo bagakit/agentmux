@@ -1,18 +1,11 @@
-import { sessionSemanticResumeSourceRuns, type AgentMuxAgentSession, type AgentMuxMessageNotificationStatus,
-  type AgentMuxRpcCallContext, type AgentMuxRpcParams, type AgentMuxRpcResult } from '@agentmux/core'
+import { AgentMuxError } from '@agentmux/core'
 import type { Demand } from '@agentmux/demand'
 import type { GoalRuntimePort } from './goal-runtime.js'
 
-type CoreCall = <M extends 'message.read' | 'message.events'>(hostId: string, method: M, params: AgentMuxRpcParams<M>, context: AgentMuxRpcCallContext) => Promise<AgentMuxRpcResult<M>>
 export type GoalReportInbox = ReturnType<typeof createGoalReportInbox>
 
-function ownsReportNotice(notice: AgentMuxMessageNotificationStatus | undefined): boolean {
-  return notice?.state === 'submitted' || notice?.state === 'unconfirmed' || notice?.state === 'automatic-settled' ||
-    notice?.state === 'pending' && notice.notificationId !== undefined
-}
-
 /** Observe only original reports with a Goal consumer. The journal owns all notification state. */
-export function createGoalReportInbox(runtime: Pick<GoalRuntimePort, 'observeCoreEvents'>, call: CoreCall, principal: NonNullable<AgentMuxRpcCallContext['principal']>) {
+export function createGoalReportInbox(runtime: Pick<GoalRuntimePort, 'observeCoreEvents' | 'readMessageReminderCoverage' | 'submitFutureMessageReminder'>) {
   const hosts = new Map<string, { readers: Map<string, Set<() => void>>; stop(): void }>()
 
   function watch(hostId: string, messageId: string, refresh: () => void): () => void {
@@ -37,44 +30,25 @@ export function createGoalReportInbox(runtime: Pick<GoalRuntimePort, 'observeCor
     }
   }
 
-  async function covers(goal: Demand, attemptId: string, hostId: string,
-    supervisor: Parameters<typeof sessionSemanticResumeSourceRuns>[0] & Pick<AgentMuxAgentSession, 'inputEpoch'>,
-    signal: AbortSignal, recoveredReply?: string): Promise<boolean> {
+  function target(goal: Demand, attemptId: string, hostId: string,
+    supervisor: { agentSessionId: string; run: { runId: string } }, operationId: string, recoveredReply?: string) {
     const attempt = goal.delegations?.find(item => item.operationId === attemptId)
     const messageId = attempt?.report?.replyMessageId ?? recoveredReply
     if (!attempt || !messageId || attempt.collection || attempt.ownerAgentSessionId !== supervisor.agentSessionId ||
-        attempt.hostId !== hostId) return false
-    const context = { principal, signal }
-    const read = () => call(hostId, 'message.read', { hostId: 'local', messageId }, context)
-    const { message } = await read()
-    const envelope = message?.envelope
-    if (!envelope || envelope.recipientSessionId !== supervisor.agentSessionId || envelope.replyTo !== attempt.sourceMessageId ||
-        envelope.recipientInputEpoch !== supervisor.inputEpoch || !envelope.recipientRunId ||
-        !sessionSemanticResumeSourceRuns(supervisor).includes(envelope.recipientRunId)) return false
-    const notice = message.notification
-    // A turn-end capability alone does not wake an Agent that has already stopped.
-    if (ownsReportNotice(notice)) return true
-    if (notice?.automatic !== 'idle-queue') return false
-    // An idle queue can cover a fresh report. Once it has declined this Run's input,
-    // the next idle opportunity belongs to Inbox again as soon as it prepares a notice.
-    const route = { hostId: 'local', participantSessionId: supervisor.agentSessionId, messageId }
-    let page = await call(hostId, 'message.events', { ...route, latest: true }, context)
-    for (;;) {
-      for (const event of page.events) {
-        if (event.kind !== 'a2a-notification-result' || event.state !== 'not-applied' || !event.notificationId) continue
-        const { message: original } = await call(hostId, 'message.read', {
-          hostId: 'local', messageId, notificationId: event.notificationId,
-        }, context)
-        const priorNotice = original?.notification
-        if (priorNotice?.state === 'not-applied' && priorNotice.mode === 'idle' && priorNotice.key?.expectedRun.runId === supervisor.run.runId) {
-          // A replacement can claim this MID while we read the frozen history.
-          return ownsReportNotice((await read()).message?.notification)
-        }
-      }
-      if (page.nextBeforeSequence === null) return true
-      page = await call(hostId, 'message.events', { ...route, beforeSequence: page.nextBeforeSequence,
-        incarnation: page.incarnation, throughSequence: page.throughSequence }, context)
-    }
+        attempt.hostId !== hostId) return
+    return { messageId, sourceMessageId: attempt.sourceMessageId, agentSessionId: supervisor.agentSessionId,
+      runId: supervisor.run.runId, operationId }
   }
-  return { covers, watch }
+
+  async function covers(goal: Demand, attemptId: string, hostId: string, supervisor: Parameters<typeof target>[3],
+    signal: AbortSignal, operationId: string, recoveredReply?: string): Promise<boolean> {
+    const reference = target(goal, attemptId, hostId, supervisor, operationId, recoveredReply)
+    if (!reference) return false
+    signal.throwIfAborted()
+    const decision = await runtime.readMessageReminderCoverage(hostId, reference)
+    signal.throwIfAborted()
+    if (decision === 'unconfirmed') throw new AgentMuxError('The original report notification could not be confirmed. Read the report directly from the original Inbox.', 'CONTROL_UNAVAILABLE')
+    return decision === 'covered'
+  }
+  return { covers, watch, target, submit: runtime.submitFutureMessageReminder }
 }

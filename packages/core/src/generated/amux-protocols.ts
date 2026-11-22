@@ -328,7 +328,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "delegation-attention": "{{observation}}\nOpen amux://goal/{{goalId}} and read amux goal delegations for delegation {{operationId}}. Its original assignment is message {{sourceMessageId}} and its worker Run is {{workerRunId}}.\n\nRead the original reply and evidence, then use amux goal collect if a report exists. If there is no confirmed report, keep the original worker and record the blocker or explicit continuation. Human acceptance follows its separate decision.",
     "delegation-worker-ended": "The original worker Run has ended, and its result is still open.",
     "delegation-worker-interrupted": "The original worker Run was interrupted, and its result is still open.",
-    "delegation-report-recorded": "The original worker report is available for collection.",
+    "delegation-report-attention": "The worker's report is ready to collect.\nRead the original report and evidence with amux message read --message-id {{replyMessageId}}.\nFor amux://goal/{{goalId}}, use amux goal collect on delegation {{operationId}} and that original reply. Human acceptance follows its separate decision.",
     "clarify": "Clarify this existing Goal.",
     "inspect": "Inspect this existing Goal and its actual results.",
     "reconcile": "Review this Goal's existing work and carry it through verified closeout.",
@@ -701,7 +701,11 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "delegation-worker-ended": [],
     "delegation-worker-interrupted": [],
-    "delegation-report-recorded": [],
+    "delegation-report-attention": [
+      "replyMessageId",
+      "goalId",
+      "operationId"
+    ],
     "clarify": [],
     "inspect": [],
     "reconcile": [],

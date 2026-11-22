@@ -147,6 +147,9 @@ export class GoalDelegationAttentionOwner {
     const id = key(ref.goalId, ref.operationId)
     if (this.issues.get(id) !== reason) { this.issues.set(id, reason); this.changed([ref.goalId]) }
   }
+  private clearIssue(ref: Reference): void {
+    if (this.issues.delete(key(ref.goalId, ref.operationId))) this.changed([ref.goalId])
+  }
   private async run(ref: Reference): Promise<void> {
     this.controller.signal.throwIfAborted()
     const goal = await this.demands.get(ref.goalId)
@@ -171,14 +174,20 @@ export class GoalDelegationAttentionOwner {
       if (supervisor.kind !== 'agent') throw new Error('The original Supervisor creation is unconfirmed. Its reminder remains retained.')
       const replyId = delegation.report?.replyMessageId ?? observation?.recoverableReport?.replyMessageId
       this.watchReport(ref, delegation.hostId, replyId)
-      if (await this.reportInbox?.covers(goal, delegation.operationId, delegation.hostId, supervisor, signal, replyId)) return
       const digest = createHash('sha256').update(JSON.stringify([goal.id, delegation.operationId, delegation.sourceMessageId])).digest('hex')
-      const observationTemplate = observation?.workerRun?.state === 'interrupted' ? 'delegation-worker-interrupted'
-        : ended ? 'delegation-worker-ended' : 'delegation-report-recorded'
-      const agentMuxNote = renderAmuxProtocol('goal-task', 'delegation-attention', {
-        observation: getAmuxProtocolTemplate('goal-task', observationTemplate), goalId: goal.id,
-        operationId: delegation.operationId, sourceMessageId: delegation.sourceMessageId, workerRunId: delegation.workerRunId,
-      })
+      if (await this.reportInbox?.covers(goal, delegation.operationId, delegation.hostId, supervisor, signal, 'goal-attention-' + digest, replyId)) {
+        this.clearIssue(ref)
+        return
+      }
+      const agentMuxNote = replyId
+        ? renderAmuxProtocol('goal-task', 'delegation-report-attention', {
+          replyMessageId: replyId, goalId: goal.id, operationId: delegation.operationId,
+        })
+        : renderAmuxProtocol('goal-task', 'delegation-attention', {
+          observation: getAmuxProtocolTemplate('goal-task', observation?.workerRun?.state === 'interrupted'
+            ? 'delegation-worker-interrupted' : 'delegation-worker-ended'), goalId: goal.id,
+          operationId: delegation.operationId, sourceMessageId: delegation.sourceMessageId, workerRunId: delegation.workerRunId,
+        })
       await this.demands.prepareDelegationAttention(goal.id, delegation.operationId, {
         operationId: 'goal-attention-' + digest, intentId: 'goal-attention-' + digest,
         hostId: delegation.hostId, supervisorAgentSessionId: supervisor.agentSessionId, supervisorRunId: supervisor.run.runId,
@@ -201,9 +210,20 @@ export class GoalDelegationAttentionOwner {
     const before = await this.demands.get(goal.id), current = pendingAttention(before, delegation.operationId).get(delegation.operationId)
     if (!current?.attention || current.attention.attemptedAt !== undefined ||
       before?.supervisorSessionId !== attention.supervisorAgentSessionId) return
-    if (supervisor.kind === 'agent' && await this.reportInbox?.covers(before, delegation.operationId, attention.hostId, supervisor, signal, ref.notice?.messageId)) return
-    this.issues.delete(key(ref.goalId, ref.operationId))
-    await this.demands.markDelegationAttentionAttempt(goal.id, delegation.operationId, attention.operationId)
+    const reportTarget = this.reportInbox?.target(before, delegation.operationId, attention.hostId, observation.session, attention.operationId, ref.notice?.messageId)
+    if (reportTarget && this.reportInbox) {
+      const result = await this.reportInbox.submit(attention.hostId, { target: reportTarget, condition: agentPromptCondition(observation.session),
+        intent: { ...occurrence, inputByte: observation.inputByte! } }, signal)
+      if (result !== 'independent') {
+        if (result === 'attempted') await this.demands.markDelegationAttentionAttempt(goal.id, delegation.operationId, attention.operationId)
+        this.clearIssue(ref)
+        this.changed([goal.id])
+        return
+      }
+    }
+    this.clearIssue(ref)
+    const admission = await this.demands.markDelegationAttentionAttempt(goal.id, delegation.operationId, attention.operationId)
+    if (admission.replayed) return
     const attempted = await this.demands.get(goal.id), exact = pendingAttention(attempted, delegation.operationId).get(delegation.operationId)
     if (!attempted || exact?.attention?.operationId !== attention.operationId ||
       attempted.supervisorSessionId !== attention.supervisorAgentSessionId) return

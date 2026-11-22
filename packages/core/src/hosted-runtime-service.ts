@@ -359,6 +359,11 @@ export class AgentMuxHostedRuntimeService {
     const continuityControl = invocation.method === 'controlAgentContinuity'
     if (invocation.method === 'ensureAgentContinuity' && invocation.args.length !== 1) throw new AgentMuxError('Capture producer context is supplied only by the original Host, never by recovery wire arguments.', 'INVALID_CONTROL_REQUEST')
     if (continuityControl && invocation.args.length !== 1) throw new AgentMuxError('Recovery control accepts one exact packet; authority is supplied by the original Host.', 'INVALID_CONTROL_REQUEST')
+    if (invocation.method === 'readMessageReminderCoverage' || invocation.method === 'submitFutureMessageReminder') {
+      if (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))
+        throw new AgentMuxError('The original Host must observe notification coverage.', 'CONTROL_PERMISSION_DENIED')
+      if (invocation.args.length !== 1) throw new AgentMuxError('Observe one original Inbox reply.', 'INVALID_CONTROL_REQUEST')
+    }
     if ((invocation.method === 'notifyMessages' || invocation.method === 'inspectMessageNotification') && (context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind))) throw new AgentMuxError(
       'Notification operations require a trusted user/device.', 'CONTROL_PERMISSION_DENIED')
     if (invocation.method === 'supersededScheduledInputWasUnclaimed') {
@@ -380,7 +385,7 @@ export class AgentMuxHostedRuntimeService {
       await context.assertCurrent?.()
       context.signal?.throwIfAborted(); this.assertFence(p.fence)
     }
-    const controlledInput = invocation.method === 'submitAgentPrompt' || invocation.method === 'submitAgentMessage' || invocation.method === 'broadcastMessages' || invocation.method === 'notifyMessages' || invocation.method === 'rejoinAgentInputWaiting' || invocation.method === 'respondAgentInteraction' || invocation.method === 'replySessionQuestion'
+    const controlledInput = invocation.method === 'submitFutureMessageReminder' || invocation.method === 'submitAgentPrompt' || invocation.method === 'submitAgentMessage' || invocation.method === 'broadcastMessages' || invocation.method === 'notifyMessages' || invocation.method === 'rejoinAgentInputWaiting' || invocation.method === 'respondAgentInteraction' || invocation.method === 'replySessionQuestion'
     const postureInput = invocation.method === 'setAgentPosture' || invocation.method === 'controlTerminal'
     if (postureInput && (invocation.args.length !== 1 || context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind)))
       throw new AgentMuxError('Native intent requires one request and its original transport-approved person/device.', 'CONTROL_PERMISSION_DENIED')

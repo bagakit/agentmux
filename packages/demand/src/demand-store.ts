@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
 import { currentGoalCloseoutInput, discussionInputBinding, nextGoalCloseoutWorkRound, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding } from './discussion.js'
-import { demandPatrolScope, demandPatrolByRequest, matchesDemandPatrolBinding, pendingDemandPatrol, goalAdvancement, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
+import { demandPatrolScope, demandPatrolByRequest, matchesDemandPatrolBinding, pendingDemandPatrol, goalAdvancement, goalAdvanceActionContext, goalAdvanceAttemptedReminders, goalAdvanceIsCurrent, goalAdvanceReminderAttempted, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
 import { parseDemandDispatch, parseDemandDispatchIntent, parseDemandDispatchRequest, parseDemandDispatches, qualifiedDemandDispatch, runBoundDemandDispatch, sameDemandDispatchIntent, type DemandDispatch, type DemandDispatchIntent, type DemandDispatchRequest, type DemandDispatchRequestOrigin, type DemandDispatchRejection } from './dispatch.js'
 import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdentity, parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseDemandDelegationCollector, sameDemandDelegationIntent, validateDemandDelegationReport,
   parseDemandDelegationAttentionInput, sameDemandDelegationAttention, delegationWorkerHostId, goalAllowsDelegation, sameGoalPlanPredecessors,
@@ -713,13 +713,16 @@ export class DemandStore {
         return goal
       }
       if (input.purpose === 'advance') {
-        if (goal.patrols?.some(p => p.purpose === 'advance' && p.expectedScope === input.expectedScope &&
-            (p.context === input.context || p.attempts[0]?.attemptedAt !== undefined))) return { unchanged: goal }
         const scope = goalAdvancement(goal)
         if (!scope || scope.hostId !== input.recipientHostId || scope.author.id !== input.requestedBy.id ||
             scope.author.kind !== input.requestedBy.kind || !input.attempt ||
             scope.author.kind === 'agent' && scope.author.runtimeId !== input.attempt.target.runtimeId)
           this.rejectDelegation('The authenticated Goal advancement scope or exact Supervisor changed before reminder preparation.')
+        if (!scope.actions.some(action => goalAdvanceActionContext(scope, action) === input.context))
+          this.rejectDelegation('The original Goal advancement no longer contains this action.')
+        if (goal.patrols?.some(p => p.purpose === 'advance' && p.expectedScope === input.expectedScope && p.context === input.context) ||
+            goalAdvanceReminderAttempted(goalAdvanceAttemptedReminders(goal.patrols), scope.scope, input.context, input.attempt.target))
+          return { unchanged: goal }
       } else if (input.purpose !== 'plan') assertPatrolExecutions(goal, input, assignAtUpdatedAt !== undefined)
       if (input.attempt && input.attempt.target.agentSessionId !== goal.supervisorSessionId) this.rejectDelegation('The original patrol target is not this Goal Supervisor.')
       const now = Date.now()
@@ -733,11 +736,13 @@ export class DemandStore {
     return this.mutate('patrol.attempt', snapshot => {
       const goal = findDemand(snapshot, id, this.storePath), patrol = goal.patrols?.find(p => p.operationId === patrolId), attempt = patrol?.attempts.at(-1)
       if (!patrol || !attempt || attempt.operationId !== inputOperationId || attempt.supersededAt || patrol.report ||
-        demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope || goal.supervisorSessionId !== attempt.target.agentSessionId)
+        (patrol.purpose === 'advance' ? !goalAdvanceIsCurrent(goalAdvancement(goal), patrol, attempt.target)
+          : demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) || goal.supervisorSessionId !== attempt.target.agentSessionId)
         this.rejectDelegation('The original patrol admission was superseded; its native input was not replaced.')
       if (attempt.attemptedAt) return { unchanged: goal }
-      if (patrol.purpose === 'advance' && goal.patrols?.some(p => p !== patrol && p.purpose === 'advance' &&
-          p.expectedScope === patrol.expectedScope && p.attempts[0]?.attemptedAt !== undefined)) return { unchanged: goal }
+      if (patrol.purpose === 'advance' &&
+          goalAdvanceReminderAttempted(goalAdvanceAttemptedReminders(goal.patrols), patrol.expectedScope, patrol.context, attempt.target))
+        return { unchanged: goal }
       attempt.attemptedAt = Date.now(); goal.updatedAt = Math.max(attempt.attemptedAt, goal.updatedAt + 1)
       return goal
     })
@@ -1481,7 +1486,8 @@ export class DemandStore {
     return this.mutate('delegation.attention-attempt', snapshot => {
       const demand = findDemand(snapshot, id, this.storePath), entry = this.findDelegation(demand, delegationOperationId)
       if (!entry.attention || entry.attention.operationId !== operationId) this.rejectDelegation('An attention attempt must refer to the exact original prepared input.')
-      if (entry.attention.attemptedAt !== undefined) return { unchanged: demand }
+      if (entry.attention.attemptedAt !== undefined || entry.collection || demand.status === 'done' || demand.status === 'cancelled' ||
+          demand.supervisorSessionId !== entry.attention.supervisorAgentSessionId) return { unchanged: demand }
       entry.attention.attemptedAt = Date.now()
       demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       return demand

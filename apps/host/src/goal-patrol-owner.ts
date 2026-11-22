@@ -8,7 +8,7 @@ import { currentGoalGrounding, demandExecutionReferences, demandPatrolScope, com
 import type { GoalDelegationAuthority, GoalDelegationParamsMap, GoalDelegationResult } from '@agentmux/core/goal-delegation'
 import type { GoalPatrolObservation } from '@agentmux/core/goal-patrol'
 import type { DemandEvidence } from '@agentmux/demand/goals'
-import { demandPatrolByRequest, matchesDemandPatrolBinding, pendingDemandPatrol } from '@agentmux/demand/goal-patrol'
+import { demandPatrolByRequest, goalAdvanceAttemptedReminders, goalAdvancement, goalAdvanceIsCurrent, goalAdvanceReminderAttempted, matchesDemandPatrolBinding, pendingDemandPatrol } from '@agentmux/demand/goal-patrol'
 import { goalSupervisorHost } from './goal-supervisor-identity.js'
 import { GoalAdvanceObserver, type GoalAdvancePort, type GoalAdvanceQualification } from './goal-advance-observer.js'
 import type { GoalRuntimePort } from './goal-runtime.js'
@@ -233,7 +233,9 @@ export class GoalPatrolOwner {
   private async admit(goalId: string, patrolId: string, signal: AbortSignal, idleKey?: string, reportAttempt?: string): Promise<void> {
     signal.throwIfAborted()
     const { goal, patrol } = await this.exact(goalId, patrolId), attempt = patrol.attempts.at(-1)
-    if (attempt?.attemptedAt || attempt?.supersededAt || patrol.report || completedGoalPlanRequest(goal, patrol) || demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return
+    if (attempt?.attemptedAt || attempt?.supersededAt || patrol.report || completedGoalPlanRequest(goal, patrol)) return
+    if (patrol.purpose === 'advance' ? !attempt || !goalAdvanceIsCurrent(goalAdvancement(goal), patrol, attempt.target)
+      : demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return
     if (patrol.purpose === 'confirmation') {
       if (goal.status === 'done' || goal.status === 'cancelled') return
       const host = await goalSupervisorHost(goal, this.runtime)
@@ -253,7 +255,7 @@ export class GoalPatrolOwner {
     const assertAdvancement = advance && (async () => {
       signal.throwIfAborted()
       const current = await this.demands.get(goalId)
-      if (!current || demandPatrolScope(current, 'advance') !== patrol.expectedScope || await advance.managed(current) ||
+      if (!current || !goalAdvanceIsCurrent(goalAdvancement(current), patrol, target) || await advance.managed(current) ||
           await advance.runtimeId(target.hostId) !== target.runtimeId || !await advance.inputClear(target, signal))
         throw new AgentMuxError('The original Goal, Supervisor or input window changed before advancement. Its work and manual inputs are retained.', 'CONTROL_REQUEST_CONFLICT')
     })
@@ -265,7 +267,6 @@ export class GoalPatrolOwner {
     if (advance) {
       const currentIdle = decideContinuousProgress(observation)
       if (currentIdle.kind !== 'send' || idleKey !== JSON.stringify([target.runId, currentIdle.completionId, observation.inputByte])) return
-      if (reportAttempt && await advance.reportInbox?.covers(goal, reportAttempt, target.hostId, observation.session, signal)) return
       await assertAdvancement?.()
     }
     if (decision.kind !== 'send') {
@@ -278,6 +279,17 @@ export class GoalPatrolOwner {
       this.issues.set(key(goalId, patrolId), patrol.purpose === undefined ? decision.reason : reason); this.changed([goalId]); return
     }
     signal.throwIfAborted()
+    const reportTarget = reportAttempt && advance?.reportInbox?.target(goal, reportAttempt, target.hostId, observation.session, attempt.operationId)
+    if (reportTarget && advance?.reportInbox) {
+      const result = await advance.reportInbox.submit(target.hostId, { target: reportTarget, condition: agentPromptCondition(observation.session),
+        intent: { ...occurrence, inputByte: observation.inputByte! } }, signal, assertAdvancement)
+      if (result !== 'independent') {
+        if (result === 'attempted') await this.demands.markPatrolAttempt(goalId, patrolId, attempt.operationId)
+        this.issues.delete(key(goalId, patrolId))
+        this.changed([goalId])
+        return
+      }
+    }
     const admission = await this.demands.markPatrolAttempt(goalId, patrolId, attempt.operationId)
     if (admission.replayed) return // Another original owner already attempted; this read grants no submit.
     signal.throwIfAborted()
@@ -347,9 +359,8 @@ export class GoalPatrolOwner {
   async observe(goal: Demand): Promise<GoalPatrolObservation[]> {
     const requests = goal.patrols ?? []
     const advanceScope = requests.some(item => item.purpose === 'advance' && !item.attempts[0]?.attemptedAt)
-      ? demandPatrolScope(goal, 'advance') : undefined
-    const attemptedScopes = new Set(requests.filter(item => item.purpose === 'advance' &&
-      item.attempts[0]?.attemptedAt !== undefined).map(item => item.expectedScope))
+      ? goalAdvancement(goal) : undefined
+    const attemptedReminders = goalAdvanceAttemptedReminders(requests)
     return await Promise.all(requests.map(async patrol => {
       const attempt = patrol.attempts.at(-1), reason = this.issues.get(key(goal.id, patrol.operationId)) ?? this.issues.get('startup')
       const planRevision = completedGoalPlanRequest(goal, patrol)
@@ -358,10 +369,11 @@ export class GoalPatrolOwner {
       if (patrol.purpose === 'confirmation' && !attempt?.attemptedAt && (goal.status === 'done' || goal.status === 'cancelled' ||
         demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope))
         return { operationId: patrol.operationId, state: 'stale' as const, reason: 'The original Goal or Supervisor changed before notification.' }
-      if (patrol.purpose === 'advance' && !attempt?.attemptedAt && advanceScope !== patrol.expectedScope)
+      if (patrol.purpose === 'advance' && attempt && !attempt.attemptedAt && !goalAdvanceIsCurrent(advanceScope, patrol, attempt.target))
         return { operationId: patrol.operationId, state: 'stale' as const, reason: 'The original Goal work or Supervisor changed before the reminder.' }
-      if (patrol.purpose === 'advance' && !attempt?.attemptedAt && attemptedScopes.has(patrol.expectedScope))
-        return { operationId: patrol.operationId, state: 'stale' as const, reason: 'Another action on the same Goal frontier has the original reminder attempt.' }
+      if (patrol.purpose === 'advance' && attempt && !attempt.attemptedAt &&
+          goalAdvanceReminderAttempted(attemptedReminders, patrol.expectedScope, patrol.context, attempt.target))
+        return { operationId: patrol.operationId, state: 'stale' as const, reason: 'The original reminder for this work has already been attempted.' }
       if (patrol.purpose !== 'confirmation' && patrol.purpose !== 'advance' && demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) return { operationId: patrol.operationId, state: 'stale' as const, reason: patrol.purpose === 'plan' ? 'The original Supervisor or proposal changed. Keep this request; explicitly ask the current Supervisor with a new operation.' : 'Original inspection scope changed. Read the current Goal and request a new inspection explicitly.' }
       if (patrol.purpose === 'confirmation' && !attempt) return { operationId: patrol.operationId, state: 'prepared' as const, reason: reason ?? 'Saved notice is waiting for the original Supervisor.' }
       if (!attempt) return { operationId: patrol.operationId, state: 'missing' as const, reason: reason ?? (patrol.purpose === 'plan' ? 'The original Supervisor route is unavailable. Reconnect its Host, then explicitly continue this saved planning request. No replacement Agent was created.' : 'Choose the original Goal Supervisor, then request inspection. No replacement Agent was created.') }

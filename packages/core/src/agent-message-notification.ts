@@ -32,6 +32,8 @@ export type AgentMuxMessageNotification = {
   idle?: AgentMuxMessageIdleBoundary
   /** An automatic notice carried by the original native turn-end decision instead of the Input owner. */
   turnEnd?: AgentMuxMessageTurnEndBoundary
+  /** A conditional input owned by the original future intent, using this same Inbox reference. */
+  futureIntent?: { intentId: string; occurrenceAt: number; inputByte: number }
   state: 'pending' | 'submitted' | 'unconfirmed' | 'not-applied'
   reason?: string
   /** Journal preparation time; absent in retained records that did not capture it. */
@@ -59,9 +61,34 @@ export type AgentMuxMessageNotificationStatus = {
 /** idle-queue: the native idle queue; turn-end: the next native turn end; none: only explicit notify. */
 export type AgentMuxAutomaticNotification = 'idle-queue' | 'turn-end' | 'none'
 
+export type AgentMuxMessageReminderTarget = { messageId: string; sourceMessageId: string; agentSessionId: string; runId: string; operationId?: string }
+export type AgentMuxFutureMessageReminder = {
+  target: AgentMuxMessageReminderTarget & { operationId: string }
+  condition: AgentPromptCondition
+  intent: NonNullable<AgentMuxMessageNotification['futureIntent']>
+}
+export type AgentMuxMessageReminderCoverage = 'covered' | 'available' | 'unconfirmed' | 'independent'
+
+export function parseMessageReminderTarget(value: unknown): AgentMuxMessageReminderTarget {
+  if (!value || typeof value !== 'object' || Object.keys(value).some(key => !['messageId', 'sourceMessageId', 'agentSessionId', 'runId', 'operationId'].includes(key))) throw new AgentMuxError(
+    'The original Inbox, reply and Run are required.', 'INVALID_CONTROL_REQUEST')
+  const input = value as AgentMuxMessageReminderTarget
+  return {
+    messageId: messageEnvelopeString(input.messageId, 'Original message ID'),
+    sourceMessageId: messageEnvelopeString(input.sourceMessageId, 'Original source message ID'),
+    agentSessionId: messageEnvelopeString(input.agentSessionId, 'Original recipient Session ID'),
+    runId: messageEnvelopeString(input.runId, 'Original Run ID'),
+    ...(input.operationId === undefined ? {} : { operationId: messageEnvelopeString(input.operationId, 'Original input operation') }),
+  }
+}
+
 /** Only the original platform producer can supply a notification's input outcome. */
 export function isMessageNotificationInput(notice: AgentMuxMessageNotification, record: AgentPromptSubmissionRecord | null): record is AgentPromptSubmissionRecord {
   const admission = record?.admission, intent = admission?.intent
+  if (notice.futureIntent) return record?.agentSessionId === notice.key.agentSessionId &&
+    isDeepStrictEqual(record.run, notice.key.expectedRun) && isDeepStrictEqual(admission?.inputKey, notice.key) &&
+    admission?.submissionId === notice.notificationId &&
+    admission.futureIntent?.intentId === notice.futureIntent.intentId && admission.futureIntent.occurrenceAt === notice.futureIntent.occurrenceAt
   // A turn-end notice is carried by its native decision callback; no Input owner record can sign it.
   return notice.turnEnd === undefined && record?.agentSessionId === notice.key.agentSessionId && isDeepStrictEqual(record.run, notice.key.expectedRun) &&
     isDeepStrictEqual(admission?.inputKey, notice.key) && admission?.submissionId === notice.notificationId &&
@@ -88,7 +115,15 @@ export function validateMessageNotification(value: AgentMuxMessageNotification):
   for (const id of value.messageIds) messageEnvelopeString(id, 'Original message ID')
   for (const at of [value.preparedAt, value.resultRecordedAt]) if (at !== undefined && (!Number.isSafeInteger(at) || at < 0)) throw new AgentMuxError(
     'The original notification journal time is invalid.', 'INVALID_A2A_NOTIFICATION')
-  if (value.mode === 'idle' && value.turnEnd !== undefined) {
+  if (value.futureIntent !== undefined) {
+    const { intentId, occurrenceAt, inputByte } = value.futureIntent ?? {}
+    if (typeof intentId !== 'string' || typeof occurrenceAt !== 'number' || typeof inputByte !== 'number' || value.mode !== 'idle' || value.idle !== undefined || value.turnEnd !== undefined ||
+        value.moteObservation !== undefined || value.messageIds.length !== 1 || value.futureIntent === null ||
+        Object.keys(value.futureIntent).length !== 3 || !Number.isSafeInteger(occurrenceAt) || occurrenceAt < 0 ||
+        !Number.isSafeInteger(inputByte) || inputByte < 0)
+      throw new AgentMuxError('A future reminder must name the original saved input and one Inbox reply.', 'INVALID_A2A_NOTIFICATION')
+    messageEnvelopeString(intentId, 'Original future intent ID')
+  } else if (value.mode === 'idle' && value.turnEnd !== undefined) {
     const turnEnd = value.turnEnd
     if (value.idle !== undefined || value.moteObservation !== undefined || !turnEnd || typeof turnEnd !== 'object' ||
         Object.keys(turnEnd).some(key => key !== 'nativeTurnId' && key !== 'hookReceiptId')) throw new AgentMuxError(

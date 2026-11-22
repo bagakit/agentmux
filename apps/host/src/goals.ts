@@ -163,7 +163,7 @@ export function createHostGoals(options: HostAutomationOptions & {
     })
   }
   const readDelegations = (goalId: string, context: AgentMuxRpcCallContext) => delegations.call('goal.delegations', { goalId }, context, { actor: person })
-  const reportInbox = createGoalReportInbox(runtime, options.coreCall, person)
+  const reportInbox = createGoalReportInbox(runtime)
   attention = new GoalDelegationAttentionOwner(demands, runtime, delegations, changed, reportInbox)
   starts = new GoalStartResponsibilityOwner(demands, runtime, changed)
   responsibility = new GoalResponsibilityOwner(demands, runtime, readDelegations, changed)

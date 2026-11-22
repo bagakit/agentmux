@@ -60,10 +60,12 @@ The original worker Run has ended, and its result is still open.
 The original worker Run was interrupted, and its result is still open.
 ~~~
 
-## delegation-report-recorded
+## delegation-report-attention
 
 ~~~text
-The original worker report is available for collection.
+The worker's report is ready to collect.
+Read the original report and evidence with amux message read --message-id {{replyMessageId}}.
+For amux://goal/{{goalId}}, use amux goal collect on delegation {{operationId}} and that original reply. Human acceptance follows its separate decision.
 ~~~
 
 ## clarify
