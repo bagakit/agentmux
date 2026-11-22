@@ -88,6 +88,11 @@ export function isRegularScheduleOccurrence(record: Readonly<ContinuousProgressL
   return regularScheduleAt(record, at, 1) === at
 }
 
+/** A changed occurrence keeps both its identity and any new effective time. */
+export function scheduleOccurrenceTimeReserved(record: Readonly<ContinuousProgressLoop>, originalAt: number, at: number): boolean {
+  return record.occurrenceOverrides?.entries.some(edit => edit.originalAt !== originalAt && (edit.originalAt === at || edit.at === at)) ?? false
+}
+
 /** The occurrence cursor and any calendar forecast use the same sparse edits. */
 export function editedScheduleOccurrence(record: Readonly<ContinuousProgressLoop>, boundary: number, direction: 1 | -1): number | null {
   const entries = record.occurrenceOverrides!.entries

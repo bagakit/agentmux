@@ -440,16 +440,17 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
     const overrides = rpcRecord(p.occurrenceOverrides, ['anchorAt','entries'], code)
     occurrenceTime(overrides.anchorAt, code)
     if (!Array.isArray(overrides.entries)) invalid('Occurrence changes must be a list.', code)
-    const original = new Set<number>(), moved = new Set<number>()
+    const reserved = new Set<number>()
     for (const entry of overrides.entries) {
       const edit = rpcRecord(entry, ['originalAt','at'], code)
       occurrenceTime(edit.originalAt, code)
-      if (original.has(edit.originalAt)) invalid('The original occurrence has more than one change.', code)
-      original.add(edit.originalAt)
+      if (reserved.has(edit.originalAt)) invalid('Two occurrences reserve the same time.', code)
+      reserved.add(edit.originalAt)
       if (edit.at === null) continue
       occurrenceTime(edit.at, code)
-      if (moved.has(edit.at)) invalid('Two occurrences moved to the same time.', code)
-      moved.add(edit.at)
+      if (edit.at === edit.originalAt) continue
+      if (reserved.has(edit.at)) invalid('Two occurrences reserve the same time.', code)
+      reserved.add(edit.at)
     }
   }
   if (p.pendingCompletion !== undefined) {

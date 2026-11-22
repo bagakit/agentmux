@@ -3,7 +3,7 @@ import { DateTime } from 'luxon'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
-import { isRegularScheduleOccurrence } from '@agentmux/core/schedule-calendar'
+import { isRegularScheduleOccurrence, scheduleOccurrenceTimeReserved } from '@agentmux/core/schedule-calendar'
 import type { ScheduleOccurrenceChange } from '@agentmux/core/schedule-rpc'
 import { useLauncherState } from '../lib/launcher-state'
 import { scheduleOccurrenceDraftKey } from '../lib/schedule-draft'
@@ -67,7 +67,7 @@ export function MoteCalendarOccurrenceEditor({ record, originalAt, timezone, now
   const changed = chosen && (value !== current.toFormat(inputFormat) || chosen.offset !== current.offset)
   const proposed = changed ? chosen.toMillis() : undefined
   const occupied = proposed !== undefined && (isRegularScheduleOccurrence(record, proposed) ||
-    record.occurrenceOverrides?.entries.some(item => item.originalAt !== originalAt && item.at === proposed))
+    scheduleOccurrenceTimeReserved(record, originalAt, proposed))
   const canMove = proposed !== undefined && proposed > now && !occupied
 
   function save(change: ScheduleOccurrenceChange) {

@@ -8,8 +8,8 @@ import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatch
 import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
 import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, mintObjectId, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
-import { parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
-import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
+import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
+import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE, parseAgentScheduleTiming, type AgentScheduleTiming } from '@agentmux/core/schedule'
@@ -1190,9 +1190,9 @@ export class ContinuousProgressLoopManager {
       throw new AgentMuxError('Choose a future occurrence which has not entered preparation.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
     if (change.kind === 'restore' && (!existing || existing.at === originalAt))
       throw new AgentMuxError('This occurrence already follows its original rule.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
-    const destination = change.kind === 'move' ? change.at : change.kind === 'restore' ? originalAt : null
-    if (destination !== null && entries.some(value => value.at === destination && value.originalAt !== originalAt) ||
-        change.kind === 'move' && (change.at <= now || isRegularScheduleOccurrence(loop, change.at)))
+    if (scheduleOccurrenceTimeReserved(loop, originalAt, originalAt) ||
+        change.kind === 'move' && (change.at <= now || isRegularScheduleOccurrence(loop, change.at) ||
+          scheduleOccurrenceTimeReserved(loop, originalAt, change.at)))
       throw new AgentMuxError('Choose a future time that is free in this arrangement.', 'SCHEDULE_OCCURRENCE_CONFLICT')
     if (change.kind === 'restore' && originalAt <= now)
       throw new AgentMuxError('The original time has passed. Choose another future time.', 'SCHEDULE_OCCURRENCE_UNAVAILABLE')
@@ -1212,6 +1212,7 @@ export class ContinuousProgressLoopManager {
       if (next === null) throw new AgentMuxError('The next time could not be calculated. The saved arrangement is retained.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       edited.nextCheckAt = next
     }
+    parseScheduleRecord(edited)
     this.pendingOccurrenceEdits.set(scheduleId, edit)
     this.scheduler.replace(scheduleId, edited)
     await this.saveRecords([edited])
