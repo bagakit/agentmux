@@ -7,6 +7,7 @@ describe('hydrateTerminalReplay', () => {
     const write = vi.fn(async (_data: Uint8Array) => {})
 
     const cursor = await hydrateTerminalReplay([
+      { dataBytes: new Uint8Array(), endByte: 0 },
       { dataBytes: new TextEncoder().encode('\u001b[2J'), endByte: 4 },
       { dataBytes: new TextEncoder().encode('ready'), endByte: 9 },
       { dataBytes: new TextEncoder().encode('\r\n'), endByte: 11 }
@@ -14,6 +15,7 @@ describe('hydrateTerminalReplay', () => {
 
     expect(write).toHaveBeenCalledTimes(1)
     expect(write).toHaveBeenCalledWith(new TextEncoder().encode('\u001b[2Jready\r\n'))
+    expect(write.mock.calls[0]![0].buffer.byteLength).toBe(11)
     expect(cursor).toBe(11)
   })
 
@@ -27,10 +29,10 @@ describe('hydrateTerminalReplay', () => {
   it('splits a large replay into bounded writes and yields between parser batches', async () => {
     const writes: Uint8Array[] = []
     const yields: number[] = []
-    const data = 'x'.repeat(TERMINAL_REPLAY_BATCH_BYTES * 2 + 17)
+    const data = new TextEncoder().encode('x'.repeat(TERMINAL_REPLAY_BATCH_BYTES * 2 + 17))
 
     const cursor = await hydrateTerminalReplay([
-      { dataBytes: new TextEncoder().encode(data), endByte: data.length }
+      { dataBytes: data, endByte: data.length }
     ], async (chunk) => { writes.push(chunk) }, async () => { yields.push(writes.length) })
 
     expect(writes.map((chunk) => chunk.length)).toEqual([
@@ -39,6 +41,8 @@ describe('hydrateTerminalReplay', () => {
       17
     ])
     expect(Buffer.concat(writes)).toEqual(Buffer.from(data))
+    expect(writes.every(chunk => chunk.buffer === data.buffer)).toBe(true)
+    expect(writes.map(chunk => chunk.byteOffset)).toEqual([0, TERMINAL_REPLAY_BATCH_BYTES, TERMINAL_REPLAY_BATCH_BYTES * 2])
     expect(yields).toEqual([1, 2, 3])
     expect(cursor).toBe(data.length)
   })

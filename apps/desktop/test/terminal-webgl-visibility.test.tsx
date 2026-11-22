@@ -626,6 +626,37 @@ function continuedAttachment(text: string) {
     replay: [{ runId: session.control.run.runId, data: text, dataBytes, startByte: 0, endByte: dataBytes.byteLength }] }
 }
 
+it.each([false, true])('passes original replay storage through the mounted parser (fragmented=%s)', async fragmented => {
+  const attachment = continuedAttachment('before ')
+  const raw = attachment.replay[0]!.dataBytes
+  if (fragmented) attachment.replay = ['bef', 'ore '].map((data, index) => ({
+    ...attachment.replay[0]!, data, startByte: index === 0 ? 0 : 3, endByte: index === 0 ? 3 : 7,
+    dataBytes: new TextEncoder().encode(data)
+  }))
+  fixture.attach.mockResolvedValue(attachment)
+  const { Terminal } = await import('@xterm/headless')
+  const write = vi.spyOn(Terminal.prototype, 'write')
+  try {
+    await render(true)
+    const terminal = fixture.terminals[0]!
+    const accepted = write.mock.calls.flatMap(([data], index) => write.mock.contexts[index] === terminal ? [data] : []) as Uint8Array[]
+    expect(accepted).toHaveLength(2)
+    expect(Object.is(accepted[0]!.buffer, attachment.terminal.restoreBytes.buffer)).toBe(true)
+    expect(accepted[1]).toEqual(raw)
+    if (fragmented) {
+      expect(accepted[1]!.buffer.byteLength).toBe(raw.byteLength)
+      for (const source of attachment.replay) expect(accepted[1]!.buffer).not.toBe(source.dataBytes.buffer)
+    } else {
+      expect(Object.is(accepted[1]!.buffer, raw.buffer)).toBe(true)
+      expect(accepted[1]!.byteOffset).toBe(raw.byteOffset)
+    }
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('before ')
+    await act(async () => terminal.userInput('input after replay'))
+    expect(fixture.write).toHaveBeenLastCalledWith(session.control, 'input after replay', 'user', expect.anything())
+    expect(fixture.attach).toHaveBeenCalledExactlyOnceWith(session.control, 0)
+  } finally { write.mockRestore() }
+})
+
 it.each(['completion clock', 'diagnostic recorder'] as const)(
   'keeps confirmed output and exact refresh independent of a failed %s', async stage => {
     fixture.attach.mockResolvedValue(continuedAttachment('before '))
