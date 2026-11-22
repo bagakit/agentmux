@@ -245,7 +245,8 @@ export function composerExtensions(
 export type InlineComposerProps = {
   /** Defer a never-presented editor; once presented its document and history stay mounted. */
   active?: boolean
-  autoFocus?: boolean
+  /** A host may decide after its sibling controls have committed their presentation. */
+  autoFocus?: boolean | ((input: HTMLElement) => boolean)
   readPastedImage?: ReadPastedImage
   value: string
   historyNavigation?: 'browsing' | 'restored'
@@ -534,7 +535,10 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     }
   }), [editor])
   useEffect(() => {
-    if (props.autoFocus && editor && !editor.isDestroyed) editor.commands.focus()
+    if (props.autoFocus && editor && !editor.isDestroyed) {
+      if (typeof props.autoFocus === 'function' && !props.autoFocus(editor.view.dom)) return
+      editor.commands.focus()
+    }
   }, [editor, props.autoFocus])
   useEffect(() => {
     if (!editor || editor.isDestroyed) return

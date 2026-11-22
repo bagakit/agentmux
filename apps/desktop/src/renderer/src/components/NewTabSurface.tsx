@@ -75,6 +75,11 @@ const ThemeActionStartIcon = semanticIconComponent('action.start')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 
 
+function shouldFocusLauncherPrompt(input: HTMLElement): boolean {
+  // A returning chooser restores its trigger's expanded state in this commit.
+  return !input.closest('.launch-surface')?.querySelector('.launcher-tools button[aria-haspopup="dialog"][aria-expanded="true"]')
+}
+
 export function NewTabSurface({
   tabGroupId,
   tabId,
@@ -689,7 +694,7 @@ export function NewTabSurface({
           references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
           onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles}
-          autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation} value={prompt} onValueChange={setPrompt}
+          autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation && shouldFocusLauncherPrompt} value={prompt} onValueChange={setPrompt}
           onKeyDown={event => { if (!launcherKeydownLaunches(event, isMacPlatform(), readiness)) return; event.preventDefault(); launchFromLauncher() }}
           placeholder="What would you like to work on?" /></div>
         <div className="composer__toolbar launcher-tools" onFocusCapture={attachments.claimScreenshotTarget}><div>
