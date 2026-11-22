@@ -210,7 +210,7 @@ import { clampFocusTimelineNameWidth, FOCUS_TIMELINE_NAME_WIDTH_DEFAULT } from '
 import { DEFAULT_FOCUS_RULER, restoreFocusRuler, sameFocusRuler, type FocusRulerPreferences } from './lib/focus-timeline-ruler'
 import { readTerminalViewObservation } from './lib/terminal-view-observation'
 import type { GitCommitSnapshot, GitHistoryResult, GitCommitDetailsResult } from '../../shared/git-contracts'
-import { confirmedSteerDelivery, reconcileDeliveredSteers } from './lib/steer-queue-delivery'
+import { confirmedResumeInputDelivery, confirmedSteerDelivery, reconcileDeliveredSteers } from './lib/steer-queue-delivery'
 import { archivedInputMatchesSession, readArchivedInputForSession, readWorkbenchInputArchive } from './lib/workbench-input-archive'
 import { browserOperatorForSession } from './lib/browser-operator-identity'
 import { clampProjectRailWidth, PROJECT_RAIL_DEFAULT_WIDTH } from './lib/project-rail-width'
@@ -1151,11 +1151,10 @@ function originalResumeInputReceipt(session: SessionSnapshot, entry: AgentSteerQ
   if (!original) return
   const { operation, receipt } = original
   if (receipt.state === 'not-applied') return receipt
-  if (operation.newRun?.runId !== session.control.run.runId ||
-      receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== session.id || receipt.key.submissionId !== entry.operationId ||
-      receipt.key.expectedRun.runId !== session.control.run.runId || !['launch-carried', 'terminal-confirmed'].includes(receipt.state) ||
+  if (receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== session.id || receipt.key.submissionId !== entry.operationId ||
+      receipt.key.expectedRun.runId !== operation.newRun?.runId || !confirmedResumeInputDelivery(receipt) ||
       receipt.state === 'launch-carried' && (receipt.delivery !== 'launch' || receipt.receipt?.kind !== 'runtime-launch' ||
-        receipt.receipt.operationId !== receipt.lifecycleOperationId || receipt.receipt.run.runId !== session.control.run.runId)) return
+        receipt.receipt.operationId !== receipt.lifecycleOperationId || receipt.receipt.run.runId !== operation.newRun.runId)) return
   return receipt
 }
 
@@ -1176,7 +1175,7 @@ function projectResumeInputReceipts(state: Pick<AppState, 'agentSteerQueues' | '
       awaitingExplicitSend: true as const, errorCode: 'AGENT_PROMPT_CONDITION_CHANGED',
       error: 'Core confirmed this recovery input was not applied. The original message is kept. Move it to the draft before explicitly sending a new message.' }
     const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = entry
-    return { ...original, runId: session.control.run.runId, resumeInputReceipt: structuredClone(receipt),
+    return { ...original, runId: receipt.key?.expectedRun.runId, resumeInputReceipt: structuredClone(receipt),
       inputIntakeStarted: true as const, archived: true as const, status: 'deferred' as const }
   })
   return changed ? { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: projected } } : {}
@@ -1246,7 +1245,7 @@ function pendingSteerRecord(entry: AgentSteerQueueEntry, inFlightId?: string, ph
     // its confirmed input is not an in-flight Pending dispatch.
     phase: !entry.archived && entry.operationId === inFlightId ? phase ?? 'preparing' : null,
     editable: !confirmed && agentSteerCanEdit(entry, inFlightId, ownerKey),
-    delivery: entry.resumeInputReceipt?.state === 'not-applied' ? 'not-submitted' : entry.resumeInputReceipt && ['launch-carried', 'terminal-confirmed'].includes(entry.resumeInputReceipt.state) ? 'confirmed' : entry.inputReceipt ? originalInputDeliveryConfirmed(entry.inputReceipt) ? 'confirmed' : entry.inputReceipt.persistence === 'confirmed' && (entry.inputReceipt.status === 'waiting' || entry.inputReceipt.status === 'stopped') ? 'not-submitted' : 'unconfirmed'
+    delivery: entry.resumeInputReceipt?.state === 'not-applied' ? 'not-submitted' : confirmedResumeInputDelivery(entry.resumeInputReceipt) ? 'confirmed' : entry.inputReceipt ? originalInputDeliveryConfirmed(entry.inputReceipt) ? 'confirmed' : entry.inputReceipt.persistence === 'confirmed' && (entry.inputReceipt.status === 'waiting' || entry.inputReceipt.status === 'stopped') ? 'not-submitted' : 'unconfirmed'
       : entry.inputIntakeStarted ? 'unconfirmed' : confirmed ? 'confirmed' : entry.promptCondition === null || entry.preparationInputNotApplied ? 'not-submitted' : 'unconfirmed',
     ...(storageWait ? { storageWait } : {}),
     ...(entry.inputReceipt ? { inputWait: { ref: entry.inputReceipt.ref, status: entry.inputReceipt.status, observation: entry.inputReceipt.observation,
@@ -14199,6 +14198,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async sendQueuedAgentSteer(sessionId, operationId) {
     let entry = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)
     const session = get().sessions.find(item => item.id === sessionId)
+    if (entry?.resumeInputIntent && !entry.archived && !entry.resumeInputReceipt && session &&
+        confirmedResumeInputDelivery(originalResumeInputReceipt(session, entry))) {
+      set(current => projectResumeInputReceipts(current, sessionId))
+      return 'submitted'
+    }
     // A queued intent keeps its original request wait. Fresh Send binds at admission.
     if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.resumeInputIntent &&
         !entry.directInputBinding && !entry.inputIntakeStarted && entry.promptCondition === null &&
@@ -14601,7 +14605,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   [sessionId]: current.agentSteerQueues[sessionId]!.map(item => {
                     if (item.operationId !== entry.operationId) return item
                     const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = item
-                    return { ...original, runId: recovered.control.run.runId, resumeInputReceipt: structuredClone(receipt),
+                    return { ...original, runId: receipt.key?.expectedRun.runId, resumeInputReceipt: structuredClone(receipt),
                       inputIntakeStarted: true as const, archived: true as const, status: 'deferred' as const }
                   }) } }))
                 drain.submitted.add(entry.operationId)

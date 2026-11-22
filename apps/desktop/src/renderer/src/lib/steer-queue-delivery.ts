@@ -1,6 +1,10 @@
 import type { AgentInputSubmissionReceipt, AgentPromptCondition, AgentPromptInputBinding, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionControl, SessionSnapshot } from '../../../shared/contracts'
 
+export function confirmedResumeInputDelivery(receipt?: { state: string }): boolean {
+  return receipt?.state === 'launch-carried' || receipt?.state === 'terminal-confirmed' || receipt?.state === 'native-admitted'
+}
+
 /** Archive is presentation, not an input outcome. Unknown original operations remain
  * pending; confirmed history or an original intent proven not dispatched does not. */
 export function pendingSteerInput(entry: {
@@ -13,7 +17,7 @@ export function pendingSteerInput(entry: {
   if (!entry.archived) return true
   if (entry.inputReceipt) return entry.inputReceipt.status !== 'admitted' && entry.inputReceipt.status !== 'terminal-confirmed' && entry.inputReceipt.status !== 'launch-carried' && entry.inputReceipt.status !== 'not-applied' &&
     entry.inputReceipt.control.state !== 'stopped-before-dispatch'
-  if (entry.resumeInputReceipt && ['launch-carried', 'terminal-confirmed', 'not-applied'].includes(entry.resumeInputReceipt.state)) return false
+  if (confirmedResumeInputDelivery(entry.resumeInputReceipt) || entry.resumeInputReceipt?.state === 'not-applied') return false
   if (entry.inputIntakeStarted) return true
   return entry.promptCondition !== null
 }

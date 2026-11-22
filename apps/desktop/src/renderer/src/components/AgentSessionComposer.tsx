@@ -53,7 +53,7 @@ import { createSessionServiceNoticeSelector } from '../lib/session-service-notic
 import { useRunService } from '../lib/run-service-projection'
 import { SessionMailbox } from './SessionMailbox'
 import { useComposerInputHistory, type ComposerInputReading } from '../lib/use-composer-input-history'
-import { confirmedSteerDelivery } from '../lib/steer-queue-delivery'
+import { confirmedResumeInputDelivery, confirmedSteerDelivery } from '../lib/steer-queue-delivery'
 import type { ConversationReadingProps } from '@agentmux/client-ui/components/ConversationMessage'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import type { RevealMailboxMessage } from '../lib/mailbox-message-navigation'
@@ -556,7 +556,7 @@ export function AgentSessionComposer({
       text: entry.text,
       ...(entry.archived ? { archived: true as const } : {}),
       inputControlled: Boolean(entry.directInputBinding || entry.resumeInputIntent),
-      confirmed: Boolean(entry.resumeInputReceipt && ['launch-carried', 'terminal-confirmed'].includes(entry.resumeInputReceipt.state)) || originalInputDeliveryConfirmed(entry.inputReceipt) || !entry.directInputBinding && Boolean(confirmedSteerDelivery(timeline, control, entry.operationId)),
+      confirmed: confirmedResumeInputDelivery(entry.resumeInputReceipt) || originalInputDeliveryConfirmed(entry.inputReceipt) || !entry.directInputBinding && Boolean(confirmedSteerDelivery(timeline, control, entry.operationId)),
       ...(entry.inputReceipt ? { inputReceipt: entry.inputReceipt } : {}),
       ...(entry.resumeInputReceipt ? { resumeInputReceipt: entry.resumeInputReceipt } : {}),
       ...(entry.inputStopReceipt ? { inputStopReceipt: entry.inputStopReceipt } : {}),
@@ -567,7 +567,7 @@ export function AgentSessionComposer({
       preparing: !entry.archived && entry.operationId === sendingId && sendingPhase !== 'submitting',
       sending: !entry.archived && entry.operationId === sendingId && sendingPhase === 'submitting',
       recoveryNotSent,
-      unconfirmed: entry.resumeInputReceipt ? !['launch-carried', 'terminal-confirmed', 'not-applied'].includes(entry.resumeInputReceipt.state) : entry.inputReceipt ? entry.inputReceipt.persistence === 'observed' || entry.inputReceipt.status === 'unknown'
+      unconfirmed: entry.resumeInputReceipt ? !confirmedResumeInputDelivery(entry.resumeInputReceipt) && entry.resumeInputReceipt.state !== 'not-applied' : entry.inputReceipt ? entry.inputReceipt.persistence === 'observed' || entry.inputReceipt.status === 'unknown'
         : !recoveryNotSent && (Boolean(entry.inputIntakeStarted) || entry.promptCondition !== null && !entry.preparationInputNotApplied && (entry.status === 'deferred' || entry.status === 'failed')),
       originalDeliveryRunChanged: runId !== undefined && entry.inputReceipt?.status === 'unknown' && entry.inputReceipt.control.state === 'dispatch-authorized' &&
         agentInputDeliveryKey(entry.inputReceipt.control).expectedRun.runId !== runId,
