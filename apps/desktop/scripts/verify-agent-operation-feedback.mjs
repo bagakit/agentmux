@@ -80,6 +80,7 @@ if (task === 'focus-lifecycle') {
   await check('repeat-source-close-on-inspect', [sourceCloseTest], 'repeat-source-close-on-inspect', 'actual Source lost-ack')
   await check('apply-source-close-before-save', [sourceCloseTest], 'apply-source-close-before-save', 'actual Source tab-x')
   await check('source-inspection-joins-write', [sourceCloseTest], 'source-inspection-joins-write', 'actual Source Focus reads')
+  await check('source-inspection-waits-to-settle-batch', [sourceCloseTest], 'source-inspection-waits-to-settle-batch', 'actual Source Focus batch settles a saved applied')
   await check('source-close-interrupted', [sourceCloseTest], undefined, 'Focus discovers and checks the original Source close', { nativeSource: false })
   await check('source-close-restored-green', [sourceCloseTest], undefined, sourceCases)
 }

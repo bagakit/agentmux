@@ -410,6 +410,10 @@ it.runIf(business)('actual Source Focus reads the original receipt while its wri
   await sourceViewCloseJourney('focus-verify-inflight')
 }, 90000)
 
+it.runIf(business).each(['applied', 'partial'] as const)('actual Source Focus batch settles a saved %s receipt while its write reply is withheld', async outcome => {
+  await sourceViewCloseJourney(`focus-batch-verify-${outcome}`)
+}, 90000)
+
 it.runIf(business)('Source close retains the old plan on document replacement and applies only a newly reviewed plan', async () => {
   const f = await fixture({ originalSource: true }), { bridge, destination, member } = await originalCloseBridge(f)
   const target = { kind: 'tab-occurrence' as const, displayWorkspaceId: 'W', groupId: 'G', tabId: member.tabId }
@@ -436,7 +440,15 @@ async function sourceViewCloseJourney(entry: string) {
   const inputs = entry === 'focus-cancel' || entry === 'focus-location-failure' ? (['createAgent', 'resumeAgent', 'restartAgent', 'reopenAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt'] as const).map(method => vi.spyOn(f.host.client, method)) : []
   if (entry === 'focus-cancel') vi.spyOn(f.host.client, 'runtimeSubject').mockRejectedValue(Error('The original Native observation is unavailable.'))
   const batch = entry.startsWith('focus-batch')
+  const partial = entry === 'focus-batch-verify-partial'
   const originalTab = entry === 'region-x' ? 'target-tab' : 'healthy-tab', originalRegion = entry === 'region-x' ? 'file-region' : 'healthy-region'
+  if (partial) {
+    const execute = f.store.getState().executeWorkbenchClose
+    vi.spyOn(f.store.getState(), 'executeWorkbenchClose').mockImplementation(async request => request.operation === 'workbench.close.commit'
+      ? { operation: request.operation, requestId: request.requestId,
+        result: { clientProjection: { applied: false, removedRegions: [], retainedRegions: [originalRegion], save: null }, spatialContribution: { save: null } } }
+      : await execute(request))
+  }
   if (batch) {
     const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs.js')
     const second = createWorkbenchTab('another-agent-tab', { kind: 'agent', regionId: 'another-agent-region', workspaceId: 'W',
@@ -461,7 +473,7 @@ async function sourceViewCloseJourney(entry: string) {
   const restore = installNativePopover(); cleanup.push(async () => restore())
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const focusClose = entry !== 'tab-x' && entry !== 'region-x'
-  const verifyInFlight = entry === 'focus-verify-inflight'
+  const verifyInFlight = entry === 'focus-verify-inflight' || entry.startsWith('focus-batch-verify-')
   let appliedBeforeReply: Core.SpaceCloseReceipt | undefined
   const holdCheckpoint = entry === 'focus-menu' || entry === 'tab-x'
   let letSave: () => void = () => {}
@@ -566,6 +578,23 @@ async function sourceViewCloseJourney(entry: string) {
   })
   await act(async () => root.render(createElement(Consumer)))
   const held = observer.getState()
+  async function checkWhileReplyIsWithheld(outcome: 'applied' | 'partial') {
+    await vi.waitFor(() => expect(appliedBeforeReply).toMatchObject({ outcome, diskDurability: 'confirmed' }), { timeout: 10000 })
+    const id = appliedBeforeReply!.operationId
+    const selector = `.focus-source-close-feedback [data-phase="pending"][data-operation-id="${id}"] [data-operation-action="details"]`
+    await act(async () => node.querySelector<HTMLButtonElement>(selector)!.click())
+    const check = () => [...document.querySelectorAll<HTMLButtonElement>('.agent-operation-feedback__popover button')].find(button => button.textContent === '核对原操作')
+    await vi.waitFor(() => expect(check()).toBeDefined())
+    await act(async () => check()!.click())
+    const inspections = () => calls.mock.calls.map((call, index) => [call, index] as const)
+      .filter(([[method, input]]) => method === 'close' && (input as { method: string }).method === 'space.close.inspect')
+    await vi.waitFor(() => expect(inspections()).toHaveLength(1))
+    await expect(calls.mock.results[inspections()[0]![1]]!.value).resolves.toMatchObject({ operation: { operationId: id, outcome, diskDurability: 'confirmed' } })
+    await vi.waitFor(() => {
+      const retained = Object.values(observer.getState().agentOperations).find(operation => operation.operationId === id)
+      expect(retained?.phase ?? 'succeeded').toBe(outcome === 'applied' ? 'succeeded' : 'partial')
+    })
+  }
   if (batch) {
     const request = node.querySelector<HTMLButtonElement>('[data-close-batch]')!
     const locations = () => calls.mock.calls.filter(([method]) => method === 'closeLocations')
@@ -596,8 +625,21 @@ async function sourceViewCloseJourney(entry: string) {
       expect(document.querySelector('.confirmation-dialog')).toBeNull()
       expect(locations()).toHaveLength(1)
       expect(request.dataset.closeActive).toBe('true')
+      if (verifyInFlight) {
+        await checkWhileReplyIsWithheld(partial ? 'partial' : 'applied')
+        if (partial) {
+          await vi.waitFor(() => expect(request.dataset.closeActive).toBe('false'))
+          expect(locations()).toHaveLength(1)
+        } else {
+          await vi.waitFor(() => expect(confirm()).not.toBeNull(), { timeout: 10000 })
+          expect(locations()).toHaveLength(2)
+        }
+      }
     } finally { await act(async () => releaseApply()); holdApply = undefined }
-    if (entry === 'focus-batch-lost') {
+    if (partial) {
+      await expect(calls.mock.results[calls.mock.calls.indexOf(apply()[0]!)]!.value).rejects.toThrow('Original write acknowledgement was lost')
+      expect(node.querySelector('[data-kind="source-close"][data-phase="partial"]')).not.toBeNull()
+    } else if (entry === 'focus-batch-lost') {
       await vi.waitFor(() => expect(request.dataset.closeActive).toBe('false'))
       expect(locations()).toHaveLength(1)
       expect(document.querySelector('[data-kind="source-close"][data-phase="unconfirmed"]')).not.toBeNull()
@@ -784,20 +826,7 @@ async function sourceViewCloseJourney(entry: string) {
     if (entry === 'tab-x' && process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM)
       await writeFile(process.env.AGENTMUX_SOURCE_CLOSE_VISUAL_DOM + '-status-bar.html', document.body.innerHTML)
     if (verifyInFlight) {
-      await vi.waitFor(() => expect(appliedBeforeReply).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed' }), { timeout: 10000 })
-      await act(async () => feedback('pending')!.querySelector<HTMLButtonElement>('[data-operation-action="details"]')!.click())
-      const check = () => [...document.querySelectorAll<HTMLElement>('.agent-operation-feedback__popover button')].find(button => button.textContent === '核对原操作')
-      await vi.waitFor(() => expect(check()).toBeDefined())
-      await act(async () => check()!.click())
-      const inspections = () => calls.mock.calls.map((call, index) => [call, index] as const)
-        .filter(([[method, input]]) => method === 'close' && (input as { method: string }).method === 'space.close.inspect')
-      await vi.waitFor(() => expect(inspections()).toHaveLength(1))
-      const index = inspections()[0]![1]
-      await expect(calls.mock.results[index]!.value).resolves.toMatchObject({ operation: { operationId: appliedBeforeReply!.operationId, outcome: 'applied', diskDurability: 'confirmed' } })
-      await vi.waitFor(() => {
-        const retained = Object.values(observer.getState().agentOperations).find(operation => operation.operationId === appliedBeforeReply!.operationId)
-        expect(retained?.phase ?? 'succeeded').toBe('succeeded')
-      })
+      await checkWhileReplyIsWithheld('applied')
     }
     if (focusClose) {
       if (!verifyInFlight) expect(f.store.getState().layouts.otherDisplay!.groups[0]!.tabOrder).toContain('healthy-tab')
