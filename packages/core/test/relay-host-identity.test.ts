@@ -389,6 +389,25 @@ async function desktopWorkfaceFixture(sessionIds?: string[]) {
   return { ...f, fence, paths, pathSockets, watches, open, observeOpeningFailures }
 }
 
+it('gives a slow saved standby the remaining opening budget when its slot is free', async () => {
+  const f = await desktopWorkfaceFixture()
+  const opening = new AbortController()
+  f.cleanup(() => opening.abort())
+  const offline = { ...f.paths[0]!.offer, relay: { endpoint: '127.0.0.1:1', useTls: false } }
+  f.reply(async (frame, connection, send) => {
+    if (f.requests.some(request => request.connection === connection && request.frame.id === frame.id && request.frame.method === 'runtime.bootstrap')) {
+      await wait(2_300)
+    }
+    await send(frame)
+  })
+  const result = await f.open(AbortSignal.any([opening.signal, AbortSignal.timeout(10_000)]), [
+    { offer: offline, link: connectionOfferUrl('http://' + offline.relay.endpoint, offline) }, f.paths[1]!,
+  ])
+  f.cleanup(() => result.client.dispose())
+  expect(result.link).toBe(f.paths[1]!.link)
+  expect(f.watches().map(watch => watch.frame.params?.fence)).toEqual([f.fence])
+})
+
 it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues on the approved gateway after a first-state stall (%s)', async mode => {
   const f = await desktopWorkfaceFixture()
   const devices = f.authority.devices().map(device => device.deviceId)
