@@ -37,7 +37,7 @@ import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversa
 import { MoteScheduledThreads } from './MoteScheduledThreads'
 import { MoteActiveWorkShortcut } from './MoteActiveWorkShortcut'
 import { MoteDirectThreads } from '@agentmux/client-ui/components/MoteDirectThreads'
-import { ComposerSurface, useComposerConnection } from '@agentmux/client-ui/components/ComposerHost'
+import { ComposerSurface, useComposerConnection, type SubmitFrozenComposerInput } from '@agentmux/client-ui/components/ComposerHost'
 import { DesktopMoteComposerHost, moteComposerSessionKey } from './MoteComposer'
 import { requestPmoTeamsTopicFloatingClose } from '../lib/pmo-teams-topic-floating'
 
@@ -260,9 +260,12 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     : roleOwned && !main?.current ? 'welcome' as const : currentMain ? 'current' as const : !dialogue?.page && !dialogue?.issue ? 'reading' as const : 'unconfirmed' as const
   const composerActive = visible && section === 'discussion' && presentation === 'conversation' && !memberIntent && !currentLocal.period
   const entryHold = useMoteHeldEntryInput(scope ? moteEntryDraftKey(scope) : null, composerActive)
-  // This open can offer its hold only when reading the exact confirmed Main.
+  // The open that saved the message hands it to the exact confirmed Main once its Composer is ready.
   const heldOperationId = composerActive && showOriginal && currentMain && readingMain === currentMain ? entryHold.held?.operationId : undefined
   const submitHeldInput = entryHold.submit
+  const consumeSelectedSubmit = useCallback((submit: SubmitFrozenComposerInput) => {
+    if (heldOperationId) submitHeldInput(heldOperationId, submit)
+  }, [heldOperationId, submitHeldInput])
   // An unconfirmed role source sends nothing; the held text returns to the editable draft.
   useEffect(() => { if (entry === 'unconfirmed' && entryHold.held) entryHold.release() }, [entry, entryHold.held, entryHold.release])
   const composerSource = readingMain && showOriginal ? moteComposerSessionKey(readingMain, main?.roleRevision) : entry === 'welcome' ? 'welcome' : 'reading'
@@ -285,10 +288,9 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     composer: { draftKey: moteEntryDraftKey(scope), active: composerActive, reference: readingMain ?? null },
     showOriginalWorkface: () => setLocal(previous => ({ ...previous, owner, original: true })),
     showConversation: showDiscussion, startRollover, showThreads, showThread, selectReference,
-    heldInput: heldOperationId ? { operationId: heldOperationId, submit: submitHeldInput } : undefined,
     selectTab: (tabId: string, groupId: string) => onTabSelect ? onTabSelect(tabId, groupId) : useAppStore.getState().activateTab(workspaceId, groupId, tabId, 'local')
   } : null, [scope, floating, defaults.conversation, presentation, section, memberIntent, entryToken, showOriginal, calendarOpen, owner, selectReference, onTabSelect, workspaceId, startRollover,
-    heldOperationId, submitHeldInput, composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
+    composerActive, readingMain, mainService?.hostId, mainService?.agentSessionId, mainService?.runId, mainService?.composerHint])
   const issue = scope?.issue ?? defaults.issue
   const selectedReference = selected?.groupId && selected.tabId && selected.regionId ? {
     displayWorkspaceId: 'displayWorkspaceId' in selected ? selected.displayWorkspaceId : selected.workspaceId,
@@ -367,6 +369,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     </div>
   </MoteComposerPresentation>
   return scope ? <DesktopMoteComposerHost scope={scope} sourceKey={composerSource} reference={currentMain} active={composerActive}
+    consumeSelectedSubmit={heldOperationId ? consumeSelectedSubmit : undefined}
     placeholder={entryHold.held ? '接着写，下一条在这里' : entry || !showOriginal ? '写下你想聊的事…' : '主对话输入待确认，可继续编辑草稿…'}
     feedback={showOriginal && composerActive ? <div className="mote-conversation__issue" role="status">原主对话的消息工具尚未接通，草稿已保留。 <Button type="button" onClick={showDiscussion}>重新打开主对话</Button></div> : undefined}
     onHold={entry === 'reading' && !entryHold.held ? entryHold.hold : undefined}>{body}</DesktopMoteComposerHost> : body

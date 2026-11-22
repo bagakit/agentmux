@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
-import { ComposerHost } from '@agentmux/client-ui/components/ComposerHost'
+import { ComposerHost, type SubmitFrozenComposerInput } from '@agentmux/client-ui/components/ComposerHost'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import { useAppStore } from '../store'
 import { useLauncherState } from '../lib/launcher-state'
@@ -20,14 +20,15 @@ export function useMoteComposerText(key: string | null): string {
 }
 
 /** Existing Launcher persistence owns this text before and after a Main is loaded. */
-export function DesktopMoteComposerHost({ scope, sourceKey, reference, active, placeholder, feedback, onHold, children }: {
+export function DesktopMoteComposerHost({ scope, sourceKey, reference, active, placeholder, feedback, onHold, consumeSelectedSubmit, children }: {
   scope: MoteWorkfaceScope; sourceKey: string; reference?: MoteDefaultConversation | null | undefined; active: boolean
-  placeholder: string; feedback?: ReactNode; onHold?: (() => void) | undefined; children: ReactNode
+  placeholder: string; feedback?: ReactNode; onHold?: (() => void) | undefined
+  consumeSelectedSubmit?: ((submit: SubmitFrozenComposerInput) => void) | undefined; children: ReactNode
 }) {
   const key = moteEntryDraftKey(scope), value = useMoteComposerText(key)
   const onChange = useCallback((text: string) => { useAppStore.getState().setAgentComposerDraft(reference?.sessionId ?? null, text, key) }, [key, reference?.sessionId])
   return <ComposerHost ownerKey={key} sourceKey={sourceKey} value={value} onChange={onChange} active={active}
-    unbound={{ disabled: false, placeholder, feedback, ...(onHold ? { onSubmit: onHold } : {}) }}>
+    unbound={{ disabled: false, placeholder, feedback, ...(onHold ? { onSubmit: onHold } : {}) }} consumeSelectedSubmit={consumeSelectedSubmit}>
     {children}
   </ComposerHost>
 }

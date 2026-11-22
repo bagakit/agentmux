@@ -32,8 +32,6 @@ export const MoteWorkfaceContext = createContext<(MoteWorkfaceScope & {
   showConversation?(): void
   /** Accepts this surface's navigation only; creation and input keep their original receipts. */
   startRollover?(input: MoteRolloverStart): boolean
-  /** A handoff to the selected Composer, with the original text still held by this open. */
-  heldInput?: { operationId: string; submit: ReturnType<typeof import('./mote-entry-hold').useMoteHeldEntryInput>['submit'] } | undefined
   selectTab(tabId: string, groupId: string): void
   selectReference(reference: WorkbenchProjectionSelection): boolean
 }) | null>(null)

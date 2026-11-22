@@ -40,7 +40,7 @@ import { originalInputDeliveryConfirmed } from '@agentmux/client-ui/input-receip
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { AgentComposer, type AgentComposerProps } from '@agentmux/client-ui/components/AgentComposer'
-import { ComposerSource, type ComposerConnection } from '@agentmux/client-ui/components/ComposerHost'
+import { ComposerSource, type ComposerConnection, type SubmitFrozenComposerInput } from '@agentmux/client-ui/components/ComposerHost'
 import { moteComposerSessionKey } from './MoteComposer'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
@@ -171,7 +171,7 @@ function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined
 
 /** Direct Session intent keeps its editor; logical Mote intent publishes to its permanent Host. */
 function SessionComposerSurface({ source, value, onChange, ...props }: AgentComposerProps & {
-  source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined; onSelected?: () => void } | undefined
+  source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined; submitFrozen?: SubmitFrozenComposerInput | undefined } | undefined
 }) {
   return source ? <ComposerSource {...props} {...source} /> : <AgentComposer {...props} value={value} onChange={onChange} />
 }
@@ -524,19 +524,16 @@ export function AgentSessionComposer({
   } })
   const inbox = useServiceNotices(ownerKey, notices, session?.kind === 'agent')
 
-  const held = moteWorkface?.heldInput
-  const onSelected = held && moteMain && submitMode.canSubmit ? () => {
-    held.submit(held.operationId, (input, onAdmitted) => {
-      const { text: value, inputImages } = expandComposerInput(input.prompt)
-      if (!send(value, { operationId: input.operationId, onAdmitted, inputImages,
-        ...(input.focusTask ? { focusTask: input.focusTask } : {}) })) return false
-      rememberSubmitted(value)
-      return true
-    })
+  const submitFrozen: SubmitFrozenComposerInput | undefined = moteComposer && moteMain && submitMode.canSubmit ? (input, onAdmitted) => {
+    const { text: value, inputImages } = expandComposerInput(input.prompt)
+    if (!send(value, { operationId: input.operationId, onAdmitted, inputImages,
+      ...(input.focusTask ? { focusTask: input.focusTask } : {}) })) return false
+    rememberSubmitted(value)
+    return true
   } : undefined
   const sourceProps = moteComposer && composerReference ? { ownerKey: moteComposer.draftKey, connection: moteComposer.connection,
     sourceKey: moteComposerSessionKey(composerReference, main?.roleRevision),
-    ...(onSelected ? { onSelected } : {}),
+    submitFrozen,
     enabled: visible && moteComposer.active && session?.kind === 'agent' &&
       composerReference.hostId === session.control.hostId && composerReference.sessionId === session.control.agentSessionId } : undefined
 
